@@ -232,12 +232,18 @@ pub fn install(
             let exec_ref = exec.borrow();
             let exec = exec_ref.as_ref().expect("the engine was just checked");
             exec.call(&app, "save_settings", draft, move |app, result| {
-                if let Ok(value) = result {
-                    let mut ctl = ctl.lock().unwrap_or_else(|e| e.into_inner());
-                    ctl.accept_saved(&value);
-                    let saved = Value::Object(ctl.saved.clone());
-                    ctl.push(app);
-                    crate::screens::ai_settings::adopt_settings(app, &saved);
+                match result {
+                    Ok(value) => {
+                        let mut ctl = ctl.lock().unwrap_or_else(|e| e.into_inner());
+                        ctl.accept_saved(&value);
+                        let saved = Value::Object(ctl.saved.clone());
+                        ctl.push(app);
+                        crate::screens::ai_settings::adopt_settings(app, &saved);
+                    }
+                    Err(error) => {
+                        eprintln!("Conrod: saving settings: {error}");
+                        crate::toast(app, &format!("Could not save settings: {error}"), true);
+                    }
                 }
             });
         });

@@ -11,12 +11,13 @@
 //! to every subscriber, in the order they asked.
 
 use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 
 use slint::ComponentHandle;
 
 use crate::App;
 
-type Handler = Box<dyn FnMut(&slint::Window, &slint::winit_030::winit::event::WindowEvent)>;
+type Handler = Rc<RefCell<dyn FnMut(&slint::Window, &slint::winit_030::winit::event::WindowEvent)>>;
 
 thread_local! {
     static HANDLERS: RefCell<Vec<Handler>> = const { RefCell::new(Vec::new()) };
@@ -31,7 +32,7 @@ pub fn on_window_event(
     app: &App,
     handler: impl FnMut(&slint::Window, &slint::winit_030::winit::event::WindowEvent) + 'static,
 ) {
-    HANDLERS.with(|handlers| handlers.borrow_mut().push(Box::new(handler)));
+    HANDLERS.with(|handlers| handlers.borrow_mut().push(Rc::new(RefCell::new(handler))));
     if INSTALLED.with(Cell::get) {
         return;
     }
@@ -45,18 +46,18 @@ pub fn on_window_event(
 
 /// Hand one event to every subscriber, oldest first.
 fn dispatch(window: &slint::Window, event: &slint::winit_030::winit::event::WindowEvent) {
-    HANDLERS.with(|handlers| {
-        for handler in handlers.borrow_mut().iter_mut() {
-            handler(window, event);
+    let handlers = HANDLERS.with(|h| h.borrow().clone());
+    for handler in handlers {
+        if let Ok(mut f) = handler.try_borrow_mut() {
+            f(window, event);
         }
-    });
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::testing::window;
-    use std::rc::Rc;
 
     #[test]
     fn every_handler_sees_the_event_not_only_the_last() {

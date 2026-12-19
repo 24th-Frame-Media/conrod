@@ -97,6 +97,8 @@ pub enum Claim {
 pub struct Instance {
     #[cfg(unix)]
     listener: std::cell::RefCell<Option<std::os::unix::net::UnixListener>>,
+    #[cfg(unix)]
+    path: PathBuf,
     #[cfg(windows)]
     #[allow(dead_code)]
     mutex: windows::Win32::Foundation::HANDLE,
@@ -104,6 +106,13 @@ pub struct Instance {
     pipe: String,
     #[cfg(not(any(unix, windows)))]
     none: (),
+}
+
+#[cfg(unix)]
+impl Drop for Instance {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
 }
 
 /// Claim the data folder, or hand the launch to the instance that has it.
@@ -196,6 +205,7 @@ mod unix {
         match UnixListener::bind(&path) {
             Ok(listener) => Ok(Claim::First(Instance {
                 listener: std::cell::RefCell::new(Some(listener)),
+                path,
             })),
             Err(error) => {
                 // The other instance won the race between the remove and the
@@ -210,8 +220,8 @@ mod unix {
     }
 
     /// Ask the instance that owns `path` to focus, if one is there. A refused
-    /// connection is a stale socket (`None` at once); a missing one may be an
-    /// instance still starting, so it is retried for a moment.
+    /// or missing socket is `None` at once; transient errors are retried for a
+    /// moment.
     fn ask(path: &Path) -> Option<()> {
         for _ in 0..20 {
             match UnixStream::connect(path) {
@@ -219,7 +229,14 @@ mod unix {
                     let _ = stream.write_all(message(Request::Focus));
                     return Some(());
                 }
-                Err(error) if error.kind() == ErrorKind::ConnectionRefused => return None,
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        ErrorKind::ConnectionRefused | ErrorKind::NotFound
+                    ) =>
+                {
+                    return None;
+                }
                 Err(_) => std::thread::sleep(Duration::from_millis(100)),
             }
         }
@@ -232,7 +249,10 @@ mod win32 {
     use std::time::Duration;
 
     use windows::core::HSTRING;
-    use windows::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE};
+    use windows::Win32::Foundation::{
+        CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, ERROR_PIPE_CONNECTED, HANDLE,
+        INVALID_HANDLE_VALUE,
+    };
     use windows::Win32::Storage::FileSystem::{
         CreateFileW, ReadFile, WriteFile, FILE_ATTRIBUTE_NORMAL, FILE_GENERIC_WRITE,
         FILE_SHARE_NONE, OPEN_EXISTING,
@@ -334,13 +354,18 @@ mod win32 {
                     None,
                 )
             };
-            if handle == HANDLE::default() {
+            if handle.is_invalid() || handle == INVALID_HANDLE_VALUE || handle == HANDLE::default()
+            {
                 std::thread::sleep(Duration::from_millis(250));
                 continue;
             }
             // SAFETY: the server handle is open; a client connects (the second
             // launch) and the call returns.
-            let connected = unsafe { ConnectNamedPipe(handle, None) }.is_ok();
+            let connected = match unsafe { ConnectNamedPipe(handle, None) } {
+                Ok(()) => true,
+                Err(ref e) if *e == windows::core::Error::from(ERROR_PIPE_CONNECTED) => true,
+                Err(_) => false,
+            };
             if connected {
                 let mut buf = [0u8; 16];
                 let mut read = 0;

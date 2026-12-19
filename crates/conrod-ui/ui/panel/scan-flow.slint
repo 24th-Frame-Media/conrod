@@ -106,14 +106,21 @@ component FlowLink inherits Rectangle {
         : root.tone == "flow" ? Theme.accent
         : Theme.border-strong;
     width: 18px;
-    height: 1px;
-    background: root.ink;
+    height: 12px;
+    background: transparent;
+    Rectangle {
+        x: 0px;
+        y: 5.5px;
+        width: parent.width;
+        height: 1px;
+        background: root.ink;
+    }
     Path {
-        x: parent.width - 3px;
-        y: -3px;
+        x: parent.width - 4px;
+        y: 2px;
         width: 4px;
-        height: 7px;
-        commands: "M0 0 L3.5 3.5 L0 7";
+        height: 8px;
+        commands: "M0 0 L3.5 4 L0 8";
         stroke: root.ink;
         stroke-width: 1px;
         fill: transparent;
@@ -416,8 +423,10 @@ component FlowCard inherits Rectangle {
         accessible-action-default => {
             ScanFlowState.set-filter(root.selected ? "" : root.node.filter);
         };
-        TouchArea {
+        TipArea {
             mouse-cursor: pointer;
+            words: root.selected ? root.node.filter-title-clear
+                : root.node.title != "" ? root.node.title : root.node.sub;
             clicked => {
                 ScanFlowState.set-filter(root.selected ? "" : root.node.filter);
             }
@@ -430,6 +439,7 @@ component FlowCell inherits HorizontalLayout {
     in property <ScanFlowNode> node;
     in property <bool> selected: false;
     spacing: 0px;
+    cross-axis-alignment: center;
     // The first cell carries no link; the rest carry the 18 px link before
     // their 190 px card. A cell narrower than its card let the card spill
     // over the next cell's card.
@@ -445,37 +455,6 @@ component FlowCell inherits HorizontalLayout {
 export component ScanFlow inherits VerticalLayout {
     spacing: Theme.space-2;
     horizontal-stretch: 3;
-
-    // The worker filter set by a plain node, with its one way out.
-    if ScanFlowState.filter != "": HorizontalLayout {
-        spacing: Theme.space-2;
-        cross-axis-alignment: center;
-        Rectangle {
-            height: 28px;
-            border-radius: Theme.radius-sm;
-            border-width: 1px;
-            border-color: Theme.border-strong;
-            background: Theme.raised;
-            HorizontalLayout {
-                padding-left: Theme.space-3;
-                padding-right: Theme.space-1;
-                spacing: Theme.space-2;
-                alignment: center;
-                Text {
-                    text: ScanFlowState.filter-label;
-                    color: Theme.text-secondary;
-                    font-size: Theme.font-xs;
-                    vertical-alignment: center;
-                }
-                Button {
-                    text: @tr("Clear");
-                    kind: ButtonKind.ghost;
-                    tip: @tr("Show all workers");
-                    clicked => { ScanFlowState.set-filter(""); }
-                }
-            }
-        }
-    }
 
     // The nodes scroll sideways when the column is narrower than the flow, as
     // React's `overflow-x: auto` row does.

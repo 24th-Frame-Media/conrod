@@ -53,6 +53,7 @@ mod window_events;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -345,12 +346,14 @@ fn run() -> Result<(), String> {
     let adopt_slot: Arc<Mutex<Option<bridge::adoption::Adoption>>> = Arc::new(Mutex::new(None));
     // Only a real run has a `Desktop` to stop at exit; `--mock` has none.
     let desktop_slot: Arc<Mutex<Option<Arc<Desktop>>>> = Arc::new(Mutex::new(None));
-    {
+    let closing = Arc::new(AtomicBool::new(false));
+    let open_handle = {
         let startup_slot = startup_slot.clone();
         let error_slot = error_slot.clone();
         let engine_slot = engine_slot.clone();
         let adopt_slot = adopt_slot.clone();
         let desktop_slot = desktop_slot.clone();
+        let closing = closing.clone();
         let root = root.clone();
         // `--mock` opens the invented album instead of the database (L26).
         let mock = cli.mock;
@@ -360,15 +363,26 @@ fn run() -> Result<(), String> {
             .name("conrod-engine-open".into())
             .spawn(move || {
                 if mock {
+                    if closing.load(Ordering::Acquire) {
+                        return;
+                    }
                     let engine: Arc<dyn EngineApi> =
                         bridge::mock::Mock::new(mock_frames, &mock_page);
                     *adopt_slot.lock().unwrap_or_else(|e| e.into_inner()) =
                         bridge::adoption::Adoption::prefetch(&engine, None);
+                    if closing.load(Ordering::Acquire) {
+                        return;
+                    }
                     *engine_slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(engine);
                     return;
                 }
                 match Desktop::open(root) {
                     Ok(desktop) => {
+                        if closing.load(Ordering::Acquire) {
+                            conrod_engine::builtin_vlm::service().shutdown();
+                            let _ = desktop.run(Command::Stop {});
+                            return;
+                        }
                         // The bundled bridge plug-in: `resources/` beside the
                         // executable (the Tauri resource dir is gone).
                         conrod_engine::lightroom::set_plugin_source(
@@ -397,6 +411,12 @@ fn run() -> Result<(), String> {
                         // the album rows this reads, so this does not race it.
                         *adopt_slot.lock().unwrap_or_else(|e| e.into_inner()) =
                             bridge::adoption::Adoption::prefetch(&engine, None);
+                        if closing.load(Ordering::Acquire) {
+                            drop(engine);
+                            conrod_engine::builtin_vlm::service().shutdown();
+                            let _ = desktop.run(Command::Stop {});
+                            return;
+                        }
                         *engine_slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(engine);
                         *desktop_slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(desktop);
                     }
@@ -406,8 +426,8 @@ fn run() -> Result<(), String> {
                     }
                 }
             })
-            .map_err(|error| format!("starting the engine thread: {error}"))?;
-    }
+            .map_err(|error| format!("starting the engine thread: {error}"))?
+    };
 
     // The engine is open: start the pump once and keep it for the run's life.
     let pump: std::rc::Rc<std::cell::RefCell<Option<Pump>>> =
@@ -434,7 +454,11 @@ fn run() -> Result<(), String> {
                     return;
                 };
                 if let Some(exec) = exec.borrow().as_ref() {
-                    exec.call(&app, "stop", serde_json::json!({}), |_, _| {});
+                    exec.call(&app, "stop", serde_json::json!({}), |_, result| {
+                        if let Err(error) = result {
+                            eprintln!("Conrod: stopping before update: {error}");
+                        }
+                    });
                 }
             }
         };
@@ -929,7 +953,9 @@ fn run() -> Result<(), String> {
                     open_sheet(&app, "wizard");
                     state = shell.borrow_mut();
                 }
-                watch_scans(&app, &mut state);
+                drop(state);
+                watch_scans(&app, &shell);
+                state = shell.borrow_mut();
                 if app.global::<UpdateState>().get_confirm_needed()
                     && !app.global::<Shell>().get_sheet_confirm()
                 {
@@ -1001,6 +1027,9 @@ fn run() -> Result<(), String> {
 
     slint::run_event_loop().map_err(|error| format!("the event loop: {error}"))?;
 
+    // Signal the engine-open worker before tearing down so an early close
+    // skips post-open background work and stops `Desktop` immediately.
+    closing.store(true, Ordering::Release);
     // Drop the pump before the engine, so no thread reads it mid-stop.
     drop(pump.borrow_mut().take());
     drop(exec.borrow_mut().take());
@@ -1020,12 +1049,20 @@ fn run() -> Result<(), String> {
     if let Err(error) = shell.borrow_mut().prefs.flush() {
         eprintln!("Conrod: {error}");
     }
+    shell.borrow_mut().engine = None;
 
     let engine = engine_slot
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .clone();
+        .take();
     drop(engine);
+    let _ = open_handle.join();
+    drop(
+        engine_slot
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take(),
+    );
     let desktop = desktop_slot
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -1347,27 +1384,36 @@ fn refresh_crumbs(app: &App, state: &mut ShellState) {
 
 /// Show a page: the slot's id in `AppState`, the title bar's crumbs, and the
 /// panes that mode can have.
-fn set_page(app: &App, state: &mut ShellState, page: Page) {
-    if state.page != page {
-        state.back.push(state.page);
+fn set_page(app: &App, shell: &Rc<RefCell<ShellState>>, page: Page) {
+    {
+        let mut state = shell.borrow_mut();
+        if state.page != page {
+            state.back.push(state.page);
+        }
+        state.page = page;
     }
-    state.page = page;
     // The page's fields are gone with the old screen: no text field holds the
     // keyboard any more. A modal prompt or confirm standing over the old page
     // goes down with it (answered as a no), or it would keep the keyboard
-    // taken over a page it was never asked about.
+    // taken over a page it was never asked about. Dialog answers may borrow
+    // the shell state, so no `RefMut` is held across this call.
     dialogs::dismiss_all(app);
     app.global::<Keys>().set_typing(false);
-    state.mode = layout_mode(page.id(), state.view);
-    // A page that is not a Review view leaves the view at the grid, as
-    // `useEffect` in App.tsx resets it.
-    if page != Page::Review {
-        state.view = "grid";
+    {
+        let mut state = shell.borrow_mut();
+        // A page that is not a Review view leaves the view at the grid, as
+        // `useEffect` in App.tsx resets it.
+        if page != Page::Review {
+            state.view = "grid";
+        }
+        state.mode = layout_mode(page.id(), state.view);
+        app.global::<AppState>().set_page(page.id().into());
+        app.global::<Shell>().set_review_view(state.view.into());
     }
-    app.global::<AppState>().set_page(page.id().into());
-    app.global::<Shell>().set_review_view(state.view.into());
     // Review's body re-reads and republishes on landing, however the page
     // was reached; before adoption there is no handler and it is a no-op.
+    // Drop the shell borrow before invoking the callback in case a handler
+    // re-enters the shell.
     if page == Page::Review {
         app.global::<Shell>().invoke_review_entered();
     }
@@ -1375,11 +1421,12 @@ fn set_page(app: &App, state: &mut ShellState, page: Page) {
     if page != Page::Library {
         app.global::<LibraryState>().set_menu_for(-1);
     }
+    let mut state = shell.borrow_mut();
     // The loupe's Grid pill on the demo page and on Review's loupe view.
     app.global::<LoupeState>().set_closable(
         page == Page::LoupeDemo || (page == Page::Review && state.view == "loupe"),
     );
-    let (crumb_album, crumb_photo) = crumb_parts(app, state);
+    let (crumb_album, crumb_photo) = crumb_parts(app, &state);
     state.crumbs = navigation::crumbs(page, crumb_album.as_deref(), crumb_photo.as_deref());
     state.crumb_targets = crumb_targets(page);
     let rows: Vec<Breadcrumb> = state
@@ -1402,7 +1449,7 @@ fn set_page(app: &App, state: &mut ShellState, page: Page) {
         !(album_page && vw < conrod_view::layout::COMPACT_WIDTH),
     );
     app.global::<Shell>().set_albums_folded(!open);
-    apply_layout(app, state);
+    apply_layout(app, &mut state);
 }
 
 /// The panes for the page's mode, from the stored choices over the defaults.
@@ -1676,31 +1723,44 @@ fn land(app: &App, state: &mut ShellState, settled: bool) -> bool {
 /// A scan's live state turned terminal: open its Review from its own Scan
 /// screen, or offer the note elsewhere. This is the promise the Import sheet
 /// makes ("Review opens when the scan finishes").
-fn watch_scans(app: &App, state: &mut ShellState) {
+fn watch_scans(app: &App, shell: &Rc<RefCell<ShellState>>) {
     let live = app.global::<ScanLive>();
     let live_job = live.get_job_id() as i64;
     let scan_state = live.get_state().to_string();
     if live_job < 0 || scan_state.is_empty() {
         return;
     }
-    let previous = state.last_scan.replace((live_job, scan_state.clone()));
-    let Some((previous_job, previous_state)) = previous else {
-        return;
+    let page = {
+        let mut state = shell.borrow_mut();
+        let previous = state.last_scan.replace((live_job, scan_state.clone()));
+        let Some((previous_job, previous_state)) = previous else {
+            return;
+        };
+        let is_active = |s: &str| matches!(s, "starting" | "running" | "paused");
+        let is_done = |s: &str| matches!(s, "done" | "done_errors");
+        let transitioned_done = is_done(&scan_state)
+            && if previous_job == live_job {
+                is_active(&previous_state)
+            } else {
+                !is_done(&previous_state)
+            };
+        if !transitioned_done {
+            return;
+        }
+        state.page
     };
-    if previous_job != live_job || previous_state != "running" {
-        return;
-    }
     // Being on Scan means watching this album's run in this shell, since the
     // live payload carries one album at a time.
-    let job = if state.page == Page::Scan {
+    let job = if page == Page::Scan {
         Some(live_job)
     } else {
         None
     };
-    match navigation::after_scan(state.page, job, Some(live_job), &scan_state) {
+    match navigation::after_scan(page, job, Some(live_job), &scan_state) {
         AfterScan::Open => {
-            state.job = Some(live_job);
-            set_page(app, state, Page::Review);
+            shell.borrow_mut().job = Some(live_job);
+            app.global::<Shell>().set_job(live_job as i32);
+            set_page(app, shell, Page::Review);
         }
         AfterScan::Toast => {
             let album = conrod_view::i18n::t("This album", None, None);
@@ -1892,29 +1952,32 @@ fn install_whats_new(app: &App, shell: &Rc<RefCell<ShellState>>, snapshot: bool)
 /// theme and window controls, the crumbs and the toasts.
 fn install_shell(app: &App, shell: Rc<RefCell<ShellState>>) {
     {
-        let mut state = shell.borrow_mut();
-        let page = state.page;
-        set_page(app, &mut state, page);
-        let _ = state.prefs.flush();
+        let page = shell.borrow().page;
+        set_page(app, &shell, page);
+        let _ = shell.borrow_mut().prefs.flush();
     }
 
     {
         let weak = app.as_weak();
-        let state = shell.clone();
+        let shell = shell.clone();
         app.on_crumb_clicked(move |index| {
             let Some(app) = weak.upgrade() else {
                 return;
             };
-            let mut state = state.borrow_mut();
-            let Some(Some(page)) = state.crumb_targets.get(index.max(0) as usize).copied() else {
-                return;
+            let (page, current) = {
+                let state = shell.borrow();
+                let Some(Some(page)) = state.crumb_targets.get(index.max(0) as usize).copied()
+                else {
+                    return;
+                };
+                (page, state.page)
             };
-            if page == Page::Review && state.page == Page::Review {
-                set_review_view(&app, &mut state, hotkeys::View::Grid);
+            if page == Page::Review && current == Page::Review {
+                set_review_view(&app, &shell, hotkeys::View::Grid);
                 app.invoke_take_hotkeys();
                 return;
             }
-            set_page(&app, &mut state, page);
+            set_page(&app, &shell, page);
         });
     }
 
@@ -1924,44 +1987,47 @@ fn install_shell(app: &App, shell: Rc<RefCell<ShellState>>) {
         // with frames already read opens what those frames are for, Review.
         // Its "Resume scan" action still goes to Scan (`on_open_scan`).
         let weak = app.as_weak();
-        let state = shell.clone();
+        let shell = shell.clone();
         app.global::<Shell>().on_open_job(move |id| {
             let Some(app) = weak.upgrade() else {
                 return;
             };
             // Fresh rows first: the status this routing reads must be the
             // engine's now, not the list as it stood at start-up.
-            let mut state = state.borrow_mut();
-            refresh_albums(&app, &mut state, true);
-            let album = app
-                .global::<Shell>()
-                .get_albums()
-                .iter()
-                .find(|album| album.id == id);
-            let status = album
-                .as_ref()
-                .map(|album| album.status.to_string())
-                .unwrap_or_else(|| "done".to_string());
-            let total = album.as_ref().map_or(0, |album| album.total as i64);
-            let job = conrod_view::types::Job {
-                id: id as i64,
-                status,
-                total,
-                ..conrod_view::types::Job::default()
+            let target = {
+                let mut state = shell.borrow_mut();
+                refresh_albums(&app, &mut state, true);
+                let album = app
+                    .global::<Shell>()
+                    .get_albums()
+                    .iter()
+                    .find(|album| album.id == id);
+                let status = album
+                    .as_ref()
+                    .map(|album| album.status.to_string())
+                    .unwrap_or_else(|| "done".to_string());
+                let total = album.as_ref().map_or(0, |album| album.total as i64);
+                let job = conrod_view::types::Job {
+                    id: id as i64,
+                    status,
+                    total,
+                    ..conrod_view::types::Job::default()
+                };
+                let active = app.global::<Status>().get_active_job();
+                let target = conrod_view::navigation::open_job_page(
+                    Some(&job),
+                    (active >= 0).then_some(active as i64),
+                );
+                state.job = Some(id as i64);
+                state.view = "grid";
+                state.auto_page = false;
+                state.landed = true;
+                target
             };
-            let active = app.global::<Status>().get_active_job();
-            let target = conrod_view::navigation::open_job_page(
-                Some(&job),
-                (active >= 0).then_some(active as i64),
-            );
-            state.job = Some(id as i64);
-            state.view = "grid";
-            state.auto_page = false;
-            state.landed = true;
             app.global::<Shell>().set_job(id);
             set_page(
                 &app,
-                &mut state,
+                &shell,
                 if target == "Scan" {
                     Page::Scan
                 } else {
@@ -1976,31 +2042,35 @@ fn install_shell(app: &App, shell: Rc<RefCell<ShellState>>) {
         // resume-identify to Identify, an import that just started to Scan
         // (L36a). The album becomes the shell's job either way.
         let weak = app.as_weak();
-        let state = shell.clone();
+        let shell = shell.clone();
         app.global::<Shell>().on_open_scan(move |id| {
             let Some(app) = weak.upgrade() else { return };
-            let mut state = state.borrow_mut();
-            refresh_albums(&app, &mut state, true);
-            state.job = Some(id as i64);
-            state.auto_page = false;
-            state.landed = true;
+            {
+                let mut state = shell.borrow_mut();
+                refresh_albums(&app, &mut state, true);
+                state.job = Some(id as i64);
+                state.auto_page = false;
+                state.landed = true;
+            }
             app.global::<Shell>().set_job(id);
-            set_page(&app, &mut state, Page::Scan);
+            set_page(&app, &shell, Page::Scan);
         });
     }
 
     {
         let weak = app.as_weak();
-        let state = shell.clone();
+        let shell = shell.clone();
         app.global::<Shell>().on_open_identify(move |id| {
             let Some(app) = weak.upgrade() else { return };
-            let mut state = state.borrow_mut();
-            refresh_albums(&app, &mut state, true);
-            state.job = Some(id as i64);
-            state.auto_page = false;
-            state.landed = true;
+            {
+                let mut state = shell.borrow_mut();
+                refresh_albums(&app, &mut state, true);
+                state.job = Some(id as i64);
+                state.auto_page = false;
+                state.landed = true;
+            }
             app.global::<Shell>().set_job(id);
-            set_page(&app, &mut state, Page::Identify);
+            set_page(&app, &shell, Page::Identify);
         });
     }
 
@@ -2024,19 +2094,26 @@ fn install_shell(app: &App, shell: Rc<RefCell<ShellState>>) {
 
     {
         let weak = app.as_weak();
-        let state = shell.clone();
+        let shell = shell.clone();
         app.global::<Shell>().on_open_settings(move || {
             let Some(app) = weak.upgrade() else {
                 return;
             };
-            let mut state = state.borrow_mut();
-            state.auto_page = false;
-            state.landed = true;
-            if state.page != Page::Settings {
-                state.job = None;
+            let clear_job = {
+                let mut state = shell.borrow_mut();
+                state.auto_page = false;
+                state.landed = true;
+                if state.page != Page::Settings {
+                    state.job = None;
+                    true
+                } else {
+                    false
+                }
+            };
+            if clear_job {
                 app.global::<Shell>().set_job(-1);
             }
-            set_page(&app, &mut state, Page::Settings);
+            set_page(&app, &shell, Page::Settings);
         });
     }
 
@@ -2057,7 +2134,7 @@ fn install_shell(app: &App, shell: Rc<RefCell<ShellState>>) {
 
     {
         let weak = app.as_weak();
-        let state = shell.clone();
+        let shell = shell.clone();
         app.global::<Shell>().on_set_page(move |id| {
             let Some(app) = weak.upgrade() else {
                 return;
@@ -2065,10 +2142,12 @@ fn install_shell(app: &App, shell: Rc<RefCell<ShellState>>) {
             let Some(page) = Page::parse(&id) else {
                 return;
             };
-            let mut state = state.borrow_mut();
-            state.auto_page = false;
-            state.landed = true;
-            set_page(&app, &mut state, page);
+            {
+                let mut state = shell.borrow_mut();
+                state.auto_page = false;
+                state.landed = true;
+            }
+            set_page(&app, &shell, page);
         });
     }
 
@@ -2185,7 +2264,7 @@ fn install_shell(app: &App, shell: Rc<RefCell<ShellState>>) {
         // the shell's own switch: `set_review_view` moves the layout
         // mode and panes with it, so G/E/C and F6 keep working after.
         let weak = app.as_weak();
-        let state = shell.clone();
+        let shell = shell.clone();
         app.global::<Shell>().on_set_review_view(move |choice| {
             let Some(app) = weak.upgrade() else { return };
             let chosen = match choice.as_str() {
@@ -2193,8 +2272,7 @@ fn install_shell(app: &App, shell: Rc<RefCell<ShellState>>) {
                 "compare" => hotkeys::View::Compare,
                 _ => hotkeys::View::Grid,
             };
-            let mut state = state.borrow_mut();
-            set_review_view(&app, &mut state, chosen);
+            set_review_view(&app, &shell, chosen);
         });
     }
 
@@ -2367,28 +2445,22 @@ fn install_hotkeys(app: &App, shell: Rc<RefCell<ShellState>>) {
             return;
         };
         app.global::<Shell>().set_key_taken(true);
-        let mut state = shell.borrow_mut();
         match action {
-            // Raising or putting down a sheet runs the closing paths in
-            // `close_sheets`: a dialog answer and the What's new close both
-            // borrow the shell state, so this handler's borrow is dropped
-            // first (a `RefCell` already borrowed would panic).
-            hotkeys::Action::OpenImport => {
-                drop(state);
-                open_sheet(&app, "import");
-            }
+            // No `shell` borrow is held across Slint `invoke_*` callbacks or
+            // sheet/page transitions, so re-entrant handlers cannot panic.
+            hotkeys::Action::OpenImport => open_sheet(&app, "import"),
             hotkeys::Action::SelectAll => app.global::<GridState>().invoke_select_all(),
-            hotkeys::Action::CloseOverlays => {
-                drop(state);
-                close_overlays(&app, &shell);
+            hotkeys::Action::CloseOverlays => close_overlays(&app, &shell),
+            hotkeys::Action::ToggleHelp => toggle_shortcuts(&app),
+            hotkeys::Action::StepSize(delta) => step_size(&app, &shell, &page, &view, delta),
+            hotkeys::Action::TogglePanel(panel) => {
+                let mut state = shell.borrow_mut();
+                toggle_one_panel(&app, &mut state, panel);
             }
-            hotkeys::Action::ToggleHelp => {
-                drop(state);
-                toggle_shortcuts(&app);
+            hotkeys::Action::ToggleAllPanels => {
+                let mut state = shell.borrow_mut();
+                toggle_every_panel(&app, &mut state);
             }
-            hotkeys::Action::StepSize(delta) => step_size(&app, &mut state, &page, &view, delta),
-            hotkeys::Action::TogglePanel(panel) => toggle_one_panel(&app, &mut state, panel),
-            hotkeys::Action::ToggleAllPanels => toggle_every_panel(&app, &mut state),
             // On Review the arrows step from the body's selected frame —
             // the stacked grid's step there, the flat grid's in flat
             // mode — never from the flat grid's focused row, which is
@@ -2415,9 +2487,9 @@ fn install_hotkeys(app: &App, shell: Rc<RefCell<ShellState>>) {
                 app.global::<GridState>().invoke_toggle_selecting();
             }
             hotkeys::Action::Enter | hotkeys::Action::OpenViewer => {
-                open_viewer(&app, &mut state);
+                open_viewer(&app, &shell);
             }
-            hotkeys::Action::SetView(chosen) => set_review_view(&app, &mut state, chosen),
+            hotkeys::Action::SetView(chosen) => set_review_view(&app, &shell, chosen),
             // Compare's own keys, performed on its surface: the focused
             // pane's zoom, and the toggles every pane follows.
             hotkeys::Action::Compare(key) => {
@@ -2525,23 +2597,48 @@ fn close_overlays(app: &App, shell: &Rc<RefCell<ShellState>>) {
         app.invoke_take_hotkeys();
         return;
     }
-    let mut state = shell.borrow_mut();
-    if state.page == Page::Review && (state.view != "grid" || app.global::<Shell>().get_review_view() != "grid") {
-        set_review_view(app, &mut state, hotkeys::View::Grid);
-        app.invoke_take_hotkeys();
-    } else if state.page == Page::Review
-        && app.global::<ReviewBodyState>().get_stacked()
-        && app.global::<StacksState>().get_strip().row_count() > 0
-    {
-        drop(state);
-        app.global::<StacksState>().invoke_escape();
-    } else if let Some(previous) = state.back.pop().or_else(|| {
-        (state.page != Page::Library).then_some(Page::Library)
-    }) {
-        // Do not put the page we just left back on the back stack.
-        let history = std::mem::take(&mut state.back);
-        set_page(app, &mut state, previous);
-        state.back = history;
+    enum CloseAction {
+        Grid,
+        StackEscape,
+        Back(Page, Vec<Page>),
+        None,
+    }
+    let action = {
+        let mut state = shell.borrow_mut();
+        if state.page == Page::Review
+            && (state.view != "grid" || app.global::<Shell>().get_review_view() != "grid")
+        {
+            CloseAction::Grid
+        } else if state.page == Page::Review
+            && app.global::<ReviewBodyState>().get_stacked()
+            && app.global::<StacksState>().get_strip().row_count() > 0
+        {
+            CloseAction::StackEscape
+        } else if let Some(previous) = state
+            .back
+            .pop()
+            .or_else(|| (state.page != Page::Library).then_some(Page::Library))
+        {
+            // Do not put the page we just left back on the back stack.
+            let history = std::mem::take(&mut state.back);
+            CloseAction::Back(previous, history)
+        } else {
+            CloseAction::None
+        }
+    };
+    match action {
+        CloseAction::Grid => {
+            set_review_view(app, shell, hotkeys::View::Grid);
+            app.invoke_take_hotkeys();
+        }
+        CloseAction::StackEscape => {
+            app.global::<StacksState>().invoke_escape();
+        }
+        CloseAction::Back(previous, history) => {
+            set_page(app, shell, previous);
+            shell.borrow_mut().back = history;
+        }
+        CloseAction::None => {}
     }
 }
 
@@ -2575,7 +2672,7 @@ fn toggle_shortcuts(app: &App) {
 /// stored like the size slider's own steps (`conrod.cell.<kind>`) and
 /// published to the page that draws the grid, so the press is visible and
 /// not only remembered.
-fn step_size(app: &App, state: &mut ShellState, page: &str, view: &str, delta: i32) {
+fn step_size(app: &App, shell: &Rc<RefCell<ShellState>>, page: &str, view: &str, delta: i32) {
     let library = hotkeys::is_library(page);
     let kind = if library {
         "albums"
@@ -2584,9 +2681,12 @@ fn step_size(app: &App, state: &mut ShellState, page: &str, view: &str, delta: i
     } else {
         return;
     };
-    let width = conrod_view::layout::step_cell(state.prefs.cell(kind), delta as f64);
-    state.prefs.set_cell(kind, width);
-    let index = conrod_view::layout::cell_index(width);
+    let index = {
+        let mut state = shell.borrow_mut();
+        let width = conrod_view::layout::step_cell(state.prefs.cell(kind), delta as f64);
+        state.prefs.set_cell(kind, width);
+        conrod_view::layout::cell_index(width)
+    };
     if library {
         app.global::<LibraryState>()
             .invoke_cell_changed(index as f32);
@@ -2638,23 +2738,26 @@ fn apply_mark(app: &App, mark: hotkeys::Mark) {
 
 /// `G`/`E`/`C` and Space: React's Review view switch, with the layout mode
 /// that follows it.
-fn set_review_view(app: &App, state: &mut ShellState, chosen: hotkeys::View) {
-    if state.page != Page::Review {
-        return;
-    }
+fn set_review_view(app: &App, shell: &Rc<RefCell<ShellState>>, chosen: hotkeys::View) {
     let view = chosen.id();
-    if state.view == view && app.global::<Shell>().get_review_view() == view {
-        return;
+    {
+        let mut state = shell.borrow_mut();
+        if state.page != Page::Review {
+            return;
+        }
+        if state.view == view && app.global::<Shell>().get_review_view() == view {
+            return;
+        }
+        app.global::<ReviewTopState>().set_open_menu("".into());
+        state.view = view;
+        state.mode = layout_mode(state.page.id(), view);
+        app.global::<Shell>().set_review_view(view.into());
+        // The toolbar's View menu reads the same word, so it cannot lag the
+        // segmented control (or G/E/C) behind.
+        app.global::<ReviewTopState>().set_view(view.into());
+        // The loupe's Grid pill shows whenever the loupe is the open view.
+        app.global::<LoupeState>().set_closable(view == "loupe");
     }
-    app.global::<ReviewTopState>().set_open_menu("".into());
-    state.view = view;
-    state.mode = layout_mode(state.page.id(), view);
-    app.global::<Shell>().set_review_view(view.into());
-    // The toolbar's View menu reads the same word, so it cannot lag the
-    // segmented control (or G/E/C) behind.
-    app.global::<ReviewTopState>().set_view(view.into());
-    // The loupe's Grid pill shows whenever the loupe is the open view.
-    app.global::<LoupeState>().set_closable(view == "loupe");
     // The loupe and compare paint the album's frames, not the demo's burst:
     // a key (E/C) switches the view without a publish in between.
     if view != "grid" {
@@ -2666,14 +2769,21 @@ fn set_review_view(app: &App, state: &mut ShellState, chosen: hotkeys::View) {
     if view == "grid" {
         screens::review::grid_shown(app);
     }
-    apply_layout(app, state);
+    {
+        let mut state = shell.borrow_mut();
+        apply_layout(app, &mut state);
+    }
     app.invoke_take_hotkeys();
 }
 
 /// Space, Enter or E: the loupe over the grid, when the grid is what shows.
-fn open_viewer(app: &App, state: &mut ShellState) {
-    if state.page == Page::Review && state.view == "grid" {
-        set_review_view(app, state, hotkeys::View::Loupe);
+fn open_viewer(app: &App, shell: &Rc<RefCell<ShellState>>) {
+    let should_open = {
+        let state = shell.borrow();
+        state.page == Page::Review && state.view == "grid"
+    };
+    if should_open {
+        set_review_view(app, shell, hotkeys::View::Loupe);
     }
 }
 
@@ -3589,10 +3699,7 @@ mod tests {
     #[test]
     fn the_view_segmented_switches_through_the_shell_and_g_lives_after() {
         let (app, state, _) = shell_with_jobs(vec![]);
-        {
-            let mut state = state.borrow_mut();
-            set_page(&app, &mut state, Page::Review);
-        }
+        set_page(&app, &state, Page::Review);
         app.global::<Shell>().invoke_set_review_view("loupe".into());
         settle(&app);
         assert_eq!(app.global::<Shell>().get_review_view(), "loupe");
@@ -3605,7 +3712,7 @@ mod tests {
         assert!(app.global::<Shell>().get_strip_live());
         // G after the segmented pick: the old route left the layout mode
         // on Grid, so this press was dead. Now it returns to the grid.
-        set_review_view(&app, &mut state.borrow_mut(), hotkeys::View::Grid);
+        set_review_view(&app, &state, hotkeys::View::Grid);
         assert_eq!(app.global::<Shell>().get_review_view(), "grid");
         assert_eq!(app.global::<ReviewTopState>().get_view(), "grid");
         assert_eq!(state.borrow().mode, LayoutMode::Grid);
@@ -3620,11 +3727,8 @@ mod tests {
     #[test]
     fn review_loupe_has_one_filmstrip_hide_state() {
         let (app, state, _) = shell_with_jobs(vec![]);
-        {
-            let mut state = state.borrow_mut();
-            set_page(&app, &mut state, Page::Review);
-            set_review_view(&app, &mut state, hotkeys::View::Loupe);
-        }
+        set_page(&app, &state, Page::Review);
+        set_review_view(&app, &state, hotkeys::View::Loupe);
         sync_loupe_strip(&app, &mut state.borrow_mut());
         let loupe = app.global::<LoupeState>();
         let shell = app.global::<Shell>();

@@ -119,6 +119,11 @@ impl Lru {
         self.entries.is_empty()
     }
 
+    /// Whether `key` is held, without changing its recency.
+    pub fn contains(&self, key: Key) -> bool {
+        self.entries.contains_key(&key)
+    }
+
     fn stamp(&mut self, key: Key, picture: Arc<Picture>) {
         self.tick += 1;
         let tick = self.tick;

@@ -204,6 +204,9 @@ pub fn reduced_size(width: u32, height: u32, k: u32) -> (u32, u32) {
 /// stands for a whole box, so a position in the picture divided by `k` is
 /// the position in the reduced picture.
 pub fn reduce(rgb: &[u8], width: u32, height: u32, k: u32) -> Vec<u8> {
+    if width == 0 || height == 0 {
+        return Vec::new();
+    }
     let k = k.max(1) as usize;
     if k == 1 {
         return rgb.to_vec();
@@ -214,9 +217,9 @@ pub fn reduce(rgb: &[u8], width: u32, height: u32, k: u32) -> Vec<u8> {
     for ry in 0..h {
         for rx in 0..w {
             let mut acc = [0.0f32; 3];
-            for y in (ry * k..(ry + 1) * k).map(|y| y.min(height - 1)) {
+            for y in (ry * k..(ry + 1) * k).map(|y| y.min(height.saturating_sub(1))) {
                 let row = &rgb[y * width * 3..(y + 1) * width * 3];
-                for x in (rx * k..(rx + 1) * k).map(|x| x.min(width - 1)) {
+                for x in (rx * k..(rx + 1) * k).map(|x| x.min(width.saturating_sub(1))) {
                     for (channel, a) in acc.iter_mut().enumerate() {
                         *a += f32::from(row[x * 3 + channel]);
                     }
@@ -271,10 +274,14 @@ pub fn prepare(
     max_texture: u32,
 ) -> Result<Picture, String> {
     let image = decode(bytes)?;
+    let (w0, h0) = image.dimensions();
+    if w0 == 0 || h0 == 0 {
+        return Err("empty image".to_string());
+    }
     let image = match px {
         Some(px) => {
-            let (width, height) = fit_size(image.width(), image.height(), px);
-            if (width, height) == (image.width(), image.height()) {
+            let (width, height) = fit_size(w0, h0, px);
+            if (width, height) == (w0, h0) {
                 image
             } else {
                 image.resize_exact(width, height, FilterType::Triangle)
@@ -283,6 +290,9 @@ pub fn prepare(
         None => image,
     };
     let (width, height) = image.dimensions();
+    if width == 0 || height == 0 {
+        return Err("empty image".to_string());
+    }
     let mut rgb = image.into_rgb8().into_raw();
     let icc = read_jpeg_icc(bytes);
     if let Err(error) = transform(&mut rgb, icc.as_deref(), target) {

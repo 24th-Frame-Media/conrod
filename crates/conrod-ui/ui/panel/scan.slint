@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// The Scan page, split lane L47a, redesigned as direction A ("Studio") in
-// L80: a compact header row (the stage the run is on, its album and counts,
-// the state pill, Pause/Stop and the overall bar), a three-column body —
-// the pipeline as a vertical stage list on the left, the worker lanes'
-// contact sheet in the centre, throughput / pools / reading rail on the
-// right — and the recent strip with the Details fold (the flowchart) at the
-// bottom. The notice cards (queued, stopped, done, failed) are unchanged.
+// The Scan page, split lane L47a, redesigned as a two-column Studio Bench:
+// a compact header row (the stage the run is on, its album and counts,
+// the state pill, Pause/Stop and the overall bar), a left rail carrying the
+// vertical stage list, throughput, worker pools and reading summary, and a
+// wide main bench with the worker lanes' contact sheet and the recent strip,
+// with the Details fold (the flowchart) at the bottom. The notice cards
+// (queued, stopped, done, failed) are unchanged.
 //
 // React is the content reference (`Scan.tsx`, `Ingest.tsx:401-541`) and the
 // look follows the shared tokens in `theme.slint`; the controller in
 // `src/screens/scan.rs` fills every model from the ported conrod-view logic.
-// Below 1080 px the rail drops under the body; below 700 px the stage list
+// Below 960 px the rail drops under the body; below 548 px the stage list
 // narrows to a dot-and-number column. The page scrolls, so the 900x620
 // minimum window loses nothing. With no run at all the page is the idle
 // empty state: one sentence and the way back to the Library.
@@ -19,12 +19,11 @@
 import { RunProgress, DetailsHeader } from "run-controls.slint";
 import { Theme } from "../theme.slint";
 import {
-    Button, ButtonKind, EmptyState, Icon, Loading, LoadingSize, ScrollPane,
+    Button, ButtonKind, EmptyState, Icon, Loading, LoadingSize, ScrollPane, TipArea,
 } from "../controls.slint";
-import { ScanFlow } from "scan-flow.slint";
+import { ScanFlow, ScanFlowState } from "scan-flow.slint";
 import { ScanRecentStrip, ScanWorkers, ScanWorkersState } from "scan-workers.slint";
 import { WorkerPanel } from "worker-panel.slint";
-import { FrameDetailCard, IdentifyDetailState } from "identify-detail.slint";
 
 /// One figure in the "Found so far" line.
 export struct ScanFoundRow {
@@ -35,6 +34,9 @@ export struct ScanFoundRow {
 
 /// One numbered step of the run.
 export struct ScanStepRow {
+    /// Stage filter id when clickable, or "" when non-filterable.
+    key: string,
+    selected: bool,
     number: string,
     name: string,
     state: string,
@@ -137,6 +139,17 @@ export global ScanState {
     in-out property <bool> details-open: false;
     in-out property <string> last-action;
 
+    /// Scan-scoped frame inspector (never mutates IdentifyDetailState or DetailsFold).
+    in-out property <bool> inspected-open: false;
+    in-out property <string> inspected-file;
+    in-out property <string> inspected-verdict;
+    in-out property <string> inspected-verdict-tone;
+    in-out property <string> inspected-score;
+    in-out property <string> inspected-timing;
+    in-out property <bool> inspected-has-image: false;
+    in-out property <image> inspected-image;
+    in-out property <[ScanFoundRow]> inspected-facts;
+
     callback pause();
     callback resume();
     callback stop();
@@ -147,6 +160,7 @@ export global ScanState {
     callback unqueue(int);
     callback resume-stage(string);
     callback undo-skip(string);
+    callback close-inspected();
 }
 
 // A round mark: a tick for a finished run, a cross for a failure, an hourglass
@@ -155,14 +169,15 @@ component Mark inherits Rectangle {
     in property <string> tone: "queued";
     property <bool> bad: root.tone == "error";
     property <bool> done: root.tone == "done";
+    property <color> ink: root.bad ? Theme.warn-red
+        : root.done ? Theme.ok-green
+        : Theme.warn-yellow;
     width: 36px;
     height: 36px;
     border-radius: 18px;
     background: transparent;
     border-width: 1px;
-    border-color: root.bad ? Theme.warn-red.mix(transparent, 0.65)
-        : root.done ? Theme.ok-green.mix(transparent, 0.65)
-        : Theme.ok-green.mix(transparent, 0.65);
+    border-color: root.ink.mix(transparent, 0.65);
     Icon {
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
@@ -170,7 +185,7 @@ component Mark inherits Rectangle {
         source: root.done ? @image-url("../icons/check.svg")
             : root.bad ? @image-url("../icons/x.svg")
             : @image-url("../icons/hourglass.svg");
-        tint: root.bad ? Theme.warn-red : Theme.ok-green;
+        tint: root.ink;
     }
 }
 
@@ -193,6 +208,7 @@ component NoticeCard inherits Rectangle {
         }
         VerticalLayout {
             horizontal-stretch: 1;
+            min-width: 0px;
             spacing: 2px;
             Text {
                 text: ScanState.notice-title;
@@ -260,6 +276,7 @@ component HeaderCard inherits Rectangle {
             cross-axis-alignment: center;
             VerticalLayout {
                 horizontal-stretch: 1;
+                min-width: 0px;
                 spacing: 2px;
                 Text {
                     overflow: elide;
@@ -368,6 +385,7 @@ component HeaderCard inherits Rectangle {
             }
             Text {
                 horizontal-stretch: 1;
+                min-width: 0px;
                 text: ScanState.review-note;
                 color: Theme.text-secondary;
                 font-size: Theme.font-sm;
@@ -378,34 +396,56 @@ component HeaderCard inherits Rectangle {
 }
 
 // One stage in the left column: its state dot, name and count line, and its
-// number at the right edge. The stage the run is on carries the hover plate.
-// At the narrowest width (`mini`) only the dot and the number survive.
+// number at the right edge. Selecting a filterable stage marks it with an
+// amber bar and narrows the worker grid to that stage. At the narrowest
+// width (`mini`) only the dot and the number survive.
 component StageRow inherits Rectangle {
     in property <ScanStepRow> step;
     in property <bool> mini: false;
+    property <bool> filterable: root.step.key != "";
 
     height: root.mini ? 44px : 40px;
     border-radius: Theme.radius-sm;
-    background: root.step.state == "active" ? Theme.hover : transparent;
+    background: root.step.selected ? Theme.selection
+        : root.step.state == "active" ? Theme.hover
+        : area.has-hover && root.filterable ? Theme.hover-veil
+        : transparent;
     opacity: root.step.off ? 0.55 : 1;
-    accessible-role: AccessibleRole.groupbox;
+    accessible-role: button;
     accessible-label: root.step.name + (root.step.detail != "" ? ", " + root.step.detail : "");
+    accessible-action-default => {
+        if (root.filterable) {
+            ScanFlowState.set-filter(root.step.selected ? "" : root.step.key);
+        }
+    }
+
+    if root.step.selected: Rectangle {
+        x: 0px;
+        y: 4px;
+        width: 2px;
+        height: parent.height - 8px;
+        border-radius: 1px;
+        background: Theme.accent;
+    }
 
     if root.mini: VerticalLayout {
         x: 0;
-        y: 6px;
+        y: 0;
         width: 100%;
+        height: 100%;
         spacing: 4px;
         alignment: center;
-        Rectangle {
-            width: 8px;
-            height: 8px;
-            border-radius: 4px;
-            x: (parent.width - self.width) / 2;
-            background: root.step.state == "done" ? Theme.ok-green
-                : root.step.state == "active" ? Theme.accent
-                : root.step.state == "failed" ? Theme.warn-red
-                : Theme.text-muted;
+        HorizontalLayout {
+            alignment: center;
+            Rectangle {
+                width: 8px;
+                height: 8px;
+                border-radius: 4px;
+                background: root.step.state == "done" ? Theme.ok-green
+                    : root.step.state == "active" ? Theme.accent
+                    : root.step.state == "failed" ? Theme.warn-red
+                    : Theme.text-muted;
+            }
         }
         Text {
             height: 12px;
@@ -413,6 +453,7 @@ component StageRow inherits Rectangle {
             color: Theme.text-muted;
             font-size: Theme.font-xs;
             horizontal-alignment: center;
+            vertical-alignment: center;
         }
     }
     if !root.mini: HorizontalLayout {
@@ -431,11 +472,12 @@ component StageRow inherits Rectangle {
         }
         VerticalLayout {
             horizontal-stretch: 1;
+            min-width: 0px;
             spacing: 0px;
             Text {
                 height: 16px;
                 text: root.step.name;
-                color: root.step.state == "active" ? Theme.text
+                color: root.step.state == "active" || root.step.selected ? Theme.text
                     : root.step.state == "failed" ? Theme.warn-red
                     : Theme.text-secondary;
                 font-size: Theme.font-sm;
@@ -459,6 +501,15 @@ component StageRow inherits Rectangle {
             color: Theme.text-muted;
             font-size: Theme.font-xs;
             vertical-alignment: center;
+        }
+    }
+    area := TipArea {
+        words: root.mini ? root.step.name : "";
+        mouse-cursor: root.filterable ? MouseCursor.pointer : MouseCursor.default;
+        clicked => {
+            if (root.filterable) {
+                ScanFlowState.set-filter(root.step.selected ? "" : root.step.key);
+            }
         }
     }
 }
@@ -640,9 +691,9 @@ component HoldsRow inherits FlexboxLayout {
 
 // The album waiting behind this one, with its own way out of the line.
 component QueueLock inherits Rectangle {
-    height: 32px;
+    height: max(32px, body.preferred-height);
     background: transparent;
-    HorizontalLayout {
+    body := HorizontalLayout {
         width: 100%;
         spacing: Theme.space-2;
         alignment: start;
@@ -652,10 +703,13 @@ component QueueLock inherits Rectangle {
             tint: Theme.text-muted;
         }
         Text {
+            horizontal-stretch: 1;
+            min-width: 0px;
             text: ScanState.queue-line;
             color: Theme.text-secondary;
             font-size: Theme.font-xs;
             vertical-alignment: center;
+            wrap: word-wrap;
         }
         for row in ScanState.queue: Button {
             text: row.action;
@@ -690,6 +744,7 @@ component BannerCard inherits Rectangle {
         Mark { tone: root.tone; }
         VerticalLayout {
             horizontal-stretch: 1;
+            min-width: 0px;
             spacing: 2px;
             Text {
                 text: root.heading;
@@ -732,16 +787,128 @@ component DetailsFold inherits VerticalLayout {
     }
 }
 
-// The centre of the body: the worker lanes' contact sheet. A picked frame
-// opens its own page here, as React's picked detail replaces the grid. The
-// rail is no longer part of this section: the page's right column (or the
-// row under the body) carries it.
+// Scan-scoped frame inspector: opens inside the workers area without
+// mutating IdentifyDetailState, IdentifyState, or DetailsFold.
+component ScanFrameInspector inherits Rectangle {
+    height: body.preferred-height + 2 * Theme.space-4;
+    border-radius: Theme.radius-lg;
+    border-width: 1px;
+    border-color: Theme.border;
+    background: Theme.surface;
+    accessible-role: AccessibleRole.groupbox;
+    accessible-label: ScanState.inspected-file != "" ? ScanState.inspected-file : @tr("Frame inspector");
+
+    body := VerticalLayout {
+        x: Theme.space-4;
+        y: Theme.space-4;
+        width: parent.width - 2 * Theme.space-4;
+        spacing: Theme.space-3;
+
+        HorizontalLayout {
+            spacing: Theme.space-3;
+            cross-axis-alignment: center;
+            Button {
+                text: @tr("Back to workers");
+                kind: ButtonKind.ghost;
+                clicked => { ScanState.close-inspected(); }
+            }
+            Text {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                text: ScanState.inspected-file;
+                color: Theme.text;
+                font-size: Theme.font-md;
+                font-weight: Theme.weight-semibold;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            if ScanState.inspected-verdict != "": Rectangle {
+                height: 22px;
+                width: verdict-label.preferred-width + 2 * Theme.space-2;
+                border-radius: Theme.radius-sm;
+                border-width: 1px;
+                border-color: ScanState.inspected-verdict-tone == "sharp" ? Theme.ok-green.mix(transparent, 0.55)
+                    : ScanState.inspected-verdict-tone == "soft" ? Theme.warn-yellow.mix(transparent, 0.55)
+                    : ScanState.inspected-verdict-tone == "blurred" ? Theme.warn-red.mix(transparent, 0.55)
+                    : Theme.border-strong;
+                background: Theme.raised;
+                verdict-label := Text {
+                    x: Theme.space-2;
+                    width: parent.width - 2 * Theme.space-2;
+                    height: 100%;
+                    text: ScanState.inspected-verdict;
+                    color: ScanState.inspected-verdict-tone == "sharp" ? Theme.ok-green
+                        : ScanState.inspected-verdict-tone == "soft" ? Theme.warn-yellow
+                        : ScanState.inspected-verdict-tone == "blurred" ? Theme.warn-red
+                        : Theme.text-secondary;
+                    font-size: Theme.font-xs;
+                    font-weight: Theme.weight-medium;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
+        Rectangle {
+            width: 100%;
+            height: 280px;
+            border-radius: Theme.radius-md;
+            border-width: 1px;
+            border-color: Theme.border;
+            background: #0b0b0b;
+            clip: true;
+            if ScanState.inspected-has-image: Image {
+                width: 100%;
+                height: 100%;
+                source: ScanState.inspected-image;
+                image-fit: contain;
+            }
+            if !ScanState.inspected-has-image: Text {
+                width: 100%;
+                height: 100%;
+                text: @tr("No preview available yet");
+                color: Theme.text-muted;
+                font-size: Theme.font-sm;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+
+        if ScanState.inspected-score != "" || ScanState.inspected-timing != "": HorizontalLayout {
+            spacing: Theme.space-4;
+            cross-axis-alignment: center;
+            if ScanState.inspected-score != "": Text {
+                text: ScanState.inspected-score;
+                color: Theme.accent;
+                font-size: Theme.font-md;
+                vertical-alignment: center;
+            }
+            if ScanState.inspected-timing != "": Text {
+                text: ScanState.inspected-timing;
+                color: Theme.text-secondary;
+                font-size: Theme.font-xs;
+                vertical-alignment: center;
+            }
+        }
+
+        if ScanState.inspected-facts.length > 0: VerticalLayout {
+            spacing: Theme.space-1;
+            for fact in ScanState.inspected-facts: RailKv {
+                label: fact.label;
+                value: fact.value;
+                dim-value: fact.zero;
+            }
+        }
+    }
+}
+
+// The main bench: the worker lanes' contact sheet, or the Scan-scoped frame
+// inspector when a worker or recent frame is picked.
 component WorkersSection inherits VerticalLayout {
     spacing: Theme.space-4;
-    if IdentifyDetailState.picked == "frame": FrameDetailCard {
+    if ScanState.inspected-open: ScanFrameInspector {
         width: 100%;
     }
-    if IdentifyDetailState.picked != "frame": ScanWorkers {
+    if !ScanState.inspected-open: ScanWorkers {
         width: 100%;
     }
 }
@@ -763,10 +930,10 @@ component LivePage inherits Rectangle {
             width: min(parent.width - 2 * Theme.space-5, 1680px);
             height: max(stack.preferred-height, parent.height);
             background: transparent;
-            // The three-column body holds from 1080 px of page width; under
-            // it the rail drops under the body. Keep stage names visible
-            // while a 360 px worker header and a full stage column fit.
-            property <bool> wide: self.width >= 1080px;
+            // Two-column Studio Bench layout from 960 px of page width; under
+            // it the rail drops under the body. Below 548 px the stage list
+            // narrows to a dot-and-number column.
+            property <bool> wide: self.width >= 960px;
             property <bool> mini: self.width < 548px;
             stack := VerticalLayout {
                 x: 0;
@@ -795,15 +962,32 @@ component LivePage inherits Rectangle {
                     primary-action: true;
                     acted => { ScanState.review(); }
                 }
-                // The body: stages left, the lanes' contact sheet centre,
-                // the rail right. Narrower pages stack the rail under.
+                // Two-column Studio Bench: left 224 px column holds the stage
+                // list and rail cards; right main column owns the worker lanes,
+                // recent strip and Details fold. Narrower pages stack the rail
+                // below.
                 if column.wide: HorizontalLayout {
                     width: 100%;
-                    spacing: Theme.space-3;
+                    spacing: Theme.space-4;
                     cross-axis-alignment: start;
-                    StageListCard { width: 200px; }
-                    WorkersSection { horizontal-stretch: 1; }
-                    RailColumn { width: 224px; }
+                    VerticalLayout {
+                        width: 224px;
+                        spacing: Theme.space-3;
+                        StageListCard { width: 100%; }
+                        ThroughputCard {}
+                        WorkerPanel { width: 100%; }
+                        ReadingCard {}
+                    }
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        spacing: Theme.space-4;
+                        WorkersSection { width: 100%; }
+                        if ScanWorkersState.has-recent: ScanRecentStrip {
+                            width: 100%;
+                        }
+                        DetailsFold {}
+                    }
                 }
                 if !column.wide: VerticalLayout {
                     width: 100%;
@@ -813,20 +997,21 @@ component LivePage inherits Rectangle {
                         spacing: Theme.space-3;
                         cross-axis-alignment: start;
                         StageListCard {
-                            width: column.mini ? 48px : column.width < 700px ? 176px : 156px;
+                            width: column.mini ? 48px : 176px;
                             mini: column.mini;
                         }
-                        WorkersSection { horizontal-stretch: 1; }
+                        WorkersSection {
+                            horizontal-stretch: 1;
+                            min-width: 0px;
+                        }
+                    }
+                    if ScanWorkersState.has-recent: ScanRecentStrip {
+                        width: 100%;
                     }
                     if column.width >= 700px: RailRow { width: 100%; }
                     if column.width < 700px: RailColumn { width: 100%; }
+                    DetailsFold {}
                 }
-                // The strip is instantiated only once decoded frames exist,
-                // so an empty strip leaves no void in the stack.
-                if ScanWorkersState.has-recent: ScanRecentStrip {
-                    width: 100%;
-                }
-                DetailsFold {}
             }
         }
     }

@@ -12,6 +12,8 @@
 //! produce the header's count and time left, and `progress_words`/`stage_state`
 //! own the wording. The Slint tree only lays the strings out.
 
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -40,12 +42,17 @@ use conrod_view::types::{
 
 use crate::bridge::exec::Exec;
 use crate::{
-    App, AppState, ScanFailedRow, ScanFoundRow, ScanHoldRow, ScanLive, ScanQueueRow, ScanState,
-    ScanStepRow, Shell,
+    App, AppState, ScanFailedRow, ScanFlowState, ScanFoundRow, ScanHoldRow, ScanLive, ScanQueueRow,
+    ScanState, ScanStepRow, Shell,
 };
 use serde_json::{json, Value};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+
+thread_local! {
+    static FOLLOW_TIMERS: RefCell<Vec<slint::Timer>> = const { RefCell::new(Vec::new()) };
+    static ACTIVE_JOB_ID: Cell<i64> = const { Cell::new(-1) };
+}
 
 /// Fill the page's model and wire its controls. `state` is `--state`: a notice
 /// name (`queued`, `stopped`, `done`, `error`), the running fixture (`running`),
@@ -61,7 +68,10 @@ pub fn install(app: &App, state: Option<&str>, exec: Rc<RefCell<Option<Exec>>>, 
             "queued" => show_queued(app),
             "stopped" => show_stopped_notice(
                 app,
+                4,
                 crate::bridge::mock::FIXTURE_ALBUM_SUMMER,
+                119,
+                340,
                 35,
                 222,
                 false,
@@ -84,6 +94,7 @@ pub fn install(app: &App, state: Option<&str>, exec: Rc<RefCell<Option<Exec>>>, 
 /// counts, no stages, no worker lanes. The follow loop fills a live page only
 /// from a real `ScanLive`.
 fn show_idle(app: &App) {
+    ACTIVE_JOB_ID.with(|cell| cell.set(-1));
     let scan = app.global::<ScanState>();
     scan.set_mode("idle".into());
     clear_notice(&scan);
@@ -203,18 +214,19 @@ fn clear_live(scan: &ScanState) {
     scan.set_summary_title("".into());
     scan.set_summary_note("".into());
     scan.set_details_open(false);
+    scan.set_inspected_open(false);
+    scan.set_inspected_file("".into());
+    scan.set_inspected_verdict("".into());
+    scan.set_inspected_verdict_tone("".into());
+    scan.set_inspected_score("".into());
+    scan.set_inspected_timing("".into());
+    scan.set_inspected_has_image(false);
+    scan.set_inspected_image(slint::Image::default());
+    scan.set_inspected_facts(model(Vec::new()));
 }
 
-fn show_queued(app: &App) {
-    let job = Job {
-        id: 4,
-        label: crate::bridge::mock::FIXTURE_ALBUM_SUMMER.into(),
-        status: "queued".into(),
-        total: 340,
-        done: 0,
-        ..Default::default()
-    };
-    let view = notice_view(&job, "queued", Some(2), 0, Vec::new());
+fn show_queued_notice(app: &App, job: &Job, queue_position: Option<i64>) {
+    let view = notice_view(job, "queued", queue_position, 0, Vec::new());
     let scan = app.global::<ScanState>();
     scan.set_mode("notice".into());
     clear_notice(&scan);
@@ -239,23 +251,45 @@ fn show_queued(app: &App) {
     scan.set_notice_note(note.into());
     scan.set_notice_remove(true);
     scan.set_notice_library(true);
-    scan.set_album(job.label.into());
+    scan.set_album(job.label.clone().into());
     scan.set_done_count(job.done as i32);
     scan.set_total_count(job.total as i32);
     scan.set_percent(percent(job.done as f64, job.total as f64) as i32);
 }
 
-fn show_stopped_notice(app: &App, album: &str, percent: i64, left: i64, indexed: bool) {
+fn show_queued(app: &App) {
     let job = Job {
         id: 4,
+        label: crate::bridge::mock::FIXTURE_ALBUM_SUMMER.into(),
+        status: "queued".into(),
+        total: 340,
+        done: 0,
+        ..Default::default()
+    };
+    show_queued_notice(app, &job, Some(2));
+}
+
+#[allow(clippy::too_many_arguments)]
+fn show_stopped_notice(
+    app: &App,
+    job_id: i64,
+    album: &str,
+    done: i64,
+    total: i64,
+    percent: i64,
+    left: i64,
+    indexed: bool,
+) {
+    let job = Job {
+        id: job_id,
         label: album.into(),
         status: if indexed {
             "indexed".into()
         } else {
             "stopped".into()
         },
-        total: 340,
-        done: ((340 * percent) / 100).max(0),
+        total: total.max(0),
+        done: done.max(0),
         ..Default::default()
     };
     let scan = app.global::<ScanState>();
@@ -300,16 +334,8 @@ fn show_stopped_notice(app: &App, album: &str, percent: i64, left: i64, indexed:
     scan.set_percent(percent as i32);
 }
 
-fn show_done(app: &App) {
-    let job = Job {
-        id: 1,
-        label: crate::bridge::mock::FIXTURE_ALBUM_CHALLENGE.into(),
-        status: "done".into(),
-        total: 1284,
-        done: 1284,
-        ..Default::default()
-    };
-    let view = notice_view(&job, "done", None, 0, Vec::new());
+fn show_done_notice(app: &App, job: &Job) {
+    let view = notice_view(job, "done", None, 0, Vec::new());
     let scan = app.global::<ScanState>();
     scan.set_mode("notice".into());
     clear_notice(&scan);
@@ -323,13 +349,53 @@ fn show_done(app: &App) {
         )
         .into(),
     );
-    scan.set_notice_note(write_promise_for(Some(&job), None).into());
+    scan.set_notice_note(write_promise_for(Some(job), None).into());
     scan.set_notice_review(true);
     scan.set_notice_library(true);
-    scan.set_album(job.label.into());
+    scan.set_album(job.label.clone().into());
     scan.set_done_count(job.done as i32);
     scan.set_total_count(job.total as i32);
     scan.set_percent(if view.terminal { 100 } else { 0 });
+}
+
+fn show_done(app: &App) {
+    let job = Job {
+        id: 1,
+        label: crate::bridge::mock::FIXTURE_ALBUM_CHALLENGE.into(),
+        status: "done".into(),
+        total: 1284,
+        done: 1284,
+        ..Default::default()
+    };
+    show_done_notice(app, &job);
+}
+
+fn show_error_notice(app: &App, job: &Job, status: Option<&Status>) {
+    let failure = scan_failure_for(Some(job), None, status, None);
+    let scan = app.global::<ScanState>();
+    scan.set_mode("notice".into());
+    clear_notice(&scan);
+    scan.set_notice_tone("error".into());
+    scan.set_notice_job(job.id as i32);
+    if let Some(failure) = failure {
+        let title = if failure.label.is_empty() {
+            failure.title.clone()
+        } else {
+            format!("{} · {}", failure.title, failure.label)
+        };
+        scan.set_notice_title(title.into());
+        scan.set_notice_note(failure.message.into());
+    } else {
+        scan.set_notice_title(translate("The scan did not finish").into());
+    }
+    scan.set_notice_retry(true);
+    scan.set_notice_resume(true);
+    scan.set_notice_resume_label(translate("Resume").into());
+    scan.set_notice_library(true);
+    scan.set_album(job.label.clone().into());
+    scan.set_done_count(job.done as i32);
+    scan.set_total_count(job.total as i32);
+    scan.set_percent(percent(job.done as f64, job.total as f64) as i32);
 }
 
 fn show_error(app: &App) {
@@ -352,30 +418,7 @@ fn show_error(app: &App) {
         }],
         ..Default::default()
     };
-    let failure = scan_failure_for(Some(&job), None, Some(&status), None);
-    let scan = app.global::<ScanState>();
-    scan.set_mode("notice".into());
-    clear_notice(&scan);
-    scan.set_notice_tone("error".into());
-    scan.set_notice_job(job.id as i32);
-    if let Some(failure) = failure {
-        let title = if failure.label.is_empty() {
-            failure.title.clone()
-        } else {
-            format!("{} · {}", failure.title, failure.label)
-        };
-        scan.set_notice_title(title.into());
-        scan.set_notice_note(failure.message.into());
-    } else {
-        scan.set_notice_title(translate("The scan did not finish").into());
-    }
-    scan.set_notice_resume(true);
-    scan.set_notice_resume_label(translate("Resume").into());
-    scan.set_notice_library(true);
-    scan.set_album(job.label.into());
-    scan.set_done_count(job.done as i32);
-    scan.set_total_count(job.total as i32);
-    scan.set_percent(percent(job.done as f64, job.total as f64) as i32);
+    show_error_notice(app, &job, Some(&status));
 }
 
 fn stage(
@@ -604,7 +647,9 @@ fn apply_progress(
     let left = if phase == "done" || phase == "stopped" {
         None
     } else {
-        Some(left_words(Some(&eta_label(eta, stable))))
+        eta.filter(|value| value.is_finite())
+            .filter(|_| stable)
+            .map(|_| left_words(Some(&eta_label(eta, stable))))
     };
     let sentence = hero_sentence(
         Some(&current_step),
@@ -666,6 +711,10 @@ fn apply_progress(
             }
         })
         .collect();
+    if progress.job_id > 0 {
+        ACTIVE_JOB_ID.with(|cell| cell.set(progress.job_id));
+    }
+    let active_filter = app.global::<ScanFlowState>().get_filter().to_string();
     let base_steps = photo_steps(Some(&nodes), StepMode::Import);
     let steps: Vec<ScanStepRow> = step_strip_states(&base_steps, Some(current))
         .into_iter()
@@ -681,7 +730,15 @@ fn apply_progress(
                 .find(|stage| stage.id == step.id)
                 .map(|stage| stage_detail(stage, &step.state, step.off))
                 .unwrap_or_default();
+            let key = if step.off || matches!(step.id.as_str(), "group" | "pick" | "done") {
+                String::new()
+            } else {
+                step.id.clone()
+            };
+            let selected = !key.is_empty() && key == active_filter;
             ScanStepRow {
+                key: key.into(),
+                selected,
                 number: format!("{:02}", i + 1).into(),
                 name: step.name.into(),
                 state: step.state.into(),
@@ -733,6 +790,25 @@ fn apply_progress(
             )
             .into(),
         });
+    } else {
+        let albums = app.global::<Shell>().get_albums();
+        for queued_id in app.global::<crate::Status>().get_queue().iter() {
+            let label = albums
+                .iter()
+                .find(|row| row.id == queued_id)
+                .map(|row| row.label.to_string())
+                .unwrap_or_else(|| format!("Album {queued_id}"));
+            queue.push(ScanQueueRow {
+                id: queued_id,
+                action: conrod_view::i18n::t(
+                    "Remove {album}",
+                    Some(&[("album", label.clone())]),
+                    None,
+                )
+                .into(),
+                label: label.into(),
+            });
+        }
     }
     let queue_line = queue.first().map_or_else(String::new, |first| {
         conrod_view::i18n::t(
@@ -871,7 +947,10 @@ fn apply_progress(
         .into(),
     );
     scan.set_paused(paused);
-    scan.set_live(phase != "idle");
+    scan.set_live(matches!(
+        phase,
+        "starting" | "scan" | "group" | "pick" | "vision" | "peaks"
+    ));
     scan.set_starting(phase == "starting");
     scan.set_fraction(if phase == "done" {
         1.0
@@ -889,11 +968,13 @@ fn apply_progress(
     // (The found row's column count is the card's own width measure in
     // scan.slint: 7 wide, 4 wrapping to a second row when narrow.)
     super::scan_workers::update_rows(scan.get_steps(), steps, |rows| scan.set_steps(rows));
-    scan.set_holds(model(holds));
-    scan.set_queue(model(queue));
+    super::scan_workers::update_rows(scan.get_holds(), holds, |rows| scan.set_holds(rows));
+    super::scan_workers::update_rows(scan.get_queue(), queue, |rows| scan.set_queue(rows));
     scan.set_queue_line(queue_line.into());
     scan.set_has_queue(scan.get_queue().row_count() != 0);
-    scan.set_failed(model(failed_rows));
+    super::scan_workers::update_rows(scan.get_failed(), failed_rows, |rows| {
+        scan.set_failed(rows)
+    });
     scan.set_failed_note(failed_note.into());
     scan.set_has_failed(scan.get_failed().row_count() > 0);
     scan.set_has_summary(has_summary);
@@ -913,6 +994,7 @@ fn follow_live(app: &App, clear_on_idle: bool) {
     let started: Arc<Mutex<Option<f64>>> = Arc::new(Mutex::new(None));
     let applied = Rc::new(Cell::new(false));
     let last_job = Rc::new(Cell::new(-1));
+    let fingerprint = Rc::new(Cell::new(0u64));
     let clock = std::time::Instant::now();
     let timer = slint::Timer::default();
     timer.start(
@@ -923,12 +1005,13 @@ fn follow_live(app: &App, clear_on_idle: bool) {
             let now = clock.elapsed().as_secs_f64() * 1000.0;
             let mut applied_flag = applied.get();
             let mut job = last_job.get();
-            follow_tick(
+            follow_tick_inner(
                 &app,
                 &history,
                 &started,
                 &mut applied_flag,
                 &mut job,
+                &fingerprint,
                 now,
                 clear_on_idle,
             );
@@ -936,15 +1019,47 @@ fn follow_live(app: &App, clear_on_idle: bool) {
             last_job.set(job);
         },
     );
-    // The window keeps this Timer for the process's life; a local one would
-    // stop when this function returns.
-    std::mem::forget(timer);
+    FOLLOW_TIMERS.with(|timers| timers.borrow_mut().push(timer));
+}
+
+fn paused_from_status(app: &App, album_label: &str) -> bool {
+    let status = app.global::<crate::Status>();
+    let tasks = status.get_tasks();
+    let scan_task = tasks
+        .iter()
+        .filter(|task| task.state == "running" || task.state == "paused")
+        .find(|task| {
+            let label = task.label.as_str();
+            ["Scanning", "Culling", "Grouping", "Loading", "Indexing"]
+                .iter()
+                .any(|word| {
+                    label.len() >= word.len() && label[..word.len()].eq_ignore_ascii_case(word)
+                })
+                || (!album_label.is_empty() && label.contains(album_label))
+        })
+        .or_else(|| {
+            tasks.iter().find(|task| {
+                (task.state == "running" || task.state == "paused")
+                    && ![
+                        "Writing",
+                        "Rerunning",
+                        "Exporting",
+                        "Importing",
+                        "Installing",
+                        "Filling",
+                    ]
+                    .iter()
+                    .any(|word| task.label.to_lowercase().starts_with(&word.to_lowercase()))
+            })
+        });
+    match scan_task {
+        Some(task) => task.state == "paused",
+        None => app.global::<ScanState>().get_paused(),
+    }
 }
 
 /// One follow-loop turn, split out so a test can drive it with a fabricated
-/// `ScanLive` instead of waiting on the timer. The ETA history holds only
-/// samples this loop measured from the live counts, and a new job starts a
-/// fresh history — never the previous run's, and never a fixture's.
+/// `ScanLive` instead of waiting on the timer.
 #[allow(clippy::too_many_arguments)]
 fn follow_tick(
     app: &App,
@@ -955,14 +1070,154 @@ fn follow_tick(
     now: f64,
     clear_on_idle: bool,
 ) {
+    let fingerprint = Cell::new(0u64);
+    follow_tick_inner(
+        app,
+        history,
+        started,
+        applied,
+        last_job,
+        &fingerprint,
+        now,
+        clear_on_idle,
+    );
+}
+
+/// Internal follow turn with fingerprint caching so unchanged ticks skip
+/// rebuilding Slint models.
+#[allow(clippy::too_many_arguments)]
+fn follow_tick_inner(
+    app: &App,
+    history: &Arc<Mutex<Vec<EtaPoint>>>,
+    started: &Arc<Mutex<Option<f64>>>,
+    applied: &mut bool,
+    last_job: &mut i64,
+    fingerprint: &Cell<u64>,
+    now: f64,
+    clear_on_idle: bool,
+) {
     if app.global::<AppState>().get_page() != "scan" {
         return;
     }
+    let shell = app.global::<Shell>();
+    let shell_job = shell.get_job() as i64;
     let live = app.global::<ScanLive>();
-    if live.get_job_id() < 0 || live.get_state().is_empty() {
+    let live_id = live.get_job_id() as i64;
+    let live_state = live.get_state().to_string();
+    let live_active = live_id >= 0 && !live_state.is_empty();
+
+    // Hydrate a selected album from Shell.albums / Status.queue when it is not
+    // the currently running ScanLive job.
+    if shell_job >= 0 && (!live_active || live_id != shell_job) {
+        let albums = shell.get_albums();
+        if let Some(row) = albums.iter().find(|row| row.id as i64 == shell_job) {
+            let status_global = app.global::<crate::Status>();
+            let queue_pos = status_global
+                .get_queue()
+                .iter()
+                .position(|id| id as i64 == shell_job)
+                .map(|idx| idx as i64 + 1);
+            let status_word_str = if queue_pos.is_some() {
+                "queued".to_string()
+            } else {
+                row.status.to_string()
+            };
+            let scan_summary = status_global.get_scan();
+            let mut hasher = DefaultHasher::new();
+            "notice".hash(&mut hasher);
+            shell_job.hash(&mut hasher);
+            row.label.hash(&mut hasher);
+            row.total.hash(&mut hasher);
+            status_word_str.hash(&mut hasher);
+            queue_pos.hash(&mut hasher);
+            scan_summary.job.hash(&mut hasher);
+            scan_summary.errors.hash(&mut hasher);
+            app.global::<ScanState>().get_mode().hash(&mut hasher);
+            let hash = hasher.finish();
+            if hash == fingerprint.get() && *applied && *last_job == shell_job {
+                return;
+            }
+            let job = Job {
+                id: shell_job,
+                label: row.label.to_string(),
+                status: status_word_str.clone(),
+                total: row.total as i64,
+                done: if matches!(status_word_str.as_str(), "done" | "indexed") {
+                    row.total as i64
+                } else {
+                    0
+                },
+                errors: (scan_summary.job as i64 == shell_job)
+                    .then_some(scan_summary.errors as i64),
+                error_samples: if scan_summary.job as i64 == shell_job {
+                    scan_summary
+                        .error_samples
+                        .iter()
+                        .map(|s| s.to_string())
+                        .collect()
+                } else {
+                    Vec::new()
+                },
+                ..Default::default()
+            };
+            let hydrated = match status_word_str.as_str() {
+                "queued" => {
+                    show_queued_notice(app, &job, queue_pos);
+                    true
+                }
+                "done" => {
+                    show_done_notice(app, &job);
+                    true
+                }
+                "indexed" => {
+                    show_stopped_notice(app, job.id, &job.label, job.total, job.total, 100, 0, true);
+                    true
+                }
+                "stopped" => {
+                    let pct = percent(job.done as f64, job.total as f64);
+                    let left = (job.total - job.done).max(0);
+                    show_stopped_notice(app, job.id, &job.label, job.done, job.total, pct, left, false);
+                    true
+                }
+                "error" | "failed" | "retry" => {
+                    let status = Status {
+                        tasks: status_global
+                            .get_tasks()
+                            .iter()
+                            .map(|t| Task {
+                                id: t.id as i64,
+                                label: t.label.to_string(),
+                                state: t.state.to_string(),
+                                error: (!t.error.is_empty()).then(|| t.error.to_string()),
+                                ..Default::default()
+                            })
+                            .collect(),
+                        ..Default::default()
+                    };
+                    show_error_notice(app, &job, Some(&status));
+                    true
+                }
+                _ => false,
+            };
+            if hydrated {
+                fingerprint.set(hash);
+                *last_job = shell_job;
+                *applied = true;
+                history
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .clear();
+                *started.lock().unwrap_or_else(|error| error.into_inner()) = None;
+                return;
+            }
+        }
+    }
+
+    if !live_active {
         if clear_on_idle && *applied {
             *applied = false;
             *last_job = -1;
+            fingerprint.set(0);
             history
                 .lock()
                 .unwrap_or_else(|error| error.into_inner())
@@ -972,8 +1227,74 @@ fn follow_tick(
         }
         return;
     }
+
     let progress = progress_from_live(&live);
-    if *last_job != progress.job_id {
+    let album_job = shell
+        .get_albums()
+        .iter()
+        .find(|row| row.id as i64 == progress.job_id)
+        .map(|row| Job {
+            id: progress.job_id,
+            label: row.label.to_string(),
+            ..Default::default()
+        });
+    let album_label = album_job
+        .as_ref()
+        .map(|job| job.label.as_str())
+        .unwrap_or("");
+    let paused = paused_from_status(app, album_label);
+    let active_filter = app.global::<ScanFlowState>().get_filter().to_string();
+    let mode = app.global::<ScanState>().get_mode().to_string();
+
+    let mut hasher = DefaultHasher::new();
+    "live".hash(&mut hasher);
+    mode.hash(&mut hasher);
+    progress.job_id.hash(&mut hasher);
+    progress.state.hash(&mut hasher);
+    progress.stage.hash(&mut hasher);
+    progress.done.hash(&mut hasher);
+    progress.total.hash(&mut hasher);
+    progress.rate_per_s.to_bits().hash(&mut hasher);
+    progress.eta_s.map(f64::to_bits).hash(&mut hasher);
+    progress.drive.hash(&mut hasher);
+    progress.found.subjects.hash(&mut hasher);
+    progress.found.soft.hash(&mut hasher);
+    progress.found.closed_eyes.hash(&mut hasher);
+    progress.found.numbers.hash(&mut hasher);
+    progress.found.plates.hash(&mut hasher);
+    progress.found.bursts.hash(&mut hasher);
+    progress.found.keepers.hash(&mut hasher);
+    progress.overall.done.to_bits().hash(&mut hasher);
+    progress.overall.total.to_bits().hash(&mut hasher);
+    progress.overall.fraction.to_bits().hash(&mut hasher);
+    progress.overall.rate_per_s.to_bits().hash(&mut hasher);
+    progress.overall.eta_s.map(f64::to_bits).hash(&mut hasher);
+    progress.overall.eta_confident.hash(&mut hasher);
+    for stage in &progress.pipeline.stages {
+        stage.id.hash(&mut hasher);
+        stage.label.hash(&mut hasher);
+        stage.status.hash(&mut hasher);
+        stage.error.hash(&mut hasher);
+        stage.done.hash(&mut hasher);
+        stage.total.hash(&mut hasher);
+        stage.workers_total.hash(&mut hasher);
+        stage.workers_busy.hash(&mut hasher);
+        stage.parked.hash(&mut hasher);
+    }
+    paused.hash(&mut hasher);
+    active_filter.hash(&mut hasher);
+    album_label.hash(&mut hasher);
+    for queued_id in app.global::<crate::Status>().get_queue().iter() {
+        queued_id.hash(&mut hasher);
+    }
+    let hash = hasher.finish();
+    if hash == fingerprint.get() && *applied && *last_job == progress.job_id {
+        return;
+    }
+    fingerprint.set(hash);
+
+    let job_changed = *last_job != progress.job_id;
+    if job_changed {
         *last_job = progress.job_id;
         history
             .lock()
@@ -985,35 +1306,31 @@ fn follow_tick(
     let begin = *started.get_or_insert(now);
     let counts = overall_count(Some(&progress));
     let mut history = history.lock().unwrap_or_else(|error| error.into_inner());
-    let next = push_eta_sample(
-        Some(&history),
-        now,
-        progress.eta_s,
-        counts.done as f64,
-        counts.total as f64,
-        &progress.stage,
-    );
-    if next.is_empty() {
-        history.clear();
-    } else {
-        *history = next;
+    let cur_done = counts.done as f64;
+    let should_push = job_changed
+        || match history.last() {
+            None => true,
+            Some(last) => (last.done - cur_done).abs() > f64::EPSILON || last.stage != progress.stage,
+        };
+    if should_push {
+        let next = push_eta_sample(
+            Some(&history),
+            now,
+            progress.eta_s,
+            cur_done,
+            counts.total as f64,
+            &progress.stage,
+        );
+        if next.is_empty() {
+            history.clear();
+        } else {
+            *history = next;
+        }
     }
-    // The album's name is the shell list's own row for this job, so a real
-    // run never inherits the previous page's (or a fixture's) album.
-    let album_job = app
-        .global::<Shell>()
-        .get_albums()
-        .iter()
-        .find(|row| row.id as i64 == progress.job_id)
-        .map(|row| Job {
-            id: progress.job_id,
-            label: row.label.to_string(),
-            ..Default::default()
-        });
     apply_progress(
         app,
         &progress,
-        app.global::<ScanState>().get_paused(),
+        paused,
         false,
         album_job.as_ref(),
         Some(&history),
@@ -1041,6 +1358,7 @@ pub(crate) fn progress_from_live(live: &ScanLive) -> ScanProgress {
             rate_per_s: stage.rate_per_s as f64,
             eta_s: (stage.eta_s >= 0.0).then_some(stage.eta_s as f64),
             status: Some(stage.status.to_string()),
+            error: (!stage.error.is_empty()).then(|| stage.error.to_string()),
             parked: Some(stage.parked),
             ..Default::default()
         })
@@ -1097,6 +1415,10 @@ fn target_job(app: &App) -> i64 {
     let live = app.global::<ScanLive>().get_job_id();
     if live >= 0 {
         return live as i64;
+    }
+    let active = ACTIVE_JOB_ID.with(|cell| cell.get());
+    if active > 0 {
+        return active;
     }
     scan.get_notice_job().max(0) as i64
 }
@@ -1182,6 +1504,7 @@ fn wire(app: &App, exec: Rc<RefCell<Option<Exec>>>) {
             if let Some(app) = weak.upgrade() {
                 let scan = app.global::<ScanState>();
                 scan.set_stopping(true);
+                let job_id = target_job(&app);
                 let album = scan.get_album().to_string();
                 let percent = scan.get_percent() as i64;
                 let done = scan.get_done_count() as i64;
@@ -1193,7 +1516,16 @@ fn wire(app: &App, exec: Rc<RefCell<Option<Exec>>>) {
                     "stop",
                     json!({}),
                     move |app| {
-                        show_stopped_notice(&app, &album_ok, percent, (total - done).max(0), false);
+                        show_stopped_notice(
+                            &app,
+                            job_id,
+                            &album_ok,
+                            done,
+                            total,
+                            percent,
+                            (total - done).max(0),
+                            false,
+                        );
                         app.global::<ScanState>().set_last_action("stop".into());
                     },
                     |app| {
@@ -1203,7 +1535,16 @@ fn wire(app: &App, exec: Rc<RefCell<Option<Exec>>>) {
                     },
                 );
                 if sent {
-                    show_stopped_notice(&app, &album, percent, (total - done).max(0), false);
+                    show_stopped_notice(
+                        &app,
+                        job_id,
+                        &album,
+                        done,
+                        total,
+                        percent,
+                        (total - done).max(0),
+                        false,
+                    );
                     app.global::<ScanState>().set_last_action("stop".into());
                 } else {
                     scan.set_stopping(false);
@@ -1593,12 +1934,16 @@ mod tests {
             scan.get_mode() == "notice"
         });
         assert_eq!(scan.get_notice_tone(), "stopped");
+        assert_eq!(scan.get_notice_job(), 3);
+        assert_eq!(scan.get_total_count(), 120);
         assert!(at(&app, "Resume scan").is_some());
         assert!(at(&app, "Review what is ready").is_some());
         assert!(at(&app, "Library").is_some());
 
         click_label(&app, "Resume scan");
-        let _ = wait_for(&recorder, "scan");
+        let calls = wait_for(&recorder, "scan");
+        let (_, args) = calls.iter().find(|(a, _)| a == "scan").unwrap();
+        assert_eq!(args["jobId"], 3);
         wait_until(&app, "live page after the engine reply", || {
             scan.get_mode() == "live"
         });
@@ -1684,7 +2029,7 @@ mod tests {
         // The 40 px shell bar, 24 px page margin and 16 px card inset stay
         // fixed when the throughput rail moves below the workers.
         let header_y = 40.0 + 24.0 + 16.0;
-        for (width, height) in [(1440.0, 920.0), (900.0, 620.0)] {
+        for (width, height) in [(1440.0, 1200.0), (900.0, 620.0)] {
             app.window().set_size(LogicalSize::new(width, height));
             let (eyebrow, _) = at(&app, "Import").expect("the header's eyebrow");
             assert!(
@@ -1700,14 +2045,16 @@ mod tests {
                 eyebrow.y
             );
             // At 900 px the rail follows the worker grid below the viewport.
-            // Keep the original desktop rail checks; an off-screen item is
-            // not an accessible target until the page has scrolled to it.
+            // At 1440 px the left rail sits below the stage list in the 244 px column.
             if width >= 1440.0 {
                 let (found, _) = at(&app, "Plates").expect("the last found figure");
                 let (rail, _) = at(&app, "Throughput").expect("the throughput card");
                 assert!(
-                    found.y > rail.y && rail.y > eyebrow.y && (found.x - rail.x).abs() < 0.5,
-                    "{width} px: Plates {found:?} must line up below Throughput {rail:?} and outside the header"
+                    found.y > rail.y
+                        && rail.y > step.y
+                        && rail.y > eyebrow.y
+                        && (found.x - rail.x).abs() < 0.5,
+                    "{width} px: Plates {found:?} must line up below Throughput {rail:?} in the left rail below stage list {step:?}"
                 );
             }
         }

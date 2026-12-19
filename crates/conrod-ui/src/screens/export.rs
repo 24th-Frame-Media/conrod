@@ -166,10 +166,16 @@ impl ExportCtl {
         let job = self.job.get();
         let generation = self.generation.get();
         let weak = self.app.clone();
-        std::thread::Builder::new()
+        if let Err(error) = std::thread::Builder::new()
             .name("conrod-export-count".to_string())
             .spawn(move || {
-                let payload = engine.review(job).unwrap_or_default();
+                let payload = match engine.review(job) {
+                    Ok(payload) => Some(payload),
+                    Err(error) => {
+                        eprintln!("Conrod export: {error}");
+                        None
+                    }
+                };
                 let _ = weak.upgrade_in_event_loop(move |app| {
                     let Some(ctl) = installed() else {
                         return;
@@ -177,14 +183,23 @@ impl ExportCtl {
                     if ctl.generation.get() != generation {
                         return;
                     }
-                    let facts = review::build_facts(&payload);
-                    let keepers = stacks::keeper_ids(&payload.frames, &facts);
-                    let summary = export_summary(Some(&payload.frames), Some(&keepers));
-                    app.global::<ExportState>()
-                        .set_counts_line(export_line(&summary).into());
+                    match payload {
+                        Some(payload) => {
+                            let facts = review::build_facts(&payload);
+                            let keepers = stacks::keeper_ids(&payload.frames, &facts);
+                            let summary = export_summary(Some(&payload.frames), Some(&keepers));
+                            app.global::<ExportState>()
+                                .set_counts_line(export_line(&summary).into());
+                        }
+                        None => {
+                            app.global::<ExportState>().set_counts_line("".into());
+                        }
+                    }
                 });
             })
-            .expect("a thread to count the album");
+        {
+            eprintln!("Conrod export: {error}");
+        }
     }
 
     /// The dry run flipped: the footer's primary follows it.

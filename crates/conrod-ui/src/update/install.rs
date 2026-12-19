@@ -25,6 +25,59 @@ use super::{busy, check, is_portable, Channel, Prefs};
 /// Report progress at most every this many bytes: a chunk-sized update per
 /// event-loop tick would keep the window busy doing nothing.
 const REPORT_EVERY: usize = 256 * 1024;
+/// How long to wait after stopping for any active scan or identify run to
+/// finish before giving up on installing the update.
+const IDLE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+/// Interval between event-loop checks of [`busy`].
+const IDLE_POLL: std::time::Duration = std::time::Duration::from_millis(100);
+
+fn wait_until_idle(weak: &slint::Weak<App>, downloaded_len: usize) -> Result<(), &'static str> {
+    let deadline = std::time::Instant::now() + IDLE_TIMEOUT;
+    loop {
+        let (tx, rx) = std::sync::mpsc::channel();
+        if weak
+            .upgrade_in_event_loop(move |app| {
+                let state = app.global::<crate::UpdateState>();
+                state.set_downloaded(clamp_i32(downloaded_len));
+                state.set_total(clamp_i32(downloaded_len));
+                let is_busy = busy(&app);
+                if !is_busy {
+                    state.set_downloading(false);
+                    state.set_installing(true);
+                }
+                let _ = tx.send(is_busy);
+            })
+            .is_err()
+        {
+            return Err("The window closed before the update could install.");
+        }
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        if remaining.is_zero() {
+            return Err(
+                "A scan or identify run is still stopping. Wait for it to finish, then try again.",
+            );
+        }
+        match rx.recv_timeout(remaining) {
+            Ok(false) => return Ok(()),
+            Ok(true) => {
+                let wait = deadline
+                    .saturating_duration_since(std::time::Instant::now())
+                    .min(IDLE_POLL);
+                if wait.is_zero() {
+                    return Err(
+                        "A scan or identify run is still stopping. Wait for it to finish, then try again.",
+                    );
+                }
+                std::thread::sleep(wait);
+            }
+            Err(_) => {
+                return Err(
+                    "A scan or identify run is still stopping. Wait for it to finish, then try again.",
+                );
+            }
+        }
+    }
+}
 
 fn clamp_i32(bytes: usize) -> i32 {
     i32::try_from(bytes).unwrap_or(i32::MAX)
@@ -116,10 +169,10 @@ fn begin(app: &App, stop: &dyn Fn()) {
                     }
                     let done = downloaded.fetch_add(chunk, Ordering::Relaxed) + chunk;
                     let last = reported.load(Ordering::Relaxed);
-                    if done - last < REPORT_EVERY {
+                    if done.saturating_sub(last) < REPORT_EVERY {
                         return;
                     }
-                    reported.store(done, Ordering::Relaxed);
+                    reported.fetch_max(done, Ordering::Relaxed);
                     let total = total.load(Ordering::Relaxed);
                     let _ = weak.upgrade_in_event_loop(move |app| {
                         let state = app.global::<crate::UpdateState>();
@@ -132,13 +185,18 @@ fn begin(app: &App, stop: &dyn Fn()) {
             match result {
                 Ok(bytes) => {
                     let length = bytes.len();
-                    let _ = weak.upgrade_in_event_loop(move |app| {
-                        let state = app.global::<crate::UpdateState>();
-                        state.set_downloaded(clamp_i32(length));
-                        state.set_total(clamp_i32(length));
-                        state.set_downloading(false);
-                        state.set_installing(true);
-                    });
+                    // Wait until the window reports no active scan/identify run
+                    // before replacing files, so we do not race engine writes.
+                    if let Err(message) = wait_until_idle(&weak, length) {
+                        check::remember(update);
+                        let _ = weak.upgrade_in_event_loop(move |app| {
+                            let state = app.global::<crate::UpdateState>();
+                            state.set_downloading(false);
+                            state.set_installing(false);
+                            state.set_error(message.into());
+                        });
+                        return;
+                    }
                     // On Windows this spawns the NSIS installer, passively,
                     // and exits the process; it returns only on failure.
                     if let Err(error) = update.install(bytes) {

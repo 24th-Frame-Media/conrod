@@ -62,11 +62,10 @@ pub fn classify(target: &str) -> Target {
 }
 
 /// The command that opens a target when the `opener` crate cannot: macOS
-/// `open`, Linux `xdg-open`, Windows `cmd /C start ""` (the empty title keeps a
-/// path with spaces in one piece).
+/// `open`, Linux `xdg-open`, Windows `rundll32.exe url.dll,FileProtocolHandler`.
 pub fn open_command(desktop: Desktop) -> &'static [&'static str] {
     match desktop {
-        Desktop::Windows => &["cmd", "/C", "start", ""],
+        Desktop::Windows => &["rundll32.exe", "url.dll,FileProtocolHandler"],
         Desktop::MacOs => &["open"],
         Desktop::Linux => &["xdg-open"],
     }
@@ -121,16 +120,17 @@ fn run(prefix: &'static [&'static str], target: &Path) -> Result<(), String> {
     let (program, args) = prefix
         .split_first()
         .ok_or_else(|| "empty command".to_string())?;
-    let status = Command::new(program)
+    let mut child = Command::new(program)
         .args(args)
         .arg(target)
-        .status()
+        .spawn()
         .map_err(|error| format!("{program}: {error}"))?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(format!("{program} exited with {status}"))
-    }
+    let _ = std::thread::Builder::new()
+        .name("conrod-open-reap".into())
+        .spawn(move || {
+            let _ = child.wait();
+        });
+    Ok(())
 }
 
 #[cfg(test)]
@@ -152,7 +152,10 @@ mod tests {
 
     #[test]
     fn each_desktop_opens_with_its_own_command() {
-        assert_eq!(open_command(Desktop::Windows), ["cmd", "/C", "start", ""]);
+        assert_eq!(
+            open_command(Desktop::Windows),
+            ["rundll32.exe", "url.dll,FileProtocolHandler"]
+        );
         assert_eq!(open_command(Desktop::MacOs), ["open"]);
         assert_eq!(open_command(Desktop::Linux), ["xdg-open"]);
     }

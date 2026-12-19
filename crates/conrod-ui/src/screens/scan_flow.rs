@@ -17,7 +17,13 @@ use std::cell::{Cell, RefCell};
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
+
+thread_local! {
+    static FOLLOW_TIMERS: RefCell<Vec<slint::Timer>> = const { RefCell::new(Vec::new()) };
+}
 
 use serde_json::{json, Value};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
@@ -69,10 +75,10 @@ pub fn install(app: &App, state: Option<&str>, exec: Rc<RefCell<Option<Exec>>>, 
     } else {
         clear(app);
     }
-    wire(app, exec, surface_cell.clone(), accepted.clone(), filter);
+    wire(app, exec.clone(), surface_cell.clone(), accepted.clone(), filter.clone());
 
     if !demo && state.is_none() {
-        follow_live(app, surface_cell, accepted, Rc::new(Cell::new(0)));
+        follow_live(app, exec, surface_cell, accepted, filter, Rc::new(Cell::new(0)));
     }
     if state == Some("running-details") {
         app.global::<ScanState>().set_details_open(true);
@@ -100,33 +106,99 @@ fn clear(app: &App) {
 /// surface is still; a real engine that goes idle clears the fold again.
 fn follow_live(
     app: &App,
+    exec: Rc<RefCell<Option<Exec>>>,
     surface_cell: Rc<RefCell<Option<Surface>>>,
     accepted: Rc<Cell<bool>>,
+    filter: Rc<RefCell<String>>,
     fingerprint: Rc<Cell<u64>>,
 ) {
     let weak = app.as_weak();
+    let settings_cache: Arc<Mutex<Option<Settings>>> = Arc::new(Mutex::new(None));
+    let vram_cache: Arc<Mutex<Option<Value>>> = Arc::new(Mutex::new(None));
+    let settings_asked = Arc::new(AtomicBool::new(false));
+    let ctx_rev = Arc::new(AtomicU64::new(0));
     let timer = slint::Timer::default();
     timer.start(
         slint::TimerMode::Repeated,
         Duration::from_millis(400),
         move || {
             let Some(app) = weak.upgrade() else { return };
-            follow_tick(&app, &surface_cell, &accepted, &fingerprint);
+            if app.global::<AppState>().get_page() == "scan"
+                && !settings_asked.load(Ordering::Relaxed)
+            {
+                if let Some(exec_ref) = exec.borrow().as_ref() {
+                    settings_asked.store(true, Ordering::Relaxed);
+                    let settings_out = settings_cache.clone();
+                    let vram_out = vram_cache.clone();
+                    let rev_out = ctx_rev.clone();
+                    exec_ref.call(&app, "bootstrap".to_string(), json!({}), move |_app, reply| {
+                        if let Ok(value) = reply {
+                            if let Some(settings_val) = value.get("settings") {
+                                if let Ok(parsed) =
+                                    serde_json::from_value::<Settings>(settings_val.clone())
+                                {
+                                    *settings_out
+                                        .lock()
+                                        .unwrap_or_else(|error| error.into_inner()) = Some(parsed);
+                                }
+                            }
+                            if let Some(vram) = value.get("identifyVram").cloned() {
+                                if !vram.is_null() {
+                                    *vram_out.lock().unwrap_or_else(|error| error.into_inner()) =
+                                        Some(vram);
+                                }
+                            }
+                            rev_out.fetch_add(1, Ordering::Relaxed);
+                        }
+                    });
+                }
+            }
+            let cached_settings = settings_cache
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .clone();
+            let cached_vram = vram_cache
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .clone();
+            let rev = ctx_rev.load(Ordering::Relaxed);
+            follow_tick_inner(
+                &app,
+                &surface_cell,
+                &accepted,
+                Some(&filter),
+                &fingerprint,
+                cached_settings.as_ref(),
+                cached_vram.as_ref(),
+                rev,
+            );
         },
     );
-    // The window keeps this Timer for the process's life; a local one would
-    // stop when this function returns.
-    std::mem::forget(timer);
+    FOLLOW_TIMERS.with(|timers| timers.borrow_mut().push(timer));
 }
 
 /// One follow-loop turn, split out so a test can drive it with a fabricated
 /// `ScanLive`. The surface is rebuilt only when the live stages change, and
-/// the rebuild keeps the page's filter instead of resetting it.
+/// the rebuild keeps the page's filter instead of resetting it within one job.
 fn follow_tick(
     app: &App,
     surface_cell: &Rc<RefCell<Option<Surface>>>,
     accepted: &Rc<Cell<bool>>,
     fingerprint: &Cell<u64>,
+) {
+    follow_tick_inner(app, surface_cell, accepted, None, fingerprint, None, None, 0);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn follow_tick_inner(
+    app: &App,
+    surface_cell: &Rc<RefCell<Option<Surface>>>,
+    accepted: &Rc<Cell<bool>>,
+    filter_cell: Option<&Rc<RefCell<String>>>,
+    fingerprint: &Cell<u64>,
+    cached_settings: Option<&Settings>,
+    cached_vram: Option<&Value>,
+    ctx_rev: u64,
 ) {
     if app.global::<AppState>().get_page() != "scan" {
         return;
@@ -135,23 +207,70 @@ fn follow_tick(
     if live.get_job_id() < 0 || live.get_state().is_empty() {
         if surface_cell.borrow().is_some() {
             *surface_cell.borrow_mut() = None;
+            accepted.set(false);
+            if let Some(cell) = filter_cell {
+                cell.borrow_mut().clear();
+            }
             fingerprint.set(0);
             clear(app);
         }
         return;
     }
     let progress = scan::progress_from_live(&live);
+    let prev_job = surface_cell.borrow().as_ref().and_then(|s| s.job_id);
+    let job_changed = prev_job != Some(progress.job_id);
+    if job_changed {
+        accepted.set(false);
+        if let Some(cell) = filter_cell {
+            cell.borrow_mut().clear();
+        }
+        let flow = app.global::<ScanFlowState>();
+        flow.set_filter("".into());
+        flow.set_filter_label("".into());
+        flow.set_confirm_stage("".into());
+        flow.set_confirm_action("".into());
+        flow.set_confirm_title("".into());
+        flow.set_confirm_consequence("".into());
+        let steps = app.global::<ScanState>().get_steps();
+        for i in 0..steps.row_count() {
+            if let Some(mut row) = steps.row_data(i) {
+                if row.selected {
+                    row.selected = false;
+                    steps.set_row_data(i, row);
+                }
+            }
+        }
+    }
+    let album_val = app
+        .global::<crate::Shell>()
+        .get_albums()
+        .iter()
+        .find(|row| row.id as i64 == progress.job_id)
+        .map(|row| {
+            json!({
+                "id": row.id,
+                "label": row.label.as_str(),
+                "total": row.total,
+                "status": row.status.as_str(),
+            })
+        });
     let paused = app.global::<ScanState>().get_paused();
     let mut hasher = DefaultHasher::new();
     progress.job_id.hash(&mut hasher);
     progress.state.hash(&mut hasher);
     progress.stage.hash(&mut hasher);
     paused.hash(&mut hasher);
+    ctx_rev.hash(&mut hasher);
+    album_val
+        .as_ref()
+        .map(|v| v.to_string())
+        .hash(&mut hasher);
     for stage in &progress.pipeline.stages {
         stage.id.hash(&mut hasher);
         stage.label.hash(&mut hasher);
         stage.status.hash(&mut hasher);
         stage.reason.hash(&mut hasher);
+        stage.error.hash(&mut hasher);
         stage.done.hash(&mut hasher);
         stage.total.hash(&mut hasher);
         stage.workers_total.hash(&mut hasher);
@@ -160,7 +279,7 @@ fn follow_tick(
         stage.failed.hash(&mut hasher);
     }
     let hash = hasher.finish();
-    if hash == fingerprint.get() {
+    if !job_changed && hash == fingerprint.get() {
         return;
     }
     fingerprint.set(hash);
@@ -171,9 +290,9 @@ fn follow_tick(
             view_state: Some(progress.state.clone()),
         },
         &SurfaceContext {
-            settings: None,
-            album: None,
-            identify_vram: None,
+            settings: cached_settings,
+            album: album_val.as_ref(),
+            identify_vram: cached_vram,
             decision_service: None,
             subject: None,
             job_id: Some(progress.job_id),
@@ -545,7 +664,18 @@ fn wire(
             let flow = app.global::<ScanFlowState>();
             flow.set_filter(stage.clone().into());
             flow.set_filter_label(label.into());
-            app.global::<ScanState>().set_last_action(
+            let scan = app.global::<ScanState>();
+            let steps = scan.get_steps();
+            for i in 0..steps.row_count() {
+                if let Some(mut row) = steps.row_data(i) {
+                    let should_select = !row.key.is_empty() && row.key.as_str() == stage.as_str();
+                    if row.selected != should_select {
+                        row.selected = should_select;
+                        steps.set_row_data(i, row);
+                    }
+                }
+            }
+            scan.set_last_action(
                 if stage.is_empty() {
                     "filter:".to_string()
                 } else {
@@ -917,6 +1047,11 @@ mod tests {
         let flow = app.global::<ScanFlowState>();
         assert_eq!(flow.get_filter(), "detect");
         assert_eq!(flow.get_filter_label(), "Showing Detect");
+        assert_eq!(
+            at_all(&app, "Clear").len(),
+            1,
+            "only the single ScanWorkers filter chip is shown"
+        );
         assert!(at(&app, "Clear").is_some());
         click_label(&app, "Clear");
         assert_eq!(flow.get_filter(), "");

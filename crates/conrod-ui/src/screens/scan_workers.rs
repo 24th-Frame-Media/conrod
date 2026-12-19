@@ -21,7 +21,7 @@
 //! picture has landed — no placeholder plates.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -52,8 +52,8 @@ use crate::bridge::EngineApi;
 use crate::images::thumbs::{ThumbEvent, ThumbService, ThumbSettings, VISIBLE};
 use crate::images::Pending;
 use crate::{
-    App, AppState, ScanFlowState, ScanLaneRow, ScanLegendRow, ScanLive, ScanPoolRow, ScanRecentRow,
-    ScanState, ScanStepSeg, ScanWorkersState, Shell, WorkerLane,
+    App, AppState, ScanFlowState, ScanFoundRow, ScanLaneRow, ScanLegendRow, ScanLive, ScanPoolRow,
+    ScanRecentRow, ScanState, ScanStepSeg, ScanWorkersState, Shell, WorkerLane,
 };
 
 /// The grid's lane budget before the overflow cue asks "Show all".
@@ -62,6 +62,10 @@ const CAP: usize = 8;
 const STRIP: usize = 12;
 /// The long edge asked of a lane or strip thumbnail.
 const THUMB_PX: u32 = 480;
+/// The long edge asked of the Scan-scoped frame inspector preview.
+const PREVIEW_PX: u32 = 1200;
+/// Maximum decoded thumbnails cached in memory across a live run.
+const MAX_IMAGES: usize = 64;
 /// The fixture clock: the workers' `last_report_at` are relative to it, so the
 /// stalled lane is honestly past the window without inventing an epoch.
 const FIXTURE_NOW: f64 = 20_000.0;
@@ -75,6 +79,7 @@ pub struct Ctl {
     thumbs: Arc<ThumbService>,
     events: crossbeam_channel::Receiver<ThumbEvent>,
     images: RefCell<HashMap<i64, slint::Image>>,
+    image_order: RefCell<VecDeque<i64>>,
     /// The payload's own thumbnail path per frame, when that file is already
     /// on disk: the engine writes the live thumb before the database row
     /// names it, so the lane need not wait for the row.
@@ -84,6 +89,8 @@ pub struct Ctl {
     tries: RefCell<HashMap<i64, u32>>,
     retry_at: RefCell<HashMap<i64, Instant>>,
     generation: Cell<u64>,
+    last_job_id: Cell<i64>,
+    inspected_id: Cell<Option<i64>>,
     workers: RefCell<Vec<PipelineWorker>>,
     recent: RefCell<Vec<ScanRecentFrame>>,
     paused: Cell<bool>,
@@ -136,12 +143,15 @@ pub fn install(
         thumbs,
         events,
         images: RefCell::new(HashMap::new()),
+        image_order: RefCell::new(VecDeque::new()),
         thumb_paths: RefCell::new(HashMap::new()),
         held: RefCell::new(HashMap::new()),
         asked: RefCell::new(HashSet::new()),
         tries: RefCell::new(HashMap::new()),
         retry_at: RefCell::new(HashMap::new()),
         generation: Cell::new(0),
+        last_job_id: Cell::new(if demo { 3 } else { -1 }),
+        inspected_id: Cell::new(None),
         workers: RefCell::new(Vec::new()),
         recent: RefCell::new(Vec::new()),
         paused: Cell::new(false),
@@ -188,6 +198,15 @@ pub fn attach(app: &App, ctl: &Rc<Ctl>, engine: Arc<dyn EngineApi>) {
             // real engine replaces them and the rail shows its own caps.
             if limits.cores > 0 {
                 *ctl.limits.borrow_mut() = Some(limits);
+            }
+        }
+    }
+    // Fetch resolved settings from bootstrap so WorkerPanel displays real
+    // Decision/Vision seat controls on live runs.
+    if let Ok(value) = engine.call("bootstrap", json!({})) {
+        if let Some(settings_val) = value.get("settings") {
+            if let Ok(settings) = serde_json::from_value::<Settings>(settings_val.clone()) {
+                *ctl.settings.borrow_mut() = settings;
             }
         }
     }
@@ -1252,54 +1271,136 @@ impl Ctl {
             .request(id, path, THUMB_PX, VISIBLE, self.generation.get());
     }
 
+    fn clear_caches(&self, app: &App) {
+        self.generation.set(self.generation.get().wrapping_add(1));
+        self.images.borrow_mut().clear();
+        self.image_order.borrow_mut().clear();
+        self.thumb_paths.borrow_mut().clear();
+        self.held.borrow_mut().clear();
+        self.asked.borrow_mut().clear();
+        self.tries.borrow_mut().clear();
+        self.retry_at.borrow_mut().clear();
+        if self.inspected_id.get().is_some() {
+            self.close_inspected(app);
+        }
+    }
+
+    fn visible_ids(&self) -> HashSet<i64> {
+        let mut visible = HashSet::new();
+        for worker in self.workers.borrow().iter() {
+            if let Some(current) = &worker.current {
+                if current.image_id > 0 {
+                    visible.insert(current.image_id);
+                }
+            }
+        }
+        for frame in self.recent.borrow().iter() {
+            if frame.image_id > 0 {
+                visible.insert(frame.image_id);
+            }
+        }
+        visible
+    }
+
+    fn cache_image(&self, id: i64, image: slint::Image) {
+        let mut images = self.images.borrow_mut();
+        let mut order = self.image_order.borrow_mut();
+        images.insert(id, image);
+        order.retain(|existing| *existing != id);
+        order.push_back(id);
+        if images.len() > MAX_IMAGES {
+            let visible = self.visible_ids();
+            let mut idx = 0;
+            while images.len() > MAX_IMAGES && idx < order.len() {
+                let candidate = order[idx];
+                if !visible.contains(&candidate) {
+                    order.remove(idx);
+                    images.remove(&candidate);
+                    self.asked.borrow_mut().remove(&candidate);
+                } else {
+                    idx += 1;
+                }
+            }
+            while images.len() > MAX_IMAGES {
+                if let Some(oldest) = order.pop_front() {
+                    images.remove(&oldest);
+                    self.asked.borrow_mut().remove(&oldest);
+                } else {
+                    break;
+                }
+            }
+        }
+    }
+
     fn thumb_path(&self, id: i64) -> Option<PathBuf> {
         // Never wait for the catalog reader while a scan holds its lock.
         if let Some(path) = self.thumb_paths.borrow().get(&id) {
-            return Some(path.clone());
+            if path.is_file() {
+                return Some(path.clone());
+            }
         }
         let engine = self.engine.borrow();
         let engine = engine.as_ref()?;
-        engine.preview_candidate(id)
+        engine
+            .preview_candidate(id)
             .map(|p| p.with_file_name(format!("thumb-{id}.jpg")))
+            .filter(|p| p.is_file())
             .or_else(|| engine.thumb_path(id))
     }
 
-    /// Take what the decoders left: a landed picture, or a retry in 1.5 s (a
-    /// thumbnail written just after its card arrives may not be on disk yet).
+    /// Take what the decoders left: a landed picture, or a retry with backoff
+    /// while the scan is running.
     fn drain(&self, app: &App) {
         let mut landed = false;
         while let Ok(event) = self.events.try_recv() {
             match event {
                 ThumbEvent::Ready {
                     id,
+                    px,
                     generation,
                     picture,
                     pending,
                     ..
                 } => {
                     drop(pending);
+                    if px == PREVIEW_PX {
+                        if generation >= self.generation.get()
+                            && self.inspected_id.get() == Some(id)
+                        {
+                            let scan = app.global::<ScanState>();
+                            scan.set_inspected_image(picture.to_image());
+                            scan.set_inspected_has_image(true);
+                        }
+                        continue;
+                    }
                     self.held.borrow_mut().remove(&id);
                     self.tries.borrow_mut().remove(&id);
                     self.retry_at.borrow_mut().remove(&id);
                     if generation < self.generation.get() {
                         continue;
                     }
-                    self.images.borrow_mut().insert(id, picture.to_image());
+                    self.cache_image(id, picture.to_image());
                     landed = true;
                 }
-                ThumbEvent::Failed { id, pending, .. } => {
+                ThumbEvent::Failed {
+                    id, px, pending, ..
+                } => {
                     drop(pending);
-                    self.held.borrow_mut().remove(&id);
-                    let tries = self.tries.borrow().get(&id).copied().unwrap_or(0) + 1;
-                    if tries >= 3 {
-                        self.tries.borrow_mut().insert(id, tries);
+                    if px == PREVIEW_PX {
                         continue;
                     }
+                    self.held.borrow_mut().remove(&id);
+                    let tries = self.tries.borrow().get(&id).copied().unwrap_or(0) + 1;
                     self.tries.borrow_mut().insert(id, tries);
                     self.asked.borrow_mut().remove(&id);
+                    if !self.run_active.get() && tries >= 3 {
+                        continue;
+                    }
+                    let delay_ms =
+                        (1_500u64.saturating_mul(1u64 << tries.saturating_sub(1).min(2))).min(6_000);
                     self.retry_at
                         .borrow_mut()
-                        .insert(id, Instant::now() + Duration::from_millis(1_500));
+                        .insert(id, Instant::now() + Duration::from_millis(delay_ms));
                 }
             }
         }
@@ -1346,7 +1447,10 @@ impl Ctl {
             // its lanes and recent frames instead of leaving the last — or
             // any fixture — workers on screen.
             if !self.demo && self.run_active.get() {
+                self.last_job_id.set(-1);
+                self.fingerprint.set(0);
                 self.clock.set(None);
+                self.clear_caches(app);
                 self.set_run(
                     app,
                     Vec::new(),
@@ -1359,11 +1463,24 @@ impl Ctl {
             }
             return;
         }
+        let live_job_id = live.get_job_id() as i64;
+        if live_job_id != self.last_job_id.get() {
+            self.last_job_id.set(live_job_id);
+            self.fingerprint.set(0);
+            self.clear_caches(app);
+        }
+        let state = live.get_state().to_string();
+        let paused = app.global::<crate::ScanState>().get_paused();
+        let run_active = !state.is_empty()
+            && !matches!(
+                state.as_str(),
+                "done" | "done_errors" | "stopped" | "error" | "failed"
+            );
         let now = now_ms();
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        live.get_job_id().hash(&mut hasher);
-        live.get_state().hash(&mut hasher);
-        app.global::<ScanState>().get_paused().hash(&mut hasher);
+        live_job_id.hash(&mut hasher);
+        state.hash(&mut hasher);
+        paused.hash(&mut hasher);
         live.get_stage().hash(&mut hasher);
         live.get_done().hash(&mut hasher);
         live.get_total().hash(&mut hasher);
@@ -1414,16 +1531,21 @@ impl Ctl {
             frame.stars.hash(&mut hasher);
             frame.boxes.row_count().hash(&mut hasher);
         }
-        (((now / 1_000.0) as u64) * 31).hash(&mut hasher);
+        if !paused && run_active {
+            (((now / 1_000.0) as u64) * 31).hash(&mut hasher);
+        }
         let fingerprint = hasher.finish();
         if fingerprint == self.fingerprint.get() {
             return;
         }
         self.fingerprint.set(fingerprint);
+        // Keep live waiting workers visible; hide only truly unused idle ones.
         let workers = live
             .get_workers()
             .iter()
-            .filter(|worker| worker.has_current || !worker.file.is_empty())
+            .filter(|worker| {
+                !(worker.state == "idle" && !worker.has_current && worker.file.is_empty())
+            })
             .map(|worker| from_live_worker(&worker))
             .collect();
         let recent = live
@@ -1431,19 +1553,12 @@ impl Ctl {
             .iter()
             .map(|frame| from_live_frame(&frame))
             .collect();
-        let state = live.get_state().to_string();
-        let run_active = !state.is_empty()
-            && !matches!(
-                state.as_str(),
-                "done" | "done_errors" | "stopped" | "error" | "failed"
-            );
         let phase = live.get_stage().to_string();
         let waiting = waiting_line(
             Some(&phase),
             live.get_done() as f64,
             live.get_total() as f64,
         );
-        let paused = app.global::<crate::ScanState>().get_paused();
         self.clock.set(None);
         self.set_run(app, workers, recent, paused, run_active, phase, waiting);
     }
@@ -1473,11 +1588,11 @@ fn grid_key(app: &App) -> f64 {
         }
 }
 
-/// How many cards a row holds and where the rail sits, for the Studio body
-/// (L80): the stage list takes 200 px beside the lanes (156 px on a mid
-/// page, 48 px as a dot column on a narrow one, each plus the 12 px gap),
-/// and the 224 px rail sits beside the lanes from a 1080 px page up, under
-/// them below that. The widths mirror `scan.slint`'s breakpoints exactly.
+/// How many cards a row holds and where the rail sits, for the two-column
+/// Studio Bench body: from 960 px of page width the 224 px left column carries
+/// the stage list and rail cards together (`rail = 0`); below 960 px the rail
+/// stacks underneath while the stage column is 176 px (or 48 px under 548 px).
+/// Mirrors `scan.slint`'s breakpoints exactly.
 fn grid_columns(app: &App, tiles: bool) -> (i32, bool) {
     let shell = app.global::<Shell>();
     let side = if shell.get_side_live() && !shell.get_side_hidden() {
@@ -1486,20 +1601,16 @@ fn grid_columns(app: &App, tiles: bool) -> (i32, bool) {
         0.0
     };
     let page = (shell.get_window_width() - side - 56.0).clamp(320.0, 1680.0);
-    let rail_under = page < 1080.0;
-    let stages = if page >= 1080.0 {
-        200.0
-    } else if page >= 700.0 {
-        156.0
+    let rail_under = page < 960.0;
+    let stages = if page >= 960.0 {
+        224.0
+    } else if page >= 548.0 {
+        176.0
     } else {
         48.0
     };
-    let content = page - 2.0 * 12.0;
-    let workers = if rail_under {
-        (content - stages - 12.0).max(280.0)
-    } else {
-        (content - stages - 12.0 - 224.0 - 12.0).max(280.0)
-    };
+    let gap = if rail_under { 12.0 } else { 16.0 };
+    let workers = (page - stages - gap).max(280.0);
     let least = if tiles { 320.0 } else { 280.0 };
     (
         (((workers + 12.0) / (least + 12.0)).floor() as i32).max(1),
@@ -1632,18 +1743,176 @@ fn wire(ctl: &Rc<Ctl>) {
                 controller.open_frame(&app, image_id as i64);
             });
     }
+    let weak = ctl.app.clone();
+    let controller = ctl.clone();
+    if let Some(app) = weak.upgrade() {
+        app.global::<ScanState>().on_close_inspected(move || {
+            let Some(app) = weak.upgrade() else { return };
+            controller.close_inspected(&app);
+        });
+    }
 }
 
 impl Ctl {
-    /// One recent card picked: open the frame's page in the Details fold.
+    fn close_inspected(&self, app: &App) {
+        self.inspected_id.set(None);
+        let scan = app.global::<ScanState>();
+        scan.set_inspected_open(false);
+        scan.set_inspected_file("".into());
+        scan.set_inspected_verdict("".into());
+        scan.set_inspected_verdict_tone("".into());
+        scan.set_inspected_score("".into());
+        scan.set_inspected_timing("".into());
+        scan.set_inspected_has_image(false);
+        scan.set_inspected_image(slint::Image::default());
+        scan.set_inspected_facts(model(Vec::new()));
+    }
+
+    /// Open a worker or recent frame in the Scan-scoped frame inspector
+    /// without mutating IdentifyDetailState, IdentifyState, or DetailsFold.
     fn open_frame(&self, app: &App, image_id: i64) {
-        let recent = self.recent.borrow();
-        let Some(frame) = recent.iter().find(|frame| frame.image_id == image_id) else {
-            return;
+        let recent_match = self
+            .recent
+            .borrow()
+            .iter()
+            .find(|frame| frame.image_id == image_id)
+            .cloned();
+        let worker_match = self
+            .workers
+            .borrow()
+            .iter()
+            .find(|worker| {
+                worker
+                    .current
+                    .as_ref()
+                    .is_some_and(|frame| frame.image_id == image_id)
+            })
+            .cloned();
+        let (file, verdict_raw, panning, stars, boxes, af, af_kind, context_label, timing) =
+            if let Some(frame) = recent_match {
+                (
+                    frame.file.unwrap_or_default(),
+                    frame.verdict,
+                    frame.panning.unwrap_or(false),
+                    frame.stars,
+                    frame.boxes,
+                    frame.af,
+                    frame.af_kind,
+                    (
+                        translate("Subject"),
+                        frame
+                            .label
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or_else(|| translate("Not read")),
+                    ),
+                    String::new(),
+                )
+            } else if let Some(worker) = worker_match {
+                let frame = worker.current.unwrap();
+                let timing = if worker.ms_in_step > 0.0 {
+                    format!("{:.0} ms", worker.ms_in_step)
+                } else {
+                    String::new()
+                };
+                (
+                    frame.file,
+                    frame.verdict.unwrap_or_default(),
+                    frame.panning.unwrap_or(false),
+                    frame.stars,
+                    frame.boxes,
+                    frame.af,
+                    frame.af_kind,
+                    (translate("Stage"), stage_name(Some(&worker.stage))),
+                    timing,
+                )
+            } else {
+                return;
+            };
+
+        let verdict = verdict_text(Some(verdict_raw.as_str()), panning);
+        let verdict_display = if verdict.is_empty() {
+            translate("Not measured")
+        } else {
+            verdict
         };
-        let image = self.images.borrow().get(&image_id).cloned();
-        crate::screens::identify_detail::show_frame(app, frame, image);
-        app.global::<ScanState>().set_details_open(true);
+        let score = stars_text(stars.map(|s| s as f64));
+        let af_text = match (af, af_kind.as_deref()) {
+            (Some(_), Some("point")) => translate("Point"),
+            (Some(_), Some("grid")) => translate("Grid"),
+            (Some(_), _) => translate("Recorded"),
+            (None, _) => translate("None"),
+        };
+        let detections_text = if boxes.is_empty() {
+            translate("0")
+        } else {
+            fmt_number(boxes.len() as f64)
+        };
+        let facts = vec![
+            ScanFoundRow {
+                label: translate("File").into(),
+                value: file.clone().into(),
+                zero: file.is_empty(),
+            },
+            ScanFoundRow {
+                label: translate("Verdict").into(),
+                value: verdict_display.clone().into(),
+                zero: verdict_raw.is_empty(),
+            },
+            ScanFoundRow {
+                label: translate("Rating").into(),
+                value: if score.is_empty() {
+                    translate("Unrated")
+                } else {
+                    score.clone()
+                }
+                .into(),
+                zero: stars.is_none(),
+            },
+            ScanFoundRow {
+                label: translate("Detections").into(),
+                value: detections_text.into(),
+                zero: boxes.is_empty(),
+            },
+            ScanFoundRow {
+                label: translate("Autofocus").into(),
+                value: af_text.into(),
+                zero: af.is_none(),
+            },
+            ScanFoundRow {
+                label: context_label.0.into(),
+                value: context_label.1.into(),
+                zero: false,
+            },
+        ];
+
+        self.inspected_id.set(Some(image_id));
+        let cached_image = self.images.borrow().get(&image_id).cloned();
+        let has_cached = cached_image.is_some();
+        let scan = app.global::<ScanState>();
+        scan.set_inspected_open(true);
+        scan.set_inspected_file(file.into());
+        scan.set_inspected_verdict(verdict_display.into());
+        scan.set_inspected_verdict_tone(verdict_raw.into());
+        scan.set_inspected_score(score.into());
+        scan.set_inspected_timing(timing.into());
+        scan.set_inspected_has_image(has_cached);
+        scan.set_inspected_image(cached_image.unwrap_or_default());
+        scan.set_inspected_facts(model(facts));
+
+        // Request a 1200 px preview asynchronously (falling back to thumb).
+        let preview_path = {
+            let engine = self.engine.borrow();
+            engine.as_ref().and_then(|engine| {
+                engine
+                    .preview_path_cached(image_id)
+                    .or_else(|| engine.preview_candidate(image_id).filter(|p| p.is_file()))
+                    .or_else(|| engine.thumb_path(image_id))
+            })
+        };
+        if let Some(path) = preview_path {
+            self.thumbs
+                .request(image_id, path, PREVIEW_PX, VISIBLE, self.generation.get());
+        }
     }
 
     /// One press of a pool's − or +: clamp into the pool's own range, show it
@@ -1848,7 +2117,7 @@ mod tests {
         let scan = app.global::<ScanWorkersState>();
         assert!(
             !scan.get_rail_under(),
-            "a 1440 page keeps the rail on the right"
+            "a 1440 page keeps the rail beside the grid"
         );
         assert!(
             scan.get_columns() >= 2,
@@ -1862,12 +2131,12 @@ mod tests {
             "a lane takes a column: {}",
             lane_size.width
         );
-        let (rail_at, _) = at(&app, "Fewer previews workers").expect("the rail's stepper");
+        let (rail_at, rail_size) = at(&app, "Fewer previews workers").expect("the rail's stepper");
         assert!(
-            rail_at.x > lane_at.x + lane_size.width,
-            "the rail is right of the lanes: rail {}, lane end {}",
-            rail_at.x,
-            lane_at.x + lane_size.width
+            rail_at.x + rail_size.width <= lane_at.x + 1.0,
+            "the rail is left of the lanes: rail end {}, lane {}",
+            rail_at.x + rail_size.width,
+            lane_at.x
         );
 
         // 900x620: the rail stacks under the lanes, as React does under 1400.
@@ -2167,23 +2436,29 @@ mod tests {
 
     #[test]
     fn a_recent_card_opens_the_frames_page_in_the_fold() {
-        let (app, _, _) = page("running-details");
+        let (app, _, _) = page("running");
         let frame = fixture_recent().into_iter().next().expect("a recent frame");
         app.global::<ScanWorkersState>()
             .invoke_open_frame(frame.image_id as i32);
+        let scan = app.global::<ScanState>();
         assert!(
-            app.global::<ScanState>().get_details_open(),
-            "picking a card opens the fold"
+            !scan.get_details_open(),
+            "picking a card must not auto-expand DetailsFold"
         );
-        let detail = app.global::<IdentifyDetailState>();
-        assert_eq!(detail.get_picked(), "frame");
         assert_eq!(
-            detail.get_frame_file(),
+            app.global::<IdentifyDetailState>().get_picked(),
+            "",
+            "picking a card must not mutate IdentifyDetailState"
+        );
+        assert!(scan.get_inspected_open());
+        assert_eq!(
+            scan.get_inspected_file(),
             frame.file.clone().unwrap_or_default().as_str()
         );
-        assert_eq!(detail.get_frame_facts().row_count(), 6);
-        assert!(!detail.get_autofocus().is_empty());
+        assert!(scan.get_inspected_facts().row_count() >= 5);
         assert!(at(&app, "Back to workers").is_some());
+        click_label(&app, "Back to workers");
+        assert!(!scan.get_inspected_open());
     }
 
     /// A real run on an idle engine draws no fixture lanes, frames, settings

@@ -212,26 +212,25 @@ component LaneFrameStage inherits Rectangle {
     border-radius: Theme.radius-lg;
     border-width: 1px;
     border-color: Theme.border;
-    background: #0a0b0c;
+    background: #0b0b0b;
     clip: true;
 
     if root.has-picture: Rectangle {
-        // The upright frame covers the stage at its own 3:2 shape: as
-        // wide as the stage, centred, and clipped top and bottom by the
-        // stage, so the boxes keep their places on the picture.
+        // The upright frame fits inside the stage at its 3:2 shape on a matte
+        // dark bed so boxes stay aligned and portrait / 4:3 frames never stretch.
         frame := Rectangle {
-            property <length> fit: parent.width;
-            x: 0px;
+            property <length> fit-w: min(parent.width, parent.height * 3 / 2);
+            x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
-            width: self.fit;
-            height: self.fit * 2 / 3;
+            width: self.fit-w;
+            height: self.fit-w * 2 / 3;
             background: transparent;
             clip: true;
             Image {
                 width: 100%;
                 height: 100%;
                 source: root.picture;
-                image-fit: fill;
+                image-fit: contain;
             }
             for box in root.boxes: Rectangle {
                 x: frame.width * min(box.x1, box.x2);
@@ -345,10 +344,10 @@ component LaneLegend inherits HorizontalLayout {
             height: 8px;
             border-radius: 2px;
             border-width: item.kind == "main" ? 2px : 1px;
-            border-color: item.kind == "af" ? Theme.text-muted
-                : item.kind == "main" ? Theme.text
-                : Theme.text-muted;
-            background: transparent;
+            border-color: item.kind == "main" ? Theme.overlay-text
+                : item.kind == "af" ? Theme.af-box
+                : Theme.overlay-good;
+            background: #0b0b0b;
         }
         Text {
             text: item.label;
@@ -366,6 +365,7 @@ component LaneLegend inherits HorizontalLayout {
 component LaneResult inherits VerticalLayout {
     in property <ScanLaneRow> lane;
     in property <bool> tiles: false;
+    min-width: 0px;
     height: 54px;
     spacing: Theme.space-1;
     HorizontalLayout {
@@ -384,6 +384,7 @@ component LaneResult inherits VerticalLayout {
         }
         VerticalLayout {
             horizontal-stretch: 1;
+            min-width: 0px;
             spacing: 2px;
             Text {
                 height: 17px;
@@ -439,6 +440,7 @@ component LaneCard inherits Rectangle {
     border-width: 1px;
     border-color: Theme.border;
     background: Theme.surface;
+    clip: true;
     opacity: root.lane.state == "idle" ? 0.5 : 1;
     accessible-role: AccessibleRole.groupbox;
     accessible-label: root.lane.aria;
@@ -517,6 +519,7 @@ component LaneCard inherits Rectangle {
             }
             VerticalLayout {
                 horizontal-stretch: 1;
+                min-width: 0px;
                 height: 100px;
                 spacing: 4px;
                 alignment: start;
@@ -587,6 +590,10 @@ component LaneCard inherits Rectangle {
             width: 100%;
         }
     }
+    if root.lane.image-id > 0: TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { ScanWorkersState.open-frame(root.lane.image-id); }
+    }
 }
 
 // The "Just finished" strip: compact frame cards, newest first. Picking one
@@ -615,13 +622,13 @@ component RecentCard inherits Rectangle {
             width: 100%;
             height: 90px;
             border-radius: Theme.radius-sm;
-            background: #08080a;
+            background: #0b0b0b;
             clip: true;
             if root.frame.has-image: Image {
                 width: 100%;
                 height: 100%;
                 source: root.frame.image;
-                image-fit: fill;
+                image-fit: contain;
             }
             // No plate for an undecoded frame: the strip only carries cards
             // whose picture has landed (the controller filters), so this
@@ -874,7 +881,10 @@ export component ScanWorkers inherits VerticalLayout {
             background: Theme.border-strong;
             border-radius: 3px;
             Rectangle {
+                x: 0;
+                y: 0;
                 width: parent.width * ScanWorkersState.step-fraction;
+                height: parent.height;
                 background: Theme.accent;
                 border-radius: 3px;
             }

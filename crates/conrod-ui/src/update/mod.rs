@@ -20,9 +20,16 @@ pub mod check;
 pub mod install;
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{Map, Value};
+
+/// Serializes concurrent read-modify-write saves to `updates.json`.
+static SAVE_LOCK: Mutex<()> = Mutex::new(());
+/// Per-process sequence counter for unique temp files alongside `updates.json`.
+static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// stable builds follow this manifest; a stable release also refreshes it.
 pub const STABLE_ENDPOINT: &str =
@@ -136,6 +143,7 @@ impl Prefs {
     /// Write the three keys, keeping whatever else the file holds. Atomic: a
     /// crash mid-write leaves the old file readable.
     pub fn save(&self, root: &Path) -> std::io::Result<()> {
+        let _guard = SAVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         std::fs::create_dir_all(root)?;
         let path = prefs_path(root);
         // Merge over what is there, so a key another part of the app added is
@@ -155,7 +163,11 @@ impl Prefs {
         map.insert("update_checked_at".into(), Value::from(self.checked_at));
         let text =
             serde_json::to_string_pretty(&Value::Object(map)).map_err(std::io::Error::other)?;
-        let temp = path.with_extension("json.tmp");
+        let temp = path.with_file_name(format!(
+            "updates.json.{}.{}.tmp",
+            std::process::id(),
+            TEMP_SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
         {
             use std::io::Write;
             let mut file = std::fs::File::create(&temp)?;

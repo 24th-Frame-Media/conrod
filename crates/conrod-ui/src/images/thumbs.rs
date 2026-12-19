@@ -22,10 +22,10 @@
 //! ask for one in hand is dropped, and the running decode's result serves
 //! both rows.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::Duration;
 
 use crate::color::ColorState;
@@ -105,9 +105,10 @@ struct Job {
     pending: Pending,
 }
 
-/// The three queues and the generation floor.
+/// The three queues, the in-flight map, and the generation floor.
 struct Queues {
     jobs: [VecDeque<Job>; PRIORITIES],
+    inflight: HashMap<Key, u64>,
     floor: u64,
 }
 
@@ -115,18 +116,46 @@ impl Queues {
     fn new() -> Queues {
         Queues {
             jobs: Default::default(),
+            inflight: HashMap::new(),
             floor: 0,
         }
     }
 
-    /// Queue `job` at `priority`, unless its generation is already stale,
-    /// in which case it is dropped here (releasing its ticket).
-    fn push(&mut self, job: Job, priority: u8) -> bool {
-        if job.generation < self.floor {
+    /// Queue or update `key` at `priority` and `generation`, returning `true`
+    /// when a new job was enqueued.
+    fn request(&mut self, key: Key, path: PathBuf, priority: u8, generation: u64) -> bool {
+        if generation < self.floor {
             return false;
         }
-        let at = usize::from(priority).min(PRIORITIES - 1);
-        self.jobs[at].push_back(job);
+        let new_prio = usize::from(priority).min(PRIORITIES - 1);
+        for old_prio in 0..PRIORITIES {
+            if let Some(pos) = self.jobs[old_prio].iter().position(|job| job.key == key) {
+                let updated_gen = {
+                    let job = &mut self.jobs[old_prio][pos];
+                    job.generation = job.generation.max(generation);
+                    job.generation
+                };
+                self.inflight.insert(key, updated_gen);
+                if new_prio < old_prio {
+                    if let Some(job) = self.jobs[old_prio].remove(pos) {
+                        self.jobs[new_prio].push_back(job);
+                    }
+                }
+                return false;
+            }
+        }
+        if let Some(&active_gen) = self.inflight.get(&key) {
+            if active_gen >= self.floor {
+                return false;
+            }
+        }
+        self.inflight.insert(key, generation);
+        self.jobs[new_prio].push_back(Job {
+            key,
+            path,
+            generation,
+            pending: Pending::new(),
+        });
         true
     }
 
@@ -136,23 +165,31 @@ impl Queues {
     }
 
     /// Drop every job from a generation under `generation`, and refuse
-    /// later arrivals from one; answers the keys that were dropped so their
-    /// in-flight marks can be cleared.
-    fn cancel_below(&mut self, generation: u64) -> Vec<Key> {
+    /// later arrivals from one; clears their in-flight marks.
+    fn cancel_below(&mut self, generation: u64) {
         self.floor = self.floor.max(generation);
-        let mut dropped = Vec::new();
         for queue in &mut self.jobs {
             let mut kept = VecDeque::with_capacity(queue.len());
             for job in queue.drain(..) {
                 if job.generation < generation {
-                    dropped.push(job.key);
+                    if self.inflight.get(&job.key) == Some(&job.generation) {
+                        self.inflight.remove(&job.key);
+                    }
                 } else {
                     kept.push_back(job);
                 }
             }
             *queue = kept;
         }
-        dropped
+    }
+
+    /// Clear `key` from `inflight` if it still belongs to `generation`, and
+    /// report whether `generation` is now under the floor.
+    fn finish_inflight(&mut self, key: Key, generation: u64) -> bool {
+        if self.inflight.get(&key) == Some(&generation) {
+            self.inflight.remove(&key);
+        }
+        generation < self.floor
     }
 }
 
@@ -161,7 +198,6 @@ struct Inner {
     queues: Mutex<Queues>,
     wake: Condvar,
     lru: Mutex<Lru>,
-    inflight: Mutex<HashSet<Key>>,
     floor: AtomicU64,
     closed: AtomicBool,
     deliver: Box<dyn Fn(ThumbEvent) + Send + Sync>,
@@ -171,18 +207,21 @@ struct Inner {
 
 impl Inner {
     fn is_stale(&self, generation: u64) -> bool {
-        generation < self.floor.load(Ordering::Relaxed)
+        generation < self.floor.load(Ordering::Acquire)
     }
 
     /// Decode one job: read, prepare at `px`, to `Picture`.
     fn decode(&self, job: &Job) -> Result<Arc<Picture>, String> {
         // A look at the cells' loading state: `CONROD_MOCK_SLOW_THUMB_MS` holds
         // each decode that long. Unset in every real run.
-        if let Some(ms) = std::env::var("CONROD_MOCK_SLOW_THUMB_MS")
-            .ok()
-            .and_then(|value| value.parse::<u64>().ok())
-        {
-            std::thread::sleep(Duration::from_millis(ms));
+        static SLOW_MOCK: OnceLock<Option<Duration>> = OnceLock::new();
+        if let Some(delay) = *SLOW_MOCK.get_or_init(|| {
+            std::env::var("CONROD_MOCK_SLOW_THUMB_MS")
+                .ok()
+                .and_then(|value| value.parse::<u64>().ok())
+                .map(Duration::from_millis)
+        }) {
+            std::thread::sleep(delay);
         }
         let bytes = read(&job.path)?;
         let px = (job.key.px > 0).then_some(job.key.px);
@@ -210,7 +249,6 @@ impl ThumbService {
             queues: Mutex::new(Queues::new()),
             wake: Condvar::new(),
             lru: Mutex::new(Lru::new(settings.budget)),
-            inflight: Mutex::new(HashSet::new()),
             floor: AtomicU64::new(0),
             closed: AtomicBool::new(false),
             deliver: Box::new(deliver),
@@ -252,36 +290,17 @@ impl ThumbService {
             });
             return;
         }
-        // One decode per file: an ask for one already in hand is dropped.
-        if !lock(&self.inner.inflight).insert(key) {
-            return;
+        if lock(&self.inner.queues).request(key, path, priority, generation) {
+            self.inner.wake.notify_one();
         }
-        let job = Job {
-            key,
-            path,
-            generation,
-            pending: Pending::new(),
-        };
-        let queued = lock(&self.inner.queues).push(job, priority);
-        if !queued {
-            lock(&self.inner.inflight).remove(&key);
-            return;
-        }
-        self.inner.wake.notify_one();
     }
 
     /// Cancel every request made in an older generation: queued ones are
     /// dropped now, running ones are dropped when their decode finishes.
     pub fn cancel_below(&self, generation: u64) {
-        self.inner.floor.fetch_max(generation, Ordering::Relaxed);
-        let dropped = lock(&self.inner.queues).cancel_below(generation);
-        if dropped.is_empty() {
-            return;
-        }
-        let mut inflight = lock(&self.inner.inflight);
-        for key in dropped {
-            inflight.remove(&key);
-        }
+        let mut queues = lock(&self.inner.queues);
+        queues.cancel_below(generation);
+        self.inner.floor.fetch_max(generation, Ordering::Release);
     }
 
     /// The bytes of decoded pictures held.
@@ -324,9 +343,9 @@ fn work(inner: Arc<Inner>) {
             match inner.decode(&job) {
                 Ok(picture) => {
                     lock(&inner.lru).put(key, picture.clone());
-                    lock(&inner.inflight).remove(&key);
+                    let stale = lock(&inner.queues).finish_inflight(key, job.generation);
                     // The floor may have moved while the decode ran.
-                    if !inner.is_stale(job.generation) {
+                    if !stale {
                         (inner.deliver)(ThumbEvent::Ready {
                             id: key.id,
                             px: key.px,
@@ -338,8 +357,8 @@ fn work(inner: Arc<Inner>) {
                     }
                 }
                 Err(error) => {
-                    lock(&inner.inflight).remove(&key);
-                    if !inner.is_stale(job.generation) {
+                    let stale = lock(&inner.queues).finish_inflight(key, job.generation);
+                    if !stale {
                         (inner.deliver)(ThumbEvent::Failed {
                             id: key.id,
                             px: key.px,
@@ -351,7 +370,7 @@ fn work(inner: Arc<Inner>) {
                 }
             }
         } else {
-            lock(&inner.inflight).remove(&key);
+            lock(&inner.queues).finish_inflight(key, job.generation);
         }
     }
 }

@@ -35,7 +35,10 @@ pub fn apply_decision(_frame: Option<&Frame>, action: &str) -> MarkValues {
         "keep" => MarkValues::decided(true, false),
         "cull" => MarkValues::decided(false, true),
         "clear" => MarkValues::decided(false, false),
-        other => panic!("unknown decision: {other}"),
+        other => {
+            eprintln!("Conrod: unknown decision: {other}");
+            MarkValues::default()
+        }
     }
 }
 

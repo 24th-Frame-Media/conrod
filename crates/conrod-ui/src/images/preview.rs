@@ -223,28 +223,37 @@ impl PreviewService {
     /// frame already being decoded is not asked for twice, and nothing is
     /// drawn.
     pub fn prefetch(&self, ids: &[i64]) {
-        // The frames worth asking for, decided under the locks; the paths
-        // and the queueing outside them, so no caller code runs held.
+        // The frames worth asking for, decided and marked in-flight under
+        // the locks (`inflight` then `lru`); the queueing outside `lru`,
+        // so no duplicate decodes or TOCTOU slips in between.
         let wanted: Vec<i64> = {
-            let inflight = lock(&self.inner.inflight);
-            let mut lru = lock(&self.inner.lru);
-            ids.iter()
-                .copied()
-                .filter(|id| !inflight.iter().any(|(busy, _)| busy == id))
-                .filter(|id| lru.get(Key::new(*id, 0)).is_none())
-                .collect()
+            let mut inflight = lock(&self.inner.inflight);
+            let lru = lock(&self.inner.lru);
+            let mut wanted = Vec::new();
+            for &id in ids {
+                if !inflight.iter().any(|(busy, _)| *busy == id)
+                    && !lru.contains(Key::new(id, 0))
+                {
+                    inflight.push((id, 0));
+                    wanted.push(id);
+                }
+            }
+            wanted
         };
-        let queued = !wanted.is_empty();
-        for id in wanted {
-            self.inner.enqueue(Job {
-                id,
-                token: 0,
-                pending: Pending::new(),
-            });
+        if wanted.is_empty() {
+            return;
         }
-        if queued {
-            self.inner.wake.notify_all();
+        {
+            let mut jobs = lock(&self.inner.jobs);
+            for id in wanted {
+                jobs.push_back(Job {
+                    id,
+                    token: 0,
+                    pending: Pending::new(),
+                });
+            }
         }
+        self.inner.wake.notify_all();
     }
 
     /// The bytes of full pictures held.

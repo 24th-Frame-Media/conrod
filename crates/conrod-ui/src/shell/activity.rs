@@ -191,13 +191,9 @@ fn show_folder(folder: &str) {
     if folder.is_empty() {
         return;
     }
-    #[cfg(target_os = "windows")]
-    let program = ("explorer.exe", folder.to_string());
-    #[cfg(target_os = "macos")]
-    let program = ("open", folder.to_string());
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-    let program = ("xdg-open", folder.to_string());
-    let _ = std::process::Command::new(program.0).arg(program.1).spawn();
+    if let Err(error) = crate::open::open_path(folder) {
+        eprintln!("Conrod: could not open {folder}: {error}");
+    }
 }
 
 impl Ctl {
