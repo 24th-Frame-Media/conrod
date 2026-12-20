@@ -75,6 +75,57 @@ use prefs::Prefs;
 /// The pref the version whose release notes were last opened lives in.
 const WHATS_NEW_SEEN: &str = conrod_view::whats_new::SEEN_KEY;
 
+/// Set by the Unix `SIGTERM`/`SIGINT` handler so the event loop exits
+/// cleanly through `slint::quit_event_loop()` instead of dying mid-present.
+#[cfg(any(unix, test))]
+static SHUTDOWN_REQUESTED: AtomicBool = AtomicBool::new(false);
+
+/// Marks shutdown as requested and reports whether a shutdown signal had
+/// already been recorded (meaning a second signal arrived).
+#[cfg(any(unix, test))]
+fn record_shutdown_signal(flag: &AtomicBool) -> bool {
+    flag.swap(true, Ordering::SeqCst)
+}
+
+#[cfg(all(unix, not(test)))]
+mod unix_shutdown {
+    use super::{record_shutdown_signal, SHUTDOWN_REQUESTED};
+
+    const SIGINT: i32 = 2;
+    const SIGTERM: i32 = 15;
+    const SIG_DFL: usize = 0;
+
+    extern "C" {
+        fn signal(sig: i32, handler: usize) -> usize;
+        fn raise(sig: i32) -> i32;
+    }
+
+    extern "C" fn handle_shutdown_signal(sig: i32) {
+        if record_shutdown_signal(&SHUTDOWN_REQUESTED) {
+            // Second signal: restore the default handler and re-raise so a
+            // genuinely stuck process still terminates.
+            // SAFETY: `signal` and `raise` are async-signal-safe POSIX functions
+            // and `SIG_DFL` (0) is the standard default disposition.
+            unsafe {
+                signal(sig, SIG_DFL);
+                raise(sig);
+            }
+        }
+    }
+
+    /// Install async-signal-safe handlers for `SIGINT` and `SIGTERM`.
+    pub(super) fn install() {
+        let handler: extern "C" fn(i32) = handle_shutdown_signal;
+        let handler = handler as *const () as usize;
+        // SAFETY: `handle_shutdown_signal` only performs an atomic swap and,
+        // on repeat signal, async-signal-safe `signal`/`raise`.
+        unsafe {
+            signal(SIGINT, handler);
+            signal(SIGTERM, handler);
+        }
+    }
+}
+
 fn main() -> std::process::ExitCode {
     match run() {
         Ok(()) => std::process::ExitCode::SUCCESS,
@@ -1030,6 +1081,23 @@ fn run() -> Result<(), String> {
 
     let ui_trace = ui_trace::install(&app);
 
+    #[cfg(all(unix, not(test)))]
+    unix_shutdown::install();
+    #[cfg(unix)]
+    let shutdown_timer = {
+        let timer = slint::Timer::default();
+        timer.start(
+            slint::TimerMode::Repeated,
+            Duration::from_millis(250),
+            || {
+                if SHUTDOWN_REQUESTED.load(Ordering::Relaxed) {
+                    let _ = slint::quit_event_loop();
+                }
+            },
+        );
+        timer
+    };
+
     slint::run_event_loop().map_err(|error| format!("the event loop: {error}"))?;
 
     // Signal the engine-open worker before tearing down so an early close
@@ -1040,6 +1108,8 @@ fn run() -> Result<(), String> {
     drop(exec.borrow_mut().take());
     drop(adopt);
     drop(tick);
+    #[cfg(unix)]
+    drop(shutdown_timer);
     drop(capture_timer);
     drop(ui_trace);
     // Stop the preview warmer before the engine handle and the viewers it
@@ -4108,5 +4178,20 @@ mod tests {
             "later ticks do not re-raise a dismissed wizard"
         );
         assert!(!land(&app, &mut state, true), "nor on any later tick");
+    }
+
+    #[test]
+    fn shutdown_signal_flag_tracks_first_and_second_signal() {
+        let flag = AtomicBool::new(false);
+        assert!(
+            !record_shutdown_signal(&flag),
+            "first signal requests graceful shutdown without prior request"
+        );
+        assert!(flag.load(Ordering::Relaxed));
+        assert!(
+            record_shutdown_signal(&flag),
+            "second signal observes shutdown was already requested"
+        );
+        assert!(flag.load(Ordering::Relaxed));
     }
 }

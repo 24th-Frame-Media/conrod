@@ -205,6 +205,14 @@ impl GraphicsBackend for WGPUBackend {
     }
 
     fn clear_graphics_context(&self) {
+        // Drain in-flight GPU submissions before dropping the surface, queue,
+        // and device so Wayland/AMD explicit-sync fences are retired cleanly.
+        if let Some(device) = self.device.borrow().as_ref() {
+            let _ = device.poll(wgpu::PollType::Wait {
+                submission_index: None,
+                timeout: Some(std::time::Duration::from_millis(500)),
+            });
+        }
         self.surface_config.borrow_mut().take();
         self.alpha_modes.borrow_mut().clear();
         *self.present_mode.borrow_mut() = wgpu::PresentMode::AutoVsync;
@@ -450,13 +458,12 @@ impl FemtoVGRenderer<WGPUBackend> {
         if let Some(mode) = composite_alpha_mode(transparent, &swapchain_capabilities.alpha_modes) {
             surface_config.alpha_mode = mode;
         }
-        let present_mode =
-            if swapchain_capabilities.present_modes.contains(&wgpu::PresentMode::Mailbox) {
-                wgpu::PresentMode::Mailbox
-            } else {
-                wgpu::PresentMode::AutoVsync
-            };
+        // Use AutoVsync rather than Mailbox: Mailbox on Linux/Wayland + AMD RADV
+        // explicit sync can trigger amdgpu dma_fence_wait_any_timeout deadlocks
+        // on teardown.
+        let present_mode = wgpu::PresentMode::AutoVsync;
         surface_config.present_mode = present_mode;
+        surface_config.desired_maximum_frame_latency = 2;
 
         // Skip the initial surface.configure() when the window has zero
         // area — wgpu requires both dimensions to be non-zero. This happens
