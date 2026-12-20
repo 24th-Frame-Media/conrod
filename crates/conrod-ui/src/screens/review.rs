@@ -56,7 +56,7 @@ use crate::bridge::adoption::{self, Adoption};
 use crate::bridge::api::Api;
 use crate::bridge::EngineApi;
 use crate::models::rows::{self, Row};
-use crate::screens::{compare_ctl, grid_ctl, loupe_ctl, stacks_ctl};
+use crate::screens::{grid_ctl, loupe_ctl, stacks_ctl};
 use crate::{
     App, FacetRow, FacetSection, FilterChip, GridState, InspectorState, ReviewBodyState,
     ReviewTopState, Shell, StacksState, Status,
@@ -848,25 +848,6 @@ fn viewer_rows(
     (rows, stack_ids)
 }
 
-/// The burst of cached `rows` holding `id`, in shooting order: the stack a
-/// selection-only sync hands compare when the cursor crosses a burst
-/// boundary without the rows themselves changing.
-fn stack_of_cached(rows: &[loupe_ctl::FrameRow], id: i64) -> Vec<i64> {
-    let burst = rows
-        .iter()
-        .find(|row| row.id == id)
-        .and_then(|row| row.burst)
-        .map(|(number, _)| number);
-    match burst {
-        Some(number) => rows
-            .iter()
-            .filter(|row| row.burst.map(|(n, _)| n) == Some(number))
-            .map(|row| row.id)
-            .collect(),
-        None => vec![id],
-    }
-}
-
 impl ReviewCtl {
     fn app(&self) -> Option<App> {
         self.app.upgrade()
@@ -1000,7 +981,6 @@ impl ReviewCtl {
         if self.model.borrow().selected.is_none() {
             if let Some(app) = self.app() {
                 loupe_ctl::feed(&app, &[], -1);
-                compare_ctl::feed(&app, &[], -1, &[]);
             }
         }
         // The bar shares this switch: job row and payload in hand, no second
@@ -2291,15 +2271,8 @@ impl ReviewCtl {
             return;
         }
         if self.viewer_sel.replace(Some(id)) != Some(id) {
-            match app.global::<Shell>().get_review_view().as_str() {
-                "loupe" => loupe_ctl::focus(&app, Some(id)),
-                "compare" => {
-                    loupe_ctl::select_only(&app, id);
-                    if let Some(rows) = self.viewer_cache.borrow().as_ref() {
-                        compare_ctl::feed(&app, rows, id, &stack_of_cached(rows, id));
-                    }
-                }
-                _ => {}
+            if app.global::<Shell>().get_review_view().as_str() == "loupe" {
+                loupe_ctl::focus(&app, Some(id));
             }
         }
         let model = self.model.borrow();
@@ -2661,10 +2634,9 @@ impl ReviewCtl {
         body.set_facet_sections(ModelRc::new(VecModel::from(sections)));
 
         drop(model);
-        if let Some((signature, rows, stack_ids, id)) = feed {
+        if let Some((signature, rows, _stack_ids, id)) = feed {
             let loupe_fed = loupe_ctl::feed(&app, &rows, id);
-            let compare_fed = compare_ctl::feed(&app, &rows, id, &stack_ids);
-            if loupe_fed && compare_fed {
+            if loupe_fed {
                 self.viewer_sig.set(Some(signature));
                 *self.viewer_cache.borrow_mut() = Some(rows);
                 self.viewer_sel.set(Some(id));
@@ -2672,20 +2644,10 @@ impl ReviewCtl {
         } else if let Some(id) = selection {
             // The rows did not move, but the cursor did: sync the selection
             // cheaply instead of rebuilding every row. The loupe re-opens
-            // its frame (caption, strip ring, picture); compare re-picks
-            // its panes from the cached rows and its strip re-rings.
+            // its frame (caption, strip ring, picture).
             if self.viewer_sel.get() != Some(id) {
-                match shell.get_review_view().as_str() {
-                    "loupe" => loupe_ctl::focus(&app, Some(id)),
-                    "compare" => {
-                        loupe_ctl::select_only(&app, id);
-                        let cached = self.viewer_cache.borrow();
-                        if let Some(rows) = cached.as_ref() {
-                            let stack_ids = stack_of_cached(rows, id);
-                            compare_ctl::feed(&app, rows, id, &stack_ids);
-                        }
-                    }
-                    _ => {}
+                if shell.get_review_view().as_str() == "loupe" {
+                    loupe_ctl::focus(&app, Some(id));
                 }
                 self.viewer_sel.set(Some(id));
             }
@@ -2959,15 +2921,11 @@ pub fn viewers_shown(app: &App) {
             ctl.viewer_sel.set(Some(id));
             if app.global::<Shell>().get_review_view() == "loupe" {
                 loupe_ctl::focus(app, Some(id));
-            } else {
-                loupe_ctl::select_only(app, id);
-                compare_ctl::feed(app, rows, id, &stack_of_cached(rows, id));
-                compare_ctl::focus(app);
             }
             return;
         }
     }
-    let (rows, id, stack_ids, signature) = {
+    let (rows, id, _stack_ids, signature) = {
         let model = ctl.model.borrow();
         let visible = model.visible();
         let frame = model
@@ -2979,18 +2937,13 @@ pub fn viewers_shown(app: &App) {
     };
     let Some(id) = id else { return };
     let loupe_fed = loupe_ctl::feed(app, &rows, id);
-    let compare_fed = compare_ctl::feed(app, &rows, id, &stack_ids);
-    if loupe_fed && compare_fed {
+    if loupe_fed {
         ctl.viewer_sig.set(Some(signature));
         *ctl.viewer_cache.borrow_mut() = Some(rows);
         ctl.viewer_sel.set(Some(id));
     }
     if app.global::<Shell>().get_review_view().as_str() == "loupe" {
         loupe_ctl::focus(app, Some(id));
-    } else if app.global::<Shell>().get_review_view().as_str() == "compare" {
-        // Compare's strip is the loupe's strip state: ring the same frame.
-        loupe_ctl::select_only(app, id);
-        compare_ctl::focus(app);
     }
 }
 
@@ -4129,11 +4082,6 @@ mod tests {
         app.global::<Shell>().set_insp_live(true);
         install_warmer(&engine);
         let _loupe = loupe_ctl::install(&app, None, None, false);
-        // Compare is installed (live runs install both) so the first feed
-        // records the viewer signature; it is hidden here and decodes
-        // nothing. The arrow must therefore take the cheap selection path.
-        let _compare =
-            compare_ctl::install(&app, None, Some(2), &std::env::temp_dir(), false);
         let ctl = install_for_test(&app, engine.clone(), 1);
         settle(&app);
         assert_eq!(ctl.current(), Some(1));
@@ -4146,30 +4094,6 @@ mod tests {
             wait_previews(&engine, 2),
             vec![1, 2],
             "both shown frames warmed, and nothing else in the album"
-        );
-        crate::images::warm::shutdown();
-    }
-
-    /// Compare shows up to four panes. Each one it opens warms its own
-    /// frame, not the whole burst; the loupe is not installed here, so these
-    /// asks can only come from the panes.
-    #[test]
-    fn compare_warms_only_the_panes_on_show() {
-        let engine = Recorder::new(review());
-        let app = window();
-        app.window().set_size(LogicalSize::new(1440.0, 920.0));
-        app.global::<AppState>().set_page("review".into());
-        app.global::<Shell>().set_review_view("compare".into());
-        app.global::<Shell>().set_side_live(true);
-        install_warmer(&engine);
-        let _compare =
-            compare_ctl::install(&app, None, Some(2), &std::env::temp_dir(), false);
-        let _ctl = install_for_test(&app, engine.clone(), 1);
-        settle(&app);
-        assert_eq!(
-            wait_previews(&engine, 2),
-            vec![1, 2],
-            "two panes, two frames, not the burst"
         );
         crate::images::warm::shutdown();
     }
@@ -4428,25 +4352,18 @@ mod tests {
     }
 
     #[test]
-    fn the_loupe_and_compare_get_the_albums_frames_not_the_demo_burst() {
+    fn the_loupe_gets_the_albums_frames_not_the_demo_burst() {
         use slint::Model;
 
         let (app, _ctl) = page(Recorder::new(review()));
-        // Main installs the live viewers empty on every run; only the demo
-        // pages seed the mock burst.
+        // Main installs the live viewer empty on every run; only the demo
+        // page seeds the mock burst.
         let _loupe = crate::screens::loupe_ctl::install(&app, None, None, false);
-        let _compare =
-            crate::screens::compare_ctl::install(&app, None, Some(2), &std::env::temp_dir(), false);
         let loupe = app.global::<crate::LoupeState>();
         assert_eq!(
             loupe.get_frames().row_count(),
             0,
             "a live loupe starts empty: no demo burst on a live run (P0)"
-        );
-        assert_eq!(
-            app.global::<crate::CompareState>().get_panes().row_count(),
-            0,
-            "a live compare starts with no panes, not the demo burst"
         );
 
         // The toolbar's view switch hands the album over before the first
@@ -4472,15 +4389,6 @@ mod tests {
             "Burst 1 · 3 frames · No keeper",
             "the head describes the current burst, not the whole album"
         );
-
-        // Compare shows the current frame's burst, not the mock burst.
-        app.global::<Shell>().set_review_view("compare".into());
-        crate::screens::review::viewers_shown(&app);
-        settle(&app);
-        let panes = app.global::<crate::CompareState>().get_panes();
-        assert!(panes.row_count() >= 2);
-        assert_eq!(panes.row_data(0).unwrap().name, "IMG_0001.CR3");
-        assert_eq!(panes.row_data(1).unwrap().name, "IMG_0002.CR3");
     }
 
     #[test]
@@ -4514,36 +4422,15 @@ mod tests {
         assert_eq!(loupe.get_caption(), "IMG_1000.CR3");
     }
 
-    #[test]
-    fn a_demo_compare_keeps_its_own_burst_through_review_adoption() {
-        use slint::Model;
-
-        let (app, _ctl) = page(Recorder::new(review()));
-        app.global::<AppState>().set_page("compare-demo".into());
-        let _compare = compare_ctl::install(&app, Some(3), Some(2), &std::env::temp_dir(), true);
-        let panes = app.global::<crate::CompareState>().get_panes();
-        assert_eq!(panes.row_count(), 2, "two demo panes");
-
-        viewers_shown(&app);
-        settle(&app);
-        let panes = app.global::<crate::CompareState>().get_panes();
-        assert_eq!(panes.row_count(), 2, "the feed did not replace the panes");
-        assert_eq!(panes.row_data(0).unwrap().name, "IMG_1000.CR3");
-        assert_eq!(panes.row_data(1).unwrap().name, "IMG_1001.CR3");
-    }
-
     /// R1: after the loupe is up, Review navigation alone (no further view
-    /// switch) must move it; compare must follow into the next burst too.
-    /// The frame identity is asserted on all three surfaces: strip, grid
-    /// model and panes must name the same frames.
+    /// switch) must move it. The frame identity is asserted on strip and grid
+    /// model.
     #[test]
-    fn the_loupe_and_compare_follow_review_navigation() {
+    fn the_loupe_follows_review_navigation() {
         use slint::Model;
 
         let (app, ctl) = page(Recorder::new(review()));
         let _loupe = crate::screens::loupe_ctl::install(&app, None, None, false);
-        let _compare =
-            crate::screens::compare_ctl::install(&app, None, Some(2), &std::env::temp_dir(), false);
         let loupe = app.global::<crate::LoupeState>();
 
         app.global::<Shell>().set_review_view("loupe".into());
@@ -4571,29 +4458,6 @@ mod tests {
             app.global::<ReviewBodyState>().get_frame_name(),
             "IMG_0002.CR3",
             "grid, strip and loupe name one frame"
-        );
-
-        // Compare follows the same selection, across the burst boundary.
-        app.global::<Shell>().set_review_view("compare".into());
-        crate::screens::review::viewers_shown(&app);
-        settle(&app);
-        let panes = app.global::<crate::CompareState>().get_panes();
-        assert_eq!(panes.row_data(0).unwrap().name, "IMG_0002.CR3");
-        assert_eq!(panes.row_data(1).unwrap().name, "IMG_0003.CR3");
-
-        ctl.go_to(Some(5), false);
-        settle(&app);
-        let panes = app.global::<crate::CompareState>().get_panes();
-        assert_eq!(
-            panes.row_data(0).unwrap().name,
-            "IMG_0005.CR3",
-            "compare's left pane is the selected frame"
-        );
-        assert_eq!(panes.row_data(1).unwrap().name, "IMG_0006.CR3");
-        assert_eq!(
-            app.global::<ReviewBodyState>().get_frame_name(),
-            "IMG_0005.CR3",
-            "compare and the strip name one frame"
         );
     }
 
@@ -4647,16 +4511,9 @@ mod tests {
         payload.detections[0].y2 = Some(2000.0);
         let (app, _ctl) = page(Recorder::new(payload));
         let _loupe = crate::screens::loupe_ctl::install(&app, None, None, false);
-        let _compare =
-            crate::screens::compare_ctl::install(&app, None, Some(2), &std::env::temp_dir(), false);
         let loupe = app.global::<crate::LoupeState>();
         assert_eq!(loupe.get_frames().row_count(), 0, "no fixture frames live");
         assert_eq!(loupe.get_boxes().row_count(), 0, "no fixture boxes live");
-        assert_eq!(
-            app.global::<crate::CompareState>().get_panes().row_count(),
-            0,
-            "no fixture panes live"
-        );
 
         app.global::<Shell>().set_review_view("loupe".into());
         crate::screens::review::viewers_shown(&app);
@@ -4675,22 +4532,6 @@ mod tests {
                 "strip row {row} is an album frame, not {name}"
             );
         }
-
-        app.global::<Shell>().set_review_view("compare".into());
-        crate::screens::review::viewers_shown(&app);
-        settle(&app);
-        let panes = app.global::<crate::CompareState>().get_panes();
-        let first = panes.row_data(0).unwrap();
-        assert_eq!(first.name, "IMG_0001.CR3");
-        assert_eq!(first.boxes.row_count(), 1);
-        assert_eq!(first.boxes.row_data(0).unwrap().label, "car 103F");
-        let second = panes.row_data(1).unwrap();
-        assert_eq!(second.name, "IMG_0002.CR3");
-        assert_eq!(
-            second.boxes.row_count(),
-            0,
-            "frame two has no located detection, so its pane draws none"
-        );
     }
 
     /// The real library's shape (2141 frames): a thumbnail path for every

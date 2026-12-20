@@ -113,6 +113,8 @@ export global LoupeState {
     callback select-frame(int);
     callback close();
     callback stage-sized(length, length);
+    /// Stage hover / zoom / drag state for winit's zoom-in / zoom-out cursor.
+    callback stage-cursor(bool, bool, bool);
     callback strip-resized(length);
     callback strip-reset();
     callback strip-collapse();
@@ -263,6 +265,8 @@ export component Loupe inherits Rectangle {
     callback step-frame(int);
     callback close();
     callback stage-sized(length, length);
+    /// Stage hover / zoom / drag state for winit's zoom-in / zoom-out cursor.
+    callback stage-cursor(bool, bool, bool);
     /// A pointer or a key moved: the idle timer starts over.
     callback activity();
 
@@ -409,9 +413,29 @@ export component Loupe inherits Rectangle {
         property <bool> middle;
         property <bool> space-held;
         property <bool> space-panned;
-        mouse-cursor: self.pressed && (self.middle || self.space-held || self.dragging)
-            ? MouseCursor.grabbing : self.space-held ? MouseCursor.grab
-            : root.scale-over-one ? MouseCursor.grab : MouseCursor.pointer;
+        mouse-cursor: root.scale-over-one && self.pressed && (self.middle || self.space-held || self.dragging)
+            ? MouseCursor.grabbing : self.space-held ? MouseCursor.grab : MouseCursor.default;
+        changed has-hover => {
+            root.stage-cursor(
+                self.has-hover,
+                root.scale-over-one,
+                self.pressed && (self.middle || self.space-held || self.dragging)
+            );
+        }
+        changed pressed => {
+            root.stage-cursor(
+                self.has-hover,
+                root.scale-over-one,
+                self.pressed && (self.middle || self.space-held || self.dragging)
+            );
+        }
+        changed dragging => {
+            root.stage-cursor(
+                self.has-hover,
+                root.scale-over-one,
+                self.pressed && (self.middle || self.space-held || self.dragging)
+            );
+        }
         pointer-event(e) => {
             root.activity();
             if (e.kind == PointerEventKind.down) {
@@ -548,6 +572,7 @@ export component LoupePage inherits Rectangle {
         step-frame(delta) => { LoupeState.step-frame(delta); }
         close => { LoupeState.close(); }
         stage-sized(w, h) => { LoupeState.stage-sized(w, h); }
+        stage-cursor(hover, zoomed, dragging) => { LoupeState.stage-cursor(hover, zoomed, dragging); }
         activity => { LoupeState.activity(); }
     }
 

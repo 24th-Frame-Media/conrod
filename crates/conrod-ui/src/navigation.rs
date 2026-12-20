@@ -39,9 +39,6 @@ pub enum Page {
     /// The loupe's QA page (`--page loupe-demo`): the viewer over the mock
     /// frames.
     LoupeDemo,
-    /// The compare view's QA page (`--page compare-demo`): panes over the
-    /// mock frames with one linked zoom.
-    CompareDemo,
     /// The AI settings card's QA page (`--page ai-settings`).
     AiSettings,
     /// The Import sheet's demo (`--page import`, `--sheet import`).
@@ -55,7 +52,7 @@ pub enum Page {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Route {
     pub page: Page,
-    /// "grid", "loupe" or "compare" for Review; "" for every other page.
+    /// "grid" or "loupe" for Review; "" for every other page.
     pub view: &'static str,
 }
 
@@ -72,7 +69,7 @@ impl Page {
         Page::Settings,
     ];
 
-    pub const ALL: [Page; 17] = [
+    pub const ALL: [Page; 16] = [
         Page::Splash,
         Page::Shell,
         Page::Library,
@@ -86,7 +83,6 @@ impl Page {
         Page::StacksDemo,
         Page::GridDemo,
         Page::LoupeDemo,
-        Page::CompareDemo,
         Page::AiSettings,
         Page::Import,
         Page::Detections,
@@ -107,7 +103,6 @@ impl Page {
             Page::StacksDemo => "stacks-demo",
             Page::GridDemo => "grid-demo",
             Page::LoupeDemo => "loupe-demo",
-            Page::CompareDemo => "compare-demo",
             Page::AiSettings => "ai-settings",
             Page::Import => "import",
             Page::Detections => "detections",
@@ -140,7 +135,6 @@ impl Page {
             Page::StacksDemo => tx("Stacks").to_string(),
             Page::GridDemo => tx("Review").to_string(),
             Page::LoupeDemo => tx("Loupe").to_string(),
-            Page::CompareDemo => tx("Compare").to_string(),
             Page::AiSettings => tx("Settings").to_string(),
             Page::Import => tx("Import photos").to_string(),
             Page::Detections => tx("Detections").to_string(),
@@ -167,10 +161,6 @@ pub fn route(text: &str) -> Option<Route> {
         "loupe" => Some(Route {
             page: Page::Review,
             view: "loupe",
-        }),
-        "compare" => Some(Route {
-            page: Page::Review,
-            view: "compare",
         }),
         "splash" => Some(Route {
             page: Page::Library,
@@ -274,9 +264,9 @@ pub fn crumbs(page: Page, album: Option<&str>, photo: Option<&str>) -> Vec<Crumb
         mono: false,
     };
     match page {
-        // The loupe and compare demos stand in for Review's viewer views,
-        // so they carry the same Library › Album › Photo trail.
-        Page::Review | Page::LoupeDemo | Page::CompareDemo => {
+        // The loupe demo stands in for Review's viewer view,
+        // so it carries the same Library › Album › Photo trail.
+        Page::Review | Page::LoupeDemo => {
             match photo.filter(|name| !name.is_empty()) {
                 Some(photo) => vec![library(), album(true), Crumb::mono(photo)],
                 None => vec![library(), album(false)],
@@ -386,9 +376,9 @@ mod tests {
                 "a slot for {id}"
             );
         }
-        // Loupe and Compare are Review's views, with their own markers inside
+        // Loupe is Review's other view, with its own marker inside
         // the review page.
-        for id in ["loupe", "compare"] {
+        for id in ["loupe"] {
             let marker = format!("// SUBVIEW:{id}");
             assert!(window.contains(&marker), "missing {marker}");
         }
@@ -451,8 +441,8 @@ mod tests {
                         "--page {id} has no sheet slot"
                     );
                 }
-                // Loupe and Compare are Review's two other views.
-                "loupe" | "compare" => {
+                // Loupe is Review's other view.
+                "loupe" => {
                     assert_eq!(route.page, Page::Review);
                     assert_eq!(route.view, id);
                     assert!(window.contains(&format!("// SUBVIEW:{id}")), "missing {id}");
@@ -483,7 +473,7 @@ mod tests {
     }
 
     #[test]
-    fn loupe_and_compare_route_to_review_with_their_view() {
+    fn loupe_routes_to_review_with_its_view() {
         assert_eq!(
             route("loupe"),
             Some(Route {
@@ -491,13 +481,7 @@ mod tests {
                 view: "loupe"
             })
         );
-        assert_eq!(
-            route("compare"),
-            Some(Route {
-                page: Page::Review,
-                view: "compare"
-            })
-        );
+        assert_eq!(route("compare"), None);
         assert_eq!(
             route("review"),
             Some(Route {
@@ -579,9 +563,9 @@ mod tests {
         }
         // React has no Separate page for a review view: the trail is Review's.
         assert_eq!(route("loupe").map(|route| route.page), Some(Page::Review));
-        // The loupe/compare demos stand in for those views, so they carry
+        // The loupe demo stands in for that view, so it carries
         // the same trail rather than a bare "Library".
-        for page in [Page::LoupeDemo, Page::CompareDemo] {
+        for page in [Page::LoupeDemo] {
             let trail = crumbs(page, Some("Bathurst"), Some("IMG_1.CR3"));
             assert_eq!(trail.len(), 3, "{page:?} carries the photo trail");
             assert_eq!(trail[1].label, "Bathurst");

@@ -528,20 +528,78 @@ struct Live {
 
 thread_local! {
     static LIVE: std::cell::RefCell<Option<Live>> = const { std::cell::RefCell::new(None) };
+    static STAGE_HOVERED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static STAGE_DRAGGING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// Whether the window is the viewer's explicit QA page (`--page loupe-demo`
-/// or `--page compare-demo`). Such a page owns its mock burst. Review's body
-/// is installed at adoption on every run and publishes its album feed into
-/// the same viewer slot; on a demo page that feed used to replace the demo
-/// rows and then take the "viewer hidden" branch (the page is not Review's
-/// `review` route), clearing the only picture the demo had: a black stage
-/// behind the album feed's caption and a black strip.
+/// Cursor icon for the Loupe stage: magnifying glass `+` at fit (click zooms
+/// in), magnifying glass `−` when zoomed (click zooms out), `grabbing` while
+/// actively panning, and `default` outside the stage.
+fn stage_cursor_icon(
+    hover: bool,
+    zoomed: bool,
+    dragging: bool,
+) -> slint::winit_030::winit::window::CursorIcon {
+    use slint::winit_030::winit::window::CursorIcon;
+    if !hover {
+        CursorIcon::Default
+    } else if zoomed && dragging {
+        CursorIcon::Grabbing
+    } else if zoomed {
+        CursorIcon::ZoomOut
+    } else {
+        CursorIcon::ZoomIn
+    }
+}
+
+/// Apply the Loupe stage's winit cursor. While hovering, dispatch via
+/// `invoke_from_event_loop` so it runs right after Slint's own pointer hit-test
+/// cursor update; on hover-out, reset synchronously so moving onto an overlaid
+/// pill or button still lets Slint's pointer cursor win.
+fn apply_stage_cursor(app: &App, hover: bool, zoomed: bool, dragging: bool) {
+    use slint::winit_030::WinitWindowAccessor;
+    let icon = stage_cursor_icon(hover, zoomed, dragging);
+    if !hover {
+        let _ = app.window().with_winit_window(|w| w.set_cursor(icon));
+        return;
+    }
+    let weak = app.as_weak();
+    let _ = slint::invoke_from_event_loop(move || {
+        if let Some(app) = weak.upgrade() {
+            let _ = app.window().with_winit_window(|w| w.set_cursor(icon));
+        }
+    });
+}
+
+/// Reset the Loupe stage cursor to default when leaving the Loupe view.
+pub fn reset_stage_cursor(app: &App) {
+    let was_hovered = STAGE_HOVERED.with(|c| c.replace(false));
+    STAGE_DRAGGING.with(|c| c.set(false));
+    if was_hovered {
+        use slint::winit_030::winit::window::CursorIcon;
+        use slint::winit_030::WinitWindowAccessor;
+        let weak = app.as_weak();
+        let _ = slint::invoke_from_event_loop(move || {
+            if let Some(app) = weak.upgrade() {
+                let _ = app
+                    .window()
+                    .with_winit_window(|w| w.set_cursor(CursorIcon::Default));
+            }
+        });
+    }
+}
+
+/// Whether the window is the viewer's explicit QA page (`--page loupe-demo`).
+/// Such a page owns its mock burst. Review's body is installed at adoption on
+/// every run and publishes its album feed into the same viewer slot; on a demo
+/// page that feed used to replace the demo rows and then take the "viewer
+/// hidden" branch (the page is not Review's `review` route), clearing the only
+/// picture the demo had: a black stage behind the album feed's caption and a
+/// black strip.
 pub(crate) fn demo_page(app: &App, view: &str) -> bool {
     let page = app.global::<crate::AppState>().get_page();
     match view {
         "loupe" => page == "loupe-demo",
-        "compare" => page == "compare-demo",
         _ => false,
     }
 }
@@ -1033,7 +1091,12 @@ fn apply(app: &App, shared: &Shared) {
         )
         .into(),
     );
-    state.set_at_fit(shown.view.scale <= 1.02);
+    let zoomed = shown.view.scale > 1.02;
+    state.set_at_fit(!zoomed);
+    if STAGE_HOVERED.with(|c| c.get()) {
+        let dragging = STAGE_DRAGGING.with(|c| c.get());
+        apply_stage_cursor(app, true, zoomed, dragging);
+    }
     state.set_at_one_to_one(
         shown.view.scale > 1.02
             && (shown.view.scale - shown.scale1to1).abs() / shown.scale1to1 < 0.05,
@@ -1746,6 +1809,16 @@ fn install_inner(app: &App, demo_frames: Option<usize>, zoom_preset: Option<&str
             app.global::<LoupeState>().set_strip_hidden(hidden);
         });
     }
+    {
+        let weak = app.as_weak();
+        app.global::<LoupeState>()
+            .on_stage_cursor(move |hover, zoomed, dragging| {
+                STAGE_HOVERED.with(|c| c.set(hover));
+                STAGE_DRAGGING.with(|c| c.set(dragging));
+                let Some(app) = weak.upgrade() else { return };
+                apply_stage_cursor(&app, hover, zoomed, dragging);
+            });
+    }
     // G or the Grid pill: back to Review's grid. The loupe is a view of the
     // Review page, not a page of its own, so this moves the view, never the
     // album.
@@ -1753,6 +1826,7 @@ fn install_inner(app: &App, demo_frames: Option<usize>, zoom_preset: Option<&str
         let weak = app.as_weak();
         app.global::<LoupeState>().on_close(move || {
             let Some(app) = weak.upgrade() else { return };
+            reset_stage_cursor(&app);
             // Through the shell's switch so the layout mode and panes follow;
             // then the property itself for a bare test window.
             app.global::<crate::Shell>()
@@ -2457,5 +2531,16 @@ mod tests {
         assert_eq!(strip_default(2560.0), 140.0, "large from 2400");
         assert_eq!(strip_most(800.0, 120.0), 230.0);
         assert_eq!(strip_most(100.0, 96.0), 88.0, "never under the least");
+    }
+
+    #[test]
+    fn stage_cursor_picks_zoom_in_zoom_out_grabbing_and_default() {
+        use slint::winit_030::winit::window::CursorIcon;
+        assert_eq!(stage_cursor_icon(false, false, false), CursorIcon::Default);
+        assert_eq!(stage_cursor_icon(false, true, true), CursorIcon::Default);
+        assert_eq!(stage_cursor_icon(true, false, false), CursorIcon::ZoomIn);
+        assert_eq!(stage_cursor_icon(true, false, true), CursorIcon::ZoomIn);
+        assert_eq!(stage_cursor_icon(true, true, false), CursorIcon::ZoomOut);
+        assert_eq!(stage_cursor_icon(true, true, true), CursorIcon::Grabbing);
     }
 }

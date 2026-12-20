@@ -22,7 +22,6 @@ pub mod card;
 pub mod category;
 pub mod cells;
 pub mod columns;
-pub mod compare_panes;
 pub mod composition;
 pub mod cull_queue;
 pub mod decider;

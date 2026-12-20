@@ -29,7 +29,6 @@ import {
 } from "panel/settings/settings-page.slint";
 import { WhatsNewSheet, WhatsNewState } from "panel/whats-new.slint";
 import { LoupePage, LoupeState, LoupeBox } from "panel/loupe.slint";
-import { ComparePage, CompareState, ComparePane } from "panel/compare.slint";
 import { FilmFrame, StripPlace } from "panel/filmstrip.slint";
 import { Breadcrumb, TitleBar, WindowEdges } from "panel/titlebar.slint";
 import { GridState, PhotoGrid } from "panel/photo-grid.slint";
@@ -90,7 +89,6 @@ export { AdvancedState, DevFieldRow } from "panel/settings/advanced.slint";
 export { StageRow, PresetRow } from "panel/settings/workflow-settings.slint";
 export { WhatsNewState, WhatsNewEntry, WhatsNewSection } from "panel/whats-new.slint";
 export { LoupeState, LoupeBox } from "panel/loupe.slint";
-export { CompareState, ComparePane } from "panel/compare.slint";
 export { FilmFrame, StripPlace } from "panel/filmstrip.slint";
 export { Chrome, Breadcrumb } from "panel/titlebar.slint";
 export { GridState } from "panel/photo-grid.slint";
@@ -246,7 +244,7 @@ export global Shell {
     in-out property <string> version: "";
     /// The dev copy's data home, for the splash's dev strip.
     in-out property <string> dev-home: "";
-    /// React's Review views: "grid", "loupe" or "compare".
+    /// React's Review views: "grid" or "loupe".
     in-out property <string> review-view: "grid";
     /// The album on screen, or -1.
     in-out property <int> job: -1;
@@ -565,7 +563,6 @@ export component App inherits Window {
         label: AppState.page == "kit" ? @tr("Control kit")
             : AppState.page == "splash" ? @tr("Starting")
             : AppState.page == "loupe-demo" ? @tr("Loupe")
-            : AppState.page == "compare-demo" ? @tr("Compare")
             : @tr("Library"),
         clickable: false,
         mono: false,
@@ -616,13 +613,13 @@ export component App inherits Window {
     /// sheets' own hosts do.
     callback sheet-stepped(int);
 
-    // The loupe and compare demo pages live in the stage slots below, so
-    // the empty plate must not cover them either.
+    // The loupe demo page lives in the stage slot below, so
+    // the empty plate must not cover it either.
     property <bool> no-slot: AppState.page != "library" && AppState.page != "review"
         && AppState.page != "scan" && AppState.page != "identify"
         && AppState.page != "known" && AppState.page != "benchmark"
         && AppState.page != "settings" && AppState.page != "kit"
-        && AppState.page != "loupe-demo" && AppState.page != "compare-demo";
+        && AppState.page != "loupe-demo";
     property <bool> in-album: AppState.page == "review" || AppState.page == "scan"
         || AppState.page == "identify";
     init => {
@@ -695,12 +692,12 @@ export component App inherits Window {
                     width: 100%;
                     equal-width: true;
                     label: @tr("View");
-                    options: ["grid", "loupe", "compare"];
-                    labels: [@tr("Grid"), @tr("Loupe"), @tr("Compare")];
-                    tips: [@tr("Grid (G)"), @tr("Loupe (E)"), @tr("Compare (C)")];
+                    options: ["grid", "loupe"];
+                    labels: [@tr("Grid"), @tr("Loupe")];
+                    tips: [@tr("Grid (G)"), @tr("Loupe (E)")];
                     // Through the shell's own switch (`set-review-view` in
                     // main.rs), so the layout mode and panes follow and
-                    // G/E/C stay live; `ReviewTopState.view` alone (the old
+                    // G/E stay live; `ReviewTopState.view` alone (the old
                     // route) left the mode untouched and G dead.
                     current <=> Shell.review-view;
                     selected(option) => { Shell.set-review-view(option); }
@@ -1720,20 +1717,6 @@ export component App inherits Window {
                     }
                 }
 
-                // SUBVIEW:compare — L45b's compare page; the compare-demo QA
-                // page is the same component in the same slot.
-                Rectangle {
-                    visible: (AppState.page == "review" && Shell.review-view == "compare")
-                        || AppState.page == "compare-demo";
-                    width: 100%;
-                    height: 100%;
-                    background: Theme.canvas;
-                    ComparePage {
-                        width: 100%;
-                        height: 100%;
-                    }
-                }
-
                 // PAGE:scan — L47a's page, in the stage beside the sidebar.
                 Rectangle {
                     visible: AppState.page == "scan";
@@ -1840,7 +1823,6 @@ export component App inherits Window {
             resized(h) => { Shell.pane-size("strip", h); }
             reset => { Shell.pane-reset("strip"); }
             toggled => { Shell.toggle-panel("strip"); }
-            frame-picked(i) => { CompareState.select-frame(i); }
         }
     }
 

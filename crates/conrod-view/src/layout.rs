@@ -11,17 +11,15 @@ pub enum LayoutMode {
     Library,
     Grid,
     Loupe,
-    Compare,
     Settings,
     Progress,
 }
 
 impl LayoutMode {
-    pub const ALL: [LayoutMode; 6] = [
+    pub const ALL: [LayoutMode; 5] = [
         LayoutMode::Library,
         LayoutMode::Grid,
         LayoutMode::Loupe,
-        LayoutMode::Compare,
         LayoutMode::Settings,
         LayoutMode::Progress,
     ];
@@ -31,7 +29,6 @@ impl LayoutMode {
             LayoutMode::Library => "library",
             LayoutMode::Grid => "grid",
             LayoutMode::Loupe => "loupe",
-            LayoutMode::Compare => "compare",
             LayoutMode::Settings => "settings",
             LayoutMode::Progress => "progress",
         }
@@ -43,7 +40,6 @@ impl LayoutMode {
         match text {
             "grid" => LayoutMode::Grid,
             "loupe" => LayoutMode::Loupe,
-            "compare" => LayoutMode::Compare,
             "settings" => LayoutMode::Settings,
             "progress" => LayoutMode::Progress,
             _ => LayoutMode::Library,
@@ -85,7 +81,7 @@ pub fn panels_of(mode: LayoutMode) -> &'static [Panel] {
     match mode {
         LayoutMode::Library => &[Panel::Side],
         LayoutMode::Grid => &[Panel::Side, Panel::Insp],
-        LayoutMode::Loupe | LayoutMode::Compare => &[Panel::Side, Panel::Insp, Panel::Strip],
+        LayoutMode::Loupe => &[Panel::Side, Panel::Insp, Panel::Strip],
         LayoutMode::Settings | LayoutMode::Progress => &[Panel::Side],
     }
 }
@@ -161,7 +157,7 @@ impl Stored {
 pub fn defaults_for(mode: LayoutMode, vw: f64, vh: f64) -> Layout {
     let compact = vw < COMPACT_WIDTH;
     let large = vw >= LARGE_WIDTH;
-    let viewing = mode == LayoutMode::Loupe || mode == LayoutMode::Compare;
+    let viewing = mode == LayoutMode::Loupe;
     let panels = panels_of(mode);
     Layout {
         side_hidden: viewing,
@@ -369,7 +365,6 @@ pub fn layout_mode(page: &str, view: &str) -> LayoutMode {
         "Scan" | "scan" | "Identify" | "identify" => LayoutMode::Progress,
         _ => match view {
             "loupe" => LayoutMode::Loupe,
-            "compare" => LayoutMode::Compare,
             _ => LayoutMode::Grid,
         },
     }
@@ -470,7 +465,7 @@ mod tests {
         let big = defaults_for(LayoutMode::Grid, 2560.0, 1440.0);
         assert_eq!((big.side_w, big.insp_w), (248.0, 360.0));
         assert_eq!(
-            defaults_for(LayoutMode::Compare, 2560.0, 1440.0).strip_h,
+            defaults_for(LayoutMode::Loupe, 2560.0, 1440.0).strip_h,
             140.0
         );
     }
@@ -618,7 +613,6 @@ mod tests {
         assert_eq!(layout_mode("Scan", "grid"), LayoutMode::Progress);
         assert_eq!(layout_mode("Identify", "grid"), LayoutMode::Progress);
         assert_eq!(layout_mode("Review", "loupe"), LayoutMode::Loupe);
-        assert_eq!(layout_mode("Review", "compare"), LayoutMode::Compare);
         assert_eq!(layout_mode("Review", "grid"), LayoutMode::Grid);
         assert!(inspector_overlays(LayoutMode::Grid, 1366.0));
         assert!(!inspector_overlays(LayoutMode::Loupe, 1366.0));

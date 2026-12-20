@@ -293,14 +293,6 @@ fn run() -> Result<(), String> {
             true,
         ));
     }
-    // The compare demo (L45): the same mock frames in 1, 2 or 4 panes with one
-    // linked zoom, and its pane count from the stored choice.
-    let mut compare: Option<screens::compare_ctl::Services> = None;
-    if cli.page == "compare-demo" || cli.page == "compare" {
-        compare = Some(screens::compare_ctl::install(
-            &app, cli.frames, cli.panes, &root, true,
-        ));
-    }
     // The Scan page's fixture is for demos only: `--mock` or an explicit
     // `--state`. A real run starts on the idle engine's empty page and
     // follows `ScanLive`.
@@ -578,7 +570,7 @@ fn run() -> Result<(), String> {
     // Library or Settings start would leave the inspector up on pages that
     // have none in React.
     let inspector_force = (cli.mock || cli.state.is_some())
-        && (cli.page == "review" || cli.page == "loupe" || cli.page == "compare");
+        && (cli.page == "review" || cli.page == "loupe");
     let review_state = cli.state.clone();
     let shoot_settings_demo = cli.sheet.as_deref() == Some("shoot-settings")
         || cli.page.eq_ignore_ascii_case("shoot-settings");
@@ -591,26 +583,20 @@ fn run() -> Result<(), String> {
         .prefs
         .get(conrod_view::benchmark::TRUTH_KEY)
         .map(str::to_string);
-    // The loupe and compare subviews inside Review (E/C): their demo-frame
-    // controllers are installed at adoption on every run, so reaching them
-    // from the Review grid finds their data and callbacks wired, not only a
-    // `--page loupe|compare` start. The demo pages keep their own installs
-    // above (whole on the first frame); these slots live for the run.
+    // The loupe subview inside Review (E): its controller is installed at
+    // adoption on every run, so reaching it from the Review grid finds its
+    // data and callbacks wired, not only a `--page loupe` start. The demo
+    // page keeps its own install above (whole on the first frame); this slot
+    // lives for the run.
     let loupe_live: std::rc::Rc<std::cell::RefCell<Option<screens::loupe_ctl::Services>>> =
         std::rc::Rc::new(std::cell::RefCell::new(None));
-    let compare_live: std::rc::Rc<std::cell::RefCell<Option<screens::compare_ctl::Services>>> =
-        std::rc::Rc::new(std::cell::RefCell::new(None));
     let loupe_demo_page = cli.page == "loupe-demo" || cli.page == "loupe";
-    let compare_demo_page = cli.page == "compare-demo" || cli.page == "compare";
     let loupe_frames = cli.frames;
     let loupe_zoom = cli.zoom.clone();
-    let compare_frames = cli.frames;
-    let compare_panes = cli.panes;
-    let compare_root = root.clone();
     let review_root = root.clone();
-    // Embedded loupe/compare never seed demo frames (finding D): the Review
-    // feed below supplies the album's frames, on a mock run too. Only the
-    // explicit `--page loupe|compare` demo branches above pass `true`.
+    // Embedded loupe never seeds demo frames (finding D): the Review feed
+    // below supplies the album's frames, on a mock run too. Only the
+    // explicit `--page loupe` demo branch above passes `true`.
     let embedded_demo = false;
     {
         let adopted = adopted.clone();
@@ -635,9 +621,7 @@ fn run() -> Result<(), String> {
         let identifications = identifications.clone();
         let inspector_state = inspector_state.clone();
         let loupe_live = loupe_live.clone();
-        let compare_live = compare_live.clone();
         let loupe_zoom = loupe_zoom.clone();
-        let compare_root = compare_root.clone();
         let review_root = review_root.clone();
         let embedded_demo = embedded_demo;
         let wizard_demo = wizard_demo;
@@ -830,31 +814,22 @@ fn run() -> Result<(), String> {
                             adopt_reads.as_ref(),
                         );
                         drop(inspector_span);
-                        // The loupe/compare subviews of Review BEFORE the
-                        // Review body (finding E): `review::install` publishes
-                        // the viewer feed at once, and their `feed` early-
-                        // returns while their live slot is `None` — after
-                        // which the publisher's signature is already marked
-                        // seen and the first real feed is dropped for good.
-                        // Installed here on every run (the demo pages already
-                        // have theirs above), unseeded (finding D): the feed
-                        // from `review::install` below fills them, so E/C
-                        // from the grid reaches wired viewers showing the
-                        // album, not the demo burst.
+                        // The loupe subview of Review BEFORE the Review body
+                        // (finding E): `review::install` publishes the viewer
+                        // feed at once, and its `feed` early-returns while
+                        // its live slot is `None` — after which the
+                        // publisher's signature is already marked seen and
+                        // the first real feed is dropped for good. Installed
+                        // here on every run (the demo page already has its
+                        // own above), unseeded (finding D): the feed from
+                        // `review::install` below fills it, so E from the
+                        // grid reaches a wired viewer showing the album, not
+                        // the demo burst.
                         if !loupe_demo_page {
                             *loupe_live.borrow_mut() = Some(screens::loupe_ctl::install(
                                 &app,
                                 loupe_frames,
                                 loupe_zoom.as_deref(),
-                                embedded_demo,
-                            ));
-                        }
-                        if !compare_demo_page {
-                            *compare_live.borrow_mut() = Some(screens::compare_ctl::install(
-                                &app,
-                                compare_frames,
-                                compare_panes,
-                                &compare_root,
                                 embedded_demo,
                             ));
                         }
@@ -1073,7 +1048,7 @@ fn run() -> Result<(), String> {
         let page = cli.page.to_ascii_lowercase();
         matches!(
             page.as_str(),
-            "loupe-demo" | "loupe" | "compare-demo" | "compare" | "splash" | "kit" | "shell"
+            "loupe-demo" | "loupe" | "splash" | "kit" | "shell"
         )
     };
     let gate = capture::Gate::new(adopted.clone(), startup_failed.clone(), !no_engine_demo);
@@ -1116,9 +1091,8 @@ fn run() -> Result<(), String> {
     // re-opens go: its worker can be inside a RAW decode.
     images::warm::shutdown();
     drop(_os_pieces);
-    // The loupe's and compare's image threads stop with the window's services.
+    // The loupe's image thread stops with the window's services.
     drop(loupe);
-    drop(compare);
 
     // The last choices a drag made, written whole.
     if let Err(error) = shell.borrow_mut().prefs.flush() {
@@ -1156,7 +1130,6 @@ fn run() -> Result<(), String> {
 /// shows it, replacing the thumbnail fallback with the sharp view.
 fn frame_warmed(app: &App, id: i64) {
     screens::loupe_ctl::frame_warmed(app, id);
-    screens::compare_ctl::frame_warmed(app, id);
 }
 
 // ── The shell's state and its helpers ──────────────────────────────
@@ -1166,7 +1139,7 @@ fn frame_warmed(app: &App, id: i64) {
 struct ShellState {
     page: Page,
     back: Vec<Page>,
-    /// React's Review view: "grid", "loupe" or "compare".
+    /// React's Review view: "grid" or "loupe".
     view: &'static str,
     mode: LayoutMode,
     /// What the backslash key put away, to bring back.
@@ -1395,7 +1368,7 @@ fn crumb_parts(app: &App, state: &ShellState) -> (Option<String>, Option<String>
     // `--page scan` start the shell job is unset, and the crumb used
     // to fall back to the literal "Album".
     let own = match state.page {
-        Page::Review | Page::LoupeDemo | Page::CompareDemo => {
+        Page::Review | Page::LoupeDemo => {
             app.global::<ReviewTopState>().get_album().to_string()
         }
         Page::Scan => app.global::<ScanState>().get_album().to_string(),
@@ -1423,12 +1396,6 @@ fn crumb_parts(app: &App, state: &ShellState) -> (Option<String>, Option<String>
             let name = app.global::<LoupeState>().get_caption().to_string();
             if name.is_empty() { None } else { Some(name) }
         }
-        Page::CompareDemo => app
-            .global::<CompareState>()
-            .get_panes()
-            .row_data(0)
-            .map(|pane| pane.name.to_string())
-            .filter(|name| !name.is_empty()),
         _ => None,
     };
     (album, photo)
@@ -1492,6 +1459,9 @@ fn set_page(app: &App, shell: &Rc<RefCell<ShellState>>, page: Page) {
     // re-enters the shell.
     if page == Page::Review {
         app.global::<Shell>().invoke_review_entered();
+    }
+    if page != Page::Review && page != Page::LoupeDemo {
+        screens::loupe_ctl::reset_stage_cursor(app);
     }
     // An open Library overflow menu does not survive leaving the page.
     if page != Page::Library {
@@ -1886,7 +1856,7 @@ fn install_dev_status(app: &App, root: &Path, dev: bool) {
 /// pages link their album back to Review.
 fn crumb_targets(page: Page) -> Vec<Option<Page>> {
     match page {
-        Page::Review | Page::LoupeDemo | Page::CompareDemo => {
+        Page::Review | Page::LoupeDemo => {
             vec![Some(Page::Library), Some(Page::Review), None]
         }
         Page::Scan | Page::Identify => {
@@ -2345,7 +2315,6 @@ fn install_shell(app: &App, shell: Rc<RefCell<ShellState>>) {
             let Some(app) = weak.upgrade() else { return };
             let chosen = match choice.as_str() {
                 "loupe" => hotkeys::View::Loupe,
-                "compare" => hotkeys::View::Compare,
                 _ => hotkeys::View::Grid,
             };
             set_review_view(&app, &shell, chosen);
@@ -2566,21 +2535,6 @@ fn install_hotkeys(app: &App, shell: Rc<RefCell<ShellState>>) {
                 open_viewer(&app, &shell);
             }
             hotkeys::Action::SetView(chosen) => set_review_view(&app, &shell, chosen),
-            // Compare's own keys, performed on its surface: the focused
-            // pane's zoom, and the toggles every pane follows.
-            hotkeys::Action::Compare(key) => {
-                let compare = app.global::<CompareState>();
-                match key {
-                    hotkeys::CompareKey::ToggleZoom => {
-                        compare.invoke_toggle_zoom(compare.get_focus())
-                    }
-                    hotkeys::CompareKey::ZoomIn => compare.invoke_zoom_step(1),
-                    hotkeys::CompareKey::ZoomOut => compare.invoke_zoom_step(-1),
-                    hotkeys::CompareKey::Labels => compare.invoke_toggle_labels(),
-                    hotkeys::CompareKey::Boxes => compare.invoke_toggle_boxes(),
-                    hotkeys::CompareKey::CycleBox => compare.invoke_cycle_box(),
-                }
-            }
             hotkeys::Action::Loupe(key) => {
                 let loupe = app.global::<LoupeState>();
                 match key {
@@ -2850,6 +2804,7 @@ fn set_review_view(app: &App, shell: &Rc<RefCell<ShellState>>, chosen: hotkeys::
     // the grid element is rebuilt by the switch and must not resurrect the
     // row it held before the viewer was opened (R1).
     if view == "grid" {
+        screens::loupe_ctl::reset_stage_cursor(app);
         screens::review::grid_shown(app);
     }
     {
@@ -2942,8 +2897,6 @@ struct Cli {
     window_size: Option<(f32, f32)>,
     /// The loupe demo's zoom: `fit`, `1:1`, `2:1`, or a scale number.
     zoom: Option<String>,
-    /// The compare demo's pane count: 1, 2 or 4.
-    panes: Option<i64>,
     press: Option<String>,
     keys: Option<String>,
     sheet: Option<String>,
@@ -3002,13 +2955,6 @@ impl Cli {
                 }
                 "--zoom" => cli.zoom = Some(value("--zoom")?),
                 "--drop-overlay" => cli.drop_overlay = true,
-                "--panes" => {
-                    let text = value("--panes")?;
-                    cli.panes = Some(
-                        text.parse()
-                            .map_err(|error| format!("--panes {text}: {error}"))?,
-                    );
-                }
                 "--help" | "-h" => cli.help = true,
                 other => return Err(format!("unknown argument {other}\n{}", usage())),
             }
@@ -3028,8 +2974,8 @@ fn usage() -> &'static str {
   --frames N             the mock album's frame count (L26)
   --dev                  the isolated development instance (~/.conrod-dev, [DEV] title)
   --page NAME            the page to open: splash, shell, library, review, loupe,
-                         compare, scan, identify, known, benchmark, settings, kit,
-                         grid-demo, stacks-demo, loupe-demo, compare-demo,
+                         scan, identify, known, benchmark, settings, kit,
+                         grid-demo, stacks-demo, loupe-demo,
                          ai-settings, import, detections, wizard
                          (default: start-up lands on library, or the wizard)
   --tab NAME             the section a page opens on (Settings)
@@ -3041,7 +2987,6 @@ fn usage() -> &'static str {
   --sheet NAME           open a sheet before the snapshot (sheets from L13)
   --step N               the wizard screen to open on, 0 to 4 (L53a)
   --zoom NAME            the loupe demo's zoom: fit, 1:1, 2:1, or a number
-  --panes N              the compare demo's pane count: 1, 2 or 4
   --press KEY            press a key before the snapshot
   --keys \"...\"           send these keys before the snapshot
   --drop-overlay         hold the file-drop overlay open for the snapshot"
@@ -3380,30 +3325,22 @@ mod tests {
     }
 
     /// L82 journey: Library card (real pointer input) -> Review grid ->
-    /// Loupe (stepped to its second frame) -> Compare -> back to the grid,
+    /// Loupe (stepped to its second frame) -> back to the grid,
     /// a Library card for another album through the same open path, then a
     /// done but empty album. The toolbar, crumb and every Review surface must
     /// follow each switch, the old album's selection, undo history and feed
-    /// must not survive, and neither viewer may ever show the demo burst. It
+    /// must not survive, and the viewer may never show the demo burst. It
     /// rides this harness rather than a second one.
     #[test]
-    fn library_to_review_to_loupe_to_compare_to_grid_keeps_one_album_and_frame() {
+    fn library_to_review_to_loupe_to_grid_keeps_one_album_and_frame() {
         let app = shell_window();
-        // Live viewers, installed empty exactly as a live run installs them.
+        // Live viewer, installed empty exactly as a live run installs it.
         let _loupe = screens::loupe_ctl::install(&app, None, None, false);
-        let _compare =
-            screens::compare_ctl::install(&app, None, Some(2), &std::env::temp_dir(), false);
         let loupe = app.global::<LoupeState>();
-        let compare = app.global::<CompareState>();
         assert_eq!(
             loupe.get_frames().row_count(),
             0,
             "a live loupe starts empty: no demo burst"
-        );
-        assert_eq!(
-            compare.get_panes().row_count(),
-            0,
-            "a live compare starts with no panes, not the demo burst"
         );
 
         let engine = JourneyEngine::new();
@@ -3428,35 +3365,14 @@ mod tests {
         let _library = screens::library::install(&app, None, None, true);
         settle(&app);
 
-        let album_names = [
-            "IMG_0041.CR3",
-            "IMG_0042.CR3",
-            "IMG_0043.CR3",
-            "IMG_0044.CR3",
-            "IMG_0045.CR3",
-            "IMG_0046.CR3",
-            "IMG_0047.CR3",
-        ];
         let strip_ids = |loupe: &LoupeState| -> Vec<i64> {
             (0..loupe.get_frames().row_count())
                 .filter_map(|at| loupe.get_frames().row_data(at))
                 .map(|frame| frame.id as i64)
                 .collect()
         };
-        let pane_names = |compare: &CompareState| -> Vec<String> {
-            (0..compare.get_panes().row_count())
-                .filter_map(|at| compare.get_panes().row_data(at))
-                .map(|pane| pane.name.to_string())
-                .collect()
-        };
-        let assert_album_frames = |strip: &[i64], panes: &[String]| {
+        let assert_album_frames = |strip: &[i64]| {
             assert_eq!(strip, [41, 42, 43, 44, 45, 46, 47], "the strip walks album 2 only");
-            for name in panes {
-                assert!(
-                    album_names.contains(&name.as_str()),
-                    "compare pane {name} is an album frame, not a demo frame"
-                );
-            }
         };
 
         // Library -> Review: a real pointer press on the Island Classic card.
@@ -3472,7 +3388,7 @@ mod tests {
             "Island Classic",
             "the toolbar names the album Review shows"
         );
-        assert_album_frames(&strip_ids(&loupe), &pane_names(&compare));
+        assert_album_frames(&strip_ids(&loupe));
 
         // Review -> Loupe through the shell's view switch, then one step
         // in the loupe: the strip, the loupe and the decide strip follow.
@@ -3488,24 +3404,9 @@ mod tests {
         assert_eq!(loupe.get_caption(), "IMG_0042.CR3", "the loupe stepped to frame 42");
         assert_eq!(loupe.get_selected(), 1);
         assert_eq!(body.get_frame_name(), "IMG_0042.CR3", "the strip followed the loupe");
-        assert_album_frames(&strip_ids(&loupe), &pane_names(&compare));
+        assert_album_frames(&strip_ids(&loupe));
 
-        // Loupe -> Compare through the same switch: the left pane is the
-        // frame the loupe left on, the right pane its burst neighbour.
-        app.global::<Shell>().invoke_set_review_view("compare".into());
-        settle(&app);
-        assert_eq!(app.global::<Shell>().get_review_view(), "compare");
-        assert_eq!(app.global::<Shell>().get_job(), 2, "compare is album 2");
-        assert_eq!(
-            pane_names(&compare),
-            ["IMG_0042.CR3", "IMG_0043.CR3"],
-            "compare's panes are frame 42 and its burst neighbour"
-        );
-        assert_eq!(body.get_frame_name(), "IMG_0042.CR3", "the strip still names frame 42");
-        assert_eq!(loupe.get_caption(), "IMG_0042.CR3", "the loupe still names frame 42");
-        assert_album_frames(&strip_ids(&loupe), &pane_names(&compare));
-
-        // Compare -> grid through the same switch: back on the grid, the
+        // Loupe -> grid through the same switch: back on the grid, the
         // cursor is still frame 42 of album 2, and no surface ever showed
         // a demo frame.
         app.global::<Shell>().invoke_set_review_view("grid".into());
@@ -3514,7 +3415,7 @@ mod tests {
         assert_eq!(app.global::<Shell>().get_review_view(), "grid");
         assert_eq!(app.global::<Shell>().get_job(), 2, "the grid is album 2 again");
         assert_eq!(body.get_frame_name(), "IMG_0042.CR3", "the grid kept frame 42");
-        assert_album_frames(&strip_ids(&loupe), &pane_names(&compare));
+        assert_album_frames(&strip_ids(&loupe));
         let reviewed = engine.reviewed();
         assert!(!reviewed.is_empty(), "Review read its album from the engine");
         assert!(
@@ -3544,13 +3445,6 @@ mod tests {
         assert_eq!(body.get_frame_name(), "IMG_0051.CR3", "album 1's first frame");
         assert_eq!(loupe.get_caption(), "IMG_0051.CR3", "the loupe followed");
         assert_eq!(strip_ids(&loupe), [51, 52, 53], "the strip walks album 1 only");
-        let new_names = ["IMG_0051.CR3", "IMG_0052.CR3", "IMG_0053.CR3"];
-        for name in pane_names(&compare) {
-            assert!(
-                new_names.contains(&name.as_str()),
-                "compare pane {name} came from album 1"
-            );
-        }
         assert!(
             ui.get_file_line().as_str().contains("IMG_0051.CR3"),
             "the pane followed the album: {}",
@@ -3589,11 +3483,6 @@ mod tests {
         assert_eq!(body.get_frame_name(), "", "the strip is empty");
         assert_eq!(loupe.get_frames().row_count(), 0, "the loupe dropped album 1's strip");
         assert_eq!(loupe.get_caption(), "", "the loupe has no frame");
-        assert_eq!(
-            compare.get_panes().row_count(),
-            0,
-            "compare dropped album 1's panes"
-        );
         let (album, selected, past, future, picked, _) = review.album_state();
         assert_eq!(album, 4);
         assert_eq!(selected, None, "the empty album has no cursor");
@@ -4075,7 +3964,6 @@ mod tests {
             "// PAGE:library",
             "// PAGE:review",
             "// SUBVIEW:loupe",
-            "// SUBVIEW:compare",
             "// PAGE:scan",
             "// PAGE:identify",
             "// PAGE:known",
@@ -4116,7 +4004,6 @@ mod tests {
             "LibraryPage {",
             "SettingsPage {",
             "LoupePage {",
-            "ComparePage {",
             // Four spaces first: "LightroomImportSheet {" contains "ImportSheet {".
             "    ImportSheet {",
             "    GlobalStatsSheet {",
