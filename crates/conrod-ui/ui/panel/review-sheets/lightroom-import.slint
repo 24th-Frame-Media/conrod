@@ -184,7 +184,7 @@ export component LightroomImportSheet inherits Rectangle {
                         color: Theme.text;
                         font-size: Theme.font-xs;
                         font-weight: Theme.weight-medium;
-                        font-family: "Cascadia Mono";
+                        font-family: Theme.font-mono;
                         overflow: elide;
                     }
                     Text {
@@ -279,7 +279,7 @@ export component LightroomImportSheet inherits Rectangle {
                 text: LightroomImportState.result-line;
                 color: Theme.text-dim;
                 font-size: Theme.font-xs;
-                font-family: "Cascadia Mono";
+                font-family: Theme.font-mono;
                 overflow: elide;
             }
             if LightroomImportState.result-percent != "": Text {

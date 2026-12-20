@@ -103,7 +103,7 @@ component StageLine inherits Rectangle {
                 text: stage.position < 9 ? "0" + (stage.position + 1) : "" + (stage.position + 1);
                 color: Theme.text-muted;
                 font-size: Theme.font-xs;
-                font-family: "monospace";
+                font-family: Theme.font-mono;
                 horizontal-alignment: center;
                 vertical-alignment: center;
             }
@@ -139,7 +139,7 @@ component StageLine inherits Rectangle {
                         text: stage.badge;
                         color: Theme.text-muted;
                         font-size: Theme.font-xs;
-                        font-family: "monospace";
+                        font-family: Theme.font-mono;
                         horizontal-alignment: center;
                         vertical-alignment: center;
                     }
@@ -441,7 +441,7 @@ export component WorkflowSettings inherits VerticalLayout {
                             text: root.preview-kind;
                             color: Theme.text-muted;
                             font-size: Theme.font-xs;
-                            font-family: "monospace";
+                            font-family: Theme.font-mono;
                             vertical-alignment: center;
                         }
                         for pill[i] in root.preview-pills: HorizontalLayout {

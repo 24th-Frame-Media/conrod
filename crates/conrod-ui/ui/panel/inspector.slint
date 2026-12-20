@@ -369,7 +369,7 @@ export component InspectorPanel inherits Rectangle {
                         text: InspectorState.file-line;
                         color: Theme.text-dim;
                         font-size: Theme.font-xs;
-                        font-family: "Cascadia Mono";
+                        font-family: Theme.font-mono;
                         wrap: word-wrap;
                     }
                     TipArea {
@@ -608,7 +608,7 @@ export component InspectorPanel inherits Rectangle {
                                     text: row.value;
                                     color: Theme.text;
                                     font-size: Theme.font-xs;
-                                    font-family: "Cascadia Mono";
+                                    font-family: Theme.font-mono;
                                     horizontal-alignment: right;
                                     wrap: word-wrap;
                                 }
@@ -639,7 +639,7 @@ export component InspectorPanel inherits Rectangle {
                                 text: InspectorState.path;
                                 color: Theme.text-muted;
                                 font-size: Theme.font-xs;
-                                font-family: "Cascadia Mono";
+                                font-family: Theme.font-mono;
                                 wrap: word-wrap;
                             }
                             TipArea {
@@ -679,7 +679,7 @@ export component InspectorPanel inherits Rectangle {
                         text: InspectorState.guess;
                         color: Theme.text-dim;
                         font-size: Theme.font-xs;
-                        font-family: "Cascadia Mono";
+                        font-family: Theme.font-mono;
                         wrap: word-wrap;
                         vertical-alignment: center;
                     }
@@ -787,7 +787,7 @@ export component InspectorPanel inherits Rectangle {
                                 text: frame.file;
                                 color: Theme.text;
                                 font-size: Theme.font-xs;
-                                font-family: "Cascadia Mono";
+                                font-family: Theme.font-mono;
                                 overflow: elide;
                                 vertical-alignment: center;
                             }
@@ -807,7 +807,7 @@ export component InspectorPanel inherits Rectangle {
                             Text {
                                 text: frame.stars;
                                 color: Theme.text-dim;
-                                font-size: 10px;
+                                font-size: 11px;
                                 vertical-alignment: center;
                             }
                         }

@@ -116,7 +116,7 @@ export component TitleBar inherits Rectangle {
         // sans-serif. Slint takes one named family and falls back to system-ui;
         // on this host the React capture resolved system-ui to Noto Sans, so
         // name it to match the wordmark's metrics.
-        font-family: "Noto Sans";
+        font-family: Theme.font-ui;
         vertical-alignment: center;
         overflow: elide;
     }
@@ -141,7 +141,7 @@ export component TitleBar inherits Rectangle {
             text: root.dev-text;
             color: Theme.on-accent;
             font-size: 12px;
-            font-family: "Noto Sans";
+            font-family: Theme.font-ui;
             font-weight: Theme.weight-semibold;
             vertical-alignment: center;
             overflow: elide;
@@ -174,7 +174,7 @@ export component TitleBar inherits Rectangle {
                     text: "›";
                     color: Theme.text-muted;
                     font-size: 13px;
-                    font-family: "Noto Sans";
+                    font-family: Theme.font-ui;
                     horizontal-alignment: center;
                     vertical-alignment: center;
                 }
@@ -226,7 +226,7 @@ export component TitleBar inherits Rectangle {
                         // Mono, Consolas, Courier New, monospace. Slint takes one
                         // named family, so take the stack's head; a host without
                         // it falls back to the UI family, not a generic mono.
-                        font-family: crumb.mono ? "Cascadia Mono" : "Noto Sans";
+                        font-family: crumb.mono ? Theme.font-mono : Theme.font-ui;
                         vertical-alignment: center;
                         overflow: elide;
                     }
@@ -253,7 +253,7 @@ export component TitleBar inherits Rectangle {
                         text: crumb.label;
                         color: i == root.crumbs.length - 1 ? Theme.text : Theme.text-secondary;
                         font-size: crumb.mono ? 12px : 13px;
-                        font-family: crumb.mono ? "Cascadia Mono" : "Noto Sans";
+                        font-family: crumb.mono ? Theme.font-mono : Theme.font-ui;
                         vertical-alignment: center;
                         overflow: elide;
                     }

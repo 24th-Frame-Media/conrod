@@ -575,7 +575,7 @@ export component IdentifyDetailCard inherits Rectangle {
                             text: IdentifyDetailState.prompt;
                             color: Theme.text-dim;
                             font-size: Theme.font-xs;
-                            font-family: "Cascadia Mono";
+                            font-family: Theme.font-mono;
                             wrap: word-wrap;
                         }
                     }
@@ -627,7 +627,7 @@ export component IdentifyDetailCard inherits Rectangle {
                             text: IdentifyDetailState.reply;
                             color: Theme.text;
                             font-size: Theme.font-xs;
-                            font-family: "Cascadia Mono";
+                            font-family: Theme.font-mono;
                             wrap: word-wrap;
                         }
                     }
@@ -682,7 +682,7 @@ export component IdentifyDetailCard inherits Rectangle {
                                     text: row.number;
                                     color: Theme.text-muted;
                                     font-size: Theme.font-xs;
-                                    font-family: "Cascadia Mono";
+                                    font-family: Theme.font-mono;
                                     horizontal-alignment: right;
                                 }
                                 Text {
@@ -690,7 +690,7 @@ export component IdentifyDetailCard inherits Rectangle {
                                     text: row.line;
                                     color: Theme.text-dim;
                                     font-size: Theme.font-xs;
-                                    font-family: "Cascadia Mono";
+                                    font-family: Theme.font-mono;
                                     wrap: word-wrap;
                                 }
                             }
@@ -778,7 +778,7 @@ export component FrameDetailCard inherits Rectangle {
                             color: IdentifyDetailState.frame-stars == "☆☆☆☆☆"
                                 ? Theme.text-muted : Theme.accent;
                             font-size: 24px;
-                            font-family: "Cascadia Mono";
+                            font-family: Theme.font-mono;
                             vertical-alignment: center;
                         }
                         VerticalLayout {
@@ -859,7 +859,7 @@ export component FrameDetailCard inherits Rectangle {
                             text: fact.value;
                             color: Theme.text-dim;
                             font-size: Theme.font-xs;
-                            font-family: "Cascadia Mono";
+                            font-family: Theme.font-mono;
                             wrap: word-wrap;
                         }
                     }
@@ -902,7 +902,7 @@ export component FrameDetailCard inherits Rectangle {
                             text: detection.confidence;
                             color: Theme.text-muted;
                             font-size: Theme.font-xs;
-                            font-family: "Cascadia Mono";
+                            font-family: Theme.font-mono;
                         }
                     }
                     if IdentifyDetailState.detections.length == 0: Text {
@@ -1052,7 +1052,7 @@ component DeciderCounter inherits VerticalLayout {
                 text: root.value;
                 color: root.bad ? Theme.warn-red : Theme.text-secondary;
                 font-size: Theme.font-sm;
-                font-family: "Cascadia Mono";
+                font-family: Theme.font-mono;
                 overflow: elide;
             }
         }
@@ -1083,7 +1083,7 @@ component MomentAnswer inherits VerticalLayout {
                 : root.moment.tone == "warn" ? Theme.warn-yellow
                 : Theme.text-dim;
             font-size: Theme.font-xs;
-            font-family: "Cascadia Mono";
+            font-family: Theme.font-mono;
         }
     }
     HorizontalLayout {
@@ -1143,7 +1143,7 @@ export component DeciderLaneCard inherits Rectangle {
                 text: @tr("Decider");
                 color: Theme.text-muted;
                 font-size: Theme.font-xs;
-                font-family: "Cascadia Mono";
+                font-family: Theme.font-mono;
                 vertical-alignment: center;
             }
             Rectangle {
@@ -1172,7 +1172,7 @@ export component DeciderLaneCard inherits Rectangle {
                     Text {
                         text: IdentifyDetailState.decider-stage;
                         color: Theme.text-secondary;
-                        font-size: 10px;
+                        font-size: 11px;
                         vertical-alignment: center;
                     }
                 }
@@ -1201,7 +1201,7 @@ export component DeciderLaneCard inherits Rectangle {
                 text: IdentifyDetailState.decider-row-rate;
                 color: Theme.text-secondary;
                 font-size: Theme.font-xs;
-                font-family: "Cascadia Mono";
+                font-family: Theme.font-mono;
             }
             Text {
                 horizontal-stretch: 1;
@@ -1224,7 +1224,7 @@ export component DeciderLaneCard inherits Rectangle {
             text: IdentifyDetailState.decider-file;
             color: Theme.text-muted;
             font-size: Theme.font-xs;
-            font-family: "Cascadia Mono";
+            font-family: Theme.font-mono;
             overflow: elide;
         }
 
@@ -1265,7 +1265,7 @@ export component DeciderLaneCard inherits Rectangle {
                         text: IdentifyDetailState.decider-check-count;
                         color: Theme.text-muted;
                         font-size: Theme.font-xs;
-                        font-family: "Cascadia Mono";
+                        font-family: Theme.font-mono;
                     }
                 }
                 if IdentifyDetailState.decider-moments.length > 0: VerticalLayout {
@@ -1294,7 +1294,7 @@ export component DeciderLaneCard inherits Rectangle {
             text: IdentifyDetailState.decider-foot;
             color: Theme.text-muted;
             font-size: Theme.font-xs;
-            font-family: "Cascadia Mono";
+            font-family: Theme.font-mono;
             overflow: elide;
         }
     }

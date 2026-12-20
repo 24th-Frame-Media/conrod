@@ -212,7 +212,7 @@ component IdentifiedRow inherits Rectangle {
             text: root.data.confidence;
             color: Theme.text-dim;
             font-size: Theme.font-xs;
-            font-family: "Cascadia Mono";
+            font-family: Theme.font-mono;
             horizontal-alignment: right;
         }
         Rectangle {
@@ -286,7 +286,7 @@ export component IdentificationsSheet inherits Rectangle {
                 text: IdentificationsState.counts-line;
                 color: Theme.text-dim;
                 font-size: Theme.font-xs;
-                font-family: "Cascadia Mono";
+                font-family: Theme.font-mono;
                 overflow: elide;
             }
             Checkbox {

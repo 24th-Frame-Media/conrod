@@ -443,8 +443,8 @@ component SideRow inherits Rectangle {
             radius: 4px;
             ink: Theme.text-secondary;
             line: Theme.border-strong;
-            weight: Theme.weight-regular;
-            family: "monospace";
+            weight: Theme.weight-medium;
+            family: Theme.font-mono;
         }
     }
     area := TouchArea {
@@ -555,6 +555,8 @@ export component App inherits Window {
     min-width: 900px;
     min-height: 620px;
     background: Theme.canvas;
+    default-font-family: Theme.font-ui;
+    default-font-weight: Theme.weight-regular;
     default-font-size: Theme.font-md;
 
     // The title strip's path, from `src/navigation.rs`: Library ▸ Album ▸
