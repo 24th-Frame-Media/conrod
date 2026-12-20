@@ -41,7 +41,9 @@ pub(crate) fn session_with(model: &Path, gpu: bool) -> Result<Session, String> {
         let b = if gpu {
             b.with_execution_providers([crate::detect::gpu_ep()?])
         } else {
-            b.with_execution_providers([ep::CPU::default().build()])
+            b.with_intra_threads(2)
+                .map_err(|e| e.to_string())?
+                .with_execution_providers([ep::CPU::default().build()])
         };
         b.map_err(|e| e.to_string())?
             .commit_from_file(model)
@@ -143,27 +145,17 @@ impl FaceDetector {
             .session
             .run(ort::inputs![input])
             .map_err(|e| e.to_string())?;
-        let get = |name: &str| -> Result<Vec<f32>, String> {
-            let output = outputs
-                .get(name)
-                .ok_or_else(|| format!("YuNet output missing '{name}'"))?;
-            let (_, data) = output
-                .try_extract_tensor::<f32>()
-                .map_err(|e| e.to_string())?;
-            Ok(data.to_vec())
-        };
-
         let mut found: Vec<Face> = Vec::new();
         for stride in STRIDES {
             let (cls, obj) = (
-                get(&format!("cls_{stride}"))?,
-                get(&format!("obj_{stride}"))?,
+                yunet_tensor(&outputs, &format!("cls_{stride}"))?,
+                yunet_tensor(&outputs, &format!("obj_{stride}"))?,
             );
             let (bbox, kps) = (
-                get(&format!("bbox_{stride}"))?,
-                get(&format!("kps_{stride}"))?,
+                yunet_tensor(&outputs, &format!("bbox_{stride}"))?,
+                yunet_tensor(&outputs, &format!("kps_{stride}"))?,
             );
-            found.extend(decode_stride(stride, &cls, &obj, &bbox, &kps, scale)?);
+            found.extend(decode_stride(stride, cls, obj, bbox, kps, scale)?);
         }
         found.sort_by(|a, b| b.score.total_cmp(&a.score));
         let mut kept: Vec<Face> = Vec::new();
@@ -177,6 +169,19 @@ impl FaceDetector {
         }
         Ok(kept)
     }
+}
+
+fn yunet_tensor<'a>(
+    outputs: &'a ort::session::SessionOutputs<'_>,
+    name: &str,
+) -> Result<&'a [f32], String> {
+    let output = outputs
+        .get(name)
+        .ok_or_else(|| format!("YuNet output missing '{name}'"))?;
+    let (_, data) = output
+        .try_extract_tensor::<f32>()
+        .map_err(|e| e.to_string())?;
+    Ok(data)
 }
 
 fn decode_stride(

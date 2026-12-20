@@ -91,6 +91,10 @@ enum PreviewEvent {
         token: u64,
         picture: Arc<Picture>,
     },
+    FullFailed {
+        token: u64,
+        error: String,
+    },
     Failed {
         token: u64,
         error: String,
@@ -249,7 +253,7 @@ impl PreviewService {
                 jobs.push_back(Job {
                     id,
                     token: 0,
-                    pending: Pending::new(),
+                    pending: Pending::none(),
                 });
             }
         }
@@ -363,6 +367,12 @@ impl Inner {
                     if let Some(callbacks) = callbacks {
                         (callbacks.full)(picture.to_image());
                     }
+                }
+            }
+            PreviewEvent::FullFailed { token, error } => {
+                lock(&self.callbacks).remove(&token);
+                if self.is_current(token) {
+                    eprintln!("Conrod preview: {error}");
                 }
             }
             PreviewEvent::Failed {
@@ -494,9 +504,13 @@ fn run(inner: &Arc<Inner>, job: Job) {
         Err(error) => {
             // The fit picture is already on the window (or this was a
             // prefetch): there is no second callback to fail, so the loupe
-            // keeps what it shows and the log says why it never sharpens.
+            // keeps what it shows, drops the callback entry after Fit on the
+            // event loop, and logs why it never sharpens.
             if job.token != 0 {
-                eprintln!("Conrod preview: {error}");
+                inner.post(PreviewEvent::FullFailed {
+                    token: job.token,
+                    error,
+                });
             }
         }
     }
@@ -569,7 +583,7 @@ mod tests {
         let events = stages(&rx);
         assert_eq!(events, vec![(0, 5, 400, 300), (1, 5, 800, 600)]);
         assert!(
-            service.cached_bytes() >= 800 * 600 * 3,
+            service.cached_bytes() >= 800 * 600 * 4,
             "the full picture is kept"
         );
         drop(service);
@@ -605,7 +619,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         assert!(
-            service.cached_bytes() >= 900 * 600 * 3,
+            service.cached_bytes() >= 900 * 600 * 4,
             "the prefetch fills the cache"
         );
         let (tx, rx) = std::sync::mpsc::channel();

@@ -186,6 +186,7 @@ component StackCard inherits Rectangle {
     y: root.card.y - StacksState.scroll;
     width: root.card.width;
     height: root.card.height;
+    visible: root.card.index >= 0 && root.card.width > 0px;
     background: transparent;
     accessible-role: button;
     accessible-label: root.card.title

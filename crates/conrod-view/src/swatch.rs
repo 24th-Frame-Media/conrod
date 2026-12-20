@@ -71,10 +71,39 @@ const LIGHTER: &[&str] = &["light", "pale", "pastel", "soft"];
 const DARKER: &[&str] = &["dark", "deep", "midnight"];
 /// Words about the finish or the sentence, not the colour.
 const FILLER: &[&str] = &[
-    "matte", "matt", "metallic", "pearl", "pearlescent", "satin", "gloss", "glossy", "solid",
-    "bright", "vivid", "colour", "color", "paint", "body", "livery", "car", "the", "a", "of",
-    "two", "tone", "toned", "stripe", "stripes", "roof", "bonnet", "hood", "accents", "accent",
-    "mostly", "mainly", "primarily",
+    "matte",
+    "matt",
+    "metallic",
+    "pearl",
+    "pearlescent",
+    "satin",
+    "gloss",
+    "glossy",
+    "solid",
+    "bright",
+    "vivid",
+    "colour",
+    "color",
+    "paint",
+    "body",
+    "livery",
+    "car",
+    "the",
+    "a",
+    "of",
+    "two",
+    "tone",
+    "toned",
+    "stripe",
+    "stripes",
+    "roof",
+    "bonnet",
+    "hood",
+    "accents",
+    "accent",
+    "mostly",
+    "mainly",
+    "primarily",
 ];
 
 /// Pairs that are one colour, not two: "navy blue" is navy.
@@ -93,7 +122,10 @@ const PAIRS: &[(&str, &str)] = &[
 ];
 
 fn base(word: &str) -> Option<[u8; 3]> {
-    BASES.iter().find(|(name, _)| *name == word).map(|(_, rgb)| *rgb)
+    BASES
+        .iter()
+        .find(|(name, _)| *name == word)
+        .map(|(_, rgb)| *rgb)
 }
 
 fn shaded(rgb: [u8; 3], toward: u8, share: f32) -> [u8; 3] {
@@ -200,10 +232,32 @@ mod tests {
     #[test]
     fn every_colour_word_the_models_say_has_a_colour() {
         for word in [
-            "white", "silver", "grey", "gray", "black", "red", "blue", "dark blue", "navy",
-            "green", "yellow", "orange", "gold", "bronze", "brown", "beige", "purple", "pink",
-            "maroon", "teal", "matte black", "Light blue", "light-blue", "METALLIC SILVER",
-            "gunmetal", "burgundy",
+            "white",
+            "silver",
+            "grey",
+            "gray",
+            "black",
+            "red",
+            "blue",
+            "dark blue",
+            "navy",
+            "green",
+            "yellow",
+            "orange",
+            "gold",
+            "bronze",
+            "brown",
+            "beige",
+            "purple",
+            "pink",
+            "maroon",
+            "teal",
+            "matte black",
+            "Light blue",
+            "light-blue",
+            "METALLIC SILVER",
+            "gunmetal",
+            "burgundy",
         ] {
             let swatch = swatch_of(word);
             assert_eq!(swatch.parts.len(), 1, "{word} is one colour");
@@ -216,8 +270,14 @@ mod tests {
         let plain = swatch_of("blue").parts[0];
         let light = swatch_of("light blue").parts[0];
         let dark = swatch_of("dark blue").parts[0];
-        assert!(light.iter().map(|c| u32::from(*c)).sum::<u32>() > plain.iter().map(|c| u32::from(*c)).sum::<u32>());
-        assert!(dark.iter().map(|c| u32::from(*c)).sum::<u32>() < plain.iter().map(|c| u32::from(*c)).sum::<u32>());
+        assert!(
+            light.iter().map(|c| u32::from(*c)).sum::<u32>()
+                > plain.iter().map(|c| u32::from(*c)).sum::<u32>()
+        );
+        assert!(
+            dark.iter().map(|c| u32::from(*c)).sum::<u32>()
+                < plain.iter().map(|c| u32::from(*c)).sum::<u32>()
+        );
         assert_eq!(swatch_of("light blue").parts, swatch_of("Light-Blue").parts);
         assert_eq!(swatch_of("navy blue").parts.len(), 1);
     }
@@ -234,7 +294,13 @@ mod tests {
 
     #[test]
     fn several_colours_are_one_part_each() {
-        for words in ["white, red", "white and red", "white / red", "White & Red", "white red"] {
+        for words in [
+            "white, red",
+            "white and red",
+            "white / red",
+            "White & Red",
+            "white red",
+        ] {
             let swatch = swatch_of(words);
             assert_eq!(swatch.parts.len(), 2, "{words}");
             assert_eq!(swatch.label, "white / red", "{words}");
@@ -244,7 +310,11 @@ mod tests {
         let many = swatch_of("red, orange, yellow, green, blue, purple");
         assert_eq!(many.parts.len(), MOST_PARTS);
         assert_eq!(many.more, 2);
-        assert_eq!(swatch_of("white and white").parts.len(), 1, "the same colour twice is one");
+        assert_eq!(
+            swatch_of("white and white").parts.len(),
+            1,
+            "the same colour twice is one"
+        );
     }
 
     #[test]

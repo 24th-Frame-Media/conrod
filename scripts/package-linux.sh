@@ -6,7 +6,7 @@
 # (needs cargo, patchelf, zstd, imagemagick, python3, tar).
 #
 # Layout (the tarball has one top folder, conrod-<version>-x86_64-linux/):
-#   bin/Conrod, bin/conrod-cli
+#   bin/Conrod, bin/conrod, bin/conrod-cli
 #   lib/conrod/   llama.cpp Vulkan runtime (libllama.so ..., llama-server),
 #                 libwebgpu_dawn.so (ONNX Runtime's WebGPU provider), models/
 #   share/applications/conrod.desktop, share/icons/hicolor/*/apps/conrod.png
@@ -103,6 +103,7 @@ PY
 
 # Desktop entry and icons.
 if command -v magick >/dev/null; then magick=(magick); else magick=(convert); fi
+ln -s Conrod "$stage/bin/conrod"
 install -m644 packaging/conrod.desktop "$stage/share/applications/conrod.desktop"
 for s in 16 32 48 64 128 256 512; do
   d=$stage/share/icons/hicolor/${s}x${s}/apps

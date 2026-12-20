@@ -569,7 +569,7 @@ pub fn pick_of_pass(
             preset,
             ShootPreset::SportRodeo | ShootPreset::SportEquestrian
         ),
-        moments: moments_rank(&lanes, decision_on),
+        moments: moments_rank(lanes, decision_on),
     };
     let keeps_dark = preset.policy().dark_ok;
     // Each frame's main subject: its largest person or vehicle.
@@ -2480,7 +2480,11 @@ mod tests {
             lib.run("pick_keepers", json!({"jobId": lib.job})).unwrap();
             picks(&lib)
         };
-        assert_eq!(picks_now(), vec![late], "the stored peak ranks while the stage is on");
+        assert_eq!(
+            picks_now(),
+            vec![late],
+            "the stored peak ranks while the stage is on"
+        );
         // Switch the Decider off for the album: the old peak no longer
         // rescues a frame, and the equal pair falls back to the earlier one.
         lib.run(
@@ -2488,7 +2492,11 @@ mod tests {
             json!({"jobId": lib.job, "patch": {"identify_decision": false}}),
         )
         .unwrap();
-        assert_eq!(picks_now(), vec![early], "the stored peak is ignored with the stage off");
+        assert_eq!(
+            picks_now(),
+            vec![early],
+            "the stored peak is ignored with the stage off"
+        );
     }
 
     #[test]

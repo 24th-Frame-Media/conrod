@@ -213,7 +213,11 @@ fn crop(image: &Rgb, face: &Face) -> (Rgb, Crop) {
         for u in 0..CROP {
             let (x, y) = c.to_image((u as f64 + 0.5, v as f64 + 0.5));
             let (x, y) = (x - 0.5, y - 0.5);
-            if !(x >= 0.0 && y >= 0.0 && x <= (image.width - 1) as f64 && y <= (image.height - 1) as f64) {
+            if !(x >= 0.0
+                && y >= 0.0
+                && x <= (image.width - 1) as f64
+                && y <= (image.height - 1) as f64)
+            {
                 continue;
             }
             let (xi, yi) = (x as usize, y as usize);
@@ -472,7 +476,11 @@ pub fn eye_aspect_ratios(points: &[(f64, f64)]) -> [f32; 2] {
             return 0.0;
         }
         let v = ((dist(upper[0], lower[0]) + dist(upper[1], lower[1])) / (2.0 * width)) as f32;
-        if v.is_finite() { v } else { 0.0 }
+        if v.is_finite() {
+            v
+        } else {
+            0.0
+        }
     };
     [
         ear(EYE_R_UPPER, EYE_R_LOWER, EYE_R_INNER, EYE_R_OUTER),
@@ -561,7 +569,11 @@ pub fn head_pose(points: &[(f64, f64)]) -> (f32, f32, f32) {
         0.0
     } else {
         let p = (((nose_down / down) - 0.37) / 0.20 * 45.0).clamp(-45.0, 45.0) as f32;
-        if p.is_finite() { p } else { 0.0 }
+        if p.is_finite() {
+            p
+        } else {
+            0.0
+        }
     };
     (yaw, pitch, roll)
 }

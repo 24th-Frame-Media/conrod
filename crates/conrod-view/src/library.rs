@@ -198,7 +198,10 @@ pub fn card_nav_target(
     dx: i32,
     dy: i32,
 ) -> Option<i64> {
-    let flat: Vec<i64> = groups.iter().flat_map(|group| group.iter().copied()).collect();
+    let flat: Vec<i64> = groups
+        .iter()
+        .flat_map(|group| group.iter().copied())
+        .collect();
     let first = *flat.first()?;
     let at = flat.iter().position(|id| *id == current);
     let Some(at) = at else {

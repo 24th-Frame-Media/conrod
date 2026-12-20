@@ -786,11 +786,12 @@ impl Service {
     pub fn live_json(&self) -> Value {
         let plan = self.plan_now();
         let state = self.display_state(&plan);
+        let message = self.message(state, &plan);
         let install = (*lock(&self.installing)).map(|(d, t)| json!({"done": d, "total": t}));
-        let live = lock(&self.live);
         let device = lock(&self.model)
             .as_ref()
             .and_then(|l| l.decider.device.as_ref().map(|d| d.name.clone()));
+        let live = lock(&self.live);
         let said = |s: &Said| {
             json!({
                 "id": s.id, "kind": s.kind, "text": s.text, "label": s.label, "p": s.p,
@@ -800,7 +801,7 @@ impl Service {
         json!({
             "state": state.word(),
             "enabled": self.enabled(),
-            "message": self.message(state, &plan),
+            "message": message,
             "model": "Conrod Decider",
             "device": device,
             "capacity": CAPACITY,

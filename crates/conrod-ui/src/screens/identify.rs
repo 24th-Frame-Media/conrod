@@ -19,8 +19,10 @@
 //! With no `--state` the page follows the engine's `IdentifyLive` and
 //! `DeciderLive` globals.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -84,6 +86,10 @@ thread_local! {
     /// The command pool the page's controls send through, kept where an
     /// engine reply (which must be `Send`) can reach it without capturing it.
     static ACTION_EXEC: RefCell<Option<Rc<RefCell<Option<Exec>>>>> = const { RefCell::new(None) };
+    /// The repeating timer mirroring `IdentifyLive` / `DeciderLive`.
+    static FOLLOW_TIMER: RefCell<Option<slint::Timer>> = const { RefCell::new(None) };
+    /// The repeating timer retrying missing lane/strip/detail pictures.
+    static RETRY_TIMER: RefCell<Option<slint::Timer>> = const { RefCell::new(None) };
 }
 
 #[derive(Clone)]
@@ -202,7 +208,11 @@ pub fn install(
             crate::screens::identify_detail::pick_subject(app, 9000);
             redraw(app);
         }
-        retry_pictures(app);
+        if has_missing_pictures(app)
+            && RETRY_TIMER.with(|slot| slot.borrow().as_ref().is_none_or(|t| !t.running()))
+        {
+            retry_pictures(app);
+        }
     }
 }
 
@@ -729,10 +739,126 @@ fn album_label(app: &App, job_id: i64) -> String {
     }
 }
 
+/// Hash the fields of an identify tick that affect rendered output, skipping
+/// pure wall-clock elapsed changes while running so unchanged ticks do not
+/// rebuild models and wipe decoded `has_image` flags.
+fn feed_fingerprint(
+    app: &App,
+    live: &IdentifySnapshot,
+    decider: Option<&DeciderSnapshot>,
+    paused: bool,
+    album: &str,
+    identifying: bool,
+    active_job: Option<i64>,
+) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    live.job_id.hash(&mut hasher);
+    live.state.hash(&mut hasher);
+    live.done.hash(&mut hasher);
+    live.total.hash(&mut hasher);
+    live.stage.hash(&mut hasher);
+    if live.state != "running" {
+        live.elapsed_ms.map(f64::to_bits).hash(&mut hasher);
+    }
+    if let Some(phase) = &live.phase {
+        true.hash(&mut hasher);
+        phase.name.hash(&mut hasher);
+        phase.done.hash(&mut hasher);
+        phase.total.hash(&mut hasher);
+        phase.state.hash(&mut hasher);
+    } else {
+        false.hash(&mut hasher);
+    }
+    live.model.hash(&mut hasher);
+    live.vision_off_reason.hash(&mut hasher);
+    live.note.hash(&mut hasher);
+    live.resume_stage.hash(&mut hasher);
+    live.workers.hash(&mut hasher);
+    live.errors.hash(&mut hasher);
+    if let Some(cur) = &live.current {
+        true.hash(&mut hasher);
+        cur.detection_id.hash(&mut hasher);
+        cur.stage.hash(&mut hasher);
+        cur.number.hash(&mut hasher);
+        cur.make.hash(&mut hasher);
+        cur.model.hash(&mut hasher);
+        cur.plate.hash(&mut hasher);
+        cur.colour.hash(&mut hasher);
+        cur.team.hash(&mut hasher);
+        cur.entry.hash(&mut hasher);
+        cur.trace.len().hash(&mut hasher);
+    } else {
+        false.hash(&mut hasher);
+    }
+    live.active.len().hash(&mut hasher);
+    for item in &live.active {
+        item.detection_id.hash(&mut hasher);
+        item.image_id.hash(&mut hasher);
+        item.stage.hash(&mut hasher);
+        item.number.hash(&mut hasher);
+        item.number_conf.map(f64::to_bits).hash(&mut hasher);
+        item.make.hash(&mut hasher);
+        item.model.hash(&mut hasher);
+        item.plate.hash(&mut hasher);
+        item.colour.hash(&mut hasher);
+        item.team.hash(&mut hasher);
+        item.entry.hash(&mut hasher);
+        item.worker.hash(&mut hasher);
+        item.trace.len().hash(&mut hasher);
+        item.failures.len().hash(&mut hasher);
+        item.action.hash(&mut hasher);
+        item.thumb_path.hash(&mut hasher);
+        item.preview_path.hash(&mut hasher);
+        item.crop_path.hash(&mut hasher);
+    }
+    live.recent.len().hash(&mut hasher);
+    for item in &live.recent {
+        item.detection_id.hash(&mut hasher);
+        item.number.hash(&mut hasher);
+        item.number_conf.map(f64::to_bits).hash(&mut hasher);
+        item.make.hash(&mut hasher);
+        item.model.hash(&mut hasher);
+        item.plate.hash(&mut hasher);
+        item.entry.hash(&mut hasher);
+        item.thumb_path.hash(&mut hasher);
+        item.preview_path.hash(&mut hasher);
+    }
+    if let Some(dec) = decider {
+        true.hash(&mut hasher);
+        dec.state.hash(&mut hasher);
+        dec.enabled.hash(&mut hasher);
+        dec.message.hash(&mut hasher);
+        dec.busy.hash(&mut hasher);
+        dec.queued.hash(&mut hasher);
+        dec.done.hash(&mut hasher);
+        dec.errors.hash(&mut hasher);
+        dec.current.as_ref().map(|c| (&c.label, &c.thumb, c.queued)).hash(&mut hasher);
+        dec.recent.len().hash(&mut hasher);
+    } else {
+        false.hash(&mut hasher);
+    }
+    paused.hash(&mut hasher);
+    album.hash(&mut hasher);
+    identifying.hash(&mut hasher);
+    active_job.hash(&mut hasher);
+    let state = app.global::<IdentifyState>();
+    state.get_filter().hash(&mut hasher);
+    state.get_density().hash(&mut hasher);
+    state.get_show_all().hash(&mut hasher);
+    identify_detail::picked_subject().hash(&mut hasher);
+    let shell = app.global::<Shell>();
+    shell.get_window_width().to_bits().hash(&mut hasher);
+    shell.get_side_width().to_bits().hash(&mut hasher);
+    shell.get_side_live().hash(&mut hasher);
+    shell.get_side_hidden().hash(&mut hasher);
+    hasher.finish()
+}
+
 /// Mirror the engine's identify and decider feeds on the page while it runs.
 fn follow_live(app: &App) {
     let weak = app.as_weak();
     let fetched = Arc::new(Mutex::new(-1i64));
+    let last_hash = Rc::new(Cell::new(None::<u64>));
     let clock = std::time::Instant::now();
     let cache: Arc<Mutex<HashMap<i64, IdentifySnapshot>>> = Arc::new(Mutex::new(HashMap::new()));
     let order: Arc<Mutex<Vec<i64>>> = Arc::new(Mutex::new(Vec::new()));
@@ -741,7 +867,14 @@ fn follow_live(app: &App) {
         slint::TimerMode::Repeated,
         Duration::from_millis(400),
         move || {
-            let Some(app) = weak.upgrade() else { return };
+            let Some(app) = weak.upgrade() else {
+                FOLLOW_TIMER.with(|slot| {
+                    if let Some(t) = slot.borrow().as_ref() {
+                        t.stop();
+                    }
+                });
+                return;
+            };
             if app.global::<AppState>().get_page() != "identify" {
                 return;
             }
@@ -800,6 +933,19 @@ fn follow_live(app: &App) {
                 drop(fetched);
             }
             let paused = app.global::<IdentifyState>().get_paused();
+            let fp = feed_fingerprint(
+                &app,
+                &sampled,
+                shown.as_ref(),
+                paused,
+                &album,
+                identifying,
+                active_job,
+            );
+            if last_hash.get() == Some(fp) {
+                return;
+            }
+            last_hash.set(Some(fp));
             apply(
                 &app,
                 Some(&sampled),
@@ -811,8 +957,12 @@ fn follow_live(app: &App) {
             );
         },
     );
-    // The window keeps this Timer for the process's life.
-    std::mem::forget(timer);
+    FOLLOW_TIMER.with(|slot| {
+        if let Some(old) = slot.borrow().as_ref() {
+            old.stop();
+        }
+        *slot.borrow_mut() = Some(timer);
+    });
 }
 
 // ---- pictures ----------------------------------------------------------
@@ -865,32 +1015,92 @@ fn request(id: i64, path: &str, px: u32) {
     });
 }
 
-/// Ask for every picture a card shows and does not have yet. The files a mock
-/// run paints appear a moment after the page, so a fixture asks again on a
-/// short timer (below) instead of once into an empty folder.
-fn request_pictures(app: &App) {
+fn has_missing_pictures(app: &App) -> bool {
+    let state = app.global::<IdentifyState>();
+    if state
+        .get_lanes()
+        .iter()
+        .any(|lane| !lane.has_image && !lane.picture_path.is_empty())
+    {
+        return true;
+    }
+    if state
+        .get_strip()
+        .iter()
+        .any(|card| !card.has_image && !card.picture_path.is_empty())
+    {
+        return true;
+    }
+    let detail = app.global::<IdentifyDetailState>();
+    if detail.get_picked() == "subject"
+        && !detail.get_has_image()
+        && !detail.get_picture_path().is_empty()
+    {
+        return true;
+    }
+    if detail.get_decider_visible()
+        && !detail.get_decider_has_image()
+        && !detail.get_decider_picture_path().is_empty()
+    {
+        return true;
+    }
+    false
+}
+
+/// Ask for every picture a card shows and does not have yet. Returns whether
+/// any missing picture was requested.
+fn request_pictures_inner(app: &App) -> bool {
+    let mut requested = false;
     let state = app.global::<IdentifyState>();
     for lane in state.get_lanes().iter().filter(|lane| !lane.has_image) {
-        request_existing(lane.detection_id as i64, &lane.picture_path, LANE_PX);
+        if !lane.picture_path.is_empty() && lane.detection_id != 0 {
+            request_existing(lane.detection_id as i64, &lane.picture_path, LANE_PX);
+            requested = true;
+        }
     }
     for card in state.get_strip().iter().filter(|card| !card.has_image) {
-        request(card.id as i64, &card.picture_path, STRIP_PX);
+        if !card.picture_path.is_empty() && card.id != 0 {
+            request(card.id as i64, &card.picture_path, STRIP_PX);
+            requested = true;
+        }
     }
     // The Details' big picture, and the decision model's frame.
     let detail = app.global::<IdentifyDetailState>();
     if detail.get_picked() == "subject" && !detail.get_has_image() {
-        request_existing(
-            detail.get_picture_id() as i64,
-            &detail.get_picture_path(),
-            identify_detail::DETAIL_PX,
-        );
+        let path = detail.get_picture_path();
+        if !path.is_empty() && detail.get_picture_id() != 0 {
+            request_existing(
+                detail.get_picture_id() as i64,
+                &path,
+                identify_detail::DETAIL_PX,
+            );
+            requested = true;
+        }
     }
     if detail.get_decider_visible() && !detail.get_decider_has_image() {
-        request_existing(
-            identify_detail::DECIDER_PICTURE,
-            &detail.get_decider_picture_path(),
-            identify_detail::DECIDER_PX,
-        );
+        let path = detail.get_decider_picture_path();
+        if !path.is_empty() {
+            request_existing(
+                identify_detail::DECIDER_PICTURE,
+                &path,
+                identify_detail::DECIDER_PX,
+            );
+            requested = true;
+        }
+    }
+    requested
+}
+
+/// Ask for every picture a card shows and does not have yet. The files a mock
+/// run paints appear a moment after the page, so a retry timer re-asks while
+/// on `"identify"` with missing pictures (and stops once none are missing or
+/// its tries run out).
+fn request_pictures(app: &App) {
+    let requested = request_pictures_inner(app);
+    if requested
+        && RETRY_TIMER.with(|slot| slot.borrow().as_ref().is_none_or(|t| !t.running()))
+    {
+        retry_pictures(app);
     }
 }
 
@@ -926,10 +1136,8 @@ fn request_existing(id: i64, path: &str, px: u32) {
 }
 
 /// Re-ask every 150 ms for a few seconds, while a fixture's files are
-/// still being painted. Each miss releases its decode ticket; at 600 ms the
-/// gap between asks was long enough for a snapshot's idle test to settle
-/// and take the placeholder cards before the files landed. Once every card
-/// has its picture the timer does nothing.
+/// still being painted. Stops once `left == 0` or no pictures are missing, and
+/// skips ticks while off the `"identify"` page.
 fn retry_pictures(app: &App) {
     let weak = app.as_weak();
     let left = std::rc::Rc::new(std::cell::Cell::new(40u32));
@@ -938,15 +1146,35 @@ fn retry_pictures(app: &App) {
         slint::TimerMode::Repeated,
         Duration::from_millis(150),
         move || {
-            if left.get() == 0 {
+            let Some(app) = weak.upgrade() else {
+                RETRY_TIMER.with(|slot| {
+                    if let Some(t) = slot.borrow().as_ref() {
+                        t.stop();
+                    }
+                });
+                return;
+            };
+            if app.global::<AppState>().get_page() != "identify" {
+                return;
+            }
+            if left.get() == 0 || !has_missing_pictures(&app) {
+                RETRY_TIMER.with(|slot| {
+                    if let Some(t) = slot.borrow().as_ref() {
+                        t.stop();
+                    }
+                });
                 return;
             }
             left.set(left.get() - 1);
-            let Some(app) = weak.upgrade() else { return };
-            request_pictures(&app);
+            request_pictures_inner(&app);
         },
     );
-    std::mem::forget(timer);
+    RETRY_TIMER.with(|slot| {
+        if let Some(old) = slot.borrow().as_ref() {
+            old.stop();
+        }
+        *slot.borrow_mut() = Some(timer);
+    });
 }
 
 fn picture_landed(app: &App, id: i64, px: u32, picture: &crate::images::Picture) {
@@ -1832,23 +2060,54 @@ fn refresh_album_job(app: &App) {
 fn wire(app: &App, exec: Rc<RefCell<Option<Exec>>>) {
     ACTION_EXEC.with(|slot| *slot.borrow_mut() = Some(exec.clone()));
     let weak = app.as_weak();
-    app.global::<IdentifyState>().on_pause(move || {
-        if let Some(app) = weak.upgrade() {
-            let state = app.global::<IdentifyState>();
-            state.set_paused(true);
-            state.set_state_word(status_word(&state.get_phase_id(), true).into());
-            state.set_last_action("pause".into());
-        }
-    });
+    {
+        let exec = exec.clone();
+        app.global::<IdentifyState>().on_pause(move || {
+            if let Some(app) = weak.upgrade() {
+                let state = app.global::<IdentifyState>();
+                state.set_paused(true);
+                state.set_state_word(status_word(&state.get_phase_id(), true).into());
+                state.set_last_action("pause".into());
+                if let Some(exec) = exec.borrow().as_ref() {
+                    exec.call(&app, "pause", serde_json::json!({}), move |app, reply| {
+                        if reply.is_err() {
+                            let state = app.global::<IdentifyState>();
+                            state.set_paused(false);
+                            state.set_state_word(status_word(&state.get_phase_id(), false).into());
+                            state.set_last_action("pause-failed".into());
+                        }
+                    });
+                }
+            }
+        });
+    }
     let weak = app.as_weak();
-    app.global::<IdentifyState>().on_resume(move || {
-        if let Some(app) = weak.upgrade() {
-            let state = app.global::<IdentifyState>();
-            state.set_paused(false);
-            state.set_state_word(status_word(&state.get_phase_id(), false).into());
-            state.set_last_action("resume".into());
-        }
-    });
+    {
+        let exec = exec.clone();
+        app.global::<IdentifyState>().on_resume(move || {
+            if let Some(app) = weak.upgrade() {
+                let state = app.global::<IdentifyState>();
+                state.set_paused(false);
+                state.set_state_word(status_word(&state.get_phase_id(), false).into());
+                state.set_last_action("resume".into());
+                if let Some(exec) = exec.borrow().as_ref() {
+                    exec.call(
+                        &app,
+                        "resume_scan",
+                        serde_json::json!({}),
+                        move |app, reply| {
+                            if reply.is_err() {
+                                let state = app.global::<IdentifyState>();
+                                state.set_paused(true);
+                                state.set_state_word(status_word(&state.get_phase_id(), true).into());
+                                state.set_last_action("resume-failed".into());
+                            }
+                        },
+                    );
+                }
+            }
+        });
+    }
     let weak = app.as_weak();
     {
         let exec = exec.clone();
@@ -1976,17 +2235,45 @@ fn wire(app: &App, exec: Rc<RefCell<Option<Exec>>>) {
         });
     }
     let weak = app.as_weak();
-    app.global::<IdentifyState>().on_continue_run(move || {
-        if let Some(app) = weak.upgrade() {
-            app.global::<IdentifyState>()
-                .set_last_action("continue".into());
-        }
-    });
+    {
+        let exec = exec.clone();
+        app.global::<IdentifyState>().on_continue_run(move || {
+            if let Some(app) = weak.upgrade() {
+                app.global::<IdentifyState>()
+                    .set_last_action("continue".into());
+                let job_id = shown_job_id(&app);
+                if job_id > 0 {
+                    if let Some(exec) = exec.borrow().as_ref() {
+                        exec.call(
+                            &app,
+                            "identify",
+                            serde_json::json!({ "jobId": job_id }),
+                            move |app, reply| {
+                                if let Err(error) = reply {
+                                    eprintln!("Conrod identify continue: {error}");
+                                    crate::toast(app, &error.to_string(), true);
+                                    app.global::<IdentifyState>()
+                                        .set_last_action("continue-failed".into());
+                                }
+                            },
+                        );
+                    }
+                }
+            }
+        });
+    }
     let weak = app.as_weak();
     app.global::<IdentifyState>().on_review(move || {
         if let Some(app) = weak.upgrade() {
             app.global::<IdentifyState>()
                 .set_last_action("review".into());
+            let job_id = shown_job_id(&app);
+            let shell = app.global::<Shell>();
+            if job_id > 0 {
+                shell.invoke_open_job(job_id as i32);
+            } else {
+                shell.invoke_set_page("review".into());
+            }
         }
     });
     let weak = app.as_weak();
@@ -2018,13 +2305,49 @@ fn wire(app: &App, exec: Rc<RefCell<Option<Exec>>>) {
         }
     });
     let weak = app.as_weak();
-    app.global::<IdentifyState>()
-        .on_vision_action(move |action| {
-            if let Some(app) = weak.upgrade() {
-                app.global::<IdentifyState>()
-                    .set_last_action(format!("vision:{action}").into());
-            }
-        });
+    {
+        let exec = exec.clone();
+        app.global::<IdentifyState>()
+            .on_vision_action(move |action| {
+                if let Some(app) = weak.upgrade() {
+                    let action = action.to_string();
+                    app.global::<IdentifyState>()
+                        .set_last_action(format!("vision:{action}").into());
+                    let has_exec = exec.borrow().is_some();
+                    if has_exec {
+                        match action.as_str() {
+                            "album" => {
+                                let job_id = shown_job_id(&app);
+                                if job_id > 0 {
+                                    if let Some(exec) = exec.borrow().as_ref() {
+                                        exec.call(
+                                            &app,
+                                            "update_job_settings",
+                                            serde_json::json!({
+                                                "jobId": job_id,
+                                                "patch": { "use_vlm": true },
+                                            }),
+                                            move |app, reply| {
+                                                if reply.is_ok() {
+                                                    refresh_album_job(app);
+                                                } else if let Err(error) = reply {
+                                                    eprintln!("Conrod identify vision: {error}");
+                                                    crate::toast(app, &error.to_string(), true);
+                                                }
+                                            },
+                                        );
+                                    }
+                                }
+                            }
+                            "service" => {
+                                app.global::<Shell>().invoke_set_page("settings".into());
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            });
+    }
     let weak = app.as_weak();
     app.global::<IdentifyState>().on_open_lane(move |worker| {
         if let Some(app) = weak.upgrade() {

@@ -397,9 +397,6 @@ pub fn send_with_retries(
                 let limited = RATE_LIMIT_STATUSES.contains(&status);
                 let attempt_idx = if limited {
                     rate_limited += 1;
-                    if rate_limited >= MAX_RATE_LIMIT_RETRIES {
-                        break VlmError::Status { status, message };
-                    }
                     rate_limited
                 } else {
                     spent += 1;
@@ -411,6 +408,9 @@ pub fn send_with_retries(
                 let wait = retry_after(&resp.headers, attempt_idx, jitter());
                 gate.hold_off(wait);
                 if limited {
+                    if rate_limited >= MAX_RATE_LIMIT_RETRIES {
+                        break VlmError::Status { status, message };
+                    }
                     waited += wait;
                     on_wait(&format!(
                         "{what} is rate limiting; waiting {wait:.0}s ({:.0} min so far). \
@@ -3775,19 +3775,21 @@ fn action_list(value: Option<&Value>) -> Vec<String> {
 /// fixtures, and those take already-encoded strings.
 pub fn try_encode_for_model(image: &Rgb, long_edge: u32) -> Result<String, VlmError> {
     let long_edge = long_edge as usize;
-    let resized = if image.width.max(image.height) > long_edge {
+    let resized_owned;
+    let resized: &Rgb = if image.width.max(image.height) > long_edge {
         let scale = long_edge as f64 / image.width.max(image.height) as f64;
         let w = ((image.width as f64 * scale) as usize).max(1);
         let h = ((image.height as f64 * scale) as usize).max(1);
-        image.resize(w, h, Filter::Lanczos)
+        resized_owned = image.resize(w, h, Filter::Lanczos);
+        &resized_owned
     } else {
-        image.clone()
+        image
     };
     let w = u32::try_from(resized.width)
         .map_err(|_| VlmError::BadReply("image width out of range".into()))?;
     let h = u32::try_from(resized.height)
         .map_err(|_| VlmError::BadReply("image height out of range".into()))?;
-    let mut jpeg = Vec::new();
+    let mut jpeg = Vec::with_capacity(64 * 1024);
     {
         let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 92);
         encoder
@@ -5810,7 +5812,9 @@ mod tests {
     #[test]
     fn gemini_model_validation_rejects_unsafe_names() {
         assert!(gemini_request("gemini-2.0-flash", "k", "p", &[], 64).is_ok());
-        for bad in ["", " ", "a/b", "a?b=1", "a#frag", "../x", "a..b", "a b", "a:b"] {
+        for bad in [
+            "", " ", "a/b", "a?b=1", "a#frag", "../x", "a..b", "a b", "a:b",
+        ] {
             assert!(
                 matches!(
                     gemini_request(bad, "k", "p", &[], 64),

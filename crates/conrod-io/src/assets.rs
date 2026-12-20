@@ -634,29 +634,17 @@ fn archive_tool() -> Result<PathBuf, String> {
 fn finish(asset: &Asset, part: &Path, into: &Path) -> Result<PathBuf, String> {
     if !asset.extract {
         let target = into.join(&asset.name);
-        let backup = into.join(format!("{}.bak", asset.name));
-        // Windows' rename refuses an existing destination; move any existing
-        // target aside so a failed rename restores it rather than losing both.
-        let backed_up = if target.exists() {
-            if backup.exists() {
-                std::fs::remove_file(&backup).map_err(|e| format!("{}: {e}", backup.display()))?;
+        match target.symlink_metadata() {
+            Ok(meta) if !meta.is_file() => {
+                return Err(format!("{} is not a regular file", target.display()));
             }
-            std::fs::rename(&target, &backup)
-                .map_err(|e| format!("{}: {e}", target.display()))?;
-            true
-        } else {
-            false
-        };
-        if let Err(e) = std::fs::rename(part, &target) {
-            if backed_up {
-                let _ = std::fs::rename(&backup, &target);
-            }
-            let _ = std::fs::remove_file(part);
-            return Err(format!("{}: {e}", target.display()));
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("{}: {e}", target.display())),
         }
-        if backed_up {
-            let _ = std::fs::remove_file(&backup);
-        }
+        // Replace the file in one rename on the same volume. On failure,
+        // keep both the previous model and the verified partial download.
+        std::fs::rename(part, &target).map_err(|e| format!("{}: {e}", target.display()))?;
         return Ok(target);
     }
     // Windows 10+ ships bsdtar, which reads zips; GNU tar on PATH would not, so

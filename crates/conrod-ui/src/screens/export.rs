@@ -142,12 +142,25 @@ impl ExportCtl {
         }
     }
 
+    /// Refresh the open album id and lede from `Shell` before acting.
+    fn refresh_job(&self, app: &App) -> i64 {
+        let job = review_sheets::current_job(app, self.job.get());
+        if job != self.job.get() {
+            self.job.set(job);
+        }
+        if let Some(album) = review_sheets::album_label(app, job) {
+            sync_lede(app, &album);
+        }
+        job
+    }
+
     /// The sheet raised: the dry run starts off (Review's `dryRunFirst` is
     /// false) and the album is counted.
     fn opened(&self) {
         let Some(app) = self.app.upgrade() else {
             return;
         };
+        self.refresh_job(&app);
         {
             let state = app.global::<ExportState>();
             state.set_dry_run(false);
@@ -160,10 +173,10 @@ impl ExportCtl {
     /// Count the album: its frames and keepers through the review payload,
     /// read off the window's thread.
     fn count(&self) {
-        let (Some(engine), Some(_)) = (self.engine.borrow().clone(), self.app.upgrade()) else {
+        let (Some(engine), Some(app)) = (self.engine.borrow().clone(), self.app.upgrade()) else {
             return;
         };
-        let job = self.job.get();
+        let job = self.refresh_job(&app);
         let generation = self.generation.get();
         let weak = self.app.clone();
         if let Err(error) = std::thread::Builder::new()
@@ -227,6 +240,7 @@ impl ExportCtl {
         let Some(app) = self.app.upgrade() else {
             return;
         };
+        let job = self.refresh_job(&app);
         let exec = self.exec.borrow();
         let Some(exec) = exec.as_ref() else {
             return;
@@ -243,7 +257,7 @@ impl ExportCtl {
         exec.call(
             &app,
             "lightroom_export",
-            json!({ "jobId": self.job.get() }),
+            json!({ "jobId": job }),
             move |app, reply| {
                 let Some(ctl) = installed() else {
                     return;
@@ -294,6 +308,7 @@ impl ExportCtl {
         let Some(app) = self.app.upgrade() else {
             return;
         };
+        let job = self.refresh_job(&app);
         let dry_run = app.global::<ExportState>().get_dry_run();
         app.global::<ExportState>().set_last_command(if dry_run {
             "write:dry".into()
@@ -304,8 +319,13 @@ impl ExportCtl {
             exec.call(
                 &app,
                 "write",
-                json!({ "jobId": self.job.get(), "dryRun": dry_run }),
-                |_app, _reply| {},
+                json!({ "jobId": job, "dryRun": dry_run }),
+                move |app, reply| {
+                    if let Err(error) = reply {
+                        eprintln!("Conrod export write: {error}");
+                        crate::toast(app, &error.to_string(), true);
+                    }
+                },
             );
         }
         let shell = app.global::<Shell>();

@@ -403,7 +403,9 @@ component AlbumCard inherits Rectangle {
         border-width: 1px;
         border-color: Theme.border;
         clip: true;
-        background: @linear-gradient(135deg, root.card.tint-a 0%, root.card.tint-b 100%);
+        background: root.card.cover.width > 0 && !root.card.placeholder
+            ? transparent
+            : @linear-gradient(135deg, root.card.tint-a 0%, root.card.tint-b 100%);
 
         if root.card.cover.width > 0 && !root.card.placeholder: Image {
             width: 100%;
@@ -442,17 +444,6 @@ component AlbumCard inherits Rectangle {
             tone: root.card.chip-tone;
             room: shot.width;
         }
-        OverflowButton {
-            x: parent.width - self.width - 10px;
-            y: 10px;
-            open: root.menu-open;
-            clicked => {
-                // The page's own scope takes Escape (below): a scope in
-                // this card would be dropped when CardWall redraws the
-                // open card in its second pass.
-                LibraryState.menu-for = root.menu-open ? -1 : root.card.id;
-            }
-        }
         if root.card.badge != "": Rectangle {
             x: 10px;
             y: parent.height - self.height - 10px;
@@ -484,6 +475,20 @@ component AlbumCard inherits Rectangle {
                 height: 100%;
                 background: Theme.ok-green;
             }
+        }
+    }
+
+    // Sibling of `shot` so hovering the overflow button never invalidates the
+    // rounded-clip FBO holding the cover photograph.
+    OverflowButton {
+        x: parent.width - self.width - 10px;
+        y: 10px;
+        open: root.menu-open;
+        clicked => {
+            // The page's own scope takes Escape (below): a scope in
+            // this card would be dropped when CardWall redraws the
+            // open card in its second pass.
+            LibraryState.menu-for = root.menu-open ? -1 : root.card.id;
         }
     }
 
@@ -656,18 +661,25 @@ component CardWall inherits Rectangle {
             menu(id, item) => { root.menu(id, item); }
         }
     }
-    for card[i] in root.cards: Rectangle {
-        x: Math.mod(i, root.columns) * (root.card-w + Theme.space-4);
-        y: Math.floor(i / root.columns) * (root.row-h + Theme.space-4);
-        width: root.card-w;
-        height: root.row-h;
-        if LibraryState.menu-for == card.id: AlbumCard {
-            card: card;
-            card-width: root.card-w;
-            card-height: root.row-h;
-            opened(id) => { root.opened(id); }
-            primary(id) => { root.primary(id); }
-            menu(id, item) => { root.menu(id, item); }
+    if LibraryState.menu-for >= 0: Rectangle {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        background: transparent;
+        for card[i] in root.cards: Rectangle {
+            x: Math.mod(i, root.columns) * (root.card-w + Theme.space-4);
+            y: Math.floor(i / root.columns) * (root.row-h + Theme.space-4);
+            width: root.card-w;
+            height: root.row-h;
+            if LibraryState.menu-for == card.id: AlbumCard {
+                card: card;
+                card-width: root.card-w;
+                card-height: root.row-h;
+                opened(id) => { root.opened(id); }
+                primary(id) => { root.primary(id); }
+                menu(id, item) => { root.menu(id, item); }
+            }
         }
     }
 }

@@ -703,14 +703,6 @@ struct Loaded {
     keepers: HashSet<i64>,
 }
 
-/// Opt-in (`CONROD_UI_TIMING=1`) proof of where a periodic refresh spends
-/// its time: the worker's read+derive and the loop's apply.
-fn timing(label: &str, started: Instant) {
-    if std::env::var_os("CONROD_UI_TIMING").is_some() {
-        eprintln!("Conrod timing: {label}: {} ms", started.elapsed().as_millis());
-    }
-}
-
 /// A Slint model's items, read one by one.
 fn model_items<T: Clone>(model: &ModelRc<T>) -> Vec<T> {
     (0..model.row_count())

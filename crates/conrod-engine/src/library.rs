@@ -118,7 +118,7 @@ pub fn update_job_settings(d: &Desktop, a: &UpdateJobSettingsArgs) -> Result<Val
                     // A new shoot type takes the photographer's defaults for
                     // that type; the album's own overrides stay as sent.
                     if map.get("scan_profile").and_then(Value::as_str) != Some(preset.name()) {
-                        let defaults = lock(&d.settings).profile().defaults_for(preset);
+                        let defaults = capabilities.profile().defaults_for(preset);
                         map.insert("user_defaults".into(), Value::Object(defaults.to_map()));
                     }
                     map.insert(k.clone(), Value::String(preset.name().into()));
@@ -261,29 +261,34 @@ pub fn cover(d: &Desktop, job: i64, full: bool) -> Result<Value> {
     require_job(d, job)?;
     let settings = crate::operations::settings(d, job)?;
     let vehicle_cover = settings.lanes().vehicles;
-    let db = lock(&d.reader);
-    let candidates = |sql: &str, column: &str| -> Result<Option<String>> {
-        Ok(rows(&db, sql, [job])?
-            .iter()
-            .filter_map(|r| r[column].as_str())
-            .find(|p| Path::new(p).is_file())
-            .map(str::to_owned))
-    };
     if vehicle_cover {
-        if let Some(path) = candidates(
-            &format!(
-                "SELECT d.crop_path FROM detections d JOIN images i ON i.id=d.image_id WHERE i.job_id=? AND d.crop_path IS NOT NULL AND d.rejected=0 AND COALESCE(i.copy_of,0)=0 AND {VEHICLE} ORDER BY d.conf * (d.x2-d.x1) * (d.y2-d.y1) * (1 + COALESCE(d.sharpness,0)) DESC LIMIT 20"
-            ),
-            "crop_path",
-        )? {
+        let crop_rows = {
+            let db = lock(&d.reader);
+            rows(
+                &db,
+                &format!(
+                    "SELECT d.crop_path FROM detections d JOIN images i ON i.id=d.image_id WHERE i.job_id=? AND d.crop_path IS NOT NULL AND d.rejected=0 AND COALESCE(i.copy_of,0)=0 AND {VEHICLE} ORDER BY d.conf * (d.x2-d.x1) * (d.y2-d.y1) * (1 + COALESCE(d.sharpness,0)) DESC LIMIT 20"
+                ),
+                [job],
+            )?
+        };
+        if let Some(path) = crop_rows
+            .iter()
+            .filter_map(|r| r["crop_path"].as_str())
+            .find(|p| Path::new(p).is_file())
+            .map(str::to_owned)
+        {
             return Ok(json!({"path": path, "source": "crop"}));
         }
     }
-    let best = rows(
-        &db,
-        "SELECT id, thumb_path FROM images WHERE job_id=? AND thumb_path IS NOT NULL AND rejected=0 AND COALESCE(copy_of,0)=0 ORDER BY COALESCE(stars*0.2, rating, 0) DESC, id LIMIT 20",
-        [job],
-    )?;
+    let best = {
+        let db = lock(&d.reader);
+        rows(
+            &db,
+            "SELECT id, thumb_path FROM images WHERE job_id=? AND thumb_path IS NOT NULL AND rejected=0 AND COALESCE(copy_of,0)=0 ORDER BY COALESCE(stars*0.2, rating, 0) DESC, id LIMIT 20",
+            [job],
+        )?
+    };
     for row in &best {
         let Some(path) = row["thumb_path"]
             .as_str()

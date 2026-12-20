@@ -179,7 +179,9 @@ impl Head {
         }
         let dim = weights[0].len();
         if dim == 0
-            || weights.iter().any(|row| row.len() != dim || row.iter().any(|w| !w.is_finite()))
+            || weights
+                .iter()
+                .any(|row| row.len() != dim || row.iter().any(|w| !w.is_finite()))
             || bias.iter().any(|b| !b.is_finite())
         {
             return Err("vehicle head weights or bias are invalid".into());

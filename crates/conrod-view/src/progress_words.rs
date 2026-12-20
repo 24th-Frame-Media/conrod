@@ -499,15 +499,23 @@ mod tests {
         // The identify flow's node ids, in order (load … result): the
         // header's `identify:vision` lights the Vision node and marks
         // everything before it done, never the Decider before it.
-        let steps: Vec<PhotoStep> = ["load", "crop", "read", "decider", "vision", "entry list", "result"]
-            .iter()
-            .map(|id| PhotoStep {
-                id: id.to_string(),
-                name: id.to_string(),
-                state: "pending".into(),
-                off: false,
-            })
-            .collect();
+        let steps: Vec<PhotoStep> = [
+            "load",
+            "crop",
+            "read",
+            "decider",
+            "vision",
+            "entry list",
+            "result",
+        ]
+        .iter()
+        .map(|id| PhotoStep {
+            id: id.to_string(),
+            name: id.to_string(),
+            state: "pending".into(),
+            off: false,
+        })
+        .collect();
         let states = |current: &str| -> Vec<String> {
             step_strip_states(&steps, Some(current))
                 .into_iter()

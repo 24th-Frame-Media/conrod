@@ -8,7 +8,7 @@
 //! `bootstrap` payload and choosing the album is written once here.
 
 use serde_json::Value;
-use slint::{ComponentHandle, ModelRc, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
 use conrod_view::types::Job;
 
@@ -50,6 +50,27 @@ pub fn selected_job(app: &App, jobs: &[Value]) -> Option<Value> {
         }
     }
     jobs.first().cloned()
+}
+
+/// The album id the shell currently has open, falling back to `fallback`
+/// when `Shell.job` is unset (`< 0`).
+pub fn current_job(app: &App, fallback: i64) -> i64 {
+    let wanted = app.global::<crate::Shell>().get_job();
+    if wanted >= 0 {
+        i64::from(wanted)
+    } else {
+        fallback
+    }
+}
+
+/// The label of `job_id` from `Shell.albums`, when present and non-empty.
+pub fn album_label(app: &App, job_id: i64) -> Option<String> {
+    app.global::<crate::Shell>()
+        .get_albums()
+        .iter()
+        .find(|row| i64::from(row.id) == job_id)
+        .map(|row| row.label.to_string())
+        .filter(|label| !label.is_empty())
 }
 
 /// A Slint model from a vector.

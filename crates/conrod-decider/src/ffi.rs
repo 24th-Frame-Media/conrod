@@ -8,7 +8,7 @@
 
 use libloading::Library;
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, Once, OnceLock};
 
 pub type LlamaToken = i32;
@@ -41,7 +41,9 @@ impl Blob {
     /// (for example primitive integers or raw pointers; never read a C `bool` as Rust `bool`).
     pub unsafe fn try_get<T: Copy>(&self, offset: usize) -> Result<T, String> {
         self.check_bounds::<T>(offset)?;
-        Ok(std::ptr::read_unaligned(self.0.as_ptr().add(offset) as *const T))
+        Ok(std::ptr::read_unaligned(
+            self.0.as_ptr().add(offset) as *const T
+        ))
     }
 
     /// Write `value` at `offset`, bounds-checked against `Blob`'s size.
@@ -377,16 +379,30 @@ pub const RUNTIME_DLLS: [&str; 4] = ["libggml-base.so", "libggml.so", "libllama.
 impl Api {
     /// Load the runtime from `dir` and register its compute backends (Vulkan, CPU).
     pub fn load(dir: &Path) -> Result<Api, String> {
-        static RUNTIME: OnceLock<Api> = OnceLock::new();
+        static RUNTIME: OnceLock<(PathBuf, Api)> = OnceLock::new();
         static LOAD_LOCK: Mutex<()> = Mutex::new(());
         static BACKEND_INIT: Once = Once::new();
 
-        if let Some(api) = RUNTIME.get() {
-            return Ok(api.clone());
+        let dir = dir
+            .canonicalize()
+            .map_err(|e| format!("{}: {e}", dir.display()))?;
+        let cached = |(loaded, api): &(PathBuf, Api)| {
+            if *loaded == dir {
+                Ok(api.clone())
+            } else {
+                Err(format!(
+                    "Runtime already loaded from {}; restart Conrod to use {}",
+                    loaded.display(),
+                    dir.display()
+                ))
+            }
+        };
+        if let Some(runtime) = RUNTIME.get() {
+            return cached(runtime);
         }
         let _guard = LOAD_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(api) = RUNTIME.get() {
-            return Ok(api.clone());
+        if let Some(runtime) = RUNTIME.get() {
+            return cached(runtime);
         }
 
         let open = |name: &str| -> Result<Library, String> {
@@ -418,7 +434,7 @@ impl Api {
             (api.llama_backend_init)();
             (api.ggml_backend_load_all_from_path)(c.as_ptr());
         });
-        let _ = RUNTIME.set(api.clone());
+        let _ = RUNTIME.set((dir, api.clone()));
         Ok(api)
     }
 

@@ -333,11 +333,7 @@ impl Detector {
             return Ok(Vec::new());
         }
         let mut input = letterbox_at(frame, imgsz);
-        if input.width == 0
-            || input.height == 0
-            || !input.gain.is_finite()
-            || input.gain <= 0.0
-        {
+        if input.width == 0 || input.height == 0 || !input.gain.is_finite() || input.gain <= 0.0 {
             return Ok(Vec::new());
         }
         let dims = [1usize, 3, input.height, input.width];
@@ -652,11 +648,7 @@ fn decode(
             raw[2 * anchors + a],
             raw[3 * anchors + a],
         );
-        if !(best.is_finite()
-            && cx.is_finite()
-            && cy.is_finite()
-            && w.is_finite()
-            && h.is_finite())
+        if !(best.is_finite() && cx.is_finite() && cy.is_finite() && w.is_finite() && h.is_finite())
         {
             continue;
         }

@@ -1486,12 +1486,20 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         .unwrap_or_else(|| std::ffi::OsString::from("file"));
     name.push(format!(".{}.{}.tmp", std::process::id(), seq));
     let temp = path.with_file_name(name);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        // Settings may contain provider credentials. Make the staged file
+        // private from the moment it exists, not only after the rename.
+        options.mode(0o600);
+    }
+    let mut file = options.open(&temp)?;
     let res = (|| -> std::io::Result<()> {
-        {
-            let mut file = std::fs::File::create(&temp)?;
-            std::io::Write::write_all(&mut file, bytes)?;
-            file.sync_all()?;
-        }
+        std::io::Write::write_all(&mut file, bytes)?;
+        file.sync_all()?;
+        drop(file);
         std::fs::rename(&temp, path)
     })();
     if res.is_err() {

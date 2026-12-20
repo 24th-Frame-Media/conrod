@@ -1076,7 +1076,9 @@ fn apply(app: &App, shared: &Shared) {
 /// The marks and words of the selected frame, outside the lock.
 fn show_frame_words(app: &App, shared: &Shared) {
     let inner = lock(shared);
-    let row = &inner.frames[inner.selected];
+    let Some(row) = inner.frames.get(inner.selected) else {
+        return;
+    };
     let state = app.global::<LoupeState>();
     state.set_selected(inner.selected as i32);
     state.set_rating(row.stars);
@@ -1744,15 +1746,6 @@ fn install_inner(app: &App, demo_frames: Option<usize>, zoom_preset: Option<&str
             app.global::<LoupeState>().set_strip_hidden(hidden);
         });
     }
-    // The person's own scrolling is the strip's now: the reveal arithmetic
-    // starts from it.
-    {
-        let shared = shared.clone();
-        app.global::<LoupeState>().on_strip_scrolled(move |x| {
-            lock(&shared).strip_x = x;
-        });
-    }
-
     // G or the Grid pill: back to Review's grid. The loupe is a view of the
     // Review page, not a page of its own, so this moves the view, never the
     // album.

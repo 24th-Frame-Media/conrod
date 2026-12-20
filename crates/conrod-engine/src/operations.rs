@@ -121,7 +121,7 @@ pub(crate) fn settings(d: &Desktop, job: i64) -> Result<Settings> {
 /// follows the global switch).
 fn merged(d: &Desktop, job: i64) -> Result<(Settings, Option<bool>)> {
     crate::library::require_job(d, job)?; // "No such album", not a bare "Query returned no rows"
-    let raw: Option<String> = lock(&d.db)
+    let raw: Option<String> = lock(&d.reader)
         .query_row("SELECT settings_json FROM jobs WHERE id=?", [job], |r| {
             r.get(0)
         })
@@ -687,7 +687,7 @@ impl Run<'_> {
             .unwrap_or_default()
             .to_string_lossy()
             .into_owned();
-        self.identify_frame(lane, &filename, &wanted[0]);
+        self.identify_frame(lane, &filename, wanted[0]);
         self.busy(IDENTIFY_OCR, lane, &filename, "ocr");
         let raw = conrod_io::raw::read(Path::new(path))?;
         let image = Rgb::decode_jpeg(&raw.preview, 1)?.orient(raw.orientation);
@@ -872,7 +872,7 @@ impl Run<'_> {
         vision_settings: &Settings,
         prompt_context: Option<&str>,
         readers: &mut Readers,
-        embedder: &mut Option<similarity::Embedder>,
+        embedder: Option<&Mutex<similarity::Embedder>>,
         classifier: &mut Option<vehicle::VehicleClassifier>,
         lane: usize,
         passes: &Mutex<HashMap<i64, analyze::OcrPass>>,
@@ -897,7 +897,7 @@ impl Run<'_> {
             .unwrap_or_default()
             .to_string_lossy()
             .into_owned();
-        self.identify_frame(lane, &filename, &wanted[0]);
+        self.identify_frame(lane, &filename, wanted[0]);
         self.busy(IDENTIFY_VISION, lane, &filename, "vision");
         let raw = conrod_io::raw::read(Path::new(path))?;
         let image = Rgb::decode_jpeg(&raw.preview, 1)?.orient(raw.orientation);
@@ -1039,8 +1039,7 @@ impl Run<'_> {
             }
             let swatch = colour::dominant(&crop);
             let embedding = embedder
-                .as_mut()
-                .map(|e| e.embed(&crop).map(|v| similarity::pack(&v)))
+                .map(|e| lock(e).embed(&crop).map(|v| similarity::pack(&v)))
                 .transpose()?;
             let crop_path = self.d.root.join(format!("cache/native/crop-{id}.jpg"));
             crate::desktop::save_jpeg(&crop, &crop_path)?;
@@ -1424,8 +1423,7 @@ pub(crate) fn identify_stage(
             decision: settings.identify_decision,
             vision: vision_off.is_none(),
         };
-        let resume_stage_now =
-            || crate::desktop::identify_resume_stage(&lock(&d.reader), job, on);
+        let resume_stage_now = || crate::desktop::identify_resume_stage(&lock(&d.reader), job, on);
         if pending.is_empty() {
             if lanes.names && only_stage.is_none() {
                 crate::passes::embed_faces_missing(d, job, stop, task)?;
@@ -1785,6 +1783,23 @@ pub(crate) fn identify_stage(
                 if set_worker_count {
                     live.set_workers(vision_workers);
                 }
+                let embedder: Option<Mutex<similarity::Embedder>> =
+                    if vision_settings.group_vehicles {
+                        match similarity::Embedder::load(
+                            &conrod_core::models::expected(conrod_core::models::SIMILARITY),
+                            Device::Cpu,
+                        ) {
+                            Ok(e) => Some(Mutex::new(e)),
+                            Err(e) => {
+                                if let Some(p) = &progress {
+                                    p.fail_stage(IDENTIFY_VISION, &e);
+                                }
+                                return Err(e);
+                            }
+                        }
+                    } else {
+                        None
+                    };
                 let (next, failure) = (AtomicUsize::new(0), Mutex::new(None));
                 std::thread::scope(|s| {
                     for lane in 0..vision_workers {
@@ -1797,25 +1812,9 @@ pub(crate) fn identify_stage(
                             &pending,
                             &run,
                         );
-                        let (progress, passes) = (&progress, &passes);
+                        let (progress, passes, embedder) = (&progress, &passes, &embedder);
                         s.spawn(move || {
                             let mut readers = load_vision_readers(vision_settings);
-                            let mut embedder = match vision_settings.group_vehicles.then(|| {
-                                similarity::Embedder::load(
-                                    &conrod_core::models::expected(conrod_core::models::SIMILARITY),
-                                    Device::Cpu,
-                                )
-                            }) {
-                                Some(Err(e)) => {
-                                    lock(failure).get_or_insert(e);
-                                    if let Some(p) = progress.as_ref() {
-                                        p.worker_failed(IDENTIFY_VISION, lane);
-                                    }
-                                    return;
-                                }
-                                Some(Ok(e)) => Some(e),
-                                None => None,
-                            };
                             // Optional local reader: the tower is the same file
                             // the grouping pass uses, the head is a small JSON
                             // beside it. Missing files simply leave it off.
@@ -1908,7 +1907,7 @@ pub(crate) fn identify_stage(
                                     vision_settings,
                                     prompt_context,
                                     &mut readers,
-                                    &mut embedder,
+                                    embedder.as_ref(),
                                     &mut classifier,
                                     lane,
                                     passes,
@@ -2584,7 +2583,10 @@ mod tests {
         .unwrap();
         let settings = settings(lib.d(), lib.job).unwrap();
         let lanes = settings.lanes();
-        assert!(lanes.identifies() && lanes.names, "the album reads and names");
+        assert!(
+            lanes.identifies() && lanes.names,
+            "the album reads and names"
+        );
         // The stages are off, but the names lane is not a stage: the run
         // starts, prepares the faces and reads nothing.
         let out = identify_stage(lib.d(), lib.job, None, false, "Identifying", None).unwrap();

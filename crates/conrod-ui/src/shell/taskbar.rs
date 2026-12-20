@@ -105,6 +105,8 @@ mod platform {
         button: Option<ITaskbarList3>,
         /// Whether a bar was up on the last sync, so its end flashes once.
         was_running: Cell<bool>,
+        /// Last `Status.revision` applied, to skip redundant `TaskView`/COM work.
+        last_rev: Cell<Option<i32>>,
     }
 
     /// The window's taskbar button, kept for the run: dropping it stops the
@@ -137,6 +139,7 @@ mod platform {
             hwnd,
             button,
             was_running: Cell::new(false),
+            last_rev: Cell::new(None),
         });
         let timer = slint::Timer::default();
         {
@@ -174,6 +177,11 @@ mod platform {
                 return;
             };
             let status = app.global::<crate::Status>();
+            let rev = status.get_revision();
+            if self.last_rev.get() == Some(rev) {
+                return;
+            }
+            self.last_rev.set(Some(rev));
             let progress = progress(&tasks(&status));
             // SAFETY: the HWND is this window's and the interface is this
             // thread's; both stay alive for the run.

@@ -190,11 +190,28 @@ impl LightroomImportCtl {
         }
     }
 
+    /// Refresh the open album id and lede from `Shell` before acting.
+    fn refresh_job(&self, app: &App) -> i64 {
+        let job = review_sheets::current_job(app, self.job.get());
+        if job != self.job.get() {
+            self.job.set(job);
+        }
+        if let Some(album) = review_sheets::album_label(app, job) {
+            let changed = *self.album.borrow() != album;
+            if changed {
+                *self.album.borrow_mut() = album;
+                self.sync_album();
+            }
+        }
+        job
+    }
+
     /// Read the packages waiting in the bridge, once.
     fn load(&self) {
         let Some(app) = self.app.upgrade() else {
             return;
         };
+        self.refresh_job(&app);
         let exec = self.exec.borrow();
         let Some(exec) = exec.as_ref() else {
             return;
@@ -254,6 +271,7 @@ impl LightroomImportCtl {
         let Some(app) = self.app.upgrade() else {
             return;
         };
+        let job = self.refresh_job(&app);
         let exec = self.exec.borrow();
         let Some(exec) = exec.as_ref() else {
             return;
@@ -282,9 +300,9 @@ impl LightroomImportCtl {
             self.sync_footer(&state);
         }
         let args = if with_catalog {
-            json!({ "jobId": self.job.get(), "catalog": catalog.trim() })
+            json!({ "jobId": job, "catalog": catalog.trim() })
         } else {
-            json!({ "jobId": self.job.get() })
+            json!({ "jobId": job })
         };
         exec.call(&app, "lightroom_import", args, move |app, reply| {
             let Some(ctl) = installed() else {

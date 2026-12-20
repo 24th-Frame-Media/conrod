@@ -168,18 +168,18 @@ struct Inner {
     n_embd: usize,
     mrope: bool,
     marker: LlamaToken,
-    codes: Vec<String>,
     code_tokens: Vec<LlamaToken>,
-    image_marker: String,
     temperature: f64,
     max_tokens: usize,
-    max_pixels: u64,
     _devices: Box<[Dev; 2]>,
 }
 
 /// A loaded decision model. Requests are serialized; share it behind an `Arc`.
 pub struct Decider {
     inner: Mutex<Inner>,
+    codes: Vec<String>,
+    image_marker: String,
+    max_pixels: u64,
     pub device: Option<DeviceInfo>,
     pub model_bytes: u64,
     pub temperature: f64,
@@ -293,16 +293,15 @@ impl Decider {
                     "llama.cpp could not initialize batch".into(),
                 ));
             }
+            let image_marker = api.string((api.mtmd_default_marker)());
+            let max_pixels = options.max_pixels.clamp(MIN_PIXELS, MAX_PIXELS);
             let mut inner = Inner {
                 batch,
                 mrope: (api.mtmd_decode_use_mrope)(mtmd),
-                image_marker: api.string((api.mtmd_default_marker)()),
                 marker: -1,
-                codes: Vec::new(),
                 code_tokens: Vec::new(),
                 temperature: options.default_temperature,
                 max_tokens: n as usize,
-                max_pixels: options.max_pixels.clamp(MIN_PIXELS, MAX_PIXELS),
                 _devices: dev_list,
                 api,
                 model,
@@ -313,17 +312,23 @@ impl Decider {
                 n_embd,
             };
             let model_bytes = (inner.api.llama_model_size)(model);
-            if let Err(e) = inner.read_vocab() {
-                (inner.api.llama_batch_ext_free)(inner.batch);
-                (inner.api.mtmd_free)(inner.mtmd);
-                (inner.api.llama_free)(inner.ctx);
-                (inner.api.llama_model_free)(inner.model);
-                return Err(e);
-            }
+            let codes = match inner.read_vocab() {
+                Ok(codes) => codes,
+                Err(e) => {
+                    (inner.api.llama_batch_ext_free)(inner.batch);
+                    (inner.api.mtmd_free)(inner.mtmd);
+                    (inner.api.llama_free)(inner.ctx);
+                    (inner.api.llama_model_free)(inner.model);
+                    return Err(e);
+                }
+            };
             inner.read_temperature();
             let temperature = inner.temperature;
             let decider = Decider {
                 inner: Mutex::new(inner),
+                codes,
+                image_marker,
+                max_pixels,
                 device: chosen,
                 model_bytes,
                 temperature,
@@ -398,15 +403,80 @@ impl Decider {
         self.decide_timed_with(request, &[])
     }
 
+    /// Validate, decode/resize images, and build the prompt before locking the runtime.
+    fn prepare(
+        &self,
+        request: &Request,
+        extra: &[image::RgbImage],
+    ) -> Result<(Vec<image::RgbImage>, String)> {
+        protocol::validate(request, self.codes.len())?;
+        if request.questions.len() > MAX_QUESTIONS {
+            return Err(
+                RequestError(format!("at most {MAX_QUESTIONS} questions per request")).into(),
+            );
+        }
+        let images = self.images(request, extra)?;
+        let text = protocol::prompt(request, &self.codes, &self.image_marker, images.len());
+        Ok((images, text))
+    }
+
+    /// Decoded, resized pixels of every image of the request.
+    fn images(&self, request: &Request, extra: &[image::RgbImage]) -> Result<Vec<image::RgbImage>> {
+        let size = |img: &image::RgbImage| {
+            protocol::smart_resize(img.height(), img.width(), MIN_PIXELS, self.max_pixels)
+        };
+        let resize = |img: &image::RgbImage, w, h| {
+            image::imageops::resize(img, w, h, image::imageops::FilterType::CatmullRom)
+        };
+        let mut out = Vec::new();
+        for source in &request.images {
+            let img = if let Some(rest) = source.strip_prefix("data:image/") {
+                use base64::Engine;
+                let b64 = rest
+                    .split_once(',')
+                    .map(|(_, b)| b)
+                    .ok_or_else(|| RequestError("bad data URL".into()))?;
+                let bytes = base64::engine::general_purpose::STANDARD
+                    .decode(b64.trim())
+                    .map_err(|e| RequestError(format!("bad data URL: {e}")))?;
+                image::load_from_memory(&bytes)
+                    .map_err(|e| RequestError(format!("bad image: {e}")))?
+            } else {
+                image::open(source).map_err(|e| RequestError(format!("{source}: {e}")))?
+            };
+            let img = img.into_rgb8();
+            let (h, w) = size(&img);
+            out.push(if (w, h) == img.dimensions() {
+                img
+            } else {
+                resize(&img, w, h)
+            });
+        }
+        out.extend(extra.iter().map(|img| {
+            let (h, w) = size(img);
+            if (w, h) == img.dimensions() {
+                img.clone()
+            } else {
+                resize(img, w, h)
+            }
+        }));
+        Ok(out)
+    }
+
     /// [`Decider::decide_timed`] with already decoded images.
     pub fn decide_timed_with(
         &self,
         request: &Request,
         pixels: &[image::RgbImage],
     ) -> Result<(Response, Timing)> {
-        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let (logits, tokens, timing) = inner.run(request, pixels)?;
-        let t = inner.temperature;
+        let (logits, tokens, timing) = {
+            let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            // Serialize decoding too, so concurrent callers cannot all hold
+            // full-size decoded frames while waiting for the model.
+            let (images, text) = self.prepare(request, pixels)?;
+            inner.run(request, &images, &text)?
+        };
+        let t = self.temperature;
         let mut answers = Ordered::new();
         for ((id, question), values) in request.questions.iter().zip(&logits) {
             let probabilities = protocol::softmax(values, t);
@@ -437,8 +507,11 @@ impl Decider {
         request: &Request,
         pixels: &[image::RgbImage],
     ) -> Result<Ordered<Vec<f32>>> {
-        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let (logits, _, _) = inner.run(request, pixels)?;
+        let (logits, _, _) = {
+            let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let (images, text) = self.prepare(request, pixels)?;
+            inner.run(request, &images, &text)?
+        };
         Ok(request
             .questions
             .iter()
@@ -552,7 +625,7 @@ impl Inner {
 
     /// The marker token and the answer codes `A, B, .., Z, AA, ..` that are one token
     /// each (255 of them, as in `decision_config.json`).
-    fn read_vocab(&mut self) -> Result<()> {
+    fn read_vocab(&mut self) -> Result<Vec<String>> {
         let marker = unsafe {
             let mut t = [0 as LlamaToken; 4];
             let n = (self.api.llama_tokenize)(
@@ -579,22 +652,23 @@ impl Inner {
                 candidates.push(format!("{a}{b}"));
             }
         }
+        let mut codes = Vec::new();
         for code in candidates {
-            if self.codes.len() == protocol::MAX_OPTIONS {
+            if codes.len() == protocol::MAX_OPTIONS {
                 break;
             }
             let t = self.tokenize_plain(&code);
             if t.len() == 1 && t[0] >= 0 && (t[0] as usize) < self.n_vocab {
-                self.codes.push(code);
+                codes.push(code);
                 self.code_tokens.push(t[0]);
             }
         }
-        if self.codes.len() != protocol::MAX_OPTIONS {
+        if codes.len() != protocol::MAX_OPTIONS {
             return Err(DeciderError::Load(
                 "answer codes differ from the tokenizer".into(),
             ));
         }
-        Ok(())
+        Ok(codes)
     }
 
     /// The temperature the GGUF carries, if it names one.
@@ -628,55 +702,13 @@ impl Inner {
         }
     }
 
-    /// Decoded, resized pixels of every image of the request.
-    fn images(&self, request: &Request, extra: &[image::RgbImage]) -> Result<Vec<image::RgbImage>> {
-        let mut out = Vec::new();
-        for source in &request.images {
-            let img = if let Some(rest) = source.strip_prefix("data:image/") {
-                use base64::Engine;
-                let b64 = rest
-                    .split_once(',')
-                    .map(|(_, b)| b)
-                    .ok_or_else(|| RequestError("bad data URL".into()))?;
-                let bytes = base64::engine::general_purpose::STANDARD
-                    .decode(b64.trim())
-                    .map_err(|e| RequestError(format!("bad data URL: {e}")))?;
-                image::load_from_memory(&bytes)
-                    .map_err(|e| RequestError(format!("bad image: {e}")))?
-            } else {
-                image::open(source).map_err(|e| RequestError(format!("{source}: {e}")))?
-            };
-            out.push(img.to_rgb8());
-        }
-        out.extend(extra.iter().cloned());
-        Ok(out
-            .into_iter()
-            .map(|img| {
-                let (h, w) =
-                    protocol::smart_resize(img.height(), img.width(), MIN_PIXELS, self.max_pixels);
-                if (h, w) == (img.height(), img.width()) {
-                    img
-                } else {
-                    image::imageops::resize(&img, w, h, image::imageops::FilterType::CatmullRom)
-                }
-            })
-            .collect())
-    }
-
     /// One joint forward pass; the logits of each question's options, in question order.
     fn run(
         &self,
         request: &Request,
-        extra: &[image::RgbImage],
+        images: &[image::RgbImage],
+        text: &str,
     ) -> Result<(Vec<Vec<f32>>, usize, Timing)> {
-        protocol::validate(request, self.codes.len())?;
-        if request.questions.len() > MAX_QUESTIONS {
-            return Err(
-                RequestError(format!("at most {MAX_QUESTIONS} questions per request")).into(),
-            );
-        }
-        let images = self.images(request, extra)?;
-        let text = protocol::prompt(request, &self.codes, &self.image_marker, images.len());
         let api = &self.api;
         unsafe {
             let free = |chunks: *mut c_void, bitmaps: &[*mut c_void]| {

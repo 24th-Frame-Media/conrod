@@ -3339,6 +3339,9 @@ export component ScrollBand inherits TouchArea {
         root.dragging ? root.want : root.scroll);
     property <length> thumb-len: root.bar-length(root.span, root.max);
     property <bool> lit: self.has-hover || self.pressed;
+    property <bool> bar-shown: ScrollBars.stay || !root.fades || root.awake || root.lit;
+    property <float> bar-fade: root.bar-shown ? 1 : 0;
+    animate bar-fade { duration: 200ms; }
     property <bool> dragging;
     property <length> from;
     property <length> press-at;
@@ -3398,32 +3401,32 @@ export component ScrollBand inherits TouchArea {
         return accept;
     }
     Rectangle {
-        opacity: ScrollBars.stay || !root.fades || root.awake || root.lit ? 1 : 0;
-        animate opacity { duration: 200ms; }
-        Rectangle {
-            property <length> across: min(ScrollBars.lit + 4px, root.most);
-            property <length> edge: (root.horizontal ? parent.height : parent.width) - root.track-inset;
-            x: root.horizontal ? 0px : self.edge - self.across;
-            y: root.horizontal ? self.edge - self.across : 0px;
-            width: root.horizontal ? parent.width : self.across;
-            height: root.horizontal ? self.across : parent.height;
-            border-radius: self.across / 2;
-            background: root.lit ? Theme.scrollbar-track
-                : ScrollBars.stay ? Theme.scrollbar-track-rest : transparent;
-        }
-        thumb := Rectangle {
-            property <length> thick: round(min(root.lit ? ScrollBars.lit : ScrollBars.rest, root.most) / 1phx) * 1phx;
-            property <length> at: round(root.thumb-at / 1phx) * 1phx;
-            property <length> long: round(root.thumb-len / 1phx) * 1phx;
-            property <length> edge: round(((root.horizontal ? parent.height : parent.width) - root.thumb-inset) / 1phx) * 1phx;
-            animate thick { duration: 150ms; easing: ease-out; }
-            x: root.horizontal ? self.at : self.edge - self.thick;
-            y: root.horizontal ? self.edge - self.thick : self.at;
-            width: root.horizontal ? self.long : self.thick;
-            height: root.horizontal ? self.thick : self.long;
-            border-radius: self.thick / 2;
-            background: root.lit ? Theme.scrollbar-thumb-hover : Theme.scrollbar-thumb;
-        }
+        property <length> across: min(ScrollBars.lit + 4px, root.most);
+        property <length> edge: (root.horizontal ? parent.height : parent.width) - root.track-inset;
+        property <color> tone: root.lit ? Theme.scrollbar-track
+            : ScrollBars.stay ? Theme.scrollbar-track-rest : transparent;
+        visible: root.bar-fade > 0 && (root.lit || ScrollBars.stay);
+        x: root.horizontal ? 0px : self.edge - self.across;
+        y: root.horizontal ? self.edge - self.across : 0px;
+        width: root.horizontal ? parent.width : self.across;
+        height: root.horizontal ? self.across : parent.height;
+        border-radius: self.across / 2;
+        background: self.tone == transparent ? transparent : self.tone.with-alpha(root.bar-fade);
+    }
+    thumb := Rectangle {
+        property <length> thick: round(min(root.lit ? ScrollBars.lit : ScrollBars.rest, root.most) / 1phx) * 1phx;
+        property <length> at: round(root.thumb-at / 1phx) * 1phx;
+        property <length> long: round(root.thumb-len / 1phx) * 1phx;
+        property <length> edge: round(((root.horizontal ? parent.height : parent.width) - root.thumb-inset) / 1phx) * 1phx;
+        property <color> tone: root.lit ? Theme.scrollbar-thumb-hover : Theme.scrollbar-thumb;
+        visible: root.bar-fade > 0;
+        animate thick { duration: 150ms; easing: ease-out; }
+        x: root.horizontal ? self.at : self.edge - self.thick;
+        y: root.horizontal ? self.edge - self.thick : self.at;
+        width: root.horizontal ? self.long : self.thick;
+        height: root.horizontal ? self.thick : self.long;
+        border-radius: self.thick / 2;
+        background: self.tone.with-alpha(root.bar-fade);
     }
 }
 

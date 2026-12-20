@@ -721,11 +721,6 @@ impl GridCtl {
         }
     }
 
-    /// The columns the sheet fits at the current cell size.
-    pub fn columns(&self) -> i32 {
-        self.columns.get()
-    }
-
     /// Move the cursor to `row` from another control (the Review body).
     /// Quiet: the caller already set Review's selected frame, so no
     /// `current-changed`/`selection-changed` is announced back — an

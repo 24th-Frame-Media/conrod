@@ -2008,8 +2008,12 @@ impl Desktop {
                 if found.is_empty() {
                     return Err("No CR2, CR3 or JPEG photos found in that folder".into());
                 }
-                let db = lock(&self.db);
-                let plan = plan_import(&db, &root, &found)?;
+                // Import planning and writes must see the same database state.
+                let mut db = lock(&self.db);
+                let tx = db
+                    .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                    .map_err(err)?;
+                let plan = plan_import(&tx, &root, &found)?;
                 if let Some(job) = plan.album {
                     // The folder already is an album: it gains only the frames it
                     // has not seen, and keeps the settings it was created with.
@@ -2033,14 +2037,13 @@ impl Desktop {
                             })),
                         });
                     }
-                    let tx = db.unchecked_transaction().map_err(err)?;
                     conrod_store::add_images(&tx, job, &plan.fresh).map_err(err)?;
-                    tx.commit().map_err(err)?;
-                    let stored: String = db
+                    let stored: String = tx
                         .query_row("SELECT settings_json FROM jobs WHERE id=?", [job], |r| {
                             r.get(0)
                         })
                         .map_err(err)?;
+                    tx.commit().map_err(err)?;
                     let map =
                         serde_json::from_str::<Map<String, Value>>(&stored).unwrap_or_default();
                     settings = settings.apply(&map);
@@ -2070,7 +2073,7 @@ impl Desktop {
                     } else {
                         "SELECT job_id FROM images WHERE path=? LIMIT 1"
                     };
-                    let holder: Option<i64> = db
+                    let holder: Option<i64> = tx
                         .query_row(sql, [found[0].to_string_lossy().as_ref()], |r| r.get(0))
                         .optional()
                         .map_err(err)?;
@@ -2199,7 +2202,6 @@ impl Desktop {
                         conrod_core::settings::follow_global_vlm(map);
                         map.insert("native_scan_stage".into(), json!(stage_word));
                     }
-                    let tx = db.unchecked_transaction().map_err(err)?;
                     let job = conrod_store::create_job(&tx, &root, a.label.as_deref(), &stored)
                         .map_err(err)?;
                     conrod_store::add_images(&tx, job, &plan.fresh).map_err(err)?;
@@ -2528,56 +2530,64 @@ impl Desktop {
                     }
                 }
                 if final_status == "done" && from <= Tail::Identify {
-                    // Identify when this shoot's presets read numbers or plates:
-                    // identification is the slow lane, so it runs last and the
-                    // scan is not "done" until it is.
-                    let wants_identify = one_shot
-                        && crate::operations::settings(&desktop, job).is_ok_and(|cfg| {
-                            wants_identify(
-                                cfg.workflow(),
-                                cfg.lanes().identifies()
-                                    || cfg.lanes().names
-                                    || cfg.lanes().moments_detect,
-                                cfg.read_plates
-                                    || cfg.read_numbers
-                                    || cfg.lanes().names
-                                    || cfg.lanes().moments_detect,
-                            ) && cfg.identify_any_stage()
-                        });
-                    if wants_identify {
-                        desktop.note_resume_stage(job, Tail::Identify);
-                        // No scope argument: the album's own setting applies
-                        // (keepers unless it chose everything).
-                        if let Err(e) = crate::operations::identify(&desktop, job, None, true) {
-                            desktop.hub.start("Identification", 0).fail(e);
-                            final_status = "error";
-                        } else {
-                            // `identify` runs as its own operation; hold the scan
-                            // open until it has finished, propagating Stop into
-                            // the identify operation's cancel flag.
-                            let key = format!("Identifying:{job}");
-                            let op_flag = lock(&desktop.operations).get(&key).cloned();
-                            while lock(&desktop.operations).contains_key(&key) {
-                                if scan.stop.load(Ordering::Relaxed) {
-                                    if let Some(flag) = &op_flag {
-                                        flag.store(true, Ordering::Relaxed);
-                                    }
-                                }
-                                std::thread::sleep(std::time::Duration::from_millis(100));
-                            }
-                            if scan.stop.load(Ordering::Relaxed)
-                                || op_flag
-                                    .as_ref()
-                                    .is_some_and(|flag| flag.load(Ordering::Relaxed))
-                            {
+                    if scan.stop.load(Ordering::Relaxed) {
+                        final_status = "stopped";
+                    } else {
+                        // Identify when this shoot's presets read numbers or plates:
+                        // identification is the slow lane, so it runs last and the
+                        // scan is not "done" until it is.
+                        let wants_identify = one_shot
+                            && crate::operations::settings(&desktop, job).is_ok_and(|cfg| {
+                                wants_identify(
+                                    cfg.workflow(),
+                                    cfg.lanes().identifies()
+                                        || cfg.lanes().names
+                                        || cfg.lanes().moments_detect,
+                                    cfg.read_plates
+                                        || cfg.read_numbers
+                                        || cfg.lanes().names
+                                        || cfg.lanes().moments_detect,
+                                ) && cfg.identify_any_stage()
+                            });
+                        if wants_identify {
+                            desktop.note_resume_stage(job, Tail::Identify);
+                            // No scope argument: the album's own setting applies
+                            // (keepers unless it chose everything).
+                            if scan.stop.load(Ordering::Relaxed) {
                                 final_status = "stopped";
-                            } else if let Some(live) = desktop.identify_live() {
-                                let snap = live.snapshot();
-                                if snap["job_id"].as_i64() == Some(job) {
-                                    match snap["state"].as_str() {
-                                        Some("stopped") => final_status = "stopped",
-                                        Some("error") => final_status = "error",
-                                        _ => {}
+                            } else if let Err(e) =
+                                crate::operations::identify(&desktop, job, None, true)
+                            {
+                                desktop.hub.start("Identification", 0).fail(e);
+                                final_status = "error";
+                            } else {
+                                // `identify` runs as its own operation; hold the scan
+                                // open until it has finished, propagating Stop into
+                                // the identify operation's cancel flag.
+                                let key = format!("Identifying:{job}");
+                                let op_flag = lock(&desktop.operations).get(&key).cloned();
+                                while lock(&desktop.operations).contains_key(&key) {
+                                    if scan.stop.load(Ordering::Relaxed) {
+                                        if let Some(flag) = &op_flag {
+                                            flag.store(true, Ordering::Relaxed);
+                                        }
+                                    }
+                                    std::thread::sleep(std::time::Duration::from_millis(100));
+                                }
+                                if scan.stop.load(Ordering::Relaxed)
+                                    || op_flag
+                                        .as_ref()
+                                        .is_some_and(|flag| flag.load(Ordering::Relaxed))
+                                {
+                                    final_status = "stopped";
+                                } else if let Some(live) = desktop.identify_live() {
+                                    let snap = live.snapshot();
+                                    if snap["job_id"].as_i64() == Some(job) {
+                                        match snap["state"].as_str() {
+                                            Some("stopped") => final_status = "stopped",
+                                            Some("error") => final_status = "error",
+                                            _ => {}
+                                        }
                                     }
                                 }
                             }
@@ -2594,7 +2604,7 @@ impl Desktop {
                     if let Some(p) = &desktop.progress() {
                         p.phase("pick");
                     }
-                    crate::taste::after_scan(&desktop, job);
+                    crate::taste::after_scan_with_stop(&desktop, job, &scan.stop);
                 }
             }
             // Re-evaluate `stopped` after all post-scan stages so stopping
@@ -3517,51 +3527,52 @@ impl Desktop {
     /// burst-gap or preset change.
     pub(crate) fn regroup(&self, job: i64) -> Result<Value> {
         let task = self.hub.start("Grouping bursts", 0);
-        // Settings before the write lock: reading them takes it too.
-        let cfg = crate::operations::settings(self, job)?;
-        let gap = burst_gap(cfg.burst_gap);
-        // What this album's stacking rules are: the sensitivity ladder plus its
-        // own pause and pan choices.
-        let rules = conrod_core::bursts::MomentRules::from_sensitivity(
-            &cfg.grouping_sensitivity,
-            cfg.grouping_pause,
-            cfg.grouping_keep_pans,
-        );
-        // The grouping is worked out on the reader connection, so the writer
-        // is only held to store the result.
-        let db = lock(&self.reader);
-        let images = rows(
+        let result = (|| -> Result<Value> {
+            // Settings before the write lock: reading them takes it too.
+            let cfg = crate::operations::settings(self, job)?;
+            let gap = burst_gap(cfg.burst_gap);
+            // What this album's stacking rules are: the sensitivity ladder plus its
+            // own pause and pan choices.
+            let rules = conrod_core::bursts::MomentRules::from_sensitivity(
+                &cfg.grouping_sensitivity,
+                cfg.grouping_pause,
+                cfg.grouping_keep_pans,
+            );
+            // The grouping is worked out on the reader connection, so the writer
+            // is only held to store the result.
+            let db = lock(&self.reader);
+            let images = rows(
             &db,
             "SELECT id,path,camera,taken_at,rating,width,height,exposure_time,exposure_bias,f_number,focal_length,focus_distance,burst_key FROM images WHERE job_id=? AND status='done' AND COALESCE(copy_of,0)=0 ORDER BY path",
             [job],
         )?;
-        // Keep-together sets from the EXIF: a bracket is meant to hold a dark
-        // and a bright frame, so its frames are one unit and are never culled
-        // for exposure or blur individually.
-        let sets = keep_sets(&images);
-        let mut frames: Vec<_> = images
-            .iter()
-            .map(|v| conrod_core::bursts::Frame {
-                path: v["path"].as_str().unwrap_or_default().into(),
-                camera: v["camera"].as_str().unwrap_or_default().into(),
-                taken: v["taken_at"].as_f64(),
-                burst: 0,
-                unit: 0,
-            })
-            .collect();
-        conrod_core::bursts::assign_bursts(&mut frames, gap);
-        // Each image's largest subject, as a box: pixels until normalised below.
-        let mut main: std::collections::HashMap<i64, (f64, [f64; 4])> =
-            std::collections::HashMap::new();
-        // Frames taken as a pan: one continuous action, so their moments merge.
-        let mut pans: std::collections::HashSet<i64> = std::collections::HashSet::new();
-        // Images whose largest subject is a vehicle: only liveries of vehicles
-        // tell one car from another.
-        let mut vehicles: std::collections::HashSet<i64> = std::collections::HashSet::new();
-        // Frames whose detections the camera's focus area made bystanders: the
-        // AF box is their subject, whatever the album's anchor setting says.
-        let mut af_subject: std::collections::HashSet<i64> = std::collections::HashSet::new();
-        for d in rows(
+            // Keep-together sets from the EXIF: a bracket is meant to hold a dark
+            // and a bright frame, so its frames are one unit and are never culled
+            // for exposure or blur individually.
+            let sets = keep_sets(&images);
+            let mut frames: Vec<_> = images
+                .iter()
+                .map(|v| conrod_core::bursts::Frame {
+                    path: v["path"].as_str().unwrap_or_default().into(),
+                    camera: v["camera"].as_str().unwrap_or_default().into(),
+                    taken: v["taken_at"].as_f64(),
+                    burst: 0,
+                    unit: 0,
+                })
+                .collect();
+            conrod_core::bursts::assign_bursts(&mut frames, gap);
+            // Each image's largest subject, as a box: pixels until normalised below.
+            let mut main: std::collections::HashMap<i64, (f64, [f64; 4])> =
+                std::collections::HashMap::new();
+            // Frames taken as a pan: one continuous action, so their moments merge.
+            let mut pans: std::collections::HashSet<i64> = std::collections::HashSet::new();
+            // Images whose largest subject is a vehicle: only liveries of vehicles
+            // tell one car from another.
+            let mut vehicles: std::collections::HashSet<i64> = std::collections::HashSet::new();
+            // Frames whose detections the camera's focus area made bystanders: the
+            // AF box is their subject, whatever the album's anchor setting says.
+            let mut af_subject: std::collections::HashSet<i64> = std::collections::HashSet::new();
+            for d in rows(
             &db,
             "SELECT d.image_id AS image,d.x1,d.y1,d.x2,d.y2,d.panning AS pan,COALESCE(d.region_type,'vehicle') AS region,COALESCE(d.bystander,0) AS bystander,COALESCE(d.af_bystander,0) AS af_bystander FROM detections d JOIN images i ON i.id=d.image_id WHERE i.job_id=?",
             [job],
@@ -3589,27 +3600,27 @@ impl Desktop {
                 }
             }
         }
-        // Each image's main subject as fractions of the frame.
-        let mut fractions: std::collections::HashMap<i64, [f64; 4]> = images
-            .iter()
-            .filter_map(|v| {
-                let id = v["id"].as_i64()?;
-                let (w, h) = (v["width"].as_f64()?, v["height"].as_f64()?);
-                let &(_, [x1, y1, x2, y2]) = main.get(&id)?;
-                (w > 0.0 && h > 0.0).then_some((id, [x1 / w, y1 / h, x2 / w, y2 / h]))
-            })
-            .collect();
-        // A frame the detector missed but the camera focused: the AF box (already
-        // fractions of the upright frame) is the moment's anchor, so such a frame
-        // stays in its car's moment instead of standing beside it, unless the
-        // album turned `grouping_focus_anchor` off. Only a frame with no usable
-        // detection box falls back to it. The looks below keep to
-        // detection boxes on purpose: an AF-only frame's livery is still the
-        // car, but measuring a look from a box the detector never confirmed is a
-        // larger change than this needs.
-        let mut af_boxes: std::collections::HashMap<i64, [f64; 4]> =
-            std::collections::HashMap::new();
-        for v in rows(
+            // Each image's main subject as fractions of the frame.
+            let mut fractions: std::collections::HashMap<i64, [f64; 4]> = images
+                .iter()
+                .filter_map(|v| {
+                    let id = v["id"].as_i64()?;
+                    let (w, h) = (v["width"].as_f64()?, v["height"].as_f64()?);
+                    let &(_, [x1, y1, x2, y2]) = main.get(&id)?;
+                    (w > 0.0 && h > 0.0).then_some((id, [x1 / w, y1 / h, x2 / w, y2 / h]))
+                })
+                .collect();
+            // A frame the detector missed but the camera focused: the AF box (already
+            // fractions of the upright frame) is the moment's anchor, so such a frame
+            // stays in its car's moment instead of standing beside it, unless the
+            // album turned `grouping_focus_anchor` off. Only a frame with no usable
+            // detection box falls back to it. The looks below keep to
+            // detection boxes on purpose: an AF-only frame's livery is still the
+            // car, but measuring a look from a box the detector never confirmed is a
+            // larger change than this needs.
+            let mut af_boxes: std::collections::HashMap<i64, [f64; 4]> =
+                std::collections::HashMap::new();
+            for v in rows(
             &db,
             "SELECT id,af_x1,af_y1,af_x2,af_y2 FROM images WHERE job_id=? AND af_x1 IS NOT NULL",
             [job],
@@ -3625,119 +3636,122 @@ impl Desktop {
             };
             af_boxes.insert(id, [x1, y1, x2, y2]);
         }
-        // A frame the focus area rates has no detection box to measure a look
-        // from: it is measured on the AF box instead.
-        for id in &af_subject {
-            if let (false, Some(af)) = (fractions.contains_key(id), af_boxes.get(id)) {
-                fractions.insert(*id, *af);
+            // A frame the focus area rates has no detection box to measure a look
+            // from: it is measured on the AF box instead.
+            for id in &af_subject {
+                if let (false, Some(af)) = (fractions.contains_key(id), af_boxes.get(id)) {
+                    fractions.insert(*id, *af);
+                }
             }
-        }
-        // What each frame looks like, measured from its thumbnail once and kept.
-        drop(db);
-        let looks = crate::looks::load(&self.reader, &self.db, job, &fractions)?;
-        let mut order: Vec<usize> = (0..frames.len()).collect();
-        order.sort_by(|&a, &b| {
-            frames[a]
-                .taken
-                .unwrap_or_default()
-                .total_cmp(&frames[b].taken.unwrap_or_default())
-                .then_with(|| frames[a].path.cmp(&frames[b].path))
-        });
-        let mut moment_frames: Vec<_> = {
-            // An album-local id per camera: two bodies' bursts are never joined.
-            let mut camera_ids: std::collections::HashMap<String, u32> =
-                std::collections::HashMap::new();
-            let mut next_camera = 0u32;
-            order
+            // What each frame looks like, measured from its thumbnail once and kept.
+            drop(db);
+            let looks = crate::looks::load(&self.reader, &self.db, job, &fractions)?;
+            let mut order: Vec<usize> = (0..frames.len()).collect();
+            order.sort_by(|&a, &b| {
+                frames[a]
+                    .taken
+                    .unwrap_or_default()
+                    .total_cmp(&frames[b].taken.unwrap_or_default())
+                    .then_with(|| frames[a].path.cmp(&frames[b].path))
+            });
+            let mut moment_frames: Vec<_> = {
+                // An album-local id per camera: two bodies' bursts are never joined.
+                let mut camera_ids: std::collections::HashMap<String, u32> =
+                    std::collections::HashMap::new();
+                let mut next_camera = 0u32;
+                order
+                    .iter()
+                    .map(|&i| {
+                        let (w, h) = (images[i]["width"].as_f64(), images[i]["height"].as_f64());
+                        let id = images[i]["id"].as_i64().unwrap_or_default();
+                        let subject = match (main.get(&id), w, h) {
+                            (Some(&(_, [x1, y1, x2, y2])), Some(w), Some(h))
+                                if w > 0.0 && h > 0.0 =>
+                            {
+                                Some([x1 / w, y1 / h, x2 / w, y2 / h])
+                            }
+                            // The album can turn the focus-area anchor off, leaving a
+                            // frame the detector missed with no subject at all.
+                            _ if cfg.grouping_focus_anchor || af_subject.contains(&id) => {
+                                af_boxes.get(&id).copied()
+                            }
+                            _ => None,
+                        };
+                        let camera =
+                            *camera_ids
+                                .entry(frames[i].camera.clone())
+                                .or_insert_with(|| {
+                                    next_camera += 1;
+                                    next_camera - 1
+                                });
+                        conrod_core::bursts::MomentFrame {
+                            burst: i64::from(frames[i].burst),
+                            camera,
+                            portrait: h.is_some_and(|h| w.is_some_and(|w| h > w)),
+                            taken: frames[i].taken,
+                            look: looks.get(&id).map(|look| conrod_core::bursts::Look {
+                                vehicle: vehicles.contains(&id),
+                                ..*look
+                            }),
+                            subject,
+                            panning: pans.contains(&id),
+                        }
+                    })
+                    .collect()
+            };
+            // The time cut is a fixed gap: join the neighbouring time bursts that
+            // are the same subject a few seconds apart before moments are cut, so
+            // two stacks of one car become one. The joined group is one time burst
+            // from here on, which is what the album shows as its stack.
+            if cfg.grouping_merge {
+                for (position, &key) in conrod_core::bursts::merge_bursts(&moment_frames)
+                    .iter()
+                    .enumerate()
+                {
+                    moment_frames[position].burst = key;
+                    frames[order[position]].burst = key as u32;
+                }
+            }
+            let moment_keys = conrod_core::bursts::split_moments_with(&moment_frames, &rules);
+            let mut key = vec![0; frames.len()];
+            for (&i, moment) in order.iter().zip(moment_keys) {
+                key[i] = moment;
+            }
+            // A bracket, focus stack or interval is one stack in every preset: the
+            // frames were shot to be judged together, whatever the shoot type.
+            for (i, set) in sets.iter().enumerate() {
+                if let Some((first, _)) = set {
+                    key[i] = SET_KEY_BASE + first;
+                }
+            }
+            if !cfg.grouping_stacks {
+                // Stacking turned off for this album: every frame is its own stack,
+                // even a bracket's. The key is the frame's place in the order the
+                // moments are numbered (time, then path), so it is dense from 1 and
+                // the same on every run for the same album.
+                for (position, &i) in order.iter().enumerate() {
+                    key[i] = position as i64 + 1;
+                }
+            }
+            let bursts = frames
                 .iter()
-                .map(|&i| {
-                    let (w, h) = (images[i]["width"].as_f64(), images[i]["height"].as_f64());
-                    let id = images[i]["id"].as_i64().unwrap_or_default();
-                    let subject = match (main.get(&id), w, h) {
-                        (Some(&(_, [x1, y1, x2, y2])), Some(w), Some(h)) if w > 0.0 && h > 0.0 => {
-                            Some([x1 / w, y1 / h, x2 / w, y2 / h])
-                        }
-                        // The album can turn the focus-area anchor off, leaving a
-                        // frame the detector missed with no subject at all.
-                        _ if cfg.grouping_focus_anchor || af_subject.contains(&id) => {
-                            af_boxes.get(&id).copied()
-                        }
-                        _ => None,
-                    };
-                    let camera = *camera_ids
-                        .entry(frames[i].camera.clone())
-                        .or_insert_with(|| {
-                            next_camera += 1;
-                            next_camera - 1
-                        });
-                    conrod_core::bursts::MomentFrame {
-                        burst: i64::from(frames[i].burst),
-                        camera,
-                        portrait: h.is_some_and(|h| w.is_some_and(|w| h > w)),
-                        taken: frames[i].taken,
-                        look: looks.get(&id).map(|look| conrod_core::bursts::Look {
-                            vehicle: vehicles.contains(&id),
-                            ..*look
-                        }),
-                        subject,
-                        panning: pans.contains(&id),
-                    }
-                })
-                .collect()
-        };
-        // The time cut is a fixed gap: join the neighbouring time bursts that
-        // are the same subject a few seconds apart before moments are cut, so
-        // two stacks of one car become one. The joined group is one time burst
-        // from here on, which is what the album shows as its stack.
-        if cfg.grouping_merge {
-            for (position, &key) in conrod_core::bursts::merge_bursts(&moment_frames)
+                .map(|frame| frame.burst)
+                .collect::<std::collections::BTreeSet<_>>()
+                .len();
+            let moments = key.iter().collect::<std::collections::BTreeSet<_>>().len();
+            // The frames whose moment this regroup changed: a car group cut for the
+            // old moment says nothing about the new one.
+            let changed: Vec<i64> = images
                 .iter()
                 .enumerate()
-            {
-                moment_frames[position].burst = key;
-                frames[order[position]].burst = key as u32;
-            }
-        }
-        let moment_keys = conrod_core::bursts::split_moments_with(&moment_frames, &rules);
-        let mut key = vec![0; frames.len()];
-        for (&i, moment) in order.iter().zip(moment_keys) {
-            key[i] = moment;
-        }
-        // A bracket, focus stack or interval is one stack in every preset: the
-        // frames were shot to be judged together, whatever the shoot type.
-        for (i, set) in sets.iter().enumerate() {
-            if let Some((first, _)) = set {
-                key[i] = SET_KEY_BASE + first;
-            }
-        }
-        if !cfg.grouping_stacks {
-            // Stacking turned off for this album: every frame is its own stack,
-            // even a bracket's. The key is the frame's place in the order the
-            // moments are numbered (time, then path), so it is dense from 1 and
-            // the same on every run for the same album.
-            for (position, &i) in order.iter().enumerate() {
-                key[i] = position as i64 + 1;
-            }
-        }
-        let bursts = frames
-            .iter()
-            .map(|frame| frame.burst)
-            .collect::<std::collections::BTreeSet<_>>()
-            .len();
-        let moments = key.iter().collect::<std::collections::BTreeSet<_>>().len();
-        // The frames whose moment this regroup changed: a car group cut for the
-        // old moment says nothing about the new one.
-        let changed: Vec<i64> = images
-            .iter()
-            .enumerate()
-            .filter(|(i, v)| v["burst_key"].as_i64() != Some(key[*i]))
-            .filter_map(|(_, v)| v["id"].as_i64())
-            .collect();
-        let db = lock(&self.db);
-        let tx = db.unchecked_transaction().map_err(err)?;
-        for (i, frame) in frames.iter().enumerate() {
-            let set = sets[i];
-            tx.execute(
+                .filter(|(i, v)| v["burst_key"].as_i64() != Some(key[*i]))
+                .filter_map(|(_, v)| v["id"].as_i64())
+                .collect();
+            let db = lock(&self.db);
+            let tx = db.unchecked_transaction().map_err(err)?;
+            for (i, frame) in frames.iter().enumerate() {
+                let set = sets[i];
+                tx.execute(
                 "UPDATE images SET burst_key=?,time_burst=?,set_id=?,set_kind=? WHERE job_id=? AND path=?",
                 params![
                     key[i],
@@ -3749,60 +3763,65 @@ impl Desktop {
                 ],
             )
             .map_err(err)?;
-        }
-        // A hidden copy keeps no key of its own: nothing may see it as a burst
-        // or moment member, even if it is shown again before the next regroup.
-        tx.execute(
+            }
+            // A hidden copy keeps no key of its own: nothing may see it as a burst
+            // or moment member, even if it is shown again before the next regroup.
+            tx.execute(
             "UPDATE images SET burst_key=NULL,time_burst=NULL,set_id=NULL,set_kind=NULL WHERE job_id=? AND COALESCE(copy_of,0)<>0",
             [job],
         )
         .map_err(err)?;
-        tx.commit().map_err(err)?;
-        if let Some(progress) = self.progress() {
-            progress.settle("group", frames.len() as u64);
+            tx.commit().map_err(err)?;
+            if let Some(progress) = self.progress() {
+                progress.settle("group", frames.len() as u64);
+            }
+            // A frame with no subject in a burst where another frame has one is a
+            // shot the detector missed: rate it on the whole frame before the
+            // keepers below are picked on the ratings.
+            crate::passes::rate_missed_frames(&db, job)?;
+            // Car groups were cut per old moment (`Group` numbers them per burst):
+            // where a frame changed moment, its group is stale -- a merged moment
+            // would keep two cars' groups and so two keepers, a split one a group
+            // across two moments. Take them back and cut them afresh from the
+            // stored looks; with none to cut from, the moment is one unit.
+            let cleared = clear_stale_groups(&db, job, &changed)?;
+            let db = if cleared > 0 && cfg.grouping_stacks {
+                drop(db);
+                let _ = crate::passes::consolidate(self, job, &task);
+                lock(&self.db)
+            } else {
+                db
+            };
+            // The same rule the identify stage uses, so the keeper regroup leaves
+            // is the one a later pick would choose anyway. With stacking off it
+            // suggests none (every frame is its own stack, so "best of the stack"
+            // would mark every frame and tell the photographer nothing).
+            let keepers = crate::passes::pick_of_pass(
+                &db,
+                job,
+                &cfg.lanes(),
+                cfg.use_quality_score,
+                cfg.identify_decision,
+            )?["picks"]
+                .as_u64()
+                .unwrap_or_default();
+            task.detail(format!(
+                "{bursts} bursts · {moments} moments · {keepers} keepers"
+            ));
+            if let Some(progress) = self.progress() {
+                progress.add_found(|found| {
+                    found.bursts = bursts as u64;
+                    found.keepers = keepers;
+                });
+                progress.settle("pick", frames.len() as u64);
+            }
+            Ok(json!({"bursts": bursts, "moments": moments, "keepers": keepers}))
+        })();
+        match &result {
+            Ok(_) => task.finish(),
+            Err(e) => task.fail(e.clone()),
         }
-        // A frame with no subject in a burst where another frame has one is a
-        // shot the detector missed: rate it on the whole frame before the
-        // keepers below are picked on the ratings.
-        crate::passes::rate_missed_frames(&db, job)?;
-        // Car groups were cut per old moment (`Group` numbers them per burst):
-        // where a frame changed moment, its group is stale -- a merged moment
-        // would keep two cars' groups and so two keepers, a split one a group
-        // across two moments. Take them back and cut them afresh from the
-        // stored looks; with none to cut from, the moment is one unit.
-        let cleared = clear_stale_groups(&db, job, &changed)?;
-        let db = if cleared > 0 && cfg.grouping_stacks {
-            drop(db);
-            let _ = crate::passes::consolidate(self, job, &task);
-            lock(&self.db)
-        } else {
-            db
-        };
-        // The same rule the identify stage uses, so the keeper regroup leaves
-        // is the one a later pick would choose anyway. With stacking off it
-        // suggests none (every frame is its own stack, so "best of the stack"
-        // would mark every frame and tell the photographer nothing).
-        let keepers = crate::passes::pick_of_pass(
-            &db,
-            job,
-            &cfg.lanes(),
-            cfg.use_quality_score,
-            cfg.identify_decision,
-        )?["picks"]
-            .as_u64()
-            .unwrap_or_default();
-        task.detail(format!(
-            "{bursts} bursts · {moments} moments · {keepers} keepers"
-        ));
-        if let Some(progress) = self.progress() {
-            progress.add_found(|found| {
-                found.bursts = bursts as u64;
-                found.keepers = keepers;
-            });
-            progress.settle("pick", frames.len() as u64);
-        }
-        task.finish();
-        Ok(json!({"bursts": bursts, "moments": moments, "keepers": keepers}))
+        result
     }
 
     fn preview(&self, image: i64) -> Result<Value> {
@@ -6282,7 +6301,10 @@ mod tests {
         // Unjudged frames come before naming when moments is on...
         assert_eq!(resume_stage_for(10, 0, 6, all), Some(IDENTIFY_DECISION));
         // ...but a skipped moments stage never claims first place.
-        assert_eq!(resume_stage_for(10, 0, 6, no_decision), Some(IDENTIFY_VISION));
+        assert_eq!(
+            resume_stage_for(10, 0, 6, no_decision),
+            Some(IDENTIFY_VISION)
+        );
         // An album with OCR switched off never resumes at OCR, whatever the
         // subjects lack: its Continue would only be refused.
         let no_ocr = StagesOn { ocr: false, ..all };

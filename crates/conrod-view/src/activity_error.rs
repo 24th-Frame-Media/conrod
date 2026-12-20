@@ -85,8 +85,8 @@ impl ActivityTask {
 /// `None`.
 pub fn job_id_of_task(task: Option<&ActivityTask>) -> Option<i64> {
     static ALBUM: OnceLock<Regex> = OnceLock::new();
-    let pattern = ALBUM
-        .get_or_init(|| Regex::new(r"(?i)\balbum\s+(\d+)\b").expect("album pattern compiles"));
+    let pattern =
+        ALBUM.get_or_init(|| Regex::new(r"(?i)\balbum\s+(\d+)\b").expect("album pattern compiles"));
     let label = task.map(|task| task.label.as_str()).unwrap_or("");
     pattern
         .captures(label)
@@ -101,11 +101,10 @@ mod tests {
     #[test]
     fn a_write_failure_keeps_its_file_path_apart_from_the_reason_on_any_platform() {
         assert_eq!(
-            split_write_failure(Some("/mnt/photos/IMG_1.CR3: Permission denied (os error 13)")),
-            WriteFailure::new(
-                "/mnt/photos/IMG_1.CR3",
-                "Permission denied (os error 13)"
-            )
+            split_write_failure(Some(
+                "/mnt/photos/IMG_1.CR3: Permission denied (os error 13)"
+            )),
+            WriteFailure::new("/mnt/photos/IMG_1.CR3", "Permission denied (os error 13)")
         );
         assert_eq!(
             split_write_failure(Some("D:\\Photos\\IMG_2.CR3: Error: File not found")),

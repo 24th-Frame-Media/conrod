@@ -119,6 +119,7 @@ CREATE TABLE IF NOT EXISTS sharpness_labels (
 );
 
 CREATE INDEX IF NOT EXISTS idx_images_job    ON images(job_id, status);
+CREATE INDEX IF NOT EXISTS idx_images_path   ON images(path);
 CREATE INDEX IF NOT EXISTS idx_det_image     ON detections(image_id);
 CREATE INDEX IF NOT EXISTS idx_det_number    ON detections(number);
 ";
@@ -420,9 +421,13 @@ fn migrate(conn: &Connection) -> Result<()> {
     // Existing albums need the hand-pick index too: the first identify-scope
     // or library-stats query would otherwise scan the album once per frame.
     conn.execute_batch(
-        "CREATE INDEX IF NOT EXISTS idx_images_hand_pick ON images(job_id, burst_key)
+        "CREATE INDEX IF NOT EXISTS idx_images_path ON images(path);
+         CREATE INDEX IF NOT EXISTS idx_images_job_burst ON images(job_id, burst_key);
+         CREATE INDEX IF NOT EXISTS idx_images_hand_pick ON images(job_id, burst_key)
              WHERE COALESCE(picked,0)=1;
-         CREATE INDEX IF NOT EXISTS idx_images_job_visible ON images(job_id, visible);",
+         CREATE INDEX IF NOT EXISTS idx_images_job_visible ON images(job_id, visible);
+         CREATE INDEX IF NOT EXISTS idx_det_group ON detections(group_key)
+             WHERE group_key IS NOT NULL;",
     )?;
     backfill_read_at(conn)?;
     Ok(())

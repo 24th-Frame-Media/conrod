@@ -29,16 +29,15 @@ use conrod_view::identify_flow::{
     action_label, confidence_percent, confidence_tone, display_item, display_path, file_name, hash,
     pretty_reply, source_label,
 };
-use conrod_view::ingest::{box_role, main_vehicle, role_label, stars_text, verdict_text};
 use conrod_view::subjects::VEHICLES;
 use conrod_view::surface::concurrency_view;
-use conrod_view::types::{DeciderLive, IdentifyItem, IdentifyLive, ScanRecentFrame, Settings};
+use conrod_view::types::{DeciderLive, IdentifyItem, IdentifyLive, Settings};
 use conrod_view::vision::vision_lane_words;
 
 use crate::bridge::exec::Exec;
 use crate::{
-    App, ConcurrencySeatRow, DeciderBarRow, DeciderMomentRow, DetailBoxRow, DetailChipRow,
-    DetailDetectionRow, DetailFactRow, DetailTraceRow, IdentifyDetailState, IdentifyState,
+    App, ConcurrencySeatRow, DeciderBarRow, DeciderMomentRow, DetailChipRow, DetailFactRow,
+    DetailTraceRow, IdentifyDetailState, IdentifyState,
 };
 
 /// The long edge asked of the detail's big picture.
@@ -56,8 +55,6 @@ enum Pick {
     None,
     /// A subject, by detection id.
     Subject(i64),
-    /// A frame's page, already filled from the scan's recent strip.
-    Frame,
 }
 
 struct Ctl {
@@ -229,162 +226,6 @@ pub fn pick_subject(app: &App, detection_id: i64) {
     }
 }
 
-/// Fill the frame's page from one finished scan frame and its decoded thumb.
-/// The Scan page's recent strip calls it; `image` is the strip's picture at
-/// the detail's larger size when it has one.
-pub fn show_frame(app: &App, frame: &ScanRecentFrame, image: Option<slint::Image>) {
-    let _ = with_ctl(|ctl| ctl.pick = Pick::Frame);
-    let state = app.global::<IdentifyDetailState>();
-    state.set_picked("frame".into());
-    state.set_frame_label(translate("Frame").into());
-    state.set_frame_file(frame.file.clone().unwrap_or_default().into());
-    state.set_frame_badge(translate("Done").into());
-    let verdict = verdict_text(Some(frame.verdict.as_str()), frame.panning.unwrap_or(false));
-    state.set_frame_verdict(
-        (if verdict.is_empty() {
-            translate("Not measured")
-        } else {
-            verdict.clone()
-        })
-        .into(),
-    );
-    let stars = stars_text(frame.stars.map(|stars| stars as f64));
-    state.set_frame_stars(
-        (if stars.is_empty() {
-            "☆☆☆☆☆".to_string()
-        } else {
-            stars.clone()
-        })
-        .into(),
-    );
-    state.set_frame_tone(frame.verdict.clone().into());
-    state.set_frame_pill(
-        (if frame.verdict.is_empty() {
-            translate("unrated")
-        } else {
-            translate(&frame.verdict)
-        })
-        .into(),
-    );
-    state.set_frame_reads(
-        match frame.label.as_deref().filter(|label| !label.is_empty()) {
-            Some(label) => t(
-                "Reads as {subject}",
-                Some(&[("subject", label.to_string())]),
-                None,
-            ),
-            None => translate("Not identified"),
-        }
-        .into(),
-    );
-    state.set_has_image(image.is_some());
-    state.set_image(image.unwrap_or_default());
-    state.set_empty(translate("No picture for this frame").into());
-    let facts = [
-        (
-            translate("File"),
-            frame
-                .file
-                .clone()
-                .filter(|file| !file.is_empty())
-                .unwrap_or_else(|| translate("None")),
-        ),
-        (
-            translate("Verdict"),
-            if verdict.is_empty() {
-                translate("None")
-            } else {
-                verdict.clone()
-            },
-        ),
-        (
-            translate("Stars"),
-            match (stars.is_empty(), frame.stars) {
-                (false, Some(count)) => format!("{stars} ({count})"),
-                (false, None) => stars.clone(),
-                _ => translate("None"),
-            },
-        ),
-        (
-            translate("Panning"),
-            if frame.panning.unwrap_or(false) {
-                translate("Yes")
-            } else {
-                translate("No")
-            },
-        ),
-        (
-            translate("Subject"),
-            if frame.subject.is_empty() {
-                translate("None")
-            } else {
-                frame.subject.clone()
-            },
-        ),
-        (
-            translate("Reads as"),
-            frame
-                .label
-                .clone()
-                .filter(|label| !label.is_empty())
-                .unwrap_or_else(|| translate("Not identified")),
-        ),
-    ]
-    .into_iter()
-    .map(|(key, value)| DetailFactRow {
-        key: key.into(),
-        value: value.into(),
-    })
-    .collect::<Vec<_>>();
-    state.set_frame_facts(model(facts));
-    let boxes = frame.boxes.clone();
-    let main = main_vehicle(&boxes, frame.af);
-    state.set_boxes(model(
-        boxes
-            .iter()
-            .enumerate()
-            .map(|(i, box_)| DetailBoxRow {
-                x1: box_.box_[0].clamp(0.0, 1.0) as f32,
-                y1: box_.box_[1].clamp(0.0, 1.0) as f32,
-                x2: box_.box_[2].clamp(0.0, 1.0) as f32,
-                y2: box_.box_[3].clamp(0.0, 1.0) as f32,
-                role: box_role(box_, i, &boxes, frame.af)
-                    .unwrap_or_default()
-                    .into(),
-            })
-            .collect::<Vec<_>>(),
-    ));
-    let detections = boxes
-        .iter()
-        .enumerate()
-        .map(|(i, box_)| {
-            let role = box_role(box_, i, &boxes, frame.af);
-            DetailDetectionRow {
-                label: box_.cls.clone().into(),
-                role: role
-                    .map(|role| role_label(box_, Some(role), main.by_af))
-                    .unwrap_or_default()
-                    .into(),
-                confidence: format!("{}%", (box_.conf * 100.0).round() as i64).into(),
-            }
-        })
-        .collect::<Vec<_>>();
-    state.set_detections(model(detections));
-    state.set_detections_empty(translate("No boxes were kept for this frame.").into());
-    state.set_autofocus(
-        (match frame.af {
-            Some(_) if frame.af_kind.as_deref() == Some("grid") => translate(
-                "The dashed amber box is the union of the focus cells the camera reported in focus.",
-            ),
-            Some(_) => translate(
-                "The dashed amber box on the picture is where the camera focused.",
-            ),
-            None => translate("No autofocus area was read for this frame."),
-        })
-        .into(),
-    );
-}
-
 /// The subject the fold holds, so the recent strip can draw its ring.
 pub fn picked_subject() -> Option<i64> {
     with_ctl(|ctl| match ctl.pick {
@@ -485,8 +326,6 @@ fn fill_subject(app: &App, live: &IdentifyLive) {
             state.set_picked("".into());
             return;
         }
-        // The frame's card is filled by `show_frame`.
-        Pick::Frame => return,
     };
     let item = display_item(Some(live), Some(id));
     let vision_off = vision_off_reason(live);

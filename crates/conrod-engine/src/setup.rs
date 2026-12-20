@@ -225,13 +225,26 @@ pub(crate) fn present(asset: &Asset) -> bool {
 }
 
 /// Whether `exiftool` runs from PATH (a dev machine; a release bundles its own).
+/// Cached for 30s so status polls do not spawn `exiftool -ver` on every call
+/// while still detecting a newly installed binary.
 pub(crate) fn exiftool_on_path() -> bool {
-    std::process::Command::new("exiftool")
+    const TTL: std::time::Duration = std::time::Duration::from_secs(30);
+    static CACHE: OnceLock<Mutex<Option<(std::time::Instant, bool)>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(None));
+    let mut guard = lock(cache);
+    if let Some((checked_at, found)) = *guard {
+        if checked_at.elapsed() < TTL {
+            return found;
+        }
+    }
+    let found = std::process::Command::new("exiftool")
         .arg("-ver")
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .status()
-        .is_ok_and(|s| s.success())
+        .is_ok_and(|s| s.success());
+    *guard = Some((std::time::Instant::now(), found));
+    found
 }
 
 pub(crate) fn name_of(id: &str) -> &str {

@@ -3828,9 +3828,9 @@ mod tests {
             ("Vision stands in", "ok", None)
         );
         assert!(
-            fallback
-                .reason
-                .contains("the vision model steps in. Its moments are unverified until a Decider takes over."),
+            fallback.reason.contains(
+                "the vision model steps in. Its moments are unverified until a Decider takes over."
+            ),
             "{}",
             fallback.reason
         );

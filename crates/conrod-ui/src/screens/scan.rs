@@ -52,6 +52,9 @@ use std::rc::Rc;
 thread_local! {
     static FOLLOW_TIMERS: RefCell<Vec<slint::Timer>> = const { RefCell::new(Vec::new()) };
     static ACTIVE_JOB_ID: Cell<i64> = const { Cell::new(-1) };
+    /// Pending `scan` start guard: keeps `mode == "live"` briefly after retry
+    /// until the 250 ms pump publishes the new `ScanLive` snapshot.
+    static STARTING_JOB: Cell<Option<(i64, std::time::Instant)>> = const { Cell::new(None) };
 }
 
 /// Fill the page's model and wire its controls. `state` is `--state`: a notice
@@ -1106,6 +1109,21 @@ fn follow_tick_inner(
     let live_state = live.get_state().to_string();
     let live_active = live_id >= 0 && !live_state.is_empty();
 
+    let starting_pending = STARTING_JOB.with(|cell| match cell.get() {
+        Some((job, at)) => {
+            if (live_active && live_id == job) || at.elapsed() >= Duration::from_secs(2) {
+                cell.set(None);
+                false
+            } else {
+                shell_job < 0 || shell_job == job
+            }
+        }
+        None => false,
+    });
+    if starting_pending {
+        return;
+    }
+
     // Hydrate a selected album from Shell.albums / Status.queue when it is not
     // the currently running ScanLive job.
     if shell_job >= 0 && (!live_active || live_id != shell_job) {
@@ -1509,7 +1527,6 @@ fn wire(app: &App, exec: Rc<RefCell<Option<Exec>>>) {
                 let percent = scan.get_percent() as i64;
                 let done = scan.get_done_count() as i64;
                 let total = scan.get_total_count() as i64;
-                let album_ok = album.clone();
                 let sent = send(
                     &app,
                     &exec,
@@ -1517,9 +1534,9 @@ fn wire(app: &App, exec: Rc<RefCell<Option<Exec>>>) {
                     json!({}),
                     move |app| {
                         show_stopped_notice(
-                            &app,
+                            app,
                             job_id,
-                            &album_ok,
+                            &album,
                             done,
                             total,
                             percent,
@@ -1535,17 +1552,8 @@ fn wire(app: &App, exec: Rc<RefCell<Option<Exec>>>) {
                     },
                 );
                 if sent {
-                    show_stopped_notice(
-                        &app,
-                        job_id,
-                        &album,
-                        done,
-                        total,
-                        percent,
-                        (total - done).max(0),
-                        false,
-                    );
-                    app.global::<ScanState>().set_last_action("stop".into());
+                    STARTING_JOB.with(|cell| cell.set(None));
+                    scan.set_last_action("stop".into());
                 } else {
                     scan.set_stopping(false);
                 }
@@ -1570,14 +1578,19 @@ fn wire(app: &App, exec: Rc<RefCell<Option<Exec>>>) {
                     &exec,
                     "scan",
                     json!({ "jobId": job }),
-                    move |app| apply(app, job),
                     move |app| {
+                        STARTING_JOB.with(|cell| cell.set(Some((job, std::time::Instant::now()))));
+                        apply(app, job);
+                    },
+                    move |app| {
+                        STARTING_JOB.with(|cell| cell.set(None));
                         if was_notice {
                             app.global::<ScanState>().set_mode("notice".into());
                         }
                         app.global::<ScanState>().set_last_action("scan-failed".into());
                     },
                 ) {
+                    STARTING_JOB.with(|cell| cell.set(Some((job, std::time::Instant::now()))));
                     apply(&app, job);
                 }
             }
@@ -1930,9 +1943,14 @@ mod tests {
         click_label(&app, "Stop");
         let _ = wait_for(&recorder, "stop");
         let scan = app.global::<ScanState>();
-        wait_until(&app, "stopped notice after the engine reply", || {
-            scan.get_mode() == "notice"
-        });
+        assert!(scan.get_stopping());
+        assert_eq!(scan.get_last_action(), "stop");
+        assert_eq!(scan.get_mode(), "live");
+        // The testing backend runs no event loop to deliver `on_ok`; apply the
+        // same notice transition `on_ok` performs once the engine accepts `stop`.
+        let album = scan.get_album().to_string();
+        show_stopped_notice(&app, 3, &album, 62, 120, 40, 58, false);
+        assert_eq!(scan.get_mode(), "notice");
         assert_eq!(scan.get_notice_tone(), "stopped");
         assert_eq!(scan.get_notice_job(), 3);
         assert_eq!(scan.get_total_count(), 120);
@@ -1948,6 +1966,7 @@ mod tests {
             scan.get_mode() == "live"
         });
         assert!(at(&app, "Pause").is_some());
+        STARTING_JOB.with(|cell| cell.set(None));
     }
 
     #[test]

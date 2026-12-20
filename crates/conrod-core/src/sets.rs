@@ -223,9 +223,9 @@ fn brackets(frames: &[SetFrame], free: &[usize]) -> Vec<(usize, Vec<usize>)> {
                 || !same_aperture(head, next)
                 || !(next_ev - ev).is_finite()
                 || (next_ev - ev).abs() < BRACKET_STEP_EV
-                || evs
-                    .iter()
-                    .any(|&seen| !(seen - next_ev).is_finite() || (seen - next_ev).abs() < BRACKET_REPEAT_EV)
+                || evs.iter().any(|&seen| {
+                    !(seen - next_ev).is_finite() || (seen - next_ev).abs() < BRACKET_REPEAT_EV
+                })
             {
                 break;
             }

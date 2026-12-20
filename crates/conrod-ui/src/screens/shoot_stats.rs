@@ -146,6 +146,11 @@ impl ShootStatsCtl {
         let Some(app) = self.app.upgrade() else {
             return;
         };
+        let job = review_sheets::current_job(&app, self.job.get());
+        self.job.set(job);
+        if let Some(album) = review_sheets::album_label(&app, job) {
+            sync_lede(&app, &album);
+        }
         let exec = self.exec.borrow();
         let Some(exec) = exec.as_ref() else {
             return;
@@ -166,7 +171,7 @@ impl ShootStatsCtl {
         exec.call(
             &app,
             "shoot_stats",
-            json!({ "jobId": self.job.get() }),
+            json!({ "jobId": job }),
             move |app, reply| {
                 let Some(ctl) = installed() else {
                     return;

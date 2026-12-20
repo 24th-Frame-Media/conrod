@@ -131,28 +131,44 @@ pub fn default_threads() -> usize {
         .unwrap_or_else(|| threads_for(std::thread::available_parallelism().map_or(2, |n| n.get())))
 }
 
-/// A decoded picture: `width` × `height` texels, three bytes a pixel in
-/// sRGB (the transform has run) or in the monitor's profile.
+/// A decoded picture: `width` × `height` texels, four bytes a pixel (RGBA8
+/// with opaque alpha 255) in sRGB (the transform has run) or in the
+/// monitor's profile.
 pub struct Picture {
     /// Texels a row.
     pub width: u32,
     /// Rows.
     pub height: u32,
     /// Prepared on a decoder thread. Image creation only shares the buffer.
-    rgb: slint::SharedPixelBuffer<slint::Rgb8Pixel>,
+    rgba: slint::SharedPixelBuffer<slint::Rgba8Pixel>,
 }
 
 impl Picture {
-    /// A picture of `rgb`.
+    /// A picture of 3-byte `rgb`, expanded to opaque 4-byte RGBA8 on the
+    /// decoder thread so the renderer never expands on the UI thread.
     pub fn new(width: u32, height: u32, rgb: Vec<u8>) -> Picture {
         debug_assert_eq!(rgb.len(), (width as usize) * (height as usize) * 3);
-        let rgb = slint::SharedPixelBuffer::clone_from_slice(&rgb, width, height);
-        Picture { width, height, rgb }
+        let mut rgba = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(width, height);
+        for (dst, src) in rgba
+            .make_mut_bytes()
+            .chunks_exact_mut(4)
+            .zip(rgb.chunks_exact(3))
+        {
+            dst[0] = src[0];
+            dst[1] = src[1];
+            dst[2] = src[2];
+            dst[3] = 255;
+        }
+        Picture {
+            width,
+            height,
+            rgba,
+        }
     }
 
     /// The pixels held, in bytes.
     pub fn bytes(&self) -> usize {
-        self.rgb.as_bytes().len()
+        (self.width as usize) * (self.height as usize) * 4
     }
 
     /// The long edge.
@@ -163,7 +179,7 @@ impl Picture {
     /// The picture as a Slint image. Called on the event loop: `Image` is
     /// not `Send`.
     pub fn to_image(&self) -> slint::Image {
-        slint::Image::from_rgb8(self.rgb.clone())
+        slint::Image::from_rgba8_premultiplied(self.rgba.clone())
     }
 }
 

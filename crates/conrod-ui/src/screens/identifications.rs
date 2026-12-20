@@ -25,7 +25,7 @@ use conrod_view::i18n::{fmt_number, t, tn};
 use conrod_view::identified::{counts_of, read_of, summary_of};
 use conrod_view::types::{Identified, IdentifiedRow};
 use serde_json::json;
-use slint::ComponentHandle;
+use slint::{ComponentHandle, Model};
 
 use crate::bridge::exec::Exec;
 use crate::bridge::EngineApi;
@@ -48,6 +48,8 @@ const RETRY_DELAY: Duration = Duration::from_millis(200);
 /// quarter-second a try, two hundred tries outlast the snapshot capture's
 /// own wait, so a slow-painting mock album still lands its crops.
 const TRIES: u32 = 200;
+/// Maximum number of decoded crop images retained in memory.
+const MAX_IMAGES: usize = 256;
 
 thread_local! {
     /// The one Identifications sheet a window has, for the command pool's
@@ -108,7 +110,22 @@ pub fn install(app: &App) -> Rc<IdentificationsCtl> {
         } => {
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(ctl) = installed() {
-                    ctl.images.borrow_mut().insert(id, picture.to_image());
+                    {
+                        let mut images = ctl.images.borrow_mut();
+                        images.insert(id, picture.to_image());
+                        if images.len() > MAX_IMAGES {
+                            let excess = images.len() - MAX_IMAGES;
+                            let drop_ids: Vec<i64> = images
+                                .keys()
+                                .copied()
+                                .filter(|k| *k != id)
+                                .take(excess)
+                                .collect();
+                            for k in drop_ids {
+                                images.remove(&k);
+                            }
+                        }
+                    }
                     ctl.tries.borrow_mut().remove(&id);
                     ctl.retry_at.borrow_mut().remove(&id);
                     if let Some(ticket) = ctl.held.borrow_mut().remove(&id) {
@@ -280,6 +297,7 @@ impl IdentificationsCtl {
         self.reading.set(false);
         self.busy.set(false);
         self.picked.borrow_mut().clear();
+        self.images.borrow_mut().clear();
         self.poller.stop();
         self.retrier.stop();
         // Release every held ticket: a later snapshot must not wait on a
@@ -308,6 +326,32 @@ impl IdentificationsCtl {
         let Some(app) = self.app.upgrade() else {
             return;
         };
+        let next_job = review_sheets::current_job(&app, self.job.get());
+        if next_job != self.job.get() {
+            self.job.set(next_job);
+            *self.data.borrow_mut() = None;
+            self.picked.borrow_mut().clear();
+            self.images.borrow_mut().clear();
+            for (_, ticket) in self.held.borrow_mut().drain() {
+                ticket.done();
+            }
+            self.tries.borrow_mut().clear();
+            self.retry_at.borrow_mut().clear();
+            self.failed.borrow_mut().clear();
+            self.retrier.stop();
+        }
+        if let Some(row) = app
+            .global::<Shell>()
+            .get_albums()
+            .iter()
+            .find(|row| i64::from(row.id) == next_job)
+        {
+            self.identifying.set(row.status.as_str() == "identifying");
+            self.sync_lede(&app, row.label.as_str());
+        }
+        if !self.poller.running() {
+            self.arm_timers();
+        }
         let exec = self.exec.borrow();
         let Some(exec) = exec.as_ref() else {
             return;
@@ -318,7 +362,7 @@ impl IdentificationsCtl {
         exec.call(
             &app,
             "identified",
-            json!({ "jobId": self.job.get() }),
+            json!({ "jobId": next_job }),
             move |app, reply| {
                 let Some(ctl) = installed() else {
                     return;
@@ -333,12 +377,9 @@ impl IdentificationsCtl {
                         *ctl.data.borrow_mut() = Some(data);
                         ctl.sync_rows();
                         ctl.request_missing();
-                        ctl.retrier
-                            .start(slint::TimerMode::Repeated, RETRY, move || {
-                                if let Some(ctl) = installed() {
-                                    ctl.retry_missing();
-                                }
-                            });
+                        if !ctl.retry_at.borrow().is_empty() || !ctl.held.borrow().is_empty() {
+                            ctl.ensure_retrier();
+                        }
                     }
                 }
                 // A read that gave nothing (an error, or words that are not a
@@ -521,6 +562,18 @@ impl IdentificationsCtl {
         self.retry_at
             .borrow_mut()
             .insert(id, Instant::now() + RETRY_DELAY);
+        self.ensure_retrier();
+    }
+
+    fn ensure_retrier(&self) {
+        if !self.retrier.running() {
+            self.retrier
+                .start(slint::TimerMode::Repeated, RETRY, move || {
+                    if let Some(ctl) = installed() {
+                        ctl.retry_missing();
+                    }
+                });
+        }
     }
 
     /// The retrier's tick: every held crop whose pause is over is asked
@@ -537,9 +590,13 @@ impl IdentificationsCtl {
             .collect();
         if due.is_empty() && self.held.borrow().is_empty() {
             self.request_missing();
+            if self.held.borrow().is_empty() && self.retry_at.borrow().is_empty() {
+                self.retrier.stop();
+            }
             return;
         }
         let Some(data) = self.data.borrow().clone() else {
+            self.retrier.stop();
             return;
         };
         for id in due {
@@ -550,6 +607,9 @@ impl IdentificationsCtl {
             if let Some(row) = data.rows.iter().find(|row| row.id == id) {
                 self.request_row(row);
             }
+        }
+        if self.held.borrow().is_empty() && self.retry_at.borrow().is_empty() {
+            self.retrier.stop();
         }
     }
 

@@ -470,6 +470,10 @@ impl LibraryCtl {
             let mut states = self.states.borrow_mut();
             states.retain(|id, _| jobs.iter().any(|job| job.id == *id));
         }
+        {
+            let mut images = self.images.borrow_mut();
+            images.retain(|id, _| jobs.iter().any(|job| job.id == *id));
+        }
         let attention_rows = self.rows_for(
             &groups.attention,
             &ctx,
@@ -630,7 +634,8 @@ impl LibraryCtl {
             let positions = self.positions.borrow();
             positions.keys().copied().collect()
         };
-        let px = (self.card_width().max(1) as u32 * 2).clamp(320, 1600);
+        let px = (self.card_width().max(1) as u32 * 2).clamp(320, 720);
+        let full = px > 480;
         let asking: Vec<i64> = jobs
             .into_iter()
             .filter(|id| {
@@ -662,9 +667,13 @@ impl LibraryCtl {
                     // answer still goes back, or the id would stay in
                     // `resolving` and its card would spin for good.
                     let path = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        engine
-                            .cover_path(id, true)
-                            .or_else(|| engine.cover_path(id, false))
+                        if full {
+                            engine
+                                .cover_path(id, true)
+                                .or_else(|| engine.cover_path(id, false))
+                        } else {
+                            engine.cover_path(id, false)
+                        }
                     }))
                     .unwrap_or_else(|_| {
                         eprintln!("Conrod library: the cover lookup for album {id} panicked");
@@ -1351,6 +1360,13 @@ impl LibraryCtl {
             let weak = Rc::downgrade(ctl);
             ctl.timer.start(slint::TimerMode::Repeated, TICK, move || {
                 if let Some(ctl) = weak.upgrade() {
+                    if let Some(app) = ctl.app.upgrade() {
+                        let on_library =
+                            app.global::<crate::AppState>().get_page().as_str() == "library";
+                        if !on_library && ctl.events.is_empty() && ctl.replies.is_empty() {
+                            return;
+                        }
+                    }
                     ctl.drain();
                 }
             });

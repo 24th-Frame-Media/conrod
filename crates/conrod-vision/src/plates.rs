@@ -120,8 +120,8 @@ impl PlateDetector {
         if image.width == 0 || image.height == 0 {
             return Ok(Vec::new());
         }
-        let lb = letterbox(image);
-        let tensor = Tensor::from_array(([1usize, 3, DET_SIZE, DET_SIZE], lb.tensor.clone()))
+        let Letterboxed { tensor, r, dw, dh } = letterbox(image);
+        let tensor = Tensor::from_array(([1usize, 3, DET_SIZE, DET_SIZE], tensor))
             .map_err(|e| e.to_string())?;
         let outputs = self
             .session
@@ -135,7 +135,10 @@ impl PlateDetector {
             .try_extract_tensor::<f32>()
             .map_err(|e| e.to_string())?;
         if shape.len() != 2 || shape[0] < 0 || shape[1] != 7 {
-            return Err(format!("unexpected plate detector output shape {:?}", &shape[..]));
+            return Err(format!(
+                "unexpected plate detector output shape {:?}",
+                &shape[..]
+            ));
         }
         let n = shape[0] as usize;
         let needed = n
@@ -148,7 +151,7 @@ impl PlateDetector {
                 needed
             ));
         }
-        Ok(decode(raw, n, &lb, conf))
+        Ok(decode(raw, n, r, dw, dh, conf))
     }
 }
 
@@ -201,8 +204,8 @@ fn letterbox(frame: &Rgb) -> Letterboxed {
 
 /// `[N, 7]` = batch, x1, y1, x2, y2, class, score -> boxes in frame pixels.
 /// NMS already ran inside the graph, so this is just unletterbox and filter.
-fn decode(raw: &[f32], n: usize, lb: &Letterboxed, conf: f32) -> Vec<([i64; 4], f32)> {
-    if !lb.r.is_finite() || lb.r <= 0.0 {
+fn decode(raw: &[f32], n: usize, r: f64, dw: f64, dh: f64, conf: f32) -> Vec<([i64; 4], f32)> {
+    if !r.is_finite() || r <= 0.0 {
         return Vec::new();
     }
     let n = n.min(raw.len() / 7);
@@ -214,12 +217,12 @@ fn decode(raw: &[f32], n: usize, lb: &Letterboxed, conf: f32) -> Vec<([i64; 4], 
                 return None;
             }
             // Truncating cast on each coordinate.
-            let at = |v: f32, pad: f64| ((f64::from(v) - pad) / lb.r) as i64;
+            let at = |v: f32, pad: f64| ((f64::from(v) - pad) / r) as i64;
             let b = [
-                at(row[1], lb.dw),
-                at(row[2], lb.dh),
-                at(row[3], lb.dw),
-                at(row[4], lb.dh),
+                at(row[1], dw),
+                at(row[2], dh),
+                at(row[3], dw),
+                at(row[4], dh),
             ];
             Some((b, score))
         })

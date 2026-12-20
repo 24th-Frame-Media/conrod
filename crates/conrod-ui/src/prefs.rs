@@ -48,8 +48,6 @@ pub struct Prefs {
     changed: BTreeSet<String>,
     dirty: bool,
     changed_at: Option<Instant>,
-    /// The last write's failure, in words, for the log.
-    error: Option<String>,
 }
 
 impl Prefs {
@@ -72,12 +70,7 @@ impl Prefs {
             changed: BTreeSet::new(),
             dirty: false,
             changed_at: None,
-            error: None,
         }
-    }
-
-    pub fn path(&self) -> &Path {
-        &self.path
     }
 
     pub fn get(&self, key: &str) -> Option<&str> {
@@ -152,18 +145,12 @@ impl Prefs {
                 }
             }
         }
-        let outcome = self.write_atomic(&merged);
-        match &outcome {
-            Ok(()) => {
-                self.values = merged;
-                self.changed.clear();
-                self.dirty = false;
-                self.changed_at = None;
-                self.error = None;
-            }
-            Err(message) => self.error = Some(message.clone()),
-        }
-        outcome
+        self.write_atomic(&merged)?;
+        self.values = merged;
+        self.changed.clear();
+        self.dirty = false;
+        self.changed_at = None;
+        Ok(())
     }
 
     fn write_atomic(&self, values: &BTreeMap<String, String>) -> Result<(), String> {
@@ -191,10 +178,6 @@ impl Prefs {
                 self.path.display()
             )
         })
-    }
-
-    pub fn last_error(&self) -> Option<&str> {
-        self.error.as_deref()
     }
 
     // ── Typed choices ──────────────────────────────────────────────

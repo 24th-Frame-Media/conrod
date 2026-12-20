@@ -248,7 +248,8 @@ pub fn model_view(input: &ModelInput<'_>) -> ModelView {
             if let Some(size) = shown {
                 parts.push(size_name(Some(size)));
             }
-            let with_download = matches!(phase, Phase::Missing | Phase::Downloading | Phase::Failed);
+            let with_download =
+                matches!(phase, Phase::Missing | Phase::Downloading | Phase::Failed);
             if let (Some(reason), true) = (
                 input.no_room,
                 matches!(phase, Phase::Missing | Phase::Failed),
@@ -342,7 +343,13 @@ pub fn model_view(input: &ModelInput<'_>) -> ModelView {
 /// this PC, and never the one in use.
 fn remove_view(sizes: Option<&ModelSizeModel>) -> Option<RemoveView> {
     let model = sizes?;
-    if model.options.iter().filter(|option| option.installed).count() < 2 {
+    if model
+        .options
+        .iter()
+        .filter(|option| option.installed)
+        .count()
+        < 2
+    {
         return None;
     }
     let active = model
@@ -427,8 +434,7 @@ pub fn status_line(spotter: &ModelView, decider: &ModelView) -> StatusLine {
     } else {
         "off"
     };
-    let text = if matches!(spotter.phase, Phase::Missing)
-        && matches!(decider.phase, Phase::Missing)
+    let text = if matches!(spotter.phase, Phase::Missing) && matches!(decider.phase, Phase::Missing)
     {
         t(
             "Nothing downloaded yet · Download Spotter to read photos on this PC",
@@ -446,10 +452,7 @@ pub fn status_line(spotter: &ModelView, decider: &ModelView) -> StatusLine {
             t(
                 "Using {a} and {b}",
                 Some(&[
-                    (
-                        "a",
-                        sized_name(&spotter.name, &spotter.size_word),
-                    ),
+                    ("a", sized_name(&spotter.name, &spotter.size_word)),
                     ("b", sized_name(&decider.name, &decider.size_word)),
                 ]),
                 None,
@@ -607,7 +610,10 @@ mod tests {
     fn status_line_spotter_only() {
         let spot = model(Some("best"), true, false);
         let dec = model(None, false, false);
-        let line = status_line(&in_use(Model::Spotter, &spot), &missing(Model::Decider, &dec));
+        let line = status_line(
+            &in_use(Model::Spotter, &spot),
+            &missing(Model::Decider, &dec),
+        );
         assert_eq!(
             line.text,
             "Using Spotter (best quality) to find cars · Decider not downloaded"
@@ -619,12 +625,18 @@ mod tests {
     fn status_line_both_ready() {
         let spot = model(Some("best"), true, false);
         let dec = model(Some("best"), true, false);
-        let line = status_line(&in_use(Model::Spotter, &spot), &in_use(Model::Decider, &dec));
+        let line = status_line(
+            &in_use(Model::Spotter, &spot),
+            &in_use(Model::Decider, &dec),
+        );
         assert_eq!(line.text, "Using Spotter and Decider (best quality)");
         assert_eq!(line.tone, "ok");
 
         let small = model(Some("small"), false, true);
-        let line = status_line(&in_use(Model::Spotter, &spot), &in_use(Model::Decider, &small));
+        let line = status_line(
+            &in_use(Model::Spotter, &spot),
+            &in_use(Model::Decider, &small),
+        );
         assert_eq!(
             line.text,
             "Using Spotter (best quality) and Decider (smaller and faster)"
@@ -646,7 +658,11 @@ mod tests {
         assert_eq!(running.chip, "Downloading 25%");
         assert_eq!(running.action, "cancel");
         assert_eq!(running.action_label, "Cancel");
-        assert!(running.progress_text.ends_with("· 18 MB/s"), "{}", running.progress_text);
+        assert!(
+            running.progress_text.ends_with("· 18 MB/s"),
+            "{}",
+            running.progress_text
+        );
         let line = status_line(&running, &missing(Model::Decider, &dec));
         assert_eq!(
             line.text,
@@ -658,7 +674,10 @@ mod tests {
     #[test]
     fn status_line_when_the_decider_is_missing_and_nothing_is_downloaded() {
         let none = model(None, false, false);
-        let line = status_line(&missing(Model::Spotter, &none), &missing(Model::Decider, &none));
+        let line = status_line(
+            &missing(Model::Spotter, &none),
+            &missing(Model::Decider, &none),
+        );
         assert_eq!(
             line.text,
             "Nothing downloaded yet · Download Spotter to read photos on this PC"
@@ -673,7 +692,10 @@ mod tests {
         assert_eq!(off.chip, "Ready");
         assert!(off.show_switch);
         let line = status_line(&off, &missing(Model::Decider, &none));
-        assert_eq!(line.text, "Spotter is switched off · Decider not downloaded");
+        assert_eq!(
+            line.text,
+            "Spotter is switched off · Decider not downloaded"
+        );
     }
 
     #[test]
@@ -705,7 +727,10 @@ mod tests {
         let ready = in_use(Model::Spotter, &spot);
         assert_eq!(ready.detail, "Best quality · needs 3.5 GB video memory");
         assert_eq!(ready.action, "", "nothing to press once it is in use");
-        assert!(ready.remove.is_none(), "one size on disk: nothing to remove");
+        assert!(
+            ready.remove.is_none(),
+            "one size on disk: nothing to remove"
+        );
     }
 
     #[test]
@@ -734,8 +759,16 @@ mod tests {
         let view = in_use(Model::Spotter, &small_only);
         assert_eq!(view.chip, "In use");
         assert_eq!(view.action, "download");
-        assert!(view.detail.starts_with("Smaller and faster"), "{}", view.detail);
-        assert!(view.detail.ends_with("Best quality not downloaded"), "{}", view.detail);
+        assert!(
+            view.detail.starts_with("Smaller and faster"),
+            "{}",
+            view.detail
+        );
+        assert!(
+            view.detail.ends_with("Best quality not downloaded"),
+            "{}",
+            view.detail
+        );
     }
 
     #[test]
@@ -752,9 +785,13 @@ mod tests {
     fn rate_is_smoothed_and_resets_with_a_new_download() {
         let mut tracker = RateTracker::default();
         assert_eq!(tracker.sample("size:spotter:best", 0, 0.0), None);
-        let first = tracker.sample("size:spotter:best", 20_000_000, 1000.0).unwrap();
+        let first = tracker
+            .sample("size:spotter:best", 20_000_000, 1000.0)
+            .unwrap();
         assert!((first - 20_000_000.0).abs() < 1.0);
-        let second = tracker.sample("size:spotter:best", 30_000_000, 2000.0).unwrap();
+        let second = tracker
+            .sample("size:spotter:best", 30_000_000, 2000.0)
+            .unwrap();
         assert!((second - 15_000_000.0).abs() < 1.0, "{second}");
         assert_eq!(tracker.sample("pack:vehicles", 10, 3000.0), None);
         assert_eq!(rate_words(18_400_000.0), "18 MB/s");

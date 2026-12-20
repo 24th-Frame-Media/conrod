@@ -134,7 +134,6 @@ export component ColourSwatch inherits Rectangle {
     width: 12px;
     height: 12px;
     border-radius: 3px;
-    clip: true;
     accessible-role: none;
     for part[i] in root.parts: SwatchPart {
         x: root.width * i / root.parts.length;
@@ -488,18 +487,18 @@ export component ThumbCell inherits Rectangle {
                 }
             }
         }
+    }
 
-        // Top right, on hover: the keep/cull pill, the card's own way to
-        // decide a frame; it stays where the frame has been decided by hand.
-        if ct.has-hover && !root.small && !thumb.card.burst: DecisionPill {
-            x: parent.width - Theme.space-2 - self.width;
-            y: Theme.space-2;
-            picks: false;
-            kept: thumb.picked;
-            culled: thumb.rejected;
-            keep => { root.keep(); }
-            cull => { root.cull(); }
-        }
+    // Top right, on hover: sibling of `face` so scrolling past a stationary
+    // cursor never invalidates `face`'s rounded-clip FBO.
+    if ct.has-hover && !root.small && !thumb.card.burst: DecisionPill {
+        x: parent.width - Theme.space-2 - self.width;
+        y: root.reserve + Theme.space-2;
+        picks: false;
+        kept: thumb.picked;
+        culled: thumb.rejected;
+        keep => { root.keep(); }
+        cull => { root.cull(); }
     }
 
     // The set's ring, then the keyboard's focus, drawn over the picture so the

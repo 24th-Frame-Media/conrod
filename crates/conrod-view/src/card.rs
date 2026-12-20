@@ -263,7 +263,12 @@ pub struct LineTwo {
 }
 
 /// Build a card's second line.
-pub fn line_two(time: Option<&str>, colour: &str, pan: Option<&str>, extra: Option<&str>) -> LineTwo {
+pub fn line_two(
+    time: Option<&str>,
+    colour: &str,
+    pan: Option<&str>,
+    extra: Option<&str>,
+) -> LineTwo {
     let rest = [
         Some(colour).filter(|text| !text.is_empty()),
         pan.filter(|text| !text.is_empty()),
@@ -346,7 +351,11 @@ mod tests {
         let made = dots(&frames("...p........"), false);
         assert_eq!(made.dots.len(), DOT_WINDOW);
         assert_eq!(made.more, 5, "12 frames, 7 drawn");
-        assert_eq!(made.dots[3], Dot::Pick, "the mockup's pick is the fourth dot");
+        assert_eq!(
+            made.dots[3],
+            Dot::Pick,
+            "the mockup's pick is the fourth dot"
+        );
     }
 
     #[test]

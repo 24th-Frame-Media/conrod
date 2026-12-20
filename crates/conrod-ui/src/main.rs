@@ -504,7 +504,7 @@ fn run() -> Result<(), String> {
     }
 
     let wizard_step = cli.step.unwrap_or(0);
-    let adopt = slint::Timer::default();
+    let adopt = std::rc::Rc::new(slint::Timer::default());
     let adopted = std::rc::Rc::new(std::cell::Cell::new(false));
     // The snapshot gate's other half: `adopted` is also set on the
     // start-up error path below, so a failed engine open needs its own
@@ -563,6 +563,7 @@ fn run() -> Result<(), String> {
     let embedded_demo = false;
     {
         let adopted = adopted.clone();
+        let adopt_stop = adopt.clone();
         let startup_failed = startup_failed.clone();
         let weak = app.as_weak();
         let startup_slot = startup_slot.clone();
@@ -595,10 +596,12 @@ fn run() -> Result<(), String> {
             Duration::from_millis(50),
             move || {
                 if adopted.get() {
+                    adopt_stop.stop();
                     return;
                 }
                 let Some(app) = weak.upgrade() else {
                     adopted.set(true);
+                    adopt_stop.stop();
                     return;
                 };
                 if let Some(status) = startup_slot
@@ -619,6 +622,7 @@ fn run() -> Result<(), String> {
                     // that never lands.
                     startup_failed.set(true);
                     adopted.set(true);
+                    adopt_stop.stop();
                 }
                 if pump.borrow().is_none() {
                     if let Some(engine) = engine_slot
@@ -881,6 +885,7 @@ fn run() -> Result<(), String> {
                             screens::shoot_settings::install(&app, Some(engine), true);
                         }
                         adopted.set(true);
+                        adopt_stop.stop();
                         // The album count decides the first-run wizard, as
                         // `useWizard`'s `albums` does: no albums, no finished
                         // profile, release notes never seen. The real profile
@@ -1388,7 +1393,8 @@ fn set_page(app: &App, shell: &Rc<RefCell<ShellState>>, page: Page) {
     {
         let mut state = shell.borrow_mut();
         if state.page != page {
-            state.back.push(state.page);
+            let previous = state.page;
+            state.back.push(previous);
         }
         state.page = page;
     }

@@ -33,6 +33,6 @@ pkgbase = conrod-bin
 	options = !strip
 	options = !debug
 	source = https://github.com/24th-Frame-Media/conrod/releases/download/v1.0.7/conrod-1.0.7-x86_64-linux.tar.zst
-	sha256sums = SKIP
+	sha256sums = 83fc504efb066af1fb15bad01fc252be5dddf9fcdba4f9d116fed4c594336cb1
 
 pkgname = conrod-bin

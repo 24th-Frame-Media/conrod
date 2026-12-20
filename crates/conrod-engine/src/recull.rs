@@ -124,7 +124,9 @@ fn decide(row: &Value, cfg: &Settings, deliver_most: bool) -> Option<Option<Stri
 }
 
 fn plan(d: &Desktop, job: i64, album: &Settings, target: &Settings) -> Result<Plan> {
-    let deliver_most = ShootPreset::parse(&target.scan_profile).policy().deliver_most;
+    let deliver_most = ShootPreset::parse(&target.scan_profile)
+        .policy()
+        .deliver_most;
     let found = rows(
         &lock(&d.reader),
         "SELECT d.id, d.image_id, COALESCE(d.region_type,'vehicle') AS region, d.cls, d.x1, d.y1, d.x2, d.y2, \
@@ -148,7 +150,10 @@ fn plan(d: &Desktop, job: i64, album: &Settings, target: &Settings) -> Result<Pl
         left: 0,
     };
     for subjects in frames.values() {
-        if subjects.iter().any(|row| row["touched"].as_i64() == Some(1)) {
+        if subjects
+            .iter()
+            .any(|row| row["touched"].as_i64() == Some(1))
+        {
             plan.left += 1;
             continue;
         }
@@ -370,7 +375,10 @@ mod tests {
             .expect("a count");
         assert_eq!(count["applied"], false, "no apply: only a count");
         assert_eq!(count["changed"], 1, "one frame moves: {count}");
-        assert_eq!(count["left"], 3, "starred, kept and rejected by hand: {count}");
+        assert_eq!(
+            count["left"], 3,
+            "starred, kept and rejected by hand: {count}"
+        );
         assert_eq!(count["albumStars"], 2);
         assert_eq!(count["targetStars"], 3);
         assert!(!culled(&lib, soft), "counting writes nothing");
@@ -381,13 +389,23 @@ mod tests {
             .unwrap();
         assert_eq!(done["applied"], true);
         assert_eq!(done["changed"], 1);
-        assert!(culled(&lib, soft), "a 2-star subject is under a 3-star line");
+        assert!(
+            culled(&lib, soft),
+            "a 2-star subject is under a 3-star line"
+        );
         assert!(!culled(&lib, fair), "3 stars passes");
         assert!(!culled(&lib, starred), "hand stars stay");
-        assert!(!culled(&lib, kept), "a frame the person took back stays kept");
+        assert!(
+            !culled(&lib, kept),
+            "a frame the person took back stays kept"
+        );
         assert!(!culled(&lib, rejected), "a hand reject keeps its own state");
         assert!(culled(&lib, gone), "a 1-star frame stays culled");
-        assert_eq!(album_line(&lib), 3, "the album now carries the library's line");
+        assert_eq!(
+            album_line(&lib),
+            3,
+            "the album now carries the library's line"
+        );
 
         let again = lib
             .run("recull", json!({"jobId": lib.job, "apply": true}))
@@ -421,7 +439,10 @@ mod tests {
         assert!(culled(&lib, soft));
 
         let back = lib
-            .run("recull", json!({"jobId": lib.job, "apply": true, "restore": true}))
+            .run(
+                "recull",
+                json!({"jobId": lib.job, "apply": true, "restore": true}),
+            )
             .unwrap();
         assert_eq!(back["applied"], true);
         assert_eq!(back["targetStars"], 2);
@@ -431,7 +452,10 @@ mod tests {
 
         let none = Lib::new("recull-none");
         let error = none
-            .run("recull", json!({"jobId": none.job, "apply": true, "restore": true}))
+            .run(
+                "recull",
+                json!({"jobId": none.job, "apply": true, "restore": true}),
+            )
             .unwrap_err();
         assert!(error.contains("earlier"), "{error}");
     }

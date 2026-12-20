@@ -975,15 +975,15 @@ mod window_tests {
     fn escape_unwinds_menus_views_and_page_history_one_level_at_a_time() {
         let fix = fixture("escape-back", Page::Library, "grid");
         let app = &fix.app;
-        crate::set_page(app, &mut fix.state.borrow_mut(), Page::Settings);
+        crate::set_page(app, &fix.state, Page::Settings);
         key(app, Key::Escape);
         assert_eq!(fix.state.borrow().page, Page::Library);
-        crate::set_page(app, &mut fix.state.borrow_mut(), Page::Review);
+        crate::set_page(app, &fix.state, Page::Review);
         app.global::<crate::ReviewTopState>().set_open_menu("view".into());
         crate::close_overlays(app, &fix.state);
         assert!(app.global::<crate::ReviewTopState>().get_open_menu().is_empty());
         assert_eq!(fix.state.borrow().page, Page::Review);
-        crate::set_review_view(app, &mut fix.state.borrow_mut(), crate::hotkeys::View::Loupe);
+        crate::set_review_view(app, &fix.state, crate::hotkeys::View::Loupe);
         key(app, Key::Escape);
         assert_eq!(fix.state.borrow().view, "grid");
         assert_eq!(fix.state.borrow().page, Page::Review);

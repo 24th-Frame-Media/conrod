@@ -477,10 +477,12 @@ pub struct DetectionsCtl {
     all: RefCell<Vec<Detection>>,
     /// The ids this panel lists, in payload order.
     shown: RefCell<Vec<i64>>,
-    frames: Vec<Frame>,
-    known: Vec<KnownVehicle>,
+    frames: RefCell<Vec<Frame>>,
+    known: RefCell<Vec<KnownVehicle>>,
+    /// Whether `known` has been fetched from the engine for the current album.
+    known_loaded: Cell<bool>,
     /// The selected frame's burst, for peer evidence.
-    burst: Option<i64>,
+    burst: Cell<Option<i64>>,
     filter: Cell<Filter>,
     selected: Cell<i64>,
     /// The frame the QA stage shows: the hosted frame, or the first
@@ -538,6 +540,7 @@ impl DetectionsCtl {
                     .and_then(|d| frames.iter().find(|f| f.id == d.image_id))
                     .and_then(|f| f.burst_key)
             });
+        let known_loaded = engine.is_some();
         let known = engine
             .as_ref()
             .and_then(|engine| engine.call("known", json!({})).ok())
@@ -600,9 +603,10 @@ impl DetectionsCtl {
             app: app.as_weak(),
             all: RefCell::new(all),
             shown: RefCell::new(shown),
-            frames,
-            known,
-            burst,
+            frames: RefCell::new(frames),
+            known: RefCell::new(known),
+            known_loaded: Cell::new(known_loaded),
+            burst: Cell::new(burst),
             filter: Cell::new(Filter::All),
             selected: Cell::new(selected),
             stage_frame: Cell::new(stage_frame),
@@ -680,6 +684,127 @@ impl DetectionsCtl {
         });
     }
 
+    /// Replace the hosted review/frame in place, reusing `_crops`, `exec`,
+    /// `timer`, and cached `known` (re-querying `known` only when not yet
+    /// loaded or when the album changed).
+    pub fn set_review(
+        &self,
+        review: Review,
+        frame: Option<i64>,
+        engine: Option<&Arc<dyn EngineApi>>,
+    ) {
+        let all = review.detections;
+        let frames = review.frames;
+        let shown: Vec<i64> = match frame {
+            Some(id) => all
+                .iter()
+                .filter(|detection| detection.image_id == id)
+                .map(|detection| detection.id)
+                .collect(),
+            None => all
+                .iter()
+                .take(QA_SLICE)
+                .map(|detection| detection.id)
+                .collect(),
+        };
+        let burst = frame
+            .and_then(|id| frames.iter().find(|f| f.id == id))
+            .and_then(|f| f.burst_key)
+            .or_else(|| {
+                shown
+                    .first()
+                    .and_then(|id| all.iter().find(|d| d.id == *id))
+                    .and_then(|d| frames.iter().find(|f| f.id == d.image_id))
+                    .and_then(|f| f.burst_key)
+            });
+        let stage_frame = frame
+            .or_else(|| {
+                shown
+                    .first()
+                    .and_then(|id| all.iter().find(|d| d.id == *id))
+                    .map(|d| d.image_id)
+            })
+            .unwrap_or(-1);
+        let album_changed = {
+            let prev = self.frames.borrow();
+            if prev.is_empty() || frames.is_empty() {
+                false
+            } else {
+                let prev_ids: HashSet<i64> = prev.iter().map(|f| f.id).collect();
+                frames.iter().all(|f| !prev_ids.contains(&f.id))
+            }
+        };
+        if let Some(engine) = engine {
+            if album_changed || !self.known_loaded.get() {
+                let known = engine
+                    .call("known", json!({}))
+                    .ok()
+                    .and_then(|value| {
+                        value
+                            .as_array()
+                            .map(|rows| rows.iter().map(KnownVehicle::from_json).collect())
+                    })
+                    .unwrap_or_default();
+                *self.known.borrow_mut() = known;
+                self.known_loaded.set(true);
+            }
+        }
+        let mut crop_paths = HashMap::new();
+        for id in &shown {
+            let path = engine
+                .and_then(|engine| engine.crop_path(*id))
+                .or_else(|| {
+                    all.iter()
+                        .find(|detection| detection.id == *id)
+                        .and_then(|detection| detection.crop_path.clone())
+                        .map(PathBuf::from)
+                });
+            if let Some(path) = path {
+                crop_paths.insert(*id, path);
+            }
+        }
+        if let Some(stage) = frames.iter().find(|f| f.id == stage_frame) {
+            if let Some(path) = stage
+                .preview_path
+                .clone()
+                .or_else(|| stage.thumb_path.clone())
+                .map(PathBuf::from)
+            {
+                crop_paths.insert(STAGE_ID, path);
+            }
+        }
+        let stage_changed = self.stage_frame.get() != stage_frame;
+        *self.all.borrow_mut() = all;
+        *self.frames.borrow_mut() = frames;
+        *self.shown.borrow_mut() = shown.clone();
+        self.burst.set(burst);
+        self.stage_frame.set(stage_frame);
+        if !shown.contains(&self.selected.get()) {
+            self.selected.set(-1);
+        }
+        *self.crop_paths.borrow_mut() = crop_paths;
+        // Clear transient retry state; drop cached images on album switch.
+        self.held.borrow_mut().clear();
+        self.tries.borrow_mut().clear();
+        self.retry_at.borrow_mut().clear();
+        if album_changed {
+            self.images.borrow_mut().clear();
+            self.asked.borrow_mut().clear();
+        } else {
+            if stage_changed {
+                self.images.borrow_mut().remove(&STAGE_ID);
+                self.asked.borrow_mut().remove(&STAGE_ID);
+            }
+            let cached: HashSet<i64> = self.images.borrow().keys().copied().collect();
+            self.asked.borrow_mut().retain(|id| cached.contains(id));
+        }
+        for id in &shown {
+            self.request_crop(*id);
+        }
+        self.request_crop(STAGE_ID);
+        self.rebuild();
+    }
+
     fn shown_dets(&self) -> Vec<Detection> {
         let all = self.all.borrow();
         self.shown
@@ -735,7 +860,8 @@ impl DetectionsCtl {
     fn publish_stage(&self, app: &App, state: &DetectionsState) {
         let _ = app;
         let frame_id = self.stage_frame.get();
-        let frame = self.frames.iter().find(|f| f.id == frame_id);
+        let frames = self.frames.borrow();
+        let frame = frames.iter().find(|f| f.id == frame_id);
         let (fw, fh) = frame
             .map(|f| (f.width.unwrap_or(0) as f64, f.height.unwrap_or(0) as f64))
             .unwrap_or((0.0, 0.0));
@@ -909,13 +1035,18 @@ impl DetectionsCtl {
             }
         }
 
-        let evidence = evidence_for(
-            detection,
-            self.all.borrow().as_slice(),
-            &self.frames,
-            &self.known,
-            self.burst,
-        );
+        let evidence = {
+            let all = self.all.borrow();
+            let frames = self.frames.borrow();
+            let known = self.known.borrow();
+            evidence_for(
+                detection,
+                all.as_slice(),
+                frames.as_slice(),
+                known.as_slice(),
+                self.burst.get(),
+            )
+        };
         out.peers = evidence.peers;
         out.agreement = detection.group_agreement;
         out.suggestions = evidence.suggestions;

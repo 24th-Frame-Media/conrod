@@ -1359,29 +1359,33 @@ impl ReviewCtl {
             }
             "skip_new" => {
                 self.set_last(app, "skip_new");
-                self.api.skip_identify(album).ok();
+                if let Err(error) = self.api.skip_identify(album) {
+                    crate::toast(app, &error.to_string(), true);
+                }
             }
             "skip_identify" => {
                 self.set_last(app, "skip_identify");
-                let reply = self.api.skip_identify(album).ok();
-                let skipped = reply
-                    .as_ref()
-                    .and_then(|value| value.get("skipped"))
-                    .and_then(Value::as_i64)
-                    .unwrap_or(0);
-                crate::toast(
-                    app,
-                    &t(
-                        "Skipped. {count} subjects accepted as they stand.",
-                        Some(&[("count", count(skipped))]),
-                        None,
-                    ),
-                    false,
-                );
+                match self.api.skip_identify(album) {
+                    Ok(value) => {
+                        let skipped = value.get("skipped").and_then(Value::as_i64).unwrap_or(0);
+                        crate::toast(
+                            app,
+                            &t(
+                                "Skipped. {count} subjects accepted as they stand.",
+                                Some(&[("count", count(skipped))]),
+                                None,
+                            ),
+                            false,
+                        );
+                    }
+                    Err(error) => crate::toast(app, &error.to_string(), true),
+                }
             }
             "cull" => {
                 self.set_last(app, "cull");
-                self.api.scan(json!({ "jobId": album })).ok();
+                if let Err(error) = self.api.scan(json!({ "jobId": album })) {
+                    crate::toast(app, &error.to_string(), true);
+                }
             }
             "identify_keepers" | "identify_everything" => {
                 self.set_last(app, id);
@@ -1412,9 +1416,15 @@ impl ReviewCtl {
                         .collect()
                 };
                 if !ids.is_empty() {
-                    self.api.accept_identifications(&ids).ok();
+                    if let Err(error) = self.api.accept_identifications(&ids) {
+                        crate::toast(app, &error.to_string(), true);
+                        return;
+                    }
                 }
-                self.api.seed_known(album).ok();
+                if let Err(error) = self.api.seed_known(album) {
+                    crate::toast(app, &error.to_string(), true);
+                    return;
+                }
                 crate::toast(
                     app,
                     &t(
@@ -1428,36 +1438,42 @@ impl ReviewCtl {
             "write" => crate::open_sheet(app, "export"),
             "dry_run" => {
                 self.set_last(app, "dry_run");
-                self.api.write(album, true).ok();
-                crate::toast(
-                    app,
-                    &t(
-                        "Checking what would be written. The activity menu lists it and no file is touched.",
-                        None,
-                        None,
+                match self.api.write(album, true) {
+                    Ok(_) => crate::toast(
+                        app,
+                        &t(
+                            "Checking what would be written. The activity menu lists it and no file is touched.",
+                            None,
+                            None,
+                        ),
+                        false,
                     ),
-                    false,
-                );
+                    Err(error) => crate::toast(app, &error.to_string(), true),
+                }
             }
             "shoot_settings" => crate::open_sheet(app, "shoot-settings"),
             "stats" => crate::open_sheet(app, "shoot-stats"),
             "lightroom_import" => crate::open_sheet(app, "lightroom-import"),
             "group" => {
                 self.set_last(app, "group");
-                self.api.regroup(album).ok();
-                let subject = {
-                    let state = self.state();
-                    t(subject_of(&state).title, None, None)
-                };
-                crate::toast(
-                    app,
-                    &t(
-                        "{subjects} re-grouped.",
-                        Some(&[("subjects", subject)]),
-                        None,
-                    ),
-                    false,
-                );
+                match self.api.regroup(album) {
+                    Ok(_) => {
+                        let subject = {
+                            let state = self.state();
+                            t(subject_of(&state).title, None, None)
+                        };
+                        crate::toast(
+                            app,
+                            &t(
+                                "{subjects} re-grouped.",
+                                Some(&[("subjects", subject)]),
+                                None,
+                            ),
+                            false,
+                        );
+                    }
+                    Err(error) => crate::toast(app, &error.to_string(), true),
+                }
             }
             "rename" => {
                 let label = job_str(&self.state(), "label");
@@ -1475,10 +1491,14 @@ impl ReviewCtl {
                 ui.set_renaming(false);
                 let next = draft.trim().to_string();
                 if !next.is_empty() && next != current {
-                    self.api.rename_job(album, &next).ok();
-                    self.refresh_job();
-                    self.push();
-                    crate::toast(app, &t("Album renamed.", None, None), false);
+                    match self.api.rename_job(album, &next) {
+                        Ok(_) => {
+                            self.refresh_job();
+                            self.push();
+                            crate::toast(app, &t("Album renamed.", None, None), false);
+                        }
+                        Err(error) => crate::toast(app, &error.to_string(), true),
+                    }
                 }
             }
             "reset_ratings" | "reset_identifications" | "reset_detections" | "reset_album" => {
@@ -1536,30 +1556,35 @@ impl ReviewCtl {
                 ui.set_confirm_gate("".into());
                 ui.set_confirm_ready(false);
                 self.state().reset.clear();
-                let done = match reset.as_str() {
-                    "reset_ratings" => {
-                        self.api.reset_ratings(album).ok();
-                        t("All ratings and rejections cleared.", None, None)
-                    }
-                    "reset_identifications" => {
-                        self.api.reset_identifications(album).ok();
-                        subject_removed_done
-                    }
-                    "reset_detections" => {
-                        self.api.reset_detections(album).ok();
-                        t("Detections and cached crops reset.", None, None)
-                    }
-                    "reset_album" => {
-                        self.api.reset_album(album).ok();
-                        t("Album reset to its imported state.", None, None)
-                    }
-                    _ => String::new(),
+                let result: Option<(anyhow::Result<Value>, String)> = match reset.as_str() {
+                    "reset_ratings" => Some((
+                        self.api.reset_ratings(album),
+                        t("All ratings and rejections cleared.", None, None),
+                    )),
+                    "reset_identifications" => Some((
+                        self.api.reset_identifications(album),
+                        subject_removed_done,
+                    )),
+                    "reset_detections" => Some((
+                        self.api.reset_detections(album),
+                        t("Detections and cached crops reset.", None, None),
+                    )),
+                    "reset_album" => Some((
+                        self.api.reset_album(album),
+                        t("Album reset to its imported state.", None, None),
+                    )),
+                    _ => None,
                 };
-                if !done.is_empty() {
-                    self.set_last(app, &reset);
-                    self.refresh_job();
-                    self.push();
-                    crate::toast(app, &done, false);
+                if let Some((reply, done)) = result {
+                    match reply {
+                        Ok(_) => {
+                            self.set_last(app, &reset);
+                            self.refresh_job();
+                            self.push();
+                            crate::toast(app, &done, false);
+                        }
+                        Err(error) => crate::toast(app, &error.to_string(), true),
+                    }
                 }
             }
             _ => {}
@@ -1573,9 +1598,11 @@ impl ReviewCtl {
         } else if let Some(group) = id.strip_prefix("group_") {
             self.state().grouping = group.to_string();
             self.push();
+            self.notify_filters(app);
         } else if let Some(order) = id.strip_prefix("order_") {
             self.state().sort = order.to_string();
             self.push();
+            self.notify_filters(app);
         } else {
             match id {
                 "toggle_auto_advance" => {
@@ -1595,21 +1622,26 @@ impl ReviewCtl {
 
     /// React's `pickWorkflow` (`Review.tsx:824-830`).
     fn pick_workflow(&self, app: &App, mode: &str) {
-        self.api
+        match self
+            .api
             .update_job_settings(self.album.get(), json!({ "workflow_mode": mode }))
-            .ok();
-        self.set_last(app, &format!("workflow_{mode}"));
-        self.refresh_job();
-        self.push();
-        crate::toast(
-            app,
-            &t(
-                "Workflow: {mode}.",
-                Some(&[("mode", workflow_label(Some(mode)))]),
-                None,
-            ),
-            false,
-        );
+        {
+            Ok(_) => {
+                self.set_last(app, &format!("workflow_{mode}"));
+                self.refresh_job();
+                self.push();
+                crate::toast(
+                    app,
+                    &t(
+                        "Workflow: {mode}.",
+                        Some(&[("mode", workflow_label(Some(mode)))]),
+                        None,
+                    ),
+                    false,
+                );
+            }
+            Err(error) => crate::toast(app, &error.to_string(), true),
+        }
     }
 }
 
@@ -1779,7 +1811,9 @@ fn wire(ctl: &Rc<ReviewCtl>) {
             match kind {
                 Primary::Cull => {
                     ctl.set_last(&app, "cull");
-                    ctl.api.scan(json!({ "jobId": ctl.album.get() })).ok();
+                    if let Err(error) = ctl.api.scan(json!({ "jobId": ctl.album.get() })) {
+                        crate::toast(&app, &error.to_string(), true);
+                    }
                 }
                 Primary::Identify => {
                     ctl.set_last(&app, "identify");
@@ -1802,9 +1836,11 @@ fn wire(ctl: &Rc<ReviewCtl>) {
             } else if let Some(group) = id.strip_prefix("group_") {
                 ctl.state().grouping = group.to_string();
                 ctl.push();
+                ctl.notify_filters(&app);
             } else if let Some(order) = id.strip_prefix("order_") {
                 ctl.state().sort = order.to_string();
                 ctl.push();
+                ctl.notify_filters(&app);
             } else if let Some(stage) = id.strip_prefix("rerun_") {
                 let stage = stage.to_string();
                 ctl.set_last(&app, &id);

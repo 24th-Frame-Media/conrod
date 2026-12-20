@@ -56,6 +56,21 @@ const TICK: Duration = Duration::from_millis(16);
 const RETRY: Duration = Duration::from_millis(250);
 /// How many tries a thumbnail gets, a few seconds' worth.
 const TRIES: u32 = 40;
+/// Cap on decoded cover images held in `StacksCtl.images`.
+const MAX_IMAGES: usize = 256;
+
+/// Placeholder data for an idle modulo pool slot.
+fn inactive_card() -> StackCardData {
+    let mut data = StackCardData {
+        index: -1,
+        lead_id: -1,
+        singleton: true,
+        y: -10000.0,
+        ..StackCardData::default()
+    };
+    data.thumb.failed = true;
+    data
+}
 
 /// One layout's inputs: the cache key of [`StackLayout`].
 type LayoutKey = (u32, i32, i32, u32, u32);
@@ -415,35 +430,72 @@ impl StacksCtl {
             1,
         );
         let count = self.stacks.borrow().len();
+        if count == 0 {
+            if self.cards.row_count() != 0 {
+                self.cards.set_vec(Vec::new());
+            }
+            self.cards_window.set((first, last));
+            self.card_at.borrow_mut().clear();
+            return;
+        }
+        let cols = layout.cols.max(1);
         let card_width = self.card_width(layout);
         let card_height = self.card_height(card_width);
-        let grids = self.stacks.borrow();
-        let mut cards = Vec::new();
-        let mut at = HashMap::new();
-        for i in first * layout.cols..(last * layout.cols).min(count) {
-            let col = i % layout.cols;
-            let row = i / layout.cols;
-            let card = self.card(&grids[i], i, layout, col, row, card_width, card_height);
-            at.insert(grids[i].lead.id, cards.len());
-            cards.push(card);
+        let range_start = (first * cols).min(count);
+        let range_end = (last * cols).min(count);
+        let visible_count = range_end.saturating_sub(range_start);
+        // Stable circular modulo pool sized to viewport + 2 overscan rows
+        // (plus 1 partial-row straddle), clamped to `count` and never smaller
+        // than `visible_count` so active indices never collide.
+        let max_visible_rows =
+            ((self.height.get() + GAP) / (card_height + GAP)).ceil().max(1.0) as usize + 1;
+        let pool_count = ((max_visible_rows + 2) * cols).min(count);
+        let slot_count = pool_count.max(visible_count).min(count);
+        if slot_count == 0 {
+            if self.cards.row_count() != 0 {
+                self.cards.set_vec(Vec::new());
+            }
+            self.cards_window.set((first, last));
+            self.card_at.borrow_mut().clear();
+            return;
         }
-        // The same number of cards is updated where it stands: a card made
-        // again under the pointer would lose the second click of a
-        // double-click, and every card's elements would be built afresh on a
-        // plain selection.
-        if cards.len() == self.cards.row_count() {
-            for (row, card) in cards.into_iter().enumerate() {
-                if self.cards.row_data(row).as_ref() != Some(&card) {
-                    self.cards.set_row_data(row, card);
+
+        let grids = self.stacks.borrow();
+        let mut at = HashMap::with_capacity(visible_count);
+        if self.cards.row_count() == slot_count {
+            let mut used = vec![false; slot_count];
+            for i in range_start..range_end {
+                let slot = i % slot_count;
+                used[slot] = true;
+                let col = i % cols;
+                let row = i / cols;
+                let card = self.card(&grids[i], i, layout, col, row, card_width, card_height);
+                at.insert(grids[i].lead.id, slot);
+                if self.cards.row_data(slot).as_ref() != Some(&card) {
+                    self.cards.set_row_data(slot, card);
+                }
+            }
+            for (slot, is_used) in used.into_iter().enumerate() {
+                if !is_used && self.cards.row_data(slot).is_some_and(|c| c.index >= 0) {
+                    self.cards.set_row_data(slot, inactive_card());
                 }
             }
         } else {
-            self.cards.set_vec(cards);
+            let mut slots = vec![inactive_card(); slot_count];
+            for i in range_start..range_end {
+                let slot = i % slot_count;
+                let col = i % cols;
+                let row = i / cols;
+                let card = self.card(&grids[i], i, layout, col, row, card_width, card_height);
+                at.insert(grids[i].lead.id, slot);
+                slots[slot] = card;
+            }
+            self.cards.set_vec(slots);
         }
         self.cards_window.set((first, last));
         *self.card_at.borrow_mut() = at;
         // The pictures of the cards in the window, then the strip behind them.
-        for stack in &grids[(first * layout.cols).min(count)..(last * layout.cols).min(count)] {
+        for stack in &grids[range_start..range_end] {
             self.request_thumb(stack.lead.id, card_width, VISIBLE);
         }
     }
@@ -864,6 +916,34 @@ impl StacksCtl {
         }
     }
 
+    fn trim_images(&self) {
+        let mut images = self.images.borrow_mut();
+        if images.len() <= MAX_IMAGES {
+            return;
+        }
+        let keep: HashSet<i64> = self
+            .card_at
+            .borrow()
+            .keys()
+            .copied()
+            .chain(self.strip_ids.borrow().iter().copied())
+            .collect();
+        let excess = images.len() - MAX_IMAGES;
+        let evict: Vec<i64> = images
+            .keys()
+            .copied()
+            .filter(|id| !keep.contains(id))
+            .take(excess)
+            .collect();
+        for id in evict {
+            images.remove(&id);
+            self.asked.borrow_mut().remove(&id);
+            if let Some(row) = self.rows.borrow_mut().get_mut(&id) {
+                row.thumb.image = Image::default();
+            }
+        }
+    }
+
     fn deliver(&self, event: ThumbEvent) {
         match event {
             ThumbEvent::Ready {
@@ -905,6 +985,7 @@ impl StacksCtl {
                         self.strip.set_row_data(at, frame);
                     }
                 }
+                self.trim_images();
             }
             ThumbEvent::Failed {
                 id,
@@ -1467,13 +1548,6 @@ impl StacksCtl {
         self.settle_at(self.expanded_stack());
     }
 
-    /// Move the grid to `id` from another control (the Review body).
-    /// Quiet, like `sync_to_id`: Review set the frame already.
-    pub fn select_id(&self, id: i64) {
-        self.sync_to_id(id);
-        self.settle();
-    }
-
     /// Replace the album under the grid (a filter, a mark): the frames,
     /// their rows and facts are made again and the selection follows
     /// `keep` — Review's selected frame id — when it is still shown,
@@ -1498,6 +1572,21 @@ impl StacksCtl {
         by_id: HashMap<i64, Row>,
         keep: Option<i64>,
     ) {
+        let same_album = {
+            let prev = self.frames.borrow();
+            if prev.is_empty() || frames.is_empty() {
+                true
+            } else {
+                let prev_ids: HashSet<i64> = prev.iter().map(|f| f.id).collect();
+                frames.iter().any(|f| prev_ids.contains(&f.id))
+            }
+        };
+        if !same_album {
+            self.images.borrow_mut().clear();
+            self.held.borrow_mut().clear();
+            self.tries.borrow_mut().clear();
+            self.retry_at.borrow_mut().clear();
+        }
         self.frames.replace(frames);
         self.facts.replace(facts);
         self.rows.replace(by_id);

@@ -133,6 +133,7 @@ impl Queues {
                 let updated_gen = {
                     let job = &mut self.jobs[old_prio][pos];
                     job.generation = job.generation.max(generation);
+                    job.path = path;
                     job.generation
                 };
                 self.inflight.insert(key, updated_gen);
@@ -145,7 +146,7 @@ impl Queues {
             }
         }
         if let Some(&active_gen) = self.inflight.get(&key) {
-            if active_gen >= self.floor {
+            if active_gen >= self.floor && generation <= active_gen {
                 return false;
             }
         }
@@ -575,7 +576,7 @@ mod tests {
             } => {
                 assert!(!cached);
                 assert_eq!((picture.width, picture.height), (160, 120));
-                assert_eq!(picture.bytes(), 160 * 120 * 3);
+                assert_eq!(picture.bytes(), 160 * 120 * 4);
             }
             ThumbEvent::Failed { error, .. } => panic!("{error}"),
         }
@@ -591,11 +592,11 @@ mod tests {
                 cached, picture, ..
             } => {
                 assert!(cached);
-                assert_eq!(picture.bytes(), 160 * 120 * 3);
+                assert_eq!(picture.bytes(), 160 * 120 * 4);
             }
             ThumbEvent::Failed { error, .. } => panic!("{error}"),
         }
-        assert!(service.cached_bytes() >= 160 * 120 * 3);
+        assert!(service.cached_bytes() >= 160 * 120 * 4);
         drop(service);
         let _ = std::fs::remove_dir_all(&dir);
     }

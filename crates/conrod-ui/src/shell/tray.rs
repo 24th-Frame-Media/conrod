@@ -9,7 +9,7 @@
 //! of its own, only the icon, its menu and its tooltip. The tooltip's words are
 //! `tray_tooltip(&worker)` from that file, ported here as [`tooltip`].
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use slint::{ComponentHandle, Model};
@@ -212,6 +212,7 @@ pub fn install(app: &App) -> Option<TrayGuard> {
     {
         let weak = app.as_weak();
         let tray = tray.clone_strong();
+        let last_rev = Cell::new(None::<i32>);
         timer.start(
             slint::TimerMode::Repeated,
             std::time::Duration::from_millis(250),
@@ -220,6 +221,11 @@ pub fn install(app: &App) -> Option<TrayGuard> {
                     return;
                 };
                 let status = app.global::<Status>();
+                let rev = status.get_revision();
+                if last_rev.get() == Some(rev) {
+                    return;
+                }
+                last_rev.set(Some(rev));
                 let text = tooltip(name(dev), &tasks(&status));
                 if tray.get_tip() != text {
                     tray.set_tip(text.into());

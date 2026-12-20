@@ -35,6 +35,7 @@ pub struct WGPUBackend {
     surface_config: RefCell<Option<wgpu::SurfaceConfiguration>>,
     surface: RefCell<Option<wgpu::Surface<'static>>>,
     alpha_modes: RefCell<Vec<wgpu::CompositeAlphaMode>>,
+    present_mode: RefCell<wgpu::PresentMode>,
     snapshot_output: RefCell<Option<femtovg::renderer::WGPURenderOutput>>,
     pre_present_callback: RefCell<Option<Box<dyn Fn()>>>,
 }
@@ -197,6 +198,7 @@ impl GraphicsBackend for WGPUBackend {
             surface_config: Default::default(),
             surface: Default::default(),
             alpha_modes: Default::default(),
+            present_mode: RefCell::new(wgpu::PresentMode::AutoVsync),
             snapshot_output: Default::default(),
             pre_present_callback: Default::default(),
         }
@@ -205,6 +207,7 @@ impl GraphicsBackend for WGPUBackend {
     fn clear_graphics_context(&self) {
         self.surface_config.borrow_mut().take();
         self.alpha_modes.borrow_mut().clear();
+        *self.present_mode.borrow_mut() = wgpu::PresentMode::AutoVsync;
         self.surface.borrow_mut().take();
         self.queue.borrow_mut().take();
         self.device.borrow_mut().take();
@@ -339,9 +342,9 @@ impl GraphicsBackend for WGPUBackend {
         width: std::num::NonZeroU32,
         height: std::num::NonZeroU32,
     ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        let present_mode = *self.present_mode.borrow();
         self.with_surface(|surface, device, surface_config| {
-            // Prefer FIFO modes over possible Mailbox setting for frame pacing and better energy efficiency.
-            surface_config.present_mode = wgpu::PresentMode::AutoVsync;
+            surface_config.present_mode = present_mode;
             surface_config.width = width.get();
             surface_config.height = height.get();
 
@@ -447,6 +450,13 @@ impl FemtoVGRenderer<WGPUBackend> {
         if let Some(mode) = composite_alpha_mode(transparent, &swapchain_capabilities.alpha_modes) {
             surface_config.alpha_mode = mode;
         }
+        let present_mode =
+            if swapchain_capabilities.present_modes.contains(&wgpu::PresentMode::Mailbox) {
+                wgpu::PresentMode::Mailbox
+            } else {
+                wgpu::PresentMode::AutoVsync
+            };
+        surface_config.present_mode = present_mode;
 
         // Skip the initial surface.configure() when the window has zero
         // area — wgpu requires both dimensions to be non-zero. This happens
@@ -462,6 +472,7 @@ impl FemtoVGRenderer<WGPUBackend> {
         *self.graphics_backend.queue.borrow_mut() = Some(queue.clone());
         *self.graphics_backend.surface_config.borrow_mut() = Some(surface_config);
         *self.graphics_backend.alpha_modes.borrow_mut() = swapchain_capabilities.alpha_modes;
+        *self.graphics_backend.present_mode.borrow_mut() = present_mode;
         *self.graphics_backend.surface.borrow_mut() = Some(surface);
 
         let wgpu_renderer = femtovg::renderer::WGPURenderer::new(device, queue);

@@ -2110,14 +2110,14 @@ mod tests {
         ];
         let vehicle =
             |id: i64, image_id: i64, number: Option<&str>, plate: Option<&str>| Detection {
-            id,
-            image_id,
-            cls: Some("car".into()),
-            number: number.map(str::to_owned),
-            plate: plate.map(str::to_owned),
-            region_type: Some("vehicle".into()),
-            ..Detection::default()
-        };
+                id,
+                image_id,
+                cls: Some("car".into()),
+                number: number.map(str::to_owned),
+                plate: plate.map(str::to_owned),
+                region_type: Some("vehicle".into()),
+                ..Detection::default()
+            };
         let review = Review {
             frames: frames.clone(),
             detections: vec![
@@ -2143,8 +2143,7 @@ mod tests {
             View::Top3,
             View::NeedsLook,
         ];
-        let keeper_options: [Option<HashSet<i64>>; 2] =
-            [None, Some(HashSet::from([1, 4]))];
+        let keeper_options: [Option<HashSet<i64>>; 2] = [None, Some(HashSet::from([1, 4]))];
         let facets: [Option<Facet>; 2] = [
             None,
             Some(Facet {
@@ -2197,13 +2196,8 @@ mod tests {
                                     ordered.len(),
                                     "count diverged: {context}"
                                 );
-                                let refs = visible_refs(
-                                    &frames,
-                                    &facts,
-                                    &filters,
-                                    keepers.as_ref(),
-                                    None,
-                                );
+                                let refs =
+                                    visible_refs(&frames, &facts, &filters, keepers.as_ref(), None);
                                 assert_eq!(
                                     sorted_ids(
                                         &refs.iter().map(|frame| frame.id).collect::<Vec<_>>()

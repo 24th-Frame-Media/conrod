@@ -104,7 +104,10 @@ pub(crate) fn extract_cls_embedding(
         let features = usize::try_from(shape[2])
             .map_err(|_| format!("unexpected embedding output shape {:?}", &shape[..]))?;
         if shape[0] < 1 || shape[1] < 1 || features == 0 || raw.len() < features {
-            return Err(format!("unexpected embedding output shape {:?}", &shape[..]));
+            return Err(format!(
+                "unexpected embedding output shape {:?}",
+                &shape[..]
+            ));
         }
         &raw[..features]
     } else if !raw.is_empty() {

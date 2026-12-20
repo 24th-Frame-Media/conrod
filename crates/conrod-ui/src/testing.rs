@@ -37,14 +37,15 @@ pub fn window() -> App {
 }
 
 slint::slint! {
+    #[edition = "1.19"]
     export component NativeFlick inherits Window {
         width: 200px;
         height: 200px;
-        in-out property <length> shown-y <=> f.viewport-y;
+        in-out property <length> shown-y <=> f.content-y;
         f := Flickable {
-            viewport-height: 2000px;
-            viewport-width: 200px;
-            viewport-y: -500px;
+            content-height: 2000px;
+            content-width: 200px;
+            content-y: -500px;
         }
     }
 }

@@ -159,8 +159,9 @@ pub fn measure(image: &Rgb, subject: Option<[f64; 4]>) -> Composition {
     }
 
     let gray = image.to_gray();
-    let small = plane(&gray.thumbnail(SMALL_EDGE));
-    let mid = plane(&gray.thumbnail(MID_EDGE));
+    let small256 = gray.thumbnail(MID_EDGE);
+    let small = plane(&small256.thumbnail(SMALL_EDGE));
+    let mid = plane(&small256);
     let small_grad = sobel(&small);
     let mid_grad = sobel(&mid);
 

@@ -187,10 +187,7 @@ fn main() {
                 } else {
                     0.0
                 };
-                eprintln!(
-                    "{} frames in {secs:.1} s: {fps:.1} frames/s",
-                    t.total
-                );
+                eprintln!("{} frames in {secs:.1} s: {fps:.1} frames/s", t.total);
                 break;
             }
         }

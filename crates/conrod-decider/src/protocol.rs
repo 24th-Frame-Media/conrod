@@ -404,7 +404,10 @@ mod tests {
         for bad_t in [0.0, -1.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
             let p = softmax(&[1.0, 2.0], bad_t);
             assert_eq!(p.len(), 2);
-            assert!(p.iter().all(|x| x.is_finite()), "bad temperature {bad_t}: {p:?}");
+            assert!(
+                p.iter().all(|x| x.is_finite()),
+                "bad temperature {bad_t}: {p:?}"
+            );
         }
         assert!(softmax(&[], 1.0).is_empty());
 

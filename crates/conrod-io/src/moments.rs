@@ -268,10 +268,31 @@ pub fn parse_opencode(status: u16, body: &[u8]) -> Result<Response, String> {
     parse_decisions("OpenCode", status, body)
 }
 
+fn decision_agent(timeout: Duration) -> ureq::Agent {
+    ureq::Agent::new_with_config(
+        ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .timeout_global(Some(timeout))
+            .build(),
+    )
+}
+
 pub struct OpenRouterTransport {
     pub key: String,
     pub model: String,
     pub timeout: Duration,
+    agent: ureq::Agent,
+}
+
+impl OpenRouterTransport {
+    pub fn new(key: impl Into<String>, model: impl Into<String>, timeout: Duration) -> Self {
+        Self {
+            key: key.into(),
+            model: model.into(),
+            timeout,
+            agent: decision_agent(timeout),
+        }
+    }
 }
 
 impl DecisionTransport for OpenRouterTransport {
@@ -285,13 +306,8 @@ impl DecisionTransport for OpenRouterTransport {
         }
         vlm::guard_remote(OPENROUTER_URL, "OpenRouter decision endpoint")
             .map_err(|e| e.to_string())?;
-        let agent = ureq::Agent::new_with_config(
-            ureq::Agent::config_builder()
-                .http_status_as_error(false)
-                .timeout_global(Some(self.timeout))
-                .build(),
-        );
-        let mut reply = agent
+        let mut reply = self
+            .agent
             .post(OPENROUTER_URL)
             .header("Authorization", &format!("Bearer {}", self.key.trim()))
             .send_json(decisions_body(&self.model, request))
@@ -314,9 +330,19 @@ pub struct OpenCodeTransport {
     pub key: String,
     pub model: String,
     pub timeout: Duration,
+    agent: ureq::Agent,
 }
 
 impl OpenCodeTransport {
+    pub fn new(key: impl Into<String>, model: impl Into<String>, timeout: Duration) -> Self {
+        Self {
+            key: key.into(),
+            model: model.into(),
+            timeout,
+            agent: decision_agent(timeout),
+        }
+    }
+
     /// One POST. `decide_at` takes the URL so a test can point it at a local
     /// server and see exactly which headers the credits API receives.
     fn decide_at(&self, url: &str, request: &Request) -> Result<Response, String> {
@@ -324,13 +350,8 @@ impl OpenCodeTransport {
             return Err("No OpenCode key is set for the decision model".into());
         }
         vlm::guard_remote(url, "OpenCode decision endpoint").map_err(|e| e.to_string())?;
-        let agent = ureq::Agent::new_with_config(
-            ureq::Agent::config_builder()
-                .http_status_as_error(false)
-                .timeout_global(Some(self.timeout))
-                .build(),
-        );
-        let mut reply = agent
+        let mut reply = self
+            .agent
             .post(url)
             .header("Authorization", &format!("Bearer {}", self.key.trim()))
             .header("User-Agent", vlm::OPENCODE_USER_AGENT)
@@ -393,22 +414,22 @@ fn cloud_transport(
         model => model.to_string(),
     };
     match service.provider.as_str() {
-        "openrouter" => Some(Arc::new(OpenRouterTransport {
-            key: service.api_key.clone(),
+        "openrouter" => Some(Arc::new(OpenRouterTransport::new(
+            service.api_key.clone(),
             model,
-            timeout: DECISION_TIMEOUT,
-        })),
+            DECISION_TIMEOUT,
+        ))),
         "opencode" | "opencode-go" => {
             let key = if service.api_key.trim().is_empty() {
                 shared_opencode.to_string()
             } else {
                 service.api_key.clone()
             };
-            Some(Arc::new(OpenCodeTransport {
+            Some(Arc::new(OpenCodeTransport::new(
                 key,
                 model,
-                timeout: DECISION_TIMEOUT,
-            }))
+                DECISION_TIMEOUT,
+            )))
         }
         _ => None,
     }
@@ -906,11 +927,7 @@ mod tests {
         assert!(parse_openrouter(502, b"<html>")
             .unwrap_err()
             .contains("502"));
-        let transport = OpenRouterTransport {
-            key: " ".into(),
-            model: "m".into(),
-            timeout: Duration::from_secs(1),
-        };
+        let transport = OpenRouterTransport::new(" ", "m", Duration::from_secs(1));
         let req = decision::moment_request("x", vocabulary(ShootPreset::Wedding), vec![]);
         assert!(transport
             .decide(&req)
@@ -958,11 +975,7 @@ mod tests {
         assert!(parse_opencode(502, b"<html>")
             .unwrap_err()
             .contains("OpenCode"));
-        let transport = OpenCodeTransport {
-            key: " ".into(),
-            model: "jev-1.13-free".into(),
-            timeout: Duration::from_secs(1),
-        };
+        let transport = OpenCodeTransport::new(" ", "jev-1.13-free", Duration::from_secs(1));
         let req = decision::moment_request("x", vocabulary(ShootPreset::Wedding), vec![]);
         assert!(transport
             .decide(&req)
@@ -1017,11 +1030,8 @@ mod tests {
             let _ = stream.write_all(body);
             let _ = stream.flush();
         });
-        let transport = OpenCodeTransport {
-            key: " oc_sk_credit ".into(),
-            model: "jev-1.13".into(),
-            timeout: Duration::from_secs(5),
-        };
+        let transport =
+            OpenCodeTransport::new(" oc_sk_credit ", "jev-1.13", Duration::from_secs(5));
         let req = decision::moment_request("x", vocabulary(ShootPreset::Wedding), vec![]);
         let reply = transport.decide_at(&url, &req);
         let seen = rx.recv_timeout(Duration::from_secs(5)).unwrap_or_default();

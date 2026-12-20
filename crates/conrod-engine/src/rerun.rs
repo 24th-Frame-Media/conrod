@@ -544,7 +544,10 @@ mod tests {
         .unwrap();
         for (stage, only) in [
             (RerunStage::Moments, None),
-            (RerunStage::Moments, Some(conrod_core::progress::IDENTIFY_DECISION)),
+            (
+                RerunStage::Moments,
+                Some(conrod_core::progress::IDENTIFY_DECISION),
+            ),
         ] {
             let err = rerun_stage_only(lib.d(), lib.job, stage, true, None, only).unwrap_err();
             assert!(err.contains("Decision is off"), "{err}");

@@ -70,6 +70,8 @@ const TRIES: u32 = 40;
 /// The burst thumb's long edge: the cell is 54 px wide, two on a high-DPI
 /// screen.
 const THUMB_PX: f32 = 108.0;
+/// Maximum number of decoded burst thumbnail images retained in memory.
+const MAX_IMAGES: usize = 256;
 
 // ---- the album's own values (as `review_top` reads them) -------------------
 
@@ -123,6 +125,19 @@ fn kind_of(job: &Value, settings: &Value) -> ReviewKind {
         lanes.faces,
         include_people,
     )
+}
+
+/// Apply a mark patch onto one local `Frame` copy.
+fn apply_mark_patch(frame: &mut Frame, patch: &Value) {
+    if let Some(picked) = patch.get("picked").and_then(Value::as_bool) {
+        frame.picked = i64::from(picked);
+    }
+    if let Some(rejected) = patch.get("rejected").and_then(Value::as_bool) {
+        frame.rejected = i64::from(rejected);
+    }
+    if let Some(stars) = patch.get("stars") {
+        frame.manual_stars = stars.as_i64();
+    }
 }
 
 /// The mark values as the bridge's `mark` patch (only the fields set).
@@ -252,7 +267,7 @@ pub struct InspectorCtl {
     timer: slint::Timer,
 }
 
-/// The inspector's controller, for the worker's payload reply.
+// The inspector's controller, for the worker's payload reply.
 thread_local! {
     static LIVE: RefCell<Option<std::rc::Weak<InspectorCtl>>> =
         const { RefCell::new(None) };
@@ -387,10 +402,15 @@ impl InspectorCtl {
         };
         let mut filtered = review;
         filtered.detections = filter_by_kind(&filtered.detections, kind);
+        let frame_opt = (frame >= 0).then_some(frame);
+        if let Some(ctl) = self.detections.borrow().clone() {
+            ctl.set_review(filtered, frame_opt, self.engine.as_ref());
+            return;
+        }
         let ctl = detections_ctl::install_review(
             &app,
             filtered,
-            (frame >= 0).then_some(frame),
+            frame_opt,
             self.engine.clone(),
             None,
         );
@@ -501,15 +521,7 @@ impl InspectorCtl {
             let mut state = self.state.borrow_mut();
             state.stamp = None;
             if let Some(frame) = state.review.frames.iter_mut().find(|frame| frame.id == id) {
-                if let Some(picked) = patch.get("picked").and_then(Value::as_bool) {
-                    frame.picked = i64::from(picked);
-                }
-                if let Some(rejected) = patch.get("rejected").and_then(Value::as_bool) {
-                    frame.rejected = i64::from(rejected);
-                }
-                if let Some(stars) = patch.get("stars") {
-                    frame.manual_stars = stars.as_i64();
-                }
+                apply_mark_patch(frame, patch);
             }
             let facts = review::build_facts(&state.review);
             state.keepers = stacks::keeper_ids(&state.review.frames, &facts);
@@ -581,13 +593,19 @@ impl InspectorCtl {
             ui.set_guess(format_guess(Err(anyhow::anyhow!("no engine"))).into());
             return;
         };
-        let weak = self.app.clone();
+        let instance = self.instance;
         exec.call(
             &app,
             "describe_image",
             json!({ "path": frame.path }),
             move |app, result| {
-                let _ = &weak;
+                LIVE.with(|live| {
+                    if let Some(ctl) = live.borrow().as_ref().and_then(|weak| weak.upgrade()) {
+                        if ctl.instance == instance {
+                            ctl.identify_busy.set(false);
+                        }
+                    }
+                });
                 let ui = app.global::<InspectorState>();
                 ui.set_identify_busy(false);
                 ui.set_guess(format_guess(result).into());
@@ -615,9 +633,40 @@ impl InspectorCtl {
         } else {
             KeepId::Cull
         };
-        for change in stack_decision(&stack.frames, keep_id) {
-            self.decide(change.id, &mark_patch(&change.values, None));
+        let changes: Vec<(i64, Value)> = stack_decision(&stack.frames, keep_id)
+            .into_iter()
+            .map(|change| (change.id, mark_patch(&change.values, None)))
+            .collect();
+        if changes.is_empty() {
+            return;
         }
+        self.edit_seq.set(self.edit_seq.get().wrapping_add(1));
+        {
+            let mut state = self.state.borrow_mut();
+            state.stamp = None;
+            for (id, patch) in &changes {
+                if let Some(frame) = state.review.frames.iter_mut().find(|frame| frame.id == *id) {
+                    apply_mark_patch(frame, patch);
+                }
+            }
+            let facts = review::build_facts(&state.review);
+            state.keepers = stacks::keeper_ids(&state.review.frames, &facts);
+            state.facts = facts;
+            state.stacks = stacks::build_stacks(
+                &state.review.frames,
+                &state.facts,
+                &state.keepers,
+                &state.review.frames,
+                false,
+            );
+        }
+        if let (Some(exec), Some(app)) = (&self.exec, self.app.upgrade()) {
+            for (id, patch) in changes {
+                let (action, args) = Api::mark_call(id, patch);
+                exec.call(&app, action, args, |_, _| {});
+            }
+        }
+        self.rebuild();
     }
 
     // ── draw ───────────────────────────────────────────────────────────────
@@ -855,14 +904,12 @@ impl InspectorCtl {
             return;
         }
         let job = loaded.row.unwrap_or_else(|| json!({ "id": job_id }));
-        let mut reinstall = false;
-        let mut changed = false;
-        {
+        let (reinstall, changed, job_id_changed) = {
             let mut state = self.state.borrow_mut();
-            let job_id_changed =
-                state.job.get("id").and_then(Value::as_i64) != Some(job_id);
+            let job_id_changed = state.job.get("id").and_then(Value::as_i64) != Some(job_id);
             let kind_changed = loaded.kind != state.kind;
-            reinstall = job_id_changed || kind_changed;
+            let mut reinstall = job_id_changed || kind_changed;
+            let mut changed = false;
             if job_id_changed || state.job != job {
                 state.job = job;
                 changed = true;
@@ -891,6 +938,14 @@ impl InspectorCtl {
                 state.review = loaded.review;
                 changed = true;
             }
+            (reinstall, changed, job_id_changed)
+        };
+        if job_id_changed {
+            self.images.borrow_mut().clear();
+            self.asked.borrow_mut().clear();
+            self.held.borrow_mut().clear();
+            self.tries.borrow_mut().clear();
+            self.retry_at.borrow_mut().clear();
         }
         self.payload_at.set(Instant::now());
         if !changed {
@@ -1375,7 +1430,22 @@ impl InspectorCtl {
                         self.burst_model.set_row_data(at, row);
                     }
                 }
-                self.images.borrow_mut().insert(id, picture.to_image());
+                let mut images = self.images.borrow_mut();
+                images.insert(id, picture.to_image());
+                if images.len() > MAX_IMAGES {
+                    let keep: HashSet<i64> = self.burst_ids.borrow().iter().copied().collect();
+                    let excess = images.len() - MAX_IMAGES;
+                    let drop_ids: Vec<i64> = images
+                        .keys()
+                        .copied()
+                        .filter(|k| *k != id && !keep.contains(k))
+                        .take(excess)
+                        .collect();
+                    for k in drop_ids {
+                        images.remove(&k);
+                        self.asked.borrow_mut().remove(&k);
+                    }
+                }
             }
             ThumbEvent::Failed { id, pending, .. } => {
                 let tries = {

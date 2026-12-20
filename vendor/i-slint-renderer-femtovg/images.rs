@@ -268,15 +268,25 @@ impl TextureCacheKey {
     }
 }
 
+const MAX_IDLE_TEXTURES: usize = 192;
+const MAX_IDLE_BYTES: usize = 64 * 1024 * 1024;
+
+struct CachedTexture<R: femtovg::Renderer + TextureImporter> {
+    texture: Rc<Texture<R>>,
+    last_used: u64,
+}
+
 // Cache used to avoid repeatedly decoding images from disk. Entries with a count
-// of 1 are drained after flushing the renderer commands to the screen.
-pub struct TextureCache<R: femtovg::Renderer + TextureImporter>(
-    HashMap<TextureCacheKey, Rc<Texture<R>>>,
-);
+// of 1 are retained up to a bounded idle budget after flushing renderer commands
+// to the screen, evicting the oldest idle textures while `canvas` is alive.
+pub struct TextureCache<R: femtovg::Renderer + TextureImporter> {
+    entries: HashMap<TextureCacheKey, CachedTexture<R>>,
+    tick: u64,
+}
 
 impl<R: femtovg::Renderer + TextureImporter> Default for TextureCache<R> {
     fn default() -> Self {
-        Self(Default::default())
+        Self { entries: Default::default(), tick: 0 }
     }
 }
 
@@ -288,34 +298,89 @@ impl<R: femtovg::Renderer + TextureImporter> TextureCache<R> {
         cache_key: TextureCacheKey,
         image_create_fn: impl Fn() -> Option<Rc<Texture<R>>>,
     ) -> Option<Rc<Texture<R>>> {
-        Some(match self.0.entry(cache_key) {
-            std::collections::hash_map::Entry::Occupied(existing_entry) => {
-                existing_entry.get().clone()
+        match self.entries.entry(cache_key) {
+            std::collections::hash_map::Entry::Occupied(mut existing_entry) => {
+                self.tick += 1;
+                let entry = existing_entry.get_mut();
+                entry.last_used = self.tick;
+                Some(entry.texture.clone())
             }
             std::collections::hash_map::Entry::Vacant(vacant_entry) => {
                 let new_image = image_create_fn()?;
-                vacant_entry.insert(new_image.clone());
-                new_image
+                self.tick += 1;
+                vacant_entry.insert(CachedTexture {
+                    texture: new_image.clone(),
+                    last_used: self.tick,
+                });
+                Some(new_image)
             }
-        })
+        }
     }
 
     pub(crate) fn drain(&mut self) {
-        self.0.retain(|_, cached_image| {
-            // * Retain images that are used by elements, so that they can be effectively
-            // shared (one image element refers to foo.png, another element is created
-            // and refers to the same -> share).
-            // * Also retain images that are still loading (async HTML), where the size
-            // is not known yet. Otherwise we end up in a loop where an image is not loaded
-            // yet, we report (0, 0) to the layout, the image gets removed here, the closure
-            // still triggers a load and marks the layout as dirt, which loads the
-            // image again, etc.
-            Rc::strong_count(cached_image) > 1 || cached_image.size().is_none()
-        });
+        // * Always retain images that are used by elements, so that they can be effectively
+        // shared (one image element refers to foo.png, another element is created
+        // and refers to the same -> share).
+        // * Always retain images that are still loading (async HTML), where the size
+        // is not known yet. Otherwise we end up in a loop where an image is not loaded
+        // yet, we report (0, 0) to the layout, the image gets removed here, the closure
+        // still triggers a load and marks the layout as dirt, which loads the
+        // image again, etc.
+        // * Retain idle (strong_count == 1) GPU textures up to the bounded budget,
+        // evicting oldest idle entries first while `canvas` is alive.
+        let mut idle_count = 0usize;
+        let mut idle_bytes = 0usize;
+        for entry in self.entries.values() {
+            if Rc::strong_count(&entry.texture) > 1 {
+                continue;
+            }
+            let Some(size) = entry.texture.size() else {
+                continue;
+            };
+            idle_count += 1;
+            idle_bytes = idle_bytes.saturating_add(
+                (size.width as usize)
+                    .saturating_mul(size.height as usize)
+                    .saturating_mul(4),
+            );
+        }
+        if idle_count <= MAX_IDLE_TEXTURES && idle_bytes <= MAX_IDLE_BYTES {
+            return;
+        }
+        let mut idle: Vec<(u64, usize)> = Vec::with_capacity(idle_count);
+        for entry in self.entries.values() {
+            if Rc::strong_count(&entry.texture) > 1 {
+                continue;
+            }
+            let Some(size) = entry.texture.size() else {
+                continue;
+            };
+            let bytes = (size.width as usize)
+                .saturating_mul(size.height as usize)
+                .saturating_mul(4);
+            idle.push((entry.last_used, bytes));
+        }
+        idle.sort_by_key(|(last_used, _)| *last_used);
+        let mut max_evicted: Option<u64> = None;
+        for (last_used, bytes) in idle {
+            if idle_count <= MAX_IDLE_TEXTURES && idle_bytes <= MAX_IDLE_BYTES {
+                break;
+            }
+            max_evicted = Some(last_used);
+            idle_count -= 1;
+            idle_bytes = idle_bytes.saturating_sub(bytes);
+        }
+        if let Some(cutoff) = max_evicted {
+            self.entries.retain(|_, entry| {
+                Rc::strong_count(&entry.texture) > 1
+                    || entry.texture.size().is_none()
+                    || entry.last_used > cutoff
+            });
+        }
     }
 
     pub(crate) fn clear(&mut self) {
-        self.0.clear();
+        self.entries.clear();
     }
 }
 
