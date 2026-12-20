@@ -94,6 +94,14 @@ pub enum CompareKey {
     CycleBox,
 }
 
+/// Loupe's overlay toggles (`O` outlines, `L` labels), handled at the window
+/// root so they still work before the stage `FocusScope` has focus.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoupeKey {
+    Labels,
+    Boxes,
+}
+
 /// One thing a key does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
@@ -125,6 +133,8 @@ pub enum Action {
     SetView(View),
     /// The compare surface's own keys.
     Compare(CompareKey),
+    /// The loupe surface's overlay toggles.
+    Loupe(LoupeKey),
 }
 
 /// Whether a page id names React's `Review` (the shell's id is lowercase).
@@ -225,6 +235,15 @@ pub fn action(press: &Press, scope: &Scope) -> Option<Action> {
             "l" => return Some(Action::Compare(CompareKey::Labels)),
             "o" => return Some(Action::Compare(CompareKey::Boxes)),
             "f" => return Some(Action::Compare(CompareKey::CycleBox)),
+            _ => {}
+        }
+    }
+    if (scope.page == "loupe-demo" || (is_review(scope.page) && scope.view == View::Loupe.id()))
+        && !scope.sheet_open
+    {
+        match key.as_str() {
+            "l" => return Some(Action::Loupe(LoupeKey::Labels)),
+            "o" => return Some(Action::Loupe(LoupeKey::Boxes)),
             _ => {}
         }
     }
@@ -791,9 +810,9 @@ mod tests {
         assert_eq!(action(&press("z"), &review()), None);
         assert_eq!(
             action(
-                &press("l"),
+                &press("z"),
                 &Scope {
-                    view: "loupe",
+                    view: View::Loupe.id(),
                     ..review()
                 }
             ),
@@ -810,6 +829,41 @@ mod tests {
             None,
             "a sheet owns the keys"
         );
+    }
+
+    #[test]
+    fn loupe_keys_toggle_boxes_and_labels_without_stage_focus() {
+        let loupe = Scope {
+            view: View::Loupe.id(),
+            ..review()
+        };
+        assert_eq!(action(&press("o"), &loupe), Some(Action::Loupe(LoupeKey::Boxes)));
+        assert_eq!(action(&press("O"), &loupe), Some(Action::Loupe(LoupeKey::Boxes)));
+        assert_eq!(action(&press("l"), &loupe), Some(Action::Loupe(LoupeKey::Labels)));
+        assert_eq!(action(&press("L"), &loupe), Some(Action::Loupe(LoupeKey::Labels)));
+
+        let demo = Scope {
+            page: "loupe-demo",
+            view: "",
+            ..review()
+        };
+        assert_eq!(action(&press("o"), &demo), Some(Action::Loupe(LoupeKey::Boxes)));
+        assert_eq!(action(&press("l"), &demo), Some(Action::Loupe(LoupeKey::Labels)));
+
+        assert_eq!(action(&press("o"), &review()), None);
+        assert_eq!(action(&press("l"), &review()), None);
+        assert_eq!(
+            action(
+                &press("o"),
+                &Scope {
+                    sheet_open: true,
+                    ..loupe
+                }
+            ),
+            None
+        );
+        assert_eq!(action(&command("o"), &loupe), None);
+        assert_eq!(action(&command("l"), &loupe), None);
     }
 
     #[test]

@@ -1212,8 +1212,10 @@ pub(crate) fn rate_detection(det: &detect::Detection, c: &DetectCtx) -> Option<S
     // A foreground edge crossed over the body -- a fence, armco, pole or
     // marshal in front -- is not the car, whether the foreground is sharp or
     // defocused. The pan flag is the legitimate exception: there the subject
-    // is sharp and the background is the smear.
-    if !focus.panning && sharpness::obstructed(grey, Some(det.bbox)) == Some(true) {
+    // is sharp and the background is the smear. Rectangular person boxes
+    // naturally include bokeh corners and handheld gear, so skip them.
+    if kind != "person" && !focus.panning && sharpness::obstructed(grey, Some(det.bbox)) == Some(true)
+    {
         focus.score = focus.score.min(flaw::OBSTRUCTION_CAP);
     }
     let rating = focus.score;
@@ -1498,7 +1500,7 @@ pub fn cull_frame_live(
         .collect();
     // Exposure on the main subject, so a backlit rider's clipped whites are
     // told from a blown sky. A frame the focus area rates is of that area.
-    let subject_box = flaw::subject_box(
+    let subject_region = flaw::subject_box(
         match (af_sharpness, af) {
             (Some(_), Some(af)) => Some([
                 af.area[0] / fw as f64,
@@ -1511,14 +1513,14 @@ pub fn cull_frame_live(
         subjects
             .iter()
             .filter(|s| !s.bystander && s.region_type != "face" && s.region_type != "eye")
-            .map(|s| s.bbox),
+            .map(|s| (s.region_type, s.bbox)),
         (fw, fh),
     );
-    let exposure = Some(exposure::measure(&image, subject_box));
+    let exposure = Some(exposure::measure(&image, subject_region.map(|s| s.bbox)));
     // The frame's own fault is judged from the same numbers a re-score stores
     // and re-reads (`flaw`), so nothing in focus anywhere, or a blown or
     // crushed frame, cannot be rated high by any of the paths above.
-    let census = flaw::census(&grey, exposure.as_ref(), subject_box, detected_panning);
+    let census = flaw::census(&grey, exposure.as_ref(), subject_region, detected_panning);
     let frame_flaw = flaw::judge(
         &census,
         exposure.as_ref().map(|e| e.shadow_clip),

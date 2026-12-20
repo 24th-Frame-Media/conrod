@@ -133,38 +133,43 @@ component StagePill inherits Rectangle {
     in property <bool> on: false;
     callback clicked();
     height: 24px;
-    width: words.preferred-width + (root.shortcut == "" ? 0px : 8px + keycap.preferred-width) + 16px;
+    width: row.preferred-width;
     border-radius: 12px;
     background: ta.pressed ? Theme.pressed : ta.has-hover ? Theme.hover : #000000b3;
     border-width: root.on ? 1px : 0px;
     border-color: Theme.accent;
-    accessible-role: button;
-    accessible-label: root.text;
-    words := Text {
-        x: 8px;
-        y: 0;
-        height: parent.height;
-        text: root.text;
-        color: root.on ? Theme.accent : #ffffff;
-        font-size: Theme.font-xs;
-        font-weight: Theme.weight-medium;
-        vertical-alignment: center;
+    row := HorizontalLayout {
+        padding-left: 8px;
+        padding-right: root.shortcut == "" ? 8px : 6px;
+        spacing: 6px;
+        alignment: center;
+        cross-axis-alignment: center;
+        Text {
+            accessible-role: none;
+            text: root.text;
+            color: root.on ? Theme.accent : #ffffff;
+            font-size: Theme.font-xs;
+            font-weight: Theme.weight-medium;
+            vertical-alignment: center;
+        }
+        if root.shortcut != "": Keycap {
+            text: root.shortcut;
+            cap-height: 14px;
+            pad: 4px;
+            font-size: 10px;
+            weight: Theme.weight-regular;
+            ink: #ffffffd9;
+            plate: #ffffff1f;
+            line: transparent;
+            line-width: 0px;
+        }
     }
-    keycap := Keycap {
-        x: words.x + words.preferred-width + 8px;
-        y: (parent.height - self.height) / 2;
-        text: root.shortcut;
-        cap-height: 16px;
-        pad: 0px;
-        font-size: 10px;
-        weight: Theme.weight-regular;
-        ink: #ffffffa0;
-        plate: transparent;
-        line: transparent;
-        line-width: 0px;
-    }
-    ta := TouchArea {
+    ta := TipArea {
+        words: root.shortcut == "" ? root.text : root.text + " (" + root.shortcut + ")";
         mouse-cursor: MouseCursor.pointer;
+        accessible-role: button;
+        accessible-label: root.text;
+        accessible-description: root.shortcut == "" ? "" : @tr("Shortcut {}", root.shortcut);
         clicked => { root.clicked(); }
     }
 }

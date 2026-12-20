@@ -271,7 +271,7 @@ pub(crate) fn remeasure_pixels(
                                 .map_err(err)?;
                             }
                             if m.af_present {
-                                write_af_call(&tx, id, m.af_sharpness)?;
+                                write_af_call(&tx, id, m.af_sharpness, m.af_parks_vehicles)?;
                             }
                             tx.commit().map_err(err)
                         })();
@@ -300,7 +300,12 @@ pub(crate) fn remeasure_pixels(
 /// marks this rule made (`af_bystander` 1) are ever taken back, and a detection
 /// a person has marked or unmarked (`af_bystander` 0, or a bystander set before
 /// this rule existed) is never touched, so hand work survives a re-measure.
-fn write_af_call(tx: &rusqlite::Connection, image: i64, subject: Option<f64>) -> Result<()> {
+fn write_af_call(
+    tx: &rusqlite::Connection,
+    image: i64,
+    subject: Option<f64>,
+    park_vehicles: bool,
+) -> Result<()> {
     tx.execute(
         "UPDATE images SET af_sharpness=? WHERE id=?",
         params![subject, image],
@@ -310,6 +315,20 @@ fn write_af_call(tx: &rusqlite::Connection, image: i64, subject: Option<f64>) ->
         tx.execute(
             "UPDATE detections SET bystander=1,af_bystander=1,cull_reason=NULL \
              WHERE image_id=? AND af_bystander IS NULL AND COALESCE(bystander,0)=0",
+            [image],
+        )
+        .map_err(err)?;
+    } else if park_vehicles {
+        tx.execute(
+            "UPDATE detections SET bystander=0,af_bystander=NULL \
+             WHERE image_id=? AND af_bystander=1 AND COALESCE(region_type,'vehicle')<>'vehicle'",
+            [image],
+        )
+        .map_err(err)?;
+        tx.execute(
+            "UPDATE detections SET bystander=1,af_bystander=1,cull_reason=NULL \
+             WHERE image_id=? AND COALESCE(region_type,'vehicle')='vehicle' \
+             AND af_bystander IS NULL AND COALESCE(bystander,0)=0",
             [image],
         )
         .map_err(err)?;
@@ -355,16 +374,20 @@ pub(crate) fn measure_af_frames(
     )?;
     let stored = rows(
         &lock(&d.reader),
-        "SELECT d.image_id, d.x1, d.y1, d.x2, d.y2 FROM detections d JOIN images i ON i.id=d.image_id \
+        "SELECT d.image_id, d.x1, d.y1, d.x2, d.y2, COALESCE(d.region_type,'vehicle') AS region, \
+         COALESCE(d.cls,'') AS cls FROM detections d JOIN images i ON i.id=d.image_id \
          WHERE i.job_id=? AND COALESCE(d.region_type,'vehicle') IN ('vehicle','person')",
         [job],
     )?;
-    let mut boxes: HashMap<i64, Vec<[f64; 4]>> = HashMap::new();
+    let mut dets: HashMap<i64, Vec<afsubject::Detection<'_>>> = HashMap::new();
     for s in &stored {
-        boxes
-            .entry(s["image_id"].as_i64().unwrap_or_default())
+        dets.entry(s["image_id"].as_i64().unwrap_or_default())
             .or_default()
-            .push(["x1", "y1", "x2", "y2"].map(|k| s[k].as_f64().unwrap_or_default()));
+            .push(afsubject::Detection {
+                region_type: s["region"].as_str().unwrap_or("vehicle"),
+                class: s["cls"].as_str().unwrap_or(""),
+                bbox: ["x1", "y1", "x2", "y2"].map(|k| s[k].as_f64().unwrap_or_default()),
+            });
     }
     // (id, frame, whether the geometry makes the AF area a candidate subject).
     let mut to_read = Vec::new();
@@ -387,20 +410,21 @@ pub(crate) fn measure_af_frames(
         let frac =
             ["af_x1", "af_y1", "af_x2", "af_y2"].map(|key| row[key].as_f64().unwrap_or_default());
         let area = [frac[0] * w, frac[1] * h, frac[2] * w, frac[3] * h];
-        let held = boxes.get(&id).map_or(&[][..], Vec::as_slice);
+        let held_dets = dets.get(&id).map_or(&[][..], Vec::as_slice);
+        let held: Vec<[f64; 4]> = held_dets.iter().map(|d| d.bbox).collect();
+        let af_area = afsubject::FocusArea { area, kind };
         // A grid's union is stored like a point's box; the makernote says which
         // it is, so the gate can be applied here as at scan time.
         let candidate = w > 0.0
             && h > 0.0
-            && afsubject::geometry(
-                afsubject::FocusArea { area, kind },
-                (w as usize, h as usize),
-                held,
-            ) == Some(true);
+            && afsubject::geometry(af_area, (w as usize, h as usize), &held) == Some(true);
         if candidate {
             to_read.push((id, row, frac));
         } else {
-            not_subject.push(id);
+            let park_vehicles = w > 0.0
+                && h > 0.0
+                && afsubject::af_parks_vehicles(Some(af_area), (w as usize, h as usize), held_dets);
+            not_subject.push((id, park_vehicles));
         }
     }
     let total = to_read.len() as u64;
@@ -423,16 +447,16 @@ pub(crate) fn measure_af_frames(
     let db = lock(&d.db);
     let tx = db.unchecked_transaction().map_err(err)?;
     let (mut measured, mut unread) = (0, 0);
-    for id in &not_subject {
-        write_af_call(&tx, *id, None)?;
+    for &(id, park_vehicles) in &not_subject {
+        write_af_call(&tx, id, None, park_vehicles)?;
     }
     for (id, result) in &results {
         match result {
             Ok(Some(score)) => {
                 measured += 1;
-                write_af_call(&tx, *id, Some(*score))?;
+                write_af_call(&tx, *id, Some(*score), false)?;
             }
-            Ok(None) => write_af_call(&tx, *id, None)?,
+            Ok(None) => write_af_call(&tx, *id, None, false)?,
             Err(_) => unread += 1,
         }
     }
@@ -494,6 +518,9 @@ struct Measures {
     /// The AF box's rating when it is the frame's subject; `None` when a
     /// detection holds it or it is unusable.
     af_sharpness: Option<f64>,
+    /// True when the AF box landed on a standalone person (not a rider on a
+    /// bike), so vehicles in the frame are parked as bystanders.
+    af_parks_vehicles: bool,
     /// What the pixels add up to in absolute terms (`flaw::census`), read from
     /// the same exposure subject the scan reads it on.
     census: crate::flaw::Census,
@@ -588,6 +615,15 @@ fn measure_frame(
     // The same area may rescue the frame, but only a big enough one may be a
     // detected subject's second opinion.
     let af_opinion = af.and_then(|af| afsubject::opinion(af, (fw, fh), &boxes));
+    let dets: Vec<afsubject::Detection<'_>> = subjects
+        .iter()
+        .map(|s| afsubject::Detection {
+            region_type: s["region"].as_str().unwrap_or("vehicle"),
+            class: s["cls"].as_str().unwrap_or(""),
+            bbox: ["x1", "y1", "x2", "y2"].map(|k| s[k].as_f64().unwrap_or_default()),
+        })
+        .collect();
+    let af_parks_vehicles = afsubject::af_parks_vehicles(af, (fw, fh), &dets);
     let strictness = cfg.effective_blur();
     let mut out = Vec::new();
     let mut unmeasured = Vec::new();
@@ -648,8 +684,12 @@ fn measure_frame(
                     && conrod_vision::streaks::background_streaks(&grey, bbox)
                         .is_some_and(|s| s >= conrod_vision::streaks::PAN_COHERENCE);
                 // As the scan caps it: a foreground edge crossed over the body
-                // is obstruction, not a sharp car. A held pan is not.
-                if !focus.panning && sharpness::obstructed(&grey, Some(bbox)) == Some(true) {
+                // is obstruction, not a sharp car. A held pan or a person box
+                // (bokeh corners, handheld gear) is not.
+                if region != "person"
+                    && !focus.panning
+                    && sharpness::obstructed(&grey, Some(bbox)) == Some(true)
+                {
                     focus.score = focus.score.min(crate::flaw::OBSTRUCTION_CAP);
                 }
                 Some(focus)
@@ -664,7 +704,8 @@ fn measure_frame(
         };
         // As the scan stores it: without a model the hand-built score is the score.
         focus.heuristic = focus.score;
-        if focus.panning && matches!(region, "vehicle" | "person") {
+        let parked_by_af = af_parks_vehicles && region == "vehicle";
+        if !parked_by_af && focus.panning && matches!(region, "vehicle" | "person") {
             panning = true;
         }
         out.push((id, focus));
@@ -691,7 +732,7 @@ fn measure_frame(
         .flatten();
     // The scan's own exposure subject: the focus area when it is the subject,
     // else the largest vehicle or person the scan kept (a bystander never is).
-    let subject_box = crate::flaw::subject_box(
+    let subject_region = crate::flaw::subject_box(
         match (af_sharpness, af) {
             (Some(_), Some(af)) => Some([
                 af.area[0] / fw as f64,
@@ -704,16 +745,21 @@ fn measure_frame(
         subjects
             .iter()
             .filter(|s| {
-                matches!(
-                    s["region"].as_str().unwrap_or("vehicle"),
-                    "vehicle" | "person"
-                ) && s["bystander"].as_i64() != Some(1)
+                let region = s["region"].as_str().unwrap_or("vehicle");
+                matches!(region, "vehicle" | "person")
+                    && s["bystander"].as_i64() != Some(1)
+                    && !(af_parks_vehicles && region == "vehicle")
             })
-            .map(|s| ["x1", "y1", "x2", "y2"].map(|k| s[k].as_f64().unwrap_or_default())),
+            .map(|s| {
+                (
+                    s["region"].as_str().unwrap_or("vehicle"),
+                    ["x1", "y1", "x2", "y2"].map(|k| s[k].as_f64().unwrap_or_default()),
+                )
+            }),
         (fw, fh),
     );
-    let exposure = conrod_vision::exposure::measure(&image, subject_box);
-    let census = crate::flaw::census(&grey, Some(&exposure), subject_box, panning);
+    let exposure = conrod_vision::exposure::measure(&image, subject_region.map(|s| s.bbox));
+    let census = crate::flaw::census(&grey, Some(&exposure), subject_region, panning);
     Ok(Measures {
         subjects: out,
         unmeasured,
@@ -722,6 +768,7 @@ fn measure_frame(
         pan_share,
         af_present,
         af_sharpness,
+        af_parks_vehicles,
         census,
         shadow_clip: exposure.shadow_clip,
     })
@@ -2109,10 +2156,10 @@ mod tests {
         let boxes = subjects
             .iter()
             .filter(|s| !s.bystander && s.region_type != "face" && s.region_type != "eye")
-            .map(|s| s.bbox);
-        let subject_box = crate::flaw::subject_box(None, boxes, (grey.width, grey.height));
-        let exposure = conrod_vision::exposure::measure(&image, subject_box);
-        let census = crate::flaw::census(&grey, Some(&exposure), subject_box, false);
+            .map(|s| (s.region_type, s.bbox));
+        let subject_region = crate::flaw::subject_box(None, boxes, (grey.width, grey.height));
+        let exposure = conrod_vision::exposure::measure(&image, subject_region.map(|s| s.bbox));
+        let census = crate::flaw::census(&grey, Some(&exposure), subject_region, false);
         let flaw = crate::flaw::judge(
             &census,
             Some(exposure.shadow_clip),

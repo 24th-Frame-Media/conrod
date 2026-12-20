@@ -126,34 +126,49 @@ pub struct Census {
     pub obstructed: Option<bool>,
 }
 
+/// The main subject region judged for exposure, detail edges, and obstruction,
+/// as fractions of the upright frame (`0..1`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SubjectRegion {
+    pub bbox: [f64; 4],
+    /// True when this region came from a `person` detection. Rectangular person
+    /// boxes naturally include bokeh background corners and handheld gear, so
+    /// the obstruction grid check is skipped for them.
+    pub is_person: bool,
+}
+
 /// The region a frame's exposure is judged on, as fractions of the upright
 /// frame: the camera's focus area when it is the frame's subject (`af`, already
 /// fractions), else the largest of the frame's own subjects (`boxes`: the
-/// non-bystander vehicles and people, in frame pixels), else `None` (the whole
-/// frame). One function for the scan and a re-score, so they judge the same
-/// region.
-pub fn subject_box(
+/// non-bystander vehicles and people as `(region_type, bbox)` in frame pixels),
+/// else `None` (the whole frame). One function for the scan and a re-score, so
+/// they judge the same region.
+pub fn subject_box<'a>(
     af: Option<[f64; 4]>,
-    boxes: impl IntoIterator<Item = [f64; 4]>,
+    boxes: impl IntoIterator<Item = (&'a str, [f64; 4])>,
     frame: (usize, usize),
-) -> Option<[f64; 4]> {
-    if af.is_some() {
-        return af;
+) -> Option<SubjectRegion> {
+    if let Some(bbox) = af {
+        return Some(SubjectRegion {
+            bbox,
+            is_person: false,
+        });
     }
     let (fw, fh) = (frame.0 as f64, frame.1 as f64);
     boxes
         .into_iter()
-        .max_by(|a, b| {
+        .max_by(|(_, a), (_, b)| {
             let area = |b: &[f64; 4]| (b[2] - b[0]) * (b[3] - b[1]);
             area(a).total_cmp(&area(b))
         })
-        .map(|b| {
-            [
+        .map(|(region_type, b)| SubjectRegion {
+            bbox: [
                 b[0].max(0.0) / fw,
                 b[1].max(0.0) / fh,
                 b[2].min(fw) / fw,
                 b[3].min(fh) / fh,
-            ]
+            ],
+            is_person: region_type == "person",
         })
 }
 
@@ -162,7 +177,7 @@ pub fn subject_box(
 pub fn census(
     grey: &Gray,
     exposure: Option<&Exposure>,
-    subject: Option<[f64; 4]>,
+    subject: Option<SubjectRegion>,
     panning: bool,
 ) -> Census {
     // The cap is stated at the 6000 px reference edge; here it is in this frame's pixels.
@@ -184,7 +199,11 @@ pub fn census(
     // at native size before calling the frame empty. A smeared subject draws
     // none there either.
     if edges.is_some_and(|n| n < DETAIL_MIN_EDGES) {
-        if let Some([x0, y0, x1, y1]) = subject {
+        if let Some(SubjectRegion {
+            bbox: [x0, y0, x1, y1],
+            ..
+        }) = subject
+        {
             let (fw, fh) = (grey.width as f64, grey.height as f64);
             let crop = crate::crop_gray(grey, [x0 * fw, y0 * fh, x1 * fw, y1 * fh]);
             if crop.width >= 16 && crop.height >= 16 {
@@ -200,11 +219,14 @@ pub fn census(
         white_clip: exposure.map(|e| e.white_clip),
         black_clip: exposure.map(|e| e.black_clip),
         // A held pan is a sharp subject over a smeared background; a sharp
-        // rail in front of it is the pan, not obstruction.
+        // rail in front of it is the pan, not obstruction. Rectangular person
+        // boxes likewise include bokeh background corners and handheld gear
+        // that trip the obstruction check on sharp portraits.
         obstructed: if panning {
             None
         } else {
-            subject.and_then(|b| {
+            subject.filter(|s| !s.is_person).and_then(|s| {
+                let b = s.bbox;
                 let (w, h) = (grey.width as f64, grey.height as f64);
                 conrod_vision::sharpness::obstructed(
                     grey,
@@ -596,12 +618,15 @@ mod tests {
         let seen = census(
             &sky,
             None,
-            Some([
-                1380.0 / 3000.0,
-                880.0 / 2000.0,
-                1480.0 / 3000.0,
-                950.0 / 2000.0,
-            ]),
+            Some(SubjectRegion {
+                bbox: [
+                    1380.0 / 3000.0,
+                    880.0 / 2000.0,
+                    1480.0 / 3000.0,
+                    950.0 / 2000.0,
+                ],
+                is_person: false,
+            }),
             false,
         );
         assert!(
@@ -698,6 +723,45 @@ mod tests {
         assert_eq!(
             judge(&c, Some(crushed.shadow_clip), &cfg(), &mix, false),
             Some(Flaw::Underexposed)
+        );
+    }
+
+    #[test]
+    fn obstruction_check_is_skipped_for_person_subjects_and_kept_for_vehicles() {
+        // Synthetic frame: sharp textured left stripe inside the subject box
+        // and smooth blurred right side, so sharpness::obstructed returns Some(_).
+        let scene = grey_scene(1200, 800, |x, y| {
+            if (200..350).contains(&x) && (100..700).contains(&y) {
+                if ((x / 4) + (y / 4)) % 2 == 0 {
+                    30
+                } else {
+                    230
+                }
+            } else {
+                // Smooth low-frequency gradient (defocused area).
+                128u8.saturating_add(((x / 40) % 10) as u8)
+            }
+        });
+        let bbox = [200.0, 100.0, 1000.0, 700.0];
+        let person = subject_box(None, [("person", bbox)], (1200, 800)).unwrap();
+        assert!(person.is_person);
+        let person_census = census(&scene, None, Some(person), false);
+        assert_eq!(
+            person_census.obstructed, None,
+            "person subjects skip obstruction grid check"
+        );
+
+        let vehicle = subject_box(None, [("vehicle", bbox)], (1200, 800)).unwrap();
+        assert!(!vehicle.is_person);
+        let vehicle_census = census(&scene, None, Some(vehicle), false);
+        assert_eq!(
+            vehicle_census.obstructed,
+            conrod_vision::sharpness::obstructed(&scene, Some(bbox)),
+            "vehicle subjects keep obstruction check"
+        );
+        assert!(
+            vehicle_census.obstructed.is_some(),
+            "vehicle obstruction check actually ran"
         );
     }
 }

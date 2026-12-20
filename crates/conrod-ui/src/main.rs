@@ -2511,6 +2511,13 @@ fn install_hotkeys(app: &App, shell: Rc<RefCell<ShellState>>) {
                     hotkeys::CompareKey::CycleBox => compare.invoke_cycle_box(),
                 }
             }
+            hotkeys::Action::Loupe(key) => {
+                let loupe = app.global::<LoupeState>();
+                match key {
+                    hotkeys::LoupeKey::Boxes => loupe.invoke_toggle_boxes(),
+                    hotkeys::LoupeKey::Labels => loupe.invoke_toggle_labels(),
+                }
+            }
             // The Review surface's own verbs: forwarded with the row's name and
             // argument, for the screen that owns the frames.
             hotkeys::Action::NextBurst(delta) => {
