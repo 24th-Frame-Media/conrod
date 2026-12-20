@@ -87,9 +87,12 @@ export global StacksState {
     in-out property <length> viewport-height: 800px;
     in-out property <bool> bar-awake: false;
 
-    // The open stack's drawer.
+    // The open stack's drawer and cover card geometry.
     in-out property <bool> expanded-shown: false;
     in-out property <length> expanded-top: 0px;
+    in-out property <length> expanded-card-x: 0px;
+    in-out property <length> expanded-card-w: 0px;
+    in-out property <length> expanded-card-bottom: 0px;
     /// Measured from the drawer's preferred height, never a fixed guess.
     in-out property <length> expanded-height: 320px;
     in-out property <string> expanded-head: "";
@@ -177,6 +180,7 @@ component MarkPill inherits Rectangle {
 // picture for those edges, so a row of singles and bursts lines up.
 component StackCard inherits Rectangle {
     in property <StackCardData> card;
+    in property <bool> dimmed: false;
     callback toggled();
     callback opened();
     callback decided(bool);
@@ -187,7 +191,10 @@ component StackCard inherits Rectangle {
     width: root.card.width;
     height: root.card.height;
     visible: root.card.index >= 0 && root.card.width > 0px;
-    background: transparent;
+    background: root.card.open ? Theme.surface : transparent;
+    border-radius: Theme.radius-md;
+    border-width: root.card.open ? 1.5px : 0px;
+    border-color: root.card.open ? Theme.accent.with-alpha(0.40) : transparent;
     accessible-role: button;
     accessible-label: root.card.title
         + (root.card.subtitle != "" ? " · " + root.card.subtitle : "")
@@ -195,20 +202,50 @@ component StackCard inherits Rectangle {
     accessible-description: root.card.culled-text != "" ? root.card.culled-text : root.card.low-stars;
     accessible-action-default => { root.toggled(); }
 
-    ThumbCell {
-        width: root.width;
-        height: root.height;
-        cell-width: root.width;
-        reserve: StacksState.reserve;
-        picture-height: root.height - StacksState.reserve;
-        thumb: root.card.thumb;
-        selected: root.card.selected && !root.card.open;
-        focused: false;
-        clicked(_, _) => { root.toggled(); }
-        opened => { root.opened(); }
-        keep => { root.decided(true); }
-        cull => { root.decided(false); }
-        pick => { root.picked(); }
+    if root.card.open: TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.toggled(); }
+    }
+
+    // When open, inset inside the joined accent frame and clip out the
+    // collapsed burst paper edges so the top border is unbroken and the
+    // surface footer meets the bridge cleanly.
+    Rectangle {
+        x: root.card.open ? 6px : 0px;
+        y: root.card.open ? 6px : 0px;
+        width: root.card.open ? max(0px, root.width - 12px) : root.width;
+        height: root.card.open ? max(0px, root.height - 16px) : root.height;
+        clip: root.card.open;
+        ThumbCell {
+            width: parent.width;
+            height: parent.height;
+            cell-width: parent.width;
+            reserve: root.card.open ? 0px : StacksState.reserve;
+            picture-height: root.card.open ? parent.height : parent.height - StacksState.reserve;
+            thumb: root.card.thumb;
+            selected: root.card.selected && !root.card.open;
+            focused: false;
+            clicked(_, _) => { root.toggled(); }
+            opened => { root.opened(); }
+            keep => { root.decided(true); }
+            cull => { root.decided(false); }
+            pick => { root.picked(); }
+        }
+    }
+
+    // FBO-free scrim over non-expanded siblings while preserving click/hover.
+    if root.dimmed: Rectangle {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        border-radius: Theme.radius-md;
+        background: Theme.sheet.with-alpha(dim-ta.has-hover ? 0.22 : 0.55);
+        dim-ta := TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            clicked => { root.toggled(); }
+            double-clicked => { root.opened(); }
+        }
     }
 }
 
@@ -216,10 +253,8 @@ component StackCard inherits Rectangle {
 // buttons, and the burst in shooting order.
 component StackExpanded inherits Rectangle {
     callback measured(length);
-    in property <length> sheet-width;
-    in property <length> sheet-height;
 
-    property <length> room: max(0px, root.sheet-width - 2 * (Theme.space-4 + Theme.space-3));
+    property <length> room: max(0px, self.width - 2 * Theme.space-3);
     property <length> frame-width: min(root.room, StacksState.strip-item-width);
     property <bool> has-heading: StacksState.expanded-head != ""
         || StacksState.expanded-note != "" || StacksState.expanded-hint != "";
@@ -228,7 +263,6 @@ component StackExpanded inherits Rectangle {
     x: Theme.space-4;
     y: StacksState.expanded-top;
     visible: StacksState.expanded-shown;
-    width: min(root.room, max(560px, strip.content-width)) + 2 * Theme.space-3;
     height: body.preferred-height;
     /// The drawer's content height, fed back to the layout.
     // Closing resets the host's row reservation. Re-measure even if the next
@@ -236,8 +270,8 @@ component StackExpanded inherits Rectangle {
     out property <length> wanted-height: StacksState.expanded-shown ? body.preferred-height : 0px;
     border-radius: Theme.radius-md;
     background: Theme.surface;
-    border-width: 1px;
-    border-color: Theme.border;
+    border-width: 1.5px;
+    border-color: Theme.accent.with-alpha(0.40);
 
     body := VerticalLayout {
         padding: Theme.space-3;
@@ -411,6 +445,7 @@ export component StackGrid inherits Rectangle {
             height: parent.height;
             for card in StacksState.cards: StackCard {
                 card: card;
+                dimmed: StacksState.expanded-shown && !card.open;
                 toggled => { keys.focus(); StacksState.card-toggled(card.index); }
                 opened => { keys.focus(); StacksState.card-opened(card.lead-id); }
                 decided(keep) => { keys.focus(); StacksState.decided(card.lead-id, keep); }
@@ -419,9 +454,42 @@ export component StackGrid inherits Rectangle {
         }
 
         StackExpanded {
-            sheet-width: sheet.width;
-            sheet-height: sheet.height;
+            width: root.cards-width;
             measured(h) => { StacksState.expanded-measured(h); }
+        }
+
+        // Seamless bridge joining the expanded cover card to the drawer below.
+        if StacksState.expanded-shown && StacksState.expanded-card-w > 0px: Rectangle {
+            property <bool> left-flush: StacksState.expanded-card-x < 2px;
+            property <bool> right-flush: StacksState.expanded-card-x + StacksState.expanded-card-w > root.cards-width - 2px;
+            property <length> base-h: (StacksState.expanded-top - StacksState.expanded-card-bottom) + 10px;
+            x: Theme.space-4 + StacksState.expanded-card-x;
+            width: StacksState.expanded-card-w;
+            y: StacksState.expanded-card-bottom - 8px;
+            height: self.base-h + (self.left-flush || self.right-flush ? Theme.radius-md : 0px);
+            background: transparent;
+
+            Rectangle {
+                x: 1.5px;
+                width: max(0px, parent.width - 3px);
+                y: 0px;
+                height: parent.height;
+                background: Theme.surface;
+            }
+            Rectangle {
+                x: 0px;
+                width: 1.5px;
+                y: 0px;
+                height: parent.left-flush ? parent.height : parent.base-h - 0.5px;
+                background: Theme.accent.with-alpha(0.40);
+            }
+            Rectangle {
+                x: parent.width - 1.5px;
+                width: 1.5px;
+                y: 0px;
+                height: parent.right-flush ? parent.height : parent.base-h - 0.5px;
+                background: Theme.accent.with-alpha(0.40);
+            }
         }
 
         if StacksState.count == 0: Text {

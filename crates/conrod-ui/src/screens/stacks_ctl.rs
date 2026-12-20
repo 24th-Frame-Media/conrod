@@ -331,6 +331,11 @@ impl StacksCtl {
         state.set_card_height(self.card_height(card_width));
         state.set_reserve(RESERVE);
         state.set_strip_item_width(card_width);
+        if self.expanded_stack().is_none() {
+            state.set_expanded_card_x(0.0);
+            state.set_expanded_card_w(0.0);
+            state.set_expanded_card_bottom(0.0);
+        }
     }
 
     fn card_width(&self, layout: &StackLayout) -> f32 {
@@ -751,11 +756,28 @@ impl StacksCtl {
         let Some(app) = self.app.upgrade() else { return false };
         let state = app.global::<StacksState>();
         let top = layout.expanded_top as f32 - self.scroll.get();
-        let shown = self.expanded.borrow().is_some()
+        let expanded = self.expanded_stack();
+        let shown = expanded.is_some()
             && top + self.expanded_height.get() > -200.0
             && top < self.height.get() + 200.0;
         state.set_expanded_top(top);
         state.set_expanded_shown(shown);
+        if let Some(index) = expanded.filter(|_| self.width.get() > 0.0) {
+            let cols = layout.cols.max(1);
+            let col = index % cols;
+            let row = index / cols;
+            let card_width = self.card_width(layout);
+            let card_height = self.card_height(card_width);
+            state.set_expanded_card_x(col as f32 * (card_width + GAP));
+            state.set_expanded_card_w(card_width);
+            state.set_expanded_card_bottom(
+                layout.row_top(row) as f32 - self.scroll.get() + card_height,
+            );
+        } else {
+            state.set_expanded_card_x(0.0);
+            state.set_expanded_card_w(0.0);
+            state.set_expanded_card_bottom(0.0);
+        }
         shown
     }
 
@@ -770,6 +792,9 @@ impl StacksCtl {
             self.strip_ids.borrow_mut().clear();
             state.set_expanded_top(0.0);
             state.set_expanded_shown(false);
+            state.set_expanded_card_x(0.0);
+            state.set_expanded_card_w(0.0);
+            state.set_expanded_card_bottom(0.0);
             return;
         };
         // Only when the strip is in view (200 px of grace, as React).
