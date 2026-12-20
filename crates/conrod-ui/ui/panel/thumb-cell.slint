@@ -104,6 +104,8 @@ export struct Thumb {
     status: string,
     chips: ThumbChips,
     card: CardMeta,
+    /// Lightroom rating-driven colour label tint (transparent for none).
+    label-color: color,
 }
 
 /// One cell of the grid's window: the browser's row it shows, and that row.
@@ -486,6 +488,16 @@ export component ThumbCell inherits Rectangle {
                     clicked => { root.pick(); }
                 }
             }
+        }
+
+        // Lightroom colour label bar along the bottom edge, clipped cleanly
+        // inside `face`'s rounded bottom corners.
+        if thumb.label-color != transparent: Rectangle {
+            x: 0;
+            y: parent.height - 3px;
+            width: parent.width;
+            height: 3px;
+            background: thumb.label-color;
         }
     }
 

@@ -103,8 +103,13 @@ export global InspectorState {
     /// was kept for this frame.
     in-out property <string> classifier-line: "";
     in-out property <[InspectorRow]> detail-rows;
+    /// Lightroom rating-driven colour label id ("blue", "green", "yellow",
+    /// "red", "purple", or "") and its display name.
+    in-out property <string> label-id: "";
+    in-out property <string> label-name: "";
     in-out property <string> taste-line: "";
     in-out property <string> path: "";
+    in-out property <bool> greycard-available: false;
     in-out property <string> error: "";
     // Subjects tab.
     in-out property <bool> show-identify: true;
@@ -128,6 +133,7 @@ export global InspectorState {
     callback stars-picked(int);
     callback clear-clicked();
     callback identify-clicked();
+    callback open-in-greycard();
     callback burst-keep-clicked();
     callback burst-cull-clicked();
     callback burst-frame-picked(int);
@@ -589,6 +595,40 @@ export component InspectorPanel inherits Rectangle {
                         SectionHead {
                             text: @tr("Details");
                         }
+                        if InspectorState.label-name != "": HorizontalLayout {
+                            spacing: Theme.space-4;
+                            Text {
+                                min-width: 72px;
+                                preferred-width: 72px;
+                                text: @tr("Label");
+                                color: Theme.text-muted;
+                                font-size: Theme.font-xs;
+                                vertical-alignment: center;
+                            }
+                            HorizontalLayout {
+                                horizontal-stretch: 1;
+                                alignment: end;
+                                spacing: Theme.space-1;
+                                cross-axis-alignment: center;
+                                Rectangle {
+                                    width: 8px;
+                                    height: 8px;
+                                    border-radius: 4px;
+                                    background: InspectorState.label-id == "blue" ? Theme.label-blue
+                                        : InspectorState.label-id == "green" ? Theme.label-green
+                                        : InspectorState.label-id == "yellow" ? Theme.label-yellow
+                                        : InspectorState.label-id == "red" ? Theme.label-red
+                                        : Theme.label-purple;
+                                }
+                                Text {
+                                    text: InspectorState.label-name;
+                                    color: Theme.text;
+                                    font-size: Theme.font-xs;
+                                    font-family: Theme.font-mono;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
                         for row in InspectorState.detail-rows: HorizontalLayout {
                             spacing: Theme.space-4;
                             Text {
@@ -644,6 +684,16 @@ export component InspectorPanel inherits Rectangle {
                             }
                             TipArea {
                                 words: InspectorState.path;
+                            }
+                        }
+                        if InspectorState.greycard-available && InspectorState.path != "": HorizontalLayout {
+                            alignment: start;
+                            Button {
+                                horizontal-stretch: 0;
+                                text: @tr("Open in Greycard");
+                                kind: ButtonKind.ghost;
+                                tip: @tr("Open this photo in Greycard");
+                                clicked => { InspectorState.open-in-greycard(); }
                             }
                         }
                         if InspectorState.error != "": Text {

@@ -472,6 +472,18 @@ pub struct CorruptSettings {
     pub error: String,
 }
 
+fn default_high_star_label() -> String {
+    "Green".into()
+}
+
+fn default_mid_star_label() -> String {
+    "Yellow".into()
+}
+
+fn default_low_star_label() -> String {
+    "Red".into()
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -621,6 +633,15 @@ pub struct Settings {
     pub cull_exposure: bool,
     pub mark_burst_picks: bool,
     pub pick_label: String,
+    /// Colour label for 4–5 star frames ("Green" by default).
+    #[serde(default = "default_high_star_label")]
+    pub high_star_label: String,
+    /// Colour label for 3 star frames ("Yellow" by default).
+    #[serde(default = "default_mid_star_label")]
+    pub mid_star_label: String,
+    /// Colour label for 1–2 star and rejected frames ("Red" by default).
+    #[serde(default = "default_low_star_label")]
+    pub low_star_label: String,
     pub use_known_vehicles: bool,
     pub identify_make_model: bool,
     pub identify_colour: bool,
@@ -652,6 +673,9 @@ pub struct Settings {
     /// default; Conrod writes stars, picks and colour labels to the files
     /// without it.
     pub lightroom_bridge: bool,
+    /// Run `greycard library index <folder>` in the background after writing XMP sidecars.
+    #[serde(default)]
+    pub greycard_sync: bool,
     /// When an album finishes, write its stars and suggested picks (the pick
     /// colour label, because Lightroom keeps pick flags catalog-only) and hand
     /// the verdicts to the bridge. Off, only "Write XMP" and "Send verdicts"
@@ -847,6 +871,9 @@ impl Default for Settings {
             cull_exposure: true,
             mark_burst_picks: true,
             pick_label: "Blue".into(),
+            high_star_label: default_high_star_label(),
+            mid_star_label: default_mid_star_label(),
+            low_star_label: default_low_star_label(),
             use_known_vehicles: true,
             identify_make_model: true,
             identify_colour: true,
@@ -869,6 +896,7 @@ impl Default for Settings {
             write_plate_keyword: true,
             write_caption: false,
             lightroom_bridge: false,
+            greycard_sync: false,
             auto_apply: true,
             analysis_workers: 3,
             preview_workers: 4,
@@ -2508,5 +2536,48 @@ mod tests {
         assert_eq!(back.vlm_override_model, "/tmp/spotter.gguf");
         assert_eq!(back.decider_override_mmproj, "/tmp/mmproj.gguf");
         assert_eq!(back.scan_profile, "motorsport");
+    }
+
+    #[test]
+    fn colour_labels_and_greycard_sync_default_cleanly_and_round_trip_apply() {
+        let fresh = Settings::default();
+        assert_eq!(fresh.pick_label, "Blue");
+        assert_eq!(fresh.high_star_label, "Green");
+        assert_eq!(fresh.mid_star_label, "Yellow");
+        assert_eq!(fresh.low_star_label, "Red");
+        assert!(!fresh.greycard_sync);
+
+        // Older settings.json without these keys deserializes cleanly with defaults.
+        let older: Settings = serde_json::from_str(r#"{"scan_profile":"motorsport"}"#).unwrap();
+        assert_eq!(older.pick_label, "Blue");
+        assert_eq!(older.high_star_label, "Green");
+        assert_eq!(older.mid_star_label, "Yellow");
+        assert_eq!(older.low_star_label, "Red");
+        assert!(!older.greycard_sync);
+
+        // Round-trip apply overlays valid types and ignores mismatched types.
+        let patch = map(
+            r#"{
+                "pick_label": "Purple",
+                "high_star_label": "Blue",
+                "mid_star_label": "None",
+                "low_star_label": "Yellow",
+                "greycard_sync": true
+            }"#,
+        );
+        let applied = fresh.apply(&patch);
+        assert_eq!(applied.pick_label, "Purple");
+        assert_eq!(applied.high_star_label, "Blue");
+        assert_eq!(applied.mid_star_label, "None");
+        assert_eq!(applied.low_star_label, "Yellow");
+        assert!(applied.greycard_sync);
+
+        let text = serde_json::to_string(&applied).unwrap();
+        let reloaded: Settings = serde_json::from_str(&text).unwrap();
+        assert_eq!(reloaded.pick_label, "Purple");
+        assert_eq!(reloaded.high_star_label, "Blue");
+        assert_eq!(reloaded.mid_star_label, "None");
+        assert_eq!(reloaded.low_star_label, "Yellow");
+        assert!(reloaded.greycard_sync);
     }
 }

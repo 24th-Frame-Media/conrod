@@ -255,6 +255,8 @@ pub(crate) fn mock_settings() -> Value {
             "write_caption": true, "overwrite_caption": false, "write_plate_keyword": true,
             "write_sidecar_for_raw": true, "keyword_prefix": "conrod", "close_to_tray": false,
             "check_model_updates": true,
+            "high_star_label": "Green", "mid_star_label": "Yellow", "low_star_label": "Red",
+            "greycard_sync": false,
         }),
     ];
     if let Some(target) = settings.as_object_mut() {
@@ -2601,6 +2603,12 @@ impl EngineApi for Mock {
                     "percent": (matched as f64 / compared.max(1) as f64 * 100.0).round() as i64,
                 })
             }
+            "greycard_status" => json!({
+                "cli_found": false,
+                "cli_version": "",
+                "ui_found": false,
+            }),
+            "open_in_greycard" => json!({ "ok": true }),
             "rename_job" => {
                 if let Some(at) = position(&inner.db.jobs, "id", get_i64(&a, "jobId")) {
                     let label = a["label"]

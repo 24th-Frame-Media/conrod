@@ -117,12 +117,129 @@ pub fn frame_label(
     None
 }
 
-/// How many frames carry each colour. Only what the data says: a colour nobody
-/// set counts 0. The entries stay in [`LABELS`] order.
-pub fn label_counts(
+/// Configurable Lightroom colour-label palette for the four rating bands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LabelPalette<'a> {
+    /// Keeper / burst-pick frames (default `"blue"`).
+    pub pick: Option<&'a str>,
+    /// 4–5 star frames (default `"green"`).
+    pub high: Option<&'a str>,
+    /// 3 star frames (default `"yellow"`).
+    pub mid: Option<&'a str>,
+    /// 1–2 star and rejected frames (default `"red"`).
+    pub low: Option<&'a str>,
+}
+
+impl Default for LabelPalette<'static> {
+    fn default() -> Self {
+        Self {
+            pick: Some("blue"),
+            high: Some("green"),
+            mid: Some("yellow"),
+            low: Some("red"),
+        }
+    }
+}
+
+/// Normalise a single colour label against [`LABELS`], case-insensitively.
+/// `"none"`, empty strings, and unknown values return `None`.
+pub fn normalize_label(label: Option<&str>) -> Option<&'static str> {
+    let raw = label?.trim().to_ascii_lowercase();
+    if raw.is_empty() || raw == "none" {
+        return None;
+    }
+    LABELS.iter().find(|candidate| **candidate == raw).copied()
+}
+
+impl LabelPalette<'static> {
+    /// Build a normalised palette from optional setting strings.
+    /// `"none"`, `""`, and unknown values map to `None`.
+    pub fn from_options(
+        pick: Option<&str>,
+        high: Option<&str>,
+        mid: Option<&str>,
+        low: Option<&str>,
+    ) -> Self {
+        Self {
+            pick: normalize_label(pick),
+            high: normalize_label(high),
+            mid: normalize_label(mid),
+            low: normalize_label(low),
+        }
+    }
+}
+
+/// Rating-driven Lightroom colour label for a frame using a configurable
+/// [`LabelPalette`]:
+/// - Rejected (`frame.rejected != 0`) or auto-rejected (`culled` or frame flaw
+///   when not manually kept and without manual stars): `palette.low`
+/// - Keeper (`keeper || frame.picked != 0`): `palette.pick`
+/// - 4–5 stars: `palette.high`
+/// - 3 stars: `palette.mid`
+/// - 1–2 stars: `palette.low`
+/// - Unrated (0 stars): `frame.catalog_label` if in [`LABELS`], else `None`.
+pub fn rating_label_with_palette(
+    frame: &Frame,
+    keeper: bool,
+    culled: bool,
+    palette: LabelPalette<'_>,
+) -> Option<&'static str> {
+    let auto_rejected = frame.picked == 0
+        && frame.manual_stars.is_none()
+        && (culled || crate::review::frame_flaw(frame).is_some());
+    if frame.rejected != 0 || auto_rejected {
+        return normalize_label(palette.low);
+    }
+    if keeper || frame.picked != 0 {
+        return normalize_label(palette.pick);
+    }
+    let stars = frame
+        .manual_stars
+        .map(|s| s.clamp(0, 5) as u8)
+        .unwrap_or_else(|| crate::review::stars_for(frame.rating) as u8);
+    match stars {
+        4..=5 => normalize_label(palette.high),
+        3 => normalize_label(palette.mid),
+        1..=2 => normalize_label(palette.low),
+        0 => frame_label(frame.catalog_label.as_deref(), false, None),
+        _ => None,
+    }
+}
+
+/// Rating-driven Lightroom colour label for a frame, with an explicit auto-cull
+/// flag for callers that have detection facts:
+/// - Rejected (`frame.rejected != 0`) or auto-rejected (`culled` or frame flaw
+///   when not manually kept and without manual stars): `"red"`
+/// - Keeper (`keeper || frame.picked != 0`): normalized `pick_label` if in
+///   [`LABELS`], else `"blue"`
+/// - 4–5 stars: `"green"`
+/// - 3 stars: `"yellow"`
+/// - 1–2 stars: `"red"`
+/// - Unrated (0 stars): `frame.catalog_label` if in [`LABELS`], else `None`.
+pub fn rating_label_with_cull(
+    frame: &Frame,
+    keeper: bool,
+    culled: bool,
+    pick_label: Option<&str>,
+) -> Option<&'static str> {
+    let palette = LabelPalette {
+        pick: normalize_label(pick_label).or(Some("blue")),
+        ..LabelPalette::default()
+    };
+    rating_label_with_palette(frame, keeper, culled, palette)
+}
+
+/// Rating-driven Lightroom colour label for a frame.
+pub fn rating_label(frame: &Frame, keeper: bool, pick_label: Option<&str>) -> Option<&'static str> {
+    rating_label_with_cull(frame, keeper, false, pick_label)
+}
+
+/// How many frames carry each colour under `palette`. Only what the data says:
+/// a colour nobody set counts 0. The entries stay in [`LABELS`] order.
+pub fn label_counts_with_palette(
     frames: &[Frame],
     keepers: Option<&BTreeSet<i64>>,
-    pick_label: Option<&str>,
+    palette: LabelPalette<'_>,
 ) -> Vec<(&'static str, i64)> {
     LABELS
         .iter()
@@ -131,12 +248,26 @@ pub fn label_counts(
                 .iter()
                 .filter(|frame| {
                     let keeper = keepers.is_some_and(|keepers| keepers.contains(&frame.id));
-                    frame_label(frame.catalog_label.as_deref(), keeper, pick_label) == Some(label)
+                    rating_label_with_palette(frame, keeper, false, palette) == Some(*label)
                 })
                 .count() as i64;
             (*label, count)
         })
         .collect()
+}
+
+/// How many frames carry each colour. Only what the data says: a colour nobody
+/// set counts 0. The entries stay in [`LABELS`] order.
+pub fn label_counts(
+    frames: &[Frame],
+    keepers: Option<&BTreeSet<i64>>,
+    pick_label: Option<&str>,
+) -> Vec<(&'static str, i64)> {
+    let palette = LabelPalette {
+        pick: normalize_label(pick_label).or(Some("blue")),
+        ..LabelPalette::default()
+    };
+    label_counts_with_palette(frames, keepers, palette)
 }
 
 /// One count per option, from a function that counts the frames an option would
@@ -241,15 +372,127 @@ mod tests {
             counts.iter().map(|(label, _)| *label).collect::<Vec<_>>(),
             LABELS
         );
-        let only_one = label_counts(&frames, Some(&BTreeSet::from([1])), None);
+        let default_blue = label_counts(&frames, Some(&BTreeSet::from([1])), None);
         assert_eq!(
-            only_one
+            default_blue
                 .iter()
                 .find(|(label, _)| *label == "blue")
                 .unwrap()
                 .1,
-            1
+            2
         );
+    }
+
+    #[test]
+    fn rating_label_maps_keepers_stars_rejects_and_unrated_fallback() {
+        // Keeper -> blue by default, or configured valid pick_label.
+        let picked = Frame {
+            id: 1,
+            picked: 1,
+            rating: Some(0.96),
+            ..Frame::default()
+        };
+        assert_eq!(rating_label(&picked, false, None), Some("blue"));
+        assert_eq!(rating_label(&picked, false, Some("Purple")), Some("purple"));
+        assert_eq!(rating_label(&picked, false, Some("None")), Some("blue"));
+
+        let suggested = Frame {
+            id: 2,
+            rating: Some(0.85),
+            ..Frame::default()
+        };
+        assert_eq!(rating_label(&suggested, true, None), Some("blue"));
+        assert_eq!(
+            rating_label(&suggested, true, Some("green")),
+            Some("green")
+        );
+
+        // 4-5 stars (non-keeper, non-rejected) -> green.
+        let five_star = Frame {
+            id: 3,
+            rating: Some(0.96),
+            ..Frame::default()
+        };
+        let four_star = Frame {
+            id: 4,
+            manual_stars: Some(4),
+            ..Frame::default()
+        };
+        assert_eq!(rating_label(&five_star, false, None), Some("green"));
+        assert_eq!(rating_label(&four_star, false, None), Some("green"));
+
+        // 3 stars -> yellow.
+        let three_star = Frame {
+            id: 5,
+            rating: Some(0.75),
+            ..Frame::default()
+        };
+        assert_eq!(rating_label(&three_star, false, None), Some("yellow"));
+
+        // 1-2 stars -> red.
+        let two_star = Frame {
+            id: 6,
+            rating: Some(0.62),
+            ..Frame::default()
+        };
+        let one_star = Frame {
+            id: 7,
+            manual_stars: Some(1),
+            ..Frame::default()
+        };
+        assert_eq!(rating_label(&two_star, false, None), Some("red"));
+        assert_eq!(rating_label(&one_star, false, None), Some("red"));
+
+        // Rejected -> red, even with 5 stars or keeper flag.
+        let rejected = Frame {
+            id: 8,
+            rejected: 1,
+            manual_stars: Some(5),
+            ..Frame::default()
+        };
+        assert_eq!(rating_label(&rejected, true, Some("blue")), Some("red"));
+
+        // Auto-rejected (flaw or detection cull) -> red unless picked or manually rated.
+        let flawed = Frame {
+            id: 9,
+            rating: Some(0.85),
+            flaw: Some("blurred".into()),
+            ..Frame::default()
+        };
+        assert_eq!(rating_label(&flawed, false, None), Some("red"));
+        assert_eq!(
+            rating_label_with_cull(&three_star, false, true, None),
+            Some("red")
+        );
+        let rescued_star = Frame {
+            manual_stars: Some(4),
+            ..flawed.clone()
+        };
+        assert_eq!(rating_label(&rescued_star, false, None), Some("green"));
+        let rescued_pick = Frame {
+            picked: 1,
+            ..flawed
+        };
+        assert_eq!(rating_label(&rescued_pick, false, None), Some("blue"));
+
+        // Unrated (0 stars) -> fallback to catalog_label if valid, else None.
+        let unrated_purple = Frame {
+            id: 10,
+            catalog_label: Some("Purple".into()),
+            ..Frame::default()
+        };
+        let unrated_invalid = Frame {
+            id: 11,
+            catalog_label: Some("Orange".into()),
+            ..Frame::default()
+        };
+        let unrated_none = Frame {
+            id: 12,
+            ..Frame::default()
+        };
+        assert_eq!(rating_label(&unrated_purple, false, None), Some("purple"));
+        assert_eq!(rating_label(&unrated_invalid, false, None), None);
+        assert_eq!(rating_label(&unrated_none, false, None), None);
     }
 
     #[test]
@@ -265,5 +508,89 @@ mod tests {
         assert_eq!(facet_text("number", "17"), "#17");
         assert_eq!(facet_text("moment", "close_racing"), "Close racing");
         assert_eq!(facet_text("plate", "TSM17"), "TSM17");
+    }
+
+    #[test]
+    fn label_palette_maps_custom_colours_and_none() {
+        let custom = LabelPalette::from_options(
+            Some("Purple"),
+            Some("Blue"),
+            Some("None"),
+            Some("Yellow"),
+        );
+        assert_eq!(
+            custom,
+            LabelPalette {
+                pick: Some("purple"),
+                high: Some("blue"),
+                mid: None,
+                low: Some("yellow"),
+            }
+        );
+
+        let keeper = Frame {
+            id: 1,
+            picked: 1,
+            manual_stars: Some(5),
+            ..Frame::default()
+        };
+        let high = Frame {
+            id: 2,
+            manual_stars: Some(4),
+            ..Frame::default()
+        };
+        let mid = Frame {
+            id: 3,
+            manual_stars: Some(3),
+            ..Frame::default()
+        };
+        let low = Frame {
+            id: 4,
+            manual_stars: Some(2),
+            ..Frame::default()
+        };
+        let rejected = Frame {
+            id: 5,
+            rejected: 1,
+            manual_stars: Some(5),
+            ..Frame::default()
+        };
+
+        assert_eq!(
+            rating_label_with_palette(&keeper, false, false, custom),
+            Some("purple")
+        );
+        assert_eq!(
+            rating_label_with_palette(&high, false, false, custom),
+            Some("blue")
+        );
+        assert_eq!(
+            rating_label_with_palette(&mid, false, false, custom),
+            None
+        );
+        assert_eq!(
+            rating_label_with_palette(&low, false, false, custom),
+            Some("yellow")
+        );
+        assert_eq!(
+            rating_label_with_palette(&rejected, true, false, custom),
+            Some("yellow")
+        );
+
+        let counts = label_counts_with_palette(
+            &[keeper, high, mid, low, rejected],
+            None,
+            custom,
+        );
+        assert_eq!(
+            counts,
+            vec![
+                ("blue", 1),
+                ("red", 0),
+                ("yellow", 2),
+                ("green", 0),
+                ("purple", 1),
+            ]
+        );
     }
 }

@@ -951,7 +951,7 @@ mod tests {
             "New imports",
             "AI models",
             "Files and metadata",
-            "Lightroom",
+            "External",
             "Discard",
             "Save changes",
         ] {
@@ -974,7 +974,7 @@ mod tests {
                 "New imports",
                 "AI models",
                 "Files and metadata",
-                "Lightroom",
+                "External",
                 "Maintenance",
                 "About Conrod",
                 "Advanced"
@@ -1113,7 +1113,10 @@ mod tests {
                 .collect()
         };
         state.invoke_pick_section("culling".into());
-        assert_eq!(titles(&app), ["Culling", "Detection tuning"]);
+        assert_eq!(
+            titles(&app),
+            ["Culling", "Colour labels", "Detection tuning"]
+        );
         state.invoke_pick_section("new-imports".into());
         assert_eq!(titles(&app), ["New albums"]);
         state.invoke_pick_section("files".into());
@@ -1128,7 +1131,10 @@ mod tests {
         state.invoke_pick_section("lightroom".into());
         assert_eq!(
             titles(&app),
-            ["Write stars, picks and colour labels to your photos"]
+            [
+                "Write stars, picks and colour labels to your photos",
+                "Greycard"
+            ]
         );
         state.invoke_pick_section("photo-reading".into());
         let photo = titles(&app);

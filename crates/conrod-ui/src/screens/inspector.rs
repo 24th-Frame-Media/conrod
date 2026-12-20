@@ -87,6 +87,27 @@ fn album_value(job: &Value, settings: &Value, key: &str) -> Option<Value> {
     album_own(job, key).or_else(|| settings.get(key).cloned())
 }
 
+fn resolve_label_palette(
+    job: &Value,
+    settings: &Value,
+) -> conrod_view::side_filters::LabelPalette<'static> {
+    let resolve = |key: &str, default: &'static str| -> String {
+        album_value(job, settings, key)
+            .and_then(|value| value.as_str().map(str::to_string))
+            .unwrap_or_else(|| default.to_string())
+    };
+    let pick = resolve("pick_label", "Blue");
+    let high = resolve("high_star_label", "Green");
+    let mid = resolve("mid_star_label", "Yellow");
+    let low = resolve("low_star_label", "Red");
+    conrod_view::side_filters::LabelPalette::from_options(
+        Some(pick.as_str()),
+        Some(high.as_str()),
+        Some(mid.as_str()),
+        Some(low.as_str()),
+    )
+}
+
 fn preset_of(job: &Value, settings: &Value) -> String {
     album_value(job, settings, "scan_profile")
         .and_then(|value| value.as_str().map(str::to_string))
@@ -616,6 +637,28 @@ impl InspectorCtl {
     /// Keep this frame, cull the rest of its burst (`B`).
     fn burst_keep(&self) {
         self.burst_action(true);
+    }
+
+    /// Open the currently inspected frame in `greycard-ui`.
+    fn open_in_greycard(&self) {
+        let Some(frame) = self.frame(self.state().selected) else {
+            return;
+        };
+        if frame.path.is_empty() {
+            return;
+        }
+        if let (Some(exec), Some(app)) = (&self.exec, self.app.upgrade()) {
+            exec.call(
+                &app,
+                "open_in_greycard",
+                json!({ "path": frame.path }),
+                |app, result| {
+                    if let Err(error) = result {
+                        crate::toast(app, &error.to_string(), true);
+                    }
+                },
+            );
+        }
     }
 
     /// Cull the whole burst (`Shift+B`).
@@ -1182,6 +1225,20 @@ impl InspectorCtl {
             })
             .collect();
         ui.set_detail_rows(slint::ModelRc::new(VecModel::from(rows)));
+        let palette = resolve_label_palette(&state.job, &state.settings);
+        let label_id = conrod_view::side_filters::rating_label_with_palette(
+            &frame,
+            state.keepers.contains(&frame.id),
+            facts.is_some_and(|f| f.cull.is_some()),
+            palette,
+        );
+        ui.set_label_id(label_id.unwrap_or_default().into());
+        ui.set_label_name(
+            label_id
+                .map(|id| t(&conrod_view::side_filters::label_name(id), None, None))
+                .unwrap_or_default()
+                .into(),
+        );
         ui.set_taste_line(
             frame
                 .taste
@@ -1524,6 +1581,20 @@ fn wire(ctl: &Rc<InspectorCtl>) {
     {
         let ctl = ctl.clone();
         ui.on_identify_clicked(move || ctl.identify());
+    }
+    {
+        let ctl = ctl.clone();
+        ui.on_open_in_greycard(move || ctl.open_in_greycard());
+    }
+    if let Some(exec) = &ctl.exec {
+        exec.call(&app, "greycard_status", json!({}), |app, result| {
+            let available = result
+                .ok()
+                .and_then(|value| value.get("ui_found").and_then(Value::as_bool))
+                .unwrap_or(false);
+            app.global::<InspectorState>()
+                .set_greycard_available(available);
+        });
     }
     {
         let ctl = ctl.clone();

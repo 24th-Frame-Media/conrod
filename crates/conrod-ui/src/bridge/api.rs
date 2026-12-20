@@ -596,6 +596,18 @@ impl Api {
         self.call("remove_lightroom_plugin", json!({}))
     }
 
+    // ---- Greycard -------------------------------------------------------
+
+    /// Is Greycard (`greycard` CLI and `greycard-ui`) available on `PATH`?
+    pub fn greycard_status(&self) -> anyhow::Result<Value> {
+        self.call("greycard_status", json!({}))
+    }
+
+    /// Launch `greycard-ui <path>` detached.
+    pub fn open_in_greycard(&self, path: &str) -> anyhow::Result<Value> {
+        self.call("open_in_greycard", json!({ "path": path }))
+    }
+
     // ---- asset paths: what `asset()` turned into a URL -------------------
 
     /// A frame's cached thumbnail, for `images::ThumbService`.
@@ -780,6 +792,8 @@ mod tests {
         "lightroom_plugin_status",
         "install_lightroom_plugin",
         "remove_lightroom_plugin",
+        "greycard_status",
+        "open_in_greycard",
         "choose_folder",
     ];
 
@@ -895,6 +909,8 @@ mod tests {
         ("lightroom_plugin_status", Api::lightroom_plugin_status),
         ("install_lightroom_plugin", Api::install_lightroom_plugin),
         ("remove_lightroom_plugin", Api::remove_lightroom_plugin),
+        ("greycard_status", Api::greycard_status),
+        ("open_in_greycard", |api| api.open_in_greycard("")),
         ("choose_folder", |api| {
             api.choose_folder().map(|path| json!(path))
         }),

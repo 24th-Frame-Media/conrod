@@ -1325,6 +1325,15 @@ fn settings_match_snapshot() {
         // Rust-only: the shipped detector is YOLO26m; the Python app's
         // snapshot still names yolo11s.
         m.remove("detect_model");
+        // Rust-only: configurable per-band colour labels and Greycard sync.
+        for key in [
+            "high_star_label",
+            "mid_star_label",
+            "low_star_label",
+            "greycard_sync",
+        ] {
+            m.remove(key);
+        }
         v
     };
     let as_map = |s: &Settings| prune(serde_json::to_value(s).unwrap());

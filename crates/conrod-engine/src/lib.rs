@@ -130,6 +130,7 @@ pub mod edits;
 mod evaltest;
 pub mod flaw;
 pub mod gpu;
+pub mod greycard;
 pub mod housekeeping;
 pub mod identify_live;
 pub mod library;

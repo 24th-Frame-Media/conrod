@@ -127,6 +127,8 @@ pub struct StacksCtl {
     /// Review body, which owns the strip, the undo step and the advance, so
     /// P/X act on the visible stack through the one model.
     review_mode: Cell<bool>,
+    /// Configured Lightroom 4-band colour label palette.
+    palette: Cell<conrod_view::side_filters::LabelPalette<'static>>,
 }
 
 impl StacksCtl {
@@ -207,6 +209,7 @@ impl StacksCtl {
             exec: engine.map(Exec::new),
             timer: slint::Timer::default(),
             review_mode: Cell::new(false),
+            palette: Cell::new(conrod_view::side_filters::LabelPalette::default()),
         })
     }
 
@@ -831,6 +834,21 @@ impl StacksCtl {
                 words.push(t(&label.text, None, None));
             }
             ids.push(frame.id);
+            let culled = self.culled(frame);
+            let kept = keepers.contains(&frame.id);
+            let label_color = self
+                .rows
+                .borrow()
+                .get(&frame.id)
+                .map(|row| row.thumb.label_color)
+                .unwrap_or_else(|| {
+                    rows::label_color(conrod_view::side_filters::rating_label_with_palette(
+                        frame,
+                        kept,
+                        culled,
+                        self.palette.get(),
+                    ))
+                });
             frames.push(FilmFrame {
                 burst: 0,
                 burst_count: 0,
@@ -839,11 +857,12 @@ impl StacksCtl {
                 name: review::filename(&frame.path).into(),
                 image: images.get(&frame.id).cloned().unwrap_or_default(),
                 failed: self.rows.borrow().get(&frame.id).is_some_and(|row| row.thumb.failed),
-                kept: keepers.contains(&frame.id),
+                kept,
                 picked: frame.picked != 0,
-                culled: self.culled(frame),
+                culled,
                 stars: review::frame_stars(frame) as i32,
                 rank: ranks.get(&frame.id).copied().unwrap_or(0) as i32,
+                label_color,
             });
             notes.push(words.join(" · ").into());
         }
@@ -1506,7 +1525,7 @@ impl StacksCtl {
                 row.thumb.rejected = rejected;
                 row.thumb.keeper = picked && !rejected;
                 row.thumb.suggested = false;
-                rows::refresh_state(&mut row.thumb);
+                rows::refresh_state_with_palette(&mut row.thumb, self.palette.get());
             }
         }
         self.sync_facts();
@@ -1564,6 +1583,10 @@ impl StacksCtl {
         self.review_mode.set(on);
     }
 
+    pub fn set_palette(&self, palette: conrod_view::side_filters::LabelPalette<'static>) {
+        self.palette.set(palette);
+    }
+
     pub fn set_min_w(&self, min_w: f32) {
         if (min_w - self.min_w.get()).abs() < 0.5 {
             return;
@@ -1580,10 +1603,11 @@ impl StacksCtl {
     /// announced back over Review's selection.
     pub fn reload(&self, review: Review, keep: Option<i64>) {
         let facts = review::build_facts(&review);
-        let by_id: HashMap<i64, Row> = rows::from_review(&review)
-            .into_iter()
-            .map(|row| (row.id, row))
-            .collect();
+        let by_id: HashMap<i64, Row> =
+            rows::from_review_with_facts_and_palette(&review, &facts, self.palette.get())
+                .into_iter()
+                .map(|row| (row.id, row))
+                .collect();
         self.reload_with(review.frames, facts, by_id, keep);
     }
 

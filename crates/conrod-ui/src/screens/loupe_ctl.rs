@@ -303,6 +303,8 @@ pub struct FrameRow {
     /// how many bursts there are. One burst's strip names it; an album-wide
     /// strip does not pretend the frames are one burst.
     pub burst: Option<(i64, i64)>,
+    /// Lightroom rating-driven colour label tint (transparent for none).
+    pub label_color: slint::Color,
 }
 
 /// The strip's aspect for a frame: height over width, 3:2 on its side when
@@ -400,6 +402,24 @@ pub(crate) fn rows(library: &Library, count: usize) -> Vec<FrameRow> {
                 // Five to a burst, as the mock album's bursts run: a 40-frame
                 // demo is eight bursts, not one tile that holds them all.
                 burst: Some((i as i64 / 5 + 1, (count as i64 + 4) / 5)),
+                label_color: {
+                    let stars = ((i * 3) % 6) as i32;
+                    let kept = i % 4 == 1;
+                    let culled = i % 4 == 2 || i == 0;
+                    let id = if culled {
+                        Some("red")
+                    } else if kept {
+                        Some("blue")
+                    } else {
+                        match stars {
+                            4..=5 => Some("green"),
+                            3 => Some("yellow"),
+                            1..=2 => Some("red"),
+                            _ => None,
+                        }
+                    };
+                    crate::models::rows::label_color(id)
+                },
             };
             // The boxes depend on the row's size, so they are made from the
             // finished row rather than inside the literal.
@@ -628,6 +648,7 @@ pub(crate) fn signature(rows: &[FrameRow]) -> u64 {
         add(row.rank as u64);
         add(row.burst.map(|(number, _)| number as u64).unwrap_or(0));
         add(row.burst.map(|(_, total)| total as u64).unwrap_or(0));
+        add(row.label_color.as_argb_encoded() as u64);
     }
     add(rows.len() as u64);
     hash
@@ -652,6 +673,7 @@ fn frame_model(rows: &[FrameRow]) -> Vec<FilmFrame> {
             culled: row.culled,
             stars: row.stars,
             rank: row.rank,
+            label_color: row.label_color,
         })
         .collect()
 }

@@ -2249,20 +2249,21 @@ fn metadata_verdict(
 ) -> (i32, Option<&'static str>, bool) {
     let culled = rejected || (settings.respect_culling && manual_stars.is_none() && auto_rejected);
     if culled {
-        return (-1, Some("Red"), true);
+        return (-1, pick_label_colour(&settings.low_star_label), true);
     }
     let stars = manual_stars.unwrap_or_else(|| i64::from(sharpness::stars_for(rating))) as i32;
-    // A suggested keeper carries the photographer's chosen "this is my pick"
-    // colour, which Lightroom reads on the next metadata read. A hand pick
-    // keeps its own label, and "None" leaves the choice to the photographer.
+    // A suggested/kept pick carries the photographer's chosen pick colour;
+    // otherwise each star band maps to its configured colour label ("None"
+    // leaves the colour label alone).
     let label = if suggested {
         pick_label_colour(&settings.pick_label)
     } else {
-        Some(sharpness::label_for(sharpness::rating_for(
-            rating,
-            settings.sharp_at,
-            settings.blurred_below,
-        )))
+        match stars {
+            4..=5 => pick_label_colour(&settings.high_star_label),
+            3 => pick_label_colour(&settings.mid_star_label),
+            1..=2 => pick_label_colour(&settings.low_star_label),
+            _ => None,
+        }
     };
     (stars, label, false)
 }
@@ -2410,7 +2411,7 @@ pub fn write(d: &Arc<Desktop>, job: i64, dry_run: bool, embed_in_raw: bool) -> R
                 frame["stars"].as_i64(),
                 frame["rating"].as_f64().unwrap_or(0.0),
                 &settings,
-                suggested,
+                suggested || hand_pick,
             );
             let analyses: Vec<_> = detections
                 .iter()
@@ -2484,6 +2485,19 @@ pub fn write(d: &Arc<Desktop>, job: i64, dry_run: bool, embed_in_raw: bool) -> R
                 )
                 .map_err(err)?;
             task.progress((i + 1) as u64, images.len() as u64);
+        }
+        if !dry_run && !stop.load(Ordering::Relaxed) && settings.greycard_sync {
+            let root: Option<String> = lock(&d.reader)
+                .query_row("SELECT root FROM jobs WHERE id=?", [job], |r| r.get(0))
+                .ok();
+            if let Some(root) = root.filter(|s| !s.is_empty()) {
+                std::thread::spawn(move || {
+                    let folder = PathBuf::from(&root);
+                    if let Err(e) = crate::greycard::index_folder(&folder) {
+                        eprintln!("Conrod: Greycard library index failed for {root}: {e}");
+                    }
+                });
+            }
         }
         Ok(())
     })
@@ -3043,7 +3057,7 @@ mod tests {
         );
         assert_eq!(
             metadata_verdict(false, true, Some(4), 0.2, &settings, false),
-            (4, Some("Red"), false)
+            (4, Some("Green"), false)
         );
     }
 
@@ -3064,11 +3078,38 @@ mod tests {
             metadata_verdict(false, false, None, 0.9, &settings, true).1,
             None
         );
-        // A hand pick keeps the sharpness label; only the suggestion changes.
+        // Configurable star-band labels map 4–5★, 3★, 1–2★ and rejected.
         settings.pick_label = "Blue".into();
         assert_eq!(
             metadata_verdict(false, false, Some(4), 0.9, &settings, false),
             (4, Some("Green"), false)
+        );
+        assert_eq!(
+            metadata_verdict(false, false, Some(3), 0.75, &settings, false),
+            (3, Some("Yellow"), false)
+        );
+        assert_eq!(
+            metadata_verdict(false, false, Some(2), 0.62, &settings, false),
+            (2, Some("Red"), false)
+        );
+        settings.high_star_label = "Purple".into();
+        settings.mid_star_label = "None".into();
+        settings.low_star_label = "Yellow".into();
+        assert_eq!(
+            metadata_verdict(false, false, Some(5), 0.96, &settings, false),
+            (5, Some("Purple"), false)
+        );
+        assert_eq!(
+            metadata_verdict(false, false, Some(3), 0.75, &settings, false),
+            (3, None, false)
+        );
+        assert_eq!(
+            metadata_verdict(false, false, Some(1), 0.4, &settings, false),
+            (1, Some("Yellow"), false)
+        );
+        assert_eq!(
+            metadata_verdict(true, false, Some(5), 1.0, &settings, false),
+            (-1, Some("Yellow"), true)
         );
     }
 

@@ -22,6 +22,10 @@ export global LightroomState {
     in-out property <bool> bundled: true;
     in-out property <bool> busy: false;
 
+    /// Greycard CLI and UI availability, populated from `greycard_status`.
+    in-out property <string> greycard-status: @tr("Checking…");
+    in-out property <string> greycard-detail: "";
+
     callback install-asked();
     /// Remove asks through the shell's confirm sheet (`dialogs.rs`), as
     /// React's `window.confirm` did (L36a).
@@ -62,6 +66,28 @@ export component LightroomTab inherits VerticalLayout {
             padding-top: Theme.space-2;
             Text {
                 text: LightroomState.bundle-line;
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                wrap: word-wrap;
+            }
+        }
+    }
+
+    TabCard {
+        title: @tr("Greycard status");
+        hint: @tr("Optional. Indexes written XMP sidecars into your Greycard library and opens photos directly in Greycard.");
+
+        TabRow {
+            first: true;
+            control-room: 0px;
+            label: @tr("Greycard on this machine");
+            hint: LightroomState.greycard-status;
+        }
+
+        if LightroomState.greycard-detail != "": VerticalLayout {
+            padding-top: Theme.space-2;
+            Text {
+                text: LightroomState.greycard-detail;
                 color: Theme.text-muted;
                 font-size: Theme.font-xs;
                 wrap: word-wrap;

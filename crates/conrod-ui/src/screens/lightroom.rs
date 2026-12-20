@@ -16,7 +16,7 @@ use conrod_view::i18n::t;
 use conrod_view::lightroom::lightroom_error;
 use conrod_view::lightroom_plugin::{plugin_bundle_line, plugin_status_line};
 use conrod_view::types::{LightroomPluginAction, LightroomPluginStatus};
-use serde_json::json;
+use serde_json::{json, Value};
 use slint::ComponentHandle;
 
 use crate::bridge::exec::Exec;
@@ -118,7 +118,71 @@ fn refresh(app: &App) {
                 }
             }
         });
+        exec.call(app, "greycard_status", json!({}), |app, result| {
+            match result {
+                Ok(value) => fill_greycard(app, Some(&value)),
+                Err(error) => {
+                    let state = app.global::<LightroomState>();
+                    state.set_greycard_status(words("Could not check Greycard status").into());
+                    state.set_greycard_detail(error.to_string().into());
+                }
+            }
+        });
     });
+}
+
+/// Format Greycard availability onto the External tab's Greycard status card.
+fn fill_greycard(app: &App, value: Option<&Value>) {
+    let state = app.global::<LightroomState>();
+    let Some(value) = value else {
+        state.set_greycard_status(words("Checking…").into());
+        state.set_greycard_detail("".into());
+        return;
+    };
+    let cli_found = value
+        .get("cli_found")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let cli_version = value
+        .get("cli_version")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    let ui_found = value
+        .get("ui_found")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+
+    let (status, detail) = if cli_found {
+        let ver = cli_version
+            .strip_prefix("greycard ")
+            .unwrap_or(cli_version)
+            .trim();
+        let status = if ver.is_empty() {
+            words("Greycard CLI installed")
+        } else {
+            t(
+                "Greycard CLI installed ({version})",
+                Some(&[("version", ver.to_string())]),
+                None,
+            )
+        };
+        let detail = if ui_found {
+            words("greycard-ui available")
+        } else {
+            words("greycard-ui not found on PATH")
+        };
+        (status, detail)
+    } else if ui_found {
+        (
+            words("greycard-ui available"),
+            words("greycard CLI not found on PATH"),
+        )
+    } else {
+        (words("Greycard not found on PATH"), String::new())
+    };
+    state.set_greycard_status(status.into());
+    state.set_greycard_detail(detail.into());
 }
 
 /// Put a status (or none, while checking) on the card's row and note.
@@ -355,5 +419,33 @@ mod tests {
         settle(&app);
         assert!(!app.global::<LightroomState>().get_busy());
         assert!(!app.global::<SettingsState>().get_dirty());
+    }
+
+    #[test]
+    fn greycard_status_formats_cli_and_ui_availability() {
+        let app = page("lightroom", "greycard", 920.0);
+        let state = app.global::<LightroomState>();
+
+        fill_greycard(
+            &app,
+            Some(&json!({
+                "cli_found": true,
+                "cli_version": "greycard 0.13.1",
+                "ui_found": true,
+            })),
+        );
+        assert_eq!(state.get_greycard_status(), "Greycard CLI installed (0.13.1)");
+        assert_eq!(state.get_greycard_detail(), "greycard-ui available");
+
+        fill_greycard(
+            &app,
+            Some(&json!({
+                "cli_found": false,
+                "cli_version": "",
+                "ui_found": false,
+            })),
+        );
+        assert_eq!(state.get_greycard_status(), "Greycard not found on PATH");
+        assert_eq!(state.get_greycard_detail(), "");
     }
 }

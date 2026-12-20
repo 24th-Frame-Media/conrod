@@ -172,11 +172,11 @@ component FilterChipRow inherits Rectangle {
             width: 8px;
             height: 8px;
             border-radius: 4px;
-            background: root.chip.dot == "blue" ? Theme.pan
-                : root.chip.dot == "red" ? Theme.warn-red
-                : root.chip.dot == "yellow" ? Theme.warn-yellow
-                : root.chip.dot == "green" ? Theme.ok-green
-                : #9a6fd0;
+            background: root.chip.dot == "blue" ? Theme.label-blue
+                : root.chip.dot == "red" ? Theme.label-red
+                : root.chip.dot == "yellow" ? Theme.label-yellow
+                : root.chip.dot == "green" ? Theme.label-green
+                : Theme.label-purple;
         }
         Text {
             accessible-role: none;

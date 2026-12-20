@@ -45,8 +45,8 @@ pub static TABS: [Tab; 7] = [
     },
     Tab {
         id: "lightroom",
-        label: "Lightroom",
-        hint: "Stars, picks and labels in your files",
+        label: "External",
+        hint: "Lightroom, Greycard and stars/labels in your files",
         hidden: false,
     },
     Tab {
@@ -105,9 +105,9 @@ pub static NAV: [Nav; 8] = [
     },
     Nav {
         id: "lightroom",
-        label: "Lightroom",
-        hint: "Stars, picks and labels in your files",
-        aliases: &["lightroom"],
+        label: "External",
+        hint: "Lightroom, Greycard and stars/labels in your files",
+        aliases: &["lightroom", "external"],
     },
     Nav {
         id: "maintenance",
@@ -366,7 +366,7 @@ const PICK_LABEL_OPTIONS: [FieldOption; 6] = [
 
 /// Fields in page order. `kind` picks the control; `album` marks a per-album
 /// override.
-pub static FIELDS: [Field; 62] = [
+pub static FIELDS: [Field; 66] = [
     // ── culling ──
     album(options(
         Field {
@@ -723,18 +723,51 @@ pub static FIELDS: [Field; 62] = [
     options(
         field(
             "pick_label",
-            "Colour for suggested picks",
+            "Keeper / pick colour",
             FieldKind::Segmented,
-            Some("Lightroom shows this colour on the frames Conrod suggests keeping. None leaves the colour label alone."),
+            Some("Colour label for kept and suggested-pick frames. None leaves the colour label alone."),
         ),
         &PICK_LABEL_OPTIONS,
     ),
-    // ── lightroom ──
+    options(
+        field(
+            "high_star_label",
+            "4–5 stars colour",
+            FieldKind::Segmented,
+            Some("Colour label for 4–5 star frames. None leaves the colour label alone."),
+        ),
+        &PICK_LABEL_OPTIONS,
+    ),
+    options(
+        field(
+            "mid_star_label",
+            "3 stars colour",
+            FieldKind::Segmented,
+            Some("Colour label for 3 star frames. None leaves the colour label alone."),
+        ),
+        &PICK_LABEL_OPTIONS,
+    ),
+    options(
+        field(
+            "low_star_label",
+            "1–2 stars / rejected colour",
+            FieldKind::Segmented,
+            Some("Colour label for 1–2 star and rejected frames. None leaves the colour label alone."),
+        ),
+        &PICK_LABEL_OPTIONS,
+    ),
+    // ── lightroom / external ──
     field(
         "lightroom_bridge",
         "Install the Conrod Bridge plug-in",
         FieldKind::Toggle,
         Some("Copies the plug-in into Lightroom Classic and keeps it current. Optional: Conrod reads and writes the files without it."),
+    ),
+    field(
+        "greycard_sync",
+        "Sync to Greycard library",
+        FieldKind::Toggle,
+        Some("Run greycard library index on the album folder after writing XMP sidecars."),
     ),
 ];
 
@@ -776,13 +809,31 @@ const fn advanced(mut s: Section) -> Section {
 }
 
 /// Page order. `advanced` sections are folded until opened.
-pub static SECTIONS: [Section; 13] = [
+pub static SECTIONS: [Section; 15] = [
     section(
         "culling",
         "culling",
         "Culling",
         "How soft a frame may be before it is rated soft or culled.",
-        &["blur_strictness", "burst_gap", "cull_blurred", "cull_exposure"],
+        &[
+            "blur_strictness",
+            "burst_gap",
+            "cull_blurred",
+            "cull_exposure",
+            "auto_reject_below_stars",
+        ],
+    ),
+    section(
+        "colour-labels",
+        "culling",
+        "Colour labels",
+        "Lightroom and XMP colour label written for each rating band. None leaves the colour label alone.",
+        &[
+            "pick_label",
+            "high_star_label",
+            "mid_star_label",
+            "low_star_label",
+        ],
     ),
     section(
         "new-scans",
@@ -799,7 +850,6 @@ pub static SECTIONS: [Section; 13] = [
         &[
             "sharp_at",
             "blurred_below",
-            "auto_reject_below_stars",
             "detect_conf",
             "min_box_fraction",
             "max_vehicles_per_frame",
@@ -896,7 +946,7 @@ pub static SECTIONS: [Section; 13] = [
         "lightroom",
         "Write stars, picks and colour labels to your photos",
         "Conrod writes its stars and its suggested picks into the files you already have, so Lightroom sees them with or without the plug-in. Never over your own stars or labels.",
-        &["auto_apply", "pick_label"],
+        &["auto_apply"],
     ),
     section(
         "lightroom",
@@ -904,6 +954,13 @@ pub static SECTIONS: [Section; 13] = [
         "Lightroom plug-in",
         "Optional. Adds live flags and labels inside Lightroom Classic without re-reading metadata. Conrod reads and writes the files fine without it.",
         &["lightroom_bridge"],
+    ),
+    section(
+        "greycard",
+        "lightroom",
+        "Greycard",
+        "Index your album folder in Greycard after writing XMP sidecars.",
+        &["greycard_sync"],
     ),
 ];
 
@@ -1280,8 +1337,8 @@ mod tests {
         assert!(key_tab("vlm_services").is_some());
         assert_eq!(
             SECTIONS.len(),
-            13,
-            "includes the Workflow tab and Advanced folds"
+            15,
+            "includes the Workflow tab, colour-labels, greycard and Advanced folds"
         );
         assert_eq!(
             TABS.iter().map(|t| t.label).collect::<Vec<_>>(),
@@ -1290,7 +1347,7 @@ mod tests {
                 "Identification",
                 "Workflow",
                 "Metadata",
-                "Lightroom",
+                "External",
                 "System",
                 "About"
             ]
@@ -1358,10 +1415,34 @@ mod tests {
         assert_eq!(
             fields_of("culling")
                 .iter()
-                .take(3)
                 .map(|f| f.key)
                 .collect::<Vec<_>>(),
-            ["blur_strictness", "burst_gap", "cull_blurred"]
+            [
+                "blur_strictness",
+                "burst_gap",
+                "cull_blurred",
+                "cull_exposure",
+                "auto_reject_below_stars"
+            ]
+        );
+        assert_eq!(
+            fields_of("colour-labels")
+                .iter()
+                .map(|f| f.key)
+                .collect::<Vec<_>>(),
+            [
+                "pick_label",
+                "high_star_label",
+                "mid_star_label",
+                "low_star_label"
+            ]
+        );
+        assert_eq!(
+            fields_of("greycard")
+                .iter()
+                .map(|f| f.key)
+                .collect::<Vec<_>>(),
+            ["greycard_sync"]
         );
         assert_eq!(
             fields_of("detection-tuning")
@@ -1371,7 +1452,6 @@ mod tests {
             [
                 "sharp_at",
                 "blurred_below",
-                "auto_reject_below_stars",
                 "detect_conf",
                 "min_box_fraction",
                 "max_vehicles_per_frame"
@@ -1595,7 +1675,7 @@ mod tests {
                 "New imports",
                 "AI models",
                 "Files and metadata",
-                "Lightroom",
+                "External",
                 "Maintenance",
                 "About Conrod",
                 "Advanced"

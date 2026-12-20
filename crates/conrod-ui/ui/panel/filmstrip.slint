@@ -37,6 +37,8 @@ export struct FilmFrame {
     stars: int,
     /// The engine's rank in the burst, 0 for none.
     rank: int,
+    /// Lightroom rating-driven colour label tint (transparent for none).
+    label-color: color,
 }
 
 /// Where a row's cell is along the strip, its width, its picture's inset from
@@ -106,6 +108,13 @@ component StripCell inherits Rectangle {
             loading: root.frame.image.width == 0 && !root.frame.failed;
             size: LoadingSize.inline;
             label: @tr("Loading photo");
+        }
+        if root.frame.label-color != transparent: Rectangle {
+            x: root.ring;
+            y: root.ring + root.photo - 3px;
+            width: root.picture-width;
+            height: 3px;
+            background: root.frame.label-color;
         }
     }
     // The keeper and cull marks, at the picture's top right corner.

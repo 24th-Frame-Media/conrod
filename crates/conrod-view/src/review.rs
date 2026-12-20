@@ -1170,23 +1170,25 @@ fn facet_values<'a>(facts: Option<&'a ReviewFrameFacts>, kind: &str) -> Option<&
     })
 }
 
-/// The colour a frame carries: the label read back from Lightroom, else the
-/// keeper colour Conrod writes for a keeper.
+/// The colour a frame carries: rating-driven Lightroom label.
 pub fn frame_label(frame: &Frame, keeper: bool, pick_label: Option<&str>) -> Option<String> {
-    const LABELS: [&str; 5] = ["blue", "red", "yellow", "green", "purple"];
-    let read = frame
-        .catalog_label
-        .as_deref()
-        .map(|label| label.trim().to_lowercase());
-    if let Some(read) = read {
-        if LABELS.contains(&read.as_str()) {
-            return Some(read);
-        }
-    }
-    let pick = pick_label.map(|label| label.trim().to_lowercase());
-    match pick {
-        Some(pick) if keeper && LABELS.contains(&pick.as_str()) => Some(pick),
-        _ => None,
+    crate::side_filters::rating_label(frame, keeper, pick_label).map(str::to_string)
+}
+
+/// The colour a frame carries under a custom [`crate::side_filters::LabelPalette`].
+pub fn frame_label_with_palette(
+    frame: &Frame,
+    keeper: bool,
+    palette: crate::side_filters::LabelPalette<'_>,
+) -> Option<String> {
+    crate::side_filters::rating_label_with_palette(frame, keeper, false, palette)
+        .map(str::to_string)
+}
+
+fn palette_for_pick(pick_label: Option<&str>) -> crate::side_filters::LabelPalette<'static> {
+    crate::side_filters::LabelPalette {
+        pick: crate::side_filters::normalize_label(pick_label).or(Some("blue")),
+        ..crate::side_filters::LabelPalette::default()
     }
 }
 
@@ -1229,7 +1231,7 @@ fn frame_passes(
     facts: &HashMap<i64, ReviewFrameFacts>,
     filters: &Filters,
     setup: &VisibleSetup,
-    pick_label: Option<&str>,
+    palette: crate::side_filters::LabelPalette<'_>,
 ) -> bool {
     if frame_stars(frame) < filters.min_stars {
         return false;
@@ -1246,8 +1248,13 @@ fn frame_passes(
         }
     }
     if let Some(label) = &filters.label {
-        if frame_label(frame, setup.keepers.contains(&frame.id), pick_label).as_deref()
-            != Some(label.as_str())
+        let culled = facts.is_some_and(|facts| facts.cull.is_some());
+        if crate::side_filters::rating_label_with_palette(
+            frame,
+            setup.keepers.contains(&frame.id),
+            culled,
+            palette,
+        ) != Some(label.as_str())
         {
             return false;
         }
@@ -1269,6 +1276,24 @@ fn frame_passes(
     }
 }
 
+/// Frames that survive the toolbar under a custom [`crate::side_filters::LabelPalette`],
+/// in display order.
+pub fn visible_frames_with_palette(
+    frames: &[Frame],
+    facts: &HashMap<i64, ReviewFrameFacts>,
+    filters: &Filters,
+    keepers: Option<&HashSet<i64>>,
+    palette: crate::side_filters::LabelPalette<'_>,
+) -> Vec<Frame> {
+    let setup = visible_setup(frames, facts, filters, keepers);
+    let shown: Vec<Frame> = frames
+        .iter()
+        .filter(|frame| frame_passes(frame, facts, filters, &setup, palette))
+        .cloned()
+        .collect();
+    sort_frames(shown, filters.sort, &setup.keepers)
+}
+
 /// Frames that survive the toolbar, in display order. This is the one filtered
 /// model: stacks, the filmstrip, counts and keyboard steps all come from it.
 pub fn visible_frames(
@@ -1278,13 +1303,23 @@ pub fn visible_frames(
     keepers: Option<&HashSet<i64>>,
     pick_label: Option<&str>,
 ) -> Vec<Frame> {
+    visible_frames_with_palette(frames, facts, filters, keepers, palette_for_pick(pick_label))
+}
+
+/// The frames that survive the toolbar under a custom
+/// [`crate::side_filters::LabelPalette`], in album order and by reference.
+pub fn visible_refs_with_palette<'a>(
+    frames: &'a [Frame],
+    facts: &HashMap<i64, ReviewFrameFacts>,
+    filters: &Filters,
+    keepers: Option<&HashSet<i64>>,
+    palette: crate::side_filters::LabelPalette<'_>,
+) -> Vec<&'a Frame> {
     let setup = visible_setup(frames, facts, filters, keepers);
-    let shown: Vec<Frame> = frames
+    frames
         .iter()
-        .filter(|frame| frame_passes(frame, facts, filters, &setup, pick_label))
-        .cloned()
-        .collect();
-    sort_frames(shown, filters.sort, &setup.keepers)
+        .filter(|frame| frame_passes(frame, facts, filters, &setup, palette))
+        .collect()
 }
 
 /// The frames that survive the toolbar, in album order and by reference: the
@@ -1297,11 +1332,23 @@ pub fn visible_refs<'a>(
     keepers: Option<&HashSet<i64>>,
     pick_label: Option<&str>,
 ) -> Vec<&'a Frame> {
+    visible_refs_with_palette(frames, facts, filters, keepers, palette_for_pick(pick_label))
+}
+
+/// How many frames survive the toolbar under a custom
+/// [`crate::side_filters::LabelPalette`].
+pub fn visible_count_with_palette(
+    frames: &[Frame],
+    facts: &HashMap<i64, ReviewFrameFacts>,
+    filters: &Filters,
+    keepers: Option<&HashSet<i64>>,
+    palette: crate::side_filters::LabelPalette<'_>,
+) -> usize {
     let setup = visible_setup(frames, facts, filters, keepers);
     frames
         .iter()
-        .filter(|frame| frame_passes(frame, facts, filters, &setup, pick_label))
-        .collect()
+        .filter(|frame| frame_passes(frame, facts, filters, &setup, palette))
+        .count()
 }
 
 /// How many frames survive the toolbar: [`visible_frames`] without the clones
@@ -1313,11 +1360,38 @@ pub fn visible_count(
     keepers: Option<&HashSet<i64>>,
     pick_label: Option<&str>,
 ) -> usize {
+    visible_count_with_palette(frames, facts, filters, keepers, palette_for_pick(pick_label))
+}
+
+/// How many surviving frames carry each of `labels` under `palette`, in one pass.
+pub fn visible_counts_by_label_with_palette(
+    frames: &[Frame],
+    facts: &HashMap<i64, ReviewFrameFacts>,
+    filters: &Filters,
+    keepers: Option<&HashSet<i64>>,
+    palette: crate::side_filters::LabelPalette<'_>,
+    labels: &[&str],
+) -> Vec<usize> {
     let setup = visible_setup(frames, facts, filters, keepers);
-    frames
+    let mut counts = vec![0usize; labels.len()];
+    for frame in frames
         .iter()
-        .filter(|frame| frame_passes(frame, facts, filters, &setup, pick_label))
-        .count()
+        .filter(|frame| frame_passes(frame, facts, filters, &setup, palette))
+    {
+        let culled = facts.get(&frame.id).is_some_and(|facts| facts.cull.is_some());
+        let label = crate::side_filters::rating_label_with_palette(
+            frame,
+            setup.keepers.contains(&frame.id),
+            culled,
+            palette,
+        );
+        if let Some(at) =
+            label.and_then(|label| labels.iter().position(|candidate| *candidate == label))
+        {
+            counts[at] += 1;
+        }
+    }
+    counts
 }
 
 /// How many surviving frames carry each of `labels`, in one pass. The caller
@@ -1332,21 +1406,14 @@ pub fn visible_counts_by_label(
     pick_label: Option<&str>,
     labels: &[&str],
 ) -> Vec<usize> {
-    let setup = visible_setup(frames, facts, filters, keepers);
-    let mut counts = vec![0usize; labels.len()];
-    for frame in frames
-        .iter()
-        .filter(|frame| frame_passes(frame, facts, filters, &setup, pick_label))
-    {
-        let label = frame_label(frame, setup.keepers.contains(&frame.id), pick_label);
-        if let Some(at) = label
-            .as_deref()
-            .and_then(|label| labels.iter().position(|candidate| *candidate == label))
-        {
-            counts[at] += 1;
-        }
-    }
-    counts
+    visible_counts_by_label_with_palette(
+        frames,
+        facts,
+        filters,
+        keepers,
+        palette_for_pick(pick_label),
+        labels,
+    )
 }
 
 fn uncertainty(frame: &Frame) -> i64 {
@@ -2343,6 +2410,129 @@ mod tests {
             (1..=4000).collect::<Vec<_>>()
         );
         assert!(top3 <= all);
+    }
+
+    #[test]
+    fn rating_driven_label_filter_and_counts_match_all_four_bands() {
+        let frames = vec![
+            Frame {
+                id: 1,
+                path: "IMG_0001.CR3".into(),
+                picked: 1,
+                rating: Some(0.96),
+                ..Frame::default()
+            },
+            Frame {
+                id: 2,
+                path: "IMG_0002.CR3".into(),
+                rating: Some(0.96), // 5 stars -> green
+                ..Frame::default()
+            },
+            Frame {
+                id: 3,
+                path: "IMG_0003.CR3".into(),
+                manual_stars: Some(4), // 4 stars -> green
+                ..Frame::default()
+            },
+            Frame {
+                id: 4,
+                path: "IMG_0004.CR3".into(),
+                rating: Some(0.75), // 3 stars -> yellow
+                ..Frame::default()
+            },
+            Frame {
+                id: 5,
+                path: "IMG_0005.CR3".into(),
+                rating: Some(0.62), // 2 stars -> red
+                ..Frame::default()
+            },
+            Frame {
+                id: 6,
+                path: "IMG_0006.CR3".into(),
+                rejected: 1,
+                manual_stars: Some(5), // rejected -> red
+                ..Frame::default()
+            },
+            Frame {
+                id: 7,
+                path: "IMG_0007.CR3".into(),
+                catalog_label: Some("Purple".into()), // unrated fallback -> purple
+                ..Frame::default()
+            },
+        ];
+        let review = Review {
+            frames: frames.clone(),
+            detections: Vec::new(),
+            taste_head: false,
+        };
+        let facts = build_facts(&review);
+        let keepers = HashSet::from([1]);
+        let counts = visible_counts_by_label(
+            &frames,
+            &facts,
+            &Filters::default(),
+            Some(&keepers),
+            None,
+            &crate::side_filters::LABELS,
+        );
+        // LABELS = ["blue", "red", "yellow", "green", "purple"]
+        assert_eq!(counts, vec![1, 2, 1, 2, 1]);
+
+        let ids_for = |colour: &str, pick: Option<&str>| -> Vec<i64> {
+            visible_frames(
+                &frames,
+                &facts,
+                &Filters {
+                    label: Some(colour.into()),
+                    ..Filters::default()
+                },
+                Some(&keepers),
+                pick,
+            )
+            .into_iter()
+            .map(|f| f.id)
+            .collect()
+        };
+        assert_eq!(ids_for("blue", None), vec![1]);
+        assert_eq!(ids_for("green", None), vec![2, 3]);
+        assert_eq!(ids_for("yellow", None), vec![4]);
+        assert_eq!(ids_for("red", None), vec![5, 6]);
+        assert_eq!(ids_for("purple", None), vec![7]);
+        assert_eq!(ids_for("purple", Some("Purple")), vec![1, 7]);
+
+        // Custom palette remaps all four bands consistently across counts and filtering.
+        let custom = crate::side_filters::LabelPalette::from_options(
+            Some("Purple"),
+            Some("Blue"),
+            Some("None"),
+            Some("Yellow"),
+        );
+        let custom_counts = visible_counts_by_label_with_palette(
+            &frames,
+            &facts,
+            &Filters::default(),
+            Some(&keepers),
+            custom,
+            &crate::side_filters::LABELS,
+        );
+        // LABELS = ["blue", "red", "yellow", "green", "purple"]
+        // blue: frames 2,3 (4-5★); red: 0; yellow: frames 5,6 (2★ & rejected);
+        // green: 0; purple: frames 1 (keeper) & 7 (unrated catalog_label).
+        assert_eq!(custom_counts, vec![2, 0, 2, 0, 2]);
+        let blue_ids: Vec<i64> = visible_frames_with_palette(
+            &frames,
+            &facts,
+            &Filters {
+                label: Some("blue".into()),
+                ..Filters::default()
+            },
+            Some(&keepers),
+            custom,
+        )
+        .into_iter()
+        .map(|f| f.id)
+        .collect();
+        assert_eq!(blue_ids, vec![2, 3]);
     }
 
     fn failed(id: i64, status: &str) -> Frame {

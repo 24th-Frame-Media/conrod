@@ -239,10 +239,52 @@ struct Model {
     rows: HashMap<i64, Row>,
     /// The frame ids the flat grid shows, in its row order.
     row_ids: Vec<i64>,
+    /// Configured Lightroom 4-band label palette (album override -> global -> defaults).
+    label_palette: side_filters::LabelPalette<'static>,
+}
+
+fn resolve_label_palette(job: &Value, settings: &Value) -> side_filters::LabelPalette<'static> {
+    let own = job
+        .get("settings_json")
+        .and_then(Value::as_str)
+        .and_then(|text| serde_json::from_str::<Value>(text).ok());
+    let resolve = |key: &str, default: &'static str| -> String {
+        own.as_ref()
+            .and_then(|value| value.get(key).and_then(Value::as_str))
+            .or_else(|| settings.get(key).and_then(Value::as_str))
+            .unwrap_or(default)
+            .to_string()
+    };
+    let pick = resolve("pick_label", "Blue");
+    let high = resolve("high_star_label", "Green");
+    let mid = resolve("mid_star_label", "Yellow");
+    let low = resolve("low_star_label", "Red");
+    side_filters::LabelPalette::from_options(
+        Some(pick.as_str()),
+        Some(high.as_str()),
+        Some(mid.as_str()),
+        Some(low.as_str()),
+    )
 }
 
 impl Model {
     fn new(album: i64, review: Review, grouping: &str, sort: &str) -> Model {
+        Self::new_with_palette(
+            album,
+            review,
+            grouping,
+            sort,
+            side_filters::LabelPalette::default(),
+        )
+    }
+
+    fn new_with_palette(
+        album: i64,
+        review: Review,
+        grouping: &str,
+        sort: &str,
+        label_palette: side_filters::LabelPalette<'static>,
+    ) -> Model {
         let filters = Filters {
             sort: Sort::parse(sort),
             ..Filters::default()
@@ -272,6 +314,7 @@ impl Model {
             group_seq: 0,
             rows: HashMap::new(),
             row_ids: Vec::new(),
+            label_palette,
         };
         model.rebuild();
         model.selected = model.visible().first().map(|frame| frame.id);
@@ -291,10 +334,14 @@ impl Model {
         self.facts = facts;
         self.keepers = keepers;
         self.facets = review::build_facets(&self.review.frames, &self.facts);
-        self.rows = rows::from_review_with_facts(&self.review, &self.facts)
-            .into_iter()
-            .map(|row| (row.id, row))
-            .collect();
+        self.rows = rows::from_review_with_facts_and_palette(
+            &self.review,
+            &self.facts,
+            self.label_palette,
+        )
+        .into_iter()
+        .map(|row| (row.id, row))
+        .collect();
     }
 
     fn apply_loaded(
@@ -310,12 +357,12 @@ impl Model {
 
     /// The frames the toolbar leaves, in display order: the one filtered model.
     fn visible(&self) -> Vec<Frame> {
-        review::visible_frames(
+        review::visible_frames_with_palette(
             &self.review.frames,
             &self.facts,
             &self.filters,
             Some(&self.keepers),
-            None,
+            self.label_palette,
         )
     }
 
@@ -325,24 +372,24 @@ impl Model {
             view: View::All,
             ..self.filters.clone()
         };
-        review::visible_frames(
+        review::visible_frames_with_palette(
             &self.review.frames,
             &self.facts,
             &filters,
             Some(&self.keepers),
-            None,
+            self.label_palette,
         )
     }
 
     fn visible_with(&self, patch: impl Fn(&mut Filters)) -> Vec<Frame> {
         let mut filters = self.filters.clone();
         patch(&mut filters);
-        review::visible_frames(
+        review::visible_frames_with_palette(
             &self.review.frames,
             &self.facts,
             &filters,
             Some(&self.keepers),
-            None,
+            self.label_palette,
         )
     }
 
@@ -351,12 +398,12 @@ impl Model {
     fn visible_count_with(&self, patch: impl Fn(&mut Filters)) -> usize {
         let mut filters = self.filters.clone();
         patch(&mut filters);
-        review::visible_count(
+        review::visible_count_with_palette(
             &self.review.frames,
             &self.facts,
             &filters,
             Some(&self.keepers),
-            None,
+            self.label_palette,
         )
     }
 
@@ -367,12 +414,12 @@ impl Model {
             view: View::All,
             ..self.filters.clone()
         };
-        review::visible_refs(
+        review::visible_refs_with_palette(
             &self.review.frames,
             &self.facts,
             &filters,
             Some(&self.keepers),
-            None,
+            self.label_palette,
         )
     }
 
@@ -383,12 +430,12 @@ impl Model {
             label: None,
             ..self.filters.clone()
         };
-        review::visible_counts_by_label(
+        review::visible_counts_by_label_with_palette(
             &self.review.frames,
             &self.facts,
             &filters,
             Some(&self.keepers),
-            None,
+            self.label_palette,
             &side_filters::LABELS,
         )
     }
@@ -834,6 +881,7 @@ fn viewer_rows(
             boxes,
             af: conrod_view::viewer::af_box(Some(frame)),
             burst,
+            label_color: row.thumb.label_color,
         });
     }
     let stack_ids = current_key
@@ -943,9 +991,11 @@ impl ReviewCtl {
         // An album the list does not know clears the old row: no previous
         // album's shoot type or overrides may stand in for it.
         *self.job.borrow_mut() = job.clone().unwrap_or(Value::Null);
+        let label_palette = resolve_label_palette(&self.job.borrow(), &self.settings);
         {
             let mut model = self.model.borrow_mut();
             model.album = wanted;
+            model.label_palette = label_palette;
             model.loading = false;
             model.review = review.clone();
             model.stamp = None;
@@ -2185,7 +2235,7 @@ impl ReviewCtl {
     /// feeds are quiet; neither announces a selection back.
     fn sync_grid(&self) {
         let started = Instant::now();
-        let (rows, selected, visible, whole) = {
+        let (rows, selected, visible, whole, palette) = {
             let mut model = self.model.borrow_mut();
             model.fixup_selection();
             let visible = model.visible();
@@ -2207,7 +2257,13 @@ impl ReviewCtl {
                 filtered.frames = visible.clone();
                 filtered
             });
-            (rows, model.selected, visible, (whole, filtered))
+            (
+                rows,
+                model.selected,
+                visible,
+                (whole, filtered),
+                model.label_palette,
+            )
         };
         let (whole, filtered) = whole;
         crate::ui_trace::span("sync-grid-prep", started, "review");
@@ -2218,6 +2274,7 @@ impl ReviewCtl {
         crate::ui_trace::span("grid-set-rows", started, "review");
         let started = Instant::now();
         if let Some(stacks) = self.stacks.borrow().as_ref() {
+            stacks.set_palette(palette);
             match (whole, filtered) {
                 (Some((facts, all_rows)), _) => stacks.reload_with(visible, facts, all_rows, selected),
                 (None, Some(filtered)) => stacks.reload(filtered, selected),
@@ -2789,7 +2846,13 @@ pub fn install(
         payload_token: std::cell::Cell::new(0),
         edit_seq: std::cell::Cell::new(0),
         album: std::cell::Cell::new(album),
-        model: RefCell::new(Model::new(album, review, grouping, "frame")),
+        model: RefCell::new(Model::new_with_palette(
+            album,
+            review,
+            grouping,
+            "frame",
+            resolve_label_palette(&job, &settings),
+        )),
         grid: RefCell::new(None),
         stacks: RefCell::new(None),
         job: RefCell::new(job),
@@ -2960,7 +3023,7 @@ pub fn grid_shown(_app: &App) {
 /// Mount the two grid controllers over the album.
 fn mount(ctl: &Rc<ReviewCtl>, engine: Arc<dyn EngineApi>, state: Option<&str>) {
     let Some(app) = ctl.app() else { return };
-    let (rows, review) = {
+    let (rows, review, palette) = {
         let mut model = ctl.model.borrow_mut();
         // The flat grid's row order, before either grid exists.
         let visible = model.visible();
@@ -2970,7 +3033,7 @@ fn mount(ctl: &Rc<ReviewCtl>, engine: Arc<dyn EngineApi>, state: Option<&str>) {
             .iter()
             .filter_map(|frame| model.rows.get(&frame.id).cloned())
             .collect();
-        (rows, model.review.clone())
+        (rows, model.review.clone(), model.label_palette)
     };
     let grid = grid_ctl::install_rows(&app, rows, Some(engine.clone()));
     let stacks = stacks_ctl::install_review(
@@ -2983,6 +3046,7 @@ fn mount(ctl: &Rc<ReviewCtl>, engine: Arc<dyn EngineApi>, state: Option<&str>) {
             None
         },
     );
+    stacks.set_palette(palette);
     // Inside Review the stacks' decide verbs are this body's: P/X and the
     // drawer buttons mark through here, never through the hidden flat grid.
     stacks.set_review_mode(true);
@@ -3467,10 +3531,14 @@ mod tests {
                                     .visible_with(|f| f.label = None)
                                     .iter()
                                     .filter(|frame| {
-                                        side_filters::frame_label(
-                                            frame.catalog_label.as_deref(),
+                                        side_filters::rating_label_with_palette(
+                                            frame,
                                             model.keepers.contains(&frame.id),
-                                            None,
+                                            model
+                                                .facts
+                                                .get(&frame.id)
+                                                .is_some_and(|f| f.cull.is_some()),
+                                            model.label_palette,
                                         ) == Some(*wanted)
                                     })
                                     .count()

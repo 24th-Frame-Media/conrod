@@ -12,12 +12,26 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use conrod_view::review::{self, ReviewFrameFacts};
+use conrod_view::side_filters::{self, LabelPalette};
 use conrod_view::types::{Review, ReviewFrame};
 
 use conrod_view::card;
 
 use crate::models::card_meta;
 use crate::{Thumb, ThumbChips};
+
+/// The Lightroom colour bar tint for a label id, or transparent for none.
+/// Matches `Theme.label-*` in `ui/theme.slint`.
+pub fn label_color(label: Option<&str>) -> slint::Color {
+    match label {
+        Some("blue") => slint::Color::from_rgb_u8(0x6e, 0xa8, 0xff),
+        Some("green") => slint::Color::from_rgb_u8(0x55, 0xb4, 0x6e),
+        Some("yellow") => slint::Color::from_rgb_u8(0xdc, 0xb6, 0x3c),
+        Some("red") => slint::Color::from_rgb_u8(0xe0, 0x64, 0x5c),
+        Some("purple") => slint::Color::from_rgb_u8(0x9a, 0x6f, 0xd0),
+        _ => slint::Color::default(),
+    }
+}
 
 /// The stars a burst must reach for the engine to keep one of its frames:
 /// `softBursts`' KEEPER_STARS, mirroring the engine's own bound.
@@ -46,6 +60,15 @@ pub fn from_review(review: &Review) -> Vec<Row> {
 pub fn from_review_with_facts(
     review: &Review,
     facts: &HashMap<i64, ReviewFrameFacts>,
+) -> Vec<Row> {
+    from_review_with_facts_and_palette(review, facts, LabelPalette::default())
+}
+
+/// The same rows with an explicit Lightroom 4-band [`LabelPalette`].
+pub fn from_review_with_facts_and_palette(
+    review: &Review,
+    facts: &HashMap<i64, ReviewFrameFacts>,
+    palette: LabelPalette<'_>,
 ) -> Vec<Row> {
     let groups = bursts(&review.frames);
     let mut sizes: HashMap<i64, usize> = HashMap::new();
@@ -84,7 +107,7 @@ pub fn from_review_with_facts(
     review
         .frames
         .iter()
-        .map(|frame| row(frame, facts, &sizes, &places, &keepers, &soft, &ranks))
+        .map(|frame| row(frame, facts, &sizes, &places, &keepers, &soft, &ranks, palette))
         .collect()
 }
 
@@ -133,6 +156,7 @@ fn row(
     keepers: &HashSet<i64>,
     soft: &HashSet<i64>,
     ranks: &HashMap<i64, i64>,
+    palette: LabelPalette<'_>,
 ) -> Row {
     let fact = facts.get(&frame.id);
     let stars = review::frame_stars(frame);
@@ -210,12 +234,18 @@ fn row(
         stack: if size > 1 { size as i32 } else { 0 },
         stack_place: places.get(&frame.id).copied().unwrap_or(1) as i32,
         stack_open: false,
-        cull: cull.into(),
+        cull: cull.as_str().into(),
         failed: frame.status == "error" || frame.error.is_some(),
         offline: false,
         status: frame.status.clone().into(),
         chips,
         card: meta,
+        label_color: label_color(side_filters::rating_label_with_palette(
+            frame,
+            keeper,
+            !cull.is_empty(),
+            palette,
+        )),
     };
     Row {
         id: frame.id,
@@ -229,6 +259,11 @@ fn row(
 /// the row's flags in place (a keep, a reject, an accepted pick), so its card
 /// says what the flags now say.
 pub fn refresh_state(thumb: &mut Thumb) {
+    refresh_state_with_palette(thumb, LabelPalette::default());
+}
+
+/// [`refresh_state`] using an explicit 4-band [`LabelPalette`].
+pub fn refresh_state_with_palette(thumb: &mut Thumb, palette: LabelPalette<'_>) {
     let set_aside = thumb.rejected || !thumb.cull.is_empty();
     let state = card::frame_state(set_aside, thumb.picked, thumb.suggested);
     // An engine cull keeps the reason its card was built with.
@@ -241,6 +276,19 @@ pub fn refresh_state(thumb: &mut Thumb) {
     thumb.card.state = state.id().into();
     thumb.card.state_text = card::state_text(state, &reason).into();
     thumb.card.dim = set_aside;
+    let auto_rejected = !thumb.picked && !thumb.by_hand && !thumb.cull.is_empty();
+    thumb.label_color = if thumb.rejected || auto_rejected {
+        label_color(side_filters::normalize_label(palette.low))
+    } else if thumb.picked || thumb.keeper {
+        label_color(side_filters::normalize_label(palette.pick))
+    } else {
+        match thumb.stars {
+            4..=5 => label_color(side_filters::normalize_label(palette.high)),
+            3 => label_color(side_filters::normalize_label(palette.mid)),
+            1..=2 => label_color(side_filters::normalize_label(palette.low)),
+            _ => slint::Color::default(),
+        }
+    };
 }
 
 /// The car facts under a frame, as `FrameChips` shows them.
