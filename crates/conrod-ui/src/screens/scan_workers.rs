@@ -3501,18 +3501,31 @@ fn on_scan(app: &App) -> bool {
     app.global::<AppState>().get_page() == "scan"
 }
 
-fn grid_key(app: &App) -> f64 {
-    app.global::<Shell>().get_window_width() as f64
+fn page_width(app: &App) -> f64 {
+    let shell = app.global::<Shell>();
+    if !shell.get_side_live() {
+        return shell.get_window_width() as f64;
+    }
+    let side = if shell.get_side_hidden() {
+        0.0
+    } else {
+        shell.get_side_width() as f64
+    };
+    (shell.get_window_width() as f64 - side - 16.0).max(0.0)
 }
 
-/// Scan owns the full width. Rail and bench padding match `scan.slint`.
+fn grid_key(app: &App) -> f64 {
+    page_width(app)
+}
+
+/// The bench leaves room for the scan's 244 px rail and 16 px outer padding.
 fn bench_width(app: &App) -> f64 {
-    (grid_key(app) - 244.0 - 32.0).max(0.0)
+    (page_width(app) - 244.0 - 32.0).max(0.0)
 }
 
 fn grid_columns(app: &App, full_cards: bool) -> (i32, i32) {
     let main = bench_width(app);
-    let (least, most) = if full_cards { (460.0, 2) } else { (320.0, 3) };
+    let (least, most) = if full_cards { (380.0, 2) } else { (320.0, 3) };
     let gap = 12.0;
     let columns = (((main + gap) / (least + gap)).floor() as i32).clamp(1, most);
     let pool_columns = if main >= 700.0 { 2 } else { 1 };
@@ -4402,13 +4415,17 @@ mod tests {
         ctl.sync(&app);
         settle(&app);
         let state = app.global::<ScanWorkersState>();
-        assert_eq!(state.get_columns(), 3, "the mockup-sized bench uses three columns");
+        assert_eq!(state.get_columns(), 2, "the sidebar leaves room for two cards");
         assert_eq!(state.get_pool_columns(), 2);
         let first = state.get_ocr_cards().row_data(0).unwrap();
         let (card_at, _) = at(&app, &first.aria).expect("first OCR card drawn");
+        let second = state.get_ocr_cards().row_data(1).unwrap();
+        let (second_at, _) = at(&app, &second.aria).expect("second OCR card drawn");
+        assert!(second_at.x > card_at.x && (second_at.y - card_at.y).abs() < 1.0);
         let moment = state.get_moment_cards().row_data(0).unwrap();
         let (moment_at, _) = at(&app, &moment.aria).expect("Moments card drawn");
-        assert!(moment_at.x > card_at.x && (moment_at.y - card_at.y).abs() < 1.0);
+        assert!(moment_at.y > card_at.y);
+        assert!(at(&app, "Albums and filters").is_some(), "the scan keeps its sidebar");
         let rail_label = step_aria(&app, "identify:ocr");
         let (rail_at, _) = at(&app, &rail_label).expect("rail OCR row drawn");
         assert!(
@@ -4420,7 +4437,6 @@ mod tests {
 
         let (strip_open, _) = at(&app, "Just finished").expect("docked filmstrip");
         assert!(strip_open.y > 550.0 && strip_open.y < 650.0);
-        assert!(at(&app, "All albums").is_none(), "no Library sidebar on Scan");
 
         app.window().set_size(LogicalSize::new(900.0, 620.0));
         app.global::<Shell>().set_window_width(900.0);

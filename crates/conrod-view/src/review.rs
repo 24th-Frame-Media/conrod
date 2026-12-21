@@ -799,6 +799,13 @@ fn sharp_end_of(frame: &Frame, dets: &[Detection]) -> Option<String> {
     }
 }
 
+/// One frame's derived facts, from its detections and the size of its burst.
+/// Used with `build_facts` by hosts that keep an album's fact map current
+/// after a local mark without rebuilding every frame.
+pub fn facts_for_frame(frame: &Frame, dets: &[Detection], burst_size: usize) -> ReviewFrameFacts {
+    facts_for(frame, dets, burst_size)
+}
+
 fn facts_for(frame: &Frame, dets: &[Detection], burst_size: usize) -> ReviewFrameFacts {
     let attrs: Vec<Attributes> = dets.iter().map(parse_attributes).collect();
     let pick = |key: &str| first_present(&attrs, key);

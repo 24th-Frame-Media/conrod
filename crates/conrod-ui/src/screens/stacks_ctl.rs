@@ -50,7 +50,7 @@ const RESERVE: f32 = 10.0;
 const EXPANDED_H: f32 = 320.0;
 
 /// How often the controller looks for landed pictures.
-const TICK: Duration = Duration::from_millis(16);
+const TICK: Duration = Duration::from_millis(33);
 /// How long a thumbnail waits for its file to appear before asking again:
 /// the mock album paints its JPEGs in the background.
 const RETRY: Duration = Duration::from_millis(250);
@@ -137,14 +137,26 @@ impl StacksCtl {
         review: Review,
         engine: Option<Arc<dyn EngineApi>>,
         state: Option<&str>,
+        precomputed: Option<(
+            HashMap<i64, ReviewFrameFacts>,
+            HashSet<i64>,
+            HashMap<i64, Row>,
+        )>,
     ) -> Rc<StacksCtl> {
-        let facts = review::build_facts(&review);
-        let rows = rows::from_review(&review);
-        let by_id: HashMap<i64, Row> = rows.iter().map(|row| (row.id, row.clone())).collect();
+        let (facts, keepers, by_id) = match precomputed {
+            Some(parts) => parts,
+            None => {
+                let facts = review::build_facts(&review);
+                let rows = rows::from_review_with_facts(&review, &facts);
+                let by_id: HashMap<i64, Row> =
+                    rows.iter().map(|row| (row.id, row.clone())).collect();
+                let keepers = stacks::keeper_ids(&review.frames, &facts);
+                (facts, keepers, by_id)
+            }
+        };
         let frames = review.frames.clone();
-        let keepers = stacks::keeper_ids(&frames, &facts);
-        let nav = nav_of(&build_all(&frames, &facts, &keepers));
         let burst_stacks = build_all(&frames, &facts, &keepers);
+        let nav = nav_of(&burst_stacks);
         let suggestions = stacks::suggestion_sizes(&frames, &facts);
         let soft = stacks::soft_bursts(&frames, &facts);
         let ranks = review::burst_rank_map(&frames, &keepers);
@@ -310,7 +322,13 @@ impl StacksCtl {
         let weak = Rc::downgrade(ctl);
         ctl.timer.start(slint::TimerMode::Repeated, TICK, move || {
             if let Some(ctl) = weak.upgrade() {
-                ctl.drain();
+                let on_page = ctl.app.upgrade().is_some_and(|app| {
+                    let page = app.global::<crate::AppState>().get_page();
+                    page == "review" || page == "stacks-demo"
+                });
+                if on_page {
+                    ctl.drain();
+                }
             }
         });
         ctl.publish_all();
@@ -1708,7 +1726,23 @@ pub fn install_review(
     engine: Option<Arc<dyn EngineApi>>,
     state: Option<&str>,
 ) -> Rc<StacksCtl> {
-    let ctl = StacksCtl::new(app, review, engine, state);
+    install_review_parts(app, review, None, engine, state)
+}
+
+/// Install over a review whose facts, keepers and rows were already built
+/// by Review's model, so the stack grid does not derive them a second time.
+pub fn install_review_parts(
+    app: &App,
+    review: Review,
+    precomputed: Option<(
+        HashMap<i64, ReviewFrameFacts>,
+        HashSet<i64>,
+        HashMap<i64, Row>,
+    )>,
+    engine: Option<Arc<dyn EngineApi>>,
+    state: Option<&str>,
+) -> Rc<StacksCtl> {
+    let ctl = StacksCtl::new(app, review, engine, state, precomputed);
     StacksCtl::wire(&ctl);
     let size = app.window().size().to_logical(app.window().scale_factor());
     // The grid's first width is the one the sheet itself reports: the window

@@ -1681,7 +1681,6 @@ export component Slider inherits Rectangle {
         height: root.active ? 5px : 4px;
         border-radius: self.height / 2;
         background: root.enabled ? Theme.border-strong : Theme.border;
-        animate height { duration: Theme.quick; }
         Rectangle {
             x: root.lit-from * parent.width;
             width: max(0px, (root.lit-to - root.lit-from) * parent.width);
@@ -1805,7 +1804,6 @@ component RangeHandle inherits Rectangle {
     accessible-value-step: 1;
     accessible-action-increment => { root.step(1); root.done(); }
     accessible-action-decrement => { root.step(-1); root.done(); }
-    animate width, height { duration: Theme.quick; }
     fs := FocusScope {
         key-pressed(e) => {
             let plain = !e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta;
@@ -1904,7 +1902,6 @@ export component RangeSlider inherits Rectangle {
         height: root.active ? 5px : 4px;
         border-radius: self.height / 2;
         background: Theme.border-strong;
-        animate height { duration: Theme.quick; }
         // The span the two handles hold is the filter's selection, whether
         // the host calls the facet on (a narrowed span) or off (the whole
         // set): a full span is every value, and reads as the amber of a
@@ -3265,7 +3262,6 @@ export component Section inherits VerticalLayout {
         clip: true;
         property <bool> shut: root.collapsed;
         property <length> full: self.shut ? 0px : body.preferred-height;
-        animate full { duration: root.fold-time; easing: ease-out; }
         preferred-height: max(1px, self.full);
         min-height: max(1px, self.full);
         max-height: max(1px, self.full);
@@ -3903,7 +3899,6 @@ export component Sheet inherits Rectangle {
         // (`screens.css` `.import-overlay`), so the grid behind the sheet
         // goes soft instead of merely dark.
         background: #00000099;
-        backdrop-blur: 4px;
     }
     backdrop := TouchArea {
         visible: !root.inline;

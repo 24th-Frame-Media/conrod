@@ -35,7 +35,7 @@ use crate::models::rows::{self, Row};
 use crate::{App, GridPlace, GridState};
 
 /// How often the controller looks for landed pictures.
-const TICK: Duration = Duration::from_millis(16);
+const TICK: Duration = Duration::from_millis(33);
 /// How long a thumbnail waits for its file to appear before the cell says
 /// it is unreadable: the mock album paints its JPEGs in the background.
 const RETRY: Duration = Duration::from_millis(250);
@@ -237,7 +237,13 @@ impl GridCtl {
         let weak = Rc::downgrade(ctl);
         ctl.timer.start(slint::TimerMode::Repeated, TICK, move || {
             if let Some(ctl) = weak.upgrade() {
-                ctl.drain();
+                let on_page = ctl.app.upgrade().is_some_and(|app| {
+                    let page = app.global::<crate::AppState>().get_page();
+                    page == "review" || page == "grid-demo"
+                });
+                if on_page {
+                    ctl.drain();
+                }
             }
         });
     }

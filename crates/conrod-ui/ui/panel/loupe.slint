@@ -305,10 +305,6 @@ export component Loupe inherits Rectangle {
         image-fit: fill;
         accessible-role: image;
         accessible-label: @tr("Photo");
-        animate x, y, width, height {
-            duration: root.animate && !root.reduced-motion ? 80ms : 0ms;
-            easing: ease-out;
-        }
     }
 
     // The autofocus area: amber and dashed, under the detection boxes, so
@@ -323,10 +319,6 @@ export component Loupe inherits Rectangle {
         stroke: Theme.af-box;
         stroke-width: 1.5px;
         fill: transparent;
-        animate x, y, width, height {
-            duration: root.animate && !root.reduced-motion ? 80ms : 0ms;
-            easing: ease-out;
-        }
     }
     Rectangle {
         visible: root.has-af && root.show-boxes;
@@ -360,10 +352,6 @@ export component Loupe inherits Rectangle {
         border-width: b.focused ? 2px : 1px;
         border-color: Theme.detection-box;
         background: transparent;
-        animate x, y, width, height {
-            duration: root.animate && !root.reduced-motion ? 80ms : 0ms;
-            easing: ease-out;
-        }
         // A dark inner line, so the box reads on a bright photo too.
         Rectangle {
             x: parent.border-width;

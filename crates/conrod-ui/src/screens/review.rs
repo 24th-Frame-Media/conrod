@@ -285,6 +285,22 @@ impl Model {
         sort: &str,
         label_palette: side_filters::LabelPalette<'static>,
     ) -> Model {
+        let facts = review::build_facts(&review);
+        let keepers = stacks::keeper_ids(&review.frames, &facts);
+        Self::new_with_parts(album, review, facts, keepers, grouping, sort, label_palette)
+    }
+
+    /// Build the model from facts and keepers already derived off the window
+    /// thread (adoption's shared snapshot).
+    fn new_with_parts(
+        album: i64,
+        review: Review,
+        facts: HashMap<i64, ReviewFrameFacts>,
+        keepers: HashSet<i64>,
+        grouping: &str,
+        sort: &str,
+        label_palette: side_filters::LabelPalette<'static>,
+    ) -> Model {
         let filters = Filters {
             sort: Sort::parse(sort),
             ..Filters::default()
@@ -316,7 +332,7 @@ impl Model {
             row_ids: Vec::new(),
             label_palette,
         };
-        model.rebuild();
+        model.rebuild_with(facts, keepers);
         model.selected = model.visible().first().map(|frame| frame.id);
         model
     }
@@ -333,6 +349,49 @@ impl Model {
     fn rebuild_with(&mut self, facts: HashMap<i64, ReviewFrameFacts>, keepers: HashSet<i64>) {
         self.facts = facts;
         self.keepers = keepers;
+        self.facets = review::build_facets(&self.review.frames, &self.facts);
+        self.rows = rows::from_review_with_facts_and_palette(
+            &self.review,
+            &self.facts,
+            self.label_palette,
+        )
+        .into_iter()
+        .map(|row| (row.id, row))
+        .collect();
+    }
+
+    /// Refresh the derived state after marking `ids`: only those frames'
+    /// facts are recomputed, then keepers, facets and rows follow. Avoids a
+    /// full-album fact pass on every P, X or star press.
+    fn rebuild_marks(&mut self, ids: &[i64]) {
+        let mut burst_sizes: HashMap<i64, usize> = HashMap::new();
+        for id in ids {
+            let Some(frame) = self.review.frames.iter().find(|frame| frame.id == *id) else {
+                continue;
+            };
+            let size = frame
+                .burst_key
+                .map(|key| {
+                    *burst_sizes.entry(key).or_insert_with(|| {
+                        self.review
+                            .frames
+                            .iter()
+                            .filter(|other| other.burst_key == Some(key))
+                            .count()
+                    })
+                })
+                .unwrap_or(1);
+            let dets: Vec<conrod_view::types::Detection> = self
+                .review
+                .detections
+                .iter()
+                .filter(|detection| detection.image_id == *id)
+                .cloned()
+                .collect();
+            self.facts
+                .insert(*id, review::facts_for_frame(frame, &dets, size));
+        }
+        self.keepers = stacks::keeper_ids(&self.review.frames, &self.facts);
         self.facets = review::build_facets(&self.review.frames, &self.facts);
         self.rows = rows::from_review_with_facts_and_palette(
             &self.review,
@@ -1491,12 +1550,13 @@ impl ReviewCtl {
         if changes.is_empty() {
             return;
         }
+        let ids: Vec<i64> = changes.iter().map(|change| change.id).collect();
         {
             let mut model = self.model.borrow_mut();
             for change in &changes {
                 model.patch(change);
             }
-            model.rebuild();
+            model.rebuild_marks(&ids);
         }
         self.save(&changes);
         self.sync_grid();
@@ -1547,6 +1607,7 @@ impl ReviewCtl {
             return;
         }
         let hit = self.model.borrow().undo_limit_hit;
+        let ids: Vec<i64> = changes.iter().map(|change| change.id).collect();
         let entries: Vec<UndoChange> = {
             let mut model = self.model.borrow_mut();
             let entries: Vec<UndoChange> =
@@ -1555,7 +1616,7 @@ impl ReviewCtl {
             for change in &changes {
                 model.patch(change);
             }
-            model.rebuild();
+            model.rebuild_marks(&ids);
             entries
         };
         self.warn_limit(hit);
@@ -1621,7 +1682,7 @@ impl ReviewCtl {
                 if failed.len() == entries.len() {
                     model.past.pop();
                 }
-                model.rebuild();
+                model.rebuild_marks(&failed);
             }
             self.sync_grid();
             self.publish();
@@ -2819,13 +2880,19 @@ pub fn install(
             .and_then(|value| value.get("settings").cloned())
             .unwrap_or(Value::Null),
     };
-    // The shared payload only stands for the album it was read for; a
-    // differing shell job is read here, once.
-    let review = match adopt {
-        _ if album < 0 => Review::default(),
-        Some(adopt) => adopt.review_for(album, &engine),
-        None => engine.review(album).unwrap_or_default(),
+    // The shared snapshot carries the payload and its derived facts/keepers;
+    // a differing shell job is read and derived here, once.
+    let (review, facts, keepers) = match adopt {
+        _ if album < 0 => (Review::default(), HashMap::new(), HashSet::new()),
+        Some(adopt) => adopt.parts_for(album, &engine),
+        None => {
+            let review = engine.review(album).unwrap_or_default();
+            let facts = review::build_facts(&review);
+            let keepers = stacks::keeper_ids(&review.frames, &facts);
+            (review, facts, keepers)
+        }
     };
+    let palette = resolve_label_palette(&job, &settings);
     let grouping = if state == Some("flat") {
         "flat"
     } else {
@@ -2846,12 +2913,8 @@ pub fn install(
         payload_token: std::cell::Cell::new(0),
         edit_seq: std::cell::Cell::new(0),
         album: std::cell::Cell::new(album),
-        model: RefCell::new(Model::new_with_palette(
-            album,
-            review,
-            grouping,
-            "frame",
-            resolve_label_palette(&job, &settings),
+        model: RefCell::new(Model::new_with_parts(
+            album, review, facts, keepers, grouping, "frame", palette,
         )),
         grid: RefCell::new(None),
         stacks: RefCell::new(None),
@@ -3089,7 +3152,7 @@ pub fn grid_shown(_app: &App) {
 /// Mount the two grid controllers over the album.
 fn mount(ctl: &Rc<ReviewCtl>, engine: Arc<dyn EngineApi>, state: Option<&str>) {
     let Some(app) = ctl.app() else { return };
-    let (rows, review, palette) = {
+    let (rows, review, palette, facts, keepers, all_rows) = {
         let mut model = ctl.model.borrow_mut();
         // The flat grid's row order, before either grid exists.
         let visible = model.visible();
@@ -3099,12 +3162,20 @@ fn mount(ctl: &Rc<ReviewCtl>, engine: Arc<dyn EngineApi>, state: Option<&str>) {
             .iter()
             .filter_map(|frame| model.rows.get(&frame.id).cloned())
             .collect();
-        (rows, model.review.clone(), model.label_palette)
+        (
+            rows,
+            model.review.clone(),
+            model.label_palette,
+            model.facts.clone(),
+            model.keepers.clone(),
+            model.rows.clone(),
+        )
     };
     let grid = grid_ctl::install_rows(&app, rows, Some(engine.clone()));
-    let stacks = stacks_ctl::install_review(
+    let stacks = stacks_ctl::install_review_parts(
         &app,
         review,
+        Some((facts, keepers, all_rows)),
         Some(engine),
         if state == Some("expanded") {
             Some("expanded")
@@ -5337,6 +5408,7 @@ mod tests {
             bootstrap: json!({ "settings": {}, "jobs": album_list(), "status": {} }),
             album,
             review: review(),
+            ..Default::default()
         }
     }
 
@@ -5361,6 +5433,7 @@ mod tests {
             bootstrap: json!({ "settings": {}, "jobs": [] }),
             album: -1,
             review: Review::default(),
+            ..Default::default()
         };
         install(&app, Some(engine.clone()), None, Some(&empty));
         assert!(engine.counts().2.is_empty());

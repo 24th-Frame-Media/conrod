@@ -43,7 +43,7 @@ use crate::images::Pending;
 use crate::{App, LibraryCardRow, LibraryState};
 
 /// How often the controller looks for landed covers.
-const TICK: Duration = Duration::from_millis(16);
+const TICK: Duration = Duration::from_millis(33);
 /// How long an album with no cover picture waits before the engine is asked
 /// for one again.
 const COVER_RETRY: Duration = Duration::from_secs(10);

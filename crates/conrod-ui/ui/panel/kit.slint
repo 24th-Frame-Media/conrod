@@ -7,6 +7,7 @@
 // the page's actions; the defaults here keep the page whole before it runs.
 
 import { Theme } from "../theme.slint";
+import { AppState } from "../globals.slint";
 import {
     Button, ButtonKind, IconButton, SplitButton, MenuButton, Switch, Toggle, Checkbox,
     Radio, Segmented, TextField, ValueField, NumberField, Select, Slider,
@@ -464,7 +465,10 @@ export component KitPage inherits Rectangle {
                             spacing: Theme.space-3;
                             alignment: start;
                             cross-axis-alignment: center;
-                            Spinner { label: @tr("Scanning"); }
+                            Spinner {
+                                label: @tr("Scanning");
+                                running: AppState.page == "kit";
+                            }
                             Text {
                                 text: @tr("A spinner turns only while it is running");
                                 color: Theme.text-secondary;
@@ -483,7 +487,7 @@ export component KitPage inherits Rectangle {
                                 border-width: 1px;
                                 border-color: Theme.border;
                                 Loading {
-                                    loading: true;
+                                    loading: AppState.page == "kit";
                                     size: kind;
                                     label: i == 0 ? "" : i == 1 ? @tr("Loading cover") : @tr("Loading this album…");
                                 }

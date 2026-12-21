@@ -23,12 +23,22 @@
 //! own refresh and the inspector's payload re-read; this snapshot is never
 //! consulted again.
 
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use conrod_view::review::{build_facts, ReviewFrameFacts};
+use conrod_view::stacks::keeper_ids;
 use conrod_view::review_types::ReviewPayload;
 use serde_json::{json, Value};
 
 use super::EngineApi;
+
+/// The per-frame facts and keeper set derived from a review payload.
+fn derive(review: &ReviewPayload) -> (HashMap<i64, ReviewFrameFacts>, HashSet<i64>) {
+    let facts = build_facts(review);
+    let keepers = keeper_ids(&review.frames, &facts);
+    (facts, keepers)
+}
 
 /// What adoption reads once and shares.
 #[derive(Clone, Debug, Default)]
@@ -40,6 +50,12 @@ pub struct Adoption {
     pub album: i64,
     /// `album`'s payload; empty when there is no album.
     pub review: ReviewPayload,
+    /// Per-frame review facts derived on the adoption worker, so the window
+    /// thread does not pay the full-album pass when Review and the inspector
+    /// are installed.
+    pub facts: HashMap<i64, ReviewFrameFacts>,
+    /// The keeper set derived alongside `facts`.
+    pub keepers: HashSet<i64>,
 }
 
 impl Adoption {
@@ -80,10 +96,17 @@ impl Adoption {
         } else {
             engine.review(album).unwrap_or_default()
         };
+        let (facts, keepers) = if album < 0 {
+            (HashMap::new(), HashSet::new())
+        } else {
+            derive(&review)
+        };
         Adoption {
             bootstrap,
             album,
             review,
+            facts,
+            keepers,
         }
     }
 
@@ -117,6 +140,30 @@ impl Adoption {
         } else {
             engine.review(album).unwrap_or_default()
         }
+    }
+
+    /// The payload with its facts and keepers for `album`: the prefetched
+    /// derivations when available, else a fresh derivation. A mismatched
+    /// album is read and derived here.
+    pub fn parts_for(
+        &self,
+        album: i64,
+        engine: &Arc<dyn EngineApi>,
+    ) -> (
+        ReviewPayload,
+        HashMap<i64, ReviewFrameFacts>,
+        HashSet<i64>,
+    ) {
+        if album == self.album && (self.review.frames.is_empty() || !self.facts.is_empty()) {
+            return (self.review.clone(), self.facts.clone(), self.keepers.clone());
+        }
+        let review = if album == self.album {
+            self.review.clone()
+        } else {
+            engine.review(album).unwrap_or_default()
+        };
+        let (facts, keepers) = derive(&review);
+        (review, facts, keepers)
     }
 }
 
@@ -270,6 +317,22 @@ mod tests {
             "the shell naming none still opens the first job"
         );
         assert_eq!(adopt.job_for(Some(99)), None, "a stale id has no row");
+    }
+
+    #[test]
+    fn prefetch_derives_the_album_facts_and_keepers_once() {
+        let engine = Counting::new();
+        let api: Arc<dyn EngineApi> = engine.clone();
+        let adopt = Adoption::prefetch(&api, None).expect("bootstrap answered");
+        assert_eq!(engine.count(), (1, 1));
+        assert!(
+            adopt.facts.contains_key(&2),
+            "the prefetched album's facts are ready off the window thread"
+        );
+        let (_, facts, keepers) = adopt.parts_for(2, &api);
+        assert!(facts.contains_key(&2));
+        assert_eq!(engine.count(), (1, 1), "cached facts need no reread");
+        let _ = keepers;
     }
 
     #[test]

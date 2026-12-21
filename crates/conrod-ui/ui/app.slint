@@ -682,7 +682,7 @@ export component App inherits Window {
         HorizontalLayout {
             spacing: 0px;
 
-            if AppState.page != "scan" && Shell.side-live && !Shell.side-hidden: SidePane {
+            if Shell.side-live && !Shell.side-hidden: SidePane {
                 // Min 0 (and the width clamp): a pane restored wider than a
                 // small window can hold must shrink the pane, never push
                 // the inspector past the window's right edge (R4).
@@ -1651,7 +1651,7 @@ export component App inherits Window {
                     clicked => { Shell.open-sheet("shortcuts"); }
                 }
             }
-            if AppState.page != "scan" && Shell.side-live: PaneEdge {
+            if Shell.side-live: PaneEdge {
                 hidden: Shell.side-hidden;
                 left-pane: true;
                 size: Shell.side-width;

@@ -59,7 +59,7 @@ use crate::{
 };
 
 /// How often the controller looks for landed burst thumbnails.
-const TICK: Duration = Duration::from_millis(16);
+const TICK: Duration = Duration::from_millis(33);
 /// How long a thumbnail waits for its file to appear before asking again.
 const RETRY: Duration = Duration::from_millis(250);
 /// How often the payload is re-read on the thumb timer (the Review body's
@@ -310,12 +310,19 @@ impl InspectorCtl {
         job: Value,
         settings: Value,
         review: Review,
+        precomputed: Option<(HashMap<i64, ReviewFrameFacts>, HashSet<i64>)>,
         engine: Option<Arc<dyn EngineApi>>,
         state: Option<&str>,
         force_visible: bool,
     ) -> Rc<InspectorCtl> {
-        let facts = review::build_facts(&review);
-        let keepers = stacks::keeper_ids(&review.frames, &facts);
+        let (facts, keepers) = match precomputed {
+            Some(parts) => parts,
+            None => {
+                let facts = review::build_facts(&review);
+                let keepers = stacks::keeper_ids(&review.frames, &facts);
+                (facts, keepers)
+            }
+        };
         let all_stacks =
             stacks::build_stacks(&review.frames, &facts, &keepers, &review.frames, false);
         let selected = review.frames.first().map(|frame| frame.id).unwrap_or(-1);
@@ -1617,7 +1624,12 @@ fn wire(ctl: &Rc<InspectorCtl>) {
     let weak = Rc::downgrade(ctl);
     ctl.timer.start(slint::TimerMode::Repeated, TICK, move || {
         if let Some(ctl) = weak.upgrade() {
-            ctl.drain();
+            let on_page = ctl.app.upgrade().is_some_and(|app| {
+                app.global::<crate::AppState>().get_page() == "review"
+            });
+            if on_page {
+                ctl.drain();
+            }
         }
     });
 }
@@ -1703,18 +1715,24 @@ pub fn install(
             .and_then(|value| value.get("settings").cloned())
             .unwrap_or(Value::Null),
     };
-    // The shared payload only stands for the album it was read for; a
-    // differing shell job is read here, once.
-    let review = match adopt {
-        _ if album < 0 => Review::default(),
-        Some(adopt) => adopt.review_for(album, &engine),
-        None => engine.review(album).unwrap_or_default(),
+    // The shared payload and its derived facts/keepers; a differing shell
+    // job is read and derived here, once.
+    let (review, facts, keepers) = match adopt {
+        _ if album < 0 => (Review::default(), HashMap::new(), HashSet::new()),
+        Some(adopt) => adopt.parts_for(album, &engine),
+        None => {
+            let review = engine.review(album).unwrap_or_default();
+            let facts = review::build_facts(&review);
+            let keepers = stacks::keeper_ids(&review.frames, &facts);
+            (review, facts, keepers)
+        }
     };
-    let ctl = install_over(
+    let ctl = install_over_parts(
         app,
         job,
         settings,
         review,
+        Some((facts, keepers)),
         Some(engine),
         state,
         force_visible,
@@ -1739,7 +1757,40 @@ pub fn install_over(
     state: Option<&str>,
     force_visible: bool,
 ) -> Rc<InspectorCtl> {
-    let ctl = InspectorCtl::new(app, job, settings, review, engine, state, force_visible);
+    install_over_parts(
+        app,
+        job,
+        settings,
+        review,
+        None,
+        engine,
+        state,
+        force_visible,
+    )
+}
+
+/// Install over a review whose facts and keepers were already derived off
+/// the window thread (adoption's shared snapshot).
+fn install_over_parts(
+    app: &App,
+    job: Value,
+    settings: Value,
+    review: Review,
+    precomputed: Option<(HashMap<i64, ReviewFrameFacts>, HashSet<i64>)>,
+    engine: Option<Arc<dyn EngineApi>>,
+    state: Option<&str>,
+    force_visible: bool,
+) -> Rc<InspectorCtl> {
+    let ctl = InspectorCtl::new(
+        app,
+        job,
+        settings,
+        review,
+        precomputed,
+        engine,
+        state,
+        force_visible,
+    );
     wire(&ctl);
     ctl.rebuild();
     LIVE.with(|live| *live.borrow_mut() = Some(Rc::downgrade(&ctl)));
