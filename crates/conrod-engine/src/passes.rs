@@ -485,6 +485,7 @@ pub fn pick_of_pass(
     lanes: &conrod_core::profile::Lanes,
     use_quality_score: bool,
     decision_on: bool,
+    auto_pick_min_stars: i64,
 ) -> Result<Value> {
     let rank = |main: Option<Subject>, region: &str| {
         let priority = lanes.frame_priority(main);
@@ -826,15 +827,20 @@ pub fn pick_of_pass(
     });
     let mut seen: HashSet<(i64, Option<i64>)> = HashSet::new();
     let mut best: HashMap<(i64, Option<i64>), Candidate> = HashMap::new();
+    let min_stars = auto_pick_min_stars.clamp(0, 5) as u8;
     for (unit, candidate) in units {
         seen.insert(unit);
-        // A burst whose best frame is still below three stars has no keeper.
-        // Proposing the least-bad soft frame of a bad set is worse than saying
-        // nothing: the photographer asked for a pick only when there is one.
-        // A hand star is the photographer's own word, so it always counts. Such
-        // a frame never enters the fold, or it would win the ranking and be
-        // dropped, hiding a bar-clearing frame of the same unit.
-        if candidate.by_hand < 3 && candidate.score < conrod_vision::sharpness::KEEPER_MIN_RATING {
+        // A burst whose best frame is still below the configured star floor
+        // has no keeper (0 disables the floor). Proposing the least-bad soft
+        // frame of a bad set is worse than saying nothing: the photographer
+        // asked for a pick only when there is one. A hand star is the
+        // photographer's own word, so it always counts. Such a frame never
+        // enters the fold, or it would win the ranking and be dropped, hiding
+        // a bar-clearing frame of the same unit.
+        if min_stars > 0
+            && candidate.by_hand < 3
+            && conrod_vision::sharpness::stars_for(candidate.score) < min_stars
+        {
             continue;
         }
         if best
@@ -1049,6 +1055,7 @@ pub fn pick_keepers(d: &Desktop, job: i64) -> Result<Value> {
         &cfg.lanes(),
         cfg.use_quality_score,
         cfg.identify_decision,
+        cfg.auto_pick_min_stars,
     ) {
         Ok(stats) => {
             task.detail(format!(
@@ -1658,6 +1665,7 @@ fn rerate(d: &Desktop, job: i64, cfg: &Settings) -> Result<()> {
         &cfg.lanes(),
         cfg.use_quality_score,
         cfg.identify_decision,
+        cfg.auto_pick_min_stars,
     )?;
     Ok(())
 }
@@ -2157,6 +2165,7 @@ pub fn consolidate(d: &Desktop, job: i64, task: &Task) -> Result<(usize, usize)>
         &cfg.lanes(),
         cfg.use_quality_score,
         cfg.identify_decision,
+        cfg.auto_pick_min_stars,
     )?;
     Ok((members.len(), looks.len()))
 }
@@ -4469,5 +4478,31 @@ mod tests {
             "groups of frames whose moment changed were taken back"
         );
         let _ = frames;
+    }
+
+    #[test]
+    fn auto_pick_min_stars_controls_the_burst_winner_floor() {
+        let lib = Lib::new("auto-pick-min-stars");
+        let lanes = Settings::default().lanes();
+        let (f1, f2) = (lib.frame("1.jpg", Some(1)), lib.frame("2.jpg", Some(1)));
+        let (g1, g2) = (lib.frame("3.jpg", Some(2)), lib.frame("4.jpg", Some(2)));
+        // Burst 1: best frame is 3 stars (0.75).
+        let three_star = lib.detection(f1, "vehicle", 0.75);
+        let _soft_a = lib.detection(f2, "vehicle", 0.66);
+        // Burst 2: best frame is 2 stars (0.66).
+        let two_star = lib.detection(g1, "vehicle", 0.66);
+        let _soft_b = lib.detection(g2, "vehicle", 0.62);
+
+        // Floor 4: skips the 3-star winner (and the 2-star winner).
+        pick_of_pass(&lib.db(), lib.job, &lanes, false, true, 4).unwrap();
+        assert_eq!(picks(&lib), Vec::<i64>::new());
+
+        // Floor 3 (default): picks the 3-star winner, skips the 2-star burst.
+        pick_of_pass(&lib.db(), lib.job, &lanes, false, true, 3).unwrap();
+        assert_eq!(picks(&lib), vec![three_star]);
+
+        // Floor 0 (any): picks both the 3-star and 2-star winners.
+        pick_of_pass(&lib.db(), lib.job, &lanes, false, true, 0).unwrap();
+        assert_eq!(picks(&lib), vec![three_star, two_star]);
     }
 }

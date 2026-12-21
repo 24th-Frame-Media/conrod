@@ -78,7 +78,13 @@ pub struct Nav {
 
 /// Every old tab id still opens the right section (`aliases`), so a link or a
 /// remembered tab from before keeps working.
-pub static NAV: [Nav; 8] = [
+pub static NAV: [Nav; 7] = [
+    Nav {
+        id: "general",
+        label: "General",
+        hint: "Display, language, new albums and desktop",
+        aliases: &["general", "new-imports", "display"],
+    },
     Nav {
         id: "culling",
         label: "Culling",
@@ -86,22 +92,16 @@ pub static NAV: [Nav; 8] = [
         aliases: &["culling"],
     },
     Nav {
-        id: "new-imports",
-        label: "New imports",
-        hint: "What a new album starts with",
-        aliases: &[],
-    },
-    Nav {
         id: "photo-reading",
         label: "AI models",
         hint: "What reads your photos, and what it reads",
-        aliases: &["car-names", "photo-reading", "identification"],
+        aliases: &["car-names", "photo-reading", "identification", "ai"],
     },
     Nav {
         id: "files",
         label: "Files and metadata",
         hint: "What is written next to your files",
-        aliases: &["metadata"],
+        aliases: &["files", "metadata"],
     },
     Nav {
         id: "lightroom",
@@ -110,29 +110,23 @@ pub static NAV: [Nav; 8] = [
         aliases: &["lightroom", "external"],
     },
     Nav {
-        id: "maintenance",
-        label: "Maintenance",
-        hint: "Downloads, saved previews and library data",
-        aliases: &["system"],
+        id: "advanced",
+        label: "Advanced",
+        hint: "Reading order, maintenance and developer options",
+        aliases: &["advanced", "maintenance", "system", "workflow"],
     },
     Nav {
         id: "about",
         label: "About Conrod",
-        hint: "Updates, set up, this library and album overrides",
+        hint: "Updates, this library and album overrides",
         aliases: &["about"],
-    },
-    Nav {
-        id: "advanced",
-        label: "Advanced",
-        hint: "Step order and developer options",
-        aliases: &["workflow"],
     },
 ];
 
 /// A section whose home differs from its old tab's.
 fn section_nav(id: &str) -> Option<&'static str> {
     match id {
-        "new-scans" => Some("new-imports"),
+        "new-scans" | "desktop" => Some("general"),
         _ => None,
     }
 }
@@ -366,7 +360,7 @@ const PICK_LABEL_OPTIONS: [FieldOption; 6] = [
 
 /// Fields in page order. `kind` picks the control; `album` marks a per-album
 /// override.
-pub static FIELDS: [Field; 66] = [
+pub static FIELDS: [Field; 67] = [
     // ── culling ──
     album(options(
         Field {
@@ -403,6 +397,12 @@ pub static FIELDS: [Field; 66] = [
         "Auto-reject below (stars)",
         FieldKind::Number,
         Some("A subject earning fewer stars than this is rejected. 0 never rejects on its own."),
+    ),
+    field(
+        "auto_pick_min_stars",
+        "Auto-pick minimum (stars)",
+        FieldKind::Number,
+        Some("Only auto-pick a burst winner at or above this star rating (0 = any)."),
     ),
     field(
         "cull_blurred",
@@ -821,6 +821,7 @@ pub static SECTIONS: [Section; 15] = [
             "cull_blurred",
             "cull_exposure",
             "auto_reject_below_stars",
+            "auto_pick_min_stars",
         ],
     ),
     section(
@@ -1422,7 +1423,8 @@ mod tests {
                 "burst_gap",
                 "cull_blurred",
                 "cull_exposure",
-                "auto_reject_below_stars"
+                "auto_reject_below_stars",
+                "auto_pick_min_stars"
             ]
         );
         assert_eq!(
@@ -1519,7 +1521,7 @@ mod tests {
                 .iter()
                 .map(|m| m.key)
                 .collect::<Vec<_>>(),
-            ["burst_gap"]
+            ["burst_gap", "auto_pick_min_stars"]
         );
         assert_eq!(search_fields("STRICTNESS")[0].key, "blur_strictness");
         assert_eq!(search_fields("number plates")[0].key, "read_plates");
@@ -1671,14 +1673,13 @@ mod tests {
         assert_eq!(
             NAV.iter().map(|n| n.label).collect::<Vec<_>>(),
             [
+                "General",
                 "Culling",
-                "New imports",
                 "AI models",
                 "Files and metadata",
                 "External",
-                "Maintenance",
-                "About Conrod",
-                "Advanced"
+                "Advanced",
+                "About Conrod"
             ]
         );
         let ids: BTreeSet<&str> = NAV.iter().map(|n| n.id).collect();
@@ -1691,12 +1692,16 @@ mod tests {
                 tab.id
             );
         }
+        assert_eq!(resolve_nav("new-imports").id, "general");
+        assert_eq!(resolve_nav("display").id, "general");
         assert_eq!(resolve_nav("identification").id, "photo-reading");
-        assert_eq!(resolve_nav("system").id, "maintenance");
+        assert_eq!(resolve_nav("ai").id, "photo-reading");
+        assert_eq!(resolve_nav("system").id, "advanced");
+        assert_eq!(resolve_nav("maintenance").id, "advanced");
         assert_eq!(resolve_nav("metadata").id, "files");
         assert_eq!(resolve_nav("workflow").id, "advanced");
         assert_eq!(resolve_nav("car-names").id, "photo-reading");
-        assert_eq!(resolve_nav("nonsense").id, "culling");
+        assert_eq!(resolve_nav("nonsense").id, "general");
         for section in SECTIONS.iter() {
             let nav = nav_of_section(section.id, section.tab);
             assert!(
@@ -1706,7 +1711,9 @@ mod tests {
             );
         }
         let new_scans = SECTIONS.iter().find(|s| s.id == "new-scans").unwrap();
-        assert_eq!(nav_of_section(new_scans.id, new_scans.tab), "new-imports");
+        assert_eq!(nav_of_section(new_scans.id, new_scans.tab), "general");
+        let desktop = SECTIONS.iter().find(|s| s.id == "desktop").unwrap();
+        assert_eq!(nav_of_section(desktop.id, desktop.tab), "general");
         let keys: Vec<&str> = SECTIONS
             .iter()
             .flat_map(|s| s.keys.iter().copied())
@@ -1735,13 +1742,13 @@ mod tests {
         let counts = dirty_nav(&draft, &saved);
         assert_eq!(
             [
+                counts["general"],
                 counts["culling"],
-                counts["new-imports"],
                 counts["files"],
                 counts["advanced"],
                 counts["photo-reading"]
             ],
-            [1, 1, 1, 1, 0]
+            [2, 1, 0, 1, 0]
         );
     }
 }

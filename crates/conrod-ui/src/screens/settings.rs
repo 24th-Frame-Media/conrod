@@ -68,7 +68,7 @@ pub fn install(
     let active = tab
         .map(catalog::resolve_nav)
         .map(|nav| nav.id)
-        .unwrap_or("culling")
+        .unwrap_or("general")
         .to_string();
     let dev = app.global::<AppState>().get_dev();
     let root = conrod_core::settings::data_root();
@@ -101,10 +101,12 @@ pub fn install(
                 let mut ctl = ctl.lock().unwrap_or_else(|e| e.into_inner());
                 ctl.pick(&id);
                 ctl.push(&app);
-                let lightroom_open = ctl.active == "lightroom";
+                let active = ctl.active.clone();
                 drop(ctl);
-                if lightroom_open {
+                if active == "lightroom" {
                     lightroom::load(&app);
+                } else if active == "advanced" {
+                    settings_extra::load_maintenance(&app);
                 }
             }
         });
@@ -621,7 +623,7 @@ impl Controller {
             // to appear under every heading but the first two).
             state.set_show_lede(!matches!(
                 nav.id,
-                "about" | "maintenance" | "advanced" | "photo-reading"
+                "about" | "advanced" | "photo-reading"
             ));
             state.set_search_empty(false);
             state.set_search_title("".into());
@@ -755,7 +757,7 @@ mod tests {
                 "blur_strictness": "moderate", "burst_gap": 1.5,
                 "cull_blurred": true, "cull_exposure": true,
                 "scan_profile": "motorsport", "sharp_at": 0.8, "blurred_below": 0.5,
-                "auto_reject_below_stars": 0, "detect_conf": 0.35,
+                "auto_reject_below_stars": 0, "auto_pick_min_stars": 3, "detect_conf": 0.35,
                 "min_box_fraction": 0.04, "max_vehicles_per_frame": 8,
             }),
             json!({
@@ -947,8 +949,8 @@ mod tests {
         }
         for label in [
             "Find a setting",
+            "General",
             "Culling",
-            "New imports",
             "AI models",
             "Files and metadata",
             "External",
@@ -970,17 +972,16 @@ mod tests {
         assert_eq!(
             labels,
             [
+                "General",
                 "Culling",
-                "New imports",
                 "AI models",
                 "Files and metadata",
                 "External",
-                "Maintenance",
+                "Advanced",
                 "About Conrod",
-                "Advanced"
             ]
         );
-        for shown in ["Maintenance", "About Conrod", "Advanced"] {
+        for shown in ["General", "Advanced", "About Conrod"] {
             assert!(at(&app, shown).is_some(), "{shown} has its tab");
         }
     }
@@ -989,18 +990,18 @@ mod tests {
     fn the_section_list_moves_with_the_keys_and_wraps() {
         let app = page();
         let state = app.global::<SettingsState>();
-        click_on(&app, "Culling");
+        click_on(&app, "General");
         press(&app, Key::DownArrow);
-        assert_eq!(state.get_active(), "new-imports");
-        assert_eq!(state.get_heading(), "New imports");
+        assert_eq!(state.get_active(), "culling");
+        assert_eq!(state.get_heading(), "Culling");
         press(&app, Key::UpArrow);
-        assert_eq!(state.get_active(), "culling");
+        assert_eq!(state.get_active(), "general");
         press(&app, Key::End);
-        assert_eq!(state.get_active(), "advanced");
+        assert_eq!(state.get_active(), "about");
         press(&app, Key::DownArrow);
-        assert_eq!(state.get_active(), "culling", "the list wraps");
+        assert_eq!(state.get_active(), "general", "the list wraps");
         press(&app, Key::Home);
-        assert_eq!(state.get_active(), "culling");
+        assert_eq!(state.get_active(), "general");
     }
 
     #[test]
@@ -1112,21 +1113,17 @@ mod tests {
                 .map(|card| card.title.to_string())
                 .collect()
         };
+        state.invoke_pick_section("general".into());
+        assert_eq!(titles(&app), ["New albums", "Desktop"]);
         state.invoke_pick_section("culling".into());
         assert_eq!(
             titles(&app),
             ["Culling", "Colour labels", "Detection tuning"]
         );
-        state.invoke_pick_section("new-imports".into());
-        assert_eq!(titles(&app), ["New albums"]);
         state.invoke_pick_section("files".into());
         assert_eq!(
             titles(&app),
-            [
-                "What Conrod writes",
-                "Overwrite existing metadata",
-                "Desktop"
-            ]
+            ["What Conrod writes", "Overwrite existing metadata"]
         );
         state.invoke_pick_section("lightroom".into());
         assert_eq!(
@@ -1189,12 +1186,12 @@ mod tests {
     fn the_lede_belongs_to_the_catalogue_tabs_only() {
         let app = page();
         let state = app.global::<SettingsState>();
-        for tab in ["culling", "new-imports", "files", "lightroom"] {
+        for tab in ["general", "culling", "files", "lightroom"] {
             state.invoke_pick_section(tab.into());
             settle(&app);
             assert!(state.get_show_lede(), "{tab} keeps the lede");
         }
-        for tab in ["advanced", "photo-reading", "about", "maintenance"] {
+        for tab in ["advanced", "photo-reading", "about"] {
             state.invoke_pick_section(tab.into());
             settle(&app);
             assert!(!state.get_show_lede(), "{tab} draws no lede");

@@ -227,7 +227,7 @@ pub(crate) fn mock_settings() -> Value {
             "include_trucks": false,
             "vlm_pack": "vehicles", "model_size": "auto",
             "sharp_at": 0.8, "blurred_below": 0.5, "blur_strictness": "moderate",
-            "entry_list": "", "auto_reject_below_stars": 3, "cull_blurred": true,
+            "entry_list": "", "auto_reject_below_stars": 3, "auto_pick_min_stars": 3, "cull_blurred": true,
             "cull_exposure": true, "burst_gap": 1.5,
         }),
         json!({

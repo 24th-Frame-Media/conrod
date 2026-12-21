@@ -647,6 +647,38 @@ fn matched_ops(tasks: &[&Task], operations: &[String]) -> Vec<String> {
     tasks.iter().filter_map(|task| matched_op_for(task, operations)).collect()
 }
 
+fn is_percent_task(task: &Task) -> bool {
+    if task.total != 100 {
+        return false;
+    }
+    let lower = task.label.to_lowercase();
+    ["install", "download", "updating", "checking"]
+        .iter()
+        .any(|word| lower.contains(word))
+}
+
+fn format_task_progress(task: &Task, use_of: bool) -> String {
+    if is_percent_task(task) {
+        return format!("{}%", task.done.clamp(0, 100));
+    }
+    if use_of {
+        t(
+            "{done} of {total}",
+            Some(&[
+                ("done", fmt_number(task.done as f64)),
+                ("total", fmt_number(task.total as f64)),
+            ]),
+            None,
+        )
+    } else {
+        format!(
+            "{} / {}",
+            fmt_number(task.done as f64),
+            fmt_number(task.total as f64)
+        )
+    }
+}
+
 fn task_meta(task: &Task) -> String {
     if let Some(error) = &task.error {
         if !error.is_empty() {
@@ -655,11 +687,7 @@ fn task_meta(task: &Task) -> String {
     }
     let mut parts: Vec<String> = Vec::new();
     if task.total > 0 {
-        parts.push(format!(
-            "{} / {}",
-            fmt_number(task.done as f64),
-            fmt_number(task.total as f64)
-        ));
+        parts.push(format_task_progress(task, false));
     } else if !task.detail.is_empty() {
         parts.push(engine_text_str(&task.detail));
     }
@@ -722,28 +750,14 @@ fn finished_row(task: &Task, jobs: &[Job]) -> ActivityTaskRow {
         } else if !task.detail.is_empty() {
             engine_text_str(&task.detail)
         } else if task.total > 0 {
-            t(
-                "{done} of {total}",
-                Some(&[
-                    ("done", fmt_number(task.done as f64)),
-                    ("total", fmt_number(task.total as f64)),
-                ]),
-                None,
-            )
+            format_task_progress(task, true)
         } else {
             String::new()
         }
     } else if !task.detail.is_empty() {
         engine_text_str(&task.detail)
     } else if task.total > 0 {
-        t(
-            "{done} of {total}",
-            Some(&[
-                ("done", fmt_number(task.done as f64)),
-                ("total", fmt_number(task.total as f64)),
-            ]),
-            None,
-        )
+        format_task_progress(task, true)
     } else {
         String::new()
     };
@@ -820,11 +834,7 @@ fn step_line(
             .find(|task| task.state == "running" || task.state == "paused");
         let counts = task
             .filter(|task| task.total > 0)
-            .map(|task| format!(
-                "{} of {}",
-                fmt_number(task.done as f64),
-                fmt_number(task.total as f64)
-            ))
+            .map(|task| format_task_progress(task, true))
             .unwrap_or_default();
         return match (health.label.is_empty(), counts.is_empty()) {
             (false, false) if health.label != label => format!("{} · {}", health.label, counts),
@@ -1180,5 +1190,40 @@ mod tests {
             3,
             "a live scan step republishes"
         );
+    }
+
+    #[test]
+    fn percent_tasks_format_as_percentage_instead_of_count() {
+        let install = Task {
+            id: 1,
+            label: "Installing decision model".into(),
+            detail: String::new(),
+            state: "running".into(),
+            done: 8,
+            total: 100,
+            elapsed: None,
+            eta: None,
+            error: None,
+            parked: None,
+            stage_parked: None,
+        };
+        assert_eq!(task_meta(&install), "8%");
+        assert_eq!(format_task_progress(&install, true), "8%");
+
+        let scan = Task {
+            id: 2,
+            label: "Scanning Bathurst".into(),
+            detail: String::new(),
+            state: "running".into(),
+            done: 8,
+            total: 100,
+            elapsed: None,
+            eta: None,
+            error: None,
+            parked: None,
+            stage_parked: None,
+        };
+        assert_eq!(task_meta(&scan), "8 / 100");
+        assert_eq!(format_task_progress(&scan, true), "8 of 100");
     }
 }

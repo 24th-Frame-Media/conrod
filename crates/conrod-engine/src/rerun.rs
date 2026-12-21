@@ -182,6 +182,7 @@ fn rerun_moments(d: &Arc<Desktop>, job: i64, cfg: Settings, rejudge: bool) -> Re
             &lanes,
             cfg.use_quality_score,
             cfg.identify_decision,
+            cfg.auto_pick_min_stars,
         )?;
         let keepers = picked["picks"].as_u64().unwrap_or_default();
         task.detail(format!(
@@ -207,6 +208,7 @@ fn rerun_pick(d: &Arc<Desktop>, job: i64, cfg: Settings) -> Result<Value> {
             &lanes,
             cfg.use_quality_score,
             cfg.identify_decision,
+            cfg.auto_pick_min_stars,
         )?;
         task.detail(format!(
             "Picked {} keepers from {} frames across {} passes",

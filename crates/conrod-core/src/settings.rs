@@ -484,6 +484,10 @@ fn default_low_star_label() -> String {
     "Red".into()
 }
 
+fn default_auto_pick_min_stars() -> i64 {
+    3
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -626,6 +630,9 @@ pub struct Settings {
     pub blurred_below: f64,
     pub focus_scale: i64,
     pub auto_reject_below_stars: i64,
+    /// Minimum star rating required to auto-pick a burst winner (`0` = any, `1..=5` = star floor).
+    #[serde(default = "default_auto_pick_min_stars")]
+    pub auto_pick_min_stars: i64,
     pub import_existing_ratings: bool,
     pub cull_blurred: bool,
     /// Rate and cull a frame blown out or crushed beyond what a RAW can give
@@ -866,6 +873,7 @@ impl Default for Settings {
             blurred_below: BLURRED_BELOW,
             focus_scale: FOCUS_SCALE,
             auto_reject_below_stars: 3,
+            auto_pick_min_stars: default_auto_pick_min_stars(),
             import_existing_ratings: true,
             cull_blurred: true,
             cull_exposure: true,
@@ -1168,6 +1176,7 @@ impl Settings {
         // One spelling of the scope word too: a missing or nonsense value is
         // the default, keepers.
         settings.identify_scope = settings.identify_scope().to_string();
+        settings.auto_pick_min_stars = settings.auto_pick_min_stars.clamp(0, 5);
         // The wizard's answers, with anything this build does not know gone.
         settings.user_profile = crate::user_profile::UserProfile::sanitize(&settings.user_profile);
         // A threshold is a number about a scale; one set against an older
@@ -1368,6 +1377,7 @@ impl Settings {
         settings
             .vlm_services
             .retain(|service| is_vision_provider(&service.provider));
+        settings.auto_pick_min_stars = settings.auto_pick_min_stars.clamp(0, 5);
         settings.corrupt = corrupt;
         settings
     }
@@ -1828,6 +1838,32 @@ mod tests {
         assert_eq!(Settings::load(&path).auto_reject_below_stars, 2);
         std::fs::write(&path, r#"{"focus_scale": 3}"#).unwrap();
         assert_eq!(Settings::load(&path).auto_reject_below_stars, 3);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn auto_pick_min_stars_defaults_to_three_and_clamps_to_zero_through_five() {
+        assert_eq!(Settings::default().auto_pick_min_stars, 3);
+        assert_eq!(Settings::fresh().auto_pick_min_stars, 3);
+        let applied_low = Settings::default().apply(&map(r#"{"auto_pick_min_stars": -2}"#));
+        assert_eq!(applied_low.auto_pick_min_stars, 0);
+        let applied_high = Settings::default().apply(&map(r#"{"auto_pick_min_stars": 9}"#));
+        assert_eq!(applied_high.auto_pick_min_stars, 5);
+        let applied_valid = Settings::default().apply(&map(r#"{"auto_pick_min_stars": 4}"#));
+        assert_eq!(applied_valid.auto_pick_min_stars, 4);
+
+        let root = std::env::temp_dir().join(format!("conrod-autopick-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("settings.json");
+        std::fs::write(&path, r#"{"focus_scale": 3}"#).unwrap();
+        assert_eq!(Settings::load(&path).auto_pick_min_stars, 3);
+        std::fs::write(&path, r#"{"auto_pick_min_stars": -1, "focus_scale": 3}"#).unwrap();
+        assert_eq!(Settings::load(&path).auto_pick_min_stars, 0);
+        std::fs::write(&path, r#"{"auto_pick_min_stars": 8, "focus_scale": 3}"#).unwrap();
+        assert_eq!(Settings::load(&path).auto_pick_min_stars, 5);
+        std::fs::write(&path, r#"{"auto_pick_min_stars": 0, "focus_scale": 3}"#).unwrap();
+        assert_eq!(Settings::load(&path).auto_pick_min_stars, 0);
         std::fs::remove_dir_all(&root).unwrap();
     }
 

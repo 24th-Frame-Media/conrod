@@ -160,13 +160,18 @@ pub fn singleton_ids(frames: &[Frame]) -> HashSet<i64> {
     ids
 }
 
-/// Bursts where nothing is worth keeping: every frame is below three stars and
-/// the engine picked none.
-pub fn soft_bursts<F: FrameFact>(
+/// Bursts where nothing reaches `min_stars` and the engine picked none.
+/// `min_stars <= 0` disables the star floor and returns an empty map.
+pub fn soft_bursts_with_min_stars<F: FrameFact>(
     frames: &[Frame],
     facts: &HashMap<i64, F>,
+    min_stars: i64,
 ) -> HashMap<i64, SoftBurst> {
     let mut out = HashMap::new();
+    if min_stars <= 0 {
+        return out;
+    }
+    let floor = min_stars.clamp(1, 5);
     for (_, group) in group_by(frames, |frame| group_key_of(frame, false)) {
         let group: Vec<Frame> = group.into_iter().cloned().collect();
         let key = group[0].burst_key;
@@ -186,7 +191,7 @@ pub fn soft_bursts<F: FrameFact>(
         let best = live
             .iter()
             .fold(0, |best, frame| best.max(frame_stars(frame)));
-        if best >= KEEPER_STARS {
+        if best >= floor {
             continue;
         }
         out.insert(
@@ -198,6 +203,15 @@ pub fn soft_bursts<F: FrameFact>(
         );
     }
     out
+}
+
+/// Bursts where nothing is worth keeping: every frame is below three stars and
+/// the engine picked none.
+pub fn soft_bursts<F: FrameFact>(
+    frames: &[Frame],
+    facts: &HashMap<i64, F>,
+) -> HashMap<i64, SoftBurst> {
+    soft_bursts_with_min_stars(frames, facts, KEEPER_STARS)
 }
 
 /// Ids of every keeper in the album, burst by burst. Compute it on all frames,
@@ -870,6 +884,13 @@ mod tests {
             .len(),
             0
         );
+        // Custom star floor: 0 disables the floor, 4 marks a 3-star burst as soft.
+        assert!(soft_bursts_with_min_stars(&soft, &no_facts(), 0).is_empty());
+        assert_eq!(
+            soft_bursts_with_min_stars(&fair, &no_facts(), 4).get(&9),
+            Some(&SoftBurst { size: 2, best: 3 })
+        );
+        assert!(soft_bursts_with_min_stars(&fair, &no_facts(), 3).is_empty());
     }
 
     #[test]

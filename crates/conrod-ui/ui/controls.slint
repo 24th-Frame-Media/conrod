@@ -1287,6 +1287,7 @@ export component DecisionPill inherits Rectangle {
     /// Whether a click sets the flags itself; false for a pill whose host
     /// decides (and redraws) after the callback.
     in property <bool> picks: true;
+    out property <bool> hovered: keep-ta.has-hover || cull-ta.has-hover;
     callback keep();
     callback cull();
     height: 22px;

@@ -306,6 +306,7 @@ fn write(d: &Desktop, job: i64, want: Line, here: Line, plan: &Plan) -> Result<(
         &cfg.lanes(),
         cfg.use_quality_score,
         cfg.identify_decision,
+        cfg.auto_pick_min_stars,
     )?;
     Ok(())
 }

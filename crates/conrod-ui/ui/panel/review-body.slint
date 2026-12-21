@@ -151,7 +151,7 @@ component FilterChipRow inherits Rectangle {
     border-radius: Theme.radius-sm;
     background: root.chip.on ? Theme.surface : (ta.has-hover ? Theme.hover : transparent);
     border-width: root.square ? 1px : 0px;
-    border-color: root.chip.on ? Theme.accent : Theme.border;
+    border-color: root.chip.on ? Theme.accent.with-alpha(0.60) : Theme.border;
     accessible-role: button;
     accessible-label: root.chip.label;
     accessible-description: root.chip.hint;
@@ -163,10 +163,10 @@ component FilterChipRow inherits Rectangle {
         // The square star chips are a third of the pane wide: their words
         // ("1+", a star, the count) need the tighter padding React's
         // `.side-chip` takes, or the label elides to nothing.
-        padding-left: root.square ? 4px : Theme.space-2;
-        padding-right: root.square ? 4px : Theme.space-2;
-        spacing: root.square ? 3px : Theme.space-2;
-        alignment: start;
+        padding-left: root.square ? 4px : 6px;
+        padding-right: root.square ? 4px : 6px;
+        spacing: root.square ? 2px : Theme.space-1;
+        alignment: root.square ? center : start;
         cross-axis-alignment: center;
         if root.chip.dot != "": Rectangle {
             width: 8px;
@@ -182,10 +182,10 @@ component FilterChipRow inherits Rectangle {
             accessible-role: none;
             text: root.chip.label;
             color: root.chip.on ? Theme.text : Theme.text-secondary;
-            font-size: Theme.font-sm;
+            font-size: root.square ? Theme.font-xs : Theme.font-sm;
             vertical-alignment: center;
-            overflow: elide;
-            horizontal-stretch: 1;
+            overflow: root.square ? clip : elide;
+            horizontal-stretch: root.square ? 0 : 1;
         }
         if root.chip.star: Text {
             accessible-role: none;
@@ -279,11 +279,10 @@ component FacetValueRow inherits Rectangle {
 export component ReviewFilters inherits Rectangle {
     background: transparent;
     height: ReviewBodyState.plate ? 8 * Theme.control-height : col.preferred-height;
-    /// The content's width: the pane minus the scroll band drawn over its
-    /// right edge. Without this the content takes its widest row's
-    /// preferred width, the pane scrolls sideways by a few pixels and the
-    /// counts at the rows' right ends sit half under the pane's edge.
-    property <length> inner-w: max(0px, root.width - ScrollBars.band);
+    /// The content's width: `app.slint`'s `side-scroll` already subtracts
+    /// the scroll gutter, so subtracting `ScrollBars.band` again here left
+    /// the filter boxes narrower than the album rows above them.
+    property <length> inner-w: root.width;
     if ReviewBodyState.plate: VerticalLayout {
         x: 0px;
         y: 0px;

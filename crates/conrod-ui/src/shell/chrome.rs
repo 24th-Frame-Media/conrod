@@ -105,10 +105,18 @@ pub fn install(app: &App) {
         let weak = app.as_weak();
         crate::window_events::on_window_event(app, move |_window, event| {
             use slint::winit_030::winit::event::WindowEvent;
-            if matches!(event, WindowEvent::Resized(_)) {
-                if let Some(app) = weak.upgrade() {
-                    sync_maximized(&app);
+            match event {
+                WindowEvent::Resized(_) => {
+                    if let Some(app) = weak.upgrade() {
+                        sync_maximized(&app);
+                    }
                 }
+                WindowEvent::Focused(false) | WindowEvent::CursorLeft { .. } => {
+                    if let Some(app) = weak.upgrade() {
+                        pulse_edge_reset(&app);
+                    }
+                }
+                _ => {}
             }
         });
     }
@@ -234,6 +242,19 @@ pub fn sync_maximized(app: &App) {
     app.global::<Chrome>().set_maximized(maximized(app));
 }
 
+/// Briefly disable `WindowEdges`'s `EdgeCell` `TouchArea`s and re-enable them
+/// on the next event-loop tick so Slint drops any lingering pointer grab after
+/// Wayland takes the pointer device for a compositor resize.
+fn pulse_edge_reset(app: &App) {
+    app.global::<Chrome>().set_edge_reset(true);
+    let weak = app.as_weak();
+    let _ = slint::invoke_from_event_loop(move || {
+        if let Some(app) = weak.upgrade() {
+            app.global::<Chrome>().set_edge_reset(false);
+        }
+    });
+}
+
 /// One edge or corner: 0..7 clockwise from the north-west, the numbering
 /// `WindowEdges` raises.
 fn resize(app: &App, direction: i32) {
@@ -252,6 +273,7 @@ fn resize(app: &App, direction: i32) {
     let _ = app.window().with_winit_window(|window| {
         let _ = window.drag_resize_window(edge);
     });
+    pulse_edge_reset(app);
 }
 
 /// Close the window and end the run, the same end the title bar's Close button

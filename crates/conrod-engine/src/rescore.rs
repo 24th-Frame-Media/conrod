@@ -868,6 +868,7 @@ pub(crate) fn run(
         &cfg.lanes(),
         cfg.use_quality_score,
         cfg.identify_decision,
+        cfg.auto_pick_min_stars,
     )?;
     task.detail(format!(
         "Re-measured {} subjects: {changed} changed, {skipped} kept as stored",

@@ -38,7 +38,12 @@ pub fn update_job_settings(d: &Desktop, a: &UpdateJobSettingsArgs) -> Result<Val
     // Read once, outside the database lock: a capability check never nests
     // the settings lock inside the database lock.
     let capabilities = lock(&d.settings).clone();
-    let regroup_keys = ["burst_gap", "scan_profile", "overrides"];
+    let regroup_keys = [
+        "burst_gap",
+        "scan_profile",
+        "overrides",
+        "auto_pick_min_stars",
+    ];
     let wants_regroup = a.patch.keys().any(|k| regroup_keys.contains(&k.as_str()));
     let mut fallback_note = None;
     let updated_json = {

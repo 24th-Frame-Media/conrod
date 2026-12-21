@@ -226,7 +226,7 @@ component AboutCard1 inherits TabCard {
     // draws.
 }
 
-component AboutCard2 inherits TabCard {
+export component LanguageCard inherits TabCard {
     title: @tr("Language");
     hint: @tr("Conrod’s own words. The change applies at once; your photos are not touched.");
     TabRow {
@@ -317,7 +317,7 @@ component AboutCard5 inherits TabCard {
     }
 }
 
-/// The About tab: five cards, one column when narrow and two or three when
+/// The About tab: four cards, one column when narrow and two or three when
 /// the page has the room.
 export component AboutTab inherits VerticalLayout {
     in property <int> cols: 1;
@@ -329,7 +329,6 @@ export component AboutTab inherits VerticalLayout {
     if root.cols < 2: VerticalLayout {
         spacing: Theme.space-4;
         AboutCard1 { }
-        AboutCard2 { }
         AboutCard3 { }
         AboutCard4 { }
         AboutCard5 { }
@@ -342,7 +341,6 @@ export component AboutTab inherits VerticalLayout {
             spacing: Theme.space-4;
             alignment: start;
             AboutCard1 { }
-            AboutCard2 { }
             AboutCard3 { }
         }
         VerticalLayout {
@@ -361,13 +359,12 @@ export component AboutTab inherits VerticalLayout {
             spacing: Theme.space-4;
             alignment: start;
             AboutCard1 { }
-            AboutCard2 { }
+            AboutCard3 { }
         }
         VerticalLayout {
             width: root.col-w;
             spacing: Theme.space-4;
             alignment: start;
-            AboutCard3 { }
             AboutCard4 { }
         }
         VerticalLayout {

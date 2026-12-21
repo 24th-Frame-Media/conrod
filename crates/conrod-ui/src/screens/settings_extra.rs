@@ -304,6 +304,11 @@ fn health(app: &App) {
     });
 }
 
+/// Refresh cache usage when the Advanced tab (which hosts Maintenance) opens.
+pub fn load_maintenance(app: &App) {
+    refresh_cache(app);
+}
+
 fn refresh_cache(app: &App) {
     with_exec(|exec| {
         exec.call(app, "cache_info", json!({}), |app, result| {
@@ -1270,17 +1275,16 @@ mod tests {
             (2560.0, 1440.0),
         ] {
             app.window().set_size(LogicalSize::new(width, height));
-            // The fold button spans the inside of its card, inset 24 px
-            // from each edge: the card's right edge is the form's edge
-            // (the right-most card's, when the page lays cards in columns).
+            // The fold button spans the full card width: the card's right edge
+            // is the form's edge (the right-most card's, when the page lays cards in columns).
             let (fold, fold_size) = at_control(&app, "Detection tuning").expect("the advanced fold");
-            let column = fold_size.width + 48.0;
+            let column = fold_size.width;
             // Culling has 3 cards ("Culling", "Colour labels", "Detection tuning"):
             // 1 col at <=1440 px, 2 cols at 1920 px (fold wraps to col 0), 3 cols at 2560 px (fold is col 2).
             let form_right = if (1900.0..2400.0).contains(&width) {
-                (fold.x - 24.0) + 2.0 * column + 16.0
+                fold.x + 2.0 * column + 16.0
             } else {
-                fold.x + fold_size.width + 24.0
+                fold.x + fold_size.width
             };
             if width < 1000.0 {
                 assert!(
@@ -1396,14 +1400,13 @@ mod tests {
         assert_eq!(
             nav,
             [
+                "General",
                 "Culling",
-                "New imports",
                 "AI models",
                 "Files and metadata",
                 "External",
-                "Maintenance",
+                "Advanced",
                 "About Conrod",
-                "Advanced"
             ]
         );
         assert!(at_control(&app, "Check setup").is_some());
@@ -1414,11 +1417,17 @@ mod tests {
         app.global::<AdvancedState>()
             .invoke_theme_picked("light".into());
         assert_eq!(theme.get_name(), "light");
+        // General hosts Display and Language.
+        app.global::<SettingsState>()
+            .invoke_pick_section("general".into());
+        settle(&app);
+        assert!(at_control(&app, "Language").is_some(), "General shows Language");
+        assert_every_control_is_named(&app);
         // About has its update card's controls.
         app.global::<SettingsState>()
             .invoke_pick_section("about".into());
         settle(&app);
-        for label in ["Check for updates", "What's new", "Releases", "Language"] {
+        for label in ["Check for updates", "What's new", "Releases"] {
             assert!(at_control(&app, label).is_some(), "About shows {label}");
         }
         assert_every_control_is_named(&app);

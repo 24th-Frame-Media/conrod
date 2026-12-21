@@ -1333,7 +1333,8 @@ impl Desktop {
                 // A burst gap or preset is what the library regroups on; a
                 // grouping choice needs the same, and it lives here so the
                 // album on screen changes as the control does.
-                const LIBRARY_REGROUPS: [&str; 2] = ["burst_gap", "scan_profile"];
+                const LIBRARY_REGROUPS: [&str; 3] =
+                    ["burst_gap", "scan_profile", "auto_pick_min_stars"];
                 const GROUPING: [&str; 6] = [
                     "grouping_sensitivity",
                     "grouping_pause",
@@ -3809,6 +3810,7 @@ impl Desktop {
                 &cfg.lanes(),
                 cfg.use_quality_score,
                 cfg.identify_decision,
+                cfg.auto_pick_min_stars,
             )?["picks"]
                 .as_u64()
                 .unwrap_or_default();
@@ -5344,7 +5346,7 @@ mod tests {
         );
         // A later pick by the identify rule keeps exactly that frame.
         let lanes = Settings::default().lanes();
-        crate::passes::pick_of_pass(&lock(&lib.d().db), lib.job, &lanes, false, true).unwrap();
+        crate::passes::pick_of_pass(&lock(&lib.d().db), lib.job, &lanes, false, true, 3).unwrap();
         assert_eq!(
             lib.one::<i64>("SELECT id FROM detections WHERE burst_pick=1", []),
             strong

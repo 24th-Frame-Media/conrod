@@ -502,8 +502,11 @@ export component ThumbCell inherits Rectangle {
     }
 
     // Top right, on hover: sibling of `face` so scrolling past a stationary
-    // cursor never invalidates `face`'s rounded-clip FBO.
-    if ct.has-hover && !root.small && !thumb.card.burst: DecisionPill {
+    // cursor never invalidates `face`'s rounded-clip FBO. Kept mounted via
+    // `visible` so `decision-pill.hovered` holds it open while moving onto
+    // the keep/cull segments instead of flickering when `ct.has-hover` drops.
+    decision-pill := DecisionPill {
+        visible: (ct.has-hover || self.hovered) && !root.small && !thumb.card.burst;
         x: parent.width - Theme.space-2 - self.width;
         y: root.reserve + Theme.space-2;
         picks: false;
