@@ -113,11 +113,10 @@ export global ReviewTopState {
     in-out property <string> confirm-title: "";
     in-out property <string> confirm-action: "";
     in-out property <string> confirm-body: "";
-    /// A word to type before the confirmation may run: React's Reset album
-    /// asks for "RESET" (`Review.tsx:172-203`). Empty when nothing is asked.
+    /// A hold gate before the confirmation may run: non-empty for destructive
+    /// resets like Reset album (requires holding the confirm button for 1.2 s).
+    /// Empty when a single click confirms.
     in-out property <string> confirm-gate: "";
-    in-out property <string> confirm-draft: "";
-    in-out property <bool> confirm-ready: false;
     /// React's `window.prompt` rename, as a field in the same menu.
     in-out property <bool> renaming: false;
     in-out property <string> rename-draft: "";
@@ -150,8 +149,6 @@ export global ReviewTopState {
     callback shoot-clicked();
     callback view-picked(string);
     callback rename-edited(string);
-    /// The word typed into the confirmation's gate.
-    callback confirm-typed(string);
     /// A menu closed without a choice.
     callback closed();
     /// The open menu's key tour: "down", "up" or "enter".
@@ -632,6 +629,128 @@ component MenuPlate inherits Rectangle {
     drop-shadow-color: Theme.light ? #00000033 : #00000099;
 }
 
+/// A danger button that requires pressing and holding for 1.2 s to confirm.
+/// Sweeps a red fill left-to-right while held; releasing early resets to 0.
+component HoldConfirmButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> active: true;
+    out property <float> hold-progress: 0.0;
+    callback confirmed();
+    callback canceled();
+
+    property <bool> key-held: false;
+    property <bool> fired: false;
+    property <bool> holding: root.active && !root.fired && (ta.pressed || root.key-held);
+
+    changed active => {
+        if (!root.active) {
+            root.hold-progress = 0.0;
+            root.key-held = false;
+            root.fired = false;
+        }
+    }
+    changed holding => {
+        if (!root.holding) {
+            root.hold-progress = 0.0;
+            if (!ta.pressed && !root.key-held) {
+                root.fired = false;
+            }
+        }
+    }
+
+    forward-focus: fs;
+    height: Theme.control-height;
+    min-width: max(156px, label.preferred-width + 2 * Theme.space-3);
+    preferred-width: max(156px, label.preferred-width + 2 * Theme.space-3);
+    border-radius: Theme.radius-sm;
+    border-width: fs.has-focus ? 2px : 1px;
+    border-color: fs.has-focus ? Theme.focus-ring : Theme.warn-red;
+    background: ta.has-hover ? Theme.warn-red.with-alpha(0.12) : transparent;
+    clip: true;
+
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-description: @tr("Press and hold to confirm");
+    accessible-action-default => {
+        root.hold-progress = 0.0;
+        root.confirmed();
+    }
+
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: parent.width * clamp(root.hold-progress, 0.0, 1.0);
+        height: parent.height;
+        background: Theme.warn-red.with-alpha(0.35);
+    }
+
+    label := Text {
+        accessible-role: none;
+        x: Theme.space-3;
+        y: 0px;
+        width: parent.width - 2 * Theme.space-3;
+        height: parent.height;
+        text: root.text;
+        color: Theme.warn-red;
+        font-size: Theme.font-sm;
+        font-weight: Theme.weight-medium;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+
+    Timer {
+        interval: 20ms;
+        running: root.holding;
+        triggered => {
+            root.hold-progress = min(1.0, root.hold-progress + 20.0 / 1200.0);
+            if (root.hold-progress >= 1.0) {
+                root.hold-progress = 0.0;
+                root.fired = true;
+                root.key-held = false;
+                root.confirmed();
+            }
+        }
+    }
+
+    fs := FocusScope {
+        key-pressed(e) => {
+            if (e.text == " " || e.text == Key.Return) {
+                if (!root.key-held) {
+                    root.key-held = true;
+                }
+                return accept;
+            }
+            if (e.text == Key.Escape) {
+                root.hold-progress = 0.0;
+                root.key-held = false;
+                root.canceled();
+                return accept;
+            }
+            return reject;
+        }
+        key-released(e) => {
+            if (e.text == " " || e.text == Key.Return) {
+                root.key-held = false;
+                root.hold-progress = 0.0;
+                root.fired = false;
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+                root.hold-progress = 0.0;
+                root.fired = false;
+            }
+        }
+    }
+}
+
 /// The Review toolbar, and the menus it opens.
 export component ReviewTop inherits Rectangle {
     width: 100%;
@@ -670,6 +789,7 @@ export component ReviewTop inherits Rectangle {
         ReviewTopState.menu-cursor = -1;
         ReviewTopState.keyed = false;
         ReviewTopState.confirm-kind = "";
+        ReviewTopState.confirm-gate = "";
         ReviewTopState.renaming = false;
         ReviewTopState.closed();
     }
@@ -966,17 +1086,17 @@ export component ReviewTop inherits Rectangle {
                 root.close-menus();
                 return accept;
             }
-            if (ReviewTopState.open-menu != "" && e.text == Key.DownArrow) {
+            if (ReviewTopState.open-menu != "" && ReviewTopState.confirm-kind == "" && !ReviewTopState.renaming && e.text == Key.DownArrow) {
                 ReviewTopState.keyed = true;
                 ReviewTopState.menu-key("down");
                 return accept;
             }
-            if (ReviewTopState.open-menu != "" && e.text == Key.UpArrow) {
+            if (ReviewTopState.open-menu != "" && ReviewTopState.confirm-kind == "" && !ReviewTopState.renaming && e.text == Key.UpArrow) {
                 ReviewTopState.keyed = true;
                 ReviewTopState.menu-key("up");
                 return accept;
             }
-            if (ReviewTopState.open-menu != "" && (e.text == Key.Return || e.text == " ")) {
+            if (ReviewTopState.open-menu != "" && ReviewTopState.confirm-kind == "" && !ReviewTopState.renaming && (e.text == Key.Return || e.text == " ")) {
                 ReviewTopState.menu-key("enter");
                 return accept;
             }
@@ -1148,12 +1268,6 @@ export component ReviewTop inherits Rectangle {
                 font-size: Theme.font-xs;
                 wrap: word-wrap;
             }
-            if ReviewTopState.confirm-gate != "": TextField {
-                text <=> ReviewTopState.confirm-draft;
-                label: @tr("Type RESET to confirm");
-                placeholder-text: ReviewTopState.confirm-gate;
-                edited(text) => { ReviewTopState.confirm-typed(text); }
-            }
             HorizontalLayout {
                 alignment: end;
                 spacing: Theme.space-2;
@@ -1163,12 +1277,17 @@ export component ReviewTop inherits Rectangle {
                     kind: ButtonKind.secondary;
                     clicked => { ReviewTopState.menu-picked("cancel"); }
                 }
-                Button {
+                if ReviewTopState.confirm-gate == "": Button {
                     width: 136px;
                     text: ReviewTopState.confirm-action;
                     kind: ButtonKind.danger;
-                    enabled: ReviewTopState.confirm-ready;
                     clicked => { ReviewTopState.menu-picked("confirm"); }
+                }
+                if ReviewTopState.confirm-gate != "": HoldConfirmButton {
+                    text: ReviewTopState.confirm-action;
+                    active: ReviewTopState.confirm-kind != "" && ReviewTopState.confirm-gate != "";
+                    confirmed => { ReviewTopState.menu-picked("confirm"); }
+                    canceled => { root.close-menus(); }
                 }
             }
         }

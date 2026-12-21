@@ -1279,28 +1279,23 @@ mod tests {
             // is the form's edge (the right-most card's, when the page lays cards in columns).
             let (fold, fold_size) = at_control(&app, "Detection tuning").expect("the advanced fold");
             let column = fold_size.width;
-            // Culling has 3 cards ("Culling", "Colour labels", "Detection tuning"):
-            // 1 col at <=1440 px, 2 cols at 1920 px (fold wraps to col 0), 3 cols at 2560 px (fold is col 2).
-            let form_right = if (1900.0..2400.0).contains(&width) {
-                fold.x + 2.0 * column + 16.0
-            } else {
-                fold.x + fold_size.width
-            };
+            // Culling has 3 cards ("Culling" in col 0; "Colour labels" +
+            // "Detection tuning" stacked in col 1): 1 col at 900 px, 2 cols
+            // from 1440 px up, so the fold always ends at the form's right edge.
+            let form_right = fold.x + fold_size.width;
             if width < 1000.0 {
                 assert!(
                     (width - form_right - 24.0).abs() < 0.5,
                     "{width} px: the form should leave a 24 px margin"
                 );
             } else {
-                // A column never grows past a readable measure (980 px alone,
-                // 820 px side by side, 900 px at 3+ columns) and the grid stays inside the window.
-                assert!(column <= 980.5, "{width} px: a column of {column} px is too wide");
+                // A column never grows past a readable measure (860 px alone,
+                // 720 px side by side) and the grid stays inside the window.
+                assert!(column <= 720.5, "{width} px: a column of {column} px is too wide");
                 assert!(form_right <= width - 24.0 + 0.5, "{width} px: the grid leaves the window");
-            }
-            if width >= 2560.0 {
                 assert!(
                     fold.x > 600.0,
-                    "{width} px: the third card should stand in a later column, not col 0"
+                    "{width} px: the third card should stand in the right column, not col 0"
                 );
             }
             let (discard, discard_size) = at_control(&app, "Discard").expect("Discard on the bar");

@@ -13,7 +13,7 @@ import { FormHeading } from "tab-rows.slint";
 import { MaintenanceState } from "maintenance.slint";
 import { AboutState, AboutTab, LanguageCard } from "about.slint";
 import { AdvancedState, AdvancedTab, DisplayCard } from "advanced.slint";
-import { LightroomTab } from "../lightroom.slint";
+import { GreycardStatusCard, LightroomPluginCard } from "../lightroom.slint";
 import {
     Button, ButtonKind, ConfirmSheet, Icon, IconButton, Segmented, Select,
     Switch, TextField, NumberField, ScrollPane, TipArea,
@@ -81,16 +81,15 @@ export global SettingsState {
         { id: "about", label: @tr("About Conrod"), hint: @tr("Updates, this library and album overrides"), dirty: 0, selected: false },
     ];
     in-out property <[SettingsCardData]> cards;
-    /// The same cards dealt into 2, 3 or 4 balanced columns for a wide page.
+    /// The same cards dealt into 2 balanced masonry columns for a wide page.
     in-out property <[SettingsCardCol]> card-cols2;
-    in-out property <[SettingsCardCol]> card-cols3;
-    in-out property <[SettingsCardCol]> card-cols4;
     in-out property <string> active: "general";
     in-out property <string> query: "";
     in-out property <bool> searching: false;
     /// The content head: the section's name, or "Settings" while searching.
     in-out property <string> heading: @tr("General");
     in-out property <bool> show-lede: true;
+    in-out property <string> lede: @tr("Appearance, language, and app defaults.");
     /// The search results' own header, and the hint when nothing matches.
     in-out property <string> search-title: "";
     in-out property <bool> search-empty: false;
@@ -706,25 +705,26 @@ export component SettingsPage inherits Rectangle {
     changed active-tab => { pane.content-y = 0px; pane.content-x = 0px; }
     changed searching => { pane.content-y = 0px; pane.content-x = 0px; }
 
-    // The card grid. A column is at least 640 px wide and at most 820 px
-    // (900 px from three columns up), so a line of text never runs long; the
-    // page takes as many columns as its width holds, up to four. The save bar
-    // follows the grid's own width.
+    // The card grid. Capped at 2 balanced masonry columns so wide monitors stay
+    // clean and readable instead of scattering into 3-4 skinny columns. The
+    // save bar follows the grid's own width.
     property <length> margin: Theme.space-5;
     property <length> gutter: pane.visible-width >= 2400px ? Theme.space-5 : Theme.space-4;
     property <length> avail: max(0px, pane.visible-width - 2 * root.margin);
-    property <int> fit: root.avail >= 4 * 640px + 3 * root.gutter ? 4
-        : root.avail >= 3 * 640px + 2 * root.gutter ? 3
-        : root.avail >= 2 * 640px + root.gutter ? 2 : 1;
-    // How many cards the tab has to place, so a page of one or two cards
-    // does not leave empty columns and the save bar follows what is shown.
-    property <int> pieces: SettingsState.searching ? SettingsState.cards.length
-        : SettingsState.active == "general" ? 2
-        : SettingsState.active == "about" || SettingsState.active == "advanced" || SettingsState.active == "photo-reading" ? 3
-        : SettingsState.active == "lightroom" ? 1 : SettingsState.cards.length;
+    property <int> fit: root.avail >= 2 * 560px + root.gutter ? 2 : 1;
+    // How many columns the tab has to place, so a page of one card does not
+    // leave an empty column and the save bar follows what is shown.
+    property <int> pieces: SettingsState.searching ? min(2, SettingsState.cards.length)
+        : (SettingsState.active == "general" || SettingsState.active == "culling"
+            || SettingsState.active == "files" || SettingsState.active == "lightroom"
+            || SettingsState.active == "advanced" || SettingsState.active == "about"
+            || SettingsState.active == "photo-reading") ? 2 : 1;
     property <int> cols: max(1, min(root.fit, root.pieces));
-    property <length> col-cap: root.cols == 1 ? 980px : root.cols == 2 ? 820px : 900px;
+    property <length> col-cap: root.cols == 1 ? 860px : 720px;
     property <length> col-w: min(root.col-cap, (root.avail - (root.cols - 1) * root.gutter) / root.cols);
+    property <bool> generic-cards: (SettingsState.searching
+        || (SettingsState.active != "general" && SettingsState.active != "lightroom"))
+        && SettingsState.cards.length > 0;
 
     // A layout fills its parent by itself (Slint's default-fill-parent), but
     // only while nothing else claims its width or height: a binding on them
@@ -784,7 +784,7 @@ export component SettingsPage inherits Rectangle {
                                 width: column.width;
                                 height: self.preferred-height;
                                 wrap: word-wrap;
-                                text: @tr("Defaults for new imports. Albums keep their own choices.");
+                                text: SettingsState.lede;
                                 color: Theme.text-secondary;
                                 font-size: Theme.font-sm;
                             }
@@ -794,7 +794,7 @@ export component SettingsPage inherits Rectangle {
                         // the catalogue puts the ai-models section: first in Photo reading.
                         // The card variant carries no scroll pane of its own (L51a):
                         // this page scrolls, so the card takes its natural height.
-                        if SettingsState.active == "photo-reading" && !SettingsState.searching: AiSettingsCardView { max-width: 3 * 900px + 2 * root.gutter; }
+                        if SettingsState.active == "photo-reading" && !SettingsState.searching: AiSettingsCardView { max-width: 2 * 720px + root.gutter; }
 
                         if SettingsState.searching: VerticalLayout {
                             spacing: Theme.space-4;
@@ -826,18 +826,75 @@ export component SettingsPage inherits Rectangle {
                         }
 
                         // General carries Display and Language alongside its
-                        // catalogue cards (New albums, Desktop).
+                        // catalogue cards (New albums, Desktop) in a 2-col masonry.
                         if SettingsState.active == "general" && !SettingsState.searching && root.cols < 2: VerticalLayout {
                             spacing: Theme.space-4;
                             DisplayCard { }
                             LanguageCard { }
+                            for card in SettingsState.cards: BoundCard {
+                                data: card;
+                                window-width: root.window-width;
+                            }
                         }
                         if SettingsState.active == "general" && !SettingsState.searching && root.cols >= 2: HorizontalLayout {
                             spacing: root.gutter;
                             alignment: start;
-                            cross-axis-alignment: start;
-                            DisplayCard { width: root.col-w; }
-                            LanguageCard { width: root.col-w; }
+                            VerticalLayout {
+                                width: root.col-w;
+                                spacing: Theme.space-4;
+                                alignment: start;
+                                DisplayCard { }
+                            }
+                            VerticalLayout {
+                                width: root.col-w;
+                                spacing: Theme.space-4;
+                                alignment: start;
+                                LanguageCard { }
+                                for card in SettingsState.cards: BoundCard {
+                                    data: card;
+                                    window-width: root.window-width;
+                                }
+                            }
+                        }
+
+                        // External pairs Lightroom metadata + plug-in on the left
+                        // and Greycard sync + status on the right.
+                        if SettingsState.active == "lightroom" && !SettingsState.searching && root.cols < 2: VerticalLayout {
+                            spacing: Theme.space-4;
+                            if SettingsState.cards.length > 0: BoundCard {
+                                data: SettingsState.cards[0];
+                                window-width: root.window-width;
+                            }
+                            LightroomPluginCard { }
+                            if SettingsState.cards.length > 1: BoundCard {
+                                data: SettingsState.cards[1];
+                                window-width: root.window-width;
+                            }
+                            GreycardStatusCard { }
+                        }
+                        if SettingsState.active == "lightroom" && !SettingsState.searching && root.cols >= 2: HorizontalLayout {
+                            spacing: root.gutter;
+                            alignment: start;
+                            VerticalLayout {
+                                width: root.col-w;
+                                spacing: Theme.space-4;
+                                alignment: start;
+                                if SettingsState.cards.length > 0: BoundCard {
+                                    data: SettingsState.cards[0];
+                                    window-width: root.window-width;
+                                }
+                                LightroomPluginCard { }
+                            }
+                            VerticalLayout {
+                                width: root.col-w;
+                                spacing: Theme.space-4;
+                                alignment: start;
+                                if SettingsState.cards.length > 1: BoundCard {
+                                    data: SettingsState.cards[1];
+                                    window-width: root.window-width;
+                                }
+                                GreycardStatusCard { }
+                            }
                         }
 
                         // The non-generic tab bodies (L51b): about and advanced
@@ -845,18 +902,17 @@ export component SettingsPage inherits Rectangle {
                         if SettingsState.active == "about" && !SettingsState.searching: AboutTab { cols: root.cols; col-w: root.col-w; gutter: root.gutter; }
                         if SettingsState.active == "advanced" && !SettingsState.searching: AdvancedTab { cols: root.cols; col-w: root.col-w; gutter: root.gutter; }
 
-                        if root.cols < 2: VerticalLayout {
+                        if root.generic-cards && root.cols < 2: VerticalLayout {
                             spacing: Theme.space-4;
                             for card in SettingsState.cards: BoundCard {
                                 data: card;
                                 window-width: root.window-width;
                             }
                         }
-                        if root.cols >= 2: HorizontalLayout {
+                        if root.generic-cards && root.cols >= 2: HorizontalLayout {
                             spacing: root.gutter;
                             alignment: start;
-                            for slot in (root.cols == 2 ? SettingsState.card-cols2
-                                : root.cols == 3 ? SettingsState.card-cols3 : SettingsState.card-cols4): VerticalLayout {
+                            for slot in SettingsState.card-cols2: VerticalLayout {
                                 width: root.col-w;
                                 spacing: Theme.space-4;
                                 alignment: start;
@@ -866,10 +922,6 @@ export component SettingsPage inherits Rectangle {
                                 }
                             }
                         }
-
-                        // The Lightroom plug-in card (L53b): React draws it
-                        // after the tab's plain rows, so it follows the cards.
-                        if SettingsState.active == "lightroom" && !SettingsState.searching: LightroomTab { max-width: root.col-w; }
                     }
                 }
             }

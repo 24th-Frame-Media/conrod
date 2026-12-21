@@ -92,6 +92,7 @@ struct State {
 /// The Review bar's controller.
 pub struct ReviewCtl {
     app: slint::Weak<App>,
+    engine: Arc<dyn EngineApi>,
     api: Api,
     /// The album on show: follows the Review body's switch (one shared
     /// `Shell.job` path for the page), not only the job read at install.
@@ -1527,9 +1528,9 @@ impl ReviewCtl {
                     ),
                     _ => (
                         t("Reset this album?", None, None),
-                        t("Reset album", None, None),
+                        t("Hold to reset album", None, None),
                         t("This puts this album back to the moment it was created. It deletes, here only: every measurement and cull verdict; every star, pick and reject; every identification (numbers, plates, names); the autofocus reads and the grouping. It keeps the album and its settings, ready to scan again. Your photos and XMP sidecars are never touched.", None, None),
-                        "RESET",
+                        "hold",
                     ),
                 };
                 let ui = app.global::<ReviewTopState>();
@@ -1538,15 +1539,12 @@ impl ReviewCtl {
                 ui.set_confirm_action(action.into());
                 ui.set_confirm_body(body.into());
                 ui.set_confirm_gate(gate.into());
-                ui.set_confirm_draft("".into());
-                ui.set_confirm_ready(gate.is_empty());
                 self.state().reset = id.to_string();
             }
             "cancel" => {
                 let ui = app.global::<ReviewTopState>();
                 ui.set_confirm_kind("".into());
                 ui.set_confirm_gate("".into());
-                ui.set_confirm_ready(false);
                 self.state().reset.clear();
             }
             "confirm" => {
@@ -1554,7 +1552,6 @@ impl ReviewCtl {
                 let ui = app.global::<ReviewTopState>();
                 ui.set_confirm_kind("".into());
                 ui.set_confirm_gate("".into());
-                ui.set_confirm_ready(false);
                 self.state().reset.clear();
                 let result: Option<(anyhow::Result<Value>, String)> = match reset.as_str() {
                     "reset_ratings" => Some((
@@ -1579,8 +1576,21 @@ impl ReviewCtl {
                     match reply {
                         Ok(_) => {
                             self.set_last(app, &reset);
-                            self.refresh_job();
-                            self.push();
+                            ui.set_open_menu("".into());
+                            ui.set_menu_cursor(-1);
+                            if reset == "reset_album" {
+                                crate::screens::review::album_reset(app, album);
+                                self.analyse_payload(Review::default());
+                                self.refresh_job();
+                                self.push();
+                                app.global::<Shell>().invoke_open_scan(album as i32);
+                            } else {
+                                self.analyse(&self.engine);
+                                self.refresh_job();
+                                self.push();
+                                crate::screens::review::invalidate_for_reload(app, album);
+                                app.global::<Shell>().invoke_review_entered();
+                            }
                             crate::toast(app, &done, false);
                         }
                         Err(error) => crate::toast(app, &error.to_string(), true),
@@ -1694,6 +1704,7 @@ pub fn install_adopting(
     let cell = stored_cell(&prefs);
     let ctl = Rc::new(ReviewCtl {
         app: app.as_weak(),
+        engine: engine.clone(),
         api,
         album: std::cell::Cell::new(album),
         prefs,
@@ -1900,15 +1911,6 @@ fn wire(ctl: &Rc<ReviewCtl>) {
         });
     }
     {
-        let weak = ctl.app.clone();
-        ui.on_confirm_typed(move |text| {
-            let Some(app) = weak.upgrade() else { return };
-            let ui = app.global::<ReviewTopState>();
-            let gate = ui.get_confirm_gate().to_string();
-            ui.set_confirm_ready(gate.is_empty() || text.trim().eq_ignore_ascii_case(&gate));
-        });
-    }
-    {
         let ctl = ctl.clone();
         ui.on_closed(move || {
             ctl.state().reset.clear();
@@ -1929,6 +1931,7 @@ pub fn install_for_test(
     let cell = stored_cell(&prefs);
     let ctl = Rc::new(ReviewCtl {
         app: app.as_weak(),
+        engine: engine.clone(),
         api: Api::new(engine.clone()),
         album: std::cell::Cell::new(album),
         prefs,
@@ -2173,14 +2176,21 @@ mod tests {
         settle(app);
     }
 
-    fn type_words(app: &App, words: &str) {
-        for ch in words.chars() {
-            let text: SharedString = ch.to_string().into();
-            app.window()
-                .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
-            app.window()
-                .dispatch_event(WindowEvent::KeyReleased { text });
+    fn hold_label(app: &App, label: &str, ticks: usize) {
+        let (pos, size) = at(app, label).unwrap_or_else(|| panic!("no control named {label}"));
+        let position = LogicalPosition::new(pos.x + size.width / 2.0, pos.y + size.height / 2.0);
+        app.window().dispatch_event(WindowEvent::PointerMoved { position });
+        app.window().dispatch_event(WindowEvent::PointerPressed {
+            position,
+            button: PointerEventButton::Left,
+        });
+        for _ in 0..ticks {
+            i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(20));
         }
+        app.window().dispatch_event(WindowEvent::PointerReleased {
+            position,
+            button: PointerEventButton::Left,
+        });
         settle(app);
     }
 
@@ -2450,6 +2460,13 @@ mod tests {
     #[test]
     fn the_shoot_menu_remembers_its_two_toggles_and_asks_before_a_reset() {
         let (app, engine, ctl) = bar(read_album());
+        let opened_scan = Rc::new(std::cell::Cell::new(None::<i32>));
+        {
+            let opened_scan = opened_scan.clone();
+            app.global::<Shell>().on_open_scan(move |id| {
+                opened_scan.set(Some(id));
+            });
+        }
         click_label(&app, "Shoot");
         click_label(&app, "Auto-advance after P and X");
         assert!(!ctl.state().auto_advance);
@@ -2458,43 +2475,58 @@ mod tests {
         click_label(&app, "Reset all…");
         let ui = app.global::<ReviewTopState>();
         assert_eq!(ui.get_confirm_kind(), "reset_album");
-        assert_eq!(ui.get_confirm_gate(), "RESET");
-        assert!(!ui.get_confirm_ready());
+        assert_eq!(ui.get_confirm_gate(), "hold");
+        assert_eq!(ui.get_confirm_action(), "Hold to reset album");
 
-        // The typed gate is React's: the word RESET unlocks the action.
-        click_label(&app, "Type RESET to confirm");
-        type_words(&app, "reset");
-        assert!(ui.get_confirm_ready());
-        click_label(&app, "Reset album");
+        // Releasing early does not confirm the reset.
+        hold_label(&app, "Hold to reset album", 20);
+        assert_eq!(ui.get_confirm_kind(), "reset_album");
+        assert!(!engine.actions().iter().any(|action| action == "reset_album"));
+        assert_eq!(opened_scan.get(), None);
+
+        // Holding for the full 1.2 s confirms, clears state, and navigates to Scan.
+        hold_label(&app, "Hold to reset album", 65);
         assert_eq!(ui.get_confirm_kind(), "");
+        assert_eq!(ui.get_open_menu(), "");
         assert!(engine
             .actions()
             .iter()
             .any(|action| action == "reset_album"));
+        assert_eq!(opened_scan.get(), Some(1));
     }
 
     #[test]
     fn a_reset_without_a_gate_runs_at_once_but_only_when_confirmed() {
         let (app, engine, _ctl) = bar(read_album());
+        let reloaded = Rc::new(std::cell::Cell::new(0u32));
+        {
+            let reloaded = reloaded.clone();
+            app.global::<Shell>().on_review_entered(move || {
+                reloaded.set(reloaded.get() + 1);
+            });
+        }
         click_label(&app, "Shoot");
         click_label(&app, "Remove all ratings…");
         let ui = app.global::<ReviewTopState>();
         assert_eq!(ui.get_confirm_kind(), "reset_ratings");
-        assert!(ui.get_confirm_ready());
+        assert_eq!(ui.get_confirm_gate(), "");
         click_label(&app, "Cancel");
         assert_eq!(ui.get_confirm_kind(), "");
         assert!(!engine
             .actions()
             .iter()
             .any(|action| action == "reset_ratings"));
+        assert_eq!(reloaded.get(), 0);
 
         click_label(&app, "Remove all ratings…");
         click_label(&app, "Remove ratings");
         assert_eq!(ui.get_confirm_kind(), "");
+        assert_eq!(ui.get_open_menu(), "");
         assert!(engine
             .actions()
             .iter()
             .any(|action| action == "reset_ratings"));
+        assert_eq!(reloaded.get(), 1);
     }
     #[test]
     fn the_menu_keys_walk_and_press_rows() {

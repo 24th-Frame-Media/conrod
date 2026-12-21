@@ -32,66 +32,71 @@ export global LightroomState {
     callback remove-asked();
 }
 
-/// The Lightroom tab's plug-in card.
-export component LightroomTab inherits VerticalLayout {
-    spacing: Theme.space-4;
+/// The Lightroom Classic plug-in card.
+export component LightroomPluginCard inherits TabCard {
+    title: @tr("Lightroom Plug-in");
+    hint: @tr("Optional. Adds live flags and labels inside Lightroom Classic without re-reading metadata. Conrod reads and writes the files fine without it; restart Lightroom after installing so it loads.");
 
-    TabCard {
-        title: @tr("Lightroom Plug-in");
-        hint: @tr("Optional. Adds live flags and labels inside Lightroom Classic without re-reading metadata. Conrod reads and writes the files fine without it; restart Lightroom after installing so it loads.");
-
-        TabRow {
-            first: true;
-            control-room: 180px;
-            label: @tr("Lightroom Classic plug-in");
-            hint: LightroomState.status-line;
-            Button {
-                text: LightroomState.busy ? @tr("Working…")
-                    : LightroomState.installed ? @tr("Remove plug-in")
-                    : @tr("Install plug-in");
-                kind: LightroomState.installed ? ButtonKind.ghost : ButtonKind.secondary;
-                enabled: !LightroomState.busy && (LightroomState.installed || LightroomState.bundled);
-                clicked => {
-                    if (LightroomState.installed) {
-                        LightroomState.remove-asked();
-                    } else {
-                        LightroomState.install-asked();
-                    }
+    TabRow {
+        first: true;
+        control-room: 180px;
+        label: @tr("Lightroom Classic plug-in");
+        hint: LightroomState.status-line;
+        Button {
+            text: LightroomState.busy ? @tr("Working…")
+                : LightroomState.installed ? @tr("Remove plug-in")
+                : @tr("Install plug-in");
+            kind: LightroomState.installed ? ButtonKind.ghost : ButtonKind.secondary;
+            enabled: !LightroomState.busy && (LightroomState.installed || LightroomState.bundled);
+            clicked => {
+                if (LightroomState.installed) {
+                    LightroomState.remove-asked();
+                } else {
+                    LightroomState.install-asked();
                 }
             }
         }
-
-        // The bundle note sits under the row, as React's `.lightroom-plugin-note`.
-        if LightroomState.bundle-line != "": VerticalLayout {
-            padding-top: Theme.space-2;
-            Text {
-                text: LightroomState.bundle-line;
-                color: Theme.text-muted;
-                font-size: Theme.font-xs;
-                wrap: word-wrap;
-            }
-        }
     }
 
-    TabCard {
-        title: @tr("Greycard status");
-        hint: @tr("Optional. Indexes written XMP sidecars into your Greycard library and opens photos directly in Greycard.");
-
-        TabRow {
-            first: true;
-            control-room: 0px;
-            label: @tr("Greycard on this machine");
-            hint: LightroomState.greycard-status;
-        }
-
-        if LightroomState.greycard-detail != "": VerticalLayout {
-            padding-top: Theme.space-2;
-            Text {
-                text: LightroomState.greycard-detail;
-                color: Theme.text-muted;
-                font-size: Theme.font-xs;
-                wrap: word-wrap;
-            }
+    // The bundle note sits under the row, as React's `.lightroom-plugin-note`.
+    if LightroomState.bundle-line != "": VerticalLayout {
+        padding-top: Theme.space-2;
+        Text {
+            text: LightroomState.bundle-line;
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            wrap: word-wrap;
         }
     }
+}
+
+/// The Greycard status card.
+export component GreycardStatusCard inherits TabCard {
+    title: @tr("Greycard status");
+    hint: @tr("Optional. Indexes written XMP sidecars into your Greycard library and opens photos directly in Greycard.");
+
+    TabRow {
+        first: true;
+        control-room: 0px;
+        label: @tr("Greycard on this machine");
+        hint: LightroomState.greycard-status;
+    }
+
+    if LightroomState.greycard-detail != "": VerticalLayout {
+        padding-top: Theme.space-2;
+        Text {
+            text: LightroomState.greycard-detail;
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            wrap: word-wrap;
+        }
+    }
+}
+
+/// The Lightroom tab's plug-in and Greycard status cards.
+export component LightroomTab inherits VerticalLayout {
+    spacing: Theme.space-4;
+
+    LightroomPluginCard { }
+    GreycardStatusCard { }
 }

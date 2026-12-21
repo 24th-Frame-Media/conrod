@@ -602,6 +602,7 @@ impl Controller {
             let query = self.query.trim();
             state.set_heading("Settings".into());
             state.set_show_lede(false);
+            state.set_lede("".into());
             state.set_search_empty(hits.is_empty());
             state.set_search_title(
                 if hits.is_empty() {
@@ -617,22 +618,24 @@ impl Controller {
         } else {
             let nav = catalog::resolve_nav(&self.active);
             state.set_heading(nav.label.into());
-            // The one lede the page carries is the import/culling sentence;
-            // React draws no lede under Maintenance, About, Advanced or the
-            // AI models card (L70final settings S1: the Culling sentence used
-            // to appear under every heading but the first two).
-            state.set_show_lede(!matches!(
-                nav.id,
-                "about" | "advanced" | "photo-reading"
-            ));
+            let (show_lede, lede) = match nav.id {
+                "general" => (true, "Appearance, language, and app defaults."),
+                "about" | "advanced" | "photo-reading" => (false, ""),
+                _ => (true, "Defaults for new imports. Albums keep their own choices."),
+            };
+            state.set_show_lede(show_lede);
+            state.set_lede(lede.into());
             state.set_search_empty(false);
             state.set_search_title("".into());
         }
         let cards = self.cards();
         let weights: Vec<f32> = cards.iter().map(card_weight).collect();
-        state.set_card_cols2(columns_of(&cards, &weights, 2));
-        state.set_card_cols3(columns_of(&cards, &weights, 3));
-        state.set_card_cols4(columns_of(&cards, &weights, 4));
+        let cols2 = if !searching && self.active == "culling" && cards.len() == 3 {
+            culling_columns(&cards)
+        } else {
+            columns_of(&cards, &weights, 2)
+        };
+        state.set_card_cols2(cols2);
         state.set_cards(ModelRc::new(VecModel::from(cards)));
         state.set_dev_home(self.dev_home.clone().into());
         self.refresh(app);
@@ -723,6 +726,18 @@ fn card_weight(card: &SettingsCardData) -> f32 {
         .iter()
         .map(|row| if row.hint.is_empty() { 56.0 } else { 78.0 })
         .sum::<f32>()
+}
+
+/// Culling's 3-card masonry split: Culling (col 0) beside Colour labels +
+/// Detection tuning stacked tightly (col 1).
+fn culling_columns(cards: &[SettingsCardData]) -> ModelRc<SettingsCardCol> {
+    let left = SettingsCardCol {
+        cards: ModelRc::new(VecModel::from(vec![cards[0].clone()])),
+    };
+    let right = SettingsCardCol {
+        cards: ModelRc::new(VecModel::from(cards[1..].to_vec())),
+    };
+    ModelRc::new(VecModel::from(vec![left, right]))
 }
 
 /// The cards dealt into `n` balanced columns, each keeping its order.
@@ -1186,10 +1201,18 @@ mod tests {
     fn the_lede_belongs_to_the_catalogue_tabs_only() {
         let app = page();
         let state = app.global::<SettingsState>();
-        for tab in ["general", "culling", "files", "lightroom"] {
+        state.invoke_pick_section("general".into());
+        settle(&app);
+        assert!(state.get_show_lede(), "general keeps its lede");
+        assert_eq!(state.get_lede(), "Appearance, language, and app defaults.");
+        for tab in ["culling", "files", "lightroom"] {
             state.invoke_pick_section(tab.into());
             settle(&app);
             assert!(state.get_show_lede(), "{tab} keeps the lede");
+            assert_eq!(
+                state.get_lede(),
+                "Defaults for new imports. Albums keep their own choices."
+            );
         }
         for tab in ["advanced", "photo-reading", "about"] {
             state.invoke_pick_section(tab.into());
@@ -1223,6 +1246,9 @@ mod tests {
         let two = columns_of(&cards, &weights, 2);
         assert_eq!(two.row_data(0).unwrap().cards.row_count(), 1, "the tall card stands alone");
         assert_eq!(two.row_data(1).unwrap().cards.row_count(), 3);
+        let culling = culling_columns(&[card("culling", 6), card("labels", 4), card("tuning", 1)]);
+        assert_eq!(culling.row_data(0).unwrap().cards.row_count(), 1);
+        assert_eq!(culling.row_data(1).unwrap().cards.row_count(), 2);
         // A folded group is only its summary.
         let folded = SettingsCardData {
             advanced: true,

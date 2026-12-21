@@ -2920,6 +2920,72 @@ pub fn album_line_changed(_app: &App, album: i64) {
     ctl.check_line(album);
 }
 
+/// The album was reset back to its imported state: drop every cached frame,
+/// detection, selection, undo entry and viewer strip so returning to Review
+/// never shows deleted data.
+pub fn album_reset(app: &App, album: i64) {
+    let Some(ctl) = live() else {
+        return;
+    };
+    if ctl.album.get() != album {
+        return;
+    }
+    ctl.payload_token
+        .set(ctl.payload_token.get().wrapping_add(1));
+    {
+        let mut model = ctl.model.borrow_mut();
+        model.loading = false;
+        model.review = Review::default();
+        model.stamp = None;
+        model.selected = None;
+        model.expanded = None;
+        model.picked.clear();
+        model.picking = false;
+        model.anchor = None;
+        model.past.clear();
+        model.future.clear();
+        model.settled.clear();
+        model.undo_limit_hit = 0;
+        model.warned_limit = false;
+        model.rebuild();
+        model.fixup_selection();
+        let shown = model.visible();
+        model.prune(&shown);
+        model.new_scope();
+    }
+    ctl.inspector_sent.set(None);
+    ctl.viewer_sig.set(None);
+    ctl.viewer_sel.set(None);
+    *ctl.viewer_cache.borrow_mut() = None;
+    ctl.sync_grid();
+    ctl.publish();
+    loupe_ctl::feed(app, &[], -1);
+    app.global::<ReviewBodyState>().set_line_visible(false);
+}
+
+/// Ratings, identifications or detections were reset in place: drop cached
+/// payload stamps, undo history and viewer/inspector caches so the forced
+/// reload repaints every pane immediately.
+pub fn invalidate_for_reload(_app: &App, album: i64) {
+    let Some(ctl) = live() else {
+        return;
+    };
+    if ctl.album.get() != album {
+        return;
+    }
+    {
+        let mut model = ctl.model.borrow_mut();
+        model.stamp = None;
+        model.past.clear();
+        model.future.clear();
+        model.settled.clear();
+    }
+    ctl.inspector_sent.set(None);
+    ctl.viewer_sig.set(None);
+    ctl.viewer_sel.set(None);
+    *ctl.viewer_cache.borrow_mut() = None;
+}
+
 /// What the reject line note shows while a change runs and after it.
 fn line_progress(app: &App, album: i64, progress: crate::screens::reject_line::Progress) {
     use crate::screens::reject_line::Progress;

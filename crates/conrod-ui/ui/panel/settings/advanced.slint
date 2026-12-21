@@ -217,176 +217,174 @@ export component DisplayCard inherits TabCard {
     }
 }
 
-export component AdvancedTab inherits VerticalLayout {
-    in property <int> cols: 1;
-    /// One column's width, and the gap between columns, from the page.
-    in property <length> col-w: 980px;
-    in property <length> gutter: Theme.space-4;
-    property <length> gap: Theme.space-4;
-    // One column: workflow, maintenance, developer. Two columns: workflow on
-    // the left, maintenance + developer stacked on the right. Three columns:
-    // each card gets its own column.
-    property <length> maint-y: root.cols < 2 ? workflow.height + root.gap : 0px;
-    property <length> developer-y: root.cols < 2 ? root.maint-y + maintenance.height + root.gap
-        : root.cols == 2 ? maintenance.height + root.gap : 0px;
-    Rectangle {
-        height: root.cols < 2 ? root.developer-y + developer-card.height
-            : root.cols == 2 ? max(workflow.height, root.developer-y + developer-card.height)
-            : max(workflow.height, max(maintenance.height, developer-card.height));
+component BoundWorkflowSettings inherits WorkflowSettings {
+    parallel: AdvancedState.parallel;
+    parallel-note: AdvancedState.parallel-note;
+    hardware-note: AdvancedState.hardware-note;
+    hardware-warn: AdvancedState.hardware-warn;
+    stages: AdvancedState.stages;
+    presets: AdvancedState.presets;
+    preset-options: AdvancedState.preset-options;
+    preset-labels: AdvancedState.preset-labels;
+    preset-current: AdvancedState.preset-current;
+    order-hint: AdvancedState.order-hint;
+    order-dirty: AdvancedState.order-dirty;
+    preview-kind: AdvancedState.preview-kind;
+    preview-pills: AdvancedState.preview-pills;
+    preview-off-note: AdvancedState.preview-off-note;
+    parallel-toggled(on) => { AdvancedState.parallel-toggled(on); }
+    preset-picked(id) => { AdvancedState.preset-picked(id); }
+    stage-moved(id, delta) => { AdvancedState.stage-moved(id, delta); }
+    stage-toggled(id, on) => { AdvancedState.stage-toggled(id, on); }
+}
 
-    // ── identify workflow (WorkflowSettings.tsx, in workflow-settings.slint) ──
-    workflow := WorkflowSettings {
-        x: 0px;
-        y: 0px;
-        width: root.col-w;
-        height: self.preferred-height;
-        parallel: AdvancedState.parallel;
-        parallel-note: AdvancedState.parallel-note;
-        hardware-note: AdvancedState.hardware-note;
-        hardware-warn: AdvancedState.hardware-warn;
-        stages: AdvancedState.stages;
-        presets: AdvancedState.presets;
-        preset-options: AdvancedState.preset-options;
-        preset-labels: AdvancedState.preset-labels;
-        preset-current: AdvancedState.preset-current;
-        order-hint: AdvancedState.order-hint;
-        order-dirty: AdvancedState.order-dirty;
-        preview-kind: AdvancedState.preview-kind;
-        preview-pills: AdvancedState.preview-pills;
-        preview-off-note: AdvancedState.preview-off-note;
-        parallel-toggled(on) => { AdvancedState.parallel-toggled(on); }
-        preset-picked(id) => { AdvancedState.preset-picked(id); }
-        stage-moved(id, delta) => { AdvancedState.stage-moved(id, delta); }
-        stage-toggled(id, on) => { AdvancedState.stage-toggled(id, on); }
-    }
-
-    // ── maintenance (setup check, cache, library reset) ───────────
-    maintenance := MaintenanceTab {
-        x: root.cols < 2 ? 0px : root.col-w + root.gutter;
-        y: root.maint-y;
-        width: root.col-w;
-        height: self.preferred-height;
-        cols: 1;
-        col-w: root.col-w;
-        gutter: root.gutter;
-    }
-
-    // ── developer model overrides ─────────────────────────────────
-    developer-card := TabCard {
-        x: root.cols < 2 ? 0px
-            : root.cols == 2 ? root.col-w + root.gutter
-            : 2 * (root.col-w + root.gutter);
-        y: root.developer-y;
-        width: root.col-w;
-        height: self.preferred-height;
-        title: @tr("Developer");
-        hint: @tr("Override the models Conrod ships with. Only for testing a new GGUF or prompt.");
-        TabRow {
-            first: true;
-            control-room: 60px;
+component DeveloperCard inherits TabCard {
+    title: @tr("Developer");
+    hint: @tr("Override the models Conrod ships with. Only for testing a new GGUF or prompt.");
+    TabRow {
+        first: true;
+        control-room: 60px;
+        label: @tr("Show developer options");
+        hint: @tr("Changes the built-in model and prompt. Can break output parsing; leave off unless you mean it.");
+        Switch {
             label: @tr("Show developer options");
-            hint: @tr("Changes the built-in model and prompt. Can break output parsing; leave off unless you mean it.");
-            Switch {
-                label: @tr("Show developer options");
-                checked: AdvancedState.developer-shown;
-                follows: true;
-                toggled => { AdvancedState.developer-toggled(!AdvancedState.developer-shown); }
-            }
+            checked: AdvancedState.developer-shown;
+            follows: true;
+            toggled => { AdvancedState.developer-toggled(!AdvancedState.developer-shown); }
         }
+    }
 
-        if AdvancedState.developer-shown: Padding {
-            VerticalLayout {
-                spacing: 4px;
-                Text {
-                    text: @tr("Spotter (vision)");
-                    color: Theme.text;
-                    font-size: Theme.font-sm;
-                    font-weight: Theme.weight-medium;
-                }
-                Text {
-                    text: AdvancedState.vlm-status;
-                    color: Theme.text-muted;
-                    font-size: Theme.font-xs;
-                    wrap: word-wrap;
-                }
-                for warning in AdvancedState.vlm-warnings: Text {
-                    text: warning;
-                    color: Theme.warn-yellow;
-                    font-size: Theme.font-xs;
-                    wrap: word-wrap;
-                }
-            }
-        }
-        if AdvancedState.developer-shown: Padding {
-            VerticalLayout {
-                spacing: 0px;
-                for entry in AdvancedState.vlm-rows: DevField {
-                    data: entry;
-                    edited(key, words) => { AdvancedState.field-edited(key, words); }
-                }
-            }
-        }
-        if AdvancedState.developer-shown: Padding {
-            HorizontalLayout {
-                Button {
-                    text: @tr("Reset to default");
-                    kind: ButtonKind.ghost;
-                    clicked => { AdvancedState.developer-reset("vlm"); }
-                }
-                Rectangle { horizontal-stretch: 1; }
-            }
-        }
-
-        if AdvancedState.developer-shown: Padding {
-            VerticalLayout {
-                spacing: 4px;
-                Text {
-                    text: @tr("Decision model");
-                    color: Theme.text;
-                    font-size: Theme.font-sm;
-                    font-weight: Theme.weight-medium;
-                }
-                Text {
-                    text: AdvancedState.decider-status;
-                    color: Theme.text-muted;
-                    font-size: Theme.font-xs;
-                    wrap: word-wrap;
-                }
-                for warning in AdvancedState.decider-warnings: Text {
-                    text: warning;
-                    color: Theme.warn-yellow;
-                    font-size: Theme.font-xs;
-                    wrap: word-wrap;
-                }
-            }
-        }
-        if AdvancedState.developer-shown: Padding {
-            VerticalLayout {
-                spacing: 0px;
-                for entry in AdvancedState.decider-rows: DevField {
-                    data: entry;
-                    edited(key, words) => { AdvancedState.field-edited(key, words); }
-                }
-            }
-        }
-        if AdvancedState.developer-shown: Padding {
-            HorizontalLayout {
-                Button {
-                    text: @tr("Reset to default");
-                    kind: ButtonKind.ghost;
-                    clicked => { AdvancedState.developer-reset("decider"); }
-                }
-                Rectangle { horizontal-stretch: 1; }
-            }
-        }
-        if AdvancedState.developer-shown: Padding {
+    if AdvancedState.developer-shown: Padding {
+        VerticalLayout {
+            spacing: 4px;
             Text {
-                text: @tr("Overriding a model can break output parsing. An empty field uses the default; a path that cannot be read is ignored with a warning and falls back.");
+                text: @tr("Spotter (vision)");
+                color: Theme.text;
+                font-size: Theme.font-sm;
+                font-weight: Theme.weight-medium;
+            }
+            Text {
+                text: AdvancedState.vlm-status;
                 color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                wrap: word-wrap;
+            }
+            for warning in AdvancedState.vlm-warnings: Text {
+                text: warning;
+                color: Theme.warn-yellow;
                 font-size: Theme.font-xs;
                 wrap: word-wrap;
             }
         }
     }
+    if AdvancedState.developer-shown: Padding {
+        VerticalLayout {
+            spacing: 0px;
+            for entry in AdvancedState.vlm-rows: DevField {
+                data: entry;
+                edited(key, words) => { AdvancedState.field-edited(key, words); }
+            }
+        }
+    }
+    if AdvancedState.developer-shown: Padding {
+        HorizontalLayout {
+            Button {
+                text: @tr("Reset to default");
+                kind: ButtonKind.ghost;
+                clicked => { AdvancedState.developer-reset("vlm"); }
+            }
+            Rectangle { horizontal-stretch: 1; }
+        }
+    }
+
+    if AdvancedState.developer-shown: Padding {
+        VerticalLayout {
+            spacing: 4px;
+            Text {
+                text: @tr("Decision model");
+                color: Theme.text;
+                font-size: Theme.font-sm;
+                font-weight: Theme.weight-medium;
+            }
+            Text {
+                text: AdvancedState.decider-status;
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                wrap: word-wrap;
+            }
+            for warning in AdvancedState.decider-warnings: Text {
+                text: warning;
+                color: Theme.warn-yellow;
+                font-size: Theme.font-xs;
+                wrap: word-wrap;
+            }
+        }
+    }
+    if AdvancedState.developer-shown: Padding {
+        VerticalLayout {
+            spacing: 0px;
+            for entry in AdvancedState.decider-rows: DevField {
+                data: entry;
+                edited(key, words) => { AdvancedState.field-edited(key, words); }
+            }
+        }
+    }
+    if AdvancedState.developer-shown: Padding {
+        HorizontalLayout {
+            Button {
+                text: @tr("Reset to default");
+                kind: ButtonKind.ghost;
+                clicked => { AdvancedState.developer-reset("decider"); }
+            }
+            Rectangle { horizontal-stretch: 1; }
+        }
+    }
+    if AdvancedState.developer-shown: Padding {
+        Text {
+            text: @tr("Overriding a model can break output parsing. An empty field uses the default; a path that cannot be read is ignored with a warning and falls back.");
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            wrap: word-wrap;
+        }
+    }
+}
+
+export component AdvancedTab inherits VerticalLayout {
+    in property <int> cols: 1;
+    /// One column's width, and the gap between columns, from the page.
+    in property <length> col-w: 860px;
+    in property <length> gutter: Theme.space-4;
+    spacing: Theme.space-4;
+
+    if root.cols < 2: VerticalLayout {
+        spacing: Theme.space-4;
+        BoundWorkflowSettings { }
+        MaintenanceTab {
+            cols: 1;
+            col-w: root.col-w;
+            gutter: root.gutter;
+        }
+        DeveloperCard { }
+    }
+    if root.cols >= 2: HorizontalLayout {
+        spacing: root.gutter;
+        alignment: start;
+        VerticalLayout {
+            width: root.col-w;
+            spacing: Theme.space-4;
+            alignment: start;
+            BoundWorkflowSettings { }
+        }
+        VerticalLayout {
+            width: root.col-w;
+            spacing: Theme.space-4;
+            alignment: start;
+            MaintenanceTab {
+                cols: 1;
+                col-w: root.col-w;
+                gutter: root.gutter;
+            }
+            DeveloperCard { }
+        }
     }
 }

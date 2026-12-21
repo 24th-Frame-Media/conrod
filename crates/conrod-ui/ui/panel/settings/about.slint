@@ -317,12 +317,12 @@ component AboutCard5 inherits TabCard {
     }
 }
 
-/// The About tab: four cards, one column when narrow and two or three when
-/// the page has the room.
+/// The About tab: four cards, one column when narrow and two masonry columns
+/// when the page has the room.
 export component AboutTab inherits VerticalLayout {
     in property <int> cols: 1;
     /// One column's width, and the gap between columns, from the page.
-    in property <length> col-w: 980px;
+    in property <length> col-w: 860px;
     in property <length> gutter: Theme.space-4;
     spacing: Theme.space-4;
 
@@ -333,7 +333,7 @@ export component AboutTab inherits VerticalLayout {
         AboutCard4 { }
         AboutCard5 { }
     }
-    if root.cols == 2: HorizontalLayout {
+    if root.cols >= 2: HorizontalLayout {
         spacing: root.gutter;
         alignment: start;
         VerticalLayout {
@@ -348,29 +348,6 @@ export component AboutTab inherits VerticalLayout {
             spacing: Theme.space-4;
             alignment: start;
             AboutCard4 { }
-            AboutCard5 { }
-        }
-    }
-    if root.cols >= 3: HorizontalLayout {
-        spacing: root.gutter;
-        alignment: start;
-        VerticalLayout {
-            width: root.col-w;
-            spacing: Theme.space-4;
-            alignment: start;
-            AboutCard1 { }
-            AboutCard3 { }
-        }
-        VerticalLayout {
-            width: root.col-w;
-            spacing: Theme.space-4;
-            alignment: start;
-            AboutCard4 { }
-        }
-        VerticalLayout {
-            width: root.col-w;
-            spacing: Theme.space-4;
-            alignment: start;
             AboutCard5 { }
         }
     }
