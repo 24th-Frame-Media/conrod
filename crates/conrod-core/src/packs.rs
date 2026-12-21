@@ -139,7 +139,7 @@ pub const VEHICLES: VisionPack = VisionPack {
 pub const PEOPLE: VisionPack = VisionPack {
     id: "people",
     name: "People",
-    reads: &["people", "faces", "expressions", "pets"],
+    reads: &["people", "pets"],
     presets: PEOPLE_PRESETS,
     weights: "conrod-people-2b-v1-q8_0.gguf",
     mmproj: "mmproj-conrod-people-2b-v1-f16.gguf",

@@ -2458,6 +2458,24 @@ mod tests {
     }
 
     #[test]
+    fn the_album_reset_buttons_stay_inside_the_confirmation_plate() {
+        let (app, _engine, _ctl) = bar(read_album());
+        click_label(&app, "Shoot");
+        click_label(&app, "Reset all…");
+        for (width, height) in [(1440.0, 920.0), (800.0, 560.0)] {
+            app.window().set_size(LogicalSize::new(width, height));
+            let (plate, size) = at(&app, "Reset this album?").expect("confirmation plate");
+            for label in ["Cancel", "Hold to reset album"] {
+                let (button, bounds) = at(&app, label).expect(label);
+                assert!(bounds.width > 0.0 && bounds.height > 0.0);
+                assert!(button.x > plate.x && button.y > plate.y, "{label} starts inside the plate");
+                assert!(button.x + bounds.width < plate.x + size.width, "{label} fits to the right");
+                assert!(button.y + bounds.height < plate.y + size.height, "{label} fits at the bottom");
+            }
+        }
+    }
+
+    #[test]
     fn the_shoot_menu_remembers_its_two_toggles_and_asks_before_a_reset() {
         let (app, engine, ctl) = bar(read_album());
         let opened_scan = Rc::new(std::cell::Cell::new(None::<i32>));

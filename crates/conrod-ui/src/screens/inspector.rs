@@ -136,15 +136,10 @@ fn lanes_of(job: &Value, settings: &Value) -> Lanes {
 /// The Subjects list kind for this album (`Review.tsx:730-734`).
 fn kind_of(job: &Value, settings: &Value) -> ReviewKind {
     let lanes = lanes_of(job, settings);
-    let include_people = job
-        .get("include_people")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
     review_kind(
         parent_of(&preset_of(job, settings)),
         lanes.vehicles,
-        lanes.faces,
-        include_people,
+        lanes.people,
     )
 }
 
@@ -1811,7 +1806,7 @@ mod tests {
     }
 
     fn settings() -> Value {
-        json!({ "scan_profile": "motorsport", "include_people": false })
+        json!({ "scan_profile": "motorsport" })
     }
 
     fn install(review: Review) -> (App, Rc<InspectorCtl>) {
@@ -1853,18 +1848,18 @@ mod tests {
     #[test]
     fn the_subjects_tab_hosts_the_detections_panel_kind_filtered() {
         let (app, ctl) = install(review());
-        // Frame 1 carries a car and a horse; a motorsport album keeps the
-        // car (and plates/people) and drops the animal.
+        // Frame 1 carries a car and a horse; a motorsport album with people on
+        // keeps every subject.
         let ui = app.global::<InspectorState>();
-        assert_eq!(ui.get_subjects_count(), 1);
+        assert_eq!(ui.get_subjects_count(), 2);
         assert_eq!(
             ui.get_empty_message().as_str(),
-            "No vehicles found in this photo"
+            "No subjects found in this photo"
         );
         let dets = app.global::<DetectionsState>();
-        assert_eq!(dets.get_total(), 1);
-        assert_eq!(dets.get_rows().row_count(), 1);
-        assert_eq!(ctl.state().kind, ReviewKind::Motorsport);
+        assert_eq!(dets.get_total(), 2);
+        assert_eq!(dets.get_rows().row_count(), 2);
+        assert_eq!(ctl.state().kind, ReviewKind::MotorsportPeople);
     }
 
     /// A key pressed on the grid rates the frame in Review's own model: the
@@ -1988,7 +1983,7 @@ mod tests {
                     "scan_profile": "motorsport"
                 }]),
                 "bootstrap" => json!({
-                    "settings": { "scan_profile": "motorsport", "include_people": false }
+                    "settings": { "scan_profile": "motorsport" }
                 }),
                 _ => json!({}),
             })
@@ -2050,7 +2045,7 @@ mod tests {
                     },
                 ]),
                 "bootstrap" => json!({
-                    "settings": { "scan_profile": "motorsport", "include_people": false }
+                    "settings": { "scan_profile": "motorsport" }
                 }),
                 _ => json!({}),
             })
@@ -2246,7 +2241,7 @@ mod tests {
             None,
             false,
         );
-        assert_eq!(ctl.state().kind, ReviewKind::Motorsport);
+        assert_eq!(ctl.state().kind, ReviewKind::MotorsportPeople);
         *engine
             .first_profile
             .lock()
@@ -2303,7 +2298,7 @@ mod tests {
                 facts,
                 keepers,
                 stacks: all_stacks,
-                kind: ReviewKind::Motorsport,
+                kind: ReviewKind::MotorsportPeople,
                 same: false,
                 stamp: None,
             }),
@@ -2367,7 +2362,7 @@ mod tests {
                 facts,
                 keepers,
                 stacks: all_stacks,
-                kind: ReviewKind::Motorsport,
+                kind: ReviewKind::MotorsportPeople,
                 same: false,
                 stamp: None,
             }),
@@ -2431,7 +2426,7 @@ mod tests {
                 facts,
                 keepers,
                 stacks: all_stacks,
-                kind: ReviewKind::Motorsport,
+                kind: ReviewKind::MotorsportPeople,
                 same: false,
                 stamp: None,
             })
@@ -2501,7 +2496,7 @@ mod tests {
             facts,
             keepers,
             stacks: all_stacks,
-            kind: ReviewKind::Motorsport,
+            kind: ReviewKind::MotorsportPeople,
             same: false,
             stamp: None,
         })
@@ -2530,7 +2525,7 @@ mod tests {
             facts: Default::default(),
             keepers: Default::default(),
             stacks: Vec::new(),
-            kind: ReviewKind::Motorsport,
+            kind: ReviewKind::MotorsportPeople,
             same: true,
             stamp: Some(9),
         };

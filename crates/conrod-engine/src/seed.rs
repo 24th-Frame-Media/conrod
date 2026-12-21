@@ -27,6 +27,7 @@ pub(crate) fn seed_cancellable(
     d: &Desktop,
     job: i64,
     stop: Option<&AtomicBool>,
+    progress: &crate::progress::Progress,
     tick: &(dyn Fn(u64, u64) + Sync),
 ) -> Result<usize, String> {
     let todo = rows(
@@ -42,7 +43,7 @@ pub(crate) fn seed_cancellable(
         // `import_existing_ratings` (on by default): a star already in the file
         // is read into `rating_in_file` and counts as a hand star in the pick.
         let import = crate::operations::settings(d, job).is_ok_and(|s| s.import_existing_ratings);
-        read_headers(d, &todo, stop, import, tick)?;
+        read_headers(d, &todo, stop, import, progress, tick)?;
     }
     if stop.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
         return Ok(0);
@@ -69,6 +70,7 @@ fn read_headers(
     todo: &[serde_json::Value],
     stop: Option<&AtomicBool>,
     import_ratings: bool,
+    progress: &crate::progress::Progress,
     tick: &(dyn Fn(u64, u64) + Sync),
 ) -> Result<(), String> {
     let workers = std::thread::available_parallelism()
@@ -88,8 +90,9 @@ fn read_headers(
     let next = AtomicUsize::new(0);
     let read = AtomicUsize::new(0);
     let updates = Mutex::new(Vec::new());
+    progress.seed_workers(workers);
     std::thread::scope(|scope| {
-        for _ in 0..workers {
+        for worker in 0..workers {
             let (todo, next, read, updates, sidecars) = (todo, &next, &read, &updates, &sidecars);
             scope.spawn(move || {
                 let mut mine = Vec::new();
@@ -99,9 +102,15 @@ fn read_headers(
                     }
                     let n = next.fetch_add(1, Ordering::Relaxed);
                     let Some(row) = todo.get(n) else { break };
+                    if let Some(file) = row["path"].as_str().and_then(|path| {
+                        Path::new(path).file_name().and_then(|name| name.to_str())
+                    }) {
+                        progress.seed_worker_file(worker, file);
+                    }
                     if let Some(update) = read_header(row, sidecars.as_ref()) {
                         mine.push(update);
                     }
+                    progress.seed_worker_idle(worker);
                     tick(read.fetch_add(1, Ordering::Relaxed) as u64 + 1, total);
                 }
                 lock(updates).extend(mine);

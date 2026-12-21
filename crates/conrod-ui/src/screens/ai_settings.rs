@@ -2980,7 +2980,6 @@ fn serving_context(session: &Session, cards: &[Card]) -> ServingContext {
                 ("person", "Person detector"),
             ],
         ),
-        ("faces", vec![("face", "Face + eye model")]),
         ("plates", vec![("plate", "Plate reader (OCR)")]),
         (
             "race-numbers",
@@ -3112,7 +3111,7 @@ mod tests {
             !state.get_pc_status_text().is_empty(),
             "the PC card has its status line"
         );
-        assert_eq!(state.get_helpers().row_count(), 7, "seven photo helpers");
+        assert_eq!(state.get_helpers().row_count(), 6, "six photo helpers");
     }
 
     #[test]
@@ -3684,7 +3683,6 @@ mod tests {
             "yolo26m-960.onnx",
             "the file name is the tooltip"
         );
-        assert_eq!(row("faces").model_head.as_str(), "Faces");
     }
 
     #[test]

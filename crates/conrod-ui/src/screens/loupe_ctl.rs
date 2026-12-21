@@ -433,7 +433,7 @@ pub(crate) fn rows(library: &Library, count: usize) -> Vec<FrameRow> {
 
 /// The selected frame's detection boxes, as the review payload would carry
 /// them: full-frame pixels turned into fractions by
-/// `conrod_view::review::box_of`. A vehicle with its plate, and a face.
+/// `conrod_view::review::box_of`. A vehicle with its plate.
 pub(crate) fn boxes_for(row: &FrameRow) -> Vec<BoxSpec> {
     let frame = ReviewFrame {
         id: row.id,
@@ -476,10 +476,6 @@ pub(crate) fn boxes_for(row: &FrameRow) -> Vec<BoxSpec> {
                 [1260.0, 1000.0, 1650.0, 1160.0],
             ),
             "plate AB-12-CD",
-        ),
-        (
-            det(3, "face", None, None, [1500.0, 900.0, 1800.0, 1100.0]),
-            "face 0.81",
         ),
     ]
     .into_iter()
@@ -1697,7 +1693,7 @@ fn install_inner(app: &App, demo_frames: Option<usize>, zoom_preset: Option<&str
             app.global::<LoupeState>().set_show_labels(on);
         });
     }
-    // F: vehicle, plate, face, then back to Fit.
+    // F: vehicle, plate, then back to Fit.
     {
         let weak = app.as_weak();
         let shared = shared.clone();

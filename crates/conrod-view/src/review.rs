@@ -201,8 +201,6 @@ pub struct ReviewFrameFacts {
     pub subjects: Vec<String>,
     /// The shoot's moments the judge was sure of.
     pub moments: Vec<String>,
-    /// The people (face clusters, by `group_key`) seen in the frame.
-    pub people: Vec<String>,
     pub plate: Option<String>,
     pub number: Option<String>,
     pub vehicle: Option<String>,
@@ -249,7 +247,7 @@ impl FrameFact for ReviewFrameFacts {
 pub struct FacetItem {
     pub value: String,
     pub count: i64,
-    /// The car, or the person's known name.
+    /// The car or subject it names.
     pub who: String,
     pub thumb: Option<String>,
     /// Every subject behind it has a number the entry list does not have.
@@ -554,9 +552,6 @@ pub fn read_subject_name(detection: &Detection) -> Option<String> {
             None,
         ));
     }
-    if detection.region_type.as_deref() == Some("face") {
-        return Some(t("the face", None, None));
-    }
     None
 }
 
@@ -582,9 +577,6 @@ fn capitalised(name: &str) -> String {
 /// One plain sentence for a culled subject's stored reason; never says "culled".
 pub fn cull_words(reason: &str, name: &str, detection: &Detection, frame: &Frame) -> String {
     let r = reason.trim().to_lowercase();
-    if r == "eyes closed" {
-        return t("The eyes are closed.", None, None);
-    }
     // `/^\d star/`: exactly one digit, then a space and "star".
     let star_reason =
         r.len() > 6 && r.as_bytes()[0].is_ascii_digit() && r[1..].starts_with(" star");
@@ -812,13 +804,6 @@ fn facts_for(frame: &Frame, dets: &[Detection], burst_size: usize) -> ReviewFram
     let pick = |key: &str| first_present(&attrs, key);
     let plates = unique(attrs.iter().filter_map(|a| attr_str(a, "plate")));
     let numbers = unique(attrs.iter().filter_map(|a| attr_str(a, "race_number")));
-    let people = unique(
-        dets.iter()
-            .filter(|detection| {
-                detection.region_type.as_deref() == Some("face") && detection.group_key.is_some()
-            })
-            .map(|detection| detection.group_key.unwrap_or(0).to_string()),
-    );
     let vehicle = {
         let name = vehicle_name(pick("make").as_deref(), pick("model").as_deref());
         if name.is_empty() {
@@ -863,8 +848,7 @@ fn facts_for(frame: &Frame, dets: &[Detection], burst_size: usize) -> ReviewFram
                         .unwrap_or_default()
                         .to_lowercase()
                         .as_str(),
-                ) && detection.region_type.as_deref() != Some("face")
-                    && detection.region_type.as_deref() != Some("eye")
+                )
             })
             .map(|detection| detection.cls.clone().unwrap_or_default().to_lowercase()),
     );
@@ -893,9 +877,6 @@ fn facts_for(frame: &Frame, dets: &[Detection], burst_size: usize) -> ReviewFram
     for attrs in &attrs {
         text_bits.push(attr_str(attrs, "country").unwrap_or_default());
     }
-    for attrs in &attrs {
-        text_bits.push(attr_str(attrs, "person_name").unwrap_or_default());
-    }
     ReviewFrameFacts {
         dets: dets.to_vec(),
         plates: plates.clone(),
@@ -903,7 +884,6 @@ fn facts_for(frame: &Frame, dets: &[Detection], burst_size: usize) -> ReviewFram
         makes,
         teams,
         subjects,
-        people,
         moments: sure_tags(frame.moments.as_deref(), crate::moments::DEFAULT_THRESHOLD),
         plate: plates.first().cloned(),
         number: numbers.first().cloned(),
@@ -1072,22 +1052,6 @@ pub fn build_facets(frames: &[Frame], facts: &HashMap<i64, ReviewFrameFacts>) ->
             }
             rows.push(attrs);
         }
-        for key in &facts.people {
-            let face = facts.dets.iter().find(|detection| {
-                detection.region_type.as_deref() == Some("face")
-                    && detection.group_key.map(|key| key.to_string()).as_deref()
-                        == Some(key.as_str())
-            });
-            let who = face
-                .and_then(|face| face.known_person_match.as_ref())
-                .map(|known| known.name.clone());
-            bump(&mut bucket.person, key.clone(), who.as_deref());
-            if let Some(item) = item_mut(&mut bucket.person, key) {
-                if item.thumb.is_none() {
-                    item.thumb = face.and_then(|face| face.crop_path.clone());
-                }
-            }
-        }
     }
     // One number can be read on several cars: the entry-list car comes first,
     // and the others are said to be outside the list rather than hidden.
@@ -1163,7 +1127,6 @@ fn facet_values<'a>(facts: Option<&'a ReviewFrameFacts>, kind: &str) -> Option<&
         "plate" => &facts.plates,
         "make" => &facts.makes,
         "team" => &facts.teams,
-        "person" => &facts.people,
         "subject" => &facts.subjects,
         "moment" => &facts.moments,
         _ => return None,
@@ -1776,8 +1739,8 @@ mod tests {
             "a plate outranks the number: it is what the overlay is read for"
         );
         assert_eq!(
-            detection_label(&detection(Some("face"), None, None)),
-            "face"
+            detection_label(&detection(Some("horse"), None, None)),
+            "horse"
         );
         assert_eq!(
             detection_label(&detection(None, None, None)),

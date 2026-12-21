@@ -777,7 +777,7 @@ mod tests {
             }),
             json!({
                 "read_plates": true, "read_numbers": true, "read_text": true,
-                "include_people": true, "use_quality_score": true, "use_vlm": true,
+                "use_quality_score": true, "use_vlm": true,
                 "vlm_reasoning": false, "read_action": true, "vlm_strategy": "round_robin",
                 "use_decider": false, "moments_transport": "auto",
                 "moments_strategy": "round_robin", "moments_vlm_fallback": true,

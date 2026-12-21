@@ -10,11 +10,10 @@ use crate::i18n::{fmt_number, t};
 /// The ids are the engine's (`read`…`pick`, `identify:*`); the words are the
 /// review's glossary. `done` is not a step, but the header sentence uses it
 /// once the run has finished.
-pub const STEP_NAMES: [(&str, &str); 14] = [
+pub const STEP_NAMES: [(&str, &str); 13] = [
     ("read", "Reading photos"),
     ("detect", "Finding subjects"),
     ("sharpness", "Checking sharpness"),
-    ("faces", "Finding faces"),
     ("identify:ocr", "Reading numbers"),
     ("identify:decision", "Spotting moments"),
     ("identify:vision", "Naming subjects"),
@@ -301,7 +300,6 @@ mod tests {
             ("read", "Reading photos"),
             ("detect", "Finding subjects"),
             ("sharpness", "Checking sharpness"),
-            ("faces", "Finding faces"),
             ("identify:ocr", "Reading numbers"),
             ("identify:decision", "Spotting moments"),
             ("identify:vision", "Naming subjects"),
@@ -456,16 +454,10 @@ mod tests {
                 off: false,
             },
             PhotoStep {
-                id: "faces".into(),
-                name: "Finding faces".into(),
-                state: "pending".into(),
-                off: true,
-            },
-            PhotoStep {
                 id: "group".into(),
                 name: "Grouping bursts".into(),
                 state: "pending".into(),
-                off: false,
+                off: true,
             },
         ];
         let states = |current: &str| -> Vec<String> {
@@ -476,20 +468,20 @@ mod tests {
         };
         assert_eq!(
             states("detect"),
-            ["done", "active", "pending", "pending", "pending"]
+            ["done", "active", "pending", "pending"]
         );
         assert_eq!(
             states("done"),
-            ["done", "done", "done", "pending", "done"],
+            ["done", "done", "done", "pending"],
             "off stays off"
         );
         assert_eq!(
             states("starting"),
-            ["pending", "pending", "pending", "pending", "pending"]
+            ["pending", "pending", "pending", "pending"]
         );
         assert_eq!(
             states("mystery"),
-            ["active", "active", "active", "pending", "pending"],
+            ["active", "active", "active", "pending"],
             "an unknown id leaves the engine states alone"
         );
     }

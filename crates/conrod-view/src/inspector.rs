@@ -163,13 +163,11 @@ impl ReviewKind {
 }
 
 /// The list kind for a shoot (`Review.tsx:730-734`): the preset's parent
-/// group decides, with the vehicles lane, the faces lane and the album's
-/// people switch settling the motorsport words.
+/// group decides, with the vehicles lane and the people lane settling the motorsport words.
 pub fn review_kind(
     parent: &str,
     vehicles_on: bool,
-    faces_on: bool,
-    include_people: bool,
+    people_on: bool,
 ) -> ReviewKind {
     if parent == "portrait" {
         return ReviewKind::Portrait;
@@ -178,7 +176,7 @@ pub fn review_kind(
         if !vehicles_on {
             return ReviewKind::Mixed;
         }
-        return if include_people || faces_on {
+        return if people_on {
             ReviewKind::MotorsportPeople
         } else {
             ReviewKind::Motorsport
@@ -497,26 +495,22 @@ mod tests {
     #[test]
     fn the_kind_follows_the_shoot_parent_and_the_people_switches() {
         assert_eq!(
-            review_kind("portrait", false, true, false),
+            review_kind("portrait", false, true),
             ReviewKind::Portrait
         );
         assert_eq!(
-            review_kind("motorsport", false, true, true),
+            review_kind("motorsport", false, true),
             ReviewKind::Mixed
         );
         assert_eq!(
-            review_kind("motorsport", true, false, false),
+            review_kind("motorsport", true, false),
             ReviewKind::Motorsport
         );
         assert_eq!(
-            review_kind("motorsport", true, true, false),
+            review_kind("motorsport", true, true),
             ReviewKind::MotorsportPeople
         );
-        assert_eq!(
-            review_kind("motorsport", true, false, true),
-            ReviewKind::MotorsportPeople
-        );
-        assert_eq!(review_kind("event", true, true, true), ReviewKind::Mixed);
+        assert_eq!(review_kind("event", true, true), ReviewKind::Mixed);
         assert_eq!(
             ReviewKind::parse("motorsport+people").id(),
             "motorsport+people"
@@ -531,7 +525,6 @@ mod tests {
             detection("plate"),
             detection("person"),
             detection("horse"),
-            detection("eye"),
         ];
         let kept = |kind: ReviewKind| {
             let filtered = filter_by_kind(&dets, kind);
@@ -539,7 +532,7 @@ mod tests {
         };
         assert_eq!(
             kept(ReviewKind::Portrait),
-            vec![Some("person".to_string()), Some("eye".to_string())]
+            vec![Some("person".to_string())]
         );
         assert_eq!(
             kept(ReviewKind::Motorsport),
@@ -549,8 +542,8 @@ mod tests {
                 Some("person".to_string())
             ]
         );
-        assert_eq!(kept(ReviewKind::Mixed).len(), 5);
-        assert_eq!(kept(ReviewKind::MotorsportPeople).len(), 5);
+        assert_eq!(kept(ReviewKind::Mixed).len(), 4);
+        assert_eq!(kept(ReviewKind::MotorsportPeople).len(), 4);
         assert!(people_boxes_only(ReviewKind::Motorsport, &dets));
         assert!(!people_boxes_only(ReviewKind::MotorsportPeople, &dets));
         assert!(!people_boxes_only(

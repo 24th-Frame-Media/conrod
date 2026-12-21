@@ -30,7 +30,6 @@ const EXACT: &[&str] = &[
     "Finding photos",
     "Reading capture times",
     "Loading the detector",
-    "Loading face detector",
     "Judging moments",
     "Grouping bursts",
     "Picking keepers",
@@ -120,7 +119,6 @@ const EXACT: &[&str] = &[
     "Spotter 2B (built-in)",
     "Vision model (built-in)",
     "Detector",
-    "Faces",
     "Similarity",
     "Plates",
     "Text (OCR)",
@@ -333,12 +331,6 @@ const RULES: &[Rule] = &[
         ))
     }),
     // Counts in a fixed sentence.
-    (r"^Prepared ([0-9]+) faces for name suggestions$", |c| {
-        Some(tv(
-            "Prepared {n} faces for name suggestions",
-            &[("n", same(&c[1]))],
-        ))
-    }),
     (r"^Removed ([0-9]+) files$", |c| {
         Some(tv("Removed {n} files", &[("n", same(&c[1]))]))
     }),
@@ -352,12 +344,6 @@ const RULES: &[Rule] = &[
         Some(tv(
             "Looking at {n} frames again for subjects",
             &[("n", same(&c[1]))],
-        ))
-    }),
-    (r"^Looking for faces in (.+)$", |c| {
-        Some(tv(
-            "Looking for faces in {path}",
-            &[("path", c[1].to_string())],
         ))
     }),
     (r"^loading ([0-9]+) photos$", |c| {
@@ -418,18 +404,6 @@ const RULES: &[Rule] = &[
         ))
         },
     ),
-    (
-        r"^Found faces in ([0-9]+) frames; ([0-9]+) ready for naming$",
-        |c| {
-            Some(tv(
-                "Found faces in {n} frames; {faces} ready for naming",
-                &[("n", c[1].to_string()), ("faces", c[2].to_string())],
-            ))
-        },
-    ),
-    (r"^Matching face in (.+)$", |c| {
-        Some(tv("Matching face in {file}", &[("file", c[1].to_string())]))
-    }),
     (
         r"^Asked the ([0-9]+) sampled frames about this shoot$",
         |c| {
@@ -781,7 +755,6 @@ mod tests {
             "Finding photos",
             "Reading capture times",
             "Loading the detector",
-            "Loading face detector",
             "Judging moments",
             "Grouping bursts",
             "Picking keepers",

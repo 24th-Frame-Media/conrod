@@ -80,8 +80,6 @@ fn main() -> Result<(), String> {
             profile,
             &models,
             None,
-            None,
-            None,
             |_| {},
         )
         .map_err(|e| format!("{needle}: {e}"))?;

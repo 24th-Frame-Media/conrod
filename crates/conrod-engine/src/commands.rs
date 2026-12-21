@@ -135,8 +135,6 @@ pub struct ScanArgs {
     pub label: Option<String>,
     pub read_plates: Option<bool>,
     pub read_numbers: Option<bool>,
-    /// Motorsport: look at people too. Left out keeps the saved default.
-    pub include_people: Option<bool>,
     /// The shoot type for a *new* album: stored on that album's own settings,
     /// never written back to the global defaults.
     pub scan_profile: Option<String>,
@@ -315,8 +313,6 @@ pub struct EditArgs {
     pub driver: Option<Option<String>>,
     #[serde(default, deserialize_with = "present")]
     pub country: Option<Option<String>>,
-    #[serde(default, deserialize_with = "present")]
-    pub person_name: Option<Option<String>>,
     /// Digits only once stored; `number` is accepted as the Python name for it.
     #[serde(
         default,
@@ -370,14 +366,6 @@ pub struct RenameArgs {
     pub label: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct IncludePeopleArgs {
-    #[serde(deserialize_with = "positive")]
-    pub job_id: i64,
-    pub value: bool,
-}
-
 /// What Conrod will do for a shoot type: the summary the type picker shows.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -386,8 +374,6 @@ pub struct PresetPolicyArgs {
     /// The album's (or sheet's) own switches, by feature key.
     #[serde(default)]
     pub overrides: Map<String, Value>,
-    #[serde(default)]
-    pub include_people: bool,
     /// An album's own copy of the photographer's defaults (its
     /// `user_defaults`). Without one (the import sheet), the profile in the
     /// global settings gives what a new album would take.
@@ -462,7 +448,6 @@ impl EditArgs {
             ("team", &self.team),
             ("driver", &self.driver),
             ("country", &self.country),
-            ("person_name", &self.person_name),
             ("race_number", &self.race_number),
             ("plate", &self.plate),
             ("plate_state", &self.plate_state),
@@ -686,7 +671,6 @@ pub enum Command {
     BulkEdit(BulkArgs),
     RenameJob(RenameArgs),
     UpdateJobSettings(UpdateJobSettingsArgs),
-    SetIncludePeople(IncludePeopleArgs),
     /// What Conrod will do for a shoot type, with the given overrides.
     PresetPolicy(PresetPolicyArgs),
     /// Per-album detector / reader switch.

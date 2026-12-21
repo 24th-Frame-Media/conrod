@@ -58,7 +58,6 @@ pub struct ReadRow {
     pub entry: Option<&'static str>,
     pub reviewed: bool,
     pub rejected: bool,
-    pub person: Option<String>,
 }
 
 /// The fields worth showing for one detection, strongest first, each already a
@@ -98,7 +97,6 @@ pub fn read_of(row: &IdentifiedRow) -> ReadRow {
         entry,
         reviewed: row.reviewed == 1,
         rejected: row.rejected == 1,
-        person: text_of(&attrs, "person_name").or_else(|| text_of(&attrs, "name")),
     }
 }
 
@@ -112,7 +110,6 @@ pub fn summary_of(row: &IdentifiedRow) -> String {
         read.vehicle,
         read.team,
         read.driver,
-        read.person,
     ]
     .into_iter()
     .flatten()

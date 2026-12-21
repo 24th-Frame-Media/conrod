@@ -5,7 +5,7 @@
 //! `mockIngest.ts`, `mockSeeds.mjs`, `mockDecider.ts`, `mockPaths.mjs`): the
 //! same four albums, the same sixty-four invented frames with their bursts,
 //! ratings and reads, the same settings, and the same ~80 s ingest timeline
-//! that moves the scan lanes through read, decode, detect, sharpness, faces and
+//! that moves the scan lanes through read, decode, detect, sharpness and
 //! persist, then group, pick and three vision workers. `--frames N` sizes the
 //! album the way `?frames=N` sized it in the browser mock; without it the album
 //! keeps the browser mock's own sizes.
@@ -57,7 +57,7 @@ pub const FIXTURE_SUBJECTS: [(&str, &str, &str, &str, &str, &str); 4] = [
 ];
 
 /// The invented cars, exactly as the browser mock lists them.
-const CARS: [[&str; 6]; 6] = [
+pub(crate) const CARS: [[&str; 6]; 6] = [
     [
         "Ford",
         "Mustang GT",
@@ -93,6 +93,43 @@ const CARS: [[&str; 6]; 6] = [
         "NRT7",
     ],
 ];
+
+/// One car of the mock album, by its frame image id. The mock's frames map
+/// onto `CARS` in album order, so the scan fixture's cards read the same car
+/// data the mock engine and Library use.
+pub(crate) fn mock_car_for_image(image_id: i64) -> [&'static str; 6] {
+    let index = (image_id - FIRST_ID).rem_euclid(CARS.len() as i64) as usize;
+    CARS[index]
+}
+
+/// The model / pipeline description the mock engine reports for one stage.
+pub(crate) fn mock_stage_model(id: &str) -> &'static str {
+    match id {
+        "read" => "RAW preview decoder",
+        "detect" => "yolo11s-960.onnx",
+        "sharpness" => "edge blur · subject crop",
+        "identify:ocr" => "plate + OCR readers",
+        "identify:decision" => "local decision model",
+        "identify:vision" => "qwen2.5vl:7b via Ollama",
+        "group" => "EXIF time + similarity",
+        "pick" => "keeper ranker",
+        _ => "",
+    }
+}
+
+/// One deterministic decision-model answer for the fixture's Moments card:
+/// the question id, its text and the model's probability for frame `k`.
+pub(crate) fn mock_moment_bars(k: usize) -> Vec<(String, String, f64)> {
+    QUESTIONS
+        .iter()
+        .enumerate()
+        .map(|(j, ask)| {
+            let value = said(k, *ask, j);
+            let p = value.get("p").and_then(Value::as_f64).unwrap_or_default();
+            (ask.0.to_string(), ask.2.to_string(), p)
+        })
+        .collect()
+}
 
 /// The invented registry `--mock` starts with: the six cars of the sample
 /// album, in the browser mock's own order (`Known.tsx`'s baseline order).
@@ -243,7 +280,6 @@ pub(crate) fn mock_settings() -> Value {
             "moments_strategy": "round_robin", "moments_vlm_fallback": true,
             "moments_threshold": 0.85,
             "vlm_strategy": "round_robin", "vlm_reasoning": false, "use_quality_score": true,
-            "include_people": true,
             "workflow_mode": "both", "identify_scope": "keepers",
             "identify_ocr": true, "identify_decision": true,
             "identify_vision_workers": 2, "identify_decision_workers": 1,
@@ -495,7 +531,6 @@ fn make_db(frames: usize, images: &Library, os: &str) -> Db {
 
 const LANES: usize = 6;
 const DETECTORS: usize = 2;
-const FACE_SLOTS: usize = 1;
 const VISION_WORKERS: usize = 3;
 const GROUP_S: f64 = 3.0;
 const PICK_S: f64 = 3.0;
@@ -507,16 +542,14 @@ enum LaneStep {
     Decode,
     Detect,
     Sharpness,
-    Faces,
     Persist,
 }
 
-const SCAN_STEPS: [LaneStep; 6] = [
+const SCAN_STEPS: [LaneStep; 5] = [
     LaneStep::Read,
     LaneStep::Decode,
     LaneStep::Detect,
     LaneStep::Sharpness,
-    LaneStep::Faces,
     LaneStep::Persist,
 ];
 
@@ -534,7 +567,6 @@ impl LaneStep {
             LaneStep::Decode => "decode",
             LaneStep::Detect => "detect",
             LaneStep::Sharpness => "sharpness",
-            LaneStep::Faces => "faces",
             LaneStep::Persist => "persist",
         }
     }
@@ -546,7 +578,6 @@ impl LaneStep {
             LaneStep::Decode => "decode preview",
             LaneStep::Detect => "YOLO inference",
             LaneStep::Sharpness => "edge blur",
-            LaneStep::Faces => "find faces",
             LaneStep::Persist => "write thumbnail",
         }
     }
@@ -556,8 +587,7 @@ impl LaneStep {
         match self {
             LaneStep::Read | LaneStep::Decode => "read",
             LaneStep::Detect => "detect",
-            LaneStep::Sharpness => "sharpness",
-            LaneStep::Faces | LaneStep::Persist => "faces",
+            LaneStep::Sharpness | LaneStep::Persist => "sharpness",
         }
     }
 
@@ -566,8 +596,7 @@ impl LaneStep {
         match self.stage() {
             "read" => ("Read", "RAW preview decoder", "CPU", LANES as u32),
             "detect" => ("Detect", "yolo11s-960.onnx", "DirectML", DETECTORS as u32),
-            "sharpness" => ("Sharpness", "edge blur · subject crop", "CPU", LANES as u32),
-            _ => ("Faces", "face + eye detector", "CPU", FACE_SLOTS as u32),
+            _ => ("Sharpness", "edge blur · subject crop", "CPU", LANES as u32),
         }
     }
 
@@ -577,7 +606,6 @@ impl LaneStep {
             LaneStep::Decode => 0.6,
             LaneStep::Detect => 1.2,
             LaneStep::Sharpness => 0.8,
-            LaneStep::Faces => 0.9,
             LaneStep::Persist => 0.3,
         };
         base * (0.8 + ((k * 7) % 9) as f64 / 20.0)
@@ -756,11 +784,7 @@ impl Ingest {
     }
 
     fn slot_free(&self, step: LaneStep) -> bool {
-        let limit = if step == LaneStep::Detect {
-            DETECTORS
-        } else {
-            FACE_SLOTS
-        };
+        let limit = if step == LaneStep::Detect { DETECTORS } else { 1 };
         self.lanes
             .iter()
             .filter(|lane| lane.k.is_some() && lane.step == step && lane.waiting.is_none())
@@ -771,7 +795,6 @@ impl Ingest {
     fn enter(&mut self, lane: usize, step: LaneStep) {
         let blocked = match step {
             LaneStep::Detect if !self.slot_free(LaneStep::Detect) => Some("detector"),
-            LaneStep::Faces if !self.slot_free(LaneStep::Faces) => Some("faces"),
             _ => None,
         };
         let lane = &mut self.lanes[lane];
@@ -1053,7 +1076,6 @@ impl Ingest {
             finished + in_flight(2),
             finished + in_flight(3),
             finished + in_flight(4),
-            finished + in_flight(5),
         ];
         let total = self.total as u64;
         let after_scan = self.phase != Phase::Scan;
@@ -1087,14 +1109,13 @@ impl Ingest {
                 })
                 .count() as u32
         };
-        let mut stages = Vec::with_capacity(9);
-        let ids = ["read", "detect", "sharpness", "faces"];
+        let mut stages = Vec::with_capacity(8);
+        let ids = ["read", "detect", "sharpness"];
         for (index, id) in ids.iter().enumerate() {
             let step = match *id {
                 "read" => LaneStep::Read,
                 "detect" => LaneStep::Detect,
-                "sharpness" => LaneStep::Sharpness,
-                _ => LaneStep::Faces,
+                _ => LaneStep::Sharpness,
             };
             stages.push(self.stage_node(id, step.meta(), passed[index], total, busy_of(id)));
         }
@@ -1267,8 +1288,8 @@ impl Ingest {
             })
             .collect();
         let scan_fraction = clamp01(
-            ((passed[0] + passed[1] + passed[2] + passed[3]) as f64 + group + pick)
-                / (total as f64 * 6.0),
+            ((passed[0] + passed[1] + passed[2]) as f64 + group + pick)
+                / (total as f64 * 5.0),
         );
         let found = Found {
             subjects: (passed[1] as f64 * 1.1).floor() as u64,
@@ -1277,7 +1298,6 @@ impl Ingest {
                 .iter()
                 .filter(|frame| frame.verdict != "sharp")
                 .count() as u64,
-            closed_eyes: (passed[3] as f64 * 0.02).floor() as u64,
             numbers: (id_done as f64 * 0.8).floor() as u64,
             plates: (id_done as f64 * 0.5).floor() as u64,
             bursts: if after_group {
@@ -1301,7 +1321,7 @@ impl Ingest {
             state: state.into(),
             stage: head.id.clone(),
             stage_index: head_at as u32,
-            stage_count: 9,
+            stage_count: 8,
             done: head.done,
             total: head.total,
             rate_per_s: head.rate_per_s,
@@ -2207,7 +2227,6 @@ impl Mock {
         let vision = inner.vision_installed;
         json!([
             { "id": "detector", "name": "Detector", "file": "yolo26m-960.onnx", "ready": true, "downloaded": true, "available": true },
-            { "id": "faces", "name": "Faces", "file": "face_detection_yunet_2023mar.onnx", "ready": true, "downloaded": true, "available": true },
             { "id": "similarity", "name": "Similarity", "file": "dinov2-small-quantized.onnx", "ready": true, "downloaded": true, "available": true },
             { "id": "plates", "name": "Plates", "file": "yolo-v9-t-640-license-plates-end2end.onnx", "ready": true, "downloaded": true, "available": true },
             { "id": "text", "name": "Text (OCR)", "file": "ch_PP-OCRv4_det_infer.onnx", "ready": true, "downloaded": true, "available": true },
@@ -2246,7 +2265,7 @@ impl Mock {
             (
                 "people",
                 "People",
-                vec!["people", "faces", "expressions", "pets"],
+                vec!["people", "pets"],
                 // Published in the mock, as React's mock marks it
                 // (`frontend/src/lib/mock.ts:57`), so the card can show an
                 // installed reader and a missing one at the same time.
@@ -2766,7 +2785,7 @@ impl EngineApi for Mock {
                     Some(_) => overrides(a.get("userDefaults")),
                     None => profile_defaults(&inner.db.settings, preset),
                 };
-                Lanes::resolve_with(preset, false, &given, &user).summary()
+                Lanes::resolve_with(preset, &given, &user).summary()
             }
             "set_feature" => {
                 let Some(job_id) = a.get("jobId").and_then(Value::as_i64) else {
@@ -2800,7 +2819,7 @@ impl EngineApi for Mock {
                     "ok": true, "jobId": job_id,
                     "settings": { "overrides": overrides_json },
                     "operation": null, "needsRescan": false,
-                    "lanes": Lanes::resolve_with(preset, false, &next, &user).summary(),
+                    "lanes": Lanes::resolve_with(preset, &next, &user).summary(),
                 })
             }
             "update_job_settings" => {
@@ -3741,11 +3760,11 @@ mod tests {
         assert_eq!(boot["dev"], json!(false));
         assert_eq!(boot["devHome"], json!("~/.conrod-dev"));
         let models = boot["models"].as_array().expect("model rows");
-        assert_eq!(models.len(), 9);
+        assert_eq!(models.len(), 8);
         assert_eq!(models[0]["id"], json!("detector"));
-        assert_eq!(models[1]["id"], json!("faces"));
-        assert_eq!(models[6]["id"], json!("decider"));
-        assert_eq!(models[8]["id"], json!("quality"));
+        assert_eq!(models[1]["id"], json!("similarity"));
+        assert_eq!(models[5]["id"], json!("decider"));
+        assert_eq!(models[7]["id"], json!("quality"));
     }
 
     /// `mock.ts` `worker_limits`: 12 cores, the four pools at their defaults
@@ -3839,12 +3858,12 @@ mod tests {
         assert_eq!(ingest.phase, Phase::Scan, "still scanning at 30 s");
         assert!(ingest.finished > 0, "some frames are through the lanes");
         let scan = ingest.scan("running");
-        assert_eq!(scan.stage_count, 9);
-        assert_eq!(scan.pipeline.stages.len(), 9);
+        assert_eq!(scan.stage_count, 8);
+        assert_eq!(scan.pipeline.stages.len(), 8);
         assert_eq!(scan.pipeline.workers.len(), 6);
         assert_eq!(scan.pipeline.stages[0].id, "read");
-        assert_eq!(scan.pipeline.stages[4].id, "identify:ocr");
-        assert_eq!(scan.pipeline.stages[8].id, "pick");
+        assert_eq!(scan.pipeline.stages[3].id, "identify:ocr");
+        assert_eq!(scan.pipeline.stages[7].id, "pick");
         assert!(scan.total > 0);
 
         ingest.step(200.0);

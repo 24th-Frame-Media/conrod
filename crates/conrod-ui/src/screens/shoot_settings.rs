@@ -672,7 +672,7 @@ impl ShootCtl {
         }];
 
         // Each changed detector or reader goes through `set_feature`: it
-        // re-rates, and finds faces for a shoot that had none.
+        // re-rates subjects for a shoot that had none.
         let mut keys: BTreeSet<String> = draft.overrides.keys().cloned().collect();
         keys.extend(draft.initial.overrides.keys().cloned());
         for key in keys {
@@ -1232,10 +1232,8 @@ mod tests {
         // Every reader that needs the vehicle detector is blocked with its
         // reason, and the fold names how many wait there.
         let read = group(&app, "Read");
-        // `names` was already waiting for faces; the four vehicle readers
-        // join it.
-        assert_eq!(read.blocked.row_count(), 5);
-        assert_eq!(read.more, "More (5)");
+        assert_eq!(read.blocked.row_count(), 4);
+        assert_eq!(read.more, "More (4)");
         assert_eq!(row(&read, "numbers").note, "needs Cars & bikes");
         assert!(!row(&read, "numbers").ticked);
         assert!(row(&read, "numbers").blocked);
@@ -1243,12 +1241,10 @@ mod tests {
         assert!(!read.open);
         state.invoke_policy_folded("Read".into());
         assert!(group(&app, "Read").open);
-        // Switching the detector back restores the vehicle readers; `names`
-        // still waits for faces, as it always did on this shoot.
+        // Switching the detector back restores the vehicle readers.
         state.invoke_policy_toggled("vehicles".into(), true);
         let read = group(&app, "Read");
-        assert_eq!(read.blocked.row_count(), 1);
-        assert_eq!(row(&read, "names").note, "needs Faces & eyes");
+        assert_eq!(read.blocked.row_count(), 0);
         assert!(row(&read, "numbers").ticked);
         assert_eq!(
             row(&read, "numbers").tag,

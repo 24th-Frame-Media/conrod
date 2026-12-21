@@ -481,14 +481,14 @@ mod tests {
     #[test]
     fn the_engine_payload_is_normalised_and_junk_is_rejected() {
         let raw = json!({
-            "step": "models", "label": "Checking models", "detail": null, "model": { "name": "Faces", "file": "faces.onnx", "bytes": 5 }, "error": null,
+            "step": "models", "label": "Checking models", "detail": null, "model": { "name": "Detector", "file": "detector.onnx", "bytes": 5 }, "error": null,
             "done": 2, "total": 5, "ready": false, "completed": [{ "step": "library", "label": "Opening your library", "detail": "3 albums", "model": null, "error": null }, { "nope": true }],
         });
         let s = normalize_startup(Some(&raw)).expect("snapshot");
         assert_eq!(s.step, "models");
         assert_eq!(
             s.model.as_ref().map(|model| model.file.as_str()),
-            Some("faces.onnx")
+            Some("detector.onnx")
         );
         assert_eq!(s.completed.len(), 1);
         assert_eq!(s.completed[0].detail.as_deref(), Some("3 albums"));

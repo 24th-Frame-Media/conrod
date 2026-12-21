@@ -34,7 +34,7 @@ pub fn cull_stage(stage: &str) -> bool {
 
 /// The stages the cull lanes run; pausing one of these holds the whole scan,
 /// exactly as the run-level Pause does.
-const CULL_STAGES: [&str; 4] = ["read", "detect", "sharpness", "faces"];
+const CULL_STAGES: [&str; 3] = ["read", "detect", "sharpness"];
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 struct Control {
@@ -455,7 +455,6 @@ mod tests {
             ("identify:vision", "no make/model"),
             ("group", "keeps its seed burst"),
             ("pick", "no keeper suggestions"),
-            ("faces", "no eye-open or smile reads"),
         ] {
             let out = lib
                 .run("stage_skip", json!({"jobId": lib.job, "stage": stage}))

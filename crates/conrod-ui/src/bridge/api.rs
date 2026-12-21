@@ -453,13 +453,6 @@ impl Api {
         self.call("reset_all", json!({}))
     }
 
-    pub fn set_include_people(&self, job_id: i64, value: bool) -> anyhow::Result<Value> {
-        self.call(
-            "set_include_people",
-            json!({ "jobId": job_id, "value": value }),
-        )
-    }
-
     /// An album's own copy of the photographer's defaults; absent, the saved
     /// profile's policy applies (the import sheet).
     pub fn preset_policy(
@@ -764,7 +757,6 @@ mod tests {
         "bulk_edit",
         "rename_job",
         "update_job_settings",
-        "set_include_people",
         "preset_policy",
         "set_feature",
         "summary",
@@ -879,7 +871,6 @@ mod tests {
         ("update_job_settings", |api| {
             api.update_job_settings(1, json!({}))
         }),
-        ("set_include_people", |api| api.set_include_people(1, true)),
         ("preset_policy", |api| {
             api.preset_policy("motorsport", json!({}), None)
         }),

@@ -23,7 +23,7 @@ use crate::types::{
 };
 
 /// The steps a scan lane carries a frame through, in order.
-pub const SCAN_STEPS: [&str; 6] = ["read", "decode", "detect", "sharpness", "faces", "persist"];
+pub const SCAN_STEPS: [&str; 5] = ["read", "decode", "detect", "sharpness", "persist"];
 
 /// The default Identify stage order.
 const DEFAULT_IDENTIFY_ORDER: [&str; 3] = ["ocr", "decision", "vision"];
@@ -57,8 +57,7 @@ pub fn stage_of_step(step: &str, fallback: &str) -> String {
     let stage = match step {
         "read" | "decode" => "read",
         "detect" => "detect",
-        "sharpness" => "sharpness",
-        "faces" | "persist" => "faces",
+        "sharpness" | "persist" => "sharpness",
         _ => return fallback.to_string(),
     };
     stage.to_string()
@@ -83,7 +82,7 @@ pub struct StagePlace {
 
 /// Where the head stage sits among the steps that ACTUALLY RUN: greyed-off
 /// nodes never count, and the trailing DONE card is not a stage. The header
-/// says "Stage 5 of 6", never "Stage 8 of 6" on an album with three steps turned
+/// says "Stage 4 of 5", never "Stage 7 of 5" on an album with two steps turned
 /// off.
 pub fn stage_place(nodes: Option<&[IngestNode]>, head_id: &str) -> StagePlace {
     let list: Vec<&IngestNode> = nodes
@@ -102,7 +101,7 @@ pub fn stage_place(nodes: Option<&[IngestNode]>, head_id: &str) -> StagePlace {
     }
 }
 
-const SCAN_NODE_IDS: [&str; 6] = ["read", "detect", "sharpness", "faces", "group", "pick"];
+const SCAN_NODE_IDS: [&str; 5] = ["read", "detect", "sharpness", "group", "pick"];
 
 /// Sentence case for an engine label that arrives in capitals; acronyms (OCR)
 /// stay as they are.
@@ -121,7 +120,6 @@ fn node_label(id: &str) -> &'static str {
         "read" => "Read",
         "detect" => "Detect",
         "sharpness" => "Sharpness",
-        "faces" => "Faces",
         "group" => "Group",
         "pick" => "Pick",
         _ => "",
@@ -131,7 +129,6 @@ fn node_label(id: &str) -> &'static str {
 fn node_purpose(id: &str) -> Option<&'static str> {
     Some(match id {
         "read" => "Opens each RAW",
-        "faces" => "Finds faces and closed eyes",
         "group" => "Groups frames of one moment",
         "pick" => "Suggests one keeper per burst",
         _ => return None,
@@ -1062,7 +1059,6 @@ fn waiting_word(waiting_for: Option<&str>) -> Option<&'static str> {
     Some(match waiting_for? {
         "gpu" => "waiting for detector",
         "detector" => "waiting for detector",
-        "faces" => "waiting for faces",
         "lock" => "waiting for a lock",
         "writer" => "waiting for the database",
         "disk" => "waiting for the disk",
@@ -1119,7 +1115,6 @@ pub fn step_label(step: &str) -> &'static str {
         "decode" => "Decode",
         "detect" => "Detect",
         "sharpness" => "Sharpness",
-        "faces" => "Faces",
         "persist" => "Saving",
         _ => "",
     }
@@ -1143,7 +1138,7 @@ pub struct StepProgress {
 }
 
 /// Where a lane is in its scan steps: `{ at, total, label, steps }` with `label`
-/// like "Sharpness · 4 of 6" and `steps` the segments (each with its full name
+/// like "Sharpness · 4 of 5" and `steps` the segments (each with its full name
 /// and done / cur / todo state) for a segmented bar; `None` when the step is not
 /// known.
 pub fn step_progress(step: Option<&str>, stage: &str) -> Option<StepProgress> {
@@ -1899,12 +1894,11 @@ mod tests {
     }
 
     #[test]
-    fn the_header_counts_only_steps_that_run_a_greyed_off_step_is_never_8_of_6() {
+    fn the_header_counts_only_steps_that_run_a_greyed_off_step_never_exceeds_the_total() {
         let nodes = vec![
             label_node("read", false),
             label_node("detect", false),
             label_node("sharpness", false),
-            label_node("faces", false),
             label_node("identify:ocr", true),
             label_node("identify:decision", true),
             label_node("identify:vision", true),
@@ -1914,28 +1908,28 @@ mod tests {
         ];
         assert_eq!(
             stage_place(Some(&nodes), "group"),
-            StagePlace { at: 5, total: 6 }
+            StagePlace { at: 4, total: 5 }
         );
         assert_eq!(
             stage_place(Some(&nodes), "identify:ocr"),
-            StagePlace { at: 0, total: 6 },
+            StagePlace { at: 0, total: 5 },
             "an off step is not a place"
         );
         assert_eq!(
             stage_place(Some(&nodes), "done"),
-            StagePlace { at: 0, total: 6 },
+            StagePlace { at: 0, total: 5 },
             "DONE is a card, not a stage"
         );
         assert_eq!(
             stage_place(Some(&nodes), "read"),
-            StagePlace { at: 1, total: 6 }
+            StagePlace { at: 1, total: 5 }
         );
     }
 
     #[test]
     fn steps_map_onto_the_flowchart_stage_they_belong_to() {
         assert_eq!(stage_of_step("decode", ""), "read");
-        assert_eq!(stage_of_step("persist", ""), "faces");
+        assert_eq!(stage_of_step("persist", ""), "sharpness");
         assert_eq!(stage_of_step("nonsense", "detect"), "detect");
         assert_eq!(step_index(Some("sharpness")), 3);
         assert_eq!(step_index(Some("x")), -1);
@@ -1947,7 +1941,6 @@ mod tests {
             stage("read", 847, 847, 0, 2),
             stage("detect", 412, 847, 2, 2),
             stage("sharpness", 380, 847, 1, 2),
-            stage("faces", 0, 847, 0, 2),
             stage("group", 0, 847, 0, 1),
             stage("pick", 0, 847, 0, 1),
             stage("identify", 0, 60, 0, 3),
@@ -1970,7 +1963,6 @@ mod tests {
                 "Read",
                 "Detect",
                 "Sharpness",
-                "Faces",
                 "Group",
                 "Pick",
                 "Vision",
@@ -1979,11 +1971,11 @@ mod tests {
         );
         assert_eq!(
             nodes.iter().map(|n| n.number.clone()).collect::<Vec<_>>(),
-            ["01", "02", "03", "04", "05", "06", "07", "08"]
+            ["01", "02", "03", "04", "05", "06", "07"]
         );
         assert_eq!(
             nodes.iter().map(|n| n.state).collect::<Vec<_>>(),
-            ["done", "active", "active", "pending", "pending", "pending", "pending", "pending"]
+            ["done", "active", "active", "pending", "pending", "pending", "pending"]
         );
         assert_eq!(
             nodes[1].sub, "Vehicles and people detector",
@@ -1993,8 +1985,8 @@ mod tests {
         assert!(nodes[1].meta.contains("2/2 busy"));
         assert!(nodes[1].meta.contains("detect-model"));
         assert_eq!(nodes[1].filter.as_deref(), Some("detect"));
-        assert_eq!(nodes[4].filter, None, "group has no workers to filter to");
-        assert_eq!(nodes[6].filter.as_deref(), Some("vision"));
+        assert_eq!(nodes[3].filter, None, "group has no workers to filter to");
+        assert_eq!(nodes[5].filter.as_deref(), Some("vision"));
     }
 
     #[test]
@@ -2055,15 +2047,18 @@ mod tests {
     fn no_vision_node_when_the_run_does_not_identify_and_an_off_stage_is_dimmed() {
         let stages = vec![
             stage("read", 5, 10, 0, 2),
-            stage("faces", 0, 0, 0, 0),
+            stage("sharpness", 0, 0, 0, 0),
             stage("identify", 0, 0, 0, 0),
         ];
         let nodes = nodes_of(&stages);
         assert!(!nodes.iter().any(|node| node.id == "vision"));
-        let faces = nodes.iter().find(|node| node.id == "faces").expect("faces");
-        assert!(faces.off);
-        assert_eq!(faces.sub, "not used");
-        assert_eq!(faces.filter, None);
+        let sharp = nodes
+            .iter()
+            .find(|node| node.id == "sharpness")
+            .expect("sharpness");
+        assert!(sharp.off);
+        assert_eq!(sharp.sub, "not used");
+        assert_eq!(sharp.filter, None);
         assert!(!vision_expected(Some(&stages), None));
         assert!(vision_expected(
             Some(&stages),
@@ -2077,7 +2072,7 @@ mod tests {
     #[test]
     fn before_the_first_snapshot_every_node_is_drawn_pending_a_finished_run_is_all_done() {
         let empty = nodes_of(&[]);
-        assert_eq!(empty.len(), 7);
+        assert_eq!(empty.len(), 6);
         assert!(empty.iter().all(|node| node.state == "pending"));
         let stages = vec![
             stage("read", 5, 5, 0, 2),
@@ -2205,7 +2200,7 @@ mod tests {
         assert_eq!(
             ingest_phase(
                 IngestMode::Ingest,
-                Some(&scan("running", "faces")),
+                Some(&scan("running", "sharpness")),
                 Some(&running),
                 false
             ),
@@ -2616,10 +2611,6 @@ mod tests {
             lane_text(Some(&waiting(Some("gpu"))), false),
             "waiting for detector"
         );
-        assert_eq!(
-            lane_text(Some(&waiting(Some("faces"))), false),
-            "waiting for faces"
-        );
         assert_eq!(lane_text(Some(&waiting(None)), false), "waiting");
         assert_eq!(
             lane_text(Some(&worker("detect", 0, "busy")), true),
@@ -2655,24 +2646,24 @@ mod tests {
     #[test]
     fn the_stage_bar_names_the_current_step_once_in_full_never_a_fragment() {
         let p = step_progress(Some("sharpness"), "sharpness").expect("bar");
-        assert_eq!(p.label, "Sharpness · 4 of 6");
-        assert_eq!(p.total, 6);
+        assert_eq!(p.label, "Sharpness · 4 of 5");
+        assert_eq!(p.total, 5);
         assert_eq!(
             p.steps.iter().map(|s| s.state).collect::<Vec<_>>(),
-            ["done", "done", "done", "cur", "todo", "todo"]
+            ["done", "done", "done", "cur", "todo"]
         );
         assert_eq!(
             p.steps.iter().map(|s| s.name.clone()).collect::<Vec<_>>(),
-            ["Read", "Decode", "Detect", "Sharpness", "Faces", "Saving"],
+            ["Read", "Decode", "Detect", "Sharpness", "Saving"],
             "each segment carries its full name for the tooltip"
         );
         assert_eq!(
             step_progress(Some("decode"), "read").expect("bar").label,
-            "Decode · 2 of 6"
+            "Decode · 2 of 5"
         );
         assert_eq!(
-            step_progress(None, "faces").expect("bar").label,
-            "Faces · 5 of 6",
+            step_progress(None, "detect").expect("bar").label,
+            "Detect · 3 of 5",
             "no step falls back to the stage"
         );
         assert_eq!(
@@ -2736,7 +2727,7 @@ mod tests {
             worker("detect", 0, "busy"),
             worker("detect", 1, "waiting"),
             worker("sharpness", 0, "paused"),
-            worker("faces", 0, "busy"),
+            worker("sharpness", 1, "busy"),
             worker("group", 0, "busy"),
             worker("pick", 0, "busy"),
             worker("identify", 0, "busy"),
@@ -2752,7 +2743,7 @@ mod tests {
                 .iter()
                 .map(|w| w.stage.clone())
                 .collect::<Vec<_>>(),
-            ["read", "read", "detect", "detect", "sharpness", "faces"]
+            ["read", "read", "detect", "detect", "sharpness", "sharpness"]
         );
         assert_eq!(
             select_lanes(Some(&workers), Some("detect"), 8, false, false, false)
@@ -2774,7 +2765,7 @@ mod tests {
                 .iter()
                 .map(|w| format!("{}{}", w.stage, w.worker_index))
                 .collect::<Vec<_>>(),
-            ["detect0", "detect1", "sharpness0", "faces0"],
+            ["detect0", "detect1", "sharpness0", "sharpness1"],
             "the two idle lanes go"
         );
         assert_eq!(
@@ -3079,13 +3070,13 @@ mod tests {
         assert_eq!(
             lane_text(
                 Some(&PipelineWorker {
-                    waiting_for: Some("faces".into()),
+                    waiting_for: Some("disk".into()),
                     current: Some(current),
                     ..worker("read", 0, "waiting")
                 }),
                 false
             ),
-            "waiting for faces"
+            "waiting for the disk"
         );
         assert_eq!(
             lane_text(

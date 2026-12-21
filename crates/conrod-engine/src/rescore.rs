@@ -58,7 +58,6 @@ pub fn remeasure(s: &Stored, model: Option<&SharpModel>, cfg: &Settings) -> Outc
         .filter(|_| !s.features.is_empty())
         .and_then(|m| sharpness::learned_score(m, s.features));
     let score = learned.unwrap_or(s.heuristic);
-    let small = matches!(s.region, "face" | "eye");
     let edges = if s.region == "vehicle" {
         framing::assess(Some(s.bbox), s.frame.0, s.frame.1)
     } else {
@@ -76,8 +75,6 @@ pub fn remeasure(s: &Stored, model: Option<&SharpModel>, cfg: &Settings) -> Outc
     // cull what a scan culls.
     let cull_reason = if s.rider {
         crate::rider_cull_reason(stars, cfg)
-    } else if small {
-        crate::small_cull_reason(s.region, score, cfg)
     } else {
         crate::subject_cull_reason(
             cfg,
@@ -99,7 +96,7 @@ pub fn remeasure(s: &Stored, model: Option<&SharpModel>, cfg: &Settings) -> Outc
 
 /// The models trained so far, by region.
 fn load_models(d: &Desktop) -> HashMap<&'static str, SharpModel> {
-    ["vehicle", "person", "face", "eye"]
+    ["vehicle", "person"]
         .into_iter()
         .filter_map(|region| {
             let text = std::fs::read_to_string(crate::region_training::path(d, region)).ok()?;
@@ -176,7 +173,7 @@ pub(crate) fn remeasure_pixels(
     )?;
     let subjects = rows(
         &lock(&d.reader),
-        "SELECT d.id, d.image_id, d.x1, d.y1, d.x2, d.y2, COALESCE(d.region_type,'vehicle') AS region, d.cls, COALESCE(d.bystander,0) AS bystander FROM detections d JOIN images i ON i.id=d.image_id WHERE i.job_id=?",
+        "SELECT d.id, d.image_id, d.x1, d.y1, d.x2, d.y2, COALESCE(d.region_type,'vehicle') AS region, d.cls, COALESCE(d.bystander,0) AS bystander FROM detections d JOIN images i ON i.id=d.image_id WHERE i.job_id=? AND COALESCE(d.region_type,'vehicle') NOT IN ('face','eye')",
         [job],
     )?;
     let mut by_image: HashMap<i64, Vec<&Value>> = HashMap::new();
@@ -237,12 +234,11 @@ pub(crate) fn remeasure_pixels(
                             // pan must not keep its old share, nor a frame that
                             // gained a subject its old whole-frame score.
                             // A subject nothing could judge is neither rated nor
-                            // culled (the scan leaves it out): its measures go, and
-                            // a shut-eye verdict, which is not a focus one, stays.
+                            // culled (the scan leaves it out): its measures go.
                             for det in &m.unmeasured {
                                 tx.execute(
-                                    "UPDATE detections SET heuristic=NULL,rating=NULL,sharpness=NULL,rating_verdict=NULL,sharpness_verdict=NULL,cull_reason=CASE WHEN cull_reason=? THEN cull_reason ELSE NULL END WHERE id=?",
-                                    params![crate::EYES_CLOSED, det],
+                                    "UPDATE detections SET heuristic=NULL,rating=NULL,sharpness=NULL,rating_verdict=NULL,sharpness_verdict=NULL,cull_reason=NULL WHERE id=?",
+                                    params![det],
                                 )
                                 .map_err(err)?;
                             }
@@ -314,14 +310,16 @@ fn write_af_call(
     if subject.is_some() {
         tx.execute(
             "UPDATE detections SET bystander=1,af_bystander=1,cull_reason=NULL \
-             WHERE image_id=? AND af_bystander IS NULL AND COALESCE(bystander,0)=0",
+             WHERE image_id=? AND af_bystander IS NULL AND COALESCE(bystander,0)=0 \
+               AND COALESCE(region_type,'vehicle') NOT IN ('face','eye')",
             [image],
         )
         .map_err(err)?;
     } else if park_vehicles {
         tx.execute(
             "UPDATE detections SET bystander=0,af_bystander=NULL \
-             WHERE image_id=? AND af_bystander=1 AND COALESCE(region_type,'vehicle')<>'vehicle'",
+             WHERE image_id=? AND af_bystander=1 AND COALESCE(region_type,'vehicle')<>'vehicle' \
+               AND COALESCE(region_type,'vehicle') NOT IN ('face','eye')",
             [image],
         )
         .map_err(err)?;
@@ -335,7 +333,8 @@ fn write_af_call(
     } else {
         tx.execute(
             "UPDATE detections SET bystander=0,af_bystander=NULL \
-             WHERE image_id=? AND af_bystander=1",
+             WHERE image_id=? AND af_bystander=1 \
+               AND COALESCE(region_type,'vehicle') NOT IN ('face','eye')",
             [image],
         )
         .map_err(err)?;
@@ -635,19 +634,7 @@ fn measure_frame(
         let region = s["region"].as_str().unwrap_or("vehicle");
         // Each kind of stored subject is rated by the function the scan rates
         // it by (`lib.rs`), so a re-score cannot disagree with the scan.
-        let focus = if matches!(region, "face" | "eye") {
-            let [a, b, x, y] = bbox.map(|v| v.max(0.0) as usize);
-            let (x, y) = (x.min(fw), y.min(fh));
-            if x <= a || y <= b {
-                continue;
-            }
-            // A held pan is a vehicle or person over a streaked background; a
-            // face crop has no background of its own to judge.
-            crate::rate_patch(&grey, [a, b, x, y], None, &strictness).map(|mut focus| {
-                focus.panning = false;
-                focus
-            })
-        } else if s["cls"].as_str() == Some(crate::RIDER_CLASS) {
+        let focus = if s["cls"].as_str() == Some(crate::RIDER_CLASS) {
             // The rider-on-animal union box: whole-box edge blur, no pan, no
             // AF opinion, exactly as the scan rates it.
             crate::rider_rating(&grey, bbox, &strictness).map(|score| sharpness::Sharpness {
@@ -778,8 +765,7 @@ fn write(d: &Desktop, batch: &[(i64, Outcome)]) -> Result<()> {
     let tx = db.unchecked_transaction().map_err(err)?;
     for (id, o) in batch {
         tx.execute(
-            // Shut eyes are OCEC's verdict, not a focus one: re-measuring keeps it.
-            "UPDATE detections SET sharpness=?1,sharpness_verdict=?2,rating=?3,rating_verdict=?4,cull_reason=CASE WHEN region_type='face' AND COALESCE(bystander,0)=0 AND COALESCE(CASE WHEN json_valid(attributes) THEN json_extract(attributes,'$.eyes_closed') END,0) THEN 'eyes closed' ELSE ?5 END WHERE id=?6",
+            "UPDATE detections SET sharpness=?1,sharpness_verdict=?2,rating=?3,rating_verdict=?4,cull_reason=?5 WHERE id=?6",
             params![o.sharpness, o.sharpness_verdict, o.rating, o.rating_verdict, o.cull_reason, id],
         )
         .map_err(err)?;
@@ -797,7 +783,7 @@ pub(crate) fn run(
     let models = load_models(d);
     let found = rows(
         &lock(&d.reader),
-        "SELECT d.id, d.x1, d.y1, d.x2, d.y2, COALESCE(d.region_type,'vehicle') AS region, d.cls, d.features, d.heuristic, d.panning, d.rating, COALESCE(d.bystander,0) AS bystander, i.width, i.height FROM detections d JOIN images i ON i.id=d.image_id WHERE i.job_id=? ORDER BY d.id",
+        "SELECT d.id, d.x1, d.y1, d.x2, d.y2, COALESCE(d.region_type,'vehicle') AS region, d.cls, d.features, d.heuristic, d.panning, d.rating, COALESCE(d.bystander,0) AS bystander, i.width, i.height FROM detections d JOIN images i ON i.id=d.image_id WHERE i.job_id=? AND COALESCE(d.region_type,'vehicle') NOT IN ('face','eye') ORDER BY d.id",
         [job],
     )?;
     let total = found.len() as u64;
@@ -903,15 +889,17 @@ pub(crate) fn rate_frames(d: &Desktop, job: i64, cfg: &Settings) -> Result<()> {
     // The frames' own faults first, from the numbers stored: the album's
     // toggles and the preset may have changed since they were judged.
     crate::flaw::refresh(&lock(&d.db), job, cfg)?;
+    let lanes = cfg.lanes();
     let found = rows(
         &lock(&d.reader),
-        "SELECT d.image_id, COALESCE(d.region_type,'vehicle') AS region, d.x1, d.y1, d.x2, d.y2, d.rating, d.panning, i.sharpness AS whole, i.pan_share, i.af_sharpness, i.flaw FROM detections d JOIN images i ON i.id=d.image_id WHERE i.job_id=? AND COALESCE(d.bystander,0)=0 AND d.rating IS NOT NULL ORDER BY d.image_id, d.id",
+        "SELECT d.image_id, COALESCE(d.region_type,'vehicle') AS region, d.cls, d.x1, d.y1, d.x2, d.y2, d.rating, d.panning, i.sharpness AS whole, i.pan_share, i.af_sharpness, i.flaw FROM detections d JOIN images i ON i.id=d.image_id WHERE i.job_id=? AND COALESCE(d.region_type,'vehicle') NOT IN ('face','eye') AND COALESCE(d.bystander,0)=0 AND d.rating IS NOT NULL ORDER BY d.image_id, d.id",
         [job],
     )?;
     let mut frames: std::collections::BTreeMap<i64, Frame> = std::collections::BTreeMap::new();
     for r in &found {
         let c = |k: &str| r[k].as_f64().unwrap_or_default();
         let region = r["region"].as_str().unwrap_or("vehicle");
+        let cls = r["cls"].as_str().unwrap_or("");
         let frame = frames
             .entry(r["image_id"].as_i64().unwrap_or_default())
             .or_default();
@@ -919,6 +907,25 @@ pub(crate) fn rate_frames(d: &Desktop, job: i64, cfg: &Settings) -> Result<()> {
         frame.pan_share = r["pan_share"].as_f64();
         frame.af_sharpness = r["af_sharpness"].as_f64();
         frame.flaw = r["flaw"].as_str().and_then(crate::flaw::Flaw::parse);
+        // Animals are stored as `person` region rows; when People is off but
+        // Animals stays on, keep only those animal classes and hide people.
+        // The frame still exists so it falls back to its whole-frame rating.
+        let animal = matches!(
+            cls,
+            "bird"
+                | "cat"
+                | "dog"
+                | "horse"
+                | "sheep"
+                | "cow"
+                | "elephant"
+                | "bear"
+                | "zebra"
+                | "giraffe"
+        );
+        if region == "person" && !lanes.people && !(lanes.animals && animal) {
+            continue;
+        }
         if matches!(region, "vehicle" | "person") && r["panning"].as_i64() == Some(1) {
             frame.panning = true;
         }
@@ -928,7 +935,6 @@ pub(crate) fn rate_frames(d: &Desktop, job: i64, cfg: &Settings) -> Result<()> {
             c("rating"),
         ));
     }
-    let lanes = cfg.lanes();
     let db = lock(&d.db);
     let tx = db.unchecked_transaction().map_err(err)?;
     for (image, frame) in &frames {
@@ -1116,18 +1122,6 @@ mod tests {
             remeasure(&stored("vehicle", 0.3, &[]), None, &strict).cull_reason,
             "1 star"
         );
-        assert_eq!(
-            remeasure(&stored("face", 0.3, &[]), None, &strict).cull_reason,
-            "face soft"
-        );
-        assert_eq!(
-            remeasure(&stored("eye", 0.99, &[]), None, &strict).cull_reason,
-            ""
-        );
-        // A face is not marked down for its box touching the edge.
-        let mut face = stored("face", 0.9, &[]);
-        face.bbox = [0.0, 0.0, 6000.0, 4000.0];
-        assert_eq!(remeasure(&face, None, &cfg()).rating, 0.9);
     }
 
     #[test]
@@ -1383,46 +1377,6 @@ mod tests {
             .contains("No such album"));
     }
 
-    #[test]
-    fn a_portrait_frame_takes_its_softer_eye_and_keeps_a_shut_face_shut() {
-        let lib = Lib::new("rescore-eyes");
-        let frame = lib.frame("1.jpg", Some(1));
-        let left = lib.detection(frame, "eye", 0.95);
-        let right = lib.detection(frame, "eye", 0.90);
-        let face = lib.detection(frame, "face", 0.94);
-        for (det, score) in [(left, 0.95), (right, 0.90), (face, 0.94)] {
-            with_features(&lib, det, score, 0.1);
-            lib.sql("UPDATE detections SET cull_reason='' WHERE id=?", [det]);
-        }
-        lib.sql(
-            "UPDATE detections SET attributes=? WHERE id=?",
-            params![
-                json!({"eyes_open": [0.1, 0.2], "eyes_closed": true}).to_string(),
-                face
-            ],
-        );
-        lib.sql(
-            "UPDATE jobs SET settings_json=? WHERE id=?",
-            params![json!({"scan_profile": "portrait"}).to_string(), lib.job],
-        );
-
-        lib.run("rescore", json!({"jobId": lib.job})).unwrap();
-        lib.wait_idle();
-
-        let rating: f64 = lib.one("SELECT rating FROM images WHERE id=?", [frame]);
-        assert!(
-            (rating - 0.90).abs() < 1e-9,
-            "the softer eye decides the portrait: {rating}"
-        );
-        let cull: String = lib.one("SELECT cull_reason FROM detections WHERE id=?", [face]);
-        assert_eq!(
-            cull,
-            crate::EYES_CLOSED,
-            "a re-measure must not open shut eyes"
-        );
-        let cull: String = lib.one("SELECT cull_reason FROM detections WHERE id=?", [left]);
-        assert_eq!(cull, "", "an open eye keeps its clean sheet");
-    }
 
     #[test]
     fn a_missed_frame_is_measured_inside_its_af_box_and_a_detected_one_is_not() {
@@ -1944,8 +1898,6 @@ mod tests {
         image: Rgb,
         /// The detector's boxes: (COCO class, box).
         found: Vec<(usize, [f64; 4])>,
-        /// Face and eye patches, as `face_subjects` would find them.
-        patches: Vec<(&'static str, [usize; 4])>,
     }
 
     fn fixtures() -> Vec<Fixture> {
@@ -1959,7 +1911,6 @@ mod tests {
                 preset: "motorsport",
                 image: scene(crisp),
                 found: vec![(2, car)],
-                patches: vec![],
             },
             Fixture {
                 name: "vehicle-smeared-over-a-sharp-banner",
@@ -1972,7 +1923,6 @@ mod tests {
                     }
                 }),
                 found: vec![(2, car)],
-                patches: vec![],
             },
             Fixture {
                 name: "pan",
@@ -1985,14 +1935,12 @@ mod tests {
                     }
                 }),
                 found: vec![(2, car)],
-                patches: vec![],
             },
             Fixture {
                 name: "rider-on-a-bull",
                 preset: "sport-rodeo",
                 image: scene(crisp),
                 found: vec![rider, bull],
-                patches: vec![],
             },
             Fixture {
                 name: "portrait",
@@ -2005,11 +1953,6 @@ mod tests {
                     }
                 }),
                 found: vec![(conrod_core::sport::PERSON, person)],
-                patches: vec![
-                    ("face", [1000, 500, 1400, 900]),
-                    ("eye", [1050, 600, 1150, 700]),
-                    ("eye", [1250, 600, 1350, 700]),
-                ],
             },
             // A sharp car over a smooth, deliberately blurred background:
             // detail anywhere in the frame is enough, the bokeh is no fault.
@@ -2018,7 +1961,6 @@ mod tests {
                 preset: "motorsport",
                 image: scene(|x, y| if inside(car, x, y) { crisp(x, y) } else { 128 }),
                 found: vec![(2, car)],
-                patches: vec![],
             },
             // Nothing in focus anywhere: smeared everywhere, no subject.
             Fixture {
@@ -2026,7 +1968,6 @@ mod tests {
                 preset: "motorsport",
                 image: scene(smeared),
                 found: vec![],
-                patches: vec![],
             },
             // The whole frame at clipped white, and at clipped black.
             Fixture {
@@ -2034,14 +1975,12 @@ mod tests {
                 preset: "motorsport",
                 image: scene(|_, _| 255),
                 found: vec![],
-                patches: vec![],
             },
             Fixture {
                 name: "frame-crushed",
                 preset: "motorsport",
                 image: scene(|_, _| 0),
                 found: vec![],
-                patches: vec![],
             },
         ]
     }
@@ -2105,32 +2044,6 @@ mod tests {
             .iter()
             .filter_map(|det| crate::rate_detection(det, &ctx))
             .collect();
-        for &(kind, region) in &fixture.patches {
-            let focus = crate::rate_patch(&grey, region, None, &strictness).unwrap();
-            let [a, b, c, d] = region.map(|v| v as f64);
-            subjects.push(crate::Subject {
-                class: kind,
-                conf: 0.9,
-                bbox: [a, b, c, d],
-                sharpness: focus.score,
-                panning: false,
-                sharp_end: focus.sharp_end,
-                rating: focus.score,
-                stars: sharpness::stars_for(focus.score),
-                cull_reason: crate::small_cull_reason(kind, focus.score, cfg),
-                features: focus.features,
-                heuristic: focus.score,
-                region_type: kind,
-                quality: None,
-                eyes_open: [None, None],
-                cut_sides: 0,
-                subject_frac: 0.0,
-                lead_room: None,
-                framing_score: None,
-                bystander: false,
-                af_bystander: false,
-            });
-        }
         if matches!(
             preset,
             ShootPreset::SportRodeo | ShootPreset::SportEquestrian
@@ -2156,7 +2069,7 @@ mod tests {
             .collect();
         let boxes = subjects
             .iter()
-            .filter(|s| !s.bystander && s.region_type != "face" && s.region_type != "eye")
+            .filter(|s| !s.bystander)
             .map(|s| (s.region_type, s.bbox));
         let subject_region = crate::flaw::subject_box(None, boxes, (grey.width, grey.height));
         let exposure = conrod_vision::exposure::measure(&image, subject_region.map(|s| s.bbox));
@@ -2205,7 +2118,7 @@ mod tests {
             let (subjects, rating, whole, share, census, flaw, shadow) =
                 scanned(&fixture, &path, &cfg);
             assert!(
-                !subjects.is_empty() || (fixture.found.is_empty() && fixture.patches.is_empty()),
+                !subjects.is_empty() || fixture.found.is_empty(),
                 "{}: nothing scanned",
                 fixture.name
             );
@@ -2298,7 +2211,7 @@ mod tests {
                     assert_eq!(riders, 1, "one synthetic rider row");
                     assert_eq!(subjects.len(), 3, "person, bull and the rider pair");
                 }
-                "portrait" => assert_eq!(subjects.len(), 4, "person, face and two eyes"),
+                "portrait" => assert_eq!(subjects.len(), 1, "the person"),
                 "vehicle-sharp" => assert!(before[0].0 > 0.7, "{before:?}"),
                 "vehicle-sharp-on-bokeh" => {
                     assert!(flaw.is_none(), "a sharp car on smooth bokeh is no fault");
@@ -2355,7 +2268,6 @@ mod tests {
             crate::rate_detection(&det, &ctx).is_none(),
             "an unmeasurable car is not a subject scored 0.0 and culled as '1 star'"
         );
-        assert!(crate::rate_patch(&grey, [800, 600, 1000, 800], None, &strictness).is_none());
         assert!(crate::rider_rating(&grey, bbox, &strictness).is_none());
     }
 

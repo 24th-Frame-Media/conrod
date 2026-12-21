@@ -321,7 +321,7 @@ pub fn drop_builtin_vision_services(map: &mut Map<String, Value>) -> bool {
 /// Settings screen can show the cap rather than letting a user set 40.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub struct WorkerCaps {
-    /// The cull pool (read, detect, sharpness, faces): past ~16 workers the
+    /// The cull pool (read, detect, sharpness): past ~16 workers the
     /// hyperthreads and E-cores add little (10.1, 12.3, 13.8 and 14.4
     /// frames/s at 8, 12, 16 and 20 workers on a 20-thread laptop).
     pub cull: i64,
@@ -699,11 +699,8 @@ pub struct Settings {
     /// type the registry ships disabled, `false` hides an enabled one. A
     /// missing name follows [`crate::capabilities::CAPABILITIES`].
     pub preset_overrides: BTreeMap<String, bool>,
-    /// Motorsport only: also look at people (faces, eyes, naming) and judge
-    /// a frame by its main subject. Other profiles ignore it.
-    pub include_people: bool,
     /// The album's own on/off choice for each detector and reader, by
-    /// `profile::Feature` key ("vehicles", "faces", "numbers", ...). A
+    /// `profile::Feature` key ("vehicles", "people", "numbers", ...). A
     /// missing key follows the shoot preset; see `Settings::lanes`.
     pub overrides: Map<String, Value>,
     /// What the photographer told the setup wizard (see
@@ -913,7 +910,6 @@ impl Default for Settings {
             extra: Map::new(),
             scan_profile: "motorsport".into(),
             preset_overrides: BTreeMap::new(),
-            include_people: false,
             overrides: Map::new(),
             user_profile: Map::new(),
             user_defaults: Map::new(),
@@ -1267,7 +1263,6 @@ impl Settings {
     pub fn lanes(&self) -> crate::profile::Lanes {
         let mut lanes = crate::profile::Lanes::resolve_with(
             crate::profile::ShootPreset::parse(&self.scan_profile),
-            self.include_people,
             &crate::profile::Overrides::from_map(&self.overrides),
             &crate::profile::Overrides::from_map(&self.user_defaults),
         );

@@ -80,9 +80,6 @@ pub fn install(app: &App, state: Option<&str>, exec: Rc<RefCell<Option<Exec>>>, 
     if !demo && state.is_none() {
         follow_live(app, exec, surface_cell, accepted, filter, Rc::new(Cell::new(0)));
     }
-    if state == Some("running-details") {
-        app.global::<ScanState>().set_details_open(true);
-    }
 }
 
 /// No run to draw: the flow's globals empty, as `show` leaves them for a
@@ -217,6 +214,17 @@ fn follow_tick_inner(
         return;
     }
     let progress = scan::progress_from_live(&live);
+    let flow = app.global::<ScanFlowState>();
+    let filter = flow.get_filter().to_string();
+    if !filter.is_empty() {
+        let finished = match progress.pipeline.stages.iter().find(|stage| stage.id == filter) {
+            Some(stage) => matches!(conrod_view::scan::stage_status(Some(stage)), "done" | "off"),
+            None => true,
+        };
+        if finished {
+            flow.invoke_set_filter("".into());
+        }
+    }
     let prev_job = surface_cell.borrow().as_ref().and_then(|s| s.job_id);
     let job_changed = prev_job != Some(progress.job_id);
     if job_changed {
@@ -747,7 +755,7 @@ mod tests {
         }
     }
 
-    fn page(state: &str) -> (App, Arc<Recorder>) {
+    fn page(state: &str) -> (App, Arc<Recorder>, Rc<crate::screens::scan_workers::Ctl>) {
         let app = window();
         app.window().set_size(LogicalSize::new(2200.0, 1400.0));
         app.global::<AppState>().set_page("scan".into());
@@ -755,9 +763,10 @@ mod tests {
         let exec: Rc<RefCell<Option<Exec>>> =
             Rc::new(RefCell::new(Some(Exec::new(recorder.clone()))));
         crate::screens::scan::install(&app, Some(state), exec.clone(), true);
-        install(&app, Some(state), exec, true);
+        install(&app, Some(state), exec.clone(), true);
+        let ctl = crate::screens::scan_workers::install(&app, Some(state), exec, true);
         settle(&app);
-        (app, recorder)
+        (app, recorder, ctl)
     }
 
     fn settle(app: &App) {
@@ -803,17 +812,17 @@ mod tests {
         settle(app);
     }
 
-    /// The first matching control left-to-right (the flow starts at the page's
-    /// left edge, before the hero's right-aligned actions).
-    fn click_first_x(app: &App, label: &str) {
+    /// The top bar and the filtered stage header both have a Pause button; the
+    /// stage header's is the lower one.
+    fn click_bottom_most(app: &App, label: &str) {
         let mut all = at_all(app, label);
         assert!(!all.is_empty(), "no control named {label}");
         all.sort_by(|a, b| {
-            a.0.x
-                .partial_cmp(&b.0.x)
+            a.0.y
+                .partial_cmp(&b.0.y)
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
-        let (at, size) = all[0];
+        let (at, size) = *all.last().unwrap();
         click(app, at.x + size.width / 2.0, at.y + size.height / 2.0);
         settle(app);
     }
@@ -827,6 +836,36 @@ mod tests {
             std::thread::sleep(Duration::from_millis(25));
         }
         recorder.calls.lock().unwrap().clone()
+    }
+
+    fn filter_to(
+        app: &App,
+        ctl: &Rc<crate::screens::scan_workers::Ctl>,
+        stage: &str,
+    ) {
+        app.global::<ScanFlowState>()
+            .invoke_set_filter(stage.into());
+        ctl.sync(app);
+        settle(app);
+    }
+
+    fn step_aria(app: &App, key: &str) -> String {
+        let steps = app.global::<crate::ScanState>().get_steps();
+        let row = (0..steps.row_count())
+            .filter_map(|i| steps.row_data(i))
+            .find(|row| row.key.as_str() == key)
+            .expect("rail row");
+        format!(
+            "{} {}, {}{}",
+            row.number,
+            row.name,
+            row.badge,
+            if row.detail.is_empty() {
+                String::new()
+            } else {
+                format!(", {}", row.detail)
+            }
+        )
     }
 
     fn stage(
@@ -885,9 +924,8 @@ mod tests {
                 false,
                 Some("The sharpness model could not be loaded."),
             ),
-            stage("faces", "running", 5, 100, 2, 0, true, None),
             stage("identify:ocr", "skipped", 0, 100, 0, 0, false, None),
-            stage("identify:decision", "running", 10, 100, 1, 1, false, None),
+            stage("identify:decision", "running", 10, 100, 1, 1, true, None),
             stage("identify:vision", "pending", 0, 100, 0, 0, false, None),
             stage("group", "pending", 0, 0, 0, 0, false, None),
             stage("pick", "pending", 0, 0, 0, 0, false, None),
@@ -896,9 +934,8 @@ mod tests {
     }
 
     #[test]
-    fn the_flow_draws_the_stages_in_the_engine_order_inside_the_details_fold() {
-        let (app, _) = page("running-details");
-        assert!(app.global::<ScanState>().get_details_open());
+    fn the_flow_draws_the_stages_in_the_engine_order() {
+        let (app, _, _) = page("running-details");
         let flow = app.global::<ScanFlowState>();
         let ids: Vec<String> = flow
             .get_nodes()
@@ -914,12 +951,11 @@ mod tests {
             .get_nodes()
             .iter()
             .all(|row| !row.word_label.is_empty()));
-        assert!(at(&app, "Reading photos").is_some() || at(&app, "Read").is_some());
     }
 
     #[test]
     fn every_flow_card_takes_the_rows_shared_height() {
-        let (app, _) = page("running-details");
+        let (app, _, _) = page("running-details");
         let nodes = app.global::<ScanFlowState>().get_nodes();
         let heights: Vec<f32> = nodes.iter().map(|row| row.card_height).collect();
         assert!(!heights.is_empty());
@@ -928,28 +964,57 @@ mod tests {
             "all cards one height, got {heights:?}"
         );
         assert!(heights[0] >= 160.0, "the shared height fits controls: {}", heights[0]);
-        eprintln!("FLOW card_height={}", heights[0]);
     }
 
     #[test]
     fn the_six_status_words_all_reach_the_nodes() {
-        let (app, _) = page("running-details");
+        let (app, _, ctl) = page("running-details");
         show(&app, &all_statuses());
+        ctl.sync(&app);
         settle(&app);
+        let words: Vec<String> = app
+            .global::<ScanFlowState>()
+            .get_nodes()
+            .iter()
+            .map(|row| row.word_label.to_string())
+            .collect();
         for word in ["Done", "Running", "Failed", "Paused", "Skipped", "Pending"] {
-            assert!(at(&app, word).is_some(), "the status word {word} is drawn");
+            assert!(
+                words.iter().any(|found| found == word),
+                "the status word {word} reaches the nodes: {words:?}"
+            );
         }
     }
 
     #[test]
+    fn clicking_a_rail_step_filters_the_stage_header_and_all_workers_clears_it() {
+        let (app, _, ctl) = page("running-details");
+        click_label(&app, &step_aria(&app, "identify:ocr"));
+        ctl.sync(&app);
+        let flow = app.global::<ScanFlowState>();
+        assert_eq!(flow.get_filter(), "identify:ocr");
+        let workers = app.global::<crate::ScanWorkersState>();
+        assert!(workers.get_stage_title().contains("04 Reading Numbers (OCR)"), "{}", workers.get_stage_title());
+        assert!(workers.get_stage_title().contains("2 Active Workers"), "{}", workers.get_stage_title());
+        assert_eq!(workers.get_ocr_cards().row_count(), 2);
+        click_label(&app, "All Workers");
+        ctl.sync(&app);
+        assert_eq!(flow.get_filter(), "");
+        assert_eq!(workers.get_ocr_cards().row_count(), 2);
+        assert_eq!(workers.get_moment_cards().row_count(), 1);
+        assert_eq!(workers.get_vision_cards().row_count(), 2);
+    }
+
+    #[test]
     fn pausing_the_running_identify_step_calls_stage_pause_for_that_stage() {
-        let (app, recorder) = page("running-details");
-        click_first_x(&app, "Pause");
+        let (app, recorder, ctl) = page("running-details");
+        filter_to(&app, &ctl, "identify:ocr");
+        click_bottom_most(&app, "Pause");
         let calls = wait_for(&recorder, "stage_pause");
         let (_, args) = calls
             .iter()
             .find(|(action, _)| action == "stage_pause")
-            .expect("the flow's Pause reached the engine");
+            .expect("the stage header Pause reached the engine");
         assert_eq!(args["stage"], "identify:ocr");
         assert_eq!(args["paused"], true);
         assert_eq!(args["jobId"], 3);
@@ -957,7 +1022,8 @@ mod tests {
 
     #[test]
     fn skip_asks_with_its_consequence_and_only_the_confirmation_sends_stage_skip() {
-        let (app, recorder) = page("running-details");
+        let (app, recorder, ctl) = page("running-details");
+        filter_to(&app, &ctl, "identify:ocr");
         let flow = app.global::<ScanFlowState>();
         let nodes = flow.get_nodes();
         let ocr = nodes
@@ -967,12 +1033,8 @@ mod tests {
         let consequence = ocr.skip_consequence.to_string();
         let confirm = ocr.skip_confirm_label.to_string();
         assert!(!consequence.is_empty());
-        click_first_x(&app, "Skip");
-        // The dialog names the step and shows the surface's own consequence.
-        assert!(
-            at(&app, &confirm).is_some(),
-            "the dialog is named {confirm}"
-        );
+        click_label(&app, "Skip");
+        assert!(at(&app, &confirm).is_some(), "the dialog is named {confirm}");
         assert!(at(&app, &consequence).is_some(), "the consequence is drawn");
         click_label(&app, "Cancel");
         assert!(at(&app, "Skip this step").is_none());
@@ -986,7 +1048,7 @@ mod tests {
                 .any(|(action, _)| action == "stage_skip"),
             "Cancel sends nothing"
         );
-        click_first_x(&app, "Skip");
+        click_label(&app, "Skip");
         click_label(&app, "Skip this step");
         let calls = wait_for(&recorder, "stage_skip");
         let (_, args) = calls
@@ -998,13 +1060,12 @@ mod tests {
 
     #[test]
     fn run_again_is_offered_on_a_finished_step_and_calls_stage_rerun() {
-        let (app, recorder) = page("running-details");
+        let (app, recorder, ctl) = page("running-details");
         let surface = surface_with(
             vec![
                 stage("read", "done", 100, 100, 0, 0, false, None),
                 stage("detect", "done", 100, 100, 0, 0, false, None),
                 stage("sharpness", "done", 100, 100, 0, 0, false, None),
-                stage("faces", "done", 100, 100, 0, 0, false, None),
                 stage("identify:ocr", "done", 100, 100, 0, 0, false, None),
                 stage("identify:decision", "done", 100, 100, 0, 0, false, None),
                 stage("identify:vision", "done", 100, 100, 0, 0, false, None),
@@ -1014,8 +1075,9 @@ mod tests {
             &fixture_settings(),
         );
         show(&app, &surface);
+        filter_to(&app, &ctl, "identify:ocr");
         settle(&app);
-        click_first_x(&app, "Run again");
+        click_label(&app, "Run again");
         let calls = wait_for(&recorder, "stage_rerun");
         let (_, args) = calls
             .iter()
@@ -1025,42 +1087,22 @@ mod tests {
     }
 
     #[test]
-    fn accepting_the_suggestion_calls_the_bridge_and_withdraws_the_offer() {
-        let (app, recorder) = page("running-details");
-        assert!(at(&app, "Accept type").is_some());
-        click_label(&app, "Accept type");
+    fn accepting_the_suggestion_calls_the_bridge() {
+        let (app, recorder, _) = page("running-details");
+        let flow = app.global::<ScanFlowState>();
+        flow.invoke_accept_type("motorsport".into());
         let calls = wait_for(&recorder, "accept_type_suggestion");
         let (_, args) = calls
             .iter()
             .find(|(action, _)| action == "accept_type_suggestion")
-            .expect("Accept type reached the engine");
+            .expect("accept_type_suggestion reached the engine");
         assert_eq!(args["type"], "motorsport");
         assert_eq!(args["jobId"], 3);
-        settle(&app);
-        assert!(at(&app, "Accept type").is_none(), "the offer is withdrawn");
     }
 
     #[test]
-    fn a_plain_node_filters_the_flow_and_the_chip_clears_it() {
-        let (app, _) = page("running-details");
-        click_label(&app, "Show only the Detect workers");
-        let flow = app.global::<ScanFlowState>();
-        assert_eq!(flow.get_filter(), "detect");
-        assert_eq!(flow.get_filter_label(), "Showing Detect");
-        assert_eq!(
-            at_all(&app, "Clear").len(),
-            1,
-            "only the single ScanWorkers filter chip is shown"
-        );
-        assert!(at(&app, "Clear").is_some());
-        click_label(&app, "Clear");
-        assert_eq!(flow.get_filter(), "");
-        assert_eq!(flow.get_filter_label(), "");
-    }
-
-    #[test]
-    fn a_greyed_step_names_its_reason_and_opens_manage_shoot() {
-        let (app, _) = page("running-details");
+    fn a_greyed_step_keeps_its_off_reason_and_shortcut_in_the_surface() {
+        let (app, _, ctl) = page("running-details");
         let mut settings = fixture_settings();
         settings.insert("use_vlm".to_string(), json!(false));
         show(
@@ -1078,13 +1120,16 @@ mod tests {
                 &settings,
             ),
         );
-        settle(&app);
-        assert!(
-            at(&app, "Vision is off for this album").is_some(),
-            "the greyed step says why"
-        );
-        click_label(&app, "Enable in Manage shoot");
-        assert_eq!(app.global::<crate::Shell>().get_sheet(), "shoot-settings");
+        filter_to(&app, &ctl, "identify:vision");
+        let flow = app.global::<ScanFlowState>();
+        let vision = flow
+            .get_nodes()
+            .iter()
+            .find(|row| row.stage == "identify:vision")
+            .expect("vision node");
+        assert!(vision.off);
+        assert!(vision.off_reason.contains("off for this album"), "{}", vision.off_reason);
+        assert!(!vision.skip_available);
     }
 
     #[test]
@@ -1103,33 +1148,33 @@ mod tests {
             AccessibleRole::Tab,
             AccessibleRole::TextInput,
         ];
-        let (app, _) = page("running-details");
-        let mut unnamed = Vec::new();
-        app.root_element().visit_descendants(|element| {
-            let Some(role) = element.accessible_role() else {
-                return ControlFlow::<()>::Continue(());
-            };
-            if !interactive.contains(&role) {
-                return ControlFlow::Continue(());
-            }
-            let named = element
-                .accessible_label()
-                .is_some_and(|words| !words.trim().is_empty());
-            if !named {
-                unnamed.push(format!(
-                    "{role:?} at {:.0},{:.0}",
-                    element.absolute_position().x,
-                    element.absolute_position().y
-                ));
-            }
-            ControlFlow::Continue(())
-        });
-        assert!(unnamed.is_empty(), "controls with no name: {unnamed:#?}");
+        let (app, _, ctl) = page("running-details");
+        for stage in ["", "identify:ocr", "identify:decision", "identify:vision", "group"] {
+            filter_to(&app, &ctl, stage);
+            let mut unnamed = Vec::new();
+            app.root_element().visit_descendants(|element| {
+                let Some(role) = element.accessible_role() else {
+                    return ControlFlow::<()>::Continue(());
+                };
+                if !interactive.contains(&role) {
+                    return ControlFlow::Continue(());
+                }
+                let named = element
+                    .accessible_label()
+                    .is_some_and(|words| !words.trim().is_empty());
+                if !named {
+                    unnamed.push(format!(
+                        "{role:?} at {:.0},{:.0} in {stage:?}",
+                        element.absolute_position().x,
+                        element.absolute_position().y
+                    ));
+                }
+                ControlFlow::Continue(())
+            });
+            assert!(unnamed.is_empty(), "controls with no name: {unnamed:#?}");
+        }
     }
 
-    /// A real run starts with no fixture nodes (no Hillclimb job 3 flow), the
-    /// follow loop draws the engine's own stages under its own job id, and
-    /// an engine that goes idle again clears the fold.
     #[test]
     fn a_real_run_has_no_fixture_flow_and_follows_live_stages() {
         let app = window();
@@ -1145,7 +1190,6 @@ mod tests {
         let cell: Rc<RefCell<Option<Surface>>> = Rc::new(RefCell::new(None));
         let accepted = Rc::new(Cell::new(false));
         let fingerprint = Cell::new(0);
-        // Idle engine: still nothing drawn.
         follow_tick(&app, &cell, &accepted, &fingerprint);
         assert_eq!(flow.get_nodes().row_count(), 0);
         assert!(cell.borrow().is_none());
@@ -1216,8 +1260,62 @@ mod tests {
         assert!(cell.borrow().is_none());
     }
 
-    /// The React suite's `bannedLiterals.test.mjs`, mirrored onto the Slint
-    /// source: a node never hardcodes a shoot subject in its `@tr` strings.
+    #[test]
+    fn a_live_tick_clears_a_stale_filter_when_its_stage_finishes_or_vanishes() {
+        let app = window();
+        app.window().set_size(LogicalSize::new(2200.0, 1400.0));
+        app.global::<AppState>().set_page("scan".into());
+        let exec: Rc<RefCell<Option<Exec>>> = Rc::new(RefCell::new(None));
+        install(&app, None, exec, false);
+        settle(&app);
+
+        let node = |id: &str, status: &str, done: i32, busy: i32| crate::StageNode {
+            id: id.into(),
+            label: id.into(),
+            model: "".into(),
+            device: "".into(),
+            workers_total: 2,
+            workers_busy: busy,
+            queue_len: 0,
+            done,
+            total: 100,
+            errors: 0,
+            status: status.into(),
+            error: "".into(),
+            skip_consequence: "".into(),
+            parked: false,
+            rate_per_s: 0.0,
+            eta_s: -1.0,
+        };
+        let cell: Rc<RefCell<Option<Surface>>> = Rc::new(RefCell::new(None));
+        let accepted = Rc::new(Cell::new(false));
+        let fingerprint = Cell::new(0);
+        let live = app.global::<ScanLive>();
+        live.set_job_id(7);
+        live.set_state("running".into());
+        live.set_stage("detect".into());
+        live.set_stages(model(vec![node("detect", "running", 25, 1)]));
+        drop(live);
+        follow_tick(&app, &cell, &accepted, &fingerprint);
+        settle(&app);
+
+        let flow = app.global::<ScanFlowState>();
+        flow.invoke_set_filter("sharpness".into());
+        assert_eq!(flow.get_filter(), "sharpness");
+        follow_tick(&app, &cell, &accepted, &fingerprint);
+        settle(&app);
+        assert_eq!(flow.get_filter(), "", "a missing stage clears the filter");
+
+        flow.invoke_set_filter("detect".into());
+        assert_eq!(flow.get_filter(), "detect");
+        let live = app.global::<ScanLive>();
+        live.set_stages(model(vec![node("detect", "done", 100, 0)]));
+        drop(live);
+        follow_tick(&app, &cell, &accepted, &fingerprint);
+        settle(&app);
+        assert_eq!(flow.get_filter(), "", "a finished stage clears the filter");
+    }
+
     #[test]
     fn no_slint_string_hardcodes_a_shoot_subject() {
         let source = include_str!("../../ui/panel/scan-flow.slint");

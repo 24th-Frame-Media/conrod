@@ -23,8 +23,7 @@ use conrod_view::engine_text::engine_text_str;
 use conrod_view::import_sheet::write_promise_for;
 use conrod_view::ingest::{ingest_phase, IngestMode};
 use conrod_view::progress_words::{
-    drive_note, hero_sentence, left_words, photo_steps, status_word, step_name, step_strip_states,
-    PhotoNode, StepMode,
+    drive_note, hero_sentence, left_words, status_word, step_name, StepMode,
 };
 use conrod_view::run_snapshot::failed_stages;
 use conrod_view::scan::{
@@ -55,6 +54,9 @@ thread_local! {
     /// Pending `scan` start guard: keeps `mode == "live"` briefly after retry
     /// until the 250 ms pump publishes the new `ScanLive` snapshot.
     static STARTING_JOB: Cell<Option<(i64, std::time::Instant)>> = const { Cell::new(None) };
+    /// A stop notice just shown while the old live snapshot still says
+    /// "running": suppress auto-return to live until that snapshot stops.
+    static STOPPED_NOTICE_JOB: Cell<i64> = const { Cell::new(-1) };
 }
 
 /// Fill the page's model and wire its controls. `state` is `--state`: a notice
@@ -216,7 +218,7 @@ fn clear_live(scan: &ScanState) {
     scan.set_summary_tone("done".into());
     scan.set_summary_title("".into());
     scan.set_summary_note("".into());
-    scan.set_details_open(false);
+    scan.set_inspector_wide(true);
     scan.set_inspected_open(false);
     scan.set_inspected_file("".into());
     scan.set_inspected_verdict("".into());
@@ -424,6 +426,28 @@ fn show_error(app: &App) {
     show_error_notice(app, &job, Some(&status));
 }
 
+/// The fixed eight-step scan pipeline, in display order. The rail always
+/// shows these 8 rows even when the engine omits a stage from a snapshot.
+pub(crate) const SCAN_STEPS: [(&str, &str); 8] = [
+    ("read", "Read Photos"),
+    ("detect", "Detect Subjects"),
+    ("sharpness", "Checking Sharpness"),
+    ("identify:ocr", "Reading Numbers (OCR)"),
+    ("identify:decision", "Spotting Moments"),
+    ("identify:vision", "Naming Subjects (Vision)"),
+    ("group", "Grouping Bursts"),
+    ("pick", "Picking Keepers"),
+];
+
+/// The photographer-facing label of one fixed pipeline step.
+pub(crate) fn scan_step_label(id: &str) -> &'static str {
+    SCAN_STEPS
+        .iter()
+        .find(|(step, _)| *step == id)
+        .map(|(_, label)| *label)
+        .unwrap_or("")
+}
+
 fn stage(
     id: &str,
     label: &str,
@@ -450,7 +474,7 @@ fn stage(
     }
 }
 
-/// A running snapshot shaped like the mock engine's: the six cull stages in
+/// A running snapshot shaped like the mock engine's: the cull stages in
 /// flight, the identify stages queued behind them, then group and pick.
 pub(crate) fn running_progress(with_more: bool) -> ScanProgress {
     let failed = with_more.then_some("The sharpness model could not be loaded.");
@@ -468,8 +492,17 @@ pub(crate) fn running_progress(with_more: bool) -> ScanProgress {
             false,
             failed,
         ),
-        stage("faces", "Faces", 61, 120, 1, 1, "running", with_more, None),
-        stage("identify:ocr", "OCR", 12, 61, 3, 2, "running", false, None),
+        stage(
+            "identify:ocr",
+            "OCR",
+            12,
+            61,
+            3,
+            2,
+            "running",
+            with_more,
+            None,
+        ),
         stage(
             "identify:decision",
             "Decision",
@@ -492,15 +525,19 @@ pub(crate) fn running_progress(with_more: bool) -> ScanProgress {
             false,
             None,
         ),
-        stage("group", "Group", 0, 0, 0, 0, "pending", false, None),
+        stage("group", "Group", 0, 18, 0, 0, "pending", false, None),
         stage("pick", "Pick", 0, 18, 0, 0, "pending", false, None),
     ];
+    let mut stages = stages;
+    for stage in &mut stages {
+        stage.model = crate::bridge::mock::mock_stage_model(&stage.id).to_string();
+    }
     ScanProgress {
         job_id: 3,
         state: "running".into(),
         stage: "detect".into(),
         stage_index: 1,
-        stage_count: 9,
+        stage_count: 8,
         done: 62,
         total: 120,
         rate_per_s: 9.0,
@@ -509,7 +546,6 @@ pub(crate) fn running_progress(with_more: bool) -> ScanProgress {
         found: ScanFound {
             subjects: 61,
             soft: 4,
-            closed_eyes: 0,
             numbers: 12,
             plates: 10,
             bursts: 18,
@@ -574,13 +610,53 @@ fn show_running(app: &App, with_more: bool) {
     );
 }
 
-/// One stage's count line for the vertical stage list: its own done/total,
-/// how many of its workers are busy, or the plain word for a stage that has
-/// not started or is switched off. Every word is the engine's count through
-/// the shared i18n patterns; nothing here is invented per stage.
-fn stage_detail(stage: &PipelineStage, state: &str, off: bool) -> String {
-    if off {
-        return translate("off for this album");
+/// The fixed step's state, from the engine's stage status.
+fn fixed_step_state(stage: Option<&PipelineStage>) -> &'static str {
+    let Some(stage) = stage else {
+        return "pending";
+    };
+    let base = stage_status(Some(stage));
+    let status = stage.status.as_deref().unwrap_or("").to_lowercase();
+    if stage.failed == Some(true) || status == "failed" || status == "error" {
+        return "failed";
+    }
+    if stage.parked == Some(true) || status == "paused" || status == "parked" {
+        return "paused";
+    }
+    if status == "skipped" || status == "stopped" || base == "off" {
+        return "skipped";
+    }
+    match (base, status.as_str()) {
+        ("done", _) => "done",
+        ("active", _) | (_, "running") => "active",
+        _ => "pending",
+    }
+}
+
+fn step_badge(state: &str) -> String {
+    match state {
+        "done" => format!("{} ✓", translate("Done")),
+        "active" => translate("Running"),
+        "failed" => translate("Failed"),
+        "skipped" => translate("Skipped"),
+        "paused" => translate("Paused"),
+        _ => translate("Queued"),
+    }
+}
+
+/// One fixed step's detail line: its counts, busy workers or plain state word.
+fn step_detail(stage: Option<&PipelineStage>, state: &str) -> String {
+    let Some(stage) = stage else {
+        return translate("Queued");
+    };
+    if state == "skipped" {
+        return translate("Skipped · off for this album");
+    }
+    if state == "pending" {
+        return translate("Queued");
+    }
+    if state == "paused" {
+        return translate("Paused");
     }
     let mut parts: Vec<String> = Vec::new();
     if stage.total > 0 {
@@ -591,8 +667,21 @@ fn stage_detail(stage: &PipelineStage, state: &str, off: bool) -> String {
         ));
     }
     let busy = stage.workers_busy.max(0);
-    if state == "done" {
-        parts.push(translate("done"));
+    if state == "failed" {
+        if busy > 0 {
+            parts.push(conrod_view::i18n::tn(
+                "1 busy",
+                "{n} busy",
+                busy as f64,
+                Some(&[("n", count_text(busy))]),
+                None,
+            ));
+        }
+        parts.push(translate("failed"));
+    } else if state == "done" {
+        if busy > 0 {
+            parts.push(format!("{}w active", count_text(busy)));
+        }
     } else if busy > 0 {
         parts.push(conrod_view::i18n::tn(
             "1 busy",
@@ -601,12 +690,16 @@ fn stage_detail(stage: &PipelineStage, state: &str, off: bool) -> String {
             Some(&[("n", count_text(busy))]),
             None,
         ));
-    } else if stage.done <= 0 {
-        // Nothing of this stage has been read yet: the word alone, no
-        // "0 / 18" counting over work not started.
-        return translate("queued");
     }
-    parts.join(" · ")
+    if parts.is_empty() {
+        match state {
+            "done" => translate("Done"),
+            "failed" => translate("Failed"),
+            _ => translate("Running"),
+        }
+    } else {
+        parts.join(" · ")
+    }
 }
 
 /// Shared by the fixture and the live follow: turn one `ScanProgress` into the
@@ -700,53 +793,42 @@ fn apply_progress(
         },
     ];
 
-    let nodes: Vec<PhotoNode> = progress
-        .pipeline
-        .stages
-        .iter()
-        .map(|stage| {
-            let state = stage_status(Some(stage));
-            PhotoNode {
-                id: stage.id.clone(),
-                label: Some(stage.label.clone()),
-                state: Some(state.into()),
-                off: state == "off",
-            }
-        })
-        .collect();
     if progress.job_id > 0 {
         ACTIVE_JOB_ID.with(|cell| cell.set(progress.job_id));
     }
     let active_filter = app.global::<ScanFlowState>().get_filter().to_string();
-    let base_steps = photo_steps(Some(&nodes), StepMode::Import);
-    let steps: Vec<ScanStepRow> = step_strip_states(&base_steps, Some(current))
-        .into_iter()
+    let steps: Vec<ScanStepRow> = SCAN_STEPS
+        .iter()
         .enumerate()
-        .map(|(i, step)| {
-            // The step strip and the pipeline stages are the same list in the
-            // same order (photo_steps only drops a trailing "done" node), so
-            // the stage at this index owns this step's counts.
-            let detail = progress
+        .map(|(i, (key, name))| {
+            let matching = progress
                 .pipeline
                 .stages
                 .iter()
-                .find(|stage| stage.id == step.id)
-                .map(|stage| stage_detail(stage, &step.state, step.off))
-                .unwrap_or_default();
-            let key = if step.off || matches!(step.id.as_str(), "group" | "pick" | "done") {
-                String::new()
-            } else {
-                step.id.clone()
-            };
-            let selected = !key.is_empty() && key == active_filter;
+                .find(|stage| stage.id == *key);
+            let state = fixed_step_state(matching);
+            let off = state == "skipped";
+            let detail = step_detail(matching, state);
+            let selected = active_filter == *key;
             ScanStepRow {
-                key: key.into(),
+                key: (*key).into(),
                 selected,
                 number: format!("{:02}", i + 1).into(),
-                name: step.name.into(),
-                state: step.state.into(),
-                off: step.off,
+                name: translate(name).into(),
+                state: state.into(),
+                off,
+                badge: step_badge(state).into(),
                 detail: detail.into(),
+                done: matching.map(|stage| stage.done as i32).unwrap_or(0),
+                total: matching.map(|stage| stage.total as i32).unwrap_or(0),
+                busy: matching.map(|stage| stage.workers_busy as i32).unwrap_or(0),
+                workers: matching
+                    .map(|stage| stage.workers_total as i32)
+                    .unwrap_or(0),
+                model: matching
+                    .map(|stage| stage.model.clone())
+                    .unwrap_or_default()
+                    .into(),
             }
         })
         .collect();
@@ -891,7 +973,7 @@ fn apply_progress(
     let album_label = job
         .map(|job| job.label.clone())
         .unwrap_or_else(|| app.global::<ScanState>().get_album().to_string());
-    let photo_step = matches!(current, "read" | "detect" | "sharpness" | "faces");
+    let photo_step = matches!(current, "read" | "detect" | "sharpness");
     let counts_phrase = if hero_total > 0 {
         conrod_view::i18n::t(
             if photo_step { "{done} of {total} photos" } else { "{done} of {total} this step" },
@@ -915,10 +997,12 @@ fn apply_progress(
     let has_rate = photo_step && per_minute >= 0.5 && !matches!(phase, "done" | "stopped" | "idle");
 
     let scan = app.global::<ScanState>();
-    // A run arriving on the idle page replaces it. A notice page keeps its
-    // notice: only an explicit Retry/Resume leaves it (its own callback sets
-    // the mode), so a stale tick never flips a stopped album back to live.
-    if scan.get_mode() == "idle" {
+    // A live run replaces the idle page, and a new run that started while a
+    // notice was on screen (e.g. a reset album rescanned) returns to the live
+    // page. A stop notice is held until the old live snapshot leaves running.
+    let running = progress.state == "running";
+    let stop_notice_held = STOPPED_NOTICE_JOB.with(|cell| cell.get() == progress.job_id);
+    if scan.get_mode() == "idle" || (scan.get_mode() == "notice" && running && !stop_notice_held) {
         scan.set_mode("live".into());
     }
     scan.set_album(album_label.into());
@@ -1108,6 +1192,9 @@ fn follow_tick_inner(
     let live_id = live.get_job_id() as i64;
     let live_state = live.get_state().to_string();
     let live_active = live_id >= 0 && !live_state.is_empty();
+    if live_state != "running" {
+        STOPPED_NOTICE_JOB.with(|cell| cell.set(-1));
+    }
 
     let starting_pending = STARTING_JOB.with(|cell| match cell.get() {
         Some((job, at)) => {
@@ -1277,7 +1364,6 @@ fn follow_tick_inner(
     progress.drive.hash(&mut hasher);
     progress.found.subjects.hash(&mut hasher);
     progress.found.soft.hash(&mut hasher);
-    progress.found.closed_eyes.hash(&mut hasher);
     progress.found.numbers.hash(&mut hasher);
     progress.found.plates.hash(&mut hasher);
     progress.found.bursts.hash(&mut hasher);
@@ -1291,6 +1377,7 @@ fn follow_tick_inner(
     for stage in &progress.pipeline.stages {
         stage.id.hash(&mut hasher);
         stage.label.hash(&mut hasher);
+        stage.model.hash(&mut hasher);
         stage.status.hash(&mut hasher);
         stage.error.hash(&mut hasher);
         stage.done.hash(&mut hasher);
@@ -1397,7 +1484,6 @@ pub(crate) fn progress_from_live(live: &ScanLive) -> ScanProgress {
         found: ScanFound {
             subjects: found.subjects as i64,
             soft: found.soft as i64,
-            closed_eyes: found.closed_eyes as i64,
             numbers: found.numbers as i64,
             plates: found.plates as i64,
             bursts: found.bursts as i64,
@@ -1533,6 +1619,7 @@ fn wire(app: &App, exec: Rc<RefCell<Option<Exec>>>) {
                     "stop",
                     json!({}),
                     move |app| {
+                        STOPPED_NOTICE_JOB.with(|cell| cell.set(job_id));
                         show_stopped_notice(
                             app,
                             job_id,
@@ -1786,8 +1873,6 @@ mod tests {
         (app, recorder)
     }
 
-    /// Poll until `cond` holds, settling (pumping the test backend) between
-    /// tries: bridge replies land on the event loop, a few ms after the press.
     fn wait_until(app: &App, what: &str, mut cond: impl FnMut() -> bool) {
         let limit = std::time::Instant::now() + std::time::Duration::from_secs(5);
         loop {
@@ -1848,6 +1933,20 @@ mod tests {
         settle(app);
     }
 
+    fn step_aria(row: &ScanStepRow) -> String {
+        format!(
+            "{} {}, {}{}",
+            row.number,
+            row.name,
+            row.badge,
+            if row.detail.is_empty() {
+                String::new()
+            } else {
+                format!(", {}", row.detail)
+            }
+        )
+    }
+
     #[test]
     fn the_scan_page_names_every_control_in_each_state() {
         use i_slint_backend_testing::{AccessibleRole, ElementRoot};
@@ -1888,8 +1987,6 @@ mod tests {
                 }
                 ControlFlow::Continue(())
             });
-            // The idle page carries one control (the way back to the Library);
-            // every other state carries the run or notice actions.
             let least = if state == "idle" { 1 } else { 2 };
             assert!(counted >= least, "{state}: only {counted} controls");
             assert!(unnamed.is_empty(), "controls with no name: {unnamed:#?}");
@@ -1915,7 +2012,66 @@ mod tests {
         assert_eq!(scan.get_state_word(), "Scanning");
         assert!(at(&app, "Pause").is_some());
         assert!(at(&app, "Stop").is_some());
-        assert!(at(&app, "Details").is_some());
+        assert!(at(&app, "All Workers").is_some());
+        assert!(at(&app, "Details").is_none(), "the old Details fold is gone");
+    }
+
+    #[test]
+    fn the_fixed_eight_step_rail_carries_the_brief_labels_and_status_badges() {
+        let app = page("running");
+        let steps = app.global::<ScanState>().get_steps();
+        assert_eq!(steps.row_count(), 8, "exactly the fixed 8 pipeline steps");
+        let names: Vec<String> = steps.iter().map(|row| row.name.to_string()).collect();
+        assert_eq!(
+            names,
+            vec![
+                "Read Photos",
+                "Detect Subjects",
+                "Checking Sharpness",
+                "Reading Numbers (OCR)",
+                "Spotting Moments",
+                "Naming Subjects (Vision)",
+                "Grouping Bursts",
+                "Picking Keepers",
+            ]
+        );
+        let keys: Vec<String> = steps.iter().map(|row| row.key.to_string()).collect();
+        assert_eq!(
+            keys,
+            vec![
+                "read",
+                "detect",
+                "sharpness",
+                "identify:ocr",
+                "identify:decision",
+                "identify:vision",
+                "group",
+                "pick",
+            ]
+        );
+        let numbers: Vec<String> = steps.iter().map(|row| row.number.to_string()).collect();
+        assert_eq!(numbers, vec!["01", "02", "03", "04", "05", "06", "07", "08"]);
+        let states: Vec<String> = steps.iter().map(|row| row.state.to_string()).collect();
+        assert_eq!(
+            states,
+            vec![
+                "done", "active", "active", "active", "pending", "pending", "pending", "pending"
+            ]
+        );
+        let badges: Vec<String> = steps.iter().map(|row| row.badge.to_string()).collect();
+        assert_eq!(
+            badges,
+            vec![
+                "Done ✓", "Running", "Running", "Running", "Queued", "Queued", "Queued", "Queued"
+            ]
+        );
+        // Every step, including group and pick, is clickable and named.
+        for row in steps.iter() {
+            assert!(at(&app, &step_aria(&row)).is_some(), "rail row {}", row.name);
+        }
+        assert!(at(&app, "All Workers").is_some());
+        assert!(at(&app, "FOUND SO FAR").is_some());
+        assert!(at(&app, "CPU").is_some() && at(&app, "GPU").is_some());
     }
 
     #[test]
@@ -1937,8 +2093,6 @@ mod tests {
 
     #[test]
     fn stop_moves_the_page_to_the_stopped_notice_and_resume_goes_back() {
-        // A notice "stopped" page is adjacent to this transition; drive the
-        // live button. Both transitions follow the engine's reply.
         let (app, recorder) = page_engine("running");
         click_label(&app, "Stop");
         let _ = wait_for(&recorder, "stop");
@@ -1946,8 +2100,6 @@ mod tests {
         assert!(scan.get_stopping());
         assert_eq!(scan.get_last_action(), "stop");
         assert_eq!(scan.get_mode(), "live");
-        // The testing backend runs no event loop to deliver `on_ok`; apply the
-        // same notice transition `on_ok` performs once the engine accepts `stop`.
         let album = scan.get_album().to_string();
         show_stopped_notice(&app, 3, &album, 62, 120, 40, 58, false);
         assert_eq!(scan.get_mode(), "notice");
@@ -2006,11 +2158,11 @@ mod tests {
         let (app, recorder) = page_engine("holds");
         let scan = app.global::<ScanState>();
         assert_eq!(scan.get_holds().row_count(), 2);
-        assert!(at(&app, "Resume Faces").is_some());
-        click_label(&app, "Resume Faces");
+        assert!(at(&app, "Resume OCR").is_some());
+        click_label(&app, "Resume OCR");
         let calls = wait_for(&recorder, "stage_pause");
         let (_, args) = calls.iter().find(|(a, _)| a == "stage_pause").unwrap();
-        assert_eq!(args["stage"], "faces");
+        assert_eq!(args["stage"], "identify:ocr");
         assert_eq!(args["paused"], false);
         wait_until(&app, "hold lifted after the reply", || scan.get_holds().row_count() == 1);
         assert!(scan.get_last_action().starts_with("resume-stage:"));
@@ -2043,39 +2195,38 @@ mod tests {
     }
 
     #[test]
-    fn the_page_sits_under_the_bar_and_the_found_line_stays_in_the_rail() {
+    fn the_page_sits_under_the_bar_and_the_found_stats_live_in_the_right_rail() {
         let app = page("running");
-        // The 40 px shell bar, 24 px page margin and 16 px card inset stay
-        // fixed when the throughput rail moves below the workers.
-        let header_y = 40.0 + 24.0 + 16.0;
-        for (width, height) in [(1440.0, 1200.0), (900.0, 620.0)] {
+        let header_y = 40.0 + 16.0;
+        let steps = app.global::<ScanState>().get_steps();
+        let first = steps.row_data(0).expect("first step");
+        let first_aria = step_aria(&first);
+        for (width, height) in [(1344.0, 756.0), (900.0, 620.0)] {
             app.window().set_size(LogicalSize::new(width, height));
-            let (eyebrow, _) = at(&app, "Import").expect("the header's eyebrow");
+            let (header, _) = at(&app, "Scan progress").expect("the run header");
             assert!(
-                (eyebrow.y - header_y).abs() < 0.5,
-                "{width} px: expected eyebrow at y={header_y}, found {}",
-                eyebrow.y
+                (header.y - header_y).abs() < 0.5,
+                "{width} px: expected header at y={header_y}, found {}",
+                header.y
             );
-            let (step, _) = at(&app, "Reading photos").expect("the first stage's name");
+            let (step, step_size) = at(&app, &first_aria).expect("the first rail step");
             assert!(
-                step.y > eyebrow.y,
-                "{width} px: the stage list at {} must follow the header at {}",
+                step.y > header.y,
+                "{width} px: the rail step at {} must follow the header at {}",
                 step.y,
-                eyebrow.y
+                header.y
             );
-            // At 900 px the rail follows the worker grid below the viewport.
-            // At 1440 px the left rail sits below the stage list in the 244 px column.
-            if width >= 1440.0 {
-                let (found, _) = at(&app, "Plates").expect("the last found figure");
-                let (rail, _) = at(&app, "Throughput").expect("the throughput card");
-                assert!(
-                    found.y > rail.y
-                        && rail.y > step.y
-                        && rail.y > eyebrow.y
-                        && (found.x - rail.x).abs() < 0.5,
-                    "{width} px: Plates {found:?} must line up below Throughput {rail:?} in the left rail below stage list {step:?}"
-                );
-            }
+            let (plates, _) = at(&app, "Plates").expect("the Plates found figure");
+            assert!(
+                plates.y > step.y + step_size.height,
+                "{width} px: Found stats sit below the step list"
+            );
+            assert!(
+                plates.x > header.x,
+                "{width} px: Found stats are in the right-hand rail"
+            );
+            let (gpu, size) = at(&app, "GPU").expect("GPU load label");
+            assert!(gpu.y + size.height < height, "load stays in view");
         }
     }
 
@@ -2083,17 +2234,13 @@ mod tests {
     fn the_studio_header_and_stage_details_carry_the_runs_counts() {
         let app = page("running");
         let scan = app.global::<ScanState>();
-        // The header titles the stage the run is on and lines the album,
-        // the photo counts and the time left under it.
         assert_eq!(scan.get_current_stage().as_str(), "Finding subjects");
         let sub = scan.get_sub_line().to_string();
         assert!(sub.contains("62 of 120 photos"), "{sub}");
         assert!(!scan.get_eta_line().is_empty(), "the ETA line is filled");
         assert!(sub.contains(scan.get_eta_line().as_str()), "{sub}");
-        // Throughput comes from the run's measured rate: 9/s is 540 a minute.
         assert!(scan.get_has_rate());
         assert_eq!(scan.get_rate_line().as_str(), "540");
-        // Each stage carries its own count line into the vertical list.
         let steps = scan.get_steps();
         let detail_of = |name: &str| {
             (0..steps.row_count())
@@ -2102,15 +2249,16 @@ mod tests {
                 .map(|row| row.detail.to_string())
                 .expect(name)
         };
-        assert_eq!(detail_of("Reading photos"), "120 / 120 · done");
-        assert_eq!(detail_of("Finding subjects"), "104 / 120 · 2 busy");
-        assert_eq!(detail_of("Grouping bursts"), "off for this album");
-        assert_eq!(detail_of("Picking keepers"), "queued");
+        assert_eq!(detail_of("Read Photos"), "120 / 120");
+        assert_eq!(detail_of("Detect Subjects"), "104 / 120 · 2 busy");
+        assert_eq!(detail_of("Checking Sharpness"), "88 / 120 · 4 busy");
+        assert_eq!(detail_of("Reading Numbers (OCR)"), "12 / 61 · 2 busy");
+        assert_eq!(detail_of("Spotting Moments"), "Queued");
+        assert_eq!(detail_of("Naming Subjects (Vision)"), "Queued");
+        assert_eq!(detail_of("Grouping Bursts"), "Queued");
+        assert_eq!(detail_of("Picking Keepers"), "Queued");
     }
 
-    /// A real run on an idle engine (`window()`, `ScanLive` at its -1/""
-    /// defaults, no `--mock`, no `--state`) must not draw the Hillclimb
-    /// running fixture: no album, no counts, no stages, no live buttons.
     #[test]
     fn a_real_run_on_an_idle_engine_shows_no_fixture() {
         let app = window();
@@ -2133,11 +2281,7 @@ mod tests {
             at(&app, "Pause").is_none() && at(&app, "Stop").is_none(),
             "the idle page has no run controls"
         );
-        assert!(
-            at(&app, "Details").is_none(),
-            "the idle page has no details fold"
-        );
-        // The follow loop on the still-idle engine changes nothing.
+        assert!(at(&app, "All Workers").is_none(), "no live rail on idle");
         let history = Arc::new(Mutex::new(Vec::new()));
         let started = Arc::new(Mutex::new(None));
         let (mut applied, mut last_job) = (false, -1);
@@ -2155,9 +2299,6 @@ mod tests {
         assert_eq!(app.global::<ScanState>().get_steps().row_count(), 0);
     }
 
-    /// The idle page is a single, titled empty state: no header card, no
-    /// stage list, no worker lanes and no blank controls, and its one action
-    /// goes back to the Library.
     #[test]
     fn the_idle_page_points_back_to_the_library() {
         let app = page("idle");
@@ -2175,15 +2316,13 @@ mod tests {
         );
         assert!(at(&app, "Back to Library").is_some());
         assert!(
-            at(&app, "Reading").is_none() && at(&app, "Throughput").is_none(),
-            "the idle page draws no empty live cards"
+            at(&app, "All Workers").is_none() && at(&app, "CPU").is_none(),
+            "the idle page draws no live rail"
         );
         click_label(&app, "Back to Library");
         assert_eq!(scan.get_last_action(), "library");
     }
 
-    /// A real run that starts after the idle page replaces it with the live
-    /// page, so idle is a state the page leaves, not a hidden live page.
     #[test]
     fn a_live_run_replaces_the_idle_page() {
         let app = page("idle");
@@ -2216,8 +2355,95 @@ mod tests {
         assert!(at(&app, "Stop").is_some());
     }
 
-    /// The demo path is unchanged: `--mock` with no `--state` still draws the
-    /// running fixture the snapshots are taken against.
+    #[test]
+    fn a_live_run_started_while_a_notice_is_up_returns_to_the_live_page() {
+        let app = page("stopped");
+        let scan = app.global::<ScanState>();
+        assert_eq!(scan.get_mode(), "notice");
+        assert!(at(&app, "Resume scan").is_some());
+
+        let live = app.global::<ScanLive>();
+        live.set_job_id(4);
+        live.set_state("running".into());
+        live.set_stage("read".into());
+        live.set_done(621);
+        live.set_total(2141);
+        live.set_stages(model(vec![crate::StageNode {
+            id: "read".into(),
+            status: "running".into(),
+            model: "Capture metadata".into(),
+            done: 621,
+            total: 2141,
+            workers_total: 4,
+            workers_busy: 2,
+            ..Default::default()
+        }]));
+        drop(live);
+        let history = Arc::new(Mutex::new(Vec::new()));
+        let started = Arc::new(Mutex::new(None));
+        let (mut applied, mut last_job) = (false, -1);
+        follow_tick(
+            &app,
+            &history,
+            &started,
+            &mut applied,
+            &mut last_job,
+            1_000.0,
+            true,
+        );
+        assert_eq!(scan.get_mode(), "live");
+        assert!(at(&app, "Pause").is_some());
+        assert!(at(&app, "Stop").is_some());
+        assert!(at(&app, "All Workers").is_some());
+        let read = scan.get_steps().row_data(0).expect("Read Photos step");
+        assert_eq!(read.state, "active");
+        assert_eq!((read.done, read.total, read.busy), (621, 2141, 2));
+        STOPPED_NOTICE_JOB.with(|cell| cell.set(-1));
+    }
+
+    #[test]
+    fn a_stop_notice_stays_up_until_the_old_live_snapshot_stops() {
+        let app = page("stopped");
+        let scan = app.global::<ScanState>();
+        STOPPED_NOTICE_JOB.with(|cell| cell.set(4));
+        let live = app.global::<ScanLive>();
+        live.set_job_id(4);
+        live.set_state("running".into());
+        live.set_stage("read".into());
+        drop(live);
+        let history = Arc::new(Mutex::new(Vec::new()));
+        let started = Arc::new(Mutex::new(None));
+        let (mut applied, mut last_job) = (false, -1);
+        follow_tick(
+            &app,
+            &history,
+            &started,
+            &mut applied,
+            &mut last_job,
+            1_000.0,
+            true,
+        );
+        assert_eq!(scan.get_mode(), "notice");
+        let live = app.global::<ScanLive>();
+        live.set_state("stopped".into());
+        drop(live);
+        follow_tick(
+            &app,
+            &history,
+            &started,
+            &mut applied,
+            &mut last_job,
+            2_000.0,
+            true,
+        );
+        assert_eq!(
+            STOPPED_NOTICE_JOB.with(|cell| cell.get()),
+            -1,
+            "the held stop notice releases once the live snapshot stops"
+        );
+        STOPPED_NOTICE_JOB.with(|cell| cell.set(-1));
+    }
+
     #[test]
     fn a_mock_run_still_shows_the_running_fixture() {
         let app = window();
@@ -2235,13 +2461,9 @@ mod tests {
             "{}",
             scan.get_sentence()
         );
-        assert!(scan.get_steps().row_count() > 0);
+        assert_eq!(scan.get_steps().row_count(), 8);
     }
 
-    /// The follow loop applies the engine's real progress (its own job, its
-    /// own album row, its own counts), and an engine that goes idle again
-    /// clears the page and its measured history instead of leaving the last
-    /// run — or any fixture — on screen.
     #[test]
     fn follow_live_applies_real_progress_then_clears_on_idle() {
         let app = window();
@@ -2308,7 +2530,6 @@ mod tests {
         live.set_found(crate::Found {
             subjects: 3,
             soft: 1,
-            closed_eyes: 0,
             numbers: 0,
             plates: 0,
             bursts: 0,
@@ -2348,12 +2569,7 @@ mod tests {
             "{}",
             scan.get_sentence()
         );
-        assert!(
-            !scan.get_sentence().contains("480"),
-            "no fixture counts: {}",
-            scan.get_sentence()
-        );
-        assert!(scan.get_steps().row_count() >= 2, "the real stages render");
+        assert!(scan.get_steps().row_count() == 8, "the fixed rail renders");
         assert!(!history.lock().unwrap().is_empty(), "samples are measured");
 
         let live = app.global::<ScanLive>();
@@ -2382,16 +2598,10 @@ mod tests {
     }
 
     #[test]
-    fn the_details_fold_opens_and_closes_with_a_key() {
+    fn the_old_details_fold_is_gone_from_the_live_layout() {
         let app = page("running");
-        let scan = app.global::<ScanState>();
-        assert!(!scan.get_details_open());
-        click_label(&app, "Details");
-        assert!(scan.get_details_open());
-        // Its body is the empty L47b / L47c handoff, so there is nothing to
-        // find but the fold itself.
-        assert!(at(&app, "Details").is_some());
-        click_label(&app, "Details");
-        assert!(!scan.get_details_open());
+        assert!(at(&app, "Details").is_none());
+        assert!(at(&app, "All Workers").is_some());
+        assert!(at(&app, "PIPELINE STEPS").is_some());
     }
 }

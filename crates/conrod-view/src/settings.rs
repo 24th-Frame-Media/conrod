@@ -360,7 +360,7 @@ const PICK_LABEL_OPTIONS: [FieldOption; 6] = [
 
 /// Fields in page order. `kind` picks the control; `album` marks a per-album
 /// override.
-pub static FIELDS: [Field; 67] = [
+pub static FIELDS: [Field; 66] = [
     // ── culling ──
     album(options(
         Field {
@@ -425,12 +425,6 @@ pub static FIELDS: [Field; 67] = [
     field("include_cars", "Cars", FieldKind::Toggle, None),
     field("include_bikes", "Bikes", FieldKind::Toggle, None),
     field("include_trucks", "Trucks", FieldKind::Toggle, None),
-    field(
-        "include_people",
-        "People",
-        FieldKind::Toggle,
-        Some("Find people for culling, faces and crowds."),
-    ),
     field(
         "detect_conf",
         "Detection confidence",
@@ -868,7 +862,6 @@ pub static SECTIONS: [Section; 15] = [
             "read_plates",
             "read_numbers",
             "read_text",
-            "include_people",
             "use_quality_score",
             "use_vlm",
             "vlm_reasoning",

@@ -86,21 +86,15 @@ fn set_aside(reasons: &[Option<String>]) -> bool {
 }
 
 /// The cull decision for one stored subject on `cfg`, exactly as a scan makes
-/// it; `None` when the scan stored nothing to decide from (no rating) or the
-/// reason is not a focus one (shut eyes).
+/// it; `None` when the scan stored nothing to decide from (no rating).
 fn decide(row: &Value, cfg: &Settings, deliver_most: bool) -> Option<Option<String>> {
     let rating = row["rating"].as_f64()?;
     let region = row["region"].as_str().unwrap_or("vehicle");
-    if region == "face" && row["cull_reason"].as_str() == Some("eyes closed") {
-        return None;
-    }
     let verdict = sharpness::rating_for(rating, cfg.sharp_at, cfg.blurred_below);
     let stars = sharpness::stars_for(rating);
     let corner = |k: &str| row[k].as_f64().unwrap_or_default();
     let reason = if row["cls"].as_str() == Some(crate::RIDER_CLASS) {
         crate::rider_cull_reason(stars, cfg)
-    } else if matches!(region, "face" | "eye") {
-        crate::small_cull_reason(region, rating, cfg)
     } else {
         let edges = if region == "vehicle" {
             framing::assess(
@@ -134,7 +128,8 @@ fn plan(d: &Desktop, job: i64, album: &Settings, target: &Settings) -> Result<Pl
                 COALESCE(d.rejected,0) AS det_rejected, i.width, i.height, \
                 (i.stars IS NOT NULL OR COALESCE(i.rejected,0)=1 OR COALESCE(i.picked,0)=1) AS touched \
          FROM detections d JOIN images i ON i.id=d.image_id \
-         WHERE i.job_id=? AND COALESCE(i.copy_of,0)=0 ORDER BY d.image_id, d.id",
+         WHERE i.job_id=? AND COALESCE(i.copy_of,0)=0 \
+           AND COALESCE(d.region_type,'vehicle') NOT IN ('face','eye') ORDER BY d.image_id, d.id",
         [job],
     )?;
     let mut frames: BTreeMap<i64, Vec<&Value>> = BTreeMap::new();

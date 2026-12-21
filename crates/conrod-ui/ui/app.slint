@@ -30,7 +30,7 @@ import {
 import { WhatsNewSheet, WhatsNewState } from "panel/whats-new.slint";
 import { LoupePage, LoupeState, LoupeBox } from "panel/loupe.slint";
 import { FilmFrame, StripPlace } from "panel/filmstrip.slint";
-import { Breadcrumb, TitleBar, WindowEdges } from "panel/titlebar.slint";
+import { Breadcrumb, TitleBar } from "panel/titlebar.slint";
 import { GridState, PhotoGrid } from "panel/photo-grid.slint";
 import { ImportSheet, ImportState } from "panel/import.slint";
 import { StackGrid } from "panel/stack-grid.slint";
@@ -114,8 +114,9 @@ export {
 } from "panel/identify-detail.slint";
 export { ScanFlowState, ScanFlowNode } from "panel/scan-flow.slint";
 export {
-    ScanWorkersState, ScanLaneRow, ScanBoxRow, ScanStepSeg, ScanLegendRow,
-    ScanRecentRow, ScanPoolRow,
+    ScanWorkersState, ScanOcrCard, ScanOcrBox, ScanOcrDetection, ScanMomentCard,
+    ScanMomentBar, ScanMetaRow, ScanVisionCard, ScanVisionBox, ScanPoolWorkerRow,
+    ScanRecentRow,
 } from "panel/scan-workers.slint";
 export {
     AiState, AiPcModel, AiPackRow, AiUpdateRow, AiHelperRow,
@@ -548,6 +549,10 @@ export component App inherits Window {
     // The window has no OS frame: the title strip, the window buttons and the
     // resize border in `panel/titlebar.slint` are its chrome.
     no-frame: true;
+    // Let the winit backend own the frameless edge resize. It consumes the
+    // press before Slint hit-tests it, so a compositor resize cannot leave a
+    // Slint TouchArea holding the mouse grab and swallowing later clicks.
+    resize-border-width: 4px;
     preferred-width: 1440px;
     preferred-height: 920px;
     min-width: 900px;
@@ -603,7 +608,6 @@ export component App inherits Window {
     callback maximize-toggle();
     callback minimise();
     callback close-window();
-    callback resize-window(int);
     /// A key the page and its sheets did not take: text, Ctrl/Cmd, Shift, Alt,
     /// and whether the key is being held (`e.repeat`). The host asks
     /// `src/hotkeys.rs` and sets `Shell.key-taken` when it answers.
@@ -678,7 +682,7 @@ export component App inherits Window {
         HorizontalLayout {
             spacing: 0px;
 
-            if Shell.side-live && !Shell.side-hidden: SidePane {
+            if AppState.page != "scan" && Shell.side-live && !Shell.side-hidden: SidePane {
                 // Min 0 (and the width clamp): a pane restored wider than a
                 // small window can hold must shrink the pane, never push
                 // the inspector past the window's right edge (R4).
@@ -1647,7 +1651,7 @@ export component App inherits Window {
                     clicked => { Shell.open-sheet("shortcuts"); }
                 }
             }
-            if Shell.side-live: PaneEdge {
+            if AppState.page != "scan" && Shell.side-live: PaneEdge {
                 hidden: Shell.side-hidden;
                 left-pane: true;
                 size: Shell.side-width;
@@ -2077,12 +2081,6 @@ export component App inherits Window {
         version: Shell.version;
         dev: AppState.dev;
         data-home: Shell.dev-home;
-    }
-
-    // The resize border last, so its 4 px cells take the edges over every page
-    // and the strip. Only the cells take presses.
-    WindowEdges {
-        resize-window(direction) => { root.resize-window(direction); }
     }
 
     // The window's one key handler, as React's `useHotkeys`: a page or a sheet

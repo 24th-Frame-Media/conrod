@@ -63,7 +63,7 @@ fn substage_key(key: &str) -> Option<&'static Substage> {
 /// identify stages sit in the album's `identify_order`; everything around them
 /// is fixed.
 pub fn flow_order(identify_order: Option<&Value>) -> Vec<String> {
-    let mut order: Vec<String> = ["read", "detect", "sharpness", "faces"]
+    let mut order: Vec<String> = ["read", "detect", "sharpness"]
         .iter()
         .map(|id| id.to_string())
         .collect();
@@ -86,7 +86,6 @@ fn plain_label(id: &str) -> Option<&'static str> {
         "read" => Some(tx("Read")),
         "detect" => Some(tx("Detect")),
         "sharpness" => Some(tx("Sharpness")),
-        "faces" => Some(tx("Faces")),
         "group" => Some(tx("Group")),
         "pick" => Some(tx("Pick")),
         _ => None,
@@ -96,7 +95,6 @@ fn plain_label(id: &str) -> Option<&'static str> {
 fn plain_purpose(id: &str) -> Option<&'static str> {
     match id {
         "read" => Some(tx("Opens each RAW")),
-        "faces" => Some(tx("Finds faces and closed eyes")),
         "group" => Some(tx("Groups frames of one moment")),
         "pick" => Some(tx("Suggests one keeper per burst")),
         _ => None,
@@ -909,9 +907,6 @@ fn plain_purpose_for(id: &str, subject: &SubjectWords) -> Option<String> {
 }
 
 fn off_reason_for_plain(id: &str) -> String {
-    if id == "faces" {
-        return t("Faces are off for this album", None, None);
-    }
     let label = plain_label(id)
         .map(|label| t(label, None, None))
         .unwrap_or_else(|| id.to_string());
@@ -1123,7 +1118,7 @@ fn plain_node(id: &str, stage: Option<&PipelineStage>, ctx: &NodeContext<'_>) ->
         },
     };
     let unskippable = id == "read" || id == "detect" || id == "sharpness";
-    let unrerunnable = id == "read" || id == "faces";
+    let unrerunnable = id == "read";
     let consequence = stage
         .and_then(|stage| stage.skip_consequence.clone())
         .filter(|consequence| !consequence.is_empty())
@@ -1468,11 +1463,10 @@ mod tests {
         serde_json::from_value(base).unwrap()
     }
 
-    const NINE_IDS: [&str; 9] = [
+    const EIGHT_IDS: [&str; 8] = [
         "read",
         "detect",
         "sharpness",
-        "faces",
         "identify:ocr",
         "identify:decision",
         "identify:vision",
@@ -1480,14 +1474,14 @@ mod tests {
         "pick",
     ];
 
-    fn nine_stages(over: &[(&str, Value)]) -> Vec<PipelineStage> {
-        NINE_IDS
+    fn eight_stages(over: &[(&str, Value)]) -> Vec<PipelineStage> {
+        EIGHT_IDS
             .iter()
             .enumerate()
             .map(|(index, id)| {
-                let defaults = if index < 4 {
+                let defaults = if index < 3 {
                     json!({ "status": "done", "done": 100, "total": 100, "workers_total": 0 })
-                } else if index == 4 {
+                } else if index == 3 {
                     json!({ "status": "running", "done": 40, "total": 100, "workers_total": 2 })
                 } else {
                     json!({ "status": "pending", "done": 0, "total": 100, "workers_total": 2 })
@@ -1574,7 +1568,7 @@ mod tests {
     fn sub_nodes_surface() -> Surface {
         let settings_ = resolved_settings(json!({}));
         surface_with(
-            nine_stages(&[]),
+            eight_stages(&[]),
             SurfaceContext {
                 settings: Some(&settings_),
                 job_id: Some(7),
@@ -1646,7 +1640,7 @@ mod tests {
     fn a_done_stage_ticks_paused_and_skipped_read_honestly_never_as_done_or_active() {
         let settings_ = resolved_settings(json!({}));
         let paused = surface_with(
-            nine_stages(&[
+            eight_stages(&[
                 (
                     "identify:ocr",
                     json!({ "status": "done", "done": 100, "workers_total": 0 }),
@@ -1664,7 +1658,7 @@ mod tests {
         assert_eq!(node(&paused, "identify:ocr").word, "done");
         assert!(node(&paused, "identify:ocr").honest_check);
         let skipped = surface_with(
-            nine_stages(&[("identify:vision", json!({ "status": "skipped" }))]),
+            eight_stages(&[("identify:vision", json!({ "status": "skipped" }))]),
             SurfaceContext {
                 settings: Some(&settings_),
                 job_id: Some(7),
@@ -1776,7 +1770,7 @@ mod tests {
         assert!(!node(&surface, "identify:vision").controls.rerun.available);
         let settings_ = resolved_settings(json!({}));
         let paused = surface_with(
-            nine_stages(&[("identify:decision", json!({ "parked": true, "done": 10 }))]),
+            eight_stages(&[("identify:decision", json!({ "parked": true, "done": 10 }))]),
             SurfaceContext {
                 settings: Some(&settings_),
                 job_id: Some(7),
@@ -1799,7 +1793,7 @@ mod tests {
         // A paused node in an active scan cannot re-run.
         assert!(!decision.controls.rerun.available);
         let skipped = surface_with(
-            nine_stages(&[("identify:vision", json!({ "status": "skipped" }))]),
+            eight_stages(&[("identify:vision", json!({ "status": "skipped" }))]),
             SurfaceContext {
                 settings: Some(&settings_),
                 job_id: Some(7),
@@ -1822,7 +1816,7 @@ mod tests {
     fn unskippable_plain_stages_disable_skip_unrerunnable_disable_rerun_and_skip_consequence_is_used(
     ) {
         let settings_ = resolved_settings(json!({}));
-        let stages = nine_stages(&[
+        let stages = eight_stages(&[
             (
                 "read",
                 json!({ "status": "running", "done": 10, "total": 100, "workers_total": 2 }),
@@ -1834,10 +1828,6 @@ mod tests {
             (
                 "sharpness",
                 json!({ "status": "running", "done": 10, "total": 100, "workers_total": 2 }),
-            ),
-            (
-                "faces",
-                json!({ "status": "done", "done": 100, "total": 100, "workers_total": 0 }),
             ),
             (
                 "group",
@@ -1858,8 +1848,8 @@ mod tests {
                 "{id} cannot be skipped"
             );
         }
-        // Faces cannot be rerun.
-        assert!(!node(&surface, "faces").controls.rerun.available);
+        // Read cannot be rerun.
+        assert!(!node(&surface, "read").controls.rerun.available);
         // Group can be skipped while pending.
         assert!(node(&surface, "group").controls.skip.available);
         assert_eq!(
@@ -1891,7 +1881,7 @@ mod tests {
             "moments_backend": "vlm",
         }));
         let surface = surface_with(
-            nine_stages(&[]),
+            eight_stages(&[]),
             SurfaceContext {
                 settings: Some(&settings_),
                 job_id: Some(7),
@@ -1935,8 +1925,8 @@ mod tests {
         }
         // Greyed steps never count toward progress.
         assert_eq!(
-            surface.stage_total, 6,
-            "read/detect/sharpness/faces/group/pick"
+            surface.stage_total, 5,
+            "read/detect/sharpness/group/pick"
         );
     }
 
@@ -1989,7 +1979,7 @@ mod tests {
         // Settings say ON but the engine reports a runtime skip: NOT greyed.
         let settings_ = resolved_settings(json!({}));
         let runtime = surface_with(
-            nine_stages(&[("identify:vision", json!({ "status": "skipped" }))]),
+            eight_stages(&[("identify:vision", json!({ "status": "skipped" }))]),
             SurfaceContext {
                 settings: Some(&settings_),
                 album: None,
@@ -2021,7 +2011,7 @@ mod tests {
                 }
             };
             let surface = surface_with(
-                nine_stages(&[
+                eight_stages(&[
                     ("identify:ocr", stage_json(bit(1))),
                     ("identify:decision", stage_json(bit(2))),
                     ("identify:vision", stage_json(bit(4))),
@@ -2052,7 +2042,7 @@ mod tests {
             let on = bits.iter().filter(|bit| **bit).count();
             assert_eq!(
                 surface.stage_total,
-                6 + on,
+                5 + on,
                 "mask {mask}: off steps excluded from progress"
             );
         }
@@ -2069,7 +2059,7 @@ mod tests {
             "read_text": false,
         }));
         let surface = surface_with(
-            nine_stages(&[]),
+            eight_stages(&[]),
             SurfaceContext {
                 settings: Some(&settings_),
                 job_id: Some(7),
@@ -2096,7 +2086,7 @@ mod tests {
             .contains("finishes every frame with the first model before loading the second"));
         let settings_ = resolved_settings(json!({}));
         let surface = surface_with(
-            nine_stages(&[]),
+            eight_stages(&[]),
             SurfaceContext {
                 settings: Some(&settings_),
                 identify_vram: Some(&vram_serial()),
@@ -2208,7 +2198,7 @@ mod tests {
             "shoot_type_confidence": 0.82,
         });
         let surface = surface_with(
-            nine_stages(&[]),
+            eight_stages(&[]),
             SurfaceContext {
                 settings: Some(&settings_),
                 album: Some(&album),
@@ -2305,7 +2295,7 @@ mod tests {
         );
         let settings_ = resolved_settings(json!({}));
         let surface = surface_with(
-            nine_stages(&[(
+            eight_stages(&[(
                 "identify:vision",
                 json!({ "status": "failed", "error": "The vision service stopped answering." }),
             )]),
@@ -2327,7 +2317,7 @@ mod tests {
     #[test]
     fn unknown_stage_ids_from_a_newer_engine_still_render() {
         let settings_ = resolved_settings(json!({}));
-        let mut stages = nine_stages(&[]);
+        let mut stages = eight_stages(&[]);
         stages.push(stage(
             "reveal",
             json!({ "label": "Reveal", "status": "pending", "workers_total": 1, "done": 0, "total": 10 }),
@@ -2347,7 +2337,7 @@ mod tests {
     fn the_surface_carries_the_plumbing_fields_alongside_the_nodes() {
         let surface = sub_nodes_surface();
         assert_eq!(surface.job_id, Some(7));
-        assert_eq!(surface.order, flow_order_default()[..9]);
+        assert_eq!(surface.order, flow_order_default()[..8]);
         assert_eq!(surface.stage_words, STAGE_WORDS);
     }
 
@@ -2356,7 +2346,7 @@ mod tests {
         let settings_ = resolved_settings(json!({}));
         let rodeo = subjects::subject_words(Some(&Lanes::defaults(ShootPreset::SportRodeo)));
         let surface = surface_with(
-            nine_stages(&[]),
+            eight_stages(&[]),
             SurfaceContext {
                 settings: Some(&settings_),
                 subject: Some(rodeo),
@@ -2409,7 +2399,7 @@ mod tests {
             "read_text": false,
         }));
         let surface = surface_with(
-            nine_stages(&[]),
+            eight_stages(&[]),
             SurfaceContext {
                 settings: Some(&settings_),
                 job_id: Some(7),

@@ -1217,15 +1217,18 @@ export component ReviewTop inherits Rectangle {
     // from `window.confirm` / `window.prompt` / its Reset album dialog (L60
     // owns their native sheets).
     if ReviewTopState.open-menu == "manage": MenuPlate {
-        width: 340px;
+        width: min(ReviewTopState.confirm-kind != "" ? 440px : 340px, max(0px, root.width - 16px));
         property <length> wanted: ReviewTopState.confirm-kind != ""
-            ? manage-confirm.preferred-height + 2 * Theme.space-3
+            ? confirm-copy-height + confirm-actions.height + Theme.space-2 + 2 * Theme.space-3
             : ReviewTopState.renaming
             ? manage-rename.preferred-height + 2 * Theme.space-3
             : manage-rows.wanted + 2 * Theme.space-1;
+        property <length> confirm-copy-height: confirm-title.preferred-height + confirm-text.preferred-height + Theme.space-2;
         x: root.panel-x(shoot-btn.x + shoot-btn.width, self.width, true);
         y: root.panel-y(self.wanted);
         height: root.panel-h(self.wanted, self.y);
+        accessible-role: groupbox;
+        accessible-label: ReviewTopState.confirm-kind != "" ? ReviewTopState.confirm-title : @tr("Shoot menu");
 
         manage-rows := MenuList {
             visible: ReviewTopState.confirm-kind == "" && !ReviewTopState.renaming;
@@ -1247,48 +1250,67 @@ export component ReviewTop inherits Rectangle {
             toggled(id, on) => { ReviewTopState.menu-toggled(id, on); }
         }
 
-        manage-confirm := VerticalLayout {
+        confirm-copy := ScrollPane {
             visible: ReviewTopState.confirm-kind != "";
             x: Theme.space-3;
             y: Theme.space-3;
             width: parent.width - 2 * Theme.space-3;
-            spacing: Theme.space-2;
-            Text {
+            height: max(0px, confirm-actions.y - self.y - Theme.space-2);
+            gutter: Theme.space-2;
+            content-width: self.visible-width;
+            content-height: confirm-copy-height;
+            confirm-title := Text {
                 accessible-role: none;
+                x: 0px;
+                y: 0px;
+                width: confirm-copy.visible-width;
+                height: self.preferred-height;
                 text: ReviewTopState.confirm-title;
                 color: Theme.text;
                 font-size: Theme.font-md;
                 font-weight: Theme.weight-medium;
                 wrap: word-wrap;
             }
-            Text {
+            confirm-text := Text {
                 accessible-role: none;
+                x: 0px;
+                y: confirm-title.height + Theme.space-2;
+                width: confirm-copy.visible-width;
+                height: self.preferred-height;
                 text: ReviewTopState.confirm-body;
                 color: Theme.text-muted;
                 font-size: Theme.font-xs;
                 wrap: word-wrap;
             }
-            HorizontalLayout {
-                alignment: end;
-                spacing: Theme.space-2;
-                Button {
-                    width: 96px;
-                    text: @tr("Cancel");
-                    kind: ButtonKind.secondary;
-                    clicked => { ReviewTopState.menu-picked("cancel"); }
-                }
-                if ReviewTopState.confirm-gate == "": Button {
-                    width: 136px;
-                    text: ReviewTopState.confirm-action;
-                    kind: ButtonKind.danger;
-                    clicked => { ReviewTopState.menu-picked("confirm"); }
-                }
-                if ReviewTopState.confirm-gate != "": HoldConfirmButton {
-                    text: ReviewTopState.confirm-action;
-                    active: ReviewTopState.confirm-kind != "" && ReviewTopState.confirm-gate != "";
-                    confirmed => { ReviewTopState.menu-picked("confirm"); }
-                    canceled => { root.close-menus(); }
-                }
+        }
+
+        confirm-actions := HorizontalLayout {
+            visible: ReviewTopState.confirm-kind != "";
+            x: Theme.space-3;
+            y: parent.height - self.height - Theme.space-3;
+            width: parent.width - 2 * Theme.space-3;
+            height: Theme.control-height;
+            alignment: end;
+            spacing: Theme.space-2;
+            confirm-cancel := Button {
+                width: min(96px, confirm-actions.width / 3);
+                text: @tr("Cancel");
+                kind: ButtonKind.secondary;
+                clicked => { ReviewTopState.menu-picked("cancel"); }
+            }
+            if ReviewTopState.confirm-gate == "": Button {
+                width: min(self.preferred-width, max(0px, confirm-actions.width - confirm-cancel.width - Theme.space-2));
+                text: ReviewTopState.confirm-action;
+                kind: ButtonKind.danger;
+                clicked => { ReviewTopState.menu-picked("confirm"); }
+            }
+            if ReviewTopState.confirm-gate != "": HoldConfirmButton {
+                min-width: 0px;
+                max-width: max(0px, confirm-actions.width - confirm-cancel.width - Theme.space-2);
+                text: ReviewTopState.confirm-action;
+                active: ReviewTopState.confirm-kind != "" && ReviewTopState.confirm-gate != "";
+                confirmed => { ReviewTopState.menu-picked("confirm"); }
+                canceled => { root.close-menus(); }
             }
         }
 

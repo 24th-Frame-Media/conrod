@@ -519,7 +519,7 @@ mod tests {
                             ..det()
                         },
                         ReviewDetection {
-                            region_type: Some("face".into()),
+                            region_type: Some("animal".into()),
                             ..det()
                         },
                     ],

@@ -20,7 +20,7 @@
 //!   "shoots": ["motorsport-track", "wedding"],
 //!   "blur": "strict",
 //!   "all": { "moments_rank": false },
-//!   "presets": { "motorsport-track": { "faces": true } }
+//!   "presets": { "motorsport-track": { "animals": true } }
 //! }
 //! ```
 
@@ -274,8 +274,8 @@ mod tests {
         let p = profile(
             r#"{"default_preset":" Motorsport-Track ",
                 "shoots":["WEDDING","wedding","nope"],
-                "presets":{"Wedding":{"faces":1,"names":false,"bogus":true},
-                           "motorsport-track":{"faces":"on"}}}"#,
+                "presets":{"Wedding":{"animals":1,"people":false,"bogus":true},
+                           "motorsport-track":{"animals":"on"}}}"#,
         );
         assert_eq!(p.default_preset, Some(ShootPreset::MotorsportTrack));
         assert_eq!(p.shoots, vec![ShootPreset::Wedding]);
@@ -286,14 +286,14 @@ mod tests {
         assert_eq!(
             p.presets
                 .get("wedding")
-                .and_then(|set| set.get(Feature::Names)),
+                .and_then(|set| set.get(Feature::People)),
             Some(false)
         );
 
         let map = p.to_map();
         assert_eq!(map["default_preset"], "motorsport-track");
         assert_eq!(map["shoots"], json!(["wedding", "nope"]));
-        assert_eq!(map["presets"], json!({"wedding": {"names": false}}));
+        assert_eq!(map["presets"], json!({"wedding": {"people": false}}));
     }
 
     #[test]
@@ -301,7 +301,7 @@ mod tests {
         let Value::Object(map) = serde_json::from_str(
             r#"{"done":true,"default_preset":"time-lapse",
                 "shoots":["time-lapse","wedding"],"blur":"strict",
-                "presets":{"time-lapse":{"faces":true},"wedding":{"names":false}}}"#,
+                "presets":{"time-lapse":{"faces":true},"wedding":{"people":false}}}"#,
         )
         .unwrap() else {
             panic!("an object")
@@ -318,7 +318,7 @@ mod tests {
             r#"{"done":true,"default_preset":"motorsport-track",
                 "shoots":["motorsport-track","wedding"],"blur":"strict",
                 "all":{"moments_rank":false},
-                "presets":{"motorsport-track":{"faces":true,"numbers":false}}}"#,
+                "presets":{"motorsport-track":{"animals":true,"numbers":false}}}"#,
         );
         assert!(p.done);
         assert_eq!(p.default_preset, Some(ShootPreset::MotorsportTrack));
@@ -330,50 +330,45 @@ mod tests {
     #[test]
     fn a_types_own_switch_wins_over_the_all_types_switch() {
         let p = profile(
-            r#"{"all":{"faces":false,"moments_rank":false},
-                "presets":{"wedding":{"faces":true}}}"#,
+            r#"{"all":{"animals":false,"moments_rank":false},
+                "presets":{"wedding":{"animals":true}}}"#,
         );
         let wedding = p.defaults_for(ShootPreset::Wedding);
-        assert_eq!(wedding.get(Feature::Faces), Some(true));
+        assert_eq!(wedding.get(Feature::Animals), Some(true));
         assert_eq!(wedding.get(Feature::MomentsRank), Some(false));
         let portrait = p.defaults_for(ShootPreset::Portrait);
-        assert_eq!(portrait.get(Feature::Faces), Some(false));
+        assert_eq!(portrait.get(Feature::Animals), Some(false));
     }
 
-    /// The whole order, on one switch: faces at a track day.
+    /// The whole order, on one switch: animals at a track day.
     #[test]
     fn album_override_beats_user_default_beats_preset_policy() {
         use ShootPreset::MotorsportTrack as Track;
         let none = Overrides::default();
         let mut user = Overrides::default();
-        user.set(Feature::Faces, Some(true));
+        user.set(Feature::Animals, Some(true));
         let mut album = Overrides::default();
 
-        // The type's policy: faces are the photographer's choice, so off.
-        assert!(!Lanes::resolve_with(Track, false, &none, &none).faces);
+        // The type's policy: animals are off at a track day.
+        assert!(!Lanes::resolve_with(Track, &none, &none).animals);
         // The photographer's default turns them on...
-        let l = Lanes::resolve_with(Track, false, &none, &user);
-        assert!(l.faces && !l.overridden(Feature::Faces));
-        // ...and the person judging a person frame like a portrait follows.
-        assert!(l.people_judged);
+        let l = Lanes::resolve_with(Track, &none, &user);
+        assert!(l.animals && !l.overridden(Feature::Animals));
         // The album's override wins over the photographer's default, both ways.
-        album.set(Feature::Faces, Some(false));
-        assert!(!Lanes::resolve_with(Track, false, &album, &user).faces);
+        album.set(Feature::Animals, Some(false));
+        assert!(!Lanes::resolve_with(Track, &album, &user).animals);
         // And the other way round: a default of off, an album that wants them.
-        user.set(Feature::Faces, Some(false));
-        album.set(Feature::Faces, Some(true));
-        assert!(Lanes::resolve_with(Track, false, &album, &user).faces);
+        user.set(Feature::Animals, Some(false));
+        album.set(Feature::Animals, Some(true));
+        assert!(Lanes::resolve_with(Track, &album, &user).animals);
         // Clearing the override falls back to the user's default, not the policy.
-        album.set(Feature::Faces, None);
-        user.set(Feature::Faces, Some(true));
-        assert!(Lanes::resolve_with(Track, false, &album, &user).faces);
+        album.set(Feature::Animals, None);
+        user.set(Feature::Animals, Some(true));
+        assert!(Lanes::resolve_with(Track, &album, &user).animals);
         // The summary says where clearing goes.
-        let s = Lanes::resolve_with(Track, false, &album, &user).summary();
+        let s = Lanes::resolve_with(Track, &album, &user).summary();
         assert_eq!(s["detects"][2]["default"], true);
         assert_eq!(s["detects"][2]["overridden"], false);
-        // The older include_people switch still turns faces on.
-        user.set(Feature::Faces, Some(false));
-        assert!(Lanes::resolve_with(Track, true, &none, &user).faces);
     }
 
     #[test]
@@ -382,22 +377,22 @@ mod tests {
             scan_profile: "motorsport-rally".into(),
             ..Settings::default()
         };
-        assert!(!settings.lanes().faces);
+        assert!(!settings.lanes().animals);
         // What the engine writes into a new album from the global profile.
-        let global = profile(r#"{"presets":{"motorsport-rally":{"faces":true}}}"#);
+        let global = profile(r#"{"presets":{"motorsport-rally":{"animals":true}}}"#);
         settings.user_defaults = global.defaults_for(ShootPreset::MotorsportRally).to_map();
-        assert!(settings.lanes().faces);
+        assert!(settings.lanes().animals);
         // The album's own override still wins.
         settings
             .overrides
-            .insert("faces".into(), Value::Bool(false));
-        assert!(!settings.lanes().faces);
+            .insert("animals".into(), Value::Bool(false));
+        assert!(!settings.lanes().animals);
         // The global profile on its own never touches an album that has no copy.
         let old = Settings {
             scan_profile: "motorsport-rally".into(),
             user_profile: global.to_map(),
             ..Settings::default()
         };
-        assert!(!old.lanes().faces);
+        assert!(!old.lanes().animals);
     }
 }

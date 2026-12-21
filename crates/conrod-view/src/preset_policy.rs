@@ -10,8 +10,8 @@ use serde::Deserialize;
 use serde_json::{Map, Value};
 
 /// Detector and reader keys, as the engine stores them in the album's `overrides`.
-pub const DETECT_KEYS: [&str; 4] = ["vehicles", "people", "faces", "animals"];
-pub const READ_KEYS: [&str; 5] = ["numbers", "plates", "make_model", "sponsors", "names"];
+pub const DETECT_KEYS: [&str; 3] = ["vehicles", "people", "animals"];
+pub const READ_KEYS: [&str; 4] = ["numbers", "plates", "make_model", "sponsors"];
 /// The moment judge's two switches: spot moments, and let them help choose keepers.
 pub const MOMENT_KEYS: [&str; 2] = ["moments_detect", "moments_rank"];
 
@@ -87,7 +87,7 @@ impl Summary {
 }
 
 fn summary_of(preset: ShootPreset, overrides: &Overrides, user: &Overrides) -> Summary {
-    let value = Lanes::resolve_with(preset, false, overrides, user).summary();
+    let value = Lanes::resolve_with(preset, overrides, user).summary();
     serde_json::from_value(value).unwrap_or_default()
 }
 
@@ -181,7 +181,6 @@ pub fn lanes_of(summary: &Summary, overrides: Option<&Value>, user: Option<&Valu
     let preset = ShootPreset::from_name(&summary.preset).unwrap_or(ShootPreset::Mix);
     Lanes::resolve_with(
         preset,
-        false,
         &overrides_from(&stored_map(overrides)),
         &overrides_from(&stored_map(user)),
     )
@@ -251,7 +250,7 @@ pub fn facets_from_summary(summary: &Summary) -> Vec<&'static str> {
             "plate" => on("plates"),
             "make" => on("make_model"),
             "team" => on("sponsors"),
-            "person" => on("names") || on("faces") || on("people"),
+            "person" => on("people"),
             "subject" => on("animals"),
             "moment" => on("moments_detect"),
             _ => false,
@@ -445,16 +444,6 @@ mod tests {
             assert!(row.blocked, "{key}");
             assert_eq!(needs_label(&track, row), "needs Cars & bikes");
         }
-        let wedding = apply_overrides(
-            &summary("wedding"),
-            Some(&json!({ "faces": false })),
-            Some(&json!({})),
-        );
-        assert!(!is_on(&wedding, "names"));
-        assert_eq!(
-            needs_label(&wedding, wedding.row("names").unwrap()),
-            "needs Faces & eyes"
-        );
         // Switching the detector back restores what the album had.
         let back = apply_overrides(
             &summary("motorsport-track"),
@@ -489,7 +478,7 @@ mod tests {
     fn stored_overrides_are_read_leniently() {
         assert_eq!(
             overrides_of(Some(
-                &json!({ "vehicles": true, "faces": "yes", "bogus": false, "numbers": false })
+                &json!({ "vehicles": true, "people": "yes", "bogus": false, "numbers": false })
             )),
             map(json!({ "vehicles": true, "numbers": false }))
         );

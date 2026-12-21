@@ -169,7 +169,7 @@ static PORTRAIT_CHOICES: [Choice; 4] = [
     Choice {
         id: "portrait",
         title: "Portraits",
-        hint: "People and pets, faces on",
+        hint: "People and pets",
     },
     Choice {
         id: "portrait-group",
@@ -184,7 +184,7 @@ static PORTRAIT_CHOICES: [Choice; 4] = [
     Choice {
         id: "portrait-pets",
         title: "Pets",
-        hint: "Eyes, play and expression",
+        hint: "Play, poses and character",
     },
 ];
 
@@ -207,7 +207,7 @@ static EVENT_CHOICES: [Choice; 11] = [
     Choice {
         id: "wedding",
         title: "Weddings",
-        hint: "Couple, guests, expressions",
+        hint: "Couple, guests and candid moments",
     },
     Choice {
         id: "concert",
@@ -275,7 +275,7 @@ static MIXED_CHOICES: [Choice; 9] = [
     Choice {
         id: "wildlife-mammals",
         title: "Mammals",
-        hint: "Eyes, movement and behaviour",
+        hint: "Movement and behaviour",
     },
     Choice {
         id: "astro",
@@ -320,7 +320,7 @@ pub static WIZARD_GROUPS: [Group; 5] = [
         id: "portrait",
         title: "Portraits",
         category: "People",
-        hint: "People and pets, faces on",
+        hint: "People and pets",
         general_title: None,
         choices: &PORTRAIT_CHOICES,
     },
@@ -496,8 +496,8 @@ pub fn choice_title(id: &str) -> &'static str {
     choice_of(id).map(|choice| choice.title).unwrap_or("")
 }
 
-/// Motorsport types where riders, crew and a crowd are around the vehicles and
-/// faces stay off by default: the wizard asks who is in the pictures.
+/// Motorsport types where riders, crew and a crowd are around the vehicles:
+/// the wizard asks who is in the pictures.
 pub const PEOPLE_PRESETS: [&str; 9] = [
     "motorsport",
     "motorsport-track",
@@ -517,7 +517,7 @@ pub struct PeopleAnswer {
     pub hint: &'static str,
 }
 
-pub static PEOPLE_ANSWERS: [PeopleAnswer; 3] = [
+pub static PEOPLE_ANSWERS: [PeopleAnswer; 2] = [
     PeopleAnswer {
         id: "none",
         title: "Just the cars",
@@ -526,12 +526,7 @@ pub static PEOPLE_ANSWERS: [PeopleAnswer; 3] = [
     PeopleAnswer {
         id: "around",
         title: "Pit lane, paddock and crowd",
-        hint: "Finds people, but leaves faces alone. The usual choice.",
-    },
-    PeopleAnswer {
-        id: "faces",
-        title: "Drivers and crew too",
-        hint: "Find faces and eyes, and suggest names.",
+        hint: "Finds people around the cars. The usual choice.",
     },
 ];
 
@@ -542,7 +537,6 @@ pub fn read_label(key: &str) -> &'static str {
         "plates" => tx("Number plates"),
         "make_model" => tx("Make and model"),
         "sponsors" => tx("Sponsors and livery"),
-        "names" => tx("Names, from faces"),
         _ => "",
     }
 }
@@ -639,8 +633,7 @@ pub fn prefilled_reads(selected: &[&str], people: &Map<String, Value>) -> Map<St
     on
 }
 
-/// Which of the chosen types a reader can do anything for: a plate needs a car,
-/// a name needs a face.
+/// Which of the chosen types a reader can do anything for: a plate needs a car.
 pub fn reader_applies<'a>(
     selected: &'a [&'a str],
     key: &str,
@@ -661,14 +654,8 @@ fn people_switches(preset: &str, answer: Option<&Value>) -> Map<String, Value> {
     if !PEOPLE_PRESETS.contains(&preset) {
         return out;
     }
-    match answer.and_then(Value::as_str) {
-        Some("none") => {
-            out.insert("people".into(), Value::Bool(false));
-        }
-        Some("faces") => {
-            out.insert("faces".into(), Value::Bool(true));
-        }
-        _ => {}
+    if answer.and_then(Value::as_str) == Some("none") {
+        out.insert("people".into(), Value::Bool(false));
     }
     out
 }
@@ -833,8 +820,6 @@ pub fn answers_from_profile(profile: Option<&Value>) -> WizardBack {
         let set = profile_defaults(Some(&Value::Object(p.clone())), preset);
         let answer = if set.get("people") == Some(&Value::Bool(false)) {
             "none"
-        } else if set.get("faces") == Some(&Value::Bool(true)) {
-            "faces"
         } else {
             "around"
         };
@@ -1220,7 +1205,7 @@ mod tests {
             "shoots": ["time-lapse", "motorsport-track"],
             "blur": "strict",
             "all": { "moments_rank": false, "evening": true },
-            "presets": { "time-lapse": { "faces": true, "plates": false }, "motorsport-track": { "plates": false } },
+            "presets": { "time-lapse": { "future_switch": true, "plates": false }, "motorsport-track": { "plates": false } },
             "exposure": { "bias": 1 },
         });
         let merged = build_profile(&answers(&["wedding"]), Some(&stored));
@@ -1231,7 +1216,7 @@ mod tests {
         // Unknown presets are untouched.
         assert_eq!(
             merged["presets"]["time-lapse"],
-            json!({ "faces": true, "plates": false })
+            json!({ "future_switch": true, "plates": false })
         );
         // A known type the photographer removed loses its entry.
         assert_eq!(merged["presets"].get("motorsport-track"), None);
@@ -1255,7 +1240,7 @@ mod tests {
             "done": true,
             "default_preset": "time-lapse",
             "shoots": ["time-lapse", "motorsport-track"],
-            "presets": { "time-lapse": { "faces": true }, "night-sky": { "plates": 1 } },
+            "presets": { "time-lapse": { "future_switch": true }, "night-sky": { "plates": 1 } },
             "all": { "evening": true },
         });
         let merged = build_profile(&answers(&[]), Some(&stored));
@@ -1263,7 +1248,7 @@ mod tests {
         assert_eq!(merged["default_preset"], json!("time-lapse"));
         assert_eq!(
             merged["presets"],
-            json!({ "time-lapse": { "faces": true }, "night-sky": { "plates": 1 } })
+            json!({ "time-lapse": { "future_switch": true }, "night-sky": { "plates": 1 } })
         );
         assert_eq!(merged["all"], json!({ "evening": true }));
         assert_eq!(merged["done"], json!(true));
@@ -1291,7 +1276,7 @@ mod tests {
     }
 
     #[test]
-    fn who_is_in_the_pictures_sets_faces_and_people_for_that_motorsport_type_only() {
+    fn who_is_in_the_pictures_sets_people_for_that_motorsport_type_only() {
         let selected = [
             "motorsport-track",
             "motorsport-rally",
@@ -1302,19 +1287,17 @@ mod tests {
             &WizardAnswers {
                 selected: selected.to_vec(),
                 people: map(json!({
-                    "motorsport-track": "faces",
+                    "motorsport-track": "around",
                     "motorsport-rally": "none",
                     "motorsport-burnouts": "around",
-                    "wedding": "faces",
+                    "wedding": "none",
                 })),
                 ..answers(&[])
             },
             None,
         );
-        assert_eq!(
-            profile["presets"]["motorsport-track"],
-            json!({ "faces": true })
-        );
+        // The type's own default: nothing stored when people stay on.
+        assert_eq!(profile["presets"].get("motorsport-track"), None);
         assert_eq!(
             profile["presets"]["motorsport-rally"],
             json!({ "people": false })
@@ -1325,23 +1308,14 @@ mod tests {
     }
 
     #[test]
-    fn faces_at_motorsport_are_off_until_asked_for_and_people_stay_on() {
+    fn people_at_motorsport_stay_on_by_default() {
         for id in [
             "motorsport-track",
             "motorsport-rally",
             "motorsport-burnouts",
         ] {
             assert!(is_on(&shots(id), "people"), "{id}");
-            assert!(!is_on(&shots(id), "faces"), "{id}");
         }
-        assert!(is_on(
-            &apply_overrides(
-                &shots("motorsport-track"),
-                Some(&json!({ "faces": true })),
-                Some(&json!({}))
-            ),
-            "names"
-        ));
     }
 
     #[test]
@@ -1356,32 +1330,32 @@ mod tests {
         for id in added {
             assert!(PEOPLE_PRESETS.contains(&id), "{id}");
             assert!(is_on(&shots(id), "people"), "{id}");
-            assert!(!is_on(&shots(id), "faces"), "{id}");
         }
-        // The face answer stores the same switch the older motorsport types store.
+        // The answer stores the same people switch the older motorsport types store.
         assert_eq!(
             build_profile(
                 &WizardAnswers {
                     selected: vec!["motorsport-drift"],
-                    people: map(json!({ "motorsport-drift": "faces" })),
+                    people: map(json!({ "motorsport-drift": "none" })),
                     ..answers(&[])
                 },
                 None
             )["presets"]["motorsport-drift"],
-            json!({ "faces": true })
+            json!({ "people": false })
         );
         assert_eq!(
             build_profile(
                 &WizardAnswers {
                     selected: vec!["motorsport-bike-road"],
-                    people: map(json!({ "motorsport-bike-road": "none" })),
+                    people: map(json!({ "motorsport-bike-road": "around" })),
                     ..answers(&[])
                 },
                 None
-            )["presets"]["motorsport-bike-road"],
-            json!({ "people": false })
+            )
+            .get("presets"),
+            None
         );
-        // The meets keep faces on, so they are not asked.
+        // The meets always find people, so they are not asked.
         assert!(!PEOPLE_PRESETS.contains(&"motorsport-meet"));
         assert!(!PEOPLE_PRESETS.contains(&"motorsport-bike-meet"));
     }
@@ -1392,8 +1366,6 @@ mod tests {
         let on = prefilled_reads(&selected, &Map::new());
         assert_eq!(on["numbers"], json!(true));
         assert_eq!(on["plates"], json!(true));
-        // Names are on for a wedding, and for track days only once faces are on.
-        assert_eq!(on["names"], json!(true));
         // Nothing touched: nothing saved beyond the done mark and the types.
         assert_eq!(
             build_profile(&answers(&selected), None).get("presets"),
@@ -1427,42 +1399,6 @@ mod tests {
         assert_eq!(
             plates_on["presets"]["motorsport"],
             json!({ "plates": true })
-        );
-        // Names off at a wedding.
-        let names_off = build_profile(
-            &WizardAnswers {
-                reads: map(json!({ "names": false })),
-                ..answers(&selected)
-            },
-            None,
-        );
-        assert_eq!(names_off["presets"]["wedding"], json!({ "names": false }));
-    }
-
-    #[test]
-    fn names_need_faces_unchecking_or_checking_them_where_faces_are_off_does_nothing() {
-        let around = build_profile(
-            &WizardAnswers {
-                selected: vec!["motorsport-track"],
-                people: map(json!({ "motorsport-track": "around" })),
-                reads: map(json!({ "names": true })),
-                ..answers(&[])
-            },
-            None,
-        );
-        assert_eq!(around.get("presets"), None);
-        let faces = build_profile(
-            &WizardAnswers {
-                selected: vec!["motorsport-track"],
-                people: map(json!({ "motorsport-track": "faces" })),
-                reads: map(json!({ "names": false })),
-                ..answers(&[])
-            },
-            None,
-        );
-        assert_eq!(
-            faces["presets"]["motorsport-track"],
-            json!({ "faces": true, "names": false })
         );
     }
 
@@ -1540,43 +1476,43 @@ mod tests {
     #[test]
     fn a_types_own_switch_wins_over_the_one_for_every_type() {
         let profile = json!({
-            "all": { "faces": false, "moments_rank": false },
-            "presets": { "wedding": { "faces": true } },
+            "all": { "people": false, "moments_rank": false },
+            "presets": { "wedding": { "people": true } },
         });
         assert_eq!(
             profile_defaults(Some(&profile), "wedding"),
-            map(json!({ "faces": true, "moments_rank": false }))
+            map(json!({ "people": true, "moments_rank": false }))
         );
         assert_eq!(
             profile_defaults(Some(&profile), "portrait"),
-            map(json!({ "faces": false, "moments_rank": false }))
+            map(json!({ "people": false, "moments_rank": false }))
         );
     }
 
     #[test]
     fn the_album_override_beats_the_profile_default_beats_the_type_policy() {
-        let base = shots("motorsport-track");
-        let faces = |summary: &Summary| summary.row("faces").unwrap().clone();
-        assert!(!faces(&apply_overrides(&base, None, None)).on);
-        let mine = apply_overrides(&base, None, Some(&json!({ "faces": true })));
-        assert!(faces(&mine).on);
+        let base = shots("property-listing");
+        let people = |summary: &Summary| summary.row("people").unwrap().clone();
+        assert!(!people(&apply_overrides(&base, None, None)).on);
+        let mine = apply_overrides(&base, None, Some(&json!({ "people": true })));
+        assert!(people(&mine).on);
         // Clearing the album's switch goes back to the profile's default.
-        assert!(faces(&mine).default);
-        assert!(!faces(&mine).overridden);
+        assert!(people(&mine).default);
+        assert!(!people(&mine).overridden);
         // The album's own override wins both ways.
         assert!(
-            !faces(&apply_overrides(
+            !people(&apply_overrides(
                 &base,
-                Some(&json!({ "faces": false })),
-                Some(&json!({ "faces": true }))
+                Some(&json!({ "people": false })),
+                Some(&json!({ "people": true }))
             ))
             .on
         );
         assert!(
-            faces(&apply_overrides(
+            people(&apply_overrides(
                 &shots("portrait"),
-                Some(&json!({ "faces": true })),
-                Some(&json!({ "faces": false }))
+                Some(&json!({ "people": true })),
+                Some(&json!({ "people": false }))
             ))
             .on
         );
@@ -1587,7 +1523,7 @@ mod tests {
         let chosen = ["motorsport-track", "sport-field", "wedding"];
         let first = WizardAnswers {
             selected: chosen.to_vec(),
-            people: map(json!({ "motorsport-track": "faces" })),
+            people: map(json!({ "motorsport-track": "none" })),
             reads: map(json!({ "plates": false })),
             blur: Some("strict"),
             moments_rank: false,
@@ -1596,7 +1532,7 @@ mod tests {
         let back = answers_from_profile(Some(&profile));
         assert_eq!(back.selected, chosen);
         assert_eq!(back.default_id.as_deref(), Some("motorsport-track"));
-        assert_eq!(back.people["motorsport-track"], json!("faces"));
+        assert_eq!(back.people["motorsport-track"], json!("none"));
         assert_eq!(back.reads["plates"], json!(false));
         assert_eq!(back.blur.as_deref(), Some("strict"));
         assert!(!back.moments_rank);
@@ -1622,7 +1558,7 @@ mod tests {
         let profile = Value::Object(build_profile(
             &WizardAnswers {
                 selected: vec!["motorsport-track", "wedding"],
-                people: map(json!({ "motorsport-track": "faces" })),
+                people: map(json!({ "motorsport-track": "around" })),
                 blur: Some("strict"),
                 ..answers(&[])
             },
@@ -1631,13 +1567,12 @@ mod tests {
         let lines = summary_lines(Some(&profile));
         let track = &lines[0];
         assert_eq!(track.title, "Track days");
-        assert!(track.looks.contains(&"faces & eyes".to_string()));
         assert!(track.looks.contains(&"people".to_string()));
         assert!(track.reads.contains(&"race numbers".to_string()));
         assert_eq!(track.blur, "strict");
         let wedding = &lines[1];
         assert_eq!(wedding.title, "Weddings");
-        assert_eq!(wedding.reads, ["names (from faces)"]);
+        assert!(wedding.reads.is_empty(), "{:?}", wedding.reads);
         assert!(wedding.moments.contains("lets them help choose keepers"));
         let off = &summary_lines(Some(&Value::Object(build_profile(
             &WizardAnswers {

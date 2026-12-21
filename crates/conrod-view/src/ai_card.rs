@@ -22,7 +22,7 @@ fn arr_services(settings: &Settings, key: &str) -> Vec<Value> {
     }
 }
 
-/// One of the seven photo helpers, in reading order.
+/// One of the six photo helpers, in reading order.
 pub struct Helper {
     pub id: &'static str,
     pub title: &'static str,
@@ -32,7 +32,7 @@ pub struct Helper {
     pub capability: Option<&'static str>,
 }
 
-pub static HELPERS: [Helper; 7] = [
+pub static HELPERS: [Helper; 6] = [
     Helper {
         id: "cars-people",
         title: "Finds cars & people",
@@ -45,13 +45,6 @@ pub static HELPERS: [Helper; 7] = [
         title: "Checks sharpness",
         desc: "Flags soft photos and helps choose the sharpest frame in a burst.",
         keys: &["use_quality_score"],
-        capability: None,
-    },
-    Helper {
-        id: "faces",
-        title: "Finds faces",
-        desc: "Checks faces and closed eyes, so a blink can lower a portrait's rating.",
-        keys: &["include_people"],
         capability: None,
     },
     Helper {
@@ -108,10 +101,6 @@ static SHARPNESS: [SimpleControl; 1] = [SimpleControl {
     key: "use_quality_score",
     label: "Use an extra quality check to break ties",
 }];
-static FACES: [SimpleControl; 1] = [SimpleControl {
-    key: "include_people",
-    label: "Check faces and closed eyes",
-}];
 static PLATES: [SimpleControl; 1] = [SimpleControl {
     key: "read_plates",
     label: "Read number plates",
@@ -140,7 +129,6 @@ pub fn simple_controls(helper_id: &str) -> &'static [SimpleControl] {
     match helper_id {
         "cars-people" => &CARS_PEOPLE,
         "sharpness" => &SHARPNESS,
-        "faces" => &FACES,
         "plates" => &PLATES,
         "race-numbers" => &RACE_NUMBERS,
         "reads-cars" => &READS_CARS,
@@ -2893,8 +2881,6 @@ fn read_noun(word: &str) -> Option<&'static str> {
         "trucks" => "trucks",
         "buses" => "buses",
         "people" => "people",
-        "faces" => "faces",
-        "expressions" => "expressions",
         "pets" => "pets",
         "athletes" => "athletes",
         "ball" => "ball",
@@ -3287,14 +3273,13 @@ mod tests {
     }
 
     #[test]
-    fn the_card_is_exactly_seven_helpers_with_plain_names_and_real_setting_keys() {
-        assert_eq!(HELPERS.len(), 7);
+    fn the_card_is_exactly_six_helpers_with_plain_names_and_real_setting_keys() {
+        assert_eq!(HELPERS.len(), 6);
         assert_eq!(
             HELPERS.iter().map(|h| h.id).collect::<Vec<_>>(),
             [
                 "cars-people",
                 "sharpness",
-                "faces",
                 "plates",
                 "race-numbers",
                 "reads-cars",
@@ -3561,7 +3546,7 @@ mod tests {
     #[test]
     fn helper_view_off_is_quiet_ready_is_green_and_nothing_reads_not_installed() {
         let off = helper_view(
-            "faces",
+            "sharpness",
             &HelperFacts {
                 on: false,
                 ready: true,
@@ -3573,7 +3558,7 @@ mod tests {
             ("Off", "quiet", None, false)
         );
         let ready = helper_view(
-            "faces",
+            "sharpness",
             &HelperFacts {
                 on: true,
                 ready: true,
@@ -3874,14 +3859,14 @@ mod tests {
     fn helper_view_row_text_stays_plain() {
         let mut cases: Vec<(&str, HelperFacts)> = vec![
             (
-                "faces",
+                "sharpness",
                 HelperFacts {
                     on: false,
                     ..HelperFacts::default()
                 },
             ),
             (
-                "faces",
+                "sharpness",
                 HelperFacts {
                     on: true,
                     ready: true,

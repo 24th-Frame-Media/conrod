@@ -418,7 +418,7 @@ mod tests {
     fn a_blur_is_soft_and_other_reasons_keep_their_words() {
         assert_eq!(reason_word("Motion blur"), "soft");
         assert_eq!(reason_word("Out of focus (defocused)"), "soft");
-        assert_eq!(reason_word("Eyes closed"), "eyes closed");
+        assert_eq!(reason_word("Subject blocked"), "subject blocked");
     }
 
     #[test]
@@ -442,10 +442,10 @@ mod tests {
         assert_eq!(no_keeper_reason(&[None, None], true), "every frame soft");
         assert_eq!(
             no_keeper_reason(
-                &[Some("Eyes closed".into()), Some("Eyes closed".into())],
+                &[Some("Overexposed".into()), Some("Overexposed".into())],
                 false
             ),
-            "every frame eyes closed"
+            "every frame overexposed"
         );
         assert_eq!(no_keeper_reason(&[None, blur], false), "");
     }

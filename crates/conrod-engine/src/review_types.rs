@@ -83,10 +83,6 @@ pub struct ReviewFrame {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub level_verdict: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub eye_open_min: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub smile_max: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub buck_score: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub taste: Option<f64>,
@@ -146,7 +142,7 @@ pub struct ReviewFrame {
 ///
 /// The fields are in SQL order. The embedding is read for the cross-album
 /// match below and never serialised; the match it produced rides along in
-/// `known_match` or `known_person_match`.
+/// `known_match`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct ReviewDetection {
     pub id: i64,
@@ -214,8 +210,6 @@ pub struct ReviewDetection {
     pub framing_score: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub known_match: Option<KnownMatch>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub known_person_match: Option<KnownPersonMatch>,
 }
 
 /// A known car a detection resembles, as the inspector shows it.
@@ -239,20 +233,11 @@ pub struct KnownMatch {
     pub similarity: f64,
 }
 
-/// A known person a face detection resembles.
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
-pub struct KnownPersonMatch {
-    pub name: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub country: Option<String>,
-    pub similarity: f64,
-}
-
 /// The frames query, exactly as `desktop::review_payload` ran it.
-pub(crate) const FRAMES_SQL: &str = "SELECT i.id,i.path,i.status,i.thumb_path,i.preview_path,i.width,i.height,i.rating,i.rejected,i.picked,i.burst_key,i.dupe_key,i.error, COALESCE(i.stars,(SELECT max(d.stars) FROM detections d WHERE d.image_id=i.id)) AS manual_stars, COALESCE((SELECT max(d.burst_pick) FROM detections d WHERE d.image_id=i.id AND d.burst_pick=1), i.burst_pick) AS burst_pick, i.set_id,i.set_kind,i.moments,i.exposure_verdict,i.highlight_clip,i.shadow_clip,i.dark_frame,i.flaw,i.tilt_deg,i.converge_deg,i.level_verdict,i.eye_open_min,i.smile_max,i.buck_score,i.taste,i.comp_placement,i.comp_mode,i.comp_balance_x,i.comp_balance_y,i.comp_symmetry,i.comp_clutter,i.comp_lines,i.comp_subject_share,i.comp_at,i.af_x1,i.af_y1,i.af_x2,i.af_y2,i.af_sharpness,i.camera,i.lens,i.iso,i.file_size,i.exposure_time,i.exposure_bias,i.f_number,i.focal_length,i.focus_distance,i.taken_at,i.catalog_label FROM images i WHERE job_id=? AND COALESCE(i.copy_of,0)=0 AND COALESCE(i.visible,1)=1 ORDER BY path";
+pub(crate) const FRAMES_SQL: &str = "SELECT i.id,i.path,i.status,i.thumb_path,i.preview_path,i.width,i.height,i.rating,i.rejected,i.picked,i.burst_key,i.dupe_key,i.error, COALESCE(i.stars,(SELECT max(d.stars) FROM detections d WHERE d.image_id=i.id)) AS manual_stars, COALESCE((SELECT max(d.burst_pick) FROM detections d WHERE d.image_id=i.id AND d.burst_pick=1), i.burst_pick) AS burst_pick, i.set_id,i.set_kind,i.moments,i.exposure_verdict,i.highlight_clip,i.shadow_clip,i.dark_frame,i.flaw,i.tilt_deg,i.converge_deg,i.level_verdict,i.buck_score,i.taste,i.comp_placement,i.comp_mode,i.comp_balance_x,i.comp_balance_y,i.comp_symmetry,i.comp_clutter,i.comp_lines,i.comp_subject_share,i.comp_at,i.af_x1,i.af_y1,i.af_x2,i.af_y2,i.af_sharpness,i.camera,i.lens,i.iso,i.file_size,i.exposure_time,i.exposure_bias,i.f_number,i.focal_length,i.focus_distance,i.taken_at,i.catalog_label FROM images i WHERE job_id=? AND COALESCE(i.copy_of,0)=0 AND COALESCE(i.visible,1)=1 ORDER BY path";
 
 /// The detections query, exactly as `desktop::review_payload` ran it.
-pub(crate) const DETECTIONS_SQL: &str = "SELECT d.id,d.image_id,d.cls,d.crop_path,d.x1,d.y1,d.x2,d.y2,d.sharpness,d.panning,d.number,d.plate,d.cull_reason,d.attributes,d.burst_pick,d.region_type,d.reviewed,d.read_at,d.rejected,d.bystander,d.stars,d.group_key,d.group_size,d.group_agreement,d.embedding,d.rating,d.rating_verdict,d.sharp_end,d.quality,d.cut_sides,d.subject_frac,d.lead_room,d.framing_score FROM detections d JOIN images i ON i.id=d.image_id WHERE i.job_id=? AND COALESCE(i.copy_of,0)=0 AND COALESCE(i.visible,1)=1 ORDER BY d.image_id,d.id";
+pub(crate) const DETECTIONS_SQL: &str = "SELECT d.id,d.image_id,d.cls,d.crop_path,d.x1,d.y1,d.x2,d.y2,d.sharpness,d.panning,d.number,d.plate,d.cull_reason,d.attributes,d.burst_pick,d.region_type,d.reviewed,d.read_at,d.rejected,d.bystander,d.stars,d.group_key,d.group_size,d.group_agreement,d.embedding,d.rating,d.rating_verdict,d.sharp_end,d.quality,d.cut_sides,d.subject_frac,d.lead_room,d.framing_score FROM detections d JOIN images i ON i.id=d.image_id WHERE i.job_id=? AND COALESCE(i.copy_of,0)=0 AND COALESCE(i.visible,1)=1 AND COALESCE(d.region_type,'vehicle') NOT IN ('face','eye') ORDER BY d.image_id,d.id";
 
 /// A text column, empty as absent (what `rows_compact` did on the wire).
 fn text(row: &Row<'_>, name: &str) -> rusqlite::Result<Option<String>> {
@@ -291,8 +276,6 @@ impl ReviewFrame {
             tilt_deg: row.get("tilt_deg")?,
             converge_deg: row.get("converge_deg")?,
             level_verdict: text(row, "level_verdict")?,
-            eye_open_min: row.get("eye_open_min")?,
-            smile_max: row.get("smile_max")?,
             buck_score: row.get("buck_score")?,
             taste: row.get("taste")?,
             comp_placement: row.get("comp_placement")?,
@@ -362,41 +345,18 @@ impl ReviewDetection {
             lead_room: row.get("lead_room")?,
             framing_score: row.get("framing_score")?,
             known_match: None,
-            known_person_match: None,
         })
     }
 }
 
-/// Attach the best known-car match to each vehicle detection, and the best
-/// known-person match to each face: the same rule the old Value pass used.
-pub(crate) fn attach_known(
-    detections: &mut [ReviewDetection],
-    known: &[KnownMatchCandidate],
-    people: &[KnownPersonCandidate],
-) {
+/// Attach the best known-car match to each vehicle detection: the same rule
+/// the old Value pass used.
+pub(crate) fn attach_known(detections: &mut [ReviewDetection], known: &[KnownMatchCandidate]) {
     for detection in detections {
         let Some(vector) = detection.embedding.as_deref().and_then(similarity::unpack) else {
             continue;
         };
-        let is_face = detection.region_type.as_deref() == Some("face");
-        if is_face {
-            if let Some((score, person)) = best(people, &vector, |_candidate| {
-                // SFace faces match at its own threshold; an older DINOv2
-                // one must be near-identical.
-                if vector.len() == conrod_vision::faces::IDENTITY_DIM {
-                    f64::from(conrod_vision::faces::SAME_PERSON)
-                } else {
-                    0.97
-                }
-            }) {
-                detection.known_person_match = Some(KnownPersonMatch {
-                    name: person.0.name.clone(),
-                    country: person.0.country.clone(),
-                    similarity: rounded(score),
-                });
-            }
-        } else if let Some((score, car)) = best(known, &vector, |_| conrod_core::grouping::SAME_CAR)
-        {
+        if let Some((score, car)) = best(known, &vector, |_| conrod_core::grouping::SAME_CAR) {
             detection.known_match = Some(KnownMatch {
                 similarity: rounded(score),
                 ..car.0.clone()
@@ -407,9 +367,6 @@ pub(crate) fn attach_known(
 
 /// A known car and its fingerprint, read once for the whole album.
 pub(crate) struct KnownMatchCandidate(pub KnownMatch, pub Vec<f32>);
-
-/// A known person and their fingerprint.
-pub(crate) struct KnownPersonCandidate(pub KnownPersonMatch, pub Vec<f32>);
 
 /// The highest-scoring candidate over `threshold`, same score wins by position.
 fn best<'a, T>(
@@ -436,12 +393,6 @@ trait HasVector {
 }
 
 impl HasVector for KnownMatchCandidate {
-    fn vector(&self) -> &[f32] {
-        &self.1
-    }
-}
-
-impl HasVector for KnownPersonCandidate {
     fn vector(&self) -> &[f32] {
         &self.1
     }
@@ -475,42 +426,22 @@ mod tests {
             similarity::unpack(row["embedding"].as_str()?).map(|vector| (row, vector))
         })
         .collect();
-        let people: Vec<(Value, Vec<f32>)> =
-            rows(db, "SELECT name,country,embedding FROM known_people", [])
-                .unwrap()
-                .into_iter()
-                .filter_map(|row| {
-                    similarity::unpack(row["embedding"].as_str()?).map(|vector| (row, vector))
-                })
-                .collect();
         for detection in &mut detections {
             if let Some(vector) = detection["embedding"].as_str().and_then(similarity::unpack) {
-                let is_face = detection["region_type"].as_str() == Some("face");
-                let candidates = if is_face { &people } else { &known };
-                let threshold = if is_face && vector.len() == conrod_vision::faces::IDENTITY_DIM {
-                    f64::from(conrod_vision::faces::SAME_PERSON)
-                } else if is_face {
-                    0.97
-                } else {
-                    conrod_core::grouping::SAME_CAR
-                };
-                let best = candidates
+                let best = known
                     .iter()
                     .filter(|(_, candidate)| candidate.len() == vector.len())
                     .filter_map(|(item, candidate)| {
                         let score = similarity::nearness(&vector, candidate);
-                        (f64::from(score) >= threshold).then_some((score, item))
+                        (f64::from(score) >= conrod_core::grouping::SAME_CAR)
+                            .then_some((score, item))
                     })
                     .max_by(|a, b| a.0.total_cmp(&b.0));
                 if let Some((score, item)) = best {
                     let mut item = item.clone();
                     item.as_object_mut().map(|v| v.remove("embedding"));
                     item["similarity"] = json!((score * 1000.0).round() / 1000.0);
-                    detection[if is_face {
-                        "known_person_match"
-                    } else {
-                        "known_match"
-                    }] = item;
+                    detection["known_match"] = item;
                 }
             }
             detection.as_object_mut().map(|d| d.remove("embedding"));
@@ -698,7 +629,11 @@ mod tests {
         let (path, db) = fixture();
         let payload = review_payload_typed(&db, 1).unwrap();
         assert_eq!(payload.frames.len(), 2, "the hidden copy stays out");
-        assert_eq!(payload.detections.len(), 2);
+        assert_eq!(
+            payload.detections.len(),
+            1,
+            "the legacy face row and hidden copy stay out"
+        );
         let json = serde_json::to_value(&payload).unwrap();
         assert!(
             json["detections"][0].get("embedding").is_none(),
@@ -707,10 +642,6 @@ mod tests {
         assert_eq!(
             json["detections"][0]["known_match"]["plate"],
             json!("ABC123")
-        );
-        assert_eq!(
-            json["detections"][1]["known_person_match"]["name"],
-            json!("Ana")
         );
         drop(db);
         let _ = std::fs::remove_file(path);

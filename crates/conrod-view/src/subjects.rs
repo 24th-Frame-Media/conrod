@@ -170,7 +170,7 @@ mod tests {
     fn overridden(preset: ShootPreset, feature: Feature) -> Lanes {
         let mut overrides = Overrides::default();
         overrides.set(feature, Some(false));
-        Lanes::resolve(preset, false, &overrides)
+        Lanes::resolve(preset, &overrides)
     }
 
     #[test]

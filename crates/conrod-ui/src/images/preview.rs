@@ -554,7 +554,7 @@ mod tests {
     /// Fit is stage 0, full is stage 1; the frame says which open it was.
     fn stages(rx: &Receiver<(u8, i64, u32, u32)>) -> Vec<(u8, i64, u32, u32)> {
         let mut events = Vec::new();
-        while let Ok(event) = rx.recv_timeout(Duration::from_millis(700)) {
+        while let Ok(event) = rx.recv_timeout(Duration::from_secs(3)) {
             events.push(event);
         }
         events

@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Adapted from greycard crates/greycard-slint/ui/app.slint @0f3e037
 
-//! The frameless window's chrome: the title strip's double-click maximize, the
-//! edge resize and the maximize toggle, through winit's own window where
-//! Slint's backend exposes it; the theme toggle; and the helper that reports
-//! the window's maximized state back to the title bar. The strip's drag itself
-//! is Slint's `WindowMoveArea` (`ui/panel/titlebar.slint`), which asks the
-//! backend to move the window; starting the move from a press-side callback
-//! here is what L73 removed, because on Wayland the compositor's move grab
-//! takes the pointer device away and the release never comes back, leaving
-//! the pressing TouchArea's mouse grab stuck on for good.
+//! The frameless window's chrome: the title strip's double-click maximize,
+//! the maximize toggle and the window commands; the theme toggle; and the
+//! helper that reports the window's maximized state back to the title bar.
+//! The edge resize is Slint's own `resize-border-width` on the Window: the
+//! winit backend handles it before Slint input dispatch, so it never leaves a
+//! TouchArea holding the pointer grab on Wayland. The strip's drag itself is
+//! Slint's `WindowMoveArea` (`ui/panel/titlebar.slint`), which asks the backend
+//! to move the window; starting the move from a press-side callback here is
+//! what L73 removed, because on Wayland the compositor's move grab takes the
+//! pointer device away and the release never comes back, leaving the pressing
+//! TouchArea's mouse grab stuck on for good.
 //!
 //! The callbacks come from `ui/panel/titlebar.slint` and are forwarded by the
 //! window (`ui/app.slint`). A backend with no winit window (the headless test
@@ -69,13 +71,6 @@ pub fn install(app: &App) {
         });
     }
     {
-        let weak = app.as_weak();
-        app.on_resize_window(move |direction| {
-            let Some(app) = weak.upgrade() else { return };
-            resize(&app, direction);
-        });
-    }
-    {
         // The toggle flips the dark theme last chosen in Settings (Charcoal by
         // default) with Light; a selection made in Settings later is picked up
         // on the next toggle, because the current name is read each time.
@@ -109,11 +104,6 @@ pub fn install(app: &App) {
                 WindowEvent::Resized(_) => {
                     if let Some(app) = weak.upgrade() {
                         sync_maximized(&app);
-                    }
-                }
-                WindowEvent::Focused(false) | WindowEvent::CursorLeft { .. } => {
-                    if let Some(app) = weak.upgrade() {
-                        pulse_edge_reset(&app);
                     }
                 }
                 _ => {}
@@ -240,40 +230,6 @@ pub fn maximized(app: &App) -> bool {
 /// Report the window's maximized state back to the title bar.
 pub fn sync_maximized(app: &App) {
     app.global::<Chrome>().set_maximized(maximized(app));
-}
-
-/// Briefly disable `WindowEdges`'s `EdgeCell` `TouchArea`s and re-enable them
-/// on the next event-loop tick so Slint drops any lingering pointer grab after
-/// Wayland takes the pointer device for a compositor resize.
-fn pulse_edge_reset(app: &App) {
-    app.global::<Chrome>().set_edge_reset(true);
-    let weak = app.as_weak();
-    let _ = slint::invoke_from_event_loop(move || {
-        if let Some(app) = weak.upgrade() {
-            app.global::<Chrome>().set_edge_reset(false);
-        }
-    });
-}
-
-/// One edge or corner: 0..7 clockwise from the north-west, the numbering
-/// `WindowEdges` raises.
-fn resize(app: &App, direction: i32) {
-    use slint::winit_030::winit::window::ResizeDirection;
-    use slint::winit_030::WinitWindowAccessor;
-    let edge = match direction {
-        0 => ResizeDirection::North,
-        1 => ResizeDirection::NorthEast,
-        2 => ResizeDirection::East,
-        3 => ResizeDirection::SouthEast,
-        4 => ResizeDirection::South,
-        5 => ResizeDirection::SouthWest,
-        6 => ResizeDirection::West,
-        _ => ResizeDirection::NorthWest,
-    };
-    let _ = app.window().with_winit_window(|window| {
-        let _ = window.drag_resize_window(edge);
-    });
-    pulse_edge_reset(app);
 }
 
 /// Close the window and end the run, the same end the title bar's Close button
@@ -434,6 +390,56 @@ mod tests {
         )
         .count();
         assert_eq!(controls, 1, "the window controls are one named group");
+    }
+
+    /// A lost release at the window edge (as a compositor resize grab can
+    /// cause) must not leave a Slint TouchArea holding the pointer grab and
+    /// swallowing the title bar's window controls.
+    #[test]
+    fn window_controls_stay_clickable_after_a_lost_edge_press() {
+        use i_slint_backend_testing::ElementHandle;
+        use slint::platform::{PointerEventButton, WindowEvent};
+        use slint::LogicalPosition;
+        use std::cell::Cell;
+        use std::rc::Rc;
+
+        let app = crate::testing::window();
+        app.window().set_size(slint::LogicalSize::new(1440.0, 920.0));
+        let counts = Rc::new([Cell::new(0), Cell::new(0), Cell::new(0)]);
+        let maximise = counts.clone();
+        app.on_maximize_toggle(move || maximise[0].set(maximise[0].get() + 1));
+        let minimise = counts.clone();
+        app.on_minimise(move || minimise[1].set(minimise[1].get() + 1));
+        let close = counts.clone();
+        app.on_close_window(move || close[2].set(close[2].get() + 1));
+
+        let position = LogicalPosition::new(720.0, 1.0);
+        app.window().dispatch_event(WindowEvent::PointerMoved { position });
+        app.window().dispatch_event(WindowEvent::PointerPressed {
+            position,
+            button: PointerEventButton::Left,
+        });
+
+        for (index, label) in ["Maximise", "Minimise", "Close"].into_iter().enumerate() {
+            let item = ElementHandle::find_by_accessible_label(&app, label).next().unwrap();
+            let at = item.absolute_position();
+            let size = item.size();
+            let position = LogicalPosition::new(at.x + size.width / 2.0, at.y + size.height / 2.0);
+            for event in [
+                WindowEvent::PointerMoved { position },
+                WindowEvent::PointerPressed {
+                    position,
+                    button: PointerEventButton::Left,
+                },
+                WindowEvent::PointerReleased {
+                    position,
+                    button: PointerEventButton::Left,
+                },
+            ] {
+                app.window().dispatch_event(event);
+            }
+            assert_eq!(counts[index].get(), 1, "{label} took the click after the lost edge press");
+        }
     }
 
     #[test]

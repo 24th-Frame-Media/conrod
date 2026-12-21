@@ -30,10 +30,6 @@ export global Chrome {
     /// Whether the window is maximized, which switches the middle window
     /// button between Maximise and Restore.
     in-out property <bool> maximized: false;
-    /// Briefly pulsed true after handing off a resize drag to the compositor
-    /// (and on focus loss / cursor leave) so `EdgeCell`'s `TouchArea` drops
-    /// its internal pointer grab on Wayland where no release event returns.
-    in-out property <bool> edge-reset: false;
 }
 
 /// The title strip. `crumbs` is the path the host is on; only a crumb before
@@ -484,105 +480,5 @@ export component TitleBar inherits Rectangle {
         width: parent.width * (clamp(root.progress, 0.0, 100.0) / 100.0);
         height: 1px;
         background: Theme.accent;
-    }
-}
-
-/// One edge cell of the resize border. Starts the compositor resize directly
-/// on left-button press; `chrome.rs` immediately pulses `Chrome.edge-reset`
-/// so Slint drops this `TouchArea`'s internal pointer grab when Wayland takes
-/// the pointer device away without sending a release/cancel back.
-component EdgeCell inherits TouchArea {
-    in property <int> direction;
-    callback go(int);
-    enabled: !Chrome.edge-reset;
-    pointer-event(e) => {
-        if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
-            root.go(root.direction);
-        }
-    }
-}
-
-/// The frameless window's resize border: 4 px round the window, each edge and
-/// corner with its own cursor and its own direction for `drag_resize_window`,
-/// numbered 0..7 clockwise from the north-west as the spike proved. It covers
-/// the window so the edge cells are on top of whatever the page draws; only
-/// the cells take presses.
-export component WindowEdges inherits Rectangle {
-    callback resize-window(int);
-    width: 100%;
-    height: 100%;
-    background: transparent;
-
-    EdgeCell {
-        x: 4px;
-        y: 0;
-        width: parent.width - 8px;
-        height: 4px;
-        mouse-cursor: n-resize;
-        direction: 0;
-        go(d) => { root.resize-window(d); }
-    }
-    EdgeCell {
-        x: parent.width - 4px;
-        y: 0;
-        width: 4px;
-        height: 4px;
-        mouse-cursor: ne-resize;
-        direction: 1;
-        go(d) => { root.resize-window(d); }
-    }
-    EdgeCell {
-        x: parent.width - 4px;
-        y: 4px;
-        width: 4px;
-        height: parent.height - 8px;
-        mouse-cursor: e-resize;
-        direction: 2;
-        go(d) => { root.resize-window(d); }
-    }
-    EdgeCell {
-        x: parent.width - 4px;
-        y: parent.height - 4px;
-        width: 4px;
-        height: 4px;
-        mouse-cursor: se-resize;
-        direction: 3;
-        go(d) => { root.resize-window(d); }
-    }
-    EdgeCell {
-        x: 4px;
-        y: parent.height - 4px;
-        width: parent.width - 8px;
-        height: 4px;
-        mouse-cursor: s-resize;
-        direction: 4;
-        go(d) => { root.resize-window(d); }
-    }
-    EdgeCell {
-        x: 0;
-        y: parent.height - 4px;
-        width: 4px;
-        height: 4px;
-        mouse-cursor: sw-resize;
-        direction: 5;
-        go(d) => { root.resize-window(d); }
-    }
-    EdgeCell {
-        x: 0;
-        y: 4px;
-        width: 4px;
-        height: parent.height - 8px;
-        mouse-cursor: w-resize;
-        direction: 6;
-        go(d) => { root.resize-window(d); }
-    }
-    EdgeCell {
-        x: 0;
-        y: 0;
-        width: 4px;
-        height: 4px;
-        mouse-cursor: nw-resize;
-        direction: 7;
-        go(d) => { root.resize-window(d); }
     }
 }

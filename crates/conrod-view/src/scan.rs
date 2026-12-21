@@ -12,11 +12,10 @@ use crate::types::{
 /// something else. Identify runs as three first-class stages in order (OCR →
 /// DECISION → VISION) before group/pick; the legacy single `identify` id is
 /// rendered as an unknown stage for older snapshots.
-pub const STAGE_ORDER: [&str; 9] = [
+pub const STAGE_ORDER: [&str; 8] = [
     "read",
     "detect",
     "sharpness",
-    "faces",
     "identify:ocr",
     "identify:decision",
     "identify:vision",
@@ -566,11 +565,11 @@ pub fn percent(done: f64, total: f64) -> i64 {
 }
 
 /// The summary card's line: `3,061 frames · 412 bursts · 286 suggested keepers
-/// · 640 soft · 12 closed eyes`.
+/// · 640 soft`.
 pub fn summary_line(total: f64, found: Option<&ScanFound>) -> String {
     let n = |v: f64| crate::i18n::fmt_number(v.max(0.0).round());
     let found = found.cloned().unwrap_or_default();
-    let mut parts = vec![
+    let parts = vec![
         if total == 1.0 {
             t("1 frame", None, None)
         } else {
@@ -602,19 +601,6 @@ pub fn summary_line(total: f64, found: Option<&ScanFound>) -> String {
             None,
         ),
     ];
-    if found.closed_eyes > 0 {
-        parts.push(t(
-            "{n} closed {eyes}",
-            Some(&[
-                ("n", crate::i18n::fmt_number(found.closed_eyes as f64)),
-                (
-                    "eyes",
-                    tn("eye", "eyes", found.closed_eyes as f64, None, None),
-                ),
-            ]),
-            None,
-        ));
-    }
     parts.join(" · ")
 }
 
@@ -643,7 +629,7 @@ pub const WORKER_POOLS: [WorkerPool; 4] = [
         id: "cull",
         key: "workers",
         label: "Frames",
-        hint: "The pipeline: read to faces",
+        hint: "The pipeline: read to sharpness",
     },
     WorkerPool {
         id: "detect",
@@ -705,14 +691,14 @@ mod tests {
             st("pick"),
             st("read"),
             st("mystery"),
-            st("faces"),
+            st("sharpness"),
             st("detect"),
         ];
         let ids: Vec<String> = order_stages(Some(&stages))
             .into_iter()
             .map(|s| s.id)
             .collect();
-        assert_eq!(ids, ["read", "detect", "faces", "pick", "mystery"]);
+        assert_eq!(ids, ["read", "detect", "sharpness", "pick", "mystery"]);
         assert_eq!(order_stages(None), Vec::<PipelineStage>::new());
     }
 
@@ -761,7 +747,7 @@ mod tests {
             stage_status(Some(&PipelineStage {
                 total: 0,
                 workers_total: 0,
-                ..st("faces")
+                ..st("sharpness")
             })),
             "off",
             "no workers and nothing to do: not part of this shoot"
@@ -796,7 +782,7 @@ mod tests {
             PipelineStage {
                 total: 0,
                 workers_total: 0,
-                ..st("faces")
+                ..st("sharpness")
             },
             PipelineStage {
                 done: 10,
@@ -879,7 +865,7 @@ mod tests {
             },
             PipelineStage {
                 done: 118,
-                ..big("faces")
+                ..big("sharpness")
             },
         ];
         assert_eq!(bottleneck(Some(&jam), None, 3), Some("detect".to_string()));
@@ -1091,7 +1077,7 @@ mod tests {
             PipelineStage {
                 total: 0,
                 workers_total: 0,
-                ..st("faces")
+                ..st("sharpness")
             },
         ];
         assert!(
@@ -1277,7 +1263,7 @@ mod tests {
                 &PipelineStage {
                     workers_total: 3,
                     workers_busy: 1,
-                    ..st("faces")
+                    ..st("sharpness")
                 },
                 Some(&workers)
             ),
@@ -1627,11 +1613,10 @@ mod tests {
                     bursts: 412,
                     keepers: 286,
                     soft: 640,
-                    closed_eyes: 12,
                     ..Default::default()
                 })
             ),
-            "3,061 frames · 412 bursts · 286 suggested keepers · 640 soft · 12 closed eyes"
+            "3,061 frames · 412 bursts · 286 suggested keepers · 640 soft"
         );
         assert_eq!(
             summary_line(
@@ -1640,7 +1625,6 @@ mod tests {
                     bursts: 1,
                     keepers: 1,
                     soft: 0,
-                    closed_eyes: 0,
                     ..Default::default()
                 })
             ),

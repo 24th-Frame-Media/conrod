@@ -5,8 +5,8 @@ use crate::err;
 use crate::lock;
 use crate::now;
 use crate::review_types::{
-    attach_known, KnownMatch, KnownMatchCandidate, KnownPersonCandidate, KnownPersonMatch,
-    ReviewDetection, ReviewFrame, ReviewPayload, DETECTIONS_SQL, FRAMES_SQL,
+    attach_known, KnownMatch, KnownMatchCandidate, ReviewDetection, ReviewFrame, ReviewPayload,
+    DETECTIONS_SQL, FRAMES_SQL,
 };
 use crate::{FrameResult, Scan};
 use conrod_core::{
@@ -471,8 +471,7 @@ pub fn review_payload_typed(db: &Connection, job: i64) -> Result<ReviewPayload> 
         .collect::<rusqlite::Result<Vec<_>>>()
         .map_err(err)?;
     let known = known_candidates(db)?;
-    let people = person_candidates(db)?;
-    attach_known(&mut detections, &known, &people);
+    attach_known(&mut detections, &known);
     Ok(ReviewPayload {
         frames,
         detections,
@@ -515,34 +514,6 @@ fn known_candidates(db: &Connection) -> Result<Vec<KnownMatchCandidate>> {
         .into_iter()
         .filter_map(|(car, embedding)| {
             similarity::unpack(embedding.as_deref()?).map(|vector| KnownMatchCandidate(car, vector))
-        })
-        .collect())
-}
-
-/// Every known person with a fingerprint.
-fn person_candidates(db: &Connection) -> Result<Vec<KnownPersonCandidate>> {
-    let mut stmt = db
-        .prepare("SELECT name,country,embedding FROM known_people")
-        .map_err(err)?;
-    let found = stmt
-        .query_map([], |row| {
-            Ok((
-                KnownPersonMatch {
-                    name: row.get("name")?,
-                    country: row.get("country")?,
-                    similarity: 0.0,
-                },
-                row.get::<_, Option<String>>("embedding")?,
-            ))
-        })
-        .map_err(err)?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(err)?;
-    Ok(found
-        .into_iter()
-        .filter_map(|(person, embedding)| {
-            similarity::unpack(embedding.as_deref()?)
-                .map(|vector| KnownPersonCandidate(person, vector))
         })
         .collect())
 }
@@ -936,7 +907,7 @@ impl Desktop {
 
     /// Pause or resume the running scan's cull lanes. A per-stage pause on a
     /// cull stage is the same hold as the run-level Pause, because the lanes
-    /// read/detect/sharpness/faces run in one pool.
+    /// read/detect/sharpness run in one pool.
     pub(crate) fn set_scan_paused(&self, paused: bool) {
         if let Some((_, scan)) = lock(&self.active).as_ref() {
             if !scan.is_finished() {
@@ -1086,7 +1057,6 @@ impl Desktop {
             recursive: true,
             read_plates: None,
             read_numbers: None,
-            include_people: None,
             overrides: None,
             scan_profile: None,
             blur_strictness: None,
@@ -1354,9 +1324,6 @@ impl Desktop {
                 }
                 Ok(out)
             }
-            Command::SetIncludePeople(a) => {
-                crate::passes::set_include_people(self, a.job_id, a.value)
-            }
             Command::PresetPolicy(a) => {
                 let preset = ShootPreset::parse(&a.preset);
                 let enabled =
@@ -1369,7 +1336,6 @@ impl Desktop {
                 };
                 let mut summary = conrod_core::profile::Lanes::resolve_with(
                     preset,
-                    a.include_people,
                     &conrod_core::profile::Overrides::from_map(&a.overrides),
                     &user,
                 )
@@ -1813,10 +1779,6 @@ impl Desktop {
                     if let Some(profile) = val.get("scan_profile").and_then(|p| p.as_str()) {
                         job["scan_profile"] = json!(profile);
                     }
-                    job["include_people"] = json!(val
-                        .get("include_people")
-                        .and_then(Value::as_bool)
-                        .unwrap_or(false));
                     if let Some(gap) = val.get("burst_gap").and_then(Value::as_f64) {
                         job["burst_gap"] = json!(conrod_core::settings::burst_gap_or_default(gap));
                     }
@@ -2134,9 +2096,6 @@ impl Desktop {
                     if let Some(read) = a.read_numbers {
                         settings.read_numbers = read;
                     }
-                    if let Some(people) = a.include_people {
-                        settings.include_people = people;
-                    }
                     if let Some(map) = &a.overrides {
                         // Only known features, only booleans.
                         settings.overrides =
@@ -2339,8 +2298,7 @@ impl Desktop {
         let seeder = self.clone();
         // One progress object per scan: the pools write to it and the app
         // emits its snapshot as `scan-progress`.
-        let faces_on = settings.lanes().faces;
-        let progress = crate::progress::for_scan(job, &settings, faces_on);
+        let progress = crate::progress::for_scan(job, &settings);
         // Frames an earlier run of this album already read count as done, so a
         // resume reads `500 / 1000` and the counters add up to the album.
         let carried = scalar(
@@ -2350,10 +2308,7 @@ impl Desktop {
         )
         .unwrap_or(0)
         .max(0) as u64;
-        for stage in ["read", "detect", "sharpness"]
-            .into_iter()
-            .chain(faces_on.then_some("faces"))
-        {
+        for stage in ["read", "detect", "sharpness"] {
             progress.carry(stage, carried);
         }
         // Grouping and picking each pass the whole album once, at the end.
@@ -2389,7 +2344,10 @@ impl Desktop {
                     seeding.progress(done, total);
                     seed_progress.seed(done, total);
                 };
-                match crate::seed::seed_cancellable(&seeder, job, Some(stop), &tick) {
+                let seeded =
+                    crate::seed::seed_cancellable(&seeder, job, Some(stop), &seed_progress, &tick);
+                seed_progress.end_seed();
+                match seeded {
                     Ok(_units) if stop.load(Ordering::Relaxed) => {
                         seeding.cancel();
                     }
@@ -2548,12 +2506,9 @@ impl Desktop {
                             && crate::operations::settings(&desktop, job).is_ok_and(|cfg| {
                                 wants_identify(
                                     cfg.workflow(),
-                                    cfg.lanes().identifies()
-                                        || cfg.lanes().names
-                                        || cfg.lanes().moments_detect,
+                                    cfg.lanes().identifies() || cfg.lanes().moments_detect,
                                     cfg.read_plates
                                         || cfg.read_numbers
-                                        || cfg.lanes().names
                                         || cfg.lanes().moments_detect,
                                 ) && cfg.identify_any_stage()
                             });
@@ -3469,15 +3424,9 @@ impl Desktop {
         // "Soft" in the found counts is anything short of sharp, as it always
         // was; the strip itself can now say blurred.
         let soft = verdict != "sharp";
-        let closed = f
-            .subjects
-            .iter()
-            .filter(|s| s.cull_reason == crate::EYES_CLOSED)
-            .count();
         progress.add_found(|found| {
             found.subjects += f.subjects.iter().filter(|s| !s.bystander).count() as u64;
             found.soft += u64::from(soft);
-            found.closed_eyes += closed as u64;
         });
         progress.recent(conrod_core::progress::RecentFrame {
             image_id: image,
@@ -3897,14 +3846,6 @@ fn cached_path(reader: &Mutex<Connection>, sql: &str, id: i64) -> Option<PathBuf
 }
 
 /// Store one measured subject of a frame.
-/// A face's `attributes`: OCEC's verdict, which re-measuring keeps (see
-/// `rescore::write`). `None` for anything not judged.
-fn eyes_json(open: [Option<f32>; 2]) -> Option<String> {
-    open.iter()
-        .any(Option::is_some)
-        .then(|| json!({"eyes_open": open, "eyes_closed": crate::eyes_closed(open)}).to_string())
-}
-
 /// Store one frame's measured columns (size, sharpness, rating, exposure, EXIF,
 /// focus area) without touching its detections or anything a person decided
 /// (stars, picked, rejected). The scan's `persist_frame` writes this after
@@ -3916,14 +3857,14 @@ pub(crate) fn write_frame_measurements(
     f: &crate::FrameResult,
     thumb: &Path,
 ) -> Result<()> {
-    tx.execute("UPDATE images SET status='done',error=NULL,width=?,height=?,camera=?,taken_at=?,sharpness=?,rating=?,sharpness_whole=?,pan_share=?,thumb_path=?,exposure_verdict=?,highlight_clip=?,shadow_clip=?,dark_frame=?,detail_edges=?,white_clip=?,black_clip=?,obstructed=?,flaw=?,tilt_deg=?,converge_deg=?,level_verdict=?,eye_open_min=?,smile_max=?,buck_score=?,exposure_time=?,exposure_bias=?,f_number=?,focal_length=?,focus_distance=?,lens=?,iso=?,file_size=?,af_x1=COALESCE(?,af_x1),af_y1=COALESCE(?,af_y1),af_x2=COALESCE(?,af_x2),af_y2=COALESCE(?,af_y2),af_mode=CASE WHEN ? THEN ? ELSE af_mode END,af_sharpness=CASE WHEN ? THEN ? ELSE af_sharpness END WHERE id=?",params![f.size.0 as i64,f.size.1 as i64,f.camera,f.taken,f.whole,f.rating,f.whole_raw,f.pan_share,thumb.to_string_lossy(),f.exposure.as_ref().map(|e| e.verdict),f.exposure.as_ref().map(|e| e.highlight_clip),f.exposure.as_ref().map(|e| e.shadow_clip),f.exposure.as_ref().map(|e| e.dark_frame),f.census.detail_edges,f.census.white_clip,f.census.black_clip,f.census.obstructed.map(|v| v as i64),f.flaw.map(|flaw| flaw.reason()),f.level.as_ref().and_then(|l| l.tilt_deg),f.level.as_ref().and_then(|l| l.verticals_converge_deg),f.level.as_ref().map(|l| l.verdict),f.eye_open_min,f.smile_max,f.buck,f.exif.exposure_time,f.exif.exposure_bias,f.exif.f_number,f.exif.focal_length,f.exif.focus_distance,f.lens,f.exif.iso,f.file_size,f.af.map(|a| a.x1),f.af.map(|a| a.y1),f.af.map(|a| a.x2),f.af.map(|a| a.y2),f.af.is_some(),f.af.and_then(|a| a.mode).map(i64::from),f.af.is_some(),f.af_sharpness,image]).map_err(err)?;
+    tx.execute("UPDATE images SET status='done',error=NULL,width=?,height=?,camera=?,taken_at=?,sharpness=?,rating=?,sharpness_whole=?,pan_share=?,thumb_path=?,exposure_verdict=?,highlight_clip=?,shadow_clip=?,dark_frame=?,detail_edges=?,white_clip=?,black_clip=?,obstructed=?,flaw=?,tilt_deg=?,converge_deg=?,level_verdict=?,buck_score=?,exposure_time=?,exposure_bias=?,f_number=?,focal_length=?,focus_distance=?,lens=?,iso=?,file_size=?,af_x1=COALESCE(?,af_x1),af_y1=COALESCE(?,af_y1),af_x2=COALESCE(?,af_x2),af_y2=COALESCE(?,af_y2),af_mode=CASE WHEN ? THEN ? ELSE af_mode END,af_sharpness=CASE WHEN ? THEN ? ELSE af_sharpness END WHERE id=?",params![f.size.0 as i64,f.size.1 as i64,f.camera,f.taken,f.whole,f.rating,f.whole_raw,f.pan_share,thumb.to_string_lossy(),f.exposure.as_ref().map(|e| e.verdict),f.exposure.as_ref().map(|e| e.highlight_clip),f.exposure.as_ref().map(|e| e.shadow_clip),f.exposure.as_ref().map(|e| e.dark_frame),f.census.detail_edges,f.census.white_clip,f.census.black_clip,f.census.obstructed.map(|v| v as i64),f.flaw.map(|flaw| flaw.reason()),f.level.as_ref().and_then(|l| l.tilt_deg),f.level.as_ref().and_then(|l| l.verticals_converge_deg),f.level.as_ref().map(|l| l.verdict),f.buck,f.exif.exposure_time,f.exif.exposure_bias,f.exif.f_number,f.exif.focal_length,f.exif.focus_distance,f.lens,f.exif.iso,f.file_size,f.af.map(|a| a.x1),f.af.map(|a| a.y1),f.af.map(|a| a.x2),f.af.map(|a| a.y2),f.af.is_some(),f.af.and_then(|a| a.mode).map(i64::from),f.af.is_some(),f.af_sharpness,image]).map_err(err)?;
     Ok(())
 }
 
 /// Take back the car groups of every detection whose group touches a frame
 /// that changed moment (`changed` image ids): the group, its size, agreement and
-/// colour. Faces keep theirs -- a face's `group_key` names a person, which no
-/// moment cut changes. Returns how many detections lost a group.
+/// colour. Legacy face and eye rows are left alone. Returns how many
+/// detections lost a group.
 fn clear_stale_groups(db: &rusqlite::Connection, job: i64, changed: &[i64]) -> Result<usize> {
     if changed.is_empty() {
         return Ok(0);
@@ -3957,7 +3898,7 @@ pub(crate) fn insert_subject(
     image: i64,
     s: &crate::Subject,
 ) -> Result<()> {
-    db.execute("INSERT INTO detections(image_id,x1,y1,x2,y2,cls,conf,sharpness,rating,rating_verdict,panning,sharp_end,cull_reason,features,heuristic,region_type,quality,attributes,cut_sides,subject_frac,lead_room,framing_score,bystander,af_bystander) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",params![image,s.bbox[0],s.bbox[1],s.bbox[2],s.bbox[3],s.class,s.conf,s.sharpness,s.rating,conrod_vision::sharpness::rating_for(s.rating,0.825,0.606),s.panning,s.sharp_end,s.cull_reason,serde_json::to_string(&s.features).map_err(err)?,s.heuristic,s.region_type,s.quality,eyes_json(s.eyes_open),s.cut_sides,s.subject_frac,s.lead_room,s.framing_score,s.bystander.then_some(1),s.af_bystander.then_some(1)]).map_err(err)?;
+    db.execute("INSERT INTO detections(image_id,x1,y1,x2,y2,cls,conf,sharpness,rating,rating_verdict,panning,sharp_end,cull_reason,features,heuristic,region_type,quality,attributes,cut_sides,subject_frac,lead_room,framing_score,bystander,af_bystander) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",params![image,s.bbox[0],s.bbox[1],s.bbox[2],s.bbox[3],s.class,s.conf,s.sharpness,s.rating,conrod_vision::sharpness::rating_for(s.rating,0.825,0.606),s.panning,s.sharp_end,s.cull_reason,serde_json::to_string(&s.features).map_err(err)?,s.heuristic,s.region_type,s.quality,Option::<String>::None,s.cut_sides,s.subject_frac,s.lead_room,s.framing_score,s.bystander.then_some(1),s.af_bystander.then_some(1)]).map_err(err)?;
     Ok(())
 }
 
@@ -4461,16 +4402,16 @@ mod tests {
                     "done": true,
                     "default_preset": "motorsport-track",
                     "blur": "strict",
-                    "presets": {"motorsport-track": {"faces": true}, "nonsense": {"animals": true}},
+                    "presets": {"motorsport-track": {"animals": true}, "nonsense": {"people": false}},
                     "junk": 1,
-                }, "user_defaults": {"faces": true}}),
+                }, "user_defaults": {"animals": true}}),
             )
             .unwrap();
         // Unknown keys are dropped. An unknown shoot type is kept for the build
         // that wrote it; the global file never carries an album's copy.
         assert_eq!(
             saved["user_profile"]["presets"],
-            json!({"motorsport-track": {"faces": true}, "nonsense": {"animals": true}})
+            json!({"motorsport-track": {"animals": true}, "nonsense": {"people": false}})
         );
         assert!(saved["user_profile"].get("junk").is_none());
         assert_eq!(saved["user_defaults"], json!({}));
@@ -4485,17 +4426,19 @@ mod tests {
         };
         let job = scan(&first, json!({}));
         let effective = crate::operations::settings(&desktop, job).unwrap();
-        assert_eq!(effective.user_defaults["faces"], true);
+        assert_eq!(effective.user_defaults["animals"], true);
         assert!(
             effective.user_profile.is_empty(),
             "an album keeps a copy, not the profile"
         );
-        // The photographer's default for the type: faces on at a track day.
-        assert!(effective.lanes().faces && effective.lanes().people_judged);
+        // The photographer's default for the type: animals on at a track day.
+        assert!(effective.lanes().animals);
         // The unknown type is not the album's type: its switches stay on disk
         // and are never copied into the album.
-        assert!(effective.user_defaults.get("animals").is_none());
-        assert!(!effective.lanes().animals);
+        assert!(
+            effective.user_defaults.get("people").is_none(),
+            "the unknown type's switch is not copied into the album"
+        );
         // The profile's blur level applies where the sheet chose none.
         assert_eq!(effective.effective_blur(), "strict");
 
@@ -4503,21 +4446,21 @@ mod tests {
         desktop
             .dispatch(
                 "save_settings",
-                json!({"user_profile": {"presets": {"motorsport-track": {"faces": false}}}}),
+                json!({"user_profile": {"presets": {"motorsport-track": {"animals": false}}}}),
             )
             .unwrap();
         let effective = crate::operations::settings(&desktop, job).unwrap();
-        assert!(effective.lanes().faces, "{:?}", effective.user_defaults);
+        assert!(effective.lanes().animals, "{:?}", effective.user_defaults);
         // A new album follows the new profile; a sheet choice beats the profile's blur.
         let job2 = scan(&second, json!({"blurStrictness": "lenient"}));
         let effective = crate::operations::settings(&desktop, job2).unwrap();
-        assert!(!effective.lanes().faces);
+        assert!(!effective.lanes().animals);
         assert_eq!(effective.effective_blur(), "lenient");
         // The album's own override still wins, both ways.
-        let on = crate::passes::set_feature(&desktop, job2, "faces", Some(true)).unwrap();
+        let on = crate::passes::set_feature(&desktop, job2, "animals", Some(true)).unwrap();
         assert_eq!(on["lanes"]["detects"][2]["on"], true);
         assert_eq!(on["lanes"]["detects"][2]["default"], false);
-        let off = crate::passes::set_feature(&desktop, job, "faces", Some(false)).unwrap();
+        let off = crate::passes::set_feature(&desktop, job, "animals", Some(false)).unwrap();
         assert_eq!(off["lanes"]["detects"][2]["on"], false);
         assert_eq!(off["lanes"]["detects"][2]["default"], true);
         // The policy command reports the saved profile for the import sheet.
@@ -4532,18 +4475,6 @@ mod tests {
         assert_eq!(
             disabled["enabled"], false,
             "a type with no trained reader is still summarised, marked off"
-        );
-        // Turning faces on started the people pass on the second album; let it
-        // end so the library's database is closed before the folder is removed.
-        for _ in 0..2400 {
-            if lock(&desktop.operations).is_empty() {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(25));
-        }
-        assert!(
-            lock(&desktop.operations).is_empty(),
-            "the people pass did not finish"
         );
         drop(desktop);
         std::fs::remove_dir_all(root).unwrap();
@@ -4720,7 +4651,7 @@ mod tests {
 
         // Running: the one-scan slot holds this album, its progress carries the
         // live snapshot, and a pause is reported as one.
-        let progress = crate::progress::for_scan(lib.job, &Settings::default(), false);
+        let progress = crate::progress::for_scan(lib.job, &Settings::default());
         *lock(&lib.d().progress) = Some(progress);
         let scan = Arc::new(Scan::held());
         scan.pause(true);
@@ -5847,7 +5778,7 @@ mod tests {
             .unwrap_or(106);
         let db = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY)
             .expect("open the album read-only");
-        const FRAME_SQL: &str = "SELECT i.id,i.path,i.status,i.thumb_path,i.preview_path,i.width,i.height,i.rating,i.rejected,i.picked,i.burst_key,i.dupe_key,i.error, COALESCE(i.stars,(SELECT max(d.stars) FROM detections d WHERE d.image_id=i.id)) AS manual_stars, COALESCE((SELECT max(d.burst_pick) FROM detections d WHERE d.image_id=i.id AND d.burst_pick=1), i.burst_pick) AS burst_pick, i.set_id,i.set_kind,i.moments,i.exposure_verdict,i.highlight_clip,i.shadow_clip,i.dark_frame,i.flaw,i.tilt_deg,i.converge_deg,i.level_verdict,i.eye_open_min,i.smile_max,i.buck_score,i.taste,i.comp_placement,i.comp_mode,i.comp_balance_x,i.comp_balance_y,i.comp_symmetry,i.comp_clutter,i.comp_lines,i.comp_subject_share,i.comp_at,i.af_x1,i.af_y1,i.af_x2,i.af_y2,i.camera,i.lens,i.iso,i.file_size,i.exposure_time,i.exposure_bias,i.f_number,i.focal_length,i.focus_distance,i.taken_at FROM images i WHERE job_id=? AND COALESCE(i.copy_of,0)=0 AND COALESCE(i.visible,1)=1 ORDER BY path";
+        const FRAME_SQL: &str = "SELECT i.id,i.path,i.status,i.thumb_path,i.preview_path,i.width,i.height,i.rating,i.rejected,i.picked,i.burst_key,i.dupe_key,i.error, COALESCE(i.stars,(SELECT max(d.stars) FROM detections d WHERE d.image_id=i.id)) AS manual_stars, COALESCE((SELECT max(d.burst_pick) FROM detections d WHERE d.image_id=i.id AND d.burst_pick=1), i.burst_pick) AS burst_pick, i.set_id,i.set_kind,i.moments,i.exposure_verdict,i.highlight_clip,i.shadow_clip,i.dark_frame,i.flaw,i.tilt_deg,i.converge_deg,i.level_verdict,i.buck_score,i.taste,i.comp_placement,i.comp_mode,i.comp_balance_x,i.comp_balance_y,i.comp_symmetry,i.comp_clutter,i.comp_lines,i.comp_subject_share,i.comp_at,i.af_x1,i.af_y1,i.af_x2,i.af_y2,i.camera,i.lens,i.iso,i.file_size,i.exposure_time,i.exposure_bias,i.f_number,i.focal_length,i.focus_distance,i.taken_at FROM images i WHERE job_id=? AND COALESCE(i.copy_of,0)=0 AND COALESCE(i.visible,1)=1 ORDER BY path";
         const DET_SQL: &str = "SELECT d.id,d.image_id,d.cls,d.crop_path,d.x1,d.y1,d.x2,d.y2,d.sharpness,d.panning,d.number,d.plate,d.cull_reason,d.attributes,d.burst_pick,d.region_type,d.reviewed,d.read_at,d.rejected,d.bystander,d.stars,d.group_key,d.group_size,d.group_agreement,d.embedding,d.rating,d.rating_verdict,d.sharp_end,d.quality,d.cut_sides,d.subject_frac,d.lead_room,d.framing_score FROM detections d JOIN images i ON i.id=d.image_id WHERE i.job_id=? AND COALESCE(i.copy_of,0)=0 AND COALESCE(i.visible,1)=1 ORDER BY d.image_id,d.id";
 
         let mut sql = f64::MAX;

@@ -624,7 +624,6 @@ impl Wizard {
             .map(|id| {
                 let answer = match self.people.get(id).and_then(Value::as_str) {
                     Some("none") => 0,
-                    Some("faces") => 2,
                     _ => 1,
                 };
                 let legend = t(
@@ -1324,7 +1323,6 @@ fn wire(app: &App) {
             let Some(app) = weak.upgrade() else { return };
             let answer = match answer {
                 0 => "none",
-                2 => "faces",
                 _ => "around",
             };
             update(&app, |wizard| {

@@ -184,7 +184,7 @@ pub fn rate_box(grey: &Gray, af: [f64; 4], strictness: &str) -> Option<f64> {
 }
 
 /// The whole rule. `af` is the AF area in the preview's pixels, `boxes` the
-/// detections' person and vehicle boxes (faces and eyes sit inside those).
+/// detections' person and vehicle boxes.
 pub fn decide(grey: &Gray, af: Option<FocusArea>, boxes: &[[f64; 4]], strictness: &str) -> Call {
     let Some(af) = af else {
         return Call::Unused;
@@ -606,7 +606,6 @@ mod tests {
             heuristic: 0.3,
             region_type: region,
             quality: None,
-            eyes_open: [None, None],
             cut_sides: 0,
             subject_frac: 0.0,
             lead_room: None,
@@ -619,11 +618,11 @@ mod tests {
     #[test]
     fn the_scan_marks_every_detection_a_bystander_when_the_area_is_the_subject() {
         let grey = textured();
-        // A truck at the right edge, and a face inside it; the camera focused
+        // A truck at the right edge, and a person inside it; the camera focused
         // on a sharp patch on the left.
         let mut subjects = vec![
             subject("vehicle", [1900.0, 700.0, 2400.0, 1100.0], "2 stars"),
-            subject("face", [2000.0, 750.0, 2100.0, 850.0], ""),
+            subject("person", [2000.0, 750.0, 2100.0, 850.0], ""),
         ];
         let af = [300.0, 600.0, 700.0, 900.0];
         let call = apply(&mut subjects, &grey, Some(point(af)), "moderate");

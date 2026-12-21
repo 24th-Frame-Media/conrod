@@ -4,10 +4,10 @@
 //! `ui/panel/detections.slint` draws what this fills. React is the reference
 //! (`frontend/src/components/DetectionsTable.tsx`): a card per detection with
 //! its category, entry-list note, title and focus meter; the drawer with the
-//! shared-number note, the known car, the group's evidence, the known person
-//! and the editable attributes. Every rule React applies lives here, on
-//! `conrod_view`'s ports: `category::get_category`, `review::parse_attributes`
-//! and `entry_check`'s wording.
+//! shared-number note, the known car, the group's evidence and the editable
+//! attributes. Every rule React applies lives here, on `conrod_view`'s ports:
+//! `category::get_category`, `review::parse_attributes` and
+//! `entry_check`'s wording.
 //!
 //! Crops come from [`CropService`]: the bridge's `crop_path` names the file,
 //! the decoder threads cut it, and the picture lands on the event loop in this
@@ -79,7 +79,6 @@ enum Filter {
     Vehicles,
     Animals,
     People,
-    Landmarks,
 }
 
 impl Filter {
@@ -88,7 +87,6 @@ impl Filter {
             "vehicles" => Filter::Vehicles,
             "animals" => Filter::Animals,
             "people" => Filter::People,
-            "landmarks" => Filter::Landmarks,
             _ => Filter::All,
         }
     }
@@ -99,25 +97,23 @@ impl Filter {
             Filter::Vehicles => "vehicles",
             Filter::Animals => "animals",
             Filter::People => "people",
-            Filter::Landmarks => "landmarks",
         }
     }
 
     /// Whether a detection is in this tab. Vehicles keeps plates too
-    /// (`DetectionsTable.tsx:109-127`).
+    /// (`DetectionsTable.tsx:109-127`). Legacy landmark rows are ignored.
     fn keeps(self, detection: &Detection) -> bool {
         let category = get_category(detection);
         match self {
-            Filter::All => true,
+            Filter::All => category != Category::Landmark,
             Filter::Vehicles => category == Category::Vehicle || category == Category::Plate,
             Filter::Animals => category == Category::Animal,
             Filter::People => category == Category::Person,
-            Filter::Landmarks => category == Category::Landmark,
         }
     }
 }
 
-/// The five tab counts (`DetectionsTable.tsx:92-107`): `all` is every card,
+/// The four tab counts (`DetectionsTable.tsx:92-107`): `all` is every card,
 /// `vehicles` counts vehicle cards only (a plate has its own count React
 /// never shows a tab for).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -126,19 +122,21 @@ struct Counts {
     vehicles: i32,
     animals: i32,
     people: i32,
-    landmarks: i32,
 }
 
 fn counts(detections: &[Detection]) -> Counts {
     let mut out = Counts::default();
     for detection in detections {
+        let category = get_category(detection);
+        if category == Category::Landmark {
+            continue;
+        }
         out.all += 1;
-        match get_category(detection) {
+        match category {
             Category::Vehicle => out.vehicles += 1,
             Category::Animal => out.animals += 1,
             Category::Person => out.people += 1,
-            Category::Plate => {}
-            Category::Landmark => out.landmarks += 1,
+            Category::Plate | Category::Landmark => {}
         }
     }
     out
@@ -216,14 +214,6 @@ struct Evidence {
     seen: Option<Seen>,
 }
 
-/// A known person a face resembles.
-#[derive(Debug, Clone, PartialEq)]
-struct PersonMatch {
-    name: String,
-    country: Option<String>,
-    similarity: Option<f64>,
-}
-
 /// One editable attribute.
 #[derive(Debug, Clone, PartialEq)]
 struct FieldData {
@@ -250,7 +240,6 @@ struct DrawerData {
     peers: usize,
     agreement: Option<f64>,
     suggestions: Vec<Suggestion>,
-    person: Option<PersonMatch>,
     sponsors: String,
     edit_fields: Vec<FieldData>,
     meta: Vec<MetaData>,
@@ -282,7 +271,6 @@ fn attribute_label(key: &str) -> String {
         "country" => t("Country", None, None),
         "plate_state" => t("State", None, None),
         "body_type" => t("Body", None, None),
-        "person_name" => t("Name", None, None),
         "sponsors" => t("Sponsors", None, None),
         other => other.to_string(),
     }
@@ -660,10 +648,6 @@ impl DetectionsCtl {
         }
         {
             let ctl = ctl.clone();
-            state.on_use_name(move |id| ctl.use_name(id as i64));
-        }
-        {
-            let ctl = ctl.clone();
             state.on_evidence_picked(move |id, key, value| {
                 // Without an edit handler React's chip is a no-op too.
                 if !ctl.edit_enabled.get() {
@@ -847,7 +831,6 @@ impl DetectionsCtl {
         state.set_count_vehicles(counts.vehicles);
         state.set_count_animals(counts.animals);
         state.set_count_people(counts.people);
-        state.set_count_landmarks(counts.landmarks);
         state.set_filter(filter.id().into());
         state.set_selected(self.selected.get() as i32);
         self.publish_stage(&app, &state);
@@ -919,17 +902,12 @@ impl DetectionsCtl {
         let make = attr_text(&attrs, "make");
         let model = attr_text(&attrs, "model");
         let vehicle = vehicle_name(make.as_deref(), model.as_deref());
-        let person = attr_text(&attrs, "person_name");
         let title = if !vehicle.is_empty() {
             vehicle
-        } else if let Some(person) = person {
-            person
         } else {
             let n = (index + 1).to_string();
             match cls.as_str() {
-                "face" => t("Face #{n}", Some(&[("n", n)]), None),
                 "person" => t("Person #{n}", Some(&[("n", n)]), None),
-                "eye" => t("Eye #{n}", Some(&[("n", n)]), None),
                 other => t(
                     "{kind} #{n}",
                     Some(&[("kind", other.to_string()), ("n", n)]),
@@ -1052,18 +1030,6 @@ impl DetectionsCtl {
         out.suggestions = evidence.suggestions;
         out.seen = evidence.seen;
 
-        if category == Category::Person {
-            if let Some(m) = &detection.known_person_match {
-                if attr_text(&attrs, "person_name").is_none() {
-                    out.person = Some(PersonMatch {
-                        name: m.name.clone(),
-                        country: m.country.clone().filter(|c| !c.is_empty()),
-                        similarity: Some(m.similarity),
-                    });
-                }
-            }
-        }
-
         let (width, height) = box_size(detection);
         let sharpness = sharpness_of(detection);
         let dimensions = format!("{width} × {height} px");
@@ -1086,7 +1052,7 @@ impl DetectionsCtl {
                     }
                 }
                 Category::Person => {
-                    for (key, label) in [("person_name", "Name"), ("country", "Country")] {
+                    for (key, label) in [("country", "Country")] {
                         out.edit_fields.push(FieldData {
                             key: key.to_string(),
                             label: t(label, None, None),
@@ -1096,26 +1062,6 @@ impl DetectionsCtl {
                     }
                 }
                 _ => {}
-            }
-            if category == Category::Landmark {
-                out.meta.push(MetaData {
-                    label: t("Type", None, None),
-                    value: detection.cls.clone().unwrap_or_default(),
-                    alt: String::new(),
-                    suggested: false,
-                });
-                out.meta.push(MetaData {
-                    label: t("Dimensions", None, None),
-                    value: dimensions,
-                    alt: String::new(),
-                    suggested: false,
-                });
-                out.meta.push(MetaData {
-                    label: t("Sharpness", None, None),
-                    value: format!("{sharpness:.3}"),
-                    alt: String::new(),
-                    suggested: false,
-                });
             }
         } else {
             // The read-only grid (`DetectionsTable.tsx:610-673`).
@@ -1128,7 +1074,6 @@ impl DetectionsCtl {
                 ("model", "Model"),
                 ("team", "Team"),
                 ("driver", "Driver"),
-                ("person_name", "Person"),
                 ("country", "Country"),
             ] {
                 let Some(value) = attr_text(&attrs, key) else {
@@ -1169,9 +1114,6 @@ impl DetectionsCtl {
             state.set_suggestions_shown(false);
             state.set_sightings_text("".into());
             state.set_agreement_text("".into());
-            state.set_person_shown(false);
-            state.set_person_name("".into());
-            state.set_person_detail("".into());
             state.set_shared_note("".into());
             state.set_sponsors("".into());
             state.set_edit_fields(slint::ModelRc::new(VecModel::from(
@@ -1251,17 +1193,6 @@ impl DetectionsCtl {
             })
             .collect();
         state.set_suggestions(slint::ModelRc::new(VecModel::from(suggestions)));
-
-        state.set_person_shown(data.person.is_some());
-        if let Some(person) = &data.person {
-            let mut detail = person.name.clone();
-            if let Some(country) = &person.country {
-                detail += &format!(" · {country}");
-            }
-            detail += &match_words(person.similarity);
-            state.set_person_name(person.name.as_str().into());
-            state.set_person_detail(detail.into());
-        }
 
         state.set_sponsors(data.sponsors.as_str().into());
         state.set_edit_fields(slint::ModelRc::new(VecModel::from(
@@ -1346,22 +1277,6 @@ impl DetectionsCtl {
             "race_number": seen.race_number,
             "driver": seen.driver,
             "country": seen.country,
-        });
-        self.apply(id, &patch);
-    }
-
-    /// Take the matched person's name and country
-    /// (`DetectionsTable.tsx:469-474`).
-    fn use_name(&self, id: i64) {
-        let Some(detection) = self.detection(id) else {
-            return;
-        };
-        let Some(person) = self.drawer_data(&detection).person else {
-            return;
-        };
-        let patch = json!({
-            "person_name": person.name,
-            "country": person.country,
         });
         self.apply(id, &patch);
     }
@@ -1615,17 +1530,15 @@ mod tests {
             detection(2, 10, "plate", json!({})),
             detection(3, 10, "person", json!({})),
             detection(4, 10, "horse", json!({})),
-            detection(5, 10, "eye", json!({})),
         ];
         let counts = counts(&dets);
         assert_eq!(
             counts,
             Counts {
-                all: 5,
+                all: 4,
                 vehicles: 1,
                 animals: 1,
                 people: 1,
-                landmarks: 1
             }
         );
         // A plate is a vehicle for the filter, though it has no tab.
@@ -1633,7 +1546,6 @@ mod tests {
         assert!(!Filter::People.keeps(&dets[1]));
         assert!(Filter::People.keeps(&dets[2]));
         assert!(Filter::Animals.keeps(&dets[3]));
-        assert!(Filter::Landmarks.keeps(&dets[4]));
         assert!(Filter::All.keeps(&dets[0]));
         assert_eq!(Filter::parse("nonsense"), Filter::All);
         assert_eq!(Filter::parse("people").id(), "people");
@@ -1778,13 +1690,8 @@ mod tests {
     }
 
     #[test]
-    fn a_person_drawer_has_name_and_country_and_the_known_name() {
-        let mut person = detection(1, 10, "face", json!({ "country": "NZ" }));
-        person.known_person_match = Some(conrod_view::review_types::KnownPersonMatch {
-            name: "Ana".into(),
-            country: Some("NZ".into()),
-            similarity: 0.9,
-        });
+    fn a_person_drawer_has_country() {
+        let person = detection(1, 10, "person", json!({ "country": "NZ" }));
         let app = crate::testing::window();
         let review = Review {
             detections: vec![person],
@@ -1795,24 +1702,8 @@ mod tests {
         let detection = ctl.detection(1).unwrap();
         let data = ctl.drawer_data(&detection);
         let keys: Vec<&str> = data.edit_fields.iter().map(|f| f.key.as_str()).collect();
-        assert_eq!(keys, ["person_name", "country"]);
-        assert_eq!(data.edit_fields[0].label, "Name");
-        let person = data.person.expect("the known person");
-        assert_eq!(person.name, "Ana");
-        assert_eq!(person.country.as_deref(), Some("NZ"));
-    }
-
-    #[test]
-    fn a_landmark_drawer_reads_its_type_dimensions_and_sharpness() {
-        let (_app, ctl) = with_engine(json!({}), Some("edit"));
-        // The default detection is a car; make an eye instead.
-        ctl.all.borrow_mut()[0] = detection(1, 10, "eye", json!({}));
-        let detection = ctl.detection(1).unwrap();
-        let data = ctl.drawer_data(&detection);
-        let labels: Vec<&str> = data.meta.iter().map(|m| m.label.as_str()).collect();
-        assert_eq!(labels, ["Type", "Dimensions", "Sharpness"]);
-        assert_eq!(data.meta[0].value, "eye");
-        assert!(data.edit_fields.is_empty());
+        assert_eq!(keys, ["country"]);
+        assert_eq!(data.edit_fields[0].label, "Country");
     }
 
     // ── the window ────────────────────────────────────────────
@@ -1863,11 +1754,10 @@ mod tests {
                     "car",
                     json!({ "make": "Ford", "model": "Mustang", "race_number": "17", "plate": "TSM17" }),
                 ),
-                detection(2, 11, "person", json!({ "person_name": "Ana" })),
+                detection(2, 11, "person", json!({ "country": "NZ" })),
                 detection(3, 12, "horse", json!({})),
-                detection(4, 13, "eye", json!({})),
             ],
-            frames: vec![frame(10, 0), frame(11, 0), frame(12, 0), frame(13, 0)],
+            frames: vec![frame(10, 0), frame(11, 0), frame(12, 0)],
             ..Review::default()
         }
     }
@@ -1939,7 +1829,7 @@ mod tests {
     #[test]
     fn every_subject_tab_is_found_by_its_accessible_label() {
         let (app, _ctl) = page(None);
-        for label in ["All 4", "Vehicles 1", "Animals 1", "People 1", "Eyes 1"] {
+        for label in ["All 3", "Vehicles 1", "Animals 1", "People 1"] {
             assert!(at(&app, label).is_some(), "no tab named {label}");
         }
         assert!(at(&app, "Detection categories").is_some());
@@ -1951,8 +1841,8 @@ mod tests {
         click_label(&app, "People 1");
         assert_eq!(ctl.filter.get(), Filter::People);
         assert_eq!(app.global::<DetectionsState>().get_rows().row_count(), 1);
-        click_label(&app, "All 4");
-        assert_eq!(app.global::<DetectionsState>().get_rows().row_count(), 4);
+        click_label(&app, "All 3");
+        assert_eq!(app.global::<DetectionsState>().get_rows().row_count(), 3);
     }
 
     #[test]

@@ -242,7 +242,7 @@ fn rerun_detect(d: &Arc<Desktop>, job: i64, cfg: Settings) -> Result<Value> {
             .unwrap_or(1)
             .clamp(1, 16)
             .min(frames.len());
-        // The detector and face sessions share the card with the decision model.
+        // The detector session shares the card with the decision model.
         let _gpu = crate::gpu::stage();
         let mut detectors = Vec::with_capacity(lanes);
         for _ in 0..lanes {
@@ -251,16 +251,7 @@ fn rerun_detect(d: &Arc<Desktop>, job: i64, cfg: Settings) -> Result<Value> {
                 conrod_vision::detect::Device::Auto,
             )?));
         }
-        let faces = cfg
-            .lanes()
-            .faces
-            .then(|| crate::load_faces_pool(lanes).ok())
-            .flatten();
-        let expression = faces
-            .is_some()
-            .then(|| crate::load_expression_pool(lanes))
-            .flatten();
-        let models: HashMap<_, _> = ["vehicle", "person", "face", "eye"]
+        let models: HashMap<_, _> = ["vehicle", "person"]
             .into_iter()
             .filter_map(|region| crate::load_region_model(region).map(|m| (region.to_string(), m)))
             .collect();
@@ -287,13 +278,11 @@ fn rerun_detect(d: &Arc<Desktop>, job: i64, cfg: Settings) -> Result<Value> {
         let first_error = Mutex::new(None::<String>);
         std::thread::scope(|scope| {
             for detector in detectors.iter().take(lanes) {
-                let (frames, cfg, profile, models, faces, expression, quality) = (
+                let (frames, cfg, profile, models, quality) = (
                     &frames,
                     &cfg,
                     profile,
                     &models,
-                    &faces,
-                    &expression,
                     &quality,
                 );
                 let (next, done, matched, added, removed, kept, unread) =
@@ -314,8 +303,6 @@ fn rerun_detect(d: &Arc<Desktop>, job: i64, cfg: Settings) -> Result<Value> {
                         cfg,
                         profile,
                         models,
-                        faces.as_ref(),
-                        expression.as_ref(),
                         quality.as_ref(),
                         |_| {},
                     ) {
@@ -860,8 +847,6 @@ mod tests {
             lens: None,
             file_size: 0,
             level: None,
-            eye_open_min: None,
-            smile_max: None,
             buck: None,
             whole_raw: None,
             pan_share: None,
@@ -887,7 +872,6 @@ mod tests {
             heuristic: 0.9,
             region_type: region,
             quality: None,
-            eyes_open: [None, None],
             cut_sides: 0,
             subject_frac: 0.2,
             lead_room: None,

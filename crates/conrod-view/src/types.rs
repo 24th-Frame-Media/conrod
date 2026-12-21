@@ -13,7 +13,7 @@
 use serde::{Deserialize, Serialize};
 
 pub use conrod_engine::review_types::{
-    KnownMatch, KnownPersonMatch, ReviewDetection, ReviewFrame, ReviewPayload,
+    KnownMatch, ReviewDetection, ReviewFrame, ReviewPayload,
 };
 
 /// The review screen's payload: the album's frames and detections.
@@ -37,7 +37,6 @@ pub struct Job {
     pub copies: Option<i64>,
     pub created_at: f64,
     pub scan_profile: Option<String>,
-    pub include_people: Option<bool>,
     /// The album's own overrides; JSON text, not an object.
     pub settings_json: Option<String>,
     pub burst_gap: Option<f64>,
@@ -652,7 +651,6 @@ pub struct ScanRecentFrame {
 pub struct ScanFound {
     pub subjects: i64,
     pub soft: i64,
-    pub closed_eyes: i64,
     pub numbers: i64,
     pub plates: i64,
     pub bursts: i64,

@@ -109,11 +109,29 @@ struct LaneState {
     current: Option<LiveFrame>,
 }
 
+impl LaneState {
+    fn new(pool: &'static str, index: usize) -> Self {
+        Self {
+            pool,
+            index: index as u32,
+            stage: pool,
+            state: IDLE,
+            waiting_for: None,
+            file: None,
+            step: None,
+            since: Instant::now(),
+            last_report_at: now_ms(),
+            current: None,
+        }
+    }
+}
+
 /// The header pass before the cull ("Reading capture times"): files read so
 /// far, of how many, and how fast.
 struct SeedCount {
     done: u64,
     total: u64,
+    ended: bool,
     meter: RateMeter,
 }
 
@@ -172,18 +190,7 @@ impl Progress {
         let mut lanes = Vec::new();
         for &(pool, workers) in pools {
             for index in 0..workers.max(1) {
-                lanes.push(LaneState {
-                    pool,
-                    index: index as u32,
-                    stage: pool,
-                    state: IDLE,
-                    waiting_for: None,
-                    file: None,
-                    step: None,
-                    since: Instant::now(),
-                    last_report_at: now_ms(),
-                    current: None,
-                });
+                lanes.push(LaneState::new(pool, index));
             }
         }
         Arc::new(Progress {
@@ -221,6 +228,7 @@ impl Progress {
             seed: Mutex::new(SeedCount {
                 done: 0,
                 total: 0,
+                ended: false,
                 meter: RateMeter::new(8.0),
             }),
             drive: Mutex::new(None),
@@ -261,6 +269,25 @@ impl Progress {
             seed.done = 0;
         }
         seed.done = seed.done.max(done.min(total));
+    }
+
+    /// These disk workers are separate from the cull pool, which starts after seeding.
+    pub fn seed_workers(&self, workers: usize) {
+        crate::lock(&self.lanes).extend((0..workers).map(|index| LaneState::new("seed", index)));
+    }
+
+    pub fn seed_worker_file(&self, index: usize, file: &str) {
+        self.busy("seed", index, "read", "read:metadata", file);
+    }
+
+    pub fn seed_worker_idle(&self, index: usize) {
+        self.idle("seed", index);
+    }
+
+    pub fn end_seed(&self) {
+        let mut lanes = crate::lock(&self.lanes);
+        lanes.retain(|lane| lane.pool != "seed");
+        crate::lock(&self.seed).ended = true;
     }
 
     /// The kind of drive the photos are on: `fast`, `slow` or `network`.
@@ -627,7 +654,7 @@ impl Progress {
         for (index, (node, (rate, eta))) in stages.iter().zip(measured).enumerate() {
             let busy = lanes
                 .iter()
-                .filter(|lane| lane.state == BUSY && lane.stage == node.id)
+                .filter(|lane| lane.pool != "seed" && lane.state == BUSY && lane.stage == node.id)
                 .count() as u32;
             // Frames the nearest upstream stage has finished that this one has
             // not taken yet; the first stage is a source and never has a queue.
@@ -660,20 +687,39 @@ impl Progress {
                 eta_s: eta,
             });
         }
-        let seed = {
+        let (seed, reading_headers) = {
             let mut seed = crate::lock(&self.seed);
             let done = seed.done;
             seed.meter.observe(now, done);
-            SeedSnapshot {
-                done,
-                total: seed.total,
-                rate: round2(seed.meter.rate().unwrap_or(0.0)),
-                eta: seed.meter.eta(done, seed.total).map(round1),
-            }
+            (
+                SeedSnapshot {
+                    done,
+                    total: seed.total,
+                    rate: round2(seed.meter.rate().unwrap_or(0.0)),
+                    eta: seed.meter.eta(done, seed.total).map(round1),
+                },
+                !seed.ended && done < seed.total,
+            )
         };
         let overall = self.overall(&nodes, &seed);
-        let (stage, done, total, rate, eta) = if seed.done < seed.total {
-            // The header pass is the photos being read, before any lane is.
+        let (stage, done, total, rate, eta) = if reading_headers {
+            // Present the metadata pass as Read Photos without adding those
+            // reads to the cull counters or counting them twice in overall.
+            if let Some(read) = nodes.iter_mut().find(|node| node.id == "read") {
+                read.model = "Capture metadata".into();
+                read.device = "CPU".into();
+                read.done = seed.done;
+                read.total = seed.total;
+                read.rate_per_s = seed.rate;
+                read.eta_s = seed.eta;
+                read.status = "running".into();
+                read.parked = false;
+                read.workers_total = lanes.iter().filter(|lane| lane.pool == "seed").count() as u32;
+                read.workers_busy = lanes
+                    .iter()
+                    .filter(|lane| lane.pool == "seed" && lane.state == BUSY)
+                    .count() as u32;
+            }
             (
                 "read".to_string(),
                 seed.done,
@@ -698,6 +744,7 @@ impl Progress {
         let lane_out: Vec<WorkerLane> = lanes
             .iter()
             .enumerate()
+            .filter(|(_, lane)| lane.pool != "seed" || (reading_headers && lane.state == BUSY))
             .map(|(position, lane)| WorkerLane {
                 lane: position as u32,
                 current: lane.current.clone(),
@@ -752,7 +799,7 @@ impl Progress {
         let frame_cost = nodes
             .iter()
             .find(|node| {
-                matches!(node.id.as_str(), "read" | "detect" | "sharpness" | "faces")
+                matches!(node.id.as_str(), "read" | "detect" | "sharpness")
                     && node.rate_per_s > 0.0
             })
             .map_or(FALLBACK_FRAME_SECONDS, |node| 1.0 / node.rate_per_s);
@@ -841,7 +888,6 @@ pub(crate) fn af_kind(kind: conrod_io::af::AreaKind) -> conrod_core::progress::A
 pub fn for_scan(
     job: i64,
     settings: &conrod_core::settings::Settings,
-    faces: bool,
 ) -> Arc<Progress> {
     let cull = settings.cull_workers().clamp(1, 64) as u32;
     let identify = settings.identify_worker_count().clamp(1, 16) as u32;
@@ -869,7 +915,6 @@ pub fn for_scan(
         StageSpec::new("read", cull),
         StageSpec::new("detect", cull),
         StageSpec::new("sharpness", cull),
-        StageSpec::new("faces", if faces { cull } else { 0 }),
         stage(IDENTIFY_OCR, identify, ocr_on),
         stage(IDENTIFY_DECISION, decision_w, decision_on),
         stage(IDENTIFY_VISION, vision_w, vision_on),
@@ -907,7 +952,6 @@ mod tests {
                 StageSpec::new("read", 2),
                 StageSpec::new("detect", 2),
                 StageSpec::new("sharpness", 2),
-                StageSpec::new("faces", 2),
                 StageSpec::new(IDENTIFY_OCR, 1),
                 StageSpec::new(IDENTIFY_DECISION, 1),
                 StageSpec::new(IDENTIFY_VISION, 1),
@@ -922,26 +966,56 @@ mod tests {
     fn the_header_pass_counts_as_reading_photos_until_it_is_done() {
         let p = fake(1);
         p.plan("read", 10);
+        p.seed_workers(2);
         p.seed(0, 4);
         let snap = p.snapshot();
         assert_eq!((snap.stage.as_str(), snap.done, snap.total), ("read", 0, 4));
         assert!(snap.overall.total > 0.0);
+        let read = &snap.pipeline.stages[0];
+        assert_eq!(
+            (read.done, read.total, read.status.as_str()),
+            (0, 4, "running")
+        );
+        assert_eq!((read.workers_busy, read.workers_total), (0, 2));
+
+        p.seed_worker_file(0, "IMG_0002.CR3");
         p.seed(3, 4);
         // A worker reporting late never takes the count back.
         p.seed(2, 4);
         let snap = p.snapshot();
         assert_eq!((snap.done, snap.total), (3, 4));
+        let read = &snap.pipeline.stages[0];
+        assert_eq!((read.done, read.total, read.workers_busy), (3, 4, 1));
+        let mut readers = snap
+            .pipeline
+            .workers
+            .iter()
+            .filter(|lane| lane.state == "working");
+        let worker = readers.next().expect("metadata worker is published");
+        assert_eq!(worker.stage, "read");
+        assert_eq!(worker.step.as_deref(), Some("read:metadata"));
+        assert_eq!(worker.file.as_deref(), Some("IMG_0002.CR3"));
+        assert!(readers.next().is_none());
+        assert!(
+            snap.recent.is_empty(),
+            "metadata reads are not finished culls"
+        );
         assert!(
             snap.overall.fraction > 0.0,
             "the bar moves while the headers are read"
         );
+        p.seed_worker_idle(0);
         p.seed(4, 4);
+        p.end_seed();
+        p.busy("read", 0, "read", "read", "IMG_0001.CR3");
         let snap = p.snapshot();
         assert_eq!(
             (snap.stage.as_str(), snap.done, snap.total),
             ("read", 0, 10),
             "then the read stage's own count"
         );
+        assert_eq!(snap.pipeline.stages[0].workers_busy, 1);
+        assert_eq!(snap.pipeline.workers.len(), 3, "seed workers do not linger");
         assert_eq!(snap.drive, None);
         p.drive("slow");
         assert_eq!(p.snapshot().drive.as_deref(), Some("slow"));
@@ -1022,7 +1096,7 @@ mod tests {
         let snap = progress.snapshot();
         assert_eq!(snap.stage, "detect");
         assert_eq!(snap.stage_index, 1);
-        assert_eq!(snap.stage_count, 9);
+        assert_eq!(snap.stage_count, 8);
         assert_eq!((snap.done, snap.total), (10, 10));
         assert_eq!(snap.found.subjects, 12);
         assert_eq!(snap.recent[0].image_id, 4);
@@ -1044,7 +1118,6 @@ mod tests {
                 StageSpec::new("read", 1),
                 StageSpec::new("detect", 1),
                 StageSpec::new("sharpness", 1),
-                StageSpec::new("faces", 1),
                 StageSpec::new(IDENTIFY_VISION, 2),
                 StageSpec::new("group", 1),
                 StageSpec::new("pick", 1),
@@ -1052,7 +1125,7 @@ mod tests {
             &[("read", 1), (IDENTIFY_OCR, 2)],
             4.0,
         );
-        for stage in ["read", "detect", "sharpness", "faces"] {
+        for stage in ["read", "detect", "sharpness"] {
             progress.total(stage, 100);
             progress.advance(stage, 10);
         }
@@ -1073,7 +1146,7 @@ mod tests {
         let identify_share = 40.0 * 4.0 / first.overall.total;
         assert!(identify_share > 0.5, "identify dominates: {identify_share}");
 
-        for stage in ["read", "detect", "sharpness", "faces"] {
+        for stage in ["read", "detect", "sharpness"] {
             progress.advance(stage, 20);
         }
         progress.advance(IDENTIFY_VISION, 20);
@@ -1084,8 +1157,8 @@ mod tests {
         );
         assert!(warm.overall.eta_s.is_some());
         assert_eq!(
-            warm.pipeline.stages[4].queue_len, 10,
-            "faces done 30, vision took 20"
+            warm.pipeline.stages[3].queue_len, 10,
+            "sharpness done 30, vision took 20"
         );
         assert!(
             warm.overall.fraction > first.overall.fraction,
@@ -1105,7 +1178,7 @@ mod tests {
         assert_eq!(json["state"], "done");
         assert_eq!(json["job_id"], 3);
         assert!(json["eta_s"].is_null());
-        assert_eq!(json["pipeline"]["stages"].as_array().unwrap().len(), 9);
+        assert_eq!(json["pipeline"]["stages"].as_array().unwrap().len(), 8);
         assert_eq!(json["pipeline"]["workers"].as_array().unwrap().len(), 3);
     }
 
@@ -1222,11 +1295,6 @@ mod tests {
             (node.done, node.total, node.errors)
         };
         assert_eq!(stage(&progress, "read"), (4, 10, 0), "a resume starts at 4");
-        assert_eq!(
-            stage(&progress, "faces"),
-            (0, 0, 0),
-            "an off stage stays empty"
-        );
 
         // Frame 1 gets all the way through; frame 2 is read but the detector fails it.
         let stages = ["read", "detect", "sharpness"];
@@ -1472,7 +1540,7 @@ mod tests {
             identify_ocr: false,
             ..conrod_core::settings::Settings::default()
         };
-        let progress = for_scan(13, &settings, false);
+        let progress = for_scan(13, &settings);
         let snap = progress.snapshot();
         let node = |id: &str| {
             snap.pipeline
@@ -1506,7 +1574,7 @@ mod tests {
             highest >= settings.identify_worker_count() as usize,
             "vision seat count should exceed analysis_workers"
         );
-        let progress = for_scan(16, &settings, false);
+        let progress = for_scan(16, &settings);
         progress.busy(
             IDENTIFY_OCR,
             highest,

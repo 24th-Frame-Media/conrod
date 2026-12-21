@@ -1,6 +1,6 @@
 //! What a detection is, for the Review grid's filter tabs and its per-row
 //! drawing. The class and region type decide it; the order of the checks is the
-//! frontend's, so an `eye` region is a landmark even if its class says
+//! frontend's, so a legacy `eye` row is a landmark even if its class says
 //! something else.
 //!
 //! Port of `getCategory` from `frontend/src/components/DetectionsTable.tsx`.
@@ -35,9 +35,10 @@ impl Category {
     }
 }
 
-/// The category of a detection: an eye is a landmark, a plate is a plate, a
-/// person or face is a person, a COCO animal is an animal, and everything else
-/// is a vehicle. Class and region type are compared lowercased.
+/// The category of a detection: a legacy eye row is a landmark, a plate is a
+/// plate, a person (or legacy face row) is a person, a COCO animal is an
+/// animal, and everything else is a vehicle. Class and region type are compared
+/// lowercased.
 pub fn get_category(detection: &Detection) -> Category {
     let cls = detection.cls.as_deref().unwrap_or("").to_lowercase();
     let region = detection

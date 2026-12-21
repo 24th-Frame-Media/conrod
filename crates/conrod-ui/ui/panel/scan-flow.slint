@@ -452,6 +452,59 @@ component FlowCell inherits HorizontalLayout {
     }
 }
 
+// The skip confirmation shared by the flowchart and the stage header: Skip
+// asks first, with the plain consequence the snapshot carried. It names the
+// step it belongs to.
+export component ScanSkipConfirm inherits Rectangle {
+    visible: ScanFlowState.confirm-stage != "";
+    border-radius: Theme.radius-md;
+    border-width: 1px;
+    border-color: Theme.warn-yellow.mix(transparent, 0.45);
+    background: Theme.warn-yellow.mix(Theme.surface, 0.91);
+    accessible-role: AccessibleRole.groupbox;
+    accessible-label: ScanFlowState.confirm-title;
+    height: confirm-body.preferred-height + 2 * Theme.space-3;
+    confirm-body := VerticalLayout {
+        x: Theme.space-3;
+        y: Theme.space-3;
+        width: parent.width - 2 * Theme.space-3;
+        spacing: Theme.space-2;
+        Text {
+            width: 100%;
+            text: ScanFlowState.confirm-title;
+            color: Theme.text;
+            font-size: Theme.font-sm;
+            font-weight: Theme.weight-medium;
+            wrap: word-wrap;
+        }
+        Text {
+            width: 100%;
+            text: ScanFlowState.confirm-consequence;
+            color: Theme.text;
+            font-size: Theme.font-xs;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            spacing: Theme.space-2;
+            alignment: end;
+            Button {
+                text: @tr("Cancel");
+                kind: ButtonKind.ghost;
+                clicked => { ScanFlowState.confirm-stage = ""; }
+            }
+            Button {
+                text: @tr("Skip this step");
+                kind: ButtonKind.primary;
+                clicked => {
+                    ScanFlowState.stage-control(ScanFlowState.confirm-action,
+                        ScanFlowState.confirm-stage, false, false);
+                    ScanFlowState.confirm-stage = "";
+                }
+            }
+        }
+    }
+}
+
 export component ScanFlow inherits VerticalLayout {
     spacing: Theme.space-2;
     horizontal-stretch: 3;
@@ -474,47 +527,8 @@ export component ScanFlow inherits VerticalLayout {
         }
     }
 
-    // Skip asks first, with the plain consequence the snapshot carried. It sits
-    // under the flow so the confirmation is never clipped by the sideways
-    // scroller, and names the step it belongs to.
-    if ScanFlowState.confirm-stage != "": Rectangle {
-        border-radius: Theme.radius-md;
-        border-width: 1px;
-        border-color: Theme.warn-yellow.mix(transparent, 0.45);
-        background: Theme.warn-yellow.mix(Theme.surface, 0.91);
-        accessible-role: AccessibleRole.groupbox;
-        accessible-label: ScanFlowState.confirm-title;
-        height: confirm-body.preferred-height + 2 * Theme.space-3;
-        confirm-body := VerticalLayout {
-            x: Theme.space-3;
-            y: Theme.space-3;
-            width: parent.width - 2 * Theme.space-3;
-            spacing: Theme.space-2;
-            Text {
-                text: ScanFlowState.confirm-consequence;
-                color: Theme.text;
-                font-size: Theme.font-xs;
-                wrap: word-wrap;
-            }
-            HorizontalLayout {
-                spacing: Theme.space-2;
-                alignment: end;
-                Button {
-                    text: @tr("Cancel");
-                    kind: ButtonKind.ghost;
-                    clicked => { ScanFlowState.confirm-stage = ""; }
-                }
-                Button {
-                    text: @tr("Skip this step");
-                    kind: ButtonKind.primary;
-                    clicked => {
-                        ScanFlowState.stage-control(ScanFlowState.confirm-action,
-                            ScanFlowState.confirm-stage, false, false);
-                        ScanFlowState.confirm-stage = "";
-                    }
-                }
-            }
-        }
+    ScanSkipConfirm {
+        width: 100%;
     }
 
     if ScanFlowState.parallel: Text {

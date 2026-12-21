@@ -38,7 +38,7 @@ export struct WizardOption {
 }
 
 /// "At rally, who is in your pictures?": the shoot type, the question, and
-/// which of `people-options` is picked (0 none, 1 around, 2 faces).
+/// which of `people-options` is picked (0 none, 1 around).
 export struct WizardAsk {
     id: string,
     legend: string,
@@ -528,7 +528,7 @@ export component WizardSheet inherits Rectangle {
                                     spacing: Theme.space-2;
                                     Legend { text: @tr("What should Conrod read?"); }
                                     Text {
-                                        text: @tr("Ticked ones come from what you shoot. Each works only where it can: numbers on subjects that wear them, names from faces.");
+                                        text: @tr("Ticked ones come from what you shoot. Each works only where it can: numbers on subjects that wear them.");
                                         color: Theme.text-muted;
                                         font-size: Theme.font-xs;
                                         height: self.preferred-height;

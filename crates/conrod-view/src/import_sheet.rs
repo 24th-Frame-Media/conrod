@@ -63,7 +63,7 @@ fn ampersands() -> &'static Regex {
 
 /// A row's label as a sentence fragment: translated first, then tidied. Only
 /// English is lowercased and gets "&" spelled out; every other language keeps
-/// its own capitalisation. A parenthetical, such as "(from faces)", is dropped.
+/// its own capitalisation. A parenthetical, such as "(from car numbers)", is dropped.
 fn plain(label: &str) -> String {
     let translated = t(label, None, None);
     let word = parentheticals().replace_all(&translated, " ");

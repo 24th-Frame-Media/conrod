@@ -498,8 +498,8 @@ fn stored_ocr_pass(row: &Value) -> Option<analyze::OcrPass> {
     if raw.is_empty() || raw == "{}" || raw == "null" {
         return None;
     }
-    // Only a row the OCR stage itself wrote carries this marker. The detector
-    // also writes `attributes` for its eye reads; those are not an OCR pass.
+    // Only a row the OCR stage itself wrote carries this marker. Other
+    // detector attributes are not an OCR pass.
     let stored: Value = serde_json::from_str(raw).ok()?;
     if stored.get("ocr_read").and_then(Value::as_bool) != Some(true) {
         return None;
@@ -963,7 +963,7 @@ impl Run<'_> {
             // The local head reads the same crop, before the VLM prompt. A
             // failure leaves the frame to the VLM: the classifier never blocks
             // a scan and never replaces a stronger reading.
-            let classified = if kind == "person" || kind == "face" {
+            let classified = if kind == "person" {
                 None
             } else {
                 classifier
@@ -1140,7 +1140,6 @@ pub(crate) fn identify_setting_key(key: &str) -> bool {
             | "include_cars"
             | "include_trucks"
             | "include_bikes"
-            | "include_people"
             | "use_vlm"
             | "identify_ocr"
             | "identify_decision"
@@ -1229,7 +1228,6 @@ pub(crate) fn identify_stage(
     // when the album has it on, and a paused one parks between asks.
     let control = d.stage_control(job);
     let lanes = settings.lanes();
-    let finds_faces = lanes.names;
     // Which stages this run works in: the album's own switches, its readers,
     // Vision's reason, a rerun's one stage, and the photographer's holds.
     let plan = stage_plan(&settings, vision_off, only_stage, &control);
@@ -1285,7 +1283,7 @@ pub(crate) fn identify_stage(
     {
         crate::builtin_vlm::use_pack(vision_choice.pack)?;
     }
-    if !lanes.identifies() && !finds_faces && !lanes.moments_detect {
+    if !lanes.identifies() && !lanes.moments_detect {
         return Err("There are no identifiable subjects in this shoot preset".into());
     }
     // The command's scope overrides the album's setting for this run only;
@@ -1297,9 +1295,7 @@ pub(crate) fn identify_stage(
     let reads = lanes.identifies() && plan.any();
     // All three stages off: there is nothing to ask, so no empty job starts.
     // The album keeps its readings and the screen is told why nothing ran.
-    // With the names lane on, the run still prepares faces for name
-    // suggestions, so it goes on below without reading any stage.
-    if lanes.identifies() && !plan.any() && !lanes.names {
+    if lanes.identifies() && !plan.any() {
         let reason = "Every identify stage is off, so there is nothing to run. Turn one back on in Settings.";
         d.hub.note(format!("Identify: {reason}"));
         return Ok(json!({
@@ -1324,10 +1320,6 @@ pub(crate) fn identify_stage(
         if !reads {
             if only_stage.is_some() {
                 return Ok(());
-            }
-            if lanes.names {
-                let faces = crate::passes::embed_faces_missing(d, job, stop, task)?;
-                task.detail(format!("Prepared {faces} faces for name suggestions"));
             }
             if let Some(p) = d.progress() {
                 p.skip_stage(IDENTIFY_OCR);
@@ -1425,9 +1417,6 @@ pub(crate) fn identify_stage(
         };
         let resume_stage_now = || crate::desktop::identify_resume_stage(&lock(&d.reader), job, on);
         if pending.is_empty() {
-            if lanes.names && only_stage.is_none() {
-                crate::passes::embed_faces_missing(d, job, stop, task)?;
-            }
             task.detail(if scope == conrod_core::settings::IDENTIFY_EVERYTHING {
                 "No subjects need identification"
             } else {
@@ -2099,9 +2088,6 @@ pub(crate) fn identify_stage(
 
         if !stop.load(Ordering::Relaxed) {
             if only_stage.is_none() {
-                if lanes.names {
-                    crate::passes::embed_faces_missing(d, job, stop, task)?;
-                }
                 // Grouping is one whole-album pass: its pause and skip act at its
                 // edge, before any burst is re-keyed.
                 if control.is_skipped("group") {
@@ -2574,47 +2560,6 @@ mod tests {
         )
         .unwrap_err();
         assert!(err.contains("OCR is off"), "{err}");
-    }
-
-    #[test]
-    fn every_stage_off_still_prepares_faces_for_name_suggestions() {
-        let lib = Lib::new("stages-off-names");
-        for feature in ["faces", "names"] {
-            lib.run(
-                "set_feature",
-                json!({"jobId": lib.job, "feature": feature, "value": true}),
-            )
-            .unwrap();
-        }
-        lib.run(
-            "update_job_settings",
-            json!({"jobId": lib.job, "patch": {
-                "identify_ocr": false,
-                "identify_decision": false,
-                "use_vlm": false,
-            }}),
-        )
-        .unwrap();
-        let settings = settings(lib.d(), lib.job).unwrap();
-        let lanes = settings.lanes();
-        assert!(
-            lanes.identifies() && lanes.names,
-            "the album reads and names"
-        );
-        // The stages are off, but the names lane is not a stage: the run
-        // starts, prepares the faces and reads nothing.
-        let out = identify_stage(lib.d(), lib.job, None, false, "Identifying", None).unwrap();
-        assert_eq!(out["skipped"], Value::Null, "{out}");
-        assert!(out["operation"].is_string(), "{out}");
-        lib.wait_idle();
-        let task = lib.task("Identifying");
-        assert_eq!(task["state"], json!("done"), "{task}");
-        assert!(
-            task["detail"]
-                .as_str()
-                .is_some_and(|detail| detail.contains("faces for name suggestions")),
-            "{task}"
-        );
     }
 
     #[test]
@@ -3208,7 +3153,7 @@ mod tests {
         .expect("a stored OCR reading is handed to naming");
         assert_eq!(pass.analysis.race_number.as_deref(), Some("12"));
         assert_eq!(pass.analysis.number_source.as_deref(), Some("ocr"));
-        // The detector's own `attributes` (eye reads) are not an OCR pass.
+        // A detector's own `attributes` (legacy face reads) are not an OCR pass.
         assert!(stored_ocr_pass(&row(json!("{\"eyes_open\":[0.9,0.8]}"))).is_none());
         assert!(
             stored_ocr_pass(&row(json!("{\"race_number\":\"12\",\"ocr_read\":false}"))).is_none()

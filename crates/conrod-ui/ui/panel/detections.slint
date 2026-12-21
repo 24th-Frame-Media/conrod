@@ -3,7 +3,7 @@
 // The detections panel of the Review inspector (L43): the header and its
 // subject tabs, one card per detection with its crop, badges, title line and
 // focus meter, and the selected card's drawer (seen-before, group evidence,
-// person match, the editable attribute grid or the read-only one).
+// the editable attribute grid or the read-only one).
 //
 // React is the content and behaviour reference
 // (`frontend/src/components/DetectionsTable.tsx`) and
@@ -25,7 +25,7 @@ import {
 /// One card of the list, as the controller words it.
 export struct DetectionRow {
     id: int,
-    /// vehicle, animal, person, plate or landmark (`getCategory`).
+    /// vehicle, animal, person or plate (`getCategory`).
     category: string,
     /// The class pill, capitalised as React's `text-transform` drew it.
     pill: string,
@@ -41,7 +41,7 @@ export struct DetectionRow {
     panned: bool,
     bystander: bool,
     cull: string,
-    /// The primary title (car, person, Face #n …) and the muted line.
+    /// The primary title (car, person, Person #n …) and the muted line.
     title: string,
     sub: string,
     sub-title: string,
@@ -105,8 +105,7 @@ export global DetectionsState {
     in-out property <int> count-vehicles: 0;
     in-out property <int> count-animals: 0;
     in-out property <int> count-people: 0;
-    in-out property <int> count-landmarks: 0;
-    /// all, vehicles, animals, people or landmarks.
+    /// all, vehicles, animals or people.
     in-out property <string> filter: "all";
     /// The selected detection, or -1.
     in-out property <int> selected: -1;
@@ -134,16 +133,13 @@ export global DetectionsState {
     in-out property <string> sightings-text: "";
     in-out property <string> agreement-text: "";
     in-out property <[EvidenceRow]> suggestions;
-    in-out property <bool> person-shown: false;
-    in-out property <string> person-name: "";
-    in-out property <string> person-detail: "";
     /// The sponsors as one comma-separated line.
     in-out property <string> sponsors: "";
     in-out property <[EditFieldData]> edit-fields;
     in-out property <[MetaItem]> meta;
     in-out property <[string]> sponsor-tags;
 
-    /// A subject tab: one of the five filter ids.
+    /// A subject tab: one of the four filter ids.
     callback filter-changed(string);
     /// A card: select it, or clear it when it is already selected.
     callback select(int);
@@ -153,8 +149,6 @@ export global DetectionsState {
     callback edit(int, string, string);
     /// Fill the detection from the known car the drawer matched.
     callback fill-known(int);
-    /// Take the matched person's name and country.
-    callback use-name(int);
     /// A group-suggestion chip: its field and value.
     callback evidence-picked(int, string, string);
 }
@@ -461,13 +455,12 @@ component MetaCell inherits VerticalLayout {
 }
 
 // One card's drawer: the shared-number note, the known car, the group's
-// evidence, the known person, then the edit grid (or the read-only one).
+// evidence, then the edit grid (or the read-only one).
 component DetectionDrawer inherits Rectangle {
     in property <int> det-id;
     in property <string> category;
     property <bool> is-vehicle: root.category == "vehicle" || root.category == "plate";
     property <bool> is-person: root.category == "person";
-    property <bool> is-landmark: root.category == "landmark";
     background: #00000040;
     // Explicit, so a layout squeezed by its Flickable viewport (the panel at
     // the minimum window) cannot compress the drawer away: it keeps its
@@ -607,41 +600,6 @@ component DetectionDrawer inherits Rectangle {
             }
         }
 
-        // Known person match.
-        if DetectionsState.person-shown: Rectangle {
-            border-radius: Theme.radius-sm;
-            background: Theme.raised;
-            border-width: 1px;
-            border-color: Theme.border;
-            HorizontalLayout {
-                padding: Theme.space-2;
-                spacing: Theme.space-2;
-                cross-axis-alignment: center;
-                VerticalLayout {
-                    horizontal-stretch: 1;
-                    spacing: 1px;
-                    Text {
-                        text: @tr("Seen before?");
-                        color: Theme.text-dim;
-                        font-size: Theme.font-xs;
-                        font-weight: Theme.weight-medium;
-                    }
-                    Text {
-                        text: DetectionsState.person-detail;
-                        color: Theme.text;
-                        font-size: Theme.font-xs;
-                        font-weight: Theme.weight-medium;
-                        overflow: elide;
-                    }
-                }
-                if DetectionsState.drawer-edit: Button {
-                    text: @tr("Use name");
-                    kind: ButtonKind.primary;
-                    clicked => { DetectionsState.use-name(root.det-id); }
-                }
-            }
-        }
-
         if DetectionsState.drawer-edit: VerticalLayout {
             spacing: Theme.space-2;
             if root.is-vehicle: EditField {
@@ -663,14 +621,6 @@ component DetectionDrawer inherits Rectangle {
                     saved(words) => {
                         DetectionsState.edit(root.det-id, field.key, words);
                     }
-                }
-            }
-            if root.is-landmark: FlexboxLayout {
-                flex-wrap: wrap;
-                spacing: Theme.space-1;
-                for item in DetectionsState.meta: MetaCell {
-                    width: (parent.width - Theme.space-1) / 2;
-                    item: item;
                 }
             }
         }
@@ -720,7 +670,6 @@ component DetectionCard inherits Rectangle {
     in property <DetectionRow> data;
     property <color> cat-ink: root.data.category == "person" ? #d98a6b
         : root.data.category == "plate" ? #6dc9a4
-        : root.data.category == "landmark" ? Theme.text-dim
         : root.data.category == "animal" ? Theme.text-muted
         : Theme.text-secondary;
     property <color> tone-ink: root.data.tone == "sharp" ? Theme.keep
@@ -783,7 +732,6 @@ component DetectionCard inherits Rectangle {
                         label: root.data.category;
                         source: root.data.category == "animal" ? @image-url("../icons/paw-print.svg")
                             : root.data.category == "person" ? @image-url("../icons/user.svg")
-                            : root.data.category == "landmark" ? @image-url("../icons/eye.svg")
                             : root.data.category == "plate" ? @image-url("../icons/rectangle-horizontal.svg")
                             : @image-url("../icons/car.svg");
                     }
@@ -996,16 +944,8 @@ export component DetectionsPanel inherits Rectangle {
                         text: @tr("People");
                         count: DetectionsState.count-people;
                         active: DetectionsState.filter == "people";
-                        tip: @tr("Show person & face detections");
+                        tip: @tr("Show person detections");
                         clicked => { DetectionsState.filter-changed("people"); }
-                    }
-                    if DetectionsState.count-landmarks > 0: DetTab {
-                        horizontal-stretch: 1;
-                        text: @tr("Eyes");
-                        count: DetectionsState.count-landmarks;
-                        active: DetectionsState.filter == "landmarks";
-                        tip: @tr("Show eye landmarks");
-                        clicked => { DetectionsState.filter-changed("landmarks"); }
                     }
                 }
                 accessible-role: tab-panel;

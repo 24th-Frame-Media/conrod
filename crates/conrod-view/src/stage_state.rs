@@ -20,11 +20,10 @@ use crate::progress_words::{step_name, StepMode};
 use crate::types::{Job, PipelineStage, Task};
 
 /// Plain names for the wire stage ids, for chips and buttons.
-pub const STAGE_NAMES: [(&str, &str); 9] = [
+pub const STAGE_NAMES: [(&str, &str); 8] = [
     ("read", "Read"),
     ("detect", "Detect"),
     ("sharpness", "Sharpness"),
-    ("faces", "Faces"),
     ("group", "Group"),
     ("pick", "Pick"),
     ("identify:ocr", "OCR"),
@@ -36,7 +35,7 @@ pub const STAGE_NAMES: [(&str, &str); 9] = [
 pub const IDENTIFY_STAGE_IDS: [&str; 3] = ["identify:ocr", "identify:decision", "identify:vision"];
 
 /// The cull stages: parking one holds the scan itself (engine `CULL_STAGES`).
-const CULL_STAGE_IDS: [&str; 4] = ["read", "detect", "sharpness", "faces"];
+const CULL_STAGE_IDS: [&str; 3] = ["read", "detect", "sharpness"];
 
 /// The plain name of a wire stage id; an unknown id keeps itself.
 pub fn stage_name(id: Option<&str>) -> String {

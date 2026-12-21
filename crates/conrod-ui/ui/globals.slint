@@ -158,7 +158,8 @@ export struct WorkerLane {
     lane: int,
     state: string,
     waiting-for: string,
-    last-report-at: float,
+    // Unix milliseconds. A Slint float cannot preserve enough precision for stall detection.
+    last-report-at: string,
     file: string,
     step: string,
     ms-in-step: float,
@@ -191,7 +192,6 @@ export struct StageNode {
 export struct Found {
     subjects: int,
     soft: int,
-    closed-eyes: int,
     numbers: int,
     plates: int,
     bursts: int,

@@ -17,12 +17,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 pub const SCAN: &[&str] = &[models::DETECTOR];
-// ocec_l.onnx and face_recognition_sface_2021dec.onnx are pinned with upstream
-// sources; the release mirror does not carry them yet (scripts/stage-assets.ps1).
-pub const FACES: &[&str] = &[models::FACES, models::EYES, models::FACE_ID];
 /// Extras a run is better with but works without: failing to install them is
 /// shown in the status area and is not an error.
-const OPTIONAL: &[&str] = &[models::EYES, models::FACE_ID];
+const OPTIONAL: &[&str] = &[];
 pub const IDENTIFY_PLATES: &[&str] = &[models::PLATE_DETECTOR, models::PLATE_READER];
 pub const TEXT: &[&str] = &[models::OCR_DETECTOR, models::OCR_RECOGNISER];
 pub const SIMILARITY: &[&str] = &[models::SIMILARITY];
@@ -61,9 +58,8 @@ fn pack_files_all(pack: &VisionPack) -> Vec<&'static str> {
 }
 
 /// The rows of the Setup card: what a person would name it, and the assets it needs.
-const GROUPS: [(&str, &[&str]); 8] = [
+const GROUPS: [(&str, &[&str]); 7] = [
     ("Detector", SCAN),
-    ("Faces", FACES),
     ("Similarity", SIMILARITY),
     ("Vehicle classifier", CLASSIFIER),
     ("Motorsport classifier", CLASSIFIER_RACE),
@@ -76,7 +72,6 @@ const GROUPS: [(&str, &[&str]); 8] = [
 pub fn group_id(name: &str) -> &'static str {
     match name {
         "Detector" => "detector",
-        "Faces" => "faces",
         "Similarity" => "similarity",
         "Vehicle classifier" => "vehicle-classifier",
         "Motorsport classifier" => "vehicle-classifier-race",

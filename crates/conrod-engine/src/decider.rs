@@ -28,7 +28,7 @@ use std::time::{Duration, Instant};
 /// Requests on the GPU at once. One: the model fills the card, and a second request only
 /// queues behind the first inside the runtime.
 pub const CAPACITY: usize = 1;
-/// Give the VRAM back to the detector and faces after this long without a request.
+/// Give the VRAM back to the detector after this long without a request.
 const IDLE_UNLOAD: Duration = Duration::from_secs(45);
 /// Finished requests the node remembers.
 const RECENT: usize = 8;
@@ -568,7 +568,7 @@ impl Service {
         }
     }
 
-    /// Drop the model: the VRAM goes back to the detector and faces.
+    /// Drop the model: the VRAM goes back to the detector.
     pub fn unload(&self) {
         if lock(&self.model).take().is_some() {
             models::hold_size(SizedModel::Decider, None);

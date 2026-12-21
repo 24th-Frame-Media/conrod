@@ -36,8 +36,8 @@ use conrod_view::vision::vision_lane_words;
 
 use crate::bridge::exec::Exec;
 use crate::{
-    App, ConcurrencySeatRow, DeciderBarRow, DeciderMomentRow, DetailChipRow, DetailFactRow,
-    DetailTraceRow, IdentifyDetailState, IdentifyState,
+    App, ConcurrencySeatRow, DeciderBarRow, DeciderMomentRow, DetailChipRow, DetailTraceRow,
+    IdentifyDetailState, IdentifyState,
 };
 
 /// The long edge asked of the detail's big picture.

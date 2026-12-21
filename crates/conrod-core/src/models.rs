@@ -22,11 +22,6 @@ use std::path::{Path, PathBuf};
 /// The car/person detector: YOLO26m at 960 px (dynamic input, `[1, 84, N]`
 /// output). `yolo11s-960.onnx` stays pinned in the manifest as the fallback.
 pub const DETECTOR: &str = "yolo26m-960.onnx";
-pub const FACES: &str = "face_detection_yunet_2023mar.onnx";
-/// OCEC eyes open/closed (PINTO0309, MIT), the large variant.
-pub const EYES: &str = "ocec_l.onnx";
-/// SFace face identity (OpenCV zoo, Apache-2.0).
-pub const FACE_ID: &str = "face_recognition_sface_2021dec.onnx";
 pub const SIMILARITY: &str = "dinov2-small-quantized.onnx";
 /// The vehicle classifier's linear head, read beside [`SIMILARITY`]: classes,
 /// weights, bias, temperature and the abstain threshold. Small enough to ship

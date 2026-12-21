@@ -30,7 +30,6 @@ New-Item -ItemType Directory -Force $out, (Join-Path $res 'models'), (Join-Path 
 # name, source path, licence
 $files = @(
   @('yolo26m-960.onnx', "$models\yolo26m-960.onnx", 'AGPL-3.0 (Ultralytics YOLO26)'),
-  @('face_detection_yunet_2023mar.onnx', "$models\face_detection_yunet_2023mar.onnx", 'MIT (OpenCV Zoo YuNet)'),
   @('dinov2-small-quantized.onnx', "$models\dinov2-small-quantized.onnx", 'Apache-2.0 (Meta DINOv2)'),
   @('yolo-v9-t-640-license-plates-end2end.onnx', "$cache\open-image-models\yolo-v9-t-640-license-plate-end2end\yolo-v9-t-640-license-plates-end2end.onnx", 'MIT (open-image-models)'),
   @('global_mobile_vit_v2_ocr.onnx', "$cache\fast-plate-ocr\global-plates-mobile-vit-v2-model\global_mobile_vit_v2_ocr.onnx", 'MIT (fast-plate-ocr)'),
@@ -43,7 +42,6 @@ $files = @(
 # equals the pin.
 $upstream = @{
   'yolo26m-960.onnx' = @("$releaseUrl/yolo26m-960.onnx")
-  'face_detection_yunet_2023mar.onnx' = @('https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx')
   'dinov2-small-quantized.onnx' = @('https://huggingface.co/Xenova/dinov2-small/resolve/main/onnx/model_quantized.onnx')
   'yolo-v9-t-640-license-plates-end2end.onnx' = @('https://github.com/ankandrew/open-image-models/releases/download/assets/yolo-v9-t-640-license-plates-end2end.onnx')
   'global_mobile_vit_v2_ocr.onnx' = @('https://github.com/ankandrew/cnn-ocr-lp/releases/download/arg-plates/global_mobile_vit_v2_ocr.onnx')
@@ -72,7 +70,7 @@ foreach ($a in $assets) {
   $a['size'] = (Get-Item $p).Length
 }
 # Carry over EVERY existing entry the staged list does not rebuild: non-optional
-# models pinned by hand (ocec_l, sface, the DINOv2 tower, the nima placeholder)
+# models pinned by hand (the DINOv2 tower, the nima placeholder)
 # and opt-in downloads (decision model, built-in vision model). Regenerating the
 # manifest must never silently drop a model the app installs from.
 . (Join-Path $PSScriptRoot 'stage-assets-lib.ps1')

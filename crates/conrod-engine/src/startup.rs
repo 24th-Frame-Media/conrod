@@ -1,7 +1,7 @@
 //! What the engine does between launch and "ready", told step by step so the splash
 //! can show it instead of a fixed line.
 //!
-//! Only work that really runs at start-up is listed. The detector, face, similarity and
+//! Only work that really runs at start-up is listed. The detector, similarity and
 //! quality models are *not* loaded here: they load on the first scan, so the splash never
 //! pretends to load them. What does run: opening the library (database and updates), putting
 //! albums a crash left half-scanned back to "stopped", checking which model files are on disk

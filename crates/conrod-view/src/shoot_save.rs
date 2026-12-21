@@ -132,8 +132,8 @@ mod tests {
                 ran.borrow_mut().push("Shoot settings".to_string());
                 Ok(())
             }),
-            SaveStep::new("Faces", || {
-                ran.borrow_mut().push("Faces".to_string());
+            SaveStep::new("Plates", || {
+                ran.borrow_mut().push("Plates".to_string());
                 Err("Error: regroup refused while a scan runs".into())
             }),
             SaveStep::new("Regroup stacks", || {
@@ -142,18 +142,18 @@ mod tests {
             }),
         ]);
         // Nothing runs after the failure.
-        assert_eq!(*ran.borrow(), ["Shoot settings", "Faces"]);
+        assert_eq!(*ran.borrow(), ["Shoot settings", "Plates"]);
         assert_eq!(outcome.saved, ["Shoot settings"]);
         assert_eq!(
             outcome.failed,
             Some(SaveFailure {
-                label: "Faces".into(),
+                label: "Plates".into(),
                 message: "regroup refused while a scan runs".into(),
             })
         );
         assert_eq!(outcome.not_run, ["Regroup stacks"]);
         let message = save_failure_message(Some(&outcome));
-        assert!(message.contains("Faces could not be saved: regroup refused while a scan runs."));
+        assert!(message.contains("Plates could not be saved: regroup refused while a scan runs."));
         assert!(message.contains("Already saved: Shoot settings."));
         assert!(message.contains("Not applied: Regroup stacks."));
     }
@@ -180,7 +180,7 @@ mod tests {
             save_failure_message(Some(&first)),
             "Shoot settings could not be saved: disk full. Nothing was changed."
         );
-        assert_eq!(feature_label(Some("closed_eyes")), "Closed eyes");
+        assert_eq!(feature_label(Some("read_plates")), "Read plates");
         assert_eq!(feature_label(Some("")), "Setting");
     }
 }

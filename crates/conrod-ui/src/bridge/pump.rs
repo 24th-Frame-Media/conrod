@@ -465,7 +465,7 @@ fn apply_scan(app: &App, value: &Value) {
             lane: int(lane.lane as i64),
             state: lane.state.as_str().into(),
             waiting_for: lane.waiting_for.as_deref().unwrap_or_default().into(),
-            last_report_at: lane.last_report_at as f32,
+            last_report_at: lane.last_report_at.to_string().into(),
             file: lane.file.as_deref().unwrap_or_default().into(),
             step: lane.step.as_deref().unwrap_or_default().into(),
             ms_in_step: lane.ms_in_step as f32,
@@ -491,7 +491,6 @@ fn apply_scan(app: &App, value: &Value) {
     global.set_found(crate::Found {
         subjects: count(scan.found.subjects),
         soft: count(scan.found.soft),
-        closed_eyes: count(scan.found.closed_eyes),
         numbers: count(scan.found.numbers),
         plates: count(scan.found.plates),
         bursts: count(scan.found.bursts),

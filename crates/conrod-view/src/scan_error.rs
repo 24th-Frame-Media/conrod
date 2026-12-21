@@ -101,7 +101,7 @@ pub fn scan_error_kind(raw: &str, root: &str) -> ScanErrorKind {
     }
     if pattern(
         &MODEL,
-        r"(?i)(?:model|onnx|detector|face detector|install the models|load the detector|could not load|cannot load)",
+        r"(?i)(?:model|onnx|detector|install the models|load the detector|could not load|cannot load)",
     )
     .is_match(&text)
     {

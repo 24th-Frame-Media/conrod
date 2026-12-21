@@ -16,7 +16,7 @@ pub const FACET_KINDS: [&str; 7] = [
 
 /// The summary rows a facet tab reads, resolved the way the engine resolves them.
 fn lanes(preset: &str, overrides: &Overrides) -> Lanes {
-    Lanes::resolve(ShootPreset::parse(preset), false, overrides)
+    Lanes::resolve(ShootPreset::parse(preset), overrides)
 }
 
 /// Tabs a shoot may show, in order. An empty list means the sidebar has nothing to offer.
@@ -27,7 +27,7 @@ pub fn facets_for(preset: &str, overrides: &Overrides) -> Vec<&'static str> {
         ("plate", lanes.plates),
         ("make", lanes.make_model),
         ("team", lanes.sponsors),
-        ("person", lanes.names || lanes.faces || lanes.people),
+        ("person", lanes.people),
         ("subject", lanes.animals),
         ("moment", lanes.moments_detect),
     ];

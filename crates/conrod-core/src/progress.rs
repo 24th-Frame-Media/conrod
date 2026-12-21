@@ -25,11 +25,10 @@ pub const IDENTIFY_VISION: &str = "identify:vision";
 /// Decision asks the shoot's questions and picks each burst's peak, and Vision
 /// reads each subject. An older snapshot that still says `identify` renders:
 /// [`ScanProgress::stage_index`] maps it onto the first sub-stage.
-pub const STAGES: [(&str, &str); 9] = [
+pub const STAGES: [(&str, &str); 8] = [
     ("read", "Read"),
     ("detect", "Detect"),
     ("sharpness", "Sharpness"),
-    ("faces", "Faces"),
     (IDENTIFY_OCR, "Identify · OCR"),
     (IDENTIFY_DECISION, "Identify · Decision"),
     (IDENTIFY_VISION, "Identify · Vision"),
@@ -55,9 +54,6 @@ pub fn known_stage(id: &str) -> Option<&'static str> {
 /// after it, so the run could not continue.
 pub fn skip_consequence(stage: &str) -> Option<&'static str> {
     match stage {
-        "faces" => Some(
-            "Skipping Faces: no eye-open or smile reads, so people frames rank on sharpness alone.",
-        ),
         IDENTIFY_OCR => {
             Some("Skipping OCR: no plate or number reads; Vision reads any numbers on its own.")
         }
@@ -147,7 +143,6 @@ impl RateMeter {
 pub struct Found {
     pub subjects: u64,
     pub soft: u64,
-    pub closed_eyes: u64,
     pub numbers: u64,
     pub plates: u64,
     pub bursts: u64,
@@ -206,7 +201,7 @@ pub struct LiveFrame {
     pub image_id: i64,
     /// The file name only.
     pub file: String,
-    /// `read`, `decode`, `detect`, `sharpness`, `faces` or `persist`.
+    /// `read`, `decode`, `detect`, `sharpness` or `persist`.
     pub step: String,
     /// The thumbnail path the review grid uses (`cache/native/thumb-N.jpg`), as
     /// soon as it has been written.
@@ -298,7 +293,7 @@ pub struct StageNode {
     pub workers_busy: u32,
     /// Frames the upstream stage has finished that this stage has not taken
     /// yet (upstream.done - done); 0 for the first stage and 0 when the lanes
-    /// run in lockstep, as read/detect/sharpness/faces do in the cull pool.
+    /// run in lockstep, as read/detect/sharpness do in the cull pool.
     pub queue_len: u64,
     /// Frames that finished this stage. A frame that came to nothing inside it
     /// is in `errors` instead, and no longer in `total` here or downstream, so
@@ -354,9 +349,8 @@ pub struct WorkerLane {
     /// detector, the GPU or a lock) is still `working`; `waiting_for` says what
     /// it is blocked on.
     pub state: String,
-    /// Why it is waiting: `detector` (a detector session), `faces` (the face
-    /// pool), `lock`, `ollama` or `paused`. `null` unless `state` is `working`
-    /// and it is blocked.
+    /// Why it is waiting: `detector` (a detector session), `lock`, `ollama` or
+    /// `paused`. `null` unless `state` is `working` and it is blocked.
     pub waiting_for: Option<String>,
     /// When this worker last reported, in Unix epoch milliseconds. The screen
     /// uses it to tell a slow ask from a dead one honestly.
@@ -520,7 +514,6 @@ mod tests {
             found: Found {
                 subjects: 61,
                 soft: 4,
-                closed_eyes: 1,
                 numbers: 2,
                 plates: 1,
                 bursts: 9,
@@ -640,7 +633,7 @@ mod tests {
             value["pipeline"]["workers"][0]["last_report_at"],
             1_700_000_000_000i64
         );
-        assert_eq!(ScanProgress::stage_index("faces"), Some(3));
+        assert_eq!(ScanProgress::stage_index("identify:ocr"), Some(3));
         assert_eq!(
             ScanProgress::stage_index("identify"),
             ScanProgress::stage_index("identify:ocr"),
@@ -653,7 +646,6 @@ mod tests {
                 "read",
                 "detect",
                 "sharpness",
-                "faces",
                 "identify:ocr",
                 "identify:decision",
                 "identify:vision",
@@ -673,7 +665,6 @@ mod tests {
     #[test]
     fn every_skippable_stage_names_its_plain_consequence() {
         for stage in [
-            "faces",
             "identify:ocr",
             "identify:decision",
             "identify:vision",

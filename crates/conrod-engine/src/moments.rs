@@ -1261,7 +1261,7 @@ mod tests {
         let mut overrides = Overrides::default();
         overrides.set(Feature::MomentsDetect, Some(true));
         overrides.set(Feature::MomentsRank, Some(false));
-        let lanes = Lanes::resolve(ShootPreset::Motorsport, false, &overrides);
+        let lanes = Lanes::resolve(ShootPreset::Motorsport, &overrides);
         assert!(lanes.moments_detect, "the run has moments to judge");
         let cfg = Settings::default();
         let feed = Arc::new(IdentifyLive::new(lib.job, 0));
@@ -1382,7 +1382,7 @@ mod tests {
             "UPDATE jobs SET settings_json='{\"scan_profile\":\"auto\"}' WHERE id=?",
             [lib.job],
         );
-        let lanes = Lanes::resolve(ShootPreset::Auto, false, &Overrides::default());
+        let lanes = Lanes::resolve(ShootPreset::Auto, &Overrides::default());
         let task = lib.d().hub.start("Judging moments", 0);
         let stop = AtomicBool::new(false);
         let judge = Typer;
@@ -1552,7 +1552,7 @@ mod tests {
             "UPDATE jobs SET settings_json='{\"scan_profile\":\"auto\"}' WHERE id=?",
             [lib.job],
         );
-        let lanes = Lanes::resolve(ShootPreset::Auto, false, &Overrides::default());
+        let lanes = Lanes::resolve(ShootPreset::Auto, &Overrides::default());
         let task = lib.d().hub.start("Judging moments", 0);
         let got = run_type_round(
             lib.d(),
@@ -1614,7 +1614,7 @@ mod tests {
             "UPDATE jobs SET settings_json='{\"scan_profile\":\"auto\"}' WHERE id=?",
             [lib.job],
         );
-        let lanes = Lanes::resolve(ShootPreset::Auto, false, &Overrides::default());
+        let lanes = Lanes::resolve(ShootPreset::Auto, &Overrides::default());
         let task = lib.d().hub.start("Judging moments", 0);
         let got = run_type_round(
             lib.d(),
@@ -1818,7 +1818,7 @@ mod tests {
             "UPDATE images SET moments='{\"backend\":\"fake\"}' WHERE id=?",
             [ids[0]],
         );
-        let lanes = Lanes::resolve(ShootPreset::Motorsport, false, &Overrides::default());
+        let lanes = Lanes::resolve(ShootPreset::Motorsport, &Overrides::default());
         let task = lib.d().hub.start("Judging moments", 0);
         let stop = AtomicBool::new(false);
         let judge = Counter(AtomicUsize::new(0));
@@ -1888,7 +1888,7 @@ mod tests {
                 [id],
             );
         }
-        let lanes = Lanes::resolve(ShootPreset::MotorsportMeet, false, &Overrides::default());
+        let lanes = Lanes::resolve(ShootPreset::MotorsportMeet, &Overrides::default());
         let task = lib.d().hub.start("Judging moments", 0);
         let judge = Recorder(Mutex::new(Vec::new()));
         run_type_round(
@@ -2021,8 +2021,8 @@ mod tests {
         control.set_skipped(IDENTIFY_DECISION, true);
 
         let cfg = Settings::default();
-        let motorsport = Lanes::resolve(ShootPreset::Motorsport, false, &Overrides::default());
-        let auto = Lanes::resolve(ShootPreset::Auto, false, &Overrides::default());
+        let motorsport = Lanes::resolve(ShootPreset::Motorsport, &Overrides::default());
+        let auto = Lanes::resolve(ShootPreset::Auto, &Overrides::default());
         let task = lib.d().hub.start("Judging moments", 0);
         let stop = AtomicBool::new(false);
         let judge = CountingJudge {
