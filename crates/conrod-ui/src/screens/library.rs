@@ -126,6 +126,9 @@ pub struct LibraryCtl {
     thumbs: Arc<ThumbService>,
     events: crossbeam_channel::Receiver<ThumbEvent>,
     images: RefCell<HashMap<i64, slint::Image>>,
+    /// The mosaic's other crops, by album: slot 0 and 1 are the second and
+    /// third car; a slot that failed or is not here yet stays empty.
+    tiles: RefCell<HashMap<i64, [Option<slint::Image>; 2]>>,
     held: RefCell<HashMap<i64, (Pending, Instant)>>,
     tries: RefCell<HashMap<i64, u32>>,
     retry_at: RefCell<HashMap<i64, Instant>>,
@@ -183,6 +186,7 @@ impl LibraryCtl {
             thumbs,
             events,
             images: RefCell::new(HashMap::new()),
+            tiles: RefCell::new(HashMap::new()),
             held: RefCell::new(HashMap::new()),
             tries: RefCell::new(HashMap::new()),
             retry_at: RefCell::new(HashMap::new()),
@@ -562,6 +566,9 @@ impl LibraryCtl {
         {
             let mut images = self.images.borrow_mut();
             images.retain(|id, _| jobs.iter().any(|job| job.id == *id));
+            self.tiles
+                .borrow_mut()
+                .retain(|id, _| jobs.iter().any(|job| job.id == *id));
         }
         let attention_rows = self.rows_for(
             &groups.attention,
@@ -653,6 +660,7 @@ impl LibraryCtl {
         let menu_ctx = ctx;
         let mut states = self.states.borrow_mut();
         let images = self.images.borrow();
+        let tiles = self.tiles.borrow();
         let failed = self.failed.borrow();
         let mut rows = Vec::with_capacity(jobs.len());
         for job in jobs {
@@ -694,6 +702,10 @@ impl LibraryCtl {
             entry.row.tint_a = tint_a;
             entry.row.tint_b = tint_b;
             entry.row.cover = images.get(&job.id).cloned().unwrap_or_default();
+            (entry.row.tile_2, entry.row.tile_3) = tiles
+                .get(&job.id)
+                .map(mosaic_tiles)
+                .unwrap_or_default();
             entry.row.placeholder = entry.needs_placeholder
                 || entry.failed
                 || failed.contains(&job.id)
@@ -751,22 +763,24 @@ impl LibraryCtl {
                     // A lookup that panics is a lookup that found nothing: the
                     // answer still goes back, or the id would stay in
                     // `resolving` and its card would spin for good.
-                    let path = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        if full {
-                            engine
-                                .cover_path(id, true)
-                                .or_else(|| engine.cover_path(id, false))
-                        } else {
-                            engine.cover_path(id, false)
+                    let paths = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        let mut paths = engine.cover_paths(id, full);
+                        if paths.is_empty() && full {
+                            paths = engine.cover_paths(id, false);
                         }
+                        paths
                     }))
                     .unwrap_or_else(|_| {
                         eprintln!("Conrod library: the cover lookup for album {id} panicked");
-                        None
+                        Vec::new()
                     });
-                    let found = path.is_some();
-                    if let Some(path) = path {
+                    let found = !paths.is_empty();
+                    let mut paths = paths.into_iter();
+                    if let Some(path) = paths.next() {
                         thumbs.request(id, path, px, VISIBLE, 0);
+                    }
+                    for (slot, path) in paths.take(2).enumerate() {
+                        thumbs.request(tile_key(id, slot), path, (px / 2).max(160), VISIBLE, 0);
                     }
                     let _ = sender.send(CommandReply::Cover { id, found });
                 }
@@ -877,6 +891,25 @@ impl LibraryCtl {
     }
 
     fn deliver(&self, event: ThumbEvent) {
+        if let Some((id, slot)) = tile_slot(match &event {
+            ThumbEvent::Ready { id, .. } | ThumbEvent::Failed { id, .. } => *id,
+        }) {
+            // A tile that fails is a tile the mosaic does without: no retry,
+            // no spinner, nothing for the album's cover bookkeeping.
+            if let ThumbEvent::Ready { picture, .. } = event {
+                self.tiles.borrow_mut().entry(id).or_default()[slot] = Some(picture.to_image());
+                if let Some(state) = self.states.borrow_mut().get_mut(&id) {
+                    (state.row.tile_2, state.row.tile_3) = self
+                        .tiles
+                        .borrow()
+                        .get(&id)
+                        .map(mosaic_tiles)
+                        .unwrap_or_default();
+                }
+                self.refresh_row(id);
+            }
+            return;
+        }
         match event {
             ThumbEvent::Ready {
                 id,
@@ -1066,6 +1099,7 @@ impl LibraryCtl {
         crate::job_board::remove(id);
         self.states.borrow_mut().remove(&id);
         self.images.borrow_mut().remove(&id);
+        self.tiles.borrow_mut().remove(&id);
         self.failed.borrow_mut().remove(&id);
     }
 
@@ -1615,6 +1649,29 @@ fn menu_of(jobs: &[Job], ctx: &LibraryContext) -> Vec<AlbumMenuItem> {
 }
 
 /// The cover tint `format::cover_tint` names, in RGB: two HSL stops, 135°.
+/// The thumbnail service's id for an album's extra mosaic tile: negative, so
+/// it never meets an album's own cover id.
+fn tile_key(id: i64, slot: usize) -> i64 {
+    -(id * 2 + slot as i64) - 1
+}
+
+fn tile_slot(key: i64) -> Option<(i64, usize)> {
+    (key < 0).then(|| {
+        let n = -key - 1;
+        (n / 2, (n % 2) as usize)
+    })
+}
+
+/// The tiles that loaded, packed to the front, so a failed second car leaves
+/// the third to take its place.
+fn mosaic_tiles(tiles: &[Option<slint::Image>; 2]) -> (slint::Image, slint::Image) {
+    let mut loaded = tiles.iter().flatten().cloned();
+    (
+        loaded.next().unwrap_or_default(),
+        loaded.next().unwrap_or_default(),
+    )
+}
+
 fn cover_tint(id: i64) -> (slint::Color, slint::Color) {
     let first = (id * 47).rem_euclid(360);
     let second = (id * 47 + 40).rem_euclid(360);

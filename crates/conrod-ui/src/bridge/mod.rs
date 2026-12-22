@@ -55,6 +55,11 @@ pub trait EngineApi: Send + Sync + 'static {
     fn crop_path(&self, detection: i64) -> Option<PathBuf>;
     /// An album card's picture; `full` prefers the cached loupe view.
     fn cover_path(&self, job: i64, full: bool) -> Option<PathBuf>;
+    /// The card's mosaic: the cover first, then up to two more crops of other
+    /// cars. One entry when the album has no such crops.
+    fn cover_paths(&self, job: i64, full: bool) -> Vec<PathBuf> {
+        self.cover_path(job, full).into_iter().collect()
+    }
 
     /// The Review screen's hot path: typed, so six thousand frames do not go
     /// through a JSON round trip. Used by the Review screen from L-screens.
