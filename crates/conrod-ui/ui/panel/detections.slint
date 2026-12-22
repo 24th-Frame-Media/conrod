@@ -355,37 +355,22 @@ component EditField inherits Rectangle {
             vertical-alignment: center;
             overflow: elide;
         }
-        if root.data.suggested: Rectangle {
-            width: suggested-text.preferred-width + 6px;
-            height: 14px;
-            border-radius: Theme.radius-sm;
-            background: Theme.suggested.mix(transparent, 0.18);
-            border-width: 1px;
-            border-color: Theme.suggested.mix(transparent, 0.4);
-            suggested-text := Text {
-                x: 3px;
-                width: parent.width - 6px;
-                height: 100%;
-                text: @tr("suggested");
-                color: Theme.suggested;
-                font-size: 11px;
-                vertical-alignment: center;
-            }
-            TipArea {
-                words: @tr("Judged from the subject's shape only. Check before relying on it");
-            }
-        }
+        // A value judged from the subject's shape alone: the box is green
+        // with sparkles at its end, until a person edits it.
         field := Rectangle {
+            property <bool> guessed: root.data.suggested && root.draft == root.saved-value;
             horizontal-stretch: 1;
             height: 20px;
             border-radius: Theme.radius-sm;
             border-width: 1px;
-            border-color: input.has-focus ? Theme.focus-ring : Theme.border;
-            background: input.has-focus ? Theme.raised : Theme.base;
+            border-color: input.has-focus ? Theme.focus-ring
+                : self.guessed ? Theme.suggested.with-alpha(0.55) : Theme.border;
+            background: input.has-focus ? Theme.raised
+                : self.guessed ? Theme.suggested.with-alpha(0.12) : Theme.base;
             input := TextInput {
                 accessible-role: none;
                 x: 6px;
-                width: max(0px, parent.width - 12px);
+                width: max(0px, parent.width - 12px - (field.guessed ? 16px : 0px));
                 height: 100%;
                 text <=> root.draft;
                 single-line: true;
@@ -408,11 +393,48 @@ component EditField inherits Rectangle {
                 vertical-alignment: center;
                 overflow: elide;
             }
+            if self.guessed: Icon {
+                x: parent.width - self.width - 5px;
+                y: (parent.height - self.height) / 2;
+                icon-size: 12px;
+                source: @image-url("../icons/sparkles.svg");
+                tint: Theme.suggested;
+                label: @tr("Suggested");
+            }
+            if self.guessed: TipArea {
+                x: parent.width - 22px;
+                width: 22px;
+                words: @tr("Suggested from the subject's shape only. Check before relying on it");
+            }
             // Zero-sized: Enter moves the focus here to leave the field, and
             // the press still belongs to the input under it.
             blur := FocusScope {
                 width: 0px;
                 height: 0px;
+            }
+        }
+        // The way to save that says itself, beside Enter: shown only while
+        // the field holds an edit.
+        if root.draft != root.saved-value: save := Rectangle {
+            width: save-text.preferred-width + 14px;
+            height: 20px;
+            border-radius: Theme.radius-sm;
+            background: save-area.pressed ? Theme.accent.darker(0.15)
+                : save-area.has-hover ? Theme.accent.brighter(0.08) : Theme.accent;
+            save-text := Text {
+                text: @tr("Save");
+                color: Theme.on-accent;
+                font-size: Theme.font-xs;
+                font-weight: Theme.weight-semibold;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            save-area := TipArea {
+                words: @tr("Save (Enter)");
+                mouse-cursor: MouseCursor.pointer;
+                accessible-role: button;
+                accessible-label: @tr("Save {}", root.data.label);
+                clicked => { root.commit(); blur.focus(); }
             }
         }
     }

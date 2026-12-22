@@ -830,12 +830,15 @@ impl DetectionsCtl {
             chosen => chosen,
         };
         let images = self.images.borrow().clone();
-        let rows: Vec<DetectionRow> = detections
+        let mut rows: Vec<DetectionRow> = detections
             .iter()
             .filter(|detection| filter.keeps(detection))
             .enumerate()
             .map(|(index, detection)| self.slint_row(detection, index, &images))
             .collect();
+        // The best subject leads and background subjects trail; the rest
+        // keep their order, so "#n" names stay where they were read.
+        rows.sort_by_key(|row| (!row.best, row.bystander));
         self.rows_model.set_vec(rows.clone());
         *self.rows_data.borrow_mut() = rows;
 
