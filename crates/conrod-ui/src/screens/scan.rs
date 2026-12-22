@@ -13,6 +13,7 @@
 //! own the wording. The Slint tree only lays the strings out.
 
 use std::collections::hash_map::DefaultHasher;
+use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -31,6 +32,7 @@ use conrod_view::scan::{
     summary_line, EtaPoint,
 };
 use conrod_view::scan_error::scan_failure_for;
+use conrod_view::job_state::{resume_stage_label, Activity, JobState, JobStatus};
 use conrod_view::scan_status::{scan_view, Hydrate, ScanView};
 use conrod_view::stage_state::{parked_stage_ids, skipped_chip, stage_name};
 use conrod_view::subjects::VEHICLES;
@@ -51,12 +53,17 @@ use std::rc::Rc;
 thread_local! {
     static FOLLOW_TIMERS: RefCell<Vec<slint::Timer>> = const { RefCell::new(Vec::new()) };
     static ACTIVE_JOB_ID: Cell<i64> = const { Cell::new(-1) };
-    /// Pending `scan` start guard: keeps `mode == "live"` briefly after retry
-    /// until the 250 ms pump publishes the new `ScanLive` snapshot.
-    static STARTING_JOB: Cell<Option<(i64, std::time::Instant)>> = const { Cell::new(None) };
-    /// A stop notice just shown while the old live snapshot still says
-    /// "running": suppress auto-return to live until that snapshot stops.
-    static STOPPED_NOTICE_JOB: Cell<i64> = const { Cell::new(-1) };
+    /// The engine, for the `scan_status` reads an album that is not the live
+    /// one is drawn from.
+    static EXEC: RefCell<Option<Rc<RefCell<Option<Exec>>>>> = const { RefCell::new(None) };
+    /// What `scan_status` last said per album, with the state signature it
+    /// was asked under, so a changed album is asked again and a still one
+    /// is not.
+    static HYDRATED: RefCell<HashMap<i64, (u64, ScanStatus)>> = RefCell::new(HashMap::new());
+    /// Albums whose `scan_status` is out on a worker, with its signature.
+    static ASKING: RefCell<HashMap<i64, u64>> = RefCell::new(HashMap::new());
+    /// Bumped when a reply lands, so the page redraws from it.
+    static HYDRATE_REV: Cell<u64> = const { Cell::new(0) };
 }
 
 /// Fill the page's model and wire its controls. `state` is `--state`: a notice
@@ -182,6 +189,9 @@ fn clear_notice(scan: &ScanState) {
     scan.set_notice_review_label(translate("Review").into());
     scan.set_notice_retry(false);
     scan.set_notice_library(false);
+    scan.set_notice_progress(false);
+    scan.set_notice_meta("".into());
+    scan.set_notice_cancel_key("".into());
     scan.set_last_action("".into());
 }
 
@@ -344,6 +354,7 @@ fn show_done_notice(app: &App, job: &Job) {
     let scan = app.global::<ScanState>();
     scan.set_mode("notice".into());
     clear_notice(&scan);
+    let errors = job.errors.unwrap_or(0);
     scan.set_notice_tone("done".into());
     scan.set_notice_job(job.id as i32);
     scan.set_notice_title(
@@ -354,7 +365,19 @@ fn show_done_notice(app: &App, job: &Job) {
         )
         .into(),
     );
-    scan.set_notice_note(write_promise_for(Some(job), None).into());
+    if errors > 0 {
+        scan.set_notice_note(
+            conrod_view::i18n::t(
+                "{n} could not be read. The rest are ready to review; try the failed photos again.",
+                Some(&[("n", count_text(errors))]),
+                None,
+            )
+            .into(),
+        );
+        scan.set_notice_retry(true);
+    } else {
+        scan.set_notice_note(write_promise_for(Some(job), None).into());
+    }
     scan.set_notice_review(true);
     scan.set_notice_library(true);
     scan.set_album(job.label.clone().into());
@@ -424,6 +447,256 @@ fn show_error(app: &App) {
         ..Default::default()
     };
     show_error_notice(app, &job, Some(&status));
+}
+
+/// "‹Album› is scanning · Open" when some album other than the shown one is
+/// the one running; nothing otherwise.
+fn set_banner(app: &App, states: &[JobState], shown: i64) {
+    let scan = app.global::<ScanState>();
+    let other = conrod_view::job_state::primary(states).filter(|lead| lead.id != shown);
+    match other {
+        Some(lead) => {
+            let text = match &lead.activity {
+                Some(Activity::Operation(kind)) => conrod_view::i18n::t(
+                    "{album} · {activity}",
+                    Some(&[("album", lead.label.clone()), ("activity", kind.clone())]),
+                    None,
+                ),
+                _ => conrod_view::i18n::t(
+                    "{album} is scanning",
+                    Some(&[("album", lead.label.clone())]),
+                    None,
+                ),
+            };
+            if scan.get_banner_text() != text.as_str() {
+                scan.set_banner_text(text.into());
+            }
+            scan.set_banner_job(lead.id as i32);
+        }
+        None => {
+            if !scan.get_banner_text().is_empty() {
+                scan.set_banner_text("".into());
+            }
+            scan.set_banner_job(-1);
+        }
+    }
+}
+
+/// What `scan_status` is asked under: anything on the state that should make
+/// the answer worth asking for again.
+fn state_signature(state: &JobState) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    state.id.hash(&mut hasher);
+    state.word().hash(&mut hasher);
+    state.done.hash(&mut hasher);
+    state.total.hash(&mut hasher);
+    state.queue_position.hash(&mut hasher);
+    state.errors.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// Ask the engine what this album's scan is doing, off the window's thread.
+fn request_status(app: &App, id: i64, signature: u64) {
+    if ASKING.with(|asking| asking.borrow().get(&id) == Some(&signature)) {
+        return;
+    }
+    let Some(exec) = EXEC.with(|slot| slot.borrow().clone()) else {
+        return;
+    };
+    let borrowed = exec.borrow();
+    let Some(exec) = borrowed.as_ref() else {
+        return;
+    };
+    ASKING.with(|asking| asking.borrow_mut().insert(id, signature));
+    exec.call(app, "scan_status", json!({ "jobId": id }), move |_, reply| {
+        ASKING.with(|asking| asking.borrow_mut().remove(&id));
+        let Ok(value) = reply else { return };
+        if let Ok(status) = serde_json::from_value::<ScanStatus>(value) {
+            HYDRATED.with(|cache| cache.borrow_mut().insert(id, (signature, status)));
+            HYDRATE_REV.with(|rev| rev.set(rev.get().wrapping_add(1)));
+        }
+    });
+}
+
+/// Draw the shown album from its own state: the progress of a re-measure, the
+/// moment before a run's first snapshot, or the notice for a queued, stopped,
+/// finished or failed album with the engine's own numbers. Returns whether it
+/// drew (it does nothing while the page already shows exactly this).
+fn show_album(app: &App, state: &JobState, fingerprint: &Cell<u64>) -> bool {
+    let signature = state_signature(state);
+    let wants_status = !matches!(state.status, JobStatus::Running | JobStatus::Paused);
+    if wants_status {
+        request_status(app, state.id, signature);
+    }
+    let answered = HYDRATED.with(|cache| {
+        cache
+            .borrow()
+            .get(&state.id)
+            .filter(|(asked, _)| *asked == signature)
+            .map(|(_, status)| status.clone())
+    });
+    let scan = app.global::<ScanState>();
+    let mut hasher = DefaultHasher::new();
+    "album".hash(&mut hasher);
+    signature.hash(&mut hasher);
+    state.label.hash(&mut hasher);
+    state.percent.hash(&mut hasher);
+    state.eta.hash(&mut hasher);
+    state.stage.hash(&mut hasher);
+    scan.get_mode().hash(&mut hasher);
+    answered.is_some().hash(&mut hasher);
+    HYDRATE_REV.with(|rev| rev.get().hash(&mut hasher));
+    let hash = hasher.finish();
+    if fingerprint.get() == hash {
+        return true;
+    }
+    fingerprint.set(hash);
+
+    let mut job = crate::job_board::job_of(state.id).unwrap_or_else(|| Job {
+        id: state.id,
+        label: state.label.clone(),
+        total: state.photos,
+        done: state.done,
+        ..Default::default()
+    });
+    job.done = if matches!(state.status, JobStatus::Done | JobStatus::DoneErrors | JobStatus::Indexed) {
+        job.total
+    } else {
+        job.done
+    };
+    if let Some(status) = &answered {
+        if status.errors > 0 {
+            job.errors = Some(status.errors);
+            job.error_samples = status.error_samples.clone();
+        }
+    }
+    match (state.status, &state.activity) {
+        (JobStatus::Running | JobStatus::Paused, Some(Activity::Operation(_))) => {
+            show_operation_notice(app, state);
+        }
+        (JobStatus::Running | JobStatus::Paused, _) => show_starting(app, state),
+        (JobStatus::Queued, _) => {
+            let place = answered
+                .as_ref()
+                .and_then(|status| status.queue_position)
+                .or(state.queue_position);
+            show_queued_notice(app, &job, place);
+        }
+        (JobStatus::Done | JobStatus::DoneErrors, _) => show_done_notice(app, &job),
+        (JobStatus::Indexed, _) => {
+            show_stopped_notice(app, job.id, &job.label, job.total, job.total, 100, 0, true);
+        }
+        (JobStatus::Stopped, _) => {
+            let resume = answered
+                .as_ref()
+                .and_then(|status| status.resume_stage.as_deref())
+                .map(resume_stage_label)
+                .unwrap_or_default();
+            show_stopped_notice(
+                app,
+                job.id,
+                &job.label,
+                state.done,
+                state.total,
+                state.percent,
+                (state.total - state.done).max(0),
+                false,
+            );
+            if !resume.is_empty() {
+                let note = scan.get_notice_note();
+                scan.set_notice_note(
+                    format!(
+                        "{note} {}",
+                        conrod_view::i18n::t(
+                            "It picks up at {stage}.",
+                            Some(&[("stage", resume)]),
+                            None,
+                        )
+                    )
+                    .into(),
+                );
+            }
+        }
+        (JobStatus::Error, _) => {
+            let tasks = crate::job_board::status_tasks(app);
+            let status = Status {
+                tasks,
+                ..Default::default()
+            };
+            show_error_notice(app, &job, Some(&status));
+        }
+        (JobStatus::Idle, _) => show_idle(app),
+    }
+    true
+}
+
+/// A re-measure (rescan, re-score) is this album's run: its share, its counts
+/// and time left, and the way to cancel it. No worker rail, no other album's.
+fn show_operation_notice(app: &App, state: &JobState) {
+    let scan = app.global::<ScanState>();
+    scan.set_mode("notice".into());
+    clear_notice(&scan);
+    let activity = state.activity_word();
+    scan.set_notice_tone("running".into());
+    scan.set_notice_job(state.id as i32);
+    scan.set_notice_title(
+        conrod_view::i18n::t(
+            "{activity} {album}",
+            Some(&[("activity", activity), ("album", state.label.clone())]),
+            None,
+        )
+        .into(),
+    );
+    scan.set_notice_note(
+        translate("Review opens when it is done. Anything already measured stays until then.")
+            .into(),
+    );
+    scan.set_notice_progress(true);
+    let meta = [state.progress_text(), state.eta.clone()]
+        .into_iter()
+        .filter(|part| !part.is_empty() && part != "—")
+        .collect::<Vec<_>>()
+        .join(" · ");
+    scan.set_notice_meta(meta.into());
+    let key = app
+        .global::<crate::Status>()
+        .get_operations()
+        .iter()
+        .map(|key| key.to_string())
+        .find(|key| {
+            key.rsplit_once(':')
+                .is_some_and(|(_, job)| job.trim() == state.id.to_string())
+        })
+        .unwrap_or_default();
+    scan.set_notice_cancel_key(key.into());
+    scan.set_notice_library(true);
+    scan.set_album(state.label.clone().into());
+    scan.set_done_count(state.done as i32);
+    scan.set_total_count(state.total as i32);
+    scan.set_percent(state.percent as i32);
+    scan.set_fraction(state.percent as f32 / 100.0);
+}
+
+/// The moment after a start, before the run's first snapshot arrives: the
+/// album's own page already, with a spinner where the share will be.
+fn show_starting(app: &App, state: &JobState) {
+    let scan = app.global::<ScanState>();
+    scan.set_mode("live".into());
+    clear_notice(&scan);
+    clear_live(&scan);
+    scan.set_album(state.label.clone().into());
+    scan.set_current_stage(state.label.clone().into());
+    scan.set_state_word(status_word("starting", false).into());
+    scan.set_state_tone("starting".into());
+    scan.set_starting(true);
+    scan.set_live(true);
+    scan.set_review_note(
+        translate("Review opens when the scan finishes. Your other albums are in the Library.")
+            .into(),
+    );
+    scan.set_done_count(state.done as i32);
+    scan.set_total_count(state.total as i32);
+    scan.set_percent(0);
 }
 
 /// The fixed eight-step scan pipeline, in display order. The rail always
@@ -997,12 +1270,9 @@ fn apply_progress(
     let has_rate = photo_step && per_minute >= 0.5 && !matches!(phase, "done" | "stopped" | "idle");
 
     let scan = app.global::<ScanState>();
-    // A live run replaces the idle page, and a new run that started while a
-    // notice was on screen (e.g. a reset album rescanned) returns to the live
-    // page. A stop notice is held until the old live snapshot leaves running.
-    let running = progress.state == "running";
-    let stop_notice_held = STOPPED_NOTICE_JOB.with(|cell| cell.get() == progress.job_id);
-    if scan.get_mode() == "idle" || (scan.get_mode() == "notice" && running && !stop_notice_held) {
+    // A live run replaces the idle page and any notice (a queued, stopped or
+    // finished album that started again).
+    if scan.get_mode() != "live" {
         scan.set_mode("live".into());
     }
     scan.set_album(album_label.into());
@@ -1109,42 +1379,6 @@ fn follow_live(app: &App, clear_on_idle: bool) {
     FOLLOW_TIMERS.with(|timers| timers.borrow_mut().push(timer));
 }
 
-fn paused_from_status(app: &App, album_label: &str) -> bool {
-    let status = app.global::<crate::Status>();
-    let tasks = status.get_tasks();
-    let scan_task = tasks
-        .iter()
-        .filter(|task| task.state == "running" || task.state == "paused")
-        .find(|task| {
-            let label = task.label.as_str();
-            ["Scanning", "Culling", "Grouping", "Loading", "Indexing"]
-                .iter()
-                .any(|word| {
-                    label.len() >= word.len() && label[..word.len()].eq_ignore_ascii_case(word)
-                })
-                || (!album_label.is_empty() && label.contains(album_label))
-        })
-        .or_else(|| {
-            tasks.iter().find(|task| {
-                (task.state == "running" || task.state == "paused")
-                    && ![
-                        "Writing",
-                        "Rerunning",
-                        "Exporting",
-                        "Importing",
-                        "Installing",
-                        "Filling",
-                    ]
-                    .iter()
-                    .any(|word| task.label.to_lowercase().starts_with(&word.to_lowercase()))
-            })
-        });
-    match scan_task {
-        Some(task) => task.state == "paused",
-        None => app.global::<ScanState>().get_paused(),
-    }
-}
-
 /// One follow-loop turn, split out so a test can drive it with a fabricated
 /// `ScanLive` instead of waiting on the timer.
 #[allow(clippy::too_many_arguments)]
@@ -1188,124 +1422,31 @@ fn follow_tick_inner(
     }
     let shell = app.global::<Shell>();
     let shell_job = shell.get_job() as i64;
-    let live = app.global::<ScanLive>();
-    let live_id = live.get_job_id() as i64;
-    let live_state = live.get_state().to_string();
-    let live_active = live_id >= 0 && !live_state.is_empty();
-    if live_state != "running" {
-        STOPPED_NOTICE_JOB.with(|cell| cell.set(-1));
-    }
+    let ctx = crate::job_board::context(app);
+    let states = crate::job_board::states_in(&ctx);
+    // A snapshot is live only while its run is going: a finished one stays on
+    // the wire and is nothing to draw.
+    let live_snapshot = ctx.live.as_ref().filter(|live| live.is_live());
+    let live_active = live_snapshot.is_some();
+    let live_id = live_snapshot.map_or(-1, |live| live.job_id);
 
-    let starting_pending = STARTING_JOB.with(|cell| match cell.get() {
-        Some((job, at)) => {
-            if (live_active && live_id == job) || at.elapsed() >= Duration::from_secs(2) {
-                cell.set(None);
-                false
-            } else {
-                shell_job < 0 || shell_job == job
-            }
-        }
-        None => false,
-    });
-    if starting_pending {
-        return;
-    }
+    // One line when some other album is the one running.
+    set_banner(app, &states, shell_job);
 
-    // Hydrate a selected album from Shell.albums / Status.queue when it is not
-    // the currently running ScanLive job.
-    if shell_job >= 0 && (!live_active || live_id != shell_job) {
-        let albums = shell.get_albums();
-        if let Some(row) = albums.iter().find(|row| row.id as i64 == shell_job) {
-            let status_global = app.global::<crate::Status>();
-            let queue_pos = status_global
-                .get_queue()
-                .iter()
-                .position(|id| id as i64 == shell_job)
-                .map(|idx| idx as i64 + 1);
-            let status_word_str = if queue_pos.is_some() {
-                "queued".to_string()
-            } else {
-                row.status.to_string()
-            };
-            let scan_summary = status_global.get_scan();
-            let mut hasher = DefaultHasher::new();
-            "notice".hash(&mut hasher);
-            shell_job.hash(&mut hasher);
-            row.label.hash(&mut hasher);
-            row.total.hash(&mut hasher);
-            status_word_str.hash(&mut hasher);
-            queue_pos.hash(&mut hasher);
-            scan_summary.job.hash(&mut hasher);
-            scan_summary.errors.hash(&mut hasher);
-            app.global::<ScanState>().get_mode().hash(&mut hasher);
-            let hash = hasher.finish();
-            if hash == fingerprint.get() && *applied && *last_job == shell_job {
-                return;
-            }
-            let job = Job {
-                id: shell_job,
-                label: row.label.to_string(),
-                status: status_word_str.clone(),
-                total: row.total as i64,
-                done: if matches!(status_word_str.as_str(), "done" | "indexed") {
-                    row.total as i64
-                } else {
-                    0
-                },
-                errors: (scan_summary.job as i64 == shell_job)
-                    .then_some(scan_summary.errors as i64),
-                error_samples: if scan_summary.job as i64 == shell_job {
-                    scan_summary
-                        .error_samples
-                        .iter()
-                        .map(|s| s.to_string())
-                        .collect()
-                } else {
-                    Vec::new()
-                },
-                ..Default::default()
-            };
-            let hydrated = match status_word_str.as_str() {
-                "queued" => {
-                    show_queued_notice(app, &job, queue_pos);
-                    true
-                }
-                "done" => {
-                    show_done_notice(app, &job);
-                    true
-                }
-                "indexed" => {
-                    show_stopped_notice(app, job.id, &job.label, job.total, job.total, 100, 0, true);
-                    true
-                }
-                "stopped" => {
-                    let pct = percent(job.done as f64, job.total as f64);
-                    let left = (job.total - job.done).max(0);
-                    show_stopped_notice(app, job.id, &job.label, job.done, job.total, pct, left, false);
-                    true
-                }
-                "error" | "failed" | "retry" => {
-                    let status = Status {
-                        tasks: status_global
-                            .get_tasks()
-                            .iter()
-                            .map(|t| Task {
-                                id: t.id as i64,
-                                label: t.label.to_string(),
-                                state: t.state.to_string(),
-                                error: (!t.error.is_empty()).then(|| t.error.to_string()),
-                                ..Default::default()
-                            })
-                            .collect(),
-                        ..Default::default()
-                    };
-                    show_error_notice(app, &job, Some(&status));
-                    true
-                }
-                _ => false,
-            };
-            if hydrated {
-                fingerprint.set(hash);
+    // A selected album is drawn from its own state and, when it is not the
+    // album the snapshot belongs to, from the engine's `scan_status` for it:
+    // never from another album's live snapshot.
+    if shell_job >= 0 {
+        let Some(state) = states.iter().find(|state| state.id == shell_job) else {
+            return;
+        };
+        let running = matches!(state.status, JobStatus::Running | JobStatus::Paused);
+        let drawn_from_snapshot = running
+            && matches!(state.activity, Some(Activity::Scan))
+            && live_active
+            && live_id == shell_job;
+        if !drawn_from_snapshot {
+            if show_album(app, state, fingerprint) {
                 *last_job = shell_job;
                 *applied = true;
                 history
@@ -1313,8 +1454,8 @@ fn follow_tick_inner(
                     .unwrap_or_else(|error| error.into_inner())
                     .clear();
                 *started.lock().unwrap_or_else(|error| error.into_inner()) = None;
-                return;
             }
+            return;
         }
     }
 
@@ -1332,22 +1473,22 @@ fn follow_tick_inner(
         }
         return;
     }
+    let live = app.global::<ScanLive>();
 
     let progress = progress_from_live(&live);
-    let album_job = shell
-        .get_albums()
+    let album_job = states
         .iter()
-        .find(|row| row.id as i64 == progress.job_id)
-        .map(|row| Job {
-            id: progress.job_id,
-            label: row.label.to_string(),
+        .find(|state| state.id == progress.job_id)
+        .map(|state| Job {
+            id: state.id,
+            label: state.label.clone(),
             ..Default::default()
         });
     let album_label = album_job
         .as_ref()
         .map(|job| job.label.as_str())
         .unwrap_or("");
-    let paused = paused_from_status(app, album_label);
+    let paused = ctx.paused;
     let active_filter = app.global::<ScanFlowState>().get_filter().to_string();
     let mode = app.global::<ScanState>().get_mode().to_string();
 
@@ -1557,6 +1698,7 @@ fn send(
 }
 
 fn wire(app: &App, exec: Rc<RefCell<Option<Exec>>>) {
+    EXEC.with(|slot| *slot.borrow_mut() = Some(exec.clone()));
     let weak = app.as_weak();
     {
         let exec = exec.clone();
@@ -1608,28 +1750,15 @@ fn wire(app: &App, exec: Rc<RefCell<Option<Exec>>>) {
             if let Some(app) = weak.upgrade() {
                 let scan = app.global::<ScanState>();
                 scan.set_stopping(true);
-                let job_id = target_job(&app);
-                let album = scan.get_album().to_string();
-                let percent = scan.get_percent() as i64;
-                let done = scan.get_done_count() as i64;
-                let total = scan.get_total_count() as i64;
+                // The page does not guess where the run stopped: the engine
+                // ends it, and the album's own state (its real share, read
+                // from `scan_status`) is drawn when it has.
                 let sent = send(
                     &app,
                     &exec,
                     "stop",
                     json!({}),
-                    move |app| {
-                        STOPPED_NOTICE_JOB.with(|cell| cell.set(job_id));
-                        show_stopped_notice(
-                            app,
-                            job_id,
-                            &album,
-                            done,
-                            total,
-                            percent,
-                            (total - done).max(0),
-                            false,
-                        );
+                    |app| {
                         app.global::<ScanState>().set_last_action("stop".into());
                     },
                     |app| {
@@ -1639,7 +1768,6 @@ fn wire(app: &App, exec: Rc<RefCell<Option<Exec>>>) {
                     },
                 );
                 if sent {
-                    STARTING_JOB.with(|cell| cell.set(None));
                     scan.set_last_action("stop".into());
                 } else {
                     scan.set_stopping(false);
@@ -1665,24 +1793,38 @@ fn wire(app: &App, exec: Rc<RefCell<Option<Exec>>>) {
                     &exec,
                     "scan",
                     json!({ "jobId": job }),
+                    |_| {},
                     move |app| {
-                        STARTING_JOB.with(|cell| cell.set(Some((job, std::time::Instant::now()))));
-                        apply(app, job);
-                    },
-                    move |app| {
-                        STARTING_JOB.with(|cell| cell.set(None));
+                        crate::job_board::clear_starting(job);
                         if was_notice {
                             app.global::<ScanState>().set_mode("notice".into());
                         }
                         app.global::<ScanState>().set_last_action("scan-failed".into());
                     },
                 ) {
-                    STARTING_JOB.with(|cell| cell.set(Some((job, std::time::Instant::now()))));
+                    crate::job_board::note_starting(job);
                     apply(&app, job);
                 }
             }
         });
     }
+    let weak = app.as_weak();
+    app.global::<ScanState>().on_cancel_operation(move |key| {
+        if let Some(app) = weak.upgrade() {
+            app.global::<ScanState>().set_last_action("cancel-operation".into());
+            app.global::<Shell>().invoke_activity_cancel(key);
+        }
+    });
+    let weak = app.as_weak();
+    app.global::<ScanState>().on_open_banner(move || {
+        if let Some(app) = weak.upgrade() {
+            let job = app.global::<ScanState>().get_banner_job();
+            if job >= 0 {
+                app.global::<ScanState>().set_last_action("open-banner".into());
+                app.global::<Shell>().invoke_open_job(job);
+            }
+        }
+    });
     let weak = app.as_weak();
     app.global::<ScanState>().on_review(move || {
         if let Some(app) = weak.upgrade() {
@@ -2118,7 +2260,6 @@ mod tests {
             scan.get_mode() == "live"
         });
         assert!(at(&app, "Pause").is_some());
-        STARTING_JOB.with(|cell| cell.set(None));
     }
 
     #[test]
@@ -2299,6 +2440,127 @@ mod tests {
         assert_eq!(app.global::<ScanState>().get_steps().row_count(), 0);
     }
 
+    fn job_row(id: i64, label: &str, status: &str, total: i64, done: i64) -> Job {
+        Job {
+            id,
+            label: label.into(),
+            status: status.into(),
+            total,
+            done,
+            created_at: id as f64,
+            ..Job::default()
+        }
+    }
+
+    fn follow_once(app: &App) {
+        let history = Arc::new(Mutex::new(Vec::new()));
+        let started = Arc::new(Mutex::new(None));
+        let (mut applied, mut last_job) = (false, -1);
+        follow_tick(app, &history, &started, &mut applied, &mut last_job, 1_000.0, true);
+    }
+
+    fn album_page() -> App {
+        let app = window();
+        app.global::<AppState>().set_page("scan".into());
+        install(&app, None, Rc::new(RefCell::new(None)), false);
+        settle(&app);
+        app
+    }
+
+    fn strings(items: Vec<slint::SharedString>) -> slint::ModelRc<slint::SharedString> {
+        slint::ModelRc::new(slint::VecModel::from(items))
+    }
+
+    #[test]
+    fn a_stopped_album_shows_its_own_real_share_not_zero() {
+        let app = album_page();
+        crate::job_board::set_rows(vec![job_row(4, "Hillclimb", "stopped", 200, 80)]);
+        app.global::<Shell>().set_job(4);
+        follow_once(&app);
+        let scan = app.global::<ScanState>();
+        assert_eq!(scan.get_mode(), "notice");
+        assert_eq!(scan.get_notice_tone(), "stopped");
+        assert_eq!(scan.get_album(), "Hillclimb");
+        assert_eq!(scan.get_percent(), 40);
+        assert_eq!((scan.get_done_count(), scan.get_total_count()), (80, 200));
+    }
+
+    #[test]
+    fn another_albums_run_is_a_banner_and_never_this_pages_progress() {
+        let app = album_page();
+        crate::job_board::set_rows(vec![
+            job_row(4, "Hillclimb", "done", 120, 120),
+            job_row(7, "Sunday", "scanning", 2141, 158),
+        ]);
+        let status = app.global::<crate::Status>();
+        status.set_active_job(7);
+        let live = app.global::<ScanLive>();
+        live.set_job_id(7);
+        live.set_state("running".into());
+        live.set_stage("read".into());
+        live.set_done(158);
+        live.set_total(2141);
+        app.global::<Shell>().set_job(4);
+        follow_once(&app);
+        let scan = app.global::<ScanState>();
+        assert_eq!(scan.get_mode(), "notice", "the done album is not the live page");
+        assert_eq!(scan.get_album(), "Hillclimb");
+        assert_eq!(scan.get_banner_text(), "Sunday is scanning");
+        assert_eq!(scan.get_banner_job(), 7);
+        assert_eq!(scan.get_done_count(), 120);
+
+        // Open the running album: its own live page, no banner.
+        app.global::<Shell>().set_job(7);
+        follow_once(&app);
+        assert_eq!(scan.get_mode(), "live");
+        assert_eq!(scan.get_album(), "Sunday");
+        assert_eq!(scan.get_banner_text(), "");
+    }
+
+    #[test]
+    fn a_finished_snapshot_is_not_live() {
+        let app = album_page();
+        crate::job_board::set_rows(vec![job_row(4, "Hillclimb", "done", 120, 120)]);
+        let live = app.global::<ScanLive>();
+        live.set_job_id(4);
+        live.set_state("done".into());
+        live.set_done(120);
+        live.set_total(120);
+        app.global::<Shell>().set_job(-1);
+        follow_once(&app);
+        let scan = app.global::<ScanState>();
+        assert_ne!(scan.get_mode(), "live");
+        assert!(!scan.get_live());
+    }
+
+    #[test]
+    fn a_rescan_is_the_albums_own_run_with_progress_and_cancel() {
+        let app = album_page();
+        crate::job_board::set_rows(vec![job_row(7, "Sunday", "done", 2141, 2141)]);
+        let status = app.global::<crate::Status>();
+        status.set_operations(strings(vec!["Rescanning:7".into()]));
+        status.set_tasks(slint::ModelRc::new(slint::VecModel::from(vec![crate::Task {
+            id: 3,
+            label: "Rescanning · album 7".into(),
+            detail: "".into(),
+            state: "running".into(),
+            done: 1000,
+            total: 2141,
+            elapsed: 1.0,
+            eta: 240.0,
+            error: "".into(),
+        }])));
+        app.global::<Shell>().set_job(7);
+        follow_once(&app);
+        let scan = app.global::<ScanState>();
+        assert_eq!(scan.get_mode(), "notice");
+        assert_eq!(scan.get_notice_tone(), "running");
+        assert!(scan.get_notice_progress());
+        assert_eq!(scan.get_notice_cancel_key(), "Rescanning:7");
+        assert_eq!(scan.get_percent(), 47);
+        assert_eq!(scan.get_album(), "Sunday");
+    }
+
     #[test]
     fn the_idle_page_points_back_to_the_library() {
         let app = page("idle");
@@ -2398,50 +2660,6 @@ mod tests {
         let read = scan.get_steps().row_data(0).expect("Read Photos step");
         assert_eq!(read.state, "active");
         assert_eq!((read.done, read.total, read.busy), (621, 2141, 2));
-        STOPPED_NOTICE_JOB.with(|cell| cell.set(-1));
-    }
-
-    #[test]
-    fn a_stop_notice_stays_up_until_the_old_live_snapshot_stops() {
-        let app = page("stopped");
-        let scan = app.global::<ScanState>();
-        STOPPED_NOTICE_JOB.with(|cell| cell.set(4));
-        let live = app.global::<ScanLive>();
-        live.set_job_id(4);
-        live.set_state("running".into());
-        live.set_stage("read".into());
-        drop(live);
-        let history = Arc::new(Mutex::new(Vec::new()));
-        let started = Arc::new(Mutex::new(None));
-        let (mut applied, mut last_job) = (false, -1);
-        follow_tick(
-            &app,
-            &history,
-            &started,
-            &mut applied,
-            &mut last_job,
-            1_000.0,
-            true,
-        );
-        assert_eq!(scan.get_mode(), "notice");
-        let live = app.global::<ScanLive>();
-        live.set_state("stopped".into());
-        drop(live);
-        follow_tick(
-            &app,
-            &history,
-            &started,
-            &mut applied,
-            &mut last_job,
-            2_000.0,
-            true,
-        );
-        assert_eq!(
-            STOPPED_NOTICE_JOB.with(|cell| cell.get()),
-            -1,
-            "the held stop notice releases once the live snapshot stops"
-        );
-        STOPPED_NOTICE_JOB.with(|cell| cell.set(-1));
     }
 
     #[test]
@@ -2477,8 +2695,10 @@ mod tests {
                 label: "Real Harvest Day".into(),
                 total: 100,
                 total_label: "100".into(),
-                status: "scanning".into(),
+                status: "running".into(),
+                ..Default::default()
             }]));
+        crate::job_board::set_rows(vec![job_row(7, "Real Harvest Day", "scanning", 100, 25)]);
         let live = app.global::<ScanLive>();
         live.set_job_id(7);
         live.set_state("running".into());

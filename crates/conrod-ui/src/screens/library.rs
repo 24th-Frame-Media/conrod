@@ -28,7 +28,8 @@ use std::time::{Duration, Instant};
 
 use conrod_view::i18n;
 use conrod_view::library::{
-    self as view, AlbumMenuItem, CardOptions, LibraryContext, ScanLine, StripError, StripWork,
+    self as view, AlbumMenuItem, CardOptions, JobContext, LibraryContext, ScanLine, StripError,
+    StripWork,
 };
 use conrod_view::types::Job;
 use serde_json::{json, Value};
@@ -76,7 +77,10 @@ enum CommandReply {
         label: String,
         result: anyhow::Result<()>,
     },
-    Rescan(anyhow::Result<()>),
+    Rescan {
+        id: i64,
+        result: anyhow::Result<()>,
+    },
     Unqueue {
         album: String,
         result: anyhow::Result<()>,
@@ -132,11 +136,13 @@ pub struct LibraryCtl {
     focused: Cell<i64>,
     /// Whether the one start-up key grab has fired (see `drain`).
     grabbed: Cell<bool>,
-    /// The engine's own active slot (`status.activeJob`) and queue, as React
-    /// trusts them (`Library.tsx:150-152`): a stale `scanning` row in the
-    /// album list is not a running scan. None until the engine is attached.
-    active_job: RefCell<Option<i64>>,
-    queue: RefCell<Vec<i64>>,
+    /// What the engine is doing (active slot, queue, operations, the scan
+    /// snapshot), as the job board last read it: every card's state is derived
+    /// from the rows and this, never from a row's status alone.
+    ctx: RefCell<JobContext>,
+    /// What the wall last drew its groups from; a change regroups, anything
+    /// else only patches the cards that show progress.
+    shape: RefCell<Vec<(i64, String, i64, String, &'static str, Option<i64>)>>,
     engine: RefCell<Option<Arc<dyn EngineApi>>>,
     /// The workers' answers, drained on the event-loop timer.
     commands: crossbeam_channel::Sender<CommandReply>,
@@ -182,8 +188,8 @@ impl LibraryCtl {
             prompt_job: Cell::new(-1),
             focused: Cell::new(-1),
             grabbed: Cell::new(false),
-            active_job: RefCell::new(None),
-            queue: RefCell::new(Vec::new()),
+            ctx: RefCell::new(JobContext::default()),
+            shape: RefCell::new(Vec::new()),
             engine: RefCell::new(None),
             commands,
             replies,
@@ -192,9 +198,87 @@ impl LibraryCtl {
     }
 
     fn jobs_context(&self) -> LibraryContext {
-        LibraryContext {
-            active_job: *self.active_job.borrow(),
-            queue: self.queue.borrow().clone(),
+        self.ctx.borrow().clone()
+    }
+
+    /// The albums the job board last read and the engine's live view, onto
+    /// the wall: a new group or order republishes the wall, a share moving
+    /// only patches the cards that draw one.
+    fn sync_board(&self) {
+        if !crate::job_board::fed() || self.empty.get() {
+            return;
+        }
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        let rows = crate::job_board::rows();
+        let ctx = crate::job_board::context(&app);
+        let shape: Vec<_> = rows
+            .iter()
+            .map(|job| {
+                (
+                    job.id,
+                    job.label.clone(),
+                    job.total,
+                    job.status.clone(),
+                    view::status_bucket(job, &ctx),
+                    ctx.queue_position(job.id),
+                )
+            })
+            .collect();
+        let rows_changed = *self.jobs.borrow() != rows;
+        let ctx_changed = *self.ctx.borrow() != ctx;
+        if !rows_changed && !ctx_changed {
+            return;
+        }
+        self.jobs.replace(rows);
+        self.ctx.replace(ctx);
+        if *self.shape.borrow() != shape {
+            self.shape.replace(shape);
+            self.publish();
+        } else {
+            self.patch_cards();
+        }
+    }
+
+    /// Redraw the cards whose words moved (a scan's count, its time left)
+    /// without rebuilding the wall.
+    fn patch_cards(&self) {
+        let jobs = self.jobs.borrow().clone();
+        let ctx = self.jobs_context();
+        let scanning_elsewhere = ctx.active_job.is_some() || !ctx.starting.is_empty();
+        let mut changed = Vec::new();
+        {
+            let mut states = self.states.borrow_mut();
+            for job in &jobs {
+                let Some(entry) = states.get_mut(&job.id) else {
+                    continue;
+                };
+                let card = view::card_view(
+                    job,
+                    &CardOptions {
+                        ctx: ctx.clone(),
+                        scanning_elsewhere: scanning_elsewhere
+                            && view::status_bucket(job, &ctx) != "scanning",
+                    },
+                );
+                let chip = card.chip.text.as_str();
+                if entry.row.chip.as_str() == chip
+                    && entry.row.meta.as_str() == card.meta
+                    && entry.row.percent == card.percent as i32
+                    && entry.row.has_bar == card.bar
+                {
+                    continue;
+                }
+                entry.row.chip = card.chip.text.clone().into();
+                entry.row.meta = card.meta.clone().into();
+                entry.row.percent = card.percent as i32;
+                entry.row.has_bar = card.bar;
+                changed.push(job.id);
+            }
+        }
+        for id in changed {
+            self.refresh_row(id);
         }
     }
 
@@ -429,12 +513,13 @@ impl LibraryCtl {
 
         let visible = view::visible_jobs(&jobs, &search, &status, &ctx);
         let groups = view::group_albums(&visible, &ctx, sort);
-        let active = ctx
-            .active_job
-            .and_then(|id| jobs.iter().find(|job| job.id == id).cloned());
-        let scanning = active.is_some();
+        let states = conrod_view::job_state::derive_all(&jobs, &ctx);
+        let lead = conrod_view::job_state::primary(&states);
+        // Only the engine's scan slot makes another album wait in line: a row
+        // that merely still says "scanning" does not.
+        let scanning = ctx.active_job.is_some() || !ctx.starting.is_empty();
         let other_unfinished = jobs.iter().any(|job| {
-            Some(job.id) != ctx.active_job
+            Some(job.id) != lead.map(|lead| lead.id)
                 && (job.total == 0
                     || matches!(job.status.as_str(), "stopped" | "incomplete" | "queued"))
         });
@@ -447,11 +532,11 @@ impl LibraryCtl {
                     label: job.label.clone(),
                     kind: "folder_unreachable".into(),
                 }),
-            scan: active.as_ref().map(|job| ScanLine {
-                label: job.label.clone(),
-                percent: view::pct(job.done, job.total),
-                stage: None,
-                eta: None,
+            scan: lead.map(|lead| ScanLine {
+                label: lead.label.clone(),
+                percent: lead.percent,
+                stage: (!lead.stage.is_empty()).then(|| lead.stage.clone()),
+                eta: (!lead.eta.is_empty()).then(|| lead.eta.clone()),
             }),
             queue_labels: Vec::new(),
             elsewhere: scanning_elsewhere,
@@ -568,12 +653,7 @@ impl LibraryCtl {
         let mut rows = Vec::with_capacity(jobs.len());
         for job in jobs {
             let options = CardOptions {
-                active_job: ctx.active_job,
-                queue: ctx.queue.clone(),
-                queue_position: None,
-                percent: None,
-                stage: None,
-                eta: None,
+                ctx: ctx.clone(),
                 scanning_elsewhere,
             };
             let card = view::card_view(job, &options);
@@ -604,6 +684,7 @@ impl LibraryCtl {
             entry.row.has_bar = card.bar;
             entry.row.percent = card.percent as i32;
             entry.row.open_disabled = flag("open");
+            entry.row.open_label = menu[0].label.clone().into();
             entry.row.rescan_disabled = flag("rescan");
             let (tint_a, tint_b) = cover_tint(job.id);
             entry.row.tint_a = tint_a;
@@ -749,6 +830,7 @@ impl LibraryCtl {
     /// Take what the decoders have left, and retry the files not written yet.
     fn drain(&self) {
         self.grab_keys_once();
+        self.sync_board();
         while let Ok(event) = self.events.try_recv() {
             self.deliver(event);
         }
@@ -972,10 +1054,12 @@ impl LibraryCtl {
         if let Some(job) = self.jobs.borrow_mut().iter_mut().find(|job| job.id == id) {
             job.label = label.to_string();
         }
+        crate::job_board::patch_label(id, label);
     }
 
     fn forget_locally(&self, id: i64) {
         self.jobs.borrow_mut().retain(|job| job.id != id);
+        crate::job_board::remove(id);
         self.states.borrow_mut().remove(&id);
         self.images.borrow_mut().remove(&id);
         self.failed.borrow_mut().remove(&id);
@@ -1026,11 +1110,18 @@ impl LibraryCtl {
                 }
                 Err(error) => self.toast(format!("{error}"), true),
             },
-            CommandReply::Rescan(result) => match result {
-                Ok(()) => self.toast(
-                    i18n::t("Rescan started. Progress in Activity.", None, None),
-                    false,
-                ),
+            CommandReply::Rescan { id, result } => match result {
+                Ok(()) => {
+                    // The album is locked from now: its progress is its page.
+                    crate::job_board::note_starting(id);
+                    self.toast(
+                        i18n::t("Rescan started. Progress in Activity.", None, None),
+                        false,
+                    );
+                    if let Some(app) = self.app.upgrade() {
+                        app.global::<crate::Shell>().invoke_open_scan(id as i32);
+                    }
+                }
                 Err(error) => self.toast(format!("{error}"), true),
             },
             CommandReply::Unqueue { album, result } => match result {
@@ -1085,8 +1176,8 @@ impl LibraryCtl {
     }
 
     fn rescan(self: &Rc<Self>, id: i64) {
-        let called = self.call("rescan", json!({ "jobId": id }), |result| {
-            CommandReply::Rescan(result)
+        let called = self.call("rescan", json!({ "jobId": id }), move |result| {
+            CommandReply::Rescan { id, result }
         });
         if !called {
             self.record(format!("rescan:{id}"));
@@ -1417,12 +1508,12 @@ pub fn attach(ctl: &Rc<LibraryCtl>, engine: Arc<dyn EngineApi>, adopt: Option<&A
         None => engine.call("status", json!({})).ok(),
     };
     if let Some(status) = status {
+        let mut ctx = ctl.ctx.borrow_mut();
         if let Some(active) = status.get("activeJob").and_then(Value::as_i64) {
-            ctl.active_job.replace(Some(active));
+            ctx.active_job = Some(active);
         }
         if let Some(queue) = status.get("queue").and_then(Value::as_array) {
-            ctl.queue
-                .replace(queue.iter().filter_map(Value::as_i64).collect::<Vec<i64>>());
+            ctx.queue = queue.iter().filter_map(Value::as_i64).collect::<Vec<i64>>();
         }
     }
     ctl.engine.replace(Some(engine));
@@ -1635,7 +1726,7 @@ mod tests {
             assert!(count(&app, label) > 0, "no control named {label}");
         }
         assert_eq!(count(&app, "Album options"), 4, "one overflow per album");
-        assert!(count(&app, "Watch scan") > 0, "the scanning card's action");
+        assert!(count(&app, "View progress") > 0, "the scanning card's action");
         // No scan is running (the engine's active slot is empty), so the
         // stopped album offers to resume, as React's baseline does.
         assert!(count(&app, "Resume scan") > 0, "the stopped card's action");
@@ -1700,7 +1791,7 @@ mod tests {
             app.global::<LibraryState>().get_last_action(),
             SharedString::from("open:2")
         );
-        click_label(&app, "Watch scan");
+        click_label(&app, "View progress");
         assert_eq!(
             app.global::<LibraryState>().get_last_action(),
             SharedString::from("open:3")

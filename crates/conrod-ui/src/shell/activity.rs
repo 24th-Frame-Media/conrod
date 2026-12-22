@@ -21,7 +21,6 @@
 
 use std::cell::{Cell, RefCell};
 use std::sync::{Arc, Mutex};
-use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -34,20 +33,21 @@ use conrod_view::format::eta_text;
 use conrod_view::health::{health_status, is_file_write_failure, is_per_file_failure, model_groups, model_word, work_label, HealthStatus};
 use conrod_view::i18n::{fmt_number, t, tn};
 use conrod_view::progress_words::{left_words, step_name, StepMode};
-use conrod_view::run_snapshot::{dropdown_rows, DropdownOptions};
+use conrod_view::job_state::{primary, Activity, JobContext, JobState, JobStatus};
 use conrod_view::scan::eta_label;
-use conrod_view::scan_status::LiveScan;
 use conrod_view::stage_state::{parked_stage_ids, stage_name};
-use conrod_view::types::{Job, ModelInfo, PipelineStage, ScanOverall, ScanProgress, Task};
+use conrod_view::types::{Job, ModelInfo, PipelineStage, Task};
 
 use crate::bridge::exec::Exec;
 use crate::{
-    ActivityJobRow, ActivityModelRow, ActivityParkedRow, ActivityTaskRow, AlbumRow, App, IdentifyState,
+    ActivityJobRow, ActivityModelRow, ActivityParkedRow, ActivityTaskRow, App, IdentifyState,
     ScanLive, ScanState, Shell, Status,
 };
 
 /// How often the jobs list may refetch while panels change.
 const JOBS_REFETCH: Duration = Duration::from_secs(2);
+/// How many albums the popover lists below what runs and waits.
+const RECENT_ALBUMS: usize = 8;
 /// How often the Setup tab's model rows may refetch.
 const MODELS_REFETCH: Duration = Duration::from_secs(30);
 
@@ -56,7 +56,6 @@ const MODELS_REFETCH: Duration = Duration::from_secs(30);
 pub struct Ctl {
     weak: RefCell<slint::Weak<App>>,
     exec: Rc<RefCell<Option<Exec>>>,
-    jobs: Arc<Mutex<Vec<Job>>>,
     models: Arc<Mutex<Vec<ModelInfo>>>,
     jobs_at: Cell<Option<Instant>>,
     models_at: Cell<Option<Instant>>,
@@ -77,7 +76,6 @@ pub fn install(app: &App, exec: Rc<RefCell<Option<Exec>>>) -> Rc<Ctl> {
     let ctl = Rc::new(Ctl {
         weak: RefCell::new(app.as_weak()),
         exec,
-        jobs: Arc::new(Mutex::new(Vec::new())),
         models: Arc::new(Mutex::new(Vec::new())),
         jobs_at: Cell::new(None),
         models_at: Cell::new(None),
@@ -238,16 +236,15 @@ impl Ctl {
         }
         self.jobs_at.set(Some(Instant::now()));
         if let Some(exec) = self.exec.borrow().as_ref() {
-            let store = self.jobs.clone();
             exec.call(app, "jobs", json!({}), move |app, reply| {
                 if let Ok(value) = reply {
                     if let Ok(jobs) = serde_json::from_value::<Vec<Job>>(value) {
-                        *store.lock().unwrap_or_else(|e| e.into_inner()) = jobs;
+                        crate::job_board::set_rows(jobs);
+                        crate::job_board::publish(app);
                         // Replies land on the window thread, where the
                         // controller registry lives.
                         if let Some(ctl) = ACTIVITY.with(|slot| slot.borrow().clone()) {
                             ctl.jobs_ver.set(ctl.jobs_ver.get().wrapping_add(1));
-                            ctl.publish_albums(app);
                             ctl.publish(app);
                         }
                     }
@@ -288,13 +285,6 @@ impl Ctl {
         }
     }
 
-    fn publish_albums(&self, app: &App) {
-        let rows = album_rows(&self.jobs.lock().unwrap_or_else(|e| e.into_inner()));
-        let shell = app.global::<Shell>();
-        shell.set_album_count(rows.len() as i32);
-        shell.set_albums(model(rows));
-    }
-
     fn publish(&self, app: &App) {
         let shell = app.global::<Shell>();
         let status = app.global::<Status>();
@@ -302,7 +292,10 @@ impl Ctl {
         let models = self.models.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let health = health_status(Some(&tasks), if models.is_empty() { None } else { Some(&models) });
         let setup_health = health_status(Some(&[]), if models.is_empty() { None } else { Some(&models) });
-        let jobs = self.jobs.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let jobs = crate::job_board::rows();
+        let states = crate::job_board::states(app);
+        let board = crate::job_board::context(app);
+        let lead = primary(&states).cloned();
         let active_job = status.get_active_job();
         let queue: Vec<i64> = status.get_queue().iter().map(|id| id as i64).collect();
         let operations: Vec<String> = status.get_operations().iter().map(|op| op.to_string()).collect();
@@ -323,7 +316,9 @@ impl Ctl {
 
         let album_label = album_of(&jobs, active_job);
         let page_album = page_album(app);
-        let label = if running && !album_label.is_empty() {
+        let label = if let Some(lead) = &lead {
+            lead.label.clone()
+        } else if running && !album_label.is_empty() {
             album_label.clone()
         } else if running && active_job >= 0 {
             health.label.clone()
@@ -334,7 +329,9 @@ impl Ctl {
         };
         shell.set_activity_label(label.clone().into());
 
-        let open_job_id = if active_job >= 0 {
+        let open_job_id = if let Some(lead) = &lead {
+            lead.id
+        } else if active_job >= 0 {
             active_job as i64
         } else if let Some(id) = identifying_id(&operations) {
             id
@@ -343,15 +340,18 @@ impl Ctl {
         };
         shell.set_activity_open_job_id(open_job_id as i32);
 
-        // The step line: the live scan's own stage word and counter when a
-        // scan runs, else the active task's, else the waiting count, else a
-        // failed album's unreadable-frames line.
-        let step = step_line(app, &tasks, &health, &label, &queue, &jobs);
+        // The step line: the leading album's own step, counts and time left
+        // (matched to it by job id), else the active task's, else the waiting
+        // count, else a failed album's unreadable-frames line.
+        let step = match &lead {
+            Some(lead) => lead.step_line(),
+            None => step_line(app, &tasks, &health, &label, &queue, &jobs),
+        };
         shell.set_activity_step(step.into());
 
         // Parked stages (by their own control) and the scan's own pause.
         let parked = parked_rows(app, &jobs);
-        let scan_paused = scan_is_paused(&tasks, &operations, active_job, &jobs);
+        let scan_paused = board.paused;
         shell.set_activity_scan_paused(scan_paused);
         shell.set_activity_parked(model(
             parked
@@ -368,9 +368,18 @@ impl Ctl {
         let active_job_view = jobs.iter().find(|job| job.id == active_job as i64);
         let scan_task_id = active_job_view.and_then(|_| scan_task(&tasks, active_job, &jobs).map(|t| t.id));
         let active_in_scans = open_job_id >= 0 && jobs.iter().any(|job| job.id == open_job_id);
+        // A task or operation that belongs to an album with a row below is
+        // that row's progress, not a second line up here.
+        let folded: Vec<(String, String)> = board
+            .operations
+            .iter()
+            .filter(|op| states.iter().any(|state| state.id == op.job && state.activity.is_some()))
+            .map(|op| (format!("{} · album {}", op.kind, op.job), op.key.clone()))
+            .collect();
         let mut shown: Vec<&Task> = active_sorted
             .iter()
             .filter(|task| !(active_in_scans && Some(task.id) == scan_task_id))
+            .filter(|task| !folded.iter().any(|(label, _)| *label == task.label))
             .copied()
             .collect();
         let _ = &mut shown;
@@ -380,7 +389,7 @@ impl Ctl {
             .map(|task| task_row(task, matched_op_for(task, &operations), &jobs, app))
             .collect();
         for op in &operations {
-            if !matched.contains(op) {
+            if !matched.contains(op) && !folded.iter().any(|(_, key)| key == op) {
                 running_rows.push(ActivityTaskRow {
                     id: 0,
                     label: clean_op_label(op).into(),
@@ -396,7 +405,7 @@ impl Ctl {
         shell.set_activity_running(model(running_rows));
 
         // Scans group rows.
-        shell.set_activity_jobs(model(job_rows(app, &jobs, &tasks, &operations, &queue, &parked, scan_paused)));
+        shell.set_activity_jobs(model(job_rows(app, &jobs, &states, &board, &tasks)));
 
         // Finished history, newest first, with failed-write folders.
         let mut finished: Vec<&Task> = tasks
@@ -507,6 +516,14 @@ fn inputs(app: &App, ctl: &Ctl) -> u64 {
         }
     }
     ctl.jobs_ver.get().hash(&mut hash);
+    for job in crate::job_board::rows() {
+        job.id.hash(&mut hash);
+        job.label.hash(&mut hash);
+        job.status.hash(&mut hash);
+        job.total.hash(&mut hash);
+        job.done.hash(&mut hash);
+        job.created_at.to_bits().hash(&mut hash);
+    }
     ctl.models_ver.get().hash(&mut hash);
     hash.finish()
 }
@@ -520,44 +537,8 @@ pub fn register(ctl: &Rc<Ctl>) {
     ACTIVITY.with(|slot| *slot.borrow_mut() = Some(ctl.clone()));
 }
 
-fn album_rows(jobs: &[Job]) -> Vec<AlbumRow> {
-    let mut rows: Vec<(f64, AlbumRow)> = jobs
-        .iter()
-        .map(|job| {
-            (
-                job.created_at,
-                AlbumRow {
-                    id: job.id as i32,
-                    label: job.label.clone().into(),
-                    total: job.total.clamp(i32::MIN as i64, i32::MAX as i64) as i32,
-                    total_label: fmt_number(job.total as f64).into(),
-                    status: job.status.clone().into(),
-                },
-            )
-        })
-        .collect();
-    rows.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
-    rows.into_iter().map(|(_, row)| row).collect()
-}
-
 fn status_tasks(app: &App) -> Vec<Task> {
-    app.global::<Status>()
-        .get_tasks()
-        .iter()
-        .map(|task| Task {
-            id: task.id as i64,
-            label: task.label.to_string(),
-            detail: task.detail.to_string(),
-            state: task.state.to_string(),
-            done: task.done as i64,
-            total: task.total as i64,
-            elapsed: Some(task.elapsed as f64),
-            eta: (task.eta >= 0.0).then_some(task.eta as f64),
-            error: (!task.error.is_empty()).then(|| task.error.to_string()),
-            parked: None,
-            stage_parked: None,
-        })
-        .collect()
+    crate::job_board::status_tasks(app)
 }
 
 fn page_album(app: &App) -> String {
@@ -903,89 +884,80 @@ fn parked_rows(app: &App, jobs: &[Job]) -> Vec<String> {
     parked_stage_ids(Some(&stages), album, true)
 }
 
-fn scan_is_paused(tasks: &[Task], _operations: &[String], active_job: i32, jobs: &[Job]) -> bool {
-    scan_task(tasks, active_job, jobs).is_some_and(|task| task.state == "paused")
+/// The window's thin progress line: the leading album's share, else the first
+/// running task's.
+pub fn task_progress(states: &[JobState], tasks: &[Task]) -> f32 {
+    if let Some(lead) = primary(states).filter(|lead| lead.total > 0) {
+        return lead.percent as f32;
+    }
+    tasks
+        .iter()
+        .find(|task| (task.state == "running" || task.state == "paused") && task.total > 0)
+        .map_or(-1.0, |task| task.done as f32 * 100.0 / task.total as f32)
 }
 
+/// The popover's albums: what is running now, what waits, then the rest. Each
+/// row names its album and carries its state's word and tone, so a running
+/// album can never read "Done".
 fn job_rows(
     app: &App,
     jobs: &[Job],
+    states: &[JobState],
+    board: &JobContext,
     tasks: &[Task],
-    operations: &[String],
-    queue: &[i64],
-    parked: &[String],
-    scan_paused: bool,
 ) -> Vec<ActivityJobRow> {
     let status = app.global::<Status>();
-    let active_job = status.get_active_job();
-    let mut live_by_job: HashMap<i64, LiveScan> = HashMap::new();
-    let live = app.global::<ScanLive>();
-    if live.get_job_id() >= 0 && !live.get_state().is_empty() {
-        let overall = live.get_overall();
-        live_by_job.insert(
-            live.get_job_id() as i64,
-            LiveScan {
-                progress: Some(ScanProgress {
-                    job_id: live.get_job_id() as i64,
-                    done: live.get_done() as i64,
-                    total: live.get_total() as i64,
-                    overall: ScanOverall {
-                        done: overall.done as f64,
-                        total: overall.total as f64,
-                        fraction: overall.fraction as f64,
-                        eta_confident: overall.eta_confident,
-                        ..Default::default()
-                    },
-                    ..Default::default()
-                }),
-                at: 0.0,
-            },
-        );
-    }
-    let paused_ids: Vec<i64> = if scan_paused && active_job >= 0 {
-        vec![active_job as i64]
-    } else {
-        Vec::new()
+    let created = |id: i64| {
+        jobs.iter()
+            .find(|job| job.id == id)
+            .map_or(0.0, |job| job.created_at)
     };
-    let parked_ids: Vec<i64> = if !parked.is_empty() && active_job >= 0 {
-        vec![active_job as i64]
-    } else {
-        Vec::new()
-    };
-    let _ = operations;
-    let rows = dropdown_rows(
-        Some(jobs),
-        &DropdownOptions {
-            active_job: (active_job >= 0).then_some(active_job as i64),
-            queue,
-            live_by_job: &live_by_job,
-            paused_job_ids: &paused_ids,
-            stage_parked_job_ids: &parked_ids,
-            limit: usize::MAX,
-        },
-    );
+    let is_now = |state: &JobState| matches!(state.status, JobStatus::Running | JobStatus::Paused);
+    let mut now: Vec<&JobState> = states.iter().filter(|state| is_now(state)).collect();
+    now.sort_by_key(|state| (!matches!(state.activity, Some(Activity::Scan)), state.id));
+    let mut waiting: Vec<&JobState> = states
+        .iter()
+        .filter(|state| state.status == JobStatus::Queued)
+        .collect();
+    waiting.sort_by_key(|state| state.queue_position.unwrap_or(i64::MAX));
+    let mut recent: Vec<&JobState> = states
+        .iter()
+        .filter(|state| !is_now(state) && state.status != JobStatus::Queued)
+        .collect();
+    recent.sort_by(|a, b| created(b.id).total_cmp(&created(a.id)));
+    recent.truncate(RECENT_ALBUMS);
+
     let finished_writes: Vec<&Task> = tasks
         .iter()
         .filter(|task| task.state != "running" && task.state != "paused" && is_file_write_failure(task))
         .collect();
-    rows.iter()
-        .map(|row| {
-            let job = jobs.iter().find(|job| job.id == row.id);
-            let is_active = (active_job >= 0 && row.id == active_job as i64) || row.chip.state == "running" || row.chip.state == "paused" || row.chip.state == "stage_paused";
-            let is_queued = row.chip.state == "queued";
-            let failed_write = if is_active {
+    let ordered = now
+        .into_iter()
+        .map(|state| ("now", state))
+        .chain(waiting.into_iter().map(|state| ("queued", state)))
+        .chain(recent.into_iter().map(|state| ("recent", state)));
+    ordered
+        .map(|(section, state)| {
+            let job = jobs.iter().find(|job| job.id == state.id);
+            let running = is_now(state);
+            let failed_write = if running {
                 None
             } else {
                 finished_writes.iter().find(|task| {
-                    job_id_of_task(Some(&ActivityTask::new(&task.label))) == Some(row.id)
+                    job_id_of_task(Some(&ActivityTask::new(&task.label))) == Some(state.id)
                 })
             };
             let show_failed = failed_write.is_some()
-                && matches!(row.chip.state.as_str(), "done" | "done_errors");
+                && matches!(state.status, JobStatus::Done | JobStatus::DoneErrors);
             let (chip_word, tone) = if show_failed {
-                (t("Failed", None, None), "error".to_string())
+                (t("Failed", None, None), "bad".to_string())
             } else {
-                (row.chip.word.clone(), row.chip.tone.to_string())
+                let word = match state.status {
+                    JobStatus::Running => state.activity_word(),
+                    JobStatus::Queued => conrod_view::job_state::queued_text(state.queue_position),
+                    other => other.label(),
+                };
+                (word, state.tone().word().to_string())
             };
             let mut meta_parts: Vec<String> = Vec::new();
             if let Some(task) = failed_write.filter(|_| show_failed) {
@@ -994,7 +966,10 @@ fn job_rows(
                     meta_parts.push(engine_text_str(&reason));
                 }
             }
-            let scan_sample = if status.get_has_scan() && status.get_scan().job == row.id as i32 && status.get_scan().error_samples.row_count() > 0 {
+            let scan_sample = if status.get_has_scan()
+                && status.get_scan().job as i64 == state.id
+                && status.get_scan().error_samples.row_count() > 0
+            {
                 Some(status.get_scan().error_samples.row_data(0).unwrap_or_default().to_string())
             } else {
                 None
@@ -1013,24 +988,35 @@ fn job_rows(
                 }
                 meta_parts.push(line);
             }
-            if is_active {
-                if let Some(task) = scan_task(tasks, active_job, jobs) {
-                    let meta = task_meta(task);
-                    if !meta.is_empty() {
-                        meta_parts.insert(0, meta);
-                    }
-                }
+            if running {
+                meta_parts.insert(0, state.step_line());
             }
+            let cancel_key = match &state.activity {
+                Some(Activity::Operation(_)) => board
+                    .operations
+                    .iter()
+                    .find(|op| op.job == state.id)
+                    .map(|op| op.key.clone())
+                    .unwrap_or_default(),
+                _ => String::new(),
+            };
+            let percent = if state.total > 0 && (running || state.status == JobStatus::Stopped) {
+                state.percent as i32
+            } else {
+                -1
+            };
             ActivityJobRow {
-                id: row.id as i32,
-                label: row.label.clone().into(),
+                id: state.id as i32,
+                label: state.label.clone().into(),
                 chip: chip_word.into(),
-                state: row.chip.state.clone().into(),
+                state: state.word().into(),
                 tone: tone.into(),
-                percent: row.chip.progress.map(|p| (p.clamp(0.0, 1.0) * 100.0).round() as i32).unwrap_or(-1),
+                percent,
                 meta: meta_parts.join(" · ").into(),
-                active: is_active,
-                queued: is_queued,
+                active: matches!(state.activity, Some(Activity::Scan)) && running,
+                queued: state.status == JobStatus::Queued,
+                section: section.into(),
+                cancel_key: cancel_key.into(),
             }
         })
         .collect()
