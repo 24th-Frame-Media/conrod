@@ -9,6 +9,7 @@ import {
     Button, ButtonKind, EmptyState, Icon, Loading, LoadingSize, ScrollPane, TipArea,
 } from "../controls.slint";
 import { ScanFlowState, ScanSkipConfirm } from "scan-flow.slint";
+import { ScanFeed, ScanFeedState } from "scan-feed.slint";
 import { ScanRecentStrip, ScanWorkers, ScanWorkersState, StageHeaderCard } from "scan-workers.slint";
 
 /// One figure in the "Found so far" line.
@@ -1051,6 +1052,9 @@ component LivePage inherits Rectangle {
                         }
                         if ScanFlowState.confirm-stage != "": ScanSkipConfirm {}
                         WorkersSection {}
+                        if ScanFeedState.layout != "" && !ScanState.inspected-open: ScanFeed {
+                            width: 100%;
+                        }
                     }
                 }
             }

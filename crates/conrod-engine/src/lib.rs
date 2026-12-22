@@ -123,6 +123,7 @@ pub mod region_training;
 pub mod rerun;
 pub mod rescore;
 pub mod review_types;
+pub mod scan_feed;
 pub mod seed;
 pub mod selftest;
 pub mod setup;

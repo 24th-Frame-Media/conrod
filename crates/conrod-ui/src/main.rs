@@ -340,6 +340,9 @@ fn run() -> Result<(), String> {
     // fixture states as the flow, and the live feed once the engine opens.
     let scan_workers =
         screens::scan_workers::install(&app, cli.state.as_deref(), exec.clone(), scan_demo);
+    // The live feed in the middle of the scan page: it polls only while a scan
+    // of the shown album runs, and its controller lives in the window's slot.
+    let _scan_feed = screens::scan_feed::install(&app, exec.clone());
     screens::identify::install(&app, cli.state.as_deref(), cli.mock, exec.clone());
     // The sidebar activity block: fed from Status every tick by the shell
     // heartbeat below.

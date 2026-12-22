@@ -1394,6 +1394,7 @@ impl Desktop {
                 crate::greycard::open_in_ui(Path::new(&path))?;
                 Ok(json!({ "ok": true }))
             }
+            Command::ScanFeed(a) => crate::scan_feed::scan_feed(self, &a),
         }
     }
 
