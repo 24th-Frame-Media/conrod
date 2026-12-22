@@ -201,7 +201,7 @@ fn follow_tick_inner(
         return;
     }
     let live = app.global::<ScanLive>();
-    if live.get_job_id() < 0 || live.get_state().is_empty() {
+    if !crate::job_board::live_for_page(app) {
         if surface_cell.borrow().is_some() {
             *surface_cell.borrow_mut() = None;
             accepted.set(false);

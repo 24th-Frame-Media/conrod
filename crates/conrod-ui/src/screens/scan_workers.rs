@@ -3253,7 +3253,7 @@ impl Ctl {
             return;
         }
         let live = app.global::<ScanLive>();
-        if live.get_job_id() < 0 || live.get_state().is_empty() {
+        if !crate::job_board::live_for_page(app) {
             if !self.demo && self.run_active.get() {
                 self.last_job_id.set(-1);
                 self.fingerprint.set(0);

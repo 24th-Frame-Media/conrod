@@ -155,9 +155,15 @@ export struct AlbumRow {
     /// `total` with the reader's thousand separators ("1,284"): Slint has
     /// no number formatting, so the host pre-formats it.
     total-label: string,
-    /// The engine's status word (`scanning`, `queued`, `done`, …), for the
-    /// row's dot, bucketed the way `Sidebar.tsx` buckets it.
+    /// The album's one job state word (`running`, `paused`, `queued`,
+    /// `stopped`, `done`, `done_errors`, `error`, `indexed`, `idle`), for the
+    /// row's dot.
     status: string,
+    /// The right-hand reading: the share while it runs, `#2` while it waits,
+    /// else the photo count.
+    note: string,
+    /// Running, paused or waiting: Review is closed, Scan is its page.
+    locked: bool,
 }
 
 /// One sidebar activity task row: the work in plain words, its state word,
@@ -186,6 +192,10 @@ export struct ActivityJobRow {
     meta: string,
     active: bool,
     queued: bool,
+    /// `now`, `queued` or `recent`: the popover's group for the album.
+    section: string,
+    /// The operation key a Cancel sends, "" for none.
+    cancel-key: string,
 }
 
 /// One model row of the Setup tab: its friendly name, readiness word and dot.
@@ -405,13 +415,14 @@ component SideRow inherits Rectangle {
             width: 6px;
             height: 6px;
             border-radius: 3px;
-            background: root.dot == "update"
+            background: root.dot == "update" || root.dot == "running" || root.dot == "paused"
+                || root.dot == "done_errors"
                 ? Theme.accent
-                : root.dot == "scanning" || root.dot == "done" || root.dot == "indexed"
+                : root.dot == "done"
                     ? Theme.ok-green
-                    : root.dot == "queued" || root.dot == "stopped"
+                    : root.dot == "queued" || root.dot == "stopped" || root.dot == "indexed"
                         ? Theme.warn-yellow
-                        : root.dot == "error" || root.dot == "retry"
+                        : root.dot == "error"
                             ? Theme.warn-red
                             : Theme.text-muted;
         }
@@ -773,7 +784,7 @@ export component App inherits Window {
                                 for album in Shell.albums: SideRow {
                                     dot: album.status;
                                     label: album.label;
-                                    note: album.total-label;
+                                    note: album.note;
                                     active: root.in-album && Shell.job == album.id;
                                     clicked => { Shell.open-job(album.id); }
                                 }
@@ -1208,28 +1219,12 @@ export component App inherits Window {
                                         }
                                     }
                                 }
-                                // The Scans list: every album, its chip and
-                                // share, its own controls, open on press.
+                                // The albums: what runs now, what waits, and
+                                // the rest, each row with its album's name and
+                                // its state's word.
                                 VerticalLayout {
                                     width: 100%;
                                     spacing: Theme.space-1;
-                                    HorizontalLayout {
-                                        width: 100%;
-                                        Text {
-                                            horizontal-stretch: 1;
-                                            text: @tr("Scans");
-                                            color: Theme.text-muted;
-                                            font-size: Theme.font-xs;
-                                            font-weight: Theme.weight-medium;
-                                            vertical-alignment: center;
-                                        }
-                                        Text {
-                                            text: "" + Shell.activity-jobs.length;
-                                            color: Theme.text-dim;
-                                            font-size: Theme.font-xs;
-                                            vertical-alignment: center;
-                                        }
-                                    }
                                     if Shell.activity-jobs.length == 0: Text {
                                         width: 100%;
                                         text: @tr("No albums yet. Import a folder to start one.");
@@ -1237,9 +1232,22 @@ export component App inherits Window {
                                         font-size: Theme.font-xs;
                                         wrap: word-wrap;
                                     }
-                                    for job in Shell.activity-jobs: VerticalLayout {
+                                    for job[at] in Shell.activity-jobs: VerticalLayout {
                                         width: 100%;
                                         spacing: 2px;
+                                        if at == 0 || Shell.activity-jobs[max(at - 1, 0)].section != job.section: HorizontalLayout {
+                                            width: 100%;
+                                            Text {
+                                                horizontal-stretch: 1;
+                                                text: job.section == "now" ? @tr("Now")
+                                                    : job.section == "queued" ? @tr("Queued")
+                                                    : @tr("Recent");
+                                                color: Theme.text-muted;
+                                                font-size: Theme.font-xs;
+                                                font-weight: Theme.weight-medium;
+                                                vertical-alignment: center;
+                                            }
+                                        }
                                         HorizontalLayout {
                                             width: 100%;
                                             spacing: Theme.space-2;
@@ -1266,7 +1274,7 @@ export component App inherits Window {
                                                         vertical-alignment: center;
                                                         overflow: elide;
                                                     }
-                                                    if job.percent >= 0 && !job.active && job.percent > 0 && job.percent < 100: Text {
+                                                    if job.section != "now" && job.percent > 0 && job.percent < 100: Text {
                                                         text: job.percent + "%";
                                                         color: Theme.text-muted;
                                                         font-size: Theme.font-xs;
@@ -1274,10 +1282,10 @@ export component App inherits Window {
                                                     }
                                                     Text {
                                                         text: job.chip;
-                                                        color: job.tone == "error" ? Theme.warn-red
-                                                            : job.tone == "paused" || job.tone == "queued" ? Theme.warn-yellow
-                                                            : job.tone == "running" ? Theme.accent-text
-                                                            : job.tone == "done" ? Theme.ok-green
+                                                        color: job.tone == "bad" ? Theme.warn-red
+                                                            : job.tone == "warn" ? Theme.warn-yellow
+                                                            : job.tone == "accent" || job.tone == "caution" ? Theme.accent-text
+                                                            : job.tone == "ok" ? Theme.ok-green
                                                             : Theme.text-muted;
                                                         font-size: Theme.font-xs;
                                                         vertical-alignment: center;
@@ -1305,13 +1313,18 @@ export component App inherits Window {
                                                 enabled: !Shell.activity-stopping;
                                                 clicked => { Shell.activity-stop(); }
                                             }
+                                            if job.cancel-key != "": Button {
+                                                text: @tr("Cancel");
+                                                kind: ButtonKind.ghost;
+                                                clicked => { Shell.activity-cancel(job.cancel-key); }
+                                            }
                                             if job.queued: Button {
                                                 text: @tr("Remove");
                                                 kind: ButtonKind.ghost;
                                                 clicked => { Shell.activity-unqueue(job.id); }
                                             }
                                         }
-                                        if job.active && job.percent >= 0: Rectangle {
+                                        if job.section == "now" && job.percent >= 0: Rectangle {
                                             width: 100%;
                                             height: 4px;
                                             border-radius: 2px;

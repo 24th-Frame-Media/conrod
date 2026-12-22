@@ -29,6 +29,7 @@ mod drop;
 mod hotkeys;
 mod idle;
 mod images;
+mod job_board;
 mod models;
 mod poll;
 mod navigation;
@@ -919,10 +920,9 @@ fn run() -> Result<(), String> {
                         // `wizard_needed` from it only once settings loaded.
                         if let Some(exec) = exec.borrow().as_ref() {
                             exec.call(&app, "jobs", serde_json::json!({}), move |app, reply| {
-                                let albums = album_rows(reply.ok().as_ref());
-                                let globals = app.global::<Shell>();
-                                globals.set_album_count(albums.len() as i32);
-                                globals.set_albums(model(albums));
+                                if let Ok(reply) = reply {
+                                    job_board::apply_reply(app, &reply);
+                                }
                             });
                         }
                     }
@@ -986,6 +986,7 @@ fn run() -> Result<(), String> {
                 }
                 drop(state);
                 watch_scans(&app, &shell);
+                settle_finish(&app, &shell);
                 state = shell.borrow_mut();
                 if app.global::<UpdateState>().get_confirm_needed()
                     && !app.global::<Shell>().get_sheet_confirm()
@@ -1001,16 +1002,12 @@ fn run() -> Result<(), String> {
                     state.theme = theme.clone();
                     state.prefs.set_theme(&theme);
                 }
-                // React's topbar hairline: the running task's share done.
-                let status = app.global::<Status>();
-                let mut progress = -1.0;
-                for task in status.get_tasks().iter() {
-                    if (task.state == "running" || task.state == "paused") && task.total > 0 {
-                        progress = task.done as f32 * 100.0 / task.total as f32;
-                        break;
-                    }
-                }
-                app.set_task_progress(progress);
+                // React's topbar hairline: the leading album's share done,
+                // else the running task's.
+                app.set_task_progress(activity::task_progress(
+                    &job_board::states(&app),
+                    &job_board::status_tasks(&app),
+                ));
                 // The title bar's album and photo words follow the screens
                 // that own them, and the sidebar activity block follows the
                 // engine's tasks (`health_status`, as React's badge does;
@@ -1021,6 +1018,7 @@ fn run() -> Result<(), String> {
                 // snapshot: re-read them (throttled) so new, renamed and
                 // forgotten albums and their status dots stay current.
                 refresh_albums(&app, &mut state, false);
+                job_board::publish(&app);
                 sync_loupe_strip(&app, &mut state);
                 activity_ctl.refresh(&app);
                 state.prefs.flush_if_due(Instant::now());
@@ -1172,6 +1170,9 @@ struct ShellState {
     user_profile: Option<serde_json::Value>,
     /// The last live scan the tick saw: its album and state.
     last_scan: Option<(i64, String)>,
+    /// A scan that ended while its album was still being finished (grouping,
+    /// picking): what to do once the album is no longer locked.
+    pending_finish: Option<(i64, AfterScan, Instant)>,
     /// The running engine, once start-up attaches it: the sidebar's album
     /// list is re-read from it (`refresh_albums`), never left a snapshot.
     engine: Option<Arc<dyn EngineApi>>,
@@ -1218,6 +1219,7 @@ impl ShellState {
             settings_loaded: false,
             user_profile: None,
             last_scan: None,
+            pending_finish: None,
             engine: None,
             albums_at: None,
             albums_tx: None,
@@ -1280,24 +1282,10 @@ fn dispatch_albums(state: &mut ShellState, engine: Arc<dyn EngineApi>, now: Inst
     true
 }
 
-/// Apply one completed jobs reply to the sidebar, only when a row changed.
+/// Apply one completed jobs reply: the rows go to the job board, which writes
+/// the sidebar's albums from them and the engine's live view.
 fn apply_albums(app: &App, reply: &serde_json::Value) {
-    let rows = album_rows(Some(reply));
-    let shell = app.global::<Shell>();
-    shell.set_album_count(rows.len() as i32);
-    let key = |row: &AlbumRow| {
-        (
-            row.id,
-            row.label.to_string(),
-            row.total_label.to_string(),
-            row.status.to_string(),
-        )
-    };
-    let current: Vec<_> = shell.get_albums().iter().map(|row| key(&row)).collect();
-    let fresh: Vec<_> = rows.iter().map(key).collect();
-    if current != fresh {
-        shell.set_albums(model(rows));
-    }
+    job_board::apply_reply(app, reply);
 }
 
 /// Drain completed worker replies on the window thread. A reply whose
@@ -1428,6 +1416,18 @@ fn refresh_crumbs(app: &App, state: &mut ShellState) {
 /// Show a page: the slot's id in `AppState`, the title bar's crumbs, and the
 /// panes that mode can have.
 fn set_page(app: &App, shell: &Rc<RefCell<ShellState>>, page: Page) {
+    // A locked album (scanning, paused, waiting, re-measuring) has no Review:
+    // whatever asked for it (a crumb, the nav, a hotkey), its Scan page is
+    // what opens.
+    let page = if page == Page::Review {
+        let job = shell.borrow().job;
+        match job.and_then(|job| job_board::state_of(app, job)) {
+            Some(album) if album.locked => Page::Scan,
+            _ => page,
+        }
+    } else {
+        page
+    };
     {
         let mut state = shell.borrow_mut();
         if state.page != page {
@@ -1805,17 +1805,45 @@ fn watch_scans(app: &App, shell: &Rc<RefCell<ShellState>>) {
     } else {
         None
     };
-    match navigation::after_scan(page, job, Some(live_job), &scan_state) {
-        AfterScan::Open => {
-            shell.borrow_mut().job = Some(live_job);
-            app.global::<Shell>().set_job(live_job as i32);
+    let after = navigation::after_scan(page, job, Some(live_job), &scan_state);
+    if after != AfterScan::None {
+        // The engine keeps the album in its scan slot while it groups and
+        // picks: Review opens once it is let go, not before.
+        shell.borrow_mut().pending_finish = Some((live_job, after, Instant::now()));
+    }
+}
+
+/// Carry out a finished scan's promise once its album is open to Review: the
+/// Review page when the user was watching its Scan page, otherwise a toast
+/// that names the album.
+fn settle_finish(app: &App, shell: &Rc<RefCell<ShellState>>) {
+    let Some((job, after, since)) = shell.borrow().pending_finish else {
+        return;
+    };
+    let album = job_board::state_of(app, job);
+    if album.as_ref().is_some_and(|album| album.locked) && since.elapsed() < Duration::from_secs(120)
+    {
+        return;
+    }
+    let page = {
+        let mut state = shell.borrow_mut();
+        state.pending_finish = None;
+        state.page
+    };
+    let label = album
+        .map(|album| album.label)
+        .filter(|label| !label.is_empty())
+        .unwrap_or_else(|| conrod_view::i18n::t("This album", None, None));
+    match after {
+        AfterScan::Open if page == Page::Scan => {
+            shell.borrow_mut().job = Some(job);
+            app.global::<Shell>().set_job(job as i32);
             set_page(app, shell, Page::Review);
         }
-        AfterScan::Toast => {
-            let album = conrod_view::i18n::t("This album", None, None);
+        AfterScan::Open | AfterScan::Toast => {
             let words = conrod_view::i18n::t(
                 "{album} is ready to review.",
-                Some(&[("album", album)]),
+                Some(&[("album", label)]),
                 None,
             );
             toast(app, &words, false);
@@ -1878,48 +1906,6 @@ fn crumb_targets(page: Page) -> Vec<Option<Page>> {
         | Page::Import
         | Page::Detections => vec![None],
     }
-}
-
-/// The sidebar's Albums list from the engine's `jobs` reply: every album,
-/// newest first, with the status word its dot uses (`Sidebar.tsx:29-52`).
-fn album_rows(reply: Option<&serde_json::Value>) -> Vec<AlbumRow> {
-    let Some(list) = reply.and_then(|value| value.as_array()) else {
-        return Vec::new();
-    };
-    let mut rows: Vec<(f64, AlbumRow)> = list
-        .iter()
-        .filter_map(|entry| {
-            let id = entry.get("id")?.as_i64()?;
-            let label = entry
-                .get("label")
-                .and_then(|value| value.as_str())
-                .unwrap_or("");
-            let total = entry
-                .get("total")
-                .and_then(|value| value.as_i64())
-                .unwrap_or(0);
-            let status = entry
-                .get("status")
-                .and_then(|value| value.as_str())
-                .unwrap_or("");
-            let created = entry
-                .get("created_at")
-                .and_then(|value| value.as_f64())
-                .unwrap_or(0.0);
-            Some((
-                created,
-                AlbumRow {
-                    id: id as i32,
-                    label: label.into(),
-                    total: total as i32,
-                    total_label: conrod_view::i18n::fmt_number(total as f64).into(),
-                    status: status.into(),
-                },
-            ))
-        })
-        .collect();
-    rows.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
-    rows.into_iter().map(|(_, row)| row).collect()
 }
 
 /// The What's new sheet's models, and whether it opens by itself: once per
@@ -2041,32 +2027,15 @@ fn install_shell(app: &App, shell: Rc<RefCell<ShellState>>) {
             let Some(app) = weak.upgrade() else {
                 return;
             };
-            // Fresh rows first: the status this routing reads must be the
-            // engine's now, not the list as it stood at start-up.
+            // Fresh rows first: the state this routing reads must be the
+            // engine's now, not the list as it stood at start-up. A locked
+            // album (scanning, paused, waiting, re-measuring) opens its Scan
+            // page: its Review stays shut until it is done.
             let target = {
                 let mut state = shell.borrow_mut();
                 refresh_albums(&app, &mut state, true);
-                let album = app
-                    .global::<Shell>()
-                    .get_albums()
-                    .iter()
-                    .find(|album| album.id == id);
-                let status = album
-                    .as_ref()
-                    .map(|album| album.status.to_string())
-                    .unwrap_or_else(|| "done".to_string());
-                let total = album.as_ref().map_or(0, |album| album.total as i64);
-                let job = conrod_view::types::Job {
-                    id: id as i64,
-                    status,
-                    total,
-                    ..conrod_view::types::Job::default()
-                };
-                let active = app.global::<Status>().get_active_job();
-                let target = conrod_view::navigation::open_job_page(
-                    Some(&job),
-                    (active >= 0).then_some(active as i64),
-                );
+                let target = job_board::state_of(&app, id as i64)
+                    .map_or("Review", |album| conrod_view::job_state::open_page(&album));
                 state.job = Some(id as i64);
                 state.view = "grid";
                 state.auto_page = false;
@@ -3648,6 +3617,35 @@ mod tests {
     }
 
     #[test]
+    fn a_rescanned_done_album_is_locked_opens_scan_and_has_no_review() {
+        let (app, state, _fake) =
+            shell_with_jobs(vec![job_json(2, "Two", "done", 20, 2.0)]);
+        // The engine's row still says "done": a rescan is an operation.
+        let status = app.global::<Status>();
+        status.set_operations(slint::ModelRc::new(slint::VecModel::from(vec![
+            "Rescanning:2".into(),
+        ])));
+        app.global::<Shell>().invoke_open_job(2);
+        assert_eq!(app.global::<AppState>().get_page(), "scan");
+        assert_eq!(app.global::<Shell>().get_job(), 2);
+        let album = app
+            .global::<Shell>()
+            .get_albums()
+            .iter()
+            .find(|row| row.id == 2)
+            .expect("the album is in the sidebar");
+        assert_eq!(album.status, "running");
+        assert!(album.locked);
+        set_page(&app, &state, Page::Review);
+        assert_eq!(app.global::<AppState>().get_page(), "scan", "no Review while locked");
+
+        // Done: the same album opens its Review again.
+        status.set_operations(slint::ModelRc::new(slint::VecModel::from(Vec::<slint::SharedString>::new())));
+        app.global::<Shell>().invoke_open_job(2);
+        assert_eq!(app.global::<AppState>().get_page(), "review");
+    }
+
+    #[test]
     fn a_toast_dismissal_names_the_toast_not_its_place() {
         let app = shell_window();
         toast(&app, "First", false);
@@ -3759,7 +3757,9 @@ mod tests {
                 label: format!("Album {i}").into(),
                 total: 10,
                 total_label: "10".into(),
+                note: "10".into(),
                 status: "done".into(),
+                ..Default::default()
             })
             .collect();
         app.global::<Shell>().set_albums(model(rows));
@@ -3879,7 +3879,9 @@ mod tests {
             label: "Bathurst".into(),
             total: 1284,
             total_label: "1,284".into(),
+            note: "1,284".into(),
             status: "done".into(),
+            ..Default::default()
         }]));
         settle(&app);
         // The row's label stretches and the reading sits at the row's inner

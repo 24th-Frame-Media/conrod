@@ -71,7 +71,7 @@ export global ScanState {
     in-out property <string> idle-title: "No scan is running";
     in-out property <string> idle-note;
     in-out property <string> idle-action: "Back to Library";
-    /// "queued" | "stopped" | "done" | "error".
+    /// "running" | "queued" | "stopped" | "done" | "error".
     in-out property <string> notice-tone: "queued";
     in-out property <string> notice-title;
     in-out property <string> notice-note;
@@ -83,6 +83,14 @@ export global ScanState {
     in-out property <string> notice-review-label: "Review";
     in-out property <bool> notice-retry: false;
     in-out property <bool> notice-library: false;
+    /// A run with no worker rail (a re-measure): a share bar under the words,
+    /// the counts and time left, and the operation key its Cancel sends.
+    in-out property <bool> notice-progress: false;
+    in-out property <string> notice-meta;
+    in-out property <string> notice-cancel-key;
+    /// One line when another album is the one running: who, and the way to it.
+    in-out property <string> banner-text;
+    in-out property <int> banner-job: -1;
 
     /// The album and the hero's words.
     in-out property <string> album;
@@ -154,6 +162,8 @@ export global ScanState {
     callback resume-stage(string);
     callback undo-skip(string);
     callback close-inspected();
+    callback cancel-operation(string);
+    callback open-banner();
 }
 
 // A round mark: a tick for a finished run, a cross for a failure, an hourglass
@@ -164,6 +174,7 @@ component Mark inherits Rectangle {
     property <bool> done: root.tone == "done";
     property <color> ink: root.bad ? Theme.warn-red
         : root.done ? Theme.ok-green
+        : root.tone == "running" ? Theme.accent
         : Theme.warn-yellow;
     width: 36px;
     height: 36px;
@@ -216,12 +227,29 @@ component NoticeCard inherits Rectangle {
                 font-size: Theme.font-sm;
                 wrap: word-wrap;
             }
+            if ScanState.notice-progress: RunProgress {
+                label: @tr("Progress");
+                compact: true;
+                percent: ScanState.percent + "%";
+                fraction: ScanState.fraction;
+            }
+            if ScanState.notice-progress && ScanState.notice-meta != "": Text {
+                text: ScanState.notice-meta;
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                overflow: elide;
+            }
         }
         // The actions stay on the right edge, as the notice's own row in React:
         // the text column takes the room, the buttons keep their size.
         HorizontalLayout {
             spacing: Theme.space-2;
             alignment: end;
+            if ScanState.notice-cancel-key != "": Button {
+                text: @tr("Cancel");
+                kind: ButtonKind.danger;
+                clicked => { ScanState.cancel-operation(ScanState.notice-cancel-key); }
+            }
             if ScanState.notice-remove: Button {
                 text: @tr("Remove from queue");
                 clicked => { ScanState.unqueue(ScanState.notice-job); }
@@ -244,6 +272,43 @@ component NoticeCard inherits Rectangle {
                 text: @tr("Library");
                 clicked => { ScanState.library(); }
             }
+        }
+    }
+}
+
+// Another album is the one running: who it is, and the way to its progress.
+component ScanBanner inherits Rectangle {
+    height: 40px;
+    border-radius: Theme.radius-md;
+    border-width: 1px;
+    border-color: Theme.border;
+    background: Theme.surface;
+    accessible-role: groupbox;
+    accessible-label: ScanState.banner-text;
+    HorizontalLayout {
+        padding-left: Theme.space-4;
+        padding-right: Theme.space-3;
+        spacing: Theme.space-3;
+        cross-axis-alignment: center;
+        Rectangle {
+            width: 6px;
+            height: 6px;
+            border-radius: 3px;
+            background: Theme.accent;
+        }
+        Text {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            text: ScanState.banner-text;
+            color: Theme.text-secondary;
+            font-size: Theme.font-sm;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Button {
+            text: @tr("Open");
+            kind: ButtonKind.secondary;
+            clicked => { ScanState.open-banner(); }
         }
     }
 }
@@ -1020,6 +1085,8 @@ component NoticePage inherits Rectangle {
                 height: self.preferred-height;
                 padding-top: Theme.space-5;
                 padding-bottom: Theme.space-5;
+                spacing: Theme.space-3;
+                if ScanState.banner-text != "": ScanBanner {}
                 NoticeCard {}
             }
         }

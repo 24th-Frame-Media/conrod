@@ -3,6 +3,7 @@
 //! Port of `frontend/src/lib/navigation.mjs`. The functions only read frame ids
 //! and stack emptiness, so the Slint grid can use them as they are.
 
+use crate::job_state::{derive, open_page, JobContext};
 use crate::types::Job;
 
 /// `forward` on the right of a stack's last frame, `back` on its first.
@@ -29,26 +30,17 @@ impl Direction {
     }
 }
 
-/// The page a Library card opens on: a live, waiting or still-empty scan
-/// opens its worker screen; a stopped album that already read frames opens
-/// Review, where those frames are. A stopped album with nothing read opens
-/// Scan, as does an error or an incomplete scan. The card's explicit
-/// "Resume scan" action goes through `on_open_scan` either way.
-pub fn open_job_page(job: Option<&Job>, active_job: Option<i64>) -> &'static str {
+/// The page a Library card opens on, from the album's one job state: a
+/// running, paused or waiting album opens its Scan page (Review stays shut
+/// until it is done); a stopped album that already read frames opens Review,
+/// where those frames are; a stopped album with nothing read, an error or an
+/// empty import opens Scan. The card's explicit "Resume scan" action goes
+/// through `on_open_scan` either way.
+pub fn open_job_page(job: Option<&Job>, ctx: &JobContext) -> &'static str {
     let Some(job) = job else {
         return "Review";
     };
-    if active_job == Some(job.id) {
-        return "Scan";
-    }
-    if job.status == "stopped" && job.total > 0 {
-        return "Review";
-    }
-    if ["queued", "scanning", "stopped", "error", "incomplete"].contains(&job.status.as_str()) {
-        "Scan"
-    } else {
-        "Review"
-    }
+    open_page(&derive(job, ctx))
 }
 
 /// The live scan state and the page the user is on, as one value.
@@ -330,26 +322,69 @@ mod tests {
         assert_eq!(step_in_stack(&[], 0, 1, Direction::Forward, true), None);
     }
 
+    fn active(id: i64) -> JobContext {
+        JobContext {
+            active_job: Some(id),
+            ..JobContext::default()
+        }
+    }
+
     #[test]
     fn a_library_card_opens_the_worker_screen_while_its_scan_is_live() {
         let job = Job {
             id: 7,
             status: "done".into(),
+            total: 10,
+            done: 10,
             ..Job::default()
         };
-        assert_eq!(open_job_page(None, None), "Review");
-        assert_eq!(open_job_page(Some(&job), Some(7)), "Scan");
-        assert_eq!(open_job_page(Some(&job), None), "Review");
+        let none = JobContext::default();
+        assert_eq!(open_job_page(None, &none), "Review");
+        assert_eq!(open_job_page(Some(&job), &active(7)), "Scan");
+        assert_eq!(open_job_page(Some(&job), &none), "Review");
         let scanning = Job {
             status: "scanning".into(),
             ..job.clone()
         };
-        assert_eq!(open_job_page(Some(&scanning), None), "Scan");
+        assert_eq!(open_job_page(Some(&scanning), &none), "Scan");
         let queued = Job {
             status: "queued".into(),
-            ..job
+            ..job.clone()
         };
-        assert_eq!(open_job_page(Some(&queued), None), "Scan");
+        assert_eq!(open_job_page(Some(&queued), &none), "Scan");
+        // Waiting in the engine's queue locks Review whatever the row says.
+        let waiting = JobContext {
+            queue: vec![7],
+            ..JobContext::default()
+        };
+        assert_eq!(open_job_page(Some(&job), &waiting), "Scan");
+    }
+
+    #[test]
+    fn a_locked_album_routes_to_scan_even_when_it_is_a_rescan() {
+        use crate::job_state::OperationLive;
+        let done = Job {
+            id: 7,
+            status: "done".into(),
+            total: 2141,
+            done: 2141,
+            ..Job::default()
+        };
+        let rescan = JobContext {
+            operations: vec![OperationLive {
+                key: "Rescanning:7".into(),
+                kind: "Rescanning".into(),
+                job: 7,
+                done: 158,
+                total: 2141,
+                ..OperationLive::default()
+            }],
+            ..JobContext::default()
+        };
+        assert_eq!(open_job_page(Some(&done), &rescan), "Scan");
+        // Another album is untouched.
+        let other = Job { id: 8, ..done };
+        assert_eq!(open_job_page(Some(&other), &rescan), "Review");
     }
 
     #[test]
@@ -358,23 +393,31 @@ mod tests {
             id: 7,
             status: "stopped".into(),
             total: 2141,
+            done: 118,
             ..Job::default()
         };
+        let none = JobContext::default();
         // The card body and Enter open what the frames are for, not the
         // worker screen again; an album stopped before it read anything
         // still opens Scan, as the explicit "Resume scan" action does.
-        assert_eq!(open_job_page(Some(&read), None), "Review");
-        let empty = Job {
-            total: 0,
+        assert_eq!(open_job_page(Some(&read), &none), "Review");
+        let unread = Job {
+            done: 0,
             ..read.clone()
         };
-        assert_eq!(open_job_page(Some(&empty), None), "Scan");
+        assert_eq!(open_job_page(Some(&unread), &none), "Scan");
+        let empty = Job {
+            total: 0,
+            done: 0,
+            ..read.clone()
+        };
+        assert_eq!(open_job_page(Some(&empty), &none), "Scan");
         // A stopped album that is scanning again is live, whatever it read.
-        assert_eq!(open_job_page(Some(&read), Some(7)), "Scan");
+        assert_eq!(open_job_page(Some(&read), &active(7)), "Scan");
         let queued_read = Job {
             status: "queued".into(),
             ..read
         };
-        assert_eq!(open_job_page(Some(&queued_read), None), "Scan");
+        assert_eq!(open_job_page(Some(&queued_read), &none), "Scan");
     }
 }

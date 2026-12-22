@@ -7,6 +7,8 @@
 
 use crate::format;
 use crate::i18n::t;
+use crate::job_state::{derive, queued_text, JobState, JobStatus};
+pub use crate::job_state::JobContext;
 use crate::types::Job;
 
 /// The status filter's options, in the sidebar's order.
@@ -279,37 +281,30 @@ pub fn reveal_scroll(
     target.clamp(0.0, max)
 }
 
-/// What the Library screen knows about the running scan and the queue.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct LibraryContext {
-    pub active_job: Option<i64>,
-    pub queue: Vec<i64>,
+/// What the Library screen knows about the running scan, the queue and the
+/// background operations: the one context every album state is derived from.
+pub type LibraryContext = JobContext;
+
+/// One bucket per album state, from the album's one job state: a rescan is as
+/// "scanning" as a scan, a finished snapshot never counts and the engine's
+/// queue wins over the stored status.
+pub fn status_bucket(job: &Job, ctx: &LibraryContext) -> &'static str {
+    bucket_of(job, &derive(job, ctx))
 }
 
-/// One bucket per album state. The engine's queue wins over the stored status.
-pub fn status_bucket(job: &Job, ctx: &LibraryContext) -> &'static str {
+fn bucket_of(job: &Job, state: &JobState) -> &'static str {
     if job.total == 0 {
         return "empty";
     }
-    if job.status == "scanning" {
-        return "scanning";
+    match state.status {
+        JobStatus::Running | JobStatus::Paused => "scanning",
+        JobStatus::Queued => "queued",
+        JobStatus::Error => "error",
+        JobStatus::DoneErrors => "retry",
+        JobStatus::Stopped => "stopped",
+        JobStatus::Indexed => "indexed",
+        JobStatus::Done | JobStatus::Idle => "done",
     }
-    if ctx.queue.contains(&job.id) || job.status == "queued" {
-        return "queued";
-    }
-    if job.status == "error" {
-        return "error";
-    }
-    if job.status == "done_errors" {
-        return "retry";
-    }
-    if job.status == "incomplete" || job.status == "stopped" {
-        return "stopped";
-    }
-    if job.status == "indexed" {
-        return "indexed";
-    }
-    "done"
 }
 
 /// Needs attention is everything that is not a finished / indexed album.
@@ -437,15 +432,11 @@ pub struct Primary {
     pub hint: String,
 }
 
-/// What the live scan feed already computed for one card.
+/// What one card is drawn from besides its row: the engine's context, and
+/// whether a scan elsewhere makes "resume" an "add to queue".
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct CardOptions {
-    pub active_job: Option<i64>,
-    pub queue: Vec<i64>,
-    pub queue_position: Option<i64>,
-    pub percent: Option<i64>,
-    pub stage: Option<String>,
-    pub eta: Option<String>,
+    pub ctx: JobContext,
     pub scanning_elsewhere: bool,
 }
 
@@ -466,18 +457,9 @@ pub struct CardView {
 /// Plain description of an album card: chip, primary action, meta line, badge,
 /// placeholder and cover bar.
 pub fn card_view(job: &Job, opts: &CardOptions) -> CardView {
-    let ctx = LibraryContext {
-        active_job: opts.active_job,
-        queue: opts.queue.clone(),
-    };
-    let bucket = status_bucket(job, &ctx);
-    let queue_position = opts.queue_position.unwrap_or_else(|| {
-        ctx.queue
-            .iter()
-            .position(|id| *id == job.id)
-            .map_or(-1, |at| at as i64)
-    });
-    let percent = opts.percent.unwrap_or_else(|| pct(job.done, job.total));
+    let state = derive(job, &opts.ctx);
+    let bucket = bucket_of(job, &state);
+    let percent = state.percent;
     let left = (job.total - job.done).max(0);
     // A killed identify leaves a finished scan with unread subjects. That is a
     // reading stop, not a stopped scan: offer the Identify screen, never a rescan.
@@ -504,34 +486,36 @@ pub fn card_view(job: &Job, opts: &CardOptions) -> CardView {
                     tone: "warn".to_string(),
                 },
                 Primary {
-                    label: t("Watch scan", None, None),
+                    label: t("View progress", None, None),
                     action: "open".to_string(),
                     hint: String::new(),
                 },
             )
         }
         "scanning" => {
-            let mut text = t(
-                "Scanning · {percent}%",
-                Some(&[("percent", percent.to_string())]),
-                None,
-            );
-            if let Some(stage) = &opts.stage {
-                text.push_str(&format!(" · {stage}"));
-            }
-            if let Some(eta) = &opts.eta {
-                text.push_str(&format!(" · {eta}"));
-            }
             bar = true;
+            let run = [state.stage.as_str(), state.eta.as_str()]
+                .iter()
+                .filter(|part| !part.is_empty())
+                .copied()
+                .collect::<Vec<_>>()
+                .join(" · ");
+            if !run.is_empty() {
+                meta = run;
+            }
             (
                 Chip {
-                    text,
+                    text: state.chip_text(),
                     tone: "busy".to_string(),
                 },
                 Primary {
-                    label: t("Watch scan", None, None),
+                    label: if state.locked {
+                        t("View progress", None, None)
+                    } else {
+                        t("Open review", None, None)
+                    },
                     action: "open".to_string(),
-                    hint: String::new(),
+                    hint: state.lock_reason(),
                 },
             )
         }
@@ -539,11 +523,7 @@ pub fn card_view(job: &Job, opts: &CardOptions) -> CardView {
             meta = t("Starts when the current scan finishes", None, None);
             (
                 Chip {
-                    text: queue_label(if queue_position < 0 {
-                        0
-                    } else {
-                        queue_position
-                    }),
+                    text: queued_text(state.queue_position),
                     tone: "warn".to_string(),
                 },
                 Primary {
@@ -672,16 +652,22 @@ pub struct AlbumMenuItem {
     pub disabled: bool,
 }
 
-/// The card's `...` menu: the album actions the engine already exposes.
+/// The card's `...` menu: the album actions the engine already exposes. A
+/// locked album has no Review: its first entry opens its progress instead.
 pub fn album_menu(job: &Job, ctx: &LibraryContext) -> Vec<AlbumMenuItem> {
-    let bucket = status_bucket(job, ctx);
-    let no_results = matches!(bucket, "empty" | "scanning" | "queued");
+    let state = derive(job, ctx);
+    let bucket = bucket_of(job, &state);
+    let locked = state.locked || matches!(bucket, "empty" | "scanning" | "queued");
     vec![
         AlbumMenuItem {
             id: "open",
-            label: t("Open review", None, None),
+            label: if locked {
+                t("View progress", None, None)
+            } else {
+                t("Open review", None, None)
+            },
             danger: false,
-            disabled: no_results,
+            disabled: false,
         },
         AlbumMenuItem {
             id: "rename",
@@ -693,7 +679,7 @@ pub fn album_menu(job: &Job, ctx: &LibraryContext) -> Vec<AlbumMenuItem> {
             id: "rescan",
             label: t("Scan again", None, None),
             danger: false,
-            disabled: no_results,
+            disabled: locked,
         },
         AlbumMenuItem {
             id: "forget",
@@ -852,6 +838,7 @@ pub fn strip_work(opts: &StripWork) -> WorkLine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::job_state::{LiveJob, OperationLive};
 
     fn job(id: i64, label: &str, status: &str, total: i64, done: i64, created_at: f64) -> Job {
         Job {
@@ -1072,6 +1059,7 @@ mod tests {
             &LibraryContext {
                 active_job: Some(3),
                 queue: vec![5, 9],
+                ..LibraryContext::default()
             },
             "newest",
         );
@@ -1126,46 +1114,77 @@ mod tests {
         let live = card_view(
             &scanning(),
             &CardOptions {
-                percent: Some(52),
-                stage: Some("Detect".into()),
-                eta: Some("~2 min left".into()),
+                ctx: JobContext {
+                    active_job: Some(3),
+                    live: Some(LiveJob {
+                        job_id: 3,
+                        state: "running".into(),
+                        stage: "detect".into(),
+                        done: 158,
+                        total: 2141,
+                        eta_s: Some(120.0),
+                    }),
+                    ..JobContext::default()
+                },
                 ..CardOptions::default()
             },
         );
         assert_eq!(
             live.chip,
             Chip {
-                text: "Scanning · 52% · Detect · ~2 min left".into(),
+                text: "Scanning · 158 / 2,141".into(),
                 tone: "busy".into()
             }
         );
-        assert_eq!(live.primary.label, "Watch scan");
+        assert_eq!(live.primary.label, "View progress");
+        assert_eq!(live.primary.action, "open");
+        assert_eq!(live.primary.hint, "Scanning — review opens when done");
+        assert_eq!(live.percent, 7);
         assert!(live.bar);
+        assert!(live.meta.ends_with("~2 min left"), "{}", live.meta);
+        // Without a snapshot the card still says it is scanning, from the row.
         assert_eq!(
-            card_view(
-                &scanning(),
-                &CardOptions {
-                    percent: Some(52),
-                    ..CardOptions::default()
-                }
-            )
-            .chip
-            .text,
-            "Scanning · 52%"
+            card_view(&scanning(), &CardOptions::default()).chip.text,
+            "Scanning · 62 / 120"
         );
+
+        // A finished album that is being rescanned is not "Ready to review".
+        let rescan = card_view(
+            &done(),
+            &CardOptions {
+                ctx: JobContext {
+                    operations: vec![OperationLive {
+                        key: "Rescanning:1".into(),
+                        kind: "Rescanning".into(),
+                        job: 1,
+                        done: 158,
+                        total: 1284,
+                        ..OperationLive::default()
+                    }],
+                    ..JobContext::default()
+                },
+                ..CardOptions::default()
+            },
+        );
+        assert_eq!(rescan.bucket, "scanning");
+        assert_eq!(rescan.chip.text, "Rescanning · 158 / 1,284");
+        assert_eq!(rescan.primary.label, "View progress");
+        assert!(rescan.bar);
 
         let q = card_view(
             &queued(),
             &CardOptions {
-                queue: vec![5],
-                queue_position: Some(1),
+                ctx: JobContext {
+                    queue: vec![4, 5],
+                    ..JobContext::default()
+                },
                 ..CardOptions::default()
             },
         );
         assert_eq!(
             q.chip,
             Chip {
-                text: "Queued · 2nd in line".into(),
+                text: "Queued · #2".into(),
                 tone: "warn".into()
             }
         );
@@ -1242,7 +1261,7 @@ mod tests {
         );
         assert_eq!(n.badge, None);
         assert!(n.placeholder);
-        assert_eq!(n.primary.label, "Watch scan");
+        assert_eq!(n.primary.label, "View progress");
         assert_eq!(n.meta, "Importing · no photos yet");
     }
 
@@ -1552,15 +1571,11 @@ mod tests {
                     .filter(|item| item.disabled)
                     .map(|item| item.id)
                     .collect::<Vec<_>>(),
-                vec!["open", "rescan"]
+                vec!["rescan"]
             );
-            assert_eq!(
-                menu.iter()
-                    .filter(|item| !item.disabled)
-                    .map(|item| item.id)
-                    .collect::<Vec<_>>(),
-                vec!["rename", "forget"]
-            );
+            // A locked album has no Review: its first entry opens progress.
+            assert_eq!(menu[0].label, "View progress");
+            assert!(!menu[0].disabled);
         }
         let ids = album_menu(&done(), &ctx())
             .into_iter()

@@ -49,6 +49,9 @@ export struct LibraryCardRow {
     tint-b: color,
     open-disabled: bool,
     rescan-disabled: bool,
+    /// The menu's first entry: "Open review", or "View progress" while the
+    /// album is locked.
+    open-label: string,
 }
 
 /// One row of the sidebar's Status filter, from
@@ -583,7 +586,7 @@ component AlbumCard inherits Rectangle {
             width: parent.width - 8px;
             spacing: 2px;
             AlbumMenuItem {
-                text: LibraryState.menu-open-label;
+                text: root.card.open-label != "" ? root.card.open-label : LibraryState.menu-open-label;
                 enabled: !root.card.open-disabled;
                 picked => {
                     LibraryState.menu-for = -1;
