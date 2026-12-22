@@ -13,7 +13,7 @@ use serde_json::Value;
 use crate::entry_check::{entry_state, number_cars, number_key, number_who, vehicle_name};
 use crate::i18n::{t, tn};
 use crate::moments::sure_tags;
-use crate::stacks::{decision_of, group_key_of, keeper_ids, FrameFact};
+use crate::stacks::{decision_of, group_key_of, is_rejected, keeper_ids, FrameFact};
 use crate::taste::taste_order;
 use crate::types::{Attributes, Detection, Frame, Review};
 
@@ -101,6 +101,13 @@ pub fn flaw_words(flaw: &str) -> Option<String> {
     }
 }
 
+/// Whether the frame is set aside, by hand or by the engine: a hand reject, or
+/// an exclusion no hand pick overrides. The inspector's Reject / Undo reject
+/// reads this, so it agrees with the card pill and the Show counts.
+pub fn frame_rejected(frame: &Frame, detections: &[Detection]) -> bool {
+    frame.rejected != 0 || (frame.picked == 0 && frame_excluded(frame, detections))
+}
+
 /// The frame is not worth showing as a keeper: rejected, faulted, or every
 /// subject excluded while the focus area is soft too.
 pub fn frame_excluded(frame: &Frame, detections: &[Detection]) -> bool {
@@ -122,15 +129,17 @@ fn rating_of(frame: &Frame) -> f64 {
 
 /// Candidate rank 1..`top` per frame id for one burst; the keeper is always
 /// rank 1. Frames beyond `top` are absent. Manual stars first, then not
-/// rejected, then rating, then the engine's pick on ties.
+/// rejected, then rating, then the engine's pick on ties. A frame the engine
+/// set aside (`auto_rejected`) never ranks.
 pub fn burst_top_ranks(
     group: &[Frame],
     is_pick: impl Fn(&Frame) -> bool,
+    auto_rejected: impl Fn(&Frame) -> bool,
     top: usize,
 ) -> Vec<(i64, i64)> {
     let mut eligible: Vec<&Frame> = group
         .iter()
-        .filter(|frame| frame.rejected == 0 || frame.manual_stars.is_some())
+        .filter(|frame| (frame.rejected == 0 || frame.manual_stars.is_some()) && !auto_rejected(frame))
         .collect();
     eligible.sort_by(|a, b| {
         b.manual_stars
@@ -1182,7 +1191,7 @@ fn visible_setup(
         None => keeper_ids(frames, facts),
     };
     let top3 = if filters.view == View::Top3 {
-        Some(burst_rank_map(frames, &keepers))
+        Some(burst_rank_map(frames, &keepers, facts))
     } else {
         None
     };
@@ -1230,7 +1239,7 @@ fn frame_passes(
         }
     }
     match filters.view {
-        View::Rejected => decision_of(frame, facts) == "rejected",
+        View::Rejected => is_rejected(frame, facts),
         // Keepers includes the engine's suggestions; the two views must not
         // both count a frame.
         View::Undecided => {
@@ -1682,7 +1691,11 @@ pub fn vehicle_groups(
 }
 
 /// Candidate ranks for every burst in `frames`, keyed by frame id.
-pub fn burst_rank_map(frames: &[Frame], keepers: &HashSet<i64>) -> HashMap<i64, i64> {
+pub fn burst_rank_map(
+    frames: &[Frame],
+    keepers: &HashSet<i64>,
+    facts: &HashMap<i64, ReviewFrameFacts>,
+) -> HashMap<i64, i64> {
     let mut groups: Vec<(String, Vec<Frame>)> = Vec::new();
     let mut at: HashMap<String, usize> = HashMap::new();
     for frame in frames {
@@ -1697,7 +1710,13 @@ pub fn burst_rank_map(frames: &[Frame], keepers: &HashSet<i64>) -> HashMap<i64, 
     }
     let mut ranks = HashMap::new();
     for (_, group) in groups {
-        for (id, rank) in burst_top_ranks(&group, |frame| keepers.contains(&frame.id), 3) {
+        let ranked = burst_top_ranks(
+            &group,
+            |frame| keepers.contains(&frame.id),
+            |frame| frame.rejected == 0 && is_rejected(frame, facts.get(&frame.id)),
+            3,
+        );
+        for (id, rank) in ranked {
             ranks.insert(id, rank);
         }
     }
@@ -1787,7 +1806,7 @@ mod tests {
                 ..frame(5)
             },
         ];
-        let ranks = burst_top_ranks(&group, |f| f.id == 3, 3);
+        let ranks = burst_top_ranks(&group, |f| f.id == 3, |_| false, 3);
         assert_eq!(ranks_sorted(ranks), vec![(3, 1), (5, 2), (1, 3)]);
     }
 
@@ -1811,13 +1830,13 @@ mod tests {
                 ..frame(4)
             },
         ];
-        let ranks = burst_top_ranks(&group, |f| f.id == 3, 3);
+        let ranks = burst_top_ranks(&group, |f| f.id == 3, |_| false, 3);
         assert_eq!(ranks_sorted(ranks), vec![(3, 1), (1, 2), (2, 3)]);
     }
 
     #[test]
     fn small_bursts_get_fewer_ranks_and_nothing_is_ranked_beyond_three() {
-        assert_eq!(burst_top_ranks(&[frame(1)], |_| false, 3).len(), 1);
+        assert_eq!(burst_top_ranks(&[frame(1)], |_| false, |_| false, 3).len(), 1);
         let group = vec![
             frame(1),
             Frame {
@@ -1827,7 +1846,7 @@ mod tests {
             frame(3),
             frame(4),
         ];
-        let ranks: Vec<i64> = burst_top_ranks(&group, |_| false, 3)
+        let ranks: Vec<i64> = burst_top_ranks(&group, |_| false, |_| false, 3)
             .into_iter()
             .map(|(id, _)| id)
             .collect();
@@ -1858,7 +1877,7 @@ mod tests {
                 ..frame(5)
             },
         ];
-        let ranks = burst_top_ranks(&group, |_| false, 3);
+        let ranks = burst_top_ranks(&group, |_| false, |_| false, 3);
         assert_eq!(ranks_sorted(ranks), vec![(5, 1), (3, 2), (1, 3)]);
         assert_eq!(
             burst_top_ranks(
@@ -1867,6 +1886,7 @@ mod tests {
                     ..frame(1)
                 }],
                 |_| true,
+                |_| false,
                 3
             )
             .len(),
@@ -2729,5 +2749,80 @@ mod tests {
             }),
             None
         );
+    }
+
+    #[test]
+    fn the_show_filters_and_counts_agree_on_an_engine_culled_frame() {
+        let frames = vec![
+            Frame {
+                burst_key: Some(1),
+                ..frame(1)
+            },
+            Frame {
+                burst_key: Some(1),
+                ..frame(2)
+            },
+            Frame {
+                burst_key: Some(1),
+                picked: 1,
+                ..frame(3)
+            },
+            frame(4),
+        ];
+        let cull = |pick| ReviewFrameFacts {
+            pick,
+            cull: Some("Culled".into()),
+            ..ReviewFrameFacts::default()
+        };
+        let facts = HashMap::from([(1, cull(true)), (3, cull(false))]);
+        let ids = |view| -> Vec<i64> {
+            let filters = Filters {
+                view,
+                ..Filters::default()
+            };
+            let mut ids: Vec<i64> = visible_frames(&frames, &facts, &filters, None, None)
+                .iter()
+                .map(|frame| frame.id)
+                .collect();
+            ids.sort();
+            ids
+        };
+        assert_eq!(ids(View::Rejected), vec![1], "culled, not picked");
+        assert_eq!(ids(View::Keepers), vec![3], "the hand pick only");
+        assert_eq!(ids(View::Undecided), vec![2, 4]);
+        // Top 3 never ranks a set-aside frame.
+        assert_eq!(ids(View::Top3), vec![2, 3, 4]);
+        let counts = crate::decisions::decision_counts(
+            &frames,
+            Some(&keeper_ids(&frames, &facts)),
+            Some(&facts),
+        );
+        assert_eq!(counts.rejected as usize, ids(View::Rejected).len());
+        assert_eq!(counts.keepers as usize, ids(View::Keepers).len());
+        assert_eq!(counts.undecided as usize, ids(View::Undecided).len());
+    }
+
+    #[test]
+    fn the_inspector_says_rejected_only_when_the_card_does() {
+        let flawed = Frame {
+            flaw: Some("blurred".into()),
+            ..frame(1)
+        };
+        assert!(frame_rejected(&flawed, &[]));
+        assert!(!frame_rejected(
+            &Frame {
+                picked: 1,
+                ..flawed.clone()
+            },
+            &[]
+        ));
+        assert!(frame_rejected(
+            &Frame {
+                rejected: 1,
+                picked: 1,
+                ..flawed
+            },
+            &[]
+        ));
     }
 }

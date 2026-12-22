@@ -13,6 +13,7 @@ use std::path::PathBuf;
 
 use conrod_view::review::{self, ReviewFrameFacts};
 use conrod_view::side_filters::{self, LabelPalette};
+use conrod_view::stacks;
 use conrod_view::types::{Review, ReviewFrame};
 
 use conrod_view::card;
@@ -103,7 +104,7 @@ pub fn from_review_with_facts_and_palette(
             }
         }
     }
-    let ranks = review::burst_rank_map(&review.frames, &keepers);
+    let ranks = review::burst_rank_map(&review.frames, &keepers, facts);
     review
         .frames
         .iter()
@@ -126,7 +127,7 @@ fn bursts(frames: &[ReviewFrame]) -> HashMap<i64, Vec<&ReviewFrame>> {
 fn keepers_of(group: &[&ReviewFrame], facts: &HashMap<i64, ReviewFrameFacts>) -> Vec<i64> {
     let picked: Vec<i64> = group
         .iter()
-        .filter(|frame| frame.picked != 0)
+        .filter(|frame| frame.picked != 0 && frame.rejected == 0)
         .map(|frame| frame.id)
         .collect();
     if !picked.is_empty() {
@@ -134,17 +135,17 @@ fn keepers_of(group: &[&ReviewFrame], facts: &HashMap<i64, ReviewFrameFacts>) ->
     }
     group
         .iter()
-        .filter(|frame| frame.rejected == 0 && facts.get(&frame.id).is_some_and(|facts| facts.pick))
+        .filter(|frame| {
+            !rejected(frame, facts) && facts.get(&frame.id).is_some_and(|facts| facts.pick)
+        })
         .map(|frame| frame.id)
         .collect()
 }
 
-/// A frame is set aside by a hand reject or the engine's cull.
+/// A frame is set aside by a hand reject or the engine's cull, unless a hand
+/// pick or hand rating overrides the cull.
 fn rejected(frame: &ReviewFrame, facts: &HashMap<i64, ReviewFrameFacts>) -> bool {
-    frame.rejected != 0
-        || facts
-            .get(&frame.id)
-            .is_some_and(|facts| facts.cull.is_some())
+    stacks::is_rejected(frame, facts.get(&frame.id))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -161,10 +162,11 @@ fn row(
     let fact = facts.get(&frame.id);
     let stars = review::frame_stars(frame);
     let rejected = frame.rejected != 0;
+    let set_aside = stacks::is_rejected(frame, fact);
     let cull = fact.and_then(|f| f.cull.clone()).unwrap_or_default();
     let keeper = keepers.contains(&frame.id);
     let size = sizes.get(&frame.id).copied().unwrap_or(1);
-    let suggested = keeper && frame.picked == 0 && !rejected && cull.is_empty() && size > 1;
+    let suggested = keeper && frame.picked == 0 && !set_aside && size > 1;
     let soft = soft.contains(&frame.id) && !keeper;
     let cull_words = cull.to_lowercase();
     let soft_frame = cull_words.contains("soft")
@@ -179,10 +181,9 @@ fn row(
     // What the card says over the picture: one state, the stars, the quiet
     // line. A frame in the flat grid is a card of its own, so a burst's count
     // and dots are not drawn here.
-    let set_aside = rejected || !cull.is_empty();
     let state = card::frame_state(set_aside, frame.picked != 0, suggested);
     let detail = fact.and_then(|f| f.cull_detail.clone()).unwrap_or_default();
-    let reason = if rejected || cull.is_empty() {
+    let reason = if rejected || !set_aside {
         String::new()
     } else {
         card::reason_word(&detail)
@@ -255,6 +256,16 @@ fn row(
     }
 }
 
+/// What the loupe's state pill says about a frame: `(kept, rejected)`. It
+/// reads the card's own state, so the loupe, the card pill and the Show counts
+/// agree: a frame set aside (by hand or by the engine, unless hand-picked or
+/// hand-rated) is rejected and never also a keeper, whatever the engine
+/// suggested.
+pub fn loupe_flags(thumb: &Thumb) -> (bool, bool) {
+    let rejected = thumb.card.state.as_str() == card::State::Rejected.id();
+    (!rejected && (thumb.keeper || thumb.suggested || thumb.picked), rejected)
+}
+
 /// A frame's state pill and dimming from its own flags: for a mark that moved
 /// the row's flags in place (a keep, a reject, an accepted pick), so its card
 /// says what the flags now say.
@@ -264,10 +275,11 @@ pub fn refresh_state(thumb: &mut Thumb) {
 
 /// [`refresh_state`] using an explicit 4-band [`LabelPalette`].
 pub fn refresh_state_with_palette(thumb: &mut Thumb, palette: LabelPalette<'_>) {
-    let set_aside = thumb.rejected || !thumb.cull.is_empty();
+    let auto_rejected = !thumb.picked && !thumb.by_hand && !thumb.cull.is_empty();
+    let set_aside = thumb.rejected || auto_rejected;
     let state = card::frame_state(set_aside, thumb.picked, thumb.suggested);
     // An engine cull keeps the reason its card was built with.
-    let reason = if thumb.rejected || thumb.cull.is_empty() {
+    let reason = if thumb.rejected || !auto_rejected {
         String::new()
     } else {
         let said = thumb.card.state_text.to_string();
@@ -276,7 +288,6 @@ pub fn refresh_state_with_palette(thumb: &mut Thumb, palette: LabelPalette<'_>) 
     thumb.card.state = state.id().into();
     thumb.card.state_text = card::state_text(state, &reason).into();
     thumb.card.dim = set_aside;
-    let auto_rejected = !thumb.picked && !thumb.by_hand && !thumb.cull.is_empty();
     thumb.label_color = if thumb.rejected || auto_rejected {
         label_color(side_filters::normalize_label(palette.low))
     } else if thumb.picked || thumb.keeper {
@@ -326,6 +337,45 @@ mod tests {
             thumb_path: Some(format!("/thumbs/{id}.jpg")),
             ..ReviewFrame::default()
         }
+    }
+
+    fn flawed_best(picked: bool) -> Review {
+        let mut best = frame(1, 10, Some(0.9));
+        best.burst_pick = Some(1);
+        best.flaw = Some("blurred".into());
+        best.picked = i64::from(picked);
+        Review {
+            frames: vec![best, frame(2, 10, Some(0.6))],
+            ..Review::default()
+        }
+    }
+
+    #[test]
+    fn an_engine_culled_frame_is_rejected_on_the_card_and_in_the_loupe_never_a_keeper() {
+        let rows = from_review(&flawed_best(false));
+        let culled = &rows[0].thumb;
+        assert!(!culled.cull.is_empty(), "the engine culled it");
+        assert_eq!(culled.card.state.as_str(), "rejected");
+        assert!(!culled.keeper && !culled.suggested);
+        assert_eq!(loupe_flags(culled), (false, true));
+        // The other frame of the burst is untouched.
+        assert_eq!(loupe_flags(&rows[1].thumb), (false, false));
+    }
+
+    #[test]
+    fn a_hand_picked_culled_frame_is_a_keeper_on_the_card_and_in_the_loupe() {
+        let rows = from_review(&flawed_best(true));
+        let picked = &rows[0].thumb;
+        assert_eq!(picked.card.state.as_str(), "keeper");
+        assert_eq!(loupe_flags(picked), (true, false));
+    }
+
+    #[test]
+    fn a_hand_reject_is_rejected_in_the_loupe_even_when_picked_or_suggested() {
+        let mut review = flawed_best(false);
+        review.frames[0].rejected = 1;
+        let rows = from_review(&review);
+        assert_eq!(loupe_flags(&rows[0].thumb), (false, true));
     }
 
     #[test]

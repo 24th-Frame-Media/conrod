@@ -924,6 +924,7 @@ fn viewer_rows(
             .or_else(|| api.preview_path_cached(frame.id))
             .unwrap_or_else(|| thumb.clone());
         let burst = burst_at.get(&burst_key(frame)).map(|at| (at + 1, bursts));
+        let (kept, culled) = crate::models::rows::loupe_flags(&row.thumb);
         rows.push(loupe_ctl::FrameRow {
             id: frame.id,
             name: review::filename(&frame.path).to_string(),
@@ -933,9 +934,9 @@ fn viewer_rows(
             width: frame.width.unwrap_or(0) as f64,
             height: frame.height.unwrap_or(0) as f64,
             stars: row.thumb.stars,
-            kept: row.thumb.keeper || row.thumb.suggested,
+            kept,
             picked: row.thumb.picked,
-            culled: row.thumb.rejected,
+            culled,
             rank: row.thumb.rank,
             boxes,
             af: conrod_view::viewer::af_box(Some(frame)),
@@ -2108,12 +2109,7 @@ impl ReviewCtl {
             }
             "cull" => {
                 let excluded = frame.as_ref().is_some_and(|frame| {
-                    frame.rejected != 0
-                        || self
-                            .model
-                            .borrow()
-                            .fact(frame.id)
-                            .is_some_and(|fact| fact.cull.is_some())
+                    stacks::is_rejected(frame, self.model.borrow().fact(frame.id))
                 });
                 MarkValues {
                     rejected: Some(!excluded),
@@ -2611,7 +2607,7 @@ impl ReviewCtl {
         let parts = decisions::decision_counts_refs(
             &counted,
             Some(&model.keepers),
-            None::<&HashMap<i64, decisions::DecisionFact>>,
+            Some(&model.facts),
         );
         let show = side_filters::show_options(vehicle, Some(model.filters.view.id()));
         let mut show_chips = Vec::new();
@@ -3635,12 +3631,12 @@ mod tests {
                             decisions::decision_counts_refs(
                                 &counted_refs,
                                 Some(&model.keepers),
-                                None::<&HashMap<i64, decisions::DecisionFact>>,
+                                Some(&model.facts),
                             ),
                             decisions::decision_counts(
                                 &counted_owned,
                                 Some(&model.keepers),
-                                None::<&HashMap<i64, decisions::DecisionFact>>,
+                                Some(&model.facts),
                             ),
                             "{context}"
                         );

@@ -159,7 +159,7 @@ impl StacksCtl {
         let nav = nav_of(&burst_stacks);
         let suggestions = stacks::suggestion_sizes(&frames, &facts);
         let soft = stacks::soft_bursts(&frames, &facts);
-        let ranks = review::burst_rank_map(&frames, &keepers);
+        let ranks = review::burst_rank_map(&frames, &keepers, &facts);
         let selected = burst_stacks
             .first()
             .map(|stack| stack.lead.id)
@@ -764,12 +764,7 @@ impl StacksCtl {
 
     /// A frame is set aside by a hand reject or the engine's cull.
     fn culled(&self, frame: &ReviewFrame) -> bool {
-        frame.rejected != 0
-            || self
-                .facts
-                .borrow()
-                .get(&frame.id)
-                .is_some_and(|facts| facts.cull.is_some())
+        stacks::is_rejected(frame, self.facts.borrow().get(&frame.id))
     }
 
     /// The open stack's drawer and strip.
@@ -1579,7 +1574,7 @@ impl StacksCtl {
             *self.stacks.borrow_mut() = made;
             *self.suggestions.borrow_mut() = stacks::suggestion_sizes(&frames, &facts);
             *self.soft.borrow_mut() = stacks::soft_bursts(&frames, &facts);
-            *self.ranks.borrow_mut() = review::burst_rank_map(&frames, &keepers);
+            *self.ranks.borrow_mut() = review::burst_rank_map(&frames, &keepers, &facts);
             *self.keepers.borrow_mut() = keepers;
         }
         let expanded = self.expanded.borrow().clone();

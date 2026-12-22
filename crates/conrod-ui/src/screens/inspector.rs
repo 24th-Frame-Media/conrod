@@ -39,7 +39,7 @@ use conrod_view::inspector::{
 };
 use conrod_view::moments::{describe, lift_note, moments_of};
 use conrod_view::preset_policy;
-use conrod_view::review::{self, frame_excluded, ReviewFrameFacts};
+use conrod_view::review::{self, frame_excluded, frame_rejected, ReviewFrameFacts};
 use conrod_view::stacks::{self, Stack};
 use conrod_view::subjects::VEHICLES;
 use conrod_view::types::{Frame, Review};
@@ -590,7 +590,7 @@ impl InspectorCtl {
             .get(&id)
             .map(|facts| facts.dets.clone())
             .unwrap_or_default();
-        let excluded = frame_excluded(&frame, &dets);
+        let excluded = frame_rejected(&frame, &dets);
         self.decide(id, &json!({ "rejected": !excluded }));
     }
 
@@ -1058,7 +1058,7 @@ impl InspectorCtl {
         let shot = shot_lines(Some(&frame));
         let dets = facts.map(|facts| facts.dets.clone()).unwrap_or_default();
         let shown = filter_by_kind(&dets, state.kind);
-        let excluded = frame_excluded(&frame, &dets);
+        let excluded = frame_rejected(&frame, &dets);
 
         ui.set_has_frame(true);
         ui.set_title(car_title(facts, &file).into());
