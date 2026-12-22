@@ -245,6 +245,15 @@ export global Shell {
     in-out property <length> strip-height: 112px;
     /// The window's own size, for a drag's ceiling.
     in-out property <length> window-width: 1440px;
+    /// The window is too small to hold the panes beside a usable stage: they
+    /// tuck away at the edges and slide out over the content instead. Review
+    /// has two panes to seat, the other pages one. The bound leaves Review's
+    /// one-row bar its width beside both panes at their default sizes.
+    out property <bool> floating: self.window-width < (self.insp-live ? 1340px : 860px);
+    /// A floating pane is out. Kept apart from the docked choice (and never
+    /// stored), so a wide window comes back as it was left.
+    in-out property <bool> side-out: false;
+    in-out property <bool> insp-out: false;
     in-out property <length> window-height: 920px;
 
     // The shell around the stage.
@@ -1359,6 +1368,22 @@ export component App inherits Window {
         && AppState.page != "loupe-demo";
     property <bool> in-album: AppState.page == "review" || AppState.page == "scan"
         || AppState.page == "identify";
+    // The side panes' places. Docked panes give way before the stage goes
+    // under what its page needs (Review's one-row bar); a floating one may
+    // cover most of the window.
+    property <length> stage-least: Shell.insp-live ? 740px : 240px;
+    property <bool> side-shown: Shell.side-live && (Shell.floating ? Shell.side-out : !Shell.side-hidden);
+    property <bool> insp-shown: Shell.insp-live && (Shell.floating ? Shell.insp-out : !Shell.insp-hidden);
+    property <length> side-room: min(Shell.side-width, max(200px, Shell.window-width - 32px - (Shell.floating ? 0px : root.stage-least + (Shell.insp-live && !Shell.insp-hidden ? Shell.insp-width : 0px))));
+    property <length> insp-room: min(Shell.insp-width, max(260px, Shell.window-width - 32px - (Shell.floating ? 0px : root.stage-least + (Shell.side-hidden ? 0px : Shell.side-width))));
+    property <length> side-x: root.side-shown ? 0px : -root.side-room;
+    property <length> insp-out-by: root.insp-shown ? root.insp-room : 0px;
+    property <length> insp-x: root.width - root.insp-out-by;
+    animate side-x, insp-out-by { duration: Shell.floating ? 160ms : 0ms; easing: ease-out; }
+    // Going somewhere from the floating sidebar puts it away: what was
+    // picked is under it.
+    property <string> place: AppState.page + "/" + Shell.job + "/" + Shell.review-view;
+    changed place => { Shell.side-out = false; }
     init => {
         Shell.window-width = self.width;
         Shell.window-height = self.height;
@@ -1422,164 +1447,13 @@ export component App inherits Window {
         width: parent.width;
         height: parent.height - 40px;
 
-        HorizontalLayout {
+        pane-row := HorizontalLayout {
             spacing: 0px;
 
-            if Shell.side-live && !Shell.side-hidden: SidePane {
-                // Min 0 (and the width clamp): a pane restored wider than a
-                // small window can hold must shrink the pane, never push
-                // the inspector past the window's right edge (R4).
-                width: min(Shell.side-width, max(200px, Shell.window-width - 32px - 240px - Shell.insp-width));
-                title: @tr("Albums and filters");
-
-                // The screen's top slot is the screen's (Review's mode tabs,
-                // `ReviewSidebar.tsx:28-36`); the shell draws the album
-                // navigation around it.
-                if AppState.page == "review": Segmented {
-                    width: 100%;
-                    equal-width: true;
-                    label: @tr("View");
-                    options: ["grid", "loupe"];
-                    labels: [@tr("Grid"), @tr("Loupe")];
-                    tips: [@tr("Grid (G)"), @tr("Loupe (E)")];
-                    // Through the shell's own switch (`set-review-view` in
-                    // main.rs), so the layout mode and panes follow and
-                    // G/E stay live; `ReviewTopState.view` alone (the old
-                    // route) left the mode untouched and G dead.
-                    current <=> Shell.review-view;
-                    selected(option) => { Shell.set-review-view(option); }
-                }
-
-                // React's `.side-scroll`: the album navigation and, on
-                // Review, the filter sections below it share ONE scroll
-                // region, so the leftover height is never split between
-                // two stretch regions (that left a dead gap under the
-                // navigation and clipped the filters under the footer,
-                // R4). The footer below (activity, Import, Settings,
-                // Shortcuts) stays pinned (`.side-foot`), so every
-                // destination stays reachable at any window height.
-                side-scroll := ScrollPane {
-                    // The bar sits at the sidebar's outer edge; the boxes end
-                    // a gap before its track.
-                    gutter: self.band-width + Theme.space-2;
-                    edge-fade: true;
-                    fade-color: Theme.base;
-                    vertical-stretch: 1;
-                    min-height: 0px;
-                    // Said outright: the pane's reach (and so its edge fade and
-                    // its bar) comes from these, not from what the child asks.
-                    content-height: side-col.preferred-height;
-                    content-width: self.visible-width;
-                    Rectangle {
-                        x: 0px;
-                        y: 0px;
-                        width: side-scroll.visible-width;
-                        height: side-col.preferred-height;
-                        background: transparent;
-                        side-col := VerticalLayout {
-                            width: parent.width;
-                            spacing: 2px;
-                            SideRow {
-                                has-icon: true;
-                                icon: @image-url("icons/images.svg");
-                                label: @tr("All albums");
-                                note: "" + Shell.albums.length;
-                                active: AppState.page == "library";
-                                clicked => { Shell.set-page("library"); }
-                            }
-
-                            SideFold {
-                                title: @tr("Albums");
-                                count: Shell.albums.length;
-                                open: !Shell.albums-folded;
-                                toggled => { Shell.toggle-albums(); }
-                            }
-                            if !Shell.albums-folded: VerticalLayout {
-                                spacing: 0px;
-                                if Shell.albums.length == 0: Text {
-                                    height: 28px;
-                                    width: 100%;
-                                    text: @tr("No albums yet");
-                                    color: Theme.text-muted;
-                                    font-size: Theme.font-sm;
-                                    vertical-alignment: center;
-                                    horizontal-alignment: left;
-                                }
-                                for album in Shell.albums: SideRow {
-                                    dot: album.status;
-                                    label: album.label;
-                                    note: album.note;
-                                    active: root.in-album && Shell.job == album.id;
-                                    clicked => { Shell.open-job(album.id); }
-                                }
-                            }
-
-                            // The Library screen's Status filter (React's
-                            // `SideSection id="status"` in `Library.tsx`): one row per
-                            // bucket with its count, fed by the page controller.
-                            if AppState.page == "library" && LibraryState.has-albums: SideFold {
-                                title: @tr("Status");
-                                count: -1;
-                                open: !root.status-folded;
-                                toggled => { root.status-folded = !root.status-folded; }
-                            }
-                            if AppState.page == "library" && LibraryState.has-albums && !root.status-folded: VerticalLayout {
-                                spacing: 0px;
-                                for row in LibraryState.status-rows: SideRow {
-                                    label: row.label;
-                                    note: "" + row.count;
-                                    active: LibraryState.status == row.value;
-                                    clicked => { LibraryState.status-filter(row.value); }
-                                }
-                            }
-
-                            // The screen's filter slot (Review's facets,
-                            // L41): plain content inside this same scroll,
-                            // directly under the navigation, so scrolling
-                            // the sidebar reaches every section.
-                            if AppState.page == "review": ReviewFilters {
-                                width: 100%;
-                            }
-                        }
-                    }
-                }
-
-                SideRow {
-                    has-icon: true;
-                    icon: @image-url("icons/plus.svg");
-                    label: @tr("Import photos");
-                    note: @tr("Ctrl I");
-                    keycap: true;
-                    clicked => { Shell.open-import(); }
-                }
-                SideRow {
-                    has-icon: true;
-                    icon: @image-url("icons/settings.svg");
-                    label: @tr("Settings");
-                    dot: Status.model-updates > 0 ? "update" : "";
-                    active: AppState.page == "settings";
-                    clicked => { Shell.open-settings(); }
-                }
-                SideRow {
-                    has-icon: true;
-                    icon: @image-url("icons/keyboard.svg");
-                    label: @tr("Shortcuts");
-                    note: "?";
-                    keycap: true;
-                    clicked => { Shell.open-sheet("shortcuts"); }
-                }
-            }
-            if Shell.side-live: PaneEdge {
-                hidden: Shell.side-hidden;
-                left-pane: true;
-                size: Shell.side-width;
-                least: 200px;
-                most: max(248px, round(Shell.window-width / 1px / 4) * 1px);
-                label: @tr("Resize the sidebar");
-                shortcut: "F7";
-                resized(w) => { Shell.pane-size("side", w); }
-                reset => { Shell.pane-reset("side"); }
-                toggled => { Shell.toggle-panel("side"); }
+            // The sidebar's seat: the pane itself is drawn over the row (below),
+            // so one pane serves both ways, docked here or floating.
+            if Shell.side-live: Rectangle {
+                width: 16px + (Shell.floating || Shell.side-hidden ? 0px : root.side-room);
             }
 
             stage := Rectangle {
@@ -1709,27 +1583,9 @@ export component App inherits Window {
                 EmptyStage { open: root.no-slot; }
             }
 
-            if Shell.insp-live: PaneEdge {
-                hidden: Shell.insp-hidden;
-                left-pane: false;
-                size: Shell.insp-width;
-                least: 280px;
-                most: max(320px, round(Shell.window-width / 1px * 0.3) * 1px);
-                label: @tr("Resize the inspector");
-                shortcut: "F8";
-                resized(w) => { Shell.pane-size("insp", w); }
-                reset => { Shell.pane-reset("insp"); }
-                toggled => { Shell.toggle-panel("insp"); }
-            }
-            if Shell.insp-live && !Shell.insp-hidden: SidePane {
-                width: min(Shell.insp-width, max(260px, Shell.window-width - 32px - 240px - Shell.side-width));
-                title: @tr("Photo details");
-                // PAGE:inspector — the Review inspector (L42) in the shell's
-                // right pane: head, decide, stars and its three tabs.
-                InspectorPanel {
-                    vertical-stretch: 1;
-                    width: 100%;
-                }
+            // The inspector's seat, as the sidebar's.
+            if Shell.insp-live: Rectangle {
+                width: 16px + (Shell.floating || Shell.insp-hidden ? 0px : root.insp-room);
             }
         }
 
@@ -1751,6 +1607,202 @@ export component App inherits Window {
             reset => { Shell.pane-reset("strip"); }
             toggled => { Shell.toggle-panel("strip"); }
         }
+    }
+
+    // The side panes, over the row. Docked, each sits on its seat; floating,
+    // it slides out over the stage from its own edge and stays out until its
+    // arrow (or F7, F8) puts it back, so photos can be stepped through with
+    // the details up.
+    if Shell.side-live && (Shell.floating || !Shell.side-hidden): SidePane {
+        x: root.side-x;
+        y: shell.y;
+        width: root.side-room;
+        height: pane-row.height;
+        visible: self.x > -self.width;
+        lifted: Shell.floating;
+        title: @tr("Albums and filters");
+
+        // The screen's top slot is the screen's (Review's mode tabs,
+        // `ReviewSidebar.tsx:28-36`); the shell draws the album
+        // navigation around it.
+        if AppState.page == "review": Segmented {
+            width: 100%;
+            equal-width: true;
+            label: @tr("View");
+            options: ["grid", "loupe"];
+            labels: [@tr("Grid"), @tr("Loupe")];
+            tips: [@tr("Grid (G)"), @tr("Loupe (E)")];
+            // Through the shell's own switch (`set-review-view` in
+            // main.rs), so the layout mode and panes follow and
+            // G/E stay live; `ReviewTopState.view` alone (the old
+            // route) left the mode untouched and G dead.
+            current <=> Shell.review-view;
+            selected(option) => { Shell.set-review-view(option); }
+        }
+
+        // React's `.side-scroll`: the album navigation and, on
+        // Review, the filter sections below it share ONE scroll
+        // region, so the leftover height is never split between
+        // two stretch regions (that left a dead gap under the
+        // navigation and clipped the filters under the footer,
+        // R4). The footer below (activity, Import, Settings,
+        // Shortcuts) stays pinned (`.side-foot`), so every
+        // destination stays reachable at any window height.
+        side-scroll := ScrollPane {
+            // The bar sits at the sidebar's outer edge; the boxes end
+            // a gap before its track.
+            gutter: self.band-width + Theme.space-2;
+            edge-fade: true;
+            fade-color: Theme.base;
+            vertical-stretch: 1;
+            min-height: 0px;
+            // Said outright: the pane's reach (and so its edge fade and
+            // its bar) comes from these, not from what the child asks.
+            content-height: side-col.preferred-height;
+            content-width: self.visible-width;
+            Rectangle {
+                x: 0px;
+                y: 0px;
+                width: side-scroll.visible-width;
+                height: side-col.preferred-height;
+                background: transparent;
+                side-col := VerticalLayout {
+                    width: parent.width;
+                    spacing: 2px;
+                    SideRow {
+                        has-icon: true;
+                        icon: @image-url("icons/images.svg");
+                        label: @tr("All albums");
+                        note: "" + Shell.albums.length;
+                        active: AppState.page == "library";
+                        clicked => { Shell.set-page("library"); }
+                    }
+
+                    SideFold {
+                        title: @tr("Albums");
+                        count: Shell.albums.length;
+                        open: !Shell.albums-folded;
+                        toggled => { Shell.toggle-albums(); }
+                    }
+                    if !Shell.albums-folded: VerticalLayout {
+                        spacing: 0px;
+                        if Shell.albums.length == 0: Text {
+                            height: 28px;
+                            width: 100%;
+                            text: @tr("No albums yet");
+                            color: Theme.text-muted;
+                            font-size: Theme.font-sm;
+                            vertical-alignment: center;
+                            horizontal-alignment: left;
+                        }
+                        for album in Shell.albums: SideRow {
+                            dot: album.status;
+                            label: album.label;
+                            note: album.note;
+                            active: root.in-album && Shell.job == album.id;
+                            clicked => { Shell.open-job(album.id); }
+                        }
+                    }
+
+                    // The Library screen's Status filter (React's
+                    // `SideSection id="status"` in `Library.tsx`): one row per
+                    // bucket with its count, fed by the page controller.
+                    if AppState.page == "library" && LibraryState.has-albums: SideFold {
+                        title: @tr("Status");
+                        count: -1;
+                        open: !root.status-folded;
+                        toggled => { root.status-folded = !root.status-folded; }
+                    }
+                    if AppState.page == "library" && LibraryState.has-albums && !root.status-folded: VerticalLayout {
+                        spacing: 0px;
+                        for row in LibraryState.status-rows: SideRow {
+                            label: row.label;
+                            note: "" + row.count;
+                            active: LibraryState.status == row.value;
+                            clicked => { LibraryState.status-filter(row.value); }
+                        }
+                    }
+
+                    // The screen's filter slot (Review's facets,
+                    // L41): plain content inside this same scroll,
+                    // directly under the navigation, so scrolling
+                    // the sidebar reaches every section.
+                    if AppState.page == "review": ReviewFilters {
+                        width: 100%;
+                    }
+                }
+            }
+        }
+
+        SideRow {
+            has-icon: true;
+            icon: @image-url("icons/plus.svg");
+            label: @tr("Import photos");
+            note: @tr("Ctrl I");
+            keycap: true;
+            clicked => { Shell.open-import(); }
+        }
+        SideRow {
+            has-icon: true;
+            icon: @image-url("icons/settings.svg");
+            label: @tr("Settings");
+            dot: Status.model-updates > 0 ? "update" : "";
+            active: AppState.page == "settings";
+            clicked => { Shell.open-settings(); }
+        }
+        SideRow {
+            has-icon: true;
+            icon: @image-url("icons/keyboard.svg");
+            label: @tr("Shortcuts");
+            note: "?";
+            keycap: true;
+            clicked => { Shell.open-sheet("shortcuts"); }
+        }
+    }
+    if Shell.side-live: PaneEdge {
+        x: root.side-x + root.side-room;
+        y: shell.y;
+        height: pane-row.height;
+        hidden: !root.side-shown;
+        left-pane: true;
+        size: Shell.side-width;
+        least: 200px;
+        most: max(248px, round(Shell.window-width / 1px / 4) * 1px);
+        label: @tr("Resize the sidebar");
+        shortcut: "F7";
+        resized(w) => { Shell.pane-size("side", w); }
+        reset => { Shell.pane-reset("side"); }
+        toggled => { Shell.toggle-panel("side"); }
+    }
+    if Shell.insp-live && (Shell.floating || !Shell.insp-hidden): SidePane {
+        x: root.insp-x;
+        y: shell.y;
+        width: root.insp-room;
+        height: pane-row.height;
+        visible: self.x < root.width;
+        lifted: Shell.floating;
+        title: @tr("Photo details");
+        // PAGE:inspector — the Review inspector (L42) in the shell's
+        // right pane: head, decide, stars and its three tabs.
+        InspectorPanel {
+            vertical-stretch: 1;
+            width: 100%;
+        }
+    }
+    if Shell.insp-live: PaneEdge {
+        x: root.insp-x - self.width;
+        y: shell.y;
+        height: pane-row.height;
+        hidden: !root.insp-shown;
+        left-pane: false;
+        size: Shell.insp-width;
+        least: 280px;
+        most: max(320px, round(Shell.window-width / 1px * 0.3) * 1px);
+        label: @tr("Resize the inspector");
+        shortcut: "F8";
+        resized(w) => { Shell.pane-size("insp", w); }
+        reset => { Shell.pane-reset("insp"); }
+        toggled => { Shell.toggle-panel("insp"); }
     }
 
     // The control kit's gallery (L12) is a QA page: it covers the window as it

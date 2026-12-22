@@ -2370,6 +2370,22 @@ fn commit_patch(state: &mut ShellState, patch: Stored) {
 /// Flip one panel through the same patch a pane edge's chevron sends, and
 /// persist it: F6/F7/F8 answer here.
 fn toggle_one_panel(app: &App, state: &mut ShellState, panel: Panel) {
+    // In a small window the side panes float: they slide out and back
+    // without touching the docked choice that is stored.
+    let shell = app.global::<Shell>();
+    if shell.get_floating() {
+        match panel {
+            Panel::Side if shell.get_side_live() => {
+                shell.set_side_out(!shell.get_side_out());
+                return;
+            }
+            Panel::Insp if shell.get_insp_live() => {
+                shell.set_insp_out(!shell.get_insp_out());
+                return;
+            }
+            _ => {}
+        }
+    }
     let patch = pane_patch(app, state, panel);
     commit_patch(state, patch);
     apply_layout(app, state);
@@ -2377,6 +2393,13 @@ fn toggle_one_panel(app: &App, state: &mut ShellState, panel: Panel) {
 
 /// `\`: every panel away and the same set back, as `toggle_all` has it.
 fn toggle_every_panel(app: &App, state: &mut ShellState) {
+    let shell = app.global::<Shell>();
+    if shell.get_floating() && (shell.get_side_live() || shell.get_insp_live()) {
+        let out = !(shell.get_side_out() || shell.get_insp_out());
+        shell.set_side_out(out);
+        shell.set_insp_out(out);
+        return;
+    }
     if state.page == Page::Shell {
         // The QA shell shows all three whatever the mode says.
         let shell = app.global::<Shell>();

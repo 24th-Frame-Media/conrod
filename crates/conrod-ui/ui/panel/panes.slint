@@ -117,11 +117,19 @@ export component SidePane inherits Rectangle {
     /// The pane's name to a screen reader (React's `aria-label`).
     in property <string> title;
     in property <bool> on-left: true;
+    /// Floating over the stage: a shadow lifts it, and it keeps the presses
+    /// and the wheel that land on its bare parts.
+    in property <bool> lifted: false;
+    drop-shadow-blur: root.lifted ? 24px : 0px;
+    drop-shadow-color: root.lifted ? #00000090 : transparent;
     background: Theme.base;
     border-width: 1px;
     border-color: Theme.border;
     accessible-role: groupbox;
     accessible-label: root.title;
+    if root.lifted: TouchArea {
+        scroll-event(e) => { return accept; }
+    }
     VerticalLayout {
         padding: Theme.space-2;
         padding-bottom: Theme.space-4;

@@ -3484,7 +3484,7 @@ fn page_width(app: &App) -> f64 {
     if !shell.get_side_live() {
         return shell.get_window_width() as f64;
     }
-    let side = if shell.get_side_hidden() {
+    let side = if shell.get_side_hidden() || shell.get_floating() {
         0.0
     } else {
         shell.get_side_width() as f64

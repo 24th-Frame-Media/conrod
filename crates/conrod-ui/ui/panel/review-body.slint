@@ -658,65 +658,70 @@ export component ReviewBody inherits Rectangle {
                 height: 1px;
                 background: Theme.border;
             }
-            HorizontalLayout {
-                width: parent.width;
+            // The hints take what the size slider leaves, and are cut there.
+            Rectangle {
+                x: Theme.space-4;
+                width: max(0px, size-box.x - Theme.space-4 - self.x);
                 height: parent.height;
-                padding-left: Theme.space-4;
-                padding-right: Theme.space-4;
-                spacing: Theme.space-4;
-                alignment: start;
-                cross-axis-alignment: center;
-                if ReviewBodyState.hint-parts.length == 0: Text {
-                    accessible-role: none;
-                    text: ReviewBodyState.hint;
-                    color: Theme.text-muted;
-                    font-size: Theme.font-xs;
-                    vertical-alignment: center;
-                    horizontal-stretch: 1;
-                    overflow: elide;
-                }
-                // At a narrow stage the trailing key hints give way whole
-                // (L70final review S3) instead of running off the edge:
-                // the parts are key, word, key, word, …, so keeping the
-                // first six (P keep · X reject · 1–5 stars) at the minimum
-                // window and eight below 640 px keeps the bar inside.
-                for part[i] in ReviewBodyState.hint-parts: HorizontalLayout {
-                    if Math.mod(i, 2) == 0 && i < (root.width < 480px ? 6 : root.width < 640px ? 8 : 100): HorizontalLayout {
-                        spacing: 5px;
-                        Keycap { text: part; cap-height: 18px; ink: Theme.text-secondary; }
-                        Text {
-                            accessible-role: none;
-                            text: ReviewBodyState.hint-parts[i + 1];
-                            color: Theme.text-muted;
-                            font-size: Theme.font-xs;
-                            vertical-alignment: center;
+                clip: true;
+                HorizontalLayout {
+                    x: 0;
+                    width: parent.width;
+                    height: parent.height;
+                    spacing: Theme.space-4;
+                    alignment: start;
+                    cross-axis-alignment: center;
+                    if ReviewBodyState.hint-parts.length == 0: Text {
+                        accessible-role: none;
+                        text: ReviewBodyState.hint;
+                        color: Theme.text-muted;
+                        font-size: Theme.font-xs;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        overflow: elide;
+                    }
+                    // At a narrow stage the trailing key hints give way whole
+                    // (L70final review S3) instead of running off the edge:
+                    // the parts are key, word, key, word, …, so keeping the
+                    // first four (P keep · X reject) at the minimum window, then
+                    // six and eight as it widens, leaves room for the slider.
+                    for part[i] in ReviewBodyState.hint-parts: HorizontalLayout {
+                        if Math.mod(i, 2) == 0 && i < (root.width < 400px ? 4 : root.width < 560px ? 6 : root.width < 680px ? 8 : 100): HorizontalLayout {
+                            spacing: 5px;
+                            Keycap { text: part; cap-height: 18px; ink: Theme.text-secondary; }
+                            Text {
+                                accessible-role: none;
+                                text: ReviewBodyState.hint-parts[i + 1];
+                                color: Theme.text-muted;
+                                font-size: Theme.font-xs;
+                                vertical-alignment: center;
+                            }
                         }
                     }
                 }
-                Rectangle {
-                    horizontal-stretch: 1;
-                    min-width: 0px;
+            }
+            size-box := HorizontalLayout {
+                x: parent.width - Theme.space-4 - self.width;
+                width: self.preferred-width;
+                height: parent.height;
+                spacing: Theme.space-2;
+                cross-axis-alignment: center;
+                Icon {
+                    source: @image-url("../icons/images.svg");
+                    icon-size: 14px;
+                    tint: Theme.text-muted;
                 }
-                HorizontalLayout {
-                    spacing: Theme.space-2;
-                    cross-axis-alignment: center;
-                    Icon {
-                        source: @image-url("../icons/images.svg");
-                        icon-size: 14px;
-                        tint: Theme.text-muted;
-                    }
-                    Slider {
-                        width: 96px;
-                        label: @tr("Thumbnail size");
-                        label-width: 0px;
-                        value-width: 0px;
-                        text: "";
-                        minimum: 0;
-                        maximum: 4;
-                        step: 1;
-                        value <=> ReviewBodyState.cell;
-                        changed(value) => { ReviewBodyState.cell-changed(round(value)); }
-                    }
+                Slider {
+                    width: 96px;
+                    label: @tr("Thumbnail size");
+                    label-width: 0px;
+                    value-width: 0px;
+                    text: "";
+                    minimum: 0;
+                    maximum: 4;
+                    step: 1;
+                    value <=> ReviewBodyState.cell;
+                    changed(value) => { ReviewBodyState.cell-changed(round(value)); }
                 }
             }
         }

@@ -213,6 +213,8 @@ component StepsPill inherits Rectangle {
     in property <bool> live: false;
     /// A narrow bar: the stages as their marks alone, the words in the tip.
     in property <bool> compact: false;
+    /// Narrower still: a running step is its spinner alone.
+    in property <bool> tight: false;
     callback clicked();
     height: Theme.control-height;
     border-radius: Theme.control-height / 2;
@@ -233,7 +235,7 @@ component StepsPill inherits Rectangle {
         if root.running: HorizontalLayout {
             spacing: 5px;
             Spinner { size: 12px; }
-            Text {
+            if !root.tight: Text {
                 accessible-role: none;
                 text: root.running-label + "…";
                 color: Theme.text;
@@ -769,6 +771,10 @@ export component ReviewTop inherits Rectangle {
     // way below 1500 px (`screens.css:153-154,169-170`).
     property <bool> wide: root.width >= 1400px;
     property <bool> roomy: root.width >= 1500px;
+    // The bar is always one row: the shell keeps the page wide enough for it
+    // (`stage-least` in `app.slint`), tucking the side panes away first.
+    property <length> edge: Theme.space-4;
+    property <length> gap: Theme.space-2;
 
     /// A panel's left edge: under its trigger, clamped to the page's sides the
     /// way `placeAnchoredMenu` clamps to the viewport's.
@@ -811,30 +817,17 @@ export component ReviewTop inherits Rectangle {
         // React's `.mode-tabs` (Grid, Loupe, Compare) sit at the top of the
         // sidebar (`ReviewSidebar.tsx:28-36`), in the shell's sidebar top
         // slot (`ui/app.slint`); they are not drawn here.
-        // One row that never wraps: as the page narrows, the pieces that
-        // matter least step out whole (the stepper, then the selects for the
-        // View menu), and the title elides.
-        bar := HorizontalLayout {
+        // The title at the left and the controls packed to the right edge.
+        bar := Rectangle {
             height: 48px;
-            padding-left: Theme.space-4;
-            padding-right: Theme.space-4;
-            spacing: Theme.space-2;
-            cross-axis-alignment: center;
 
             // The title block: the album's name over the shoot type and the
             // two counters (`Review.tsx:1060-1076`).
             title-block := Rectangle {
-                // React's title block shrinks (`flex: 0 1 auto`, min 96 px,
-                // `screens.css:106`) so the bar stays one row beside the
-                // inspector pane; at the default cell it elides instead.
-                // Below 480 px of page the stepper and the rest wrap under
-                // it anyway, so the title takes the whole line: capping it
-                // at 120 px there elided the album name beside empty bar
-                // space (R4, at the 900x620 minimum).
-                min-width: 96px;
-                preferred-width: 280px;
-                max-width: 320px;
-                horizontal-stretch: 1;
+                x: root.edge;
+                y: (parent.height - self.height) / 2;
+                width: max(0px, steps-btn.x - root.gap - self.x);
+                clip: true;
                 height: 34px;
                 background: transparent;
                 album-name := Text {
@@ -917,24 +910,14 @@ export component ReviewTop inherits Rectangle {
                 }
             }
 
-            // The spacer takes what is left of the line, so the title stays at
-            // the left and every control sits at the right.
-            Rectangle {
-                horizontal-stretch: 1;
-                min-width: 0px;
-                preferred-width: 0px;
-                height: 1px;
-                background: transparent;
-            }
-
-            // The stepper and its menu. A hidden piece still holds its room
-            // in a layout, so the box gives its width back when it steps
-            // out (else the controls at the right are pushed off the bar).
-            // Never gone: as the bar narrows the pill drops the "new to
+            // The stepper and its menu. Never gone: as the bar narrows the pill drops the "new to
             // read" words, then the stages' words, keeping their marks and
             // its menu.
             steps-btn := StepsPill {
-                horizontal-stretch: 0;
+                x: search-field.x - root.gap - self.width;
+                y: (parent.height - self.height) / 2;
+                width: self.preferred-width;
+                tight: root.width < 860px;
                 visible: !ReviewBodyState.plate;
                 steps: ReviewTopState.steps;
                 running: ReviewTopState.running;
@@ -950,9 +933,9 @@ export component ReviewTop inherits Rectangle {
                 }
             }
 
-            TextField {
-                // React's `#search` is `flex: 0 1 200px; min-width: 110px`
-                // (`screens.css:119`): it gives up width before the bar wraps.
+            search-field := TextField {
+                x: (root.wide ? select-btn.x - root.gap - 170px - root.gap - 150px : view-btn.x) - root.gap - self.width;
+                y: (parent.height - self.height) / 2;
                 width: root.width >= 1050px ? 184px : 110px;
                 text <=> ReviewTopState.search;
                 label: @tr("Search photos");
@@ -963,6 +946,8 @@ export component ReviewTop inherits Rectangle {
             // At 1400 px of page the two selects show; below, one View menu
             // holds the same choices.
             if root.wide: Select {
+                x: select-btn.x - root.gap - 170px - root.gap - 150px;
+                y: (parent.height - self.height) / 2;
                 width: 150px;
                 label: @tr("Group");
                 options: ReviewTopState.group-options;
@@ -973,6 +958,8 @@ export component ReviewTop inherits Rectangle {
                 }
             }
             if root.wide: Select {
+                x: select-btn.x - root.gap - 170px;
+                y: (parent.height - self.height) / 2;
                 width: 170px;
                 label: @tr("Order");
                 options: ReviewTopState.order-options;
@@ -982,13 +969,12 @@ export component ReviewTop inherits Rectangle {
                     ReviewTopState.sort-picked(ReviewTopState.order-options[index]);
                 }
             }
-            // Kept instantiated (and hidden, at no width) so its panel can
-            // anchor to it.
+            // Kept instantiated (and hidden) so its panel can anchor to it.
             view-btn := BarMenuTrigger {
-                horizontal-stretch: 0;
+                x: select-btn.x - root.gap - self.width;
+                y: (parent.height - self.height) / 2;
+                width: self.preferred-width;
                 visible: !root.wide;
-                max-width: root.wide ? 0px : 100000px;
-                min-width: root.wide ? 0px : self.preferred-width;
                 words: @tr("View");
                 tip: @tr("Group and order the photos");
                 live: ReviewTopState.open-menu == "view";
@@ -1003,7 +989,9 @@ export component ReviewTop inherits Rectangle {
             // cannot select several photos, so a press there says what to
             // change instead of doing nothing.
             select-btn := BarMenuTrigger {
-                horizontal-stretch: 0;
+                x: primary-btn.x - root.gap - self.width;
+                y: (parent.height - self.height) / 2;
+                width: self.preferred-width;
                 visible: !ReviewBodyState.plate;
                 caret: false;
                 words: ReviewBodyState.picking ? @tr("Done") : @tr("Select");
@@ -1017,6 +1005,8 @@ export component ReviewTop inherits Rectangle {
             // its actions behind the caret.
             primary-btn := SplitButton {
                 visible: !ReviewBodyState.plate;
+                x: shoot-btn.x - root.gap - self.width;
+                y: (parent.height - self.height) / 2;
                 width: root.width >= 1050px ? 176px : 148px;
                 text: ReviewTopState.primary;
                 tip: ReviewTopState.primary-tip;
@@ -1029,7 +1019,9 @@ export component ReviewTop inherits Rectangle {
             }
 
             shoot-btn := BarMenuTrigger {
-                horizontal-stretch: 0;
+                x: root.width - root.edge - self.width;
+                y: (parent.height - self.height) / 2;
+                width: self.preferred-width;
                 words: @tr("Shoot");
                 tip: @tr("Shoot settings, culling options, resets and statistics");
                 live: ReviewTopState.open-menu == "manage";
