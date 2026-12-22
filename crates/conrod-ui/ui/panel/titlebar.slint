@@ -44,15 +44,25 @@ export component TitleBar inherits Rectangle {
     in property <string> dev-text: "";
     /// The running task's percentage, 0 to 100; below 0 hides the hairline.
     in property <float> progress: -1;
+    /// The status button: the run's health word, its step line, its tone
+    /// ("ok", "busy", "warn" or "error"), and whether its panel is open.
+    in property <string> status-label;
+    in property <string> status-step;
+    in property <string> status-tone: "ok";
+    in property <bool> status-open;
     in-out property <bool> maximized <=> Chrome.maximized;
     /// The strip's free area, for the press that moves the window
     /// (`src/shell/chrome.rs`): everything left of `crumbs-x`, and from
     /// `crumbs-end` up to `controls-x`, where the theme button starts.
     out property <length> crumbs-x: crumbs-area.x;
     out property <length> crumbs-end: crumbs-area.x + min(crumbs-row.preferred-width, crumbs-area.width);
-    out property <length> controls-x: theme-button.x;
+    out property <length> controls-x: status-button.x;
+    /// Where the status button sits, for the panel it drops.
+    out property <length> status-x: status-button.x;
+    out property <length> status-width: status-button.width;
 
     callback crumb-clicked(int);
+    callback status-clicked();
     callback theme-toggled();
     callback maximize-toggle();
     callback minimise();
@@ -150,7 +160,7 @@ export component TitleBar inherits Rectangle {
     crumbs-area := Rectangle {
         x: root.dev && root.dev-text != "" ? 122px + dev-cluster.width + 16px : 126px;
         y: 0;
-        width: max(0px, parent.width - 188px - 16px - self.x);
+        width: max(0px, status-button.x - 16px - self.x);
         height: 100%;
         clip: true;
         crumbs-row := HorizontalLayout {
@@ -256,6 +266,85 @@ export component TitleBar inherits Rectangle {
                     }
                 }
             }
+        }
+    }
+
+    // The status button: the run's health and, while one runs, its step.
+    // It opens the activity panel under it.
+    status-button := Rectangle {
+        property <color> tone-color: root.status-tone == "error" ? Theme.warn-red
+            : root.status-tone == "warn" ? Theme.warn-yellow
+            : root.status-tone == "busy" ? Theme.accent-text
+            : Theme.ok-green;
+        x: theme-button.x - 8px - self.width;
+        y: (root.height - self.height) / 2;
+        width: min(340px, max(0px, theme-button.x - 8px - 200px), status-row.preferred-width);
+        height: 30px;
+        border-radius: Theme.radius-sm;
+        clip: true;
+        background: status-area.pressed ? Theme.pressed
+            : status-area.has-hover || root.status-open ? Theme.raised : transparent;
+        border-width: status-fs.has-focus ? 2px : 1px;
+        border-color: status-fs.has-focus ? Theme.focus-ring
+            : status-area.has-hover || root.status-open ? Theme.border : transparent;
+        animate background { duration: Theme.quick; }
+        forward-focus: status-fs;
+        accessible-role: button;
+        accessible-label: root.status-label;
+        accessible-description: root.status-step;
+        accessible-action-default => { root.status-clicked(); }
+        status-fs := FocusScope {
+            focus-on-click: false;
+            key-pressed(e) => {
+                if (e.text == " " || e.text == Key.Return) {
+                    root.status-clicked();
+                    return accept;
+                }
+                return reject;
+            }
+        }
+        status-row := HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 8px;
+            spacing: 8px;
+            cross-axis-alignment: center;
+            Rectangle {
+                width: 7px;
+                height: 7px;
+                border-radius: 4px;
+                background: status-button.tone-color;
+            }
+            Text {
+                accessible-role: none;
+                text: root.status-label;
+                color: Theme.text;
+                font-size: 12.5px;
+                font-family: Theme.font-ui;
+                font-weight: Theme.weight-medium;
+                vertical-alignment: center;
+            }
+            if root.status-step != "": Text {
+                accessible-role: none;
+                min-width: 0px;
+                max-width: 200px;
+                horizontal-stretch: 1;
+                text: root.status-step;
+                color: Theme.text-muted;
+                font-size: 12px;
+                font-family: Theme.font-ui;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            Icon {
+                icon-size: 14px;
+                source: root.status-open ? @image-url("../icons/chevron-up.svg") : @image-url("../icons/chevron-down.svg");
+                tint: Theme.text-muted;
+            }
+        }
+        status-area := TipArea {
+            words: root.status-open ? "" : @tr("Activity and setup");
+            mouse-cursor: pointer;
+            clicked => { root.status-clicked(); }
         }
     }
 

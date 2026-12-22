@@ -286,6 +286,11 @@ export global Shell {
     in-out property <[ActivityTaskRow]> activity-finished;
     /// The Scans group: every album, active first then queued then newest.
     in-out property <[ActivityJobRow]> activity-jobs;
+    /// The same albums split by group for the panel: what runs, what
+    /// waits, and what finished since the app started.
+    in-out property <[ActivityJobRow]> activity-now;
+    in-out property <[ActivityJobRow]> activity-queued;
+    in-out property <[ActivityJobRow]> activity-recent;
     /// Stages parked by a stage pause, resumed by their own control.
     in-out property <[ActivityParkedRow]> activity-parked;
     /// The scan itself is paused (not a parked stage).
@@ -362,6 +367,10 @@ export global Shell {
     callback activity-unqueue(int);
     callback activity-resume-stage(string);
     callback activity-show-file(string);
+    /// Drop one finished album from Recent.
+    callback activity-dismiss(int);
+    /// Empty Recent: finished albums and finished tasks.
+    callback activity-clear-recent();
     /// The shell landed on Review: the Review body re-reads its album and
     /// republishes, however the page was reached (card, crumb, sidebar).
     callback review-entered();
@@ -537,958 +546,508 @@ component SideFold inherits Rectangle {
 
 /// The stage's empty plate: shown in the bare shell (`--page shell`) and for a
 /// page id the window has no slot for.
-component EmptyStage inherits Rectangle {
-    in property <bool> open: true;
-    visible: root.open;
-    width: 100%;
-    height: 100%;
-    background: Theme.canvas;
-    EmptyState {
-        x: 0;
-        y: 0;
-        width: 100%;
-        height: 100%;
-        icon: @image-url("icons/layout-grid.svg");
-        title: @tr("Nothing open");
-        text: @tr("Choose a page from the sidebar.");
+/// A small square button with one picture, for the activity panel's head.
+component ActIconButton inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    callback clicked();
+    width: 24px;
+    height: 24px;
+    border-radius: Theme.radius-sm;
+    background: area.has-hover ? Theme.hover : transparent;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+    Icon {
+        source: root.icon;
+        icon-size: 14px;
+        tint: area.has-hover ? Theme.text : Theme.text-secondary;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+    }
+    area := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
     }
 }
 
-export component App inherits Window {
-    title: AppState.title;
-    icon: @image-url("../icons/conrod.png");
-    // The window has no OS frame: the title strip, the window buttons and the
-    // resize border in `panel/titlebar.slint` are its chrome.
-    no-frame: true;
-    // No Slint resize border: `src/shell/chrome.rs` resizes from the edges
-    // itself, from the raw window events. The backend's own border stays on
-    // while maximized (over the window buttons' top edge) and keeps the edge
-    // it last saw until the pointer moves, so a click after a maximize or a
-    // snap could start a resize that never happens instead of reaching the
-    // button under it.
-    resize-border-width: 0px;
-    preferred-width: 1440px;
-    preferred-height: 920px;
-    min-width: 900px;
-    min-height: 620px;
-    background: Theme.canvas;
-    default-font-family: Theme.font-ui;
-    default-font-weight: Theme.weight-regular;
-    default-font-size: Theme.font-md;
-
-    // The title strip's path, from `src/navigation.rs`: Library ▸ Album ▸
-    // Photo, each word a link but the last.
-    in-out property <[Breadcrumb]> crumbs: [{
-        label: AppState.page == "kit" ? @tr("Control kit")
-            : AppState.page == "splash" ? @tr("Starting")
-            : AppState.page == "loupe-demo" ? @tr("Loupe")
-            : @tr("Library"),
-        clickable: false,
-        mono: false,
-    }];
-    // The dev slot's words and the running task's percent, filled by
-    // `src/main.rs`.
-    in-out property <string> dev-text: "";
-    in-out property <float> task-progress: -1;
-
-    // The Import sheet's own switch, mirrored so the shell's sheet
-    // bookkeeping follows whichever side closed it: the sheet's backdrop,
-    // Escape or Cancel sets `ImportState.open` false inside the sheet, and
-    // the shell's `sheet-import`/`sheet` must not keep claiming it (L36a).
-    in-out property <bool> import-open <=> ImportState.open;
-    changed import-open => {
-        if (!root.import-open) {
-            Shell.sheet-import = false;
-            if (Shell.sheet == "import") { Shell.sheet = ""; }
+/// A group heading in the activity panel: its word, its count and, for
+/// Recent, the Clear that empties it.
+component ActHead inherits HorizontalLayout {
+    in property <string> title;
+    in property <int> count;
+    in property <bool> clearable;
+    callback clear();
+    height: 22px;
+    spacing: Theme.space-2;
+    padding-left: Theme.space-2;
+    padding-right: Theme.space-1;
+    Text {
+        text: root.title;
+        color: Theme.text-muted;
+        font-size: Theme.font-xs;
+        font-weight: Theme.weight-semibold;
+        vertical-alignment: center;
+    }
+    Text {
+        horizontal-stretch: 1;
+        text: root.count;
+        color: Theme.text-dim;
+        font-size: Theme.font-xs;
+        vertical-alignment: center;
+    }
+    if root.clearable: Rectangle {
+        width: clear-text.preferred-width + 12px;
+        border-radius: Theme.radius-sm;
+        background: clear-area.has-hover ? Theme.hover : transparent;
+        accessible-role: button;
+        accessible-label: @tr("Clear recent");
+        accessible-action-default => { root.clear(); }
+        clear-text := Text {
+            accessible-role: none;
+            text: @tr("Clear");
+            color: clear-area.has-hover ? Theme.text : Theme.text-secondary;
+            font-size: Theme.font-xs;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        clear-area := TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            clicked => { root.clear(); }
         }
     }
+}
 
-    // The wizard draws its own plate (no kit Sheet), so its close neither
-    // asks for the root scope back nor clears `Shell.sheet` by itself: both
-    // are this window's bookkeeping.
-    in-out property <bool> wizard-open <=> Shell.sheet-wizard;
-    changed wizard-open => {
-        if (!root.wizard-open) {
-            if (Shell.sheet == "wizard") { Shell.sheet = ""; }
-            root.take_hotkeys();
-        }
+/// One album in the activity panel. A press opens its page; a running
+/// album carries Pause and Stop with its share as a bar, a waiting one
+/// Remove, a finished one a cross (on hover) that drops it from Recent.
+component ActJobRow inherits Rectangle {
+    in property <ActivityJobRow> job;
+    in property <bool> paused;
+    in property <bool> stopping;
+    in property <[ActivityParkedRow]> parked;
+    callback open();
+    callback pause();
+    callback resume();
+    callback stop();
+    callback cancel(string);
+    callback unqueue();
+    callback dismiss();
+    callback resume-stage(string);
+    property <color> tone-color: root.job.tone == "bad" ? Theme.warn-red
+        : root.job.tone == "warn" ? Theme.warn-yellow
+        : root.job.tone == "accent" || root.job.tone == "caution" ? Theme.accent-text
+        : root.job.tone == "ok" ? Theme.ok-green
+        : Theme.text-muted;
+    property <bool> now: root.job.section == "now";
+    property <bool> recent: root.job.section == "recent";
+    property <bool> has-actions: (root.now && root.job.active) || root.job.queued || root.job.cancel-key != "";
+    height: col.preferred-height;
+    border-radius: Theme.radius-sm;
+    background: row-area.has-hover ? Theme.hover : transparent;
+    accessible-role: button;
+    accessible-label: root.job.label;
+    accessible-description: root.job.chip;
+    accessible-action-default => { root.open(); }
+    row-area := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.open(); }
     }
-
-    // The actions the title strip and its resize border raise. The chrome
-    // functions in `src/shell/chrome.rs` answer the window ones; the window
-    // answers `crumb-clicked` and `close-window`'s quit itself.
-    callback crumb-clicked(int);
-    callback theme-toggled();
-    callback maximize-toggle();
-    callback minimise();
-    callback close-window();
-    /// A key the page and its sheets did not take: text, Ctrl/Cmd, Shift, Alt,
-    /// and whether the key is being held (`e.repeat`). The host asks
-    /// `src/hotkeys.rs` and sets `Shell.key-taken` when it answers.
-    callback hotkey(string, bool, bool, bool, bool);
-    /// A sheet's focus ring stepped past its tail (or before its head): the
-    /// host sends the Tab (or Shift+Tab) the ring asks for, as the kit
-    /// sheets' own hosts do.
-    callback sheet-stepped(int);
-
-    // The loupe demo page lives in the stage slot below, so
-    // the empty plate must not cover it either.
-    property <bool> no-slot: AppState.page != "library" && AppState.page != "review"
-        && AppState.page != "scan" && AppState.page != "identify"
-        && AppState.page != "known" && AppState.page != "benchmark"
-        && AppState.page != "settings" && AppState.page != "kit"
-        && AppState.page != "loupe-demo";
-    property <bool> in-album: AppState.page == "review" || AppState.page == "scan"
-        || AppState.page == "identify";
-    init => {
-        Shell.window-width = self.width;
-        Shell.window-height = self.height;
-        MenuFit.window-height = self.height;
-    }
-    /// The host gives the window's keys to the root scope once the window is
-    /// up. A page that owns keys (the grid, the loupe) focuses its own scope
-    /// afterwards and takes them from there; root still hears what it rejects.
-    public function take_hotkeys() {
-        hotkeys.focus();
-    }
-    /// The other half of that hand-over: a confirm already up was raised
-    /// before the window's first frame (a `--state confirm` snapshot), so the
-    /// sheet's `changed visible` had no change to see and its key scope never
-    /// took the keys. Escape was then swallowed by the runtime and the sheet
-    /// could not be put down from the keyboard. The host calls this once the
-    /// window is up. A prompt standing over it keeps the keys (its field owns
-    /// them, as `changed prompt-open` asks), so the confirm stands down.
-    public function retake-modal-keys() {
-        if (root.confirm-open && !root.prompt-open) {
-            modal-confirm.retake-keys();
-        }
-    }
-    changed width => {
-        Shell.window-width = self.width;
-    }
-    changed height => {
-        Shell.window-height = self.height;
-        MenuFit.window-height = self.height;
-    }
-
-    // Where the title strip's free area is, for `src/shell/chrome.rs`.
-    out property <length> strip-crumbs-x: title-strip.crumbs-x;
-    out property <length> strip-crumbs-end: title-strip.crumbs-end;
-    out property <length> strip-controls-x: title-strip.controls-x;
-
-    // The chrome, over every page.
-    title-strip := TitleBar {
-        y: 0;
-        width: parent.width;
-        crumbs: root.crumbs;
-        dev: AppState.dev;
-        dev-text: root.dev-text;
-        progress: root.task-progress;
-        crumb-clicked(index) => { root.crumb-clicked(index); }
-        theme-toggled => { root.theme-toggled(); }
-        maximize-toggle => { root.maximize-toggle(); }
-        minimise => { root.minimise(); }
-        close-window => { root.close-window(); }
-    }
-
-    // The shell: the sidebar, the stage and the Review inspector, with the
-    // filmstrip under them, all below the 40 px strip.
-    shell := VerticalLayout {
-        y: 40px;
-        width: parent.width;
-        height: parent.height - 40px;
-
+    col := VerticalLayout {
+        padding-top: 5px;
+        padding-bottom: 5px;
+        padding-left: Theme.space-2;
+        padding-right: Theme.space-1;
+        spacing: 3px;
         HorizontalLayout {
-            spacing: 0px;
-
-            if Shell.side-live && !Shell.side-hidden: SidePane {
-                // Min 0 (and the width clamp): a pane restored wider than a
-                // small window can hold must shrink the pane, never push
-                // the inspector past the window's right edge (R4).
-                width: min(Shell.side-width, max(200px, Shell.window-width - 32px - 240px - Shell.insp-width));
-                title: @tr("Albums and filters");
-
-                // The screen's top slot is the screen's (Review's mode tabs,
-                // `ReviewSidebar.tsx:28-36`); the shell draws the album
-                // navigation around it.
-                if AppState.page == "review": Segmented {
-                    width: 100%;
-                    equal-width: true;
-                    label: @tr("View");
-                    options: ["grid", "loupe"];
-                    labels: [@tr("Grid"), @tr("Loupe")];
-                    tips: [@tr("Grid (G)"), @tr("Loupe (E)")];
-                    // Through the shell's own switch (`set-review-view` in
-                    // main.rs), so the layout mode and panes follow and
-                    // G/E stay live; `ReviewTopState.view` alone (the old
-                    // route) left the mode untouched and G dead.
-                    current <=> Shell.review-view;
-                    selected(option) => { Shell.set-review-view(option); }
+            height: 20px;
+            spacing: Theme.space-2;
+            cross-axis-alignment: center;
+            Rectangle {
+                width: 7px;
+                height: 7px;
+                border-radius: 4px;
+                background: root.tone-color;
+            }
+            Text {
+                accessible-role: none;
+                horizontal-stretch: 1;
+                min-width: 0px;
+                text: root.job.label;
+                color: Theme.text;
+                font-size: Theme.font-sm;
+                font-weight: Theme.weight-medium;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            if root.job.percent >= 0 && root.job.percent < 100 && !root.recent: Text {
+                accessible-role: none;
+                text: root.job.percent + "%";
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                vertical-alignment: center;
+            }
+            Text {
+                accessible-role: none;
+                text: root.job.chip;
+                color: root.tone-color;
+                font-size: Theme.font-xs;
+                vertical-alignment: center;
+            }
+            if root.recent: Rectangle {
+                width: 20px;
+                height: 20px;
+                border-radius: Theme.radius-sm;
+                opacity: row-area.has-hover || x-area.has-hover ? 1 : 0;
+                background: x-area.has-hover ? Theme.raised : transparent;
+                accessible-role: button;
+                accessible-label: @tr("Clear {}", root.job.label);
+                accessible-action-default => { root.dismiss(); }
+                Icon {
+                    source: @image-url("icons/x.svg");
+                    icon-size: 12px;
+                    tint: x-area.has-hover ? Theme.text : Theme.text-muted;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
                 }
-
-                // React's `.side-scroll`: the album navigation and, on
-                // Review, the filter sections below it share ONE scroll
-                // region, so the leftover height is never split between
-                // two stretch regions (that left a dead gap under the
-                // navigation and clipped the filters under the footer,
-                // R4). The footer below (activity, Import, Settings,
-                // Shortcuts) stays pinned (`.side-foot`), so every
-                // destination stays reachable at any window height.
-                side-scroll := ScrollPane {
-                    // The bar sits at the sidebar's outer edge; the boxes end
-                    // a gap before its track.
-                    gutter: self.band-width + Theme.space-2;
-                    edge-fade: true;
-                    fade-color: Theme.base;
-                    vertical-stretch: 1;
-                    min-height: 0px;
-                    // Said outright: the pane's reach (and so its edge fade and
-                    // its bar) comes from these, not from what the child asks.
-                    content-height: side-col.preferred-height;
-                    content-width: self.visible-width;
-                    Rectangle {
-                        x: 0px;
-                        y: 0px;
-                        width: side-scroll.visible-width;
-                        height: side-col.preferred-height;
-                        background: transparent;
-                        side-col := VerticalLayout {
-                            width: parent.width;
-                            spacing: 2px;
-                            SideRow {
-                                has-icon: true;
-                                icon: @image-url("icons/images.svg");
-                                label: @tr("All albums");
-                                note: "" + Shell.albums.length;
-                                active: AppState.page == "library";
-                                clicked => { Shell.set-page("library"); }
-                            }
-
-                            SideFold {
-                                title: @tr("Albums");
-                                count: Shell.albums.length;
-                                open: !Shell.albums-folded;
-                                toggled => { Shell.toggle-albums(); }
-                            }
-                            if !Shell.albums-folded: VerticalLayout {
-                                spacing: 0px;
-                                if Shell.albums.length == 0: Text {
-                                    height: 28px;
-                                    width: 100%;
-                                    text: @tr("No albums yet");
-                                    color: Theme.text-muted;
-                                    font-size: Theme.font-sm;
-                                    vertical-alignment: center;
-                                    horizontal-alignment: left;
-                                }
-                                for album in Shell.albums: SideRow {
-                                    dot: album.status;
-                                    label: album.label;
-                                    note: album.note;
-                                    active: root.in-album && Shell.job == album.id;
-                                    clicked => { Shell.open-job(album.id); }
-                                }
-                            }
-
-                            // The Library screen's Status filter (React's
-                            // `SideSection id="status"` in `Library.tsx`): one row per
-                            // bucket with its count, fed by the page controller.
-                            if AppState.page == "library" && LibraryState.has-albums: SideFold {
-                                title: @tr("Status");
-                                count: -1;
-                                open: !root.status-folded;
-                                toggled => { root.status-folded = !root.status-folded; }
-                            }
-                            if AppState.page == "library" && LibraryState.has-albums && !root.status-folded: VerticalLayout {
-                                spacing: 0px;
-                                for row in LibraryState.status-rows: SideRow {
-                                    label: row.label;
-                                    note: "" + row.count;
-                                    active: LibraryState.status == row.value;
-                                    clicked => { LibraryState.status-filter(row.value); }
-                                }
-                            }
-
-                            // The screen's filter slot (Review's facets,
-                            // L41): plain content inside this same scroll,
-                            // directly under the navigation, so scrolling
-                            // the sidebar reaches every section.
-                            if AppState.page == "review": ReviewFilters {
-                                width: 100%;
-                            }
-                        }
-                    }
+                x-area := TouchArea {
+                    mouse-cursor: MouseCursor.pointer;
+                    clicked => { root.dismiss(); }
                 }
-
-                // The activity block, pinned above the footer (React's
-                // `ActivityBlock` collapsed form): a tone dot, the health
-                // label, the running step or the waiting count, and the
-                // "…" that opens its task list inline.
+            }
+        }
+        if root.job.meta != "": HorizontalLayout {
+            padding-left: 7px + Theme.space-2;
+            Text {
+                accessible-role: none;
+                text: root.job.meta;
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                wrap: word-wrap;
+            }
+        }
+        if root.now && root.job.percent >= 0: HorizontalLayout {
+            padding-left: 7px + Theme.space-2;
+            padding-right: Theme.space-1;
+            Rectangle {
+                height: 3px;
+                border-radius: 2px;
+                background: Theme.border;
+                clip: true;
                 Rectangle {
-                    height: act-col.preferred-height;
-                    // The trigger's contents stay inside its own bounds, so
-                    // the "…" button can never draw past the sidebar's edge
-                    // (and the open panel's right edge) however long the
-                    // label and step lines run.
-                    clip: true;
-                    background: transparent;
-                    border-radius: Theme.radius-sm;
-                    border-width: act-fs.has-focus ? 2px : 0px;
-                    border-color: Theme.focus-ring;
-                    forward-focus: act-fs;
-                    // The collapsed block's main press opens the running
-                    // album's page (or opens the panel), so it is a button to
-                    // a screen reader too; its step line is the description.
-                    accessible-role: button;
-                    accessible-label: Shell.activity-label;
-                    accessible-description: Shell.activity-step;
-                    accessible-action-default => {
-                        if (Shell.activity-open-job-id >= 0) {
-                            Shell.open-job(Shell.activity-open-job-id);
-                        } else {
-                            Shell.activity-open = !Shell.activity-open;
-                        }
-                    }
-                    act-fs := FocusScope {
-                        key-pressed(e) => {
-                            if (e.text == " " || e.text == Key.Return) {
-                                Shell.activity-open = !Shell.activity-open;
-                                return accept;
-                            }
-                            return reject;
-                        }
-                    }
-                    // Under the layout, so the "…" button above it keeps its
-                    // own press and hover. The main press opens the running
-                    // album's page when there is one (React's `onOpenJob`),
-                    // and toggles the panel otherwise.
-                    TouchArea {
-                        mouse-cursor: MouseCursor.pointer;
-                        clicked => {
-                            act-fs.focus();
-                            if (Shell.activity-open-job-id >= 0) {
-                                Shell.open-job(Shell.activity-open-job-id);
-                            } else {
-                                Shell.activity-open = !Shell.activity-open;
-                            }
-                        }
-                    }
-                    act-col := VerticalLayout {
-                        width: 100%;
+                    x: 0;
+                    width: parent.width * root.job.percent / 100;
+                    height: 100%;
+                    background: root.paused ? Theme.warn-yellow : Theme.accent-text;
+                }
+            }
+        }
+        if root.has-actions: HorizontalLayout {
+            padding-left: 7px + Theme.space-1;
+            spacing: Theme.space-1;
+            alignment: start;
+            if root.now && root.job.active: Button {
+                text: root.paused ? @tr("Resume") : @tr("Pause");
+                kind: ButtonKind.ghost;
+                clicked => {
+                    if (root.paused) { root.resume(); } else { root.pause(); }
+                }
+            }
+            if root.now && root.job.active: Button {
+                text: root.stopping ? @tr("Stopping…") : @tr("Stop");
+                kind: ButtonKind.ghost;
+                enabled: !root.stopping;
+                clicked => { root.stop(); }
+            }
+            if root.job.cancel-key != "": Button {
+                text: @tr("Cancel");
+                kind: ButtonKind.ghost;
+                clicked => { root.cancel(root.job.cancel-key); }
+            }
+            if root.job.queued: Button {
+                text: @tr("Remove");
+                kind: ButtonKind.ghost;
+                clicked => { root.unqueue(); }
+            }
+        }
+        if root.now && root.job.active && root.parked.length > 0: HorizontalLayout {
+            padding-left: 7px + Theme.space-1;
+            spacing: Theme.space-1;
+            alignment: start;
+            for stage in root.parked: Button {
+                text: @tr("Resume {}", stage.label);
+                kind: ButtonKind.ghost;
+                clicked => { root.resume-stage(stage.stage); }
+            }
+        }
+    }
+}
+
+/// One task in the activity panel (an operation that is not an album's
+/// scan): running with its share and Cancel, or finished with its word.
+component ActTaskRow inherits Rectangle {
+    in property <ActivityTaskRow> task;
+    callback cancel(string);
+    callback show-file(string);
+    property <bool> live: root.task.state == "running" || root.task.state == "paused";
+    height: col.preferred-height;
+    col := VerticalLayout {
+        padding-top: 5px;
+        padding-bottom: 5px;
+        padding-left: Theme.space-2;
+        padding-right: Theme.space-1;
+        spacing: 3px;
+        HorizontalLayout {
+            height: 20px;
+            spacing: Theme.space-2;
+            cross-axis-alignment: center;
+            Rectangle {
+                width: 7px;
+                height: 7px;
+                border-radius: 4px;
+                background: root.task.state == "failed" ? Theme.warn-red
+                    : root.task.state == "paused" ? Theme.warn-yellow
+                    : root.live ? Theme.accent-text
+                    : Theme.text-dim;
+            }
+            Text {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                text: root.task.label;
+                color: Theme.text;
+                font-size: Theme.font-sm;
+                font-weight: Theme.weight-medium;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            if root.live && root.task.percent >= 0: Text {
+                text: root.task.percent + "%";
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                vertical-alignment: center;
+            }
+            if !root.live: Text {
+                text: root.task.state;
+                color: root.task.state == "failed" ? Theme.warn-red : Theme.text-muted;
+                font-size: Theme.font-xs;
+                vertical-alignment: center;
+            }
+        }
+        if root.task.meta != "": HorizontalLayout {
+            padding-left: 7px + Theme.space-2;
+            Text {
+                text: root.task.meta;
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                wrap: word-wrap;
+            }
+        }
+        if root.live && root.task.percent >= 0: HorizontalLayout {
+            padding-left: 7px + Theme.space-2;
+            padding-right: Theme.space-1;
+            Rectangle {
+                height: 3px;
+                border-radius: 2px;
+                background: Theme.border;
+                clip: true;
+                Rectangle {
+                    x: 0;
+                    width: parent.width * root.task.percent / 100;
+                    height: 100%;
+                    background: root.task.state == "paused" ? Theme.warn-yellow : Theme.accent-text;
+                }
+            }
+        }
+        if root.task.cancel-key != "" || root.task.folder != "": HorizontalLayout {
+            padding-left: 7px + Theme.space-1;
+            spacing: Theme.space-1;
+            alignment: start;
+            if root.task.cancel-key != "": Button {
+                text: @tr("Cancel");
+                kind: ButtonKind.ghost;
+                clicked => { root.cancel(root.task.cancel-key); }
+            }
+            if root.task.folder != "": Button {
+                text: @tr("Show the file");
+                kind: ButtonKind.ghost;
+                clicked => { root.show-file(root.task.folder); }
+            }
+        }
+    }
+}
+
+/// The activity panel the title bar's status button drops: Now, Queued and
+/// Recent (this session's albums only) when they hold something, and Setup
+/// as one line at its foot, a warning only when a model is missing. Its
+/// Setup line opens the model list in place. Filled by
+/// `src/shell/activity.rs`.
+component ActivityDropdown inherits Rectangle {
+    in property <length> room: 600px;
+    callback close();
+    property <bool> models: Shell.activity-tab == "models";
+    property <bool> nothing: Shell.activity-running.length == 0
+        && Shell.activity-now.length == 0
+        && Shell.activity-queued.length == 0
+        && Shell.activity-recent.length == 0
+        && Shell.activity-finished.length == 0;
+    property <int> missing: max(0, Shell.activity-local-total - Shell.activity-local-ready)
+        + max(0, Shell.activity-vision-total - Shell.activity-vision-ready);
+    // Everything but the scrolled body: the padding, the head, and on
+    // Activity the hairline and the Setup line, with the gaps between.
+    property <length> chrome-height: 2 * Theme.space-2 + 28px
+        + (root.models ? Theme.space-1 : 1px + 26px + 3 * Theme.space-1);
+    height: min(root.room, root.chrome-height + body.preferred-height);
+    border-radius: Theme.radius-lg;
+    border-width: 1px;
+    border-color: Theme.border;
+    background: Theme.raised;
+    drop-shadow-blur: 24px;
+    drop-shadow-offset-y: 8px;
+    drop-shadow-color: #00000070;
+    accessible-role: groupbox;
+    accessible-label: root.models ? @tr("Setup") : @tr("Activity");
+    init => { fs.focus(); }
+    // Presses inside stay inside: the closing layer under the panel never
+    // sees them.
+    TouchArea { }
+    fs := FocusScope {
+        key-pressed(e) => {
+            if (e.text == Key.Escape) {
+                if (root.models) {
+                    Shell.activity-tab = "activity";
+                } else {
+                    root.close();
+                }
+                return accept;
+            }
+            return reject;
+        }
+    }
+    VerticalLayout {
+        padding: Theme.space-2;
+        spacing: Theme.space-1;
+        HorizontalLayout {
+            height: 28px;
+            padding-left: Theme.space-2;
+            spacing: Theme.space-1;
+            cross-axis-alignment: center;
+            if root.models: ActIconButton {
+                icon: @image-url("icons/chevron-left.svg");
+                label: @tr("Back to activity");
+                clicked => { Shell.activity-tab = "activity"; }
+            }
+            Text {
+                horizontal-stretch: 1;
+                text: root.models ? @tr("Setup") : @tr("Activity");
+                color: Theme.text;
+                font-size: Theme.font-sm;
+                font-weight: Theme.weight-semibold;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            ActIconButton {
+                icon: @image-url("icons/x.svg");
+                label: @tr("Close");
+                clicked => { root.close(); }
+            }
+        }
+        scroll := ScrollPane {
+            vertical-stretch: 1;
+            min-height: 0px;
+            gutter: self.band-width + Theme.space-1;
+            edge-fade: true;
+            fade-color: Theme.raised;
+            content-height: body.preferred-height;
+            content-width: self.visible-width;
+            Rectangle {
+                x: 0px;
+                y: 0px;
+                width: scroll.visible-width;
+                height: body.preferred-height;
+                background: transparent;
+                body := VerticalLayout {
+                    width: parent.width;
+                    spacing: Theme.space-3;
+                    alignment: start;
+                    if !root.models && root.nothing: VerticalLayout {
+                        padding-top: Theme.space-4;
+                        padding-bottom: Theme.space-4;
                         padding-left: Theme.space-2;
                         padding-right: Theme.space-2;
-                        spacing: 2px;
-                        HorizontalLayout {
-                            spacing: Theme.space-2;
-                            cross-axis-alignment: center;
-                            Rectangle {
-                                width: 7px;
-                                height: 7px;
-                                border-radius: 4px;
-                                background: Shell.activity-tone == "error" ? Theme.warn-red
-                                    : Shell.activity-tone == "warn" ? Theme.warn-yellow
-                                    : Shell.activity-tone == "busy" ? Theme.accent-text
-                                    : Theme.ok-green;
-                            }
-                            Text {
-                                // Said once, by the block's button.
-                                accessible-role: none;
-                                min-width: 0px;
-                                text: Shell.activity-label;
-                                color: Theme.text;
-                                font-size: Theme.font-sm;
-                                font-weight: Theme.weight-medium;
-                                vertical-alignment: center;
-                                overflow: elide;
-                                horizontal-stretch: 1;
-                            }
-                        Rectangle {
-                            width: 24px;
-                            height: 24px;
-                            border-radius: Theme.radius-sm;
-                            background: more-area.has-hover || more-fs.has-focus ? Theme.hover : transparent;
-                            border-width: more-fs.has-focus ? 2px : 0px;
-                            border-color: Theme.focus-ring;
-                            forward-focus: more-fs;
-                            more-fs := FocusScope {
-                                key-pressed(e) => {
-                                    if (e.text == " " || e.text == Key.Return) {
-                                        Shell.activity-open = !Shell.activity-open;
-                                        return accept;
-                                    }
-                                    return reject;
-                                }
-                            }
-                            accessible-role: button;
-                            accessible-label: @tr("Activity and setup");
-                            accessible-action-default => { Shell.activity-open = !Shell.activity-open; }
-                            Icon {
-                                source: @image-url("icons/ellipsis.svg");
-                                icon-size: 15px;
-                                tint: Theme.text-secondary;
-                                x: (parent.width - self.width) / 2;
-                                y: (parent.height - self.height) / 2;
-                            }
-                            more-area := TouchArea {
-                                mouse-cursor: MouseCursor.pointer;
-                                clicked => {
-                                    more-fs.focus();
-                                    Shell.activity-open = !Shell.activity-open;
-                                }
-                            }
+                        spacing: Theme.space-1;
+                        Text {
+                            text: @tr("Nothing running");
+                            color: Theme.text-secondary;
+                            font-size: Theme.font-sm;
+                            horizontal-alignment: center;
                         }
-                        }
-                        // The second line: the run's stage words and
-                        // counts, under the album word, then the run's
-                        // share as a thin bar (React's ActivityBlock).
-                        if Shell.activity-step != "": HorizontalLayout {
-                            spacing: Theme.space-2;
-                            Rectangle { width: 7px; background: transparent; }
-                            Text {
-                                accessible-role: none;
-                                min-width: 0px;
-                                horizontal-stretch: 1;
-                                text: Shell.activity-step;
-                                color: Theme.text-muted;
-                                font-size: Theme.font-xs;
-                                overflow: elide;
-                            }
-                        }
-                        if root.task-progress >= 0: HorizontalLayout {
-                            spacing: Theme.space-2;
-                            Rectangle { width: 7px; background: transparent; }
-                            Rectangle {
-                                horizontal-stretch: 1;
-                                height: 3px;
-                                border-radius: 2px;
-                                background: Theme.raised;
-                                clip: true;
-                                Rectangle {
-                                    // x: 0 - Slint centres a rectangle with no x,
-                                    // which made the bar grow from the middle out.
-                                    x: 0;
-                                    width: parent.width * root.task-progress / 100;
-                                    height: 100%;
-                                    background: Theme.accent-text;
-                                }
-                            }
+                        Text {
+                            text: @tr("Scans you start show here until Conrod closes.");
+                            color: Theme.text-muted;
+                            font-size: Theme.font-xs;
+                            horizontal-alignment: center;
+                            wrap: word-wrap;
                         }
                     }
-                }
-                // The expanded panel (React's ActivityBlock popover, drawn
-                // inline in the sidebar): Activity and Setup tabs, the
-                // running tasks with their controls, the Scans list, the
-                // finished history and the event log; Setup is model
-                // readiness. Filled by `src/shell/activity.rs`.
-                if Shell.activity-open: Rectangle {
-                    // Contents stay inside the panel's own bounds: the
-                    // tabs row at its head must elide into the panel, not
-                    // jut past its right edge at a narrow sidebar.
-                    clip: true;
-                    border-radius: Theme.radius-lg;
-                    border-width: 1px;
-                    border-color: Theme.border;
-                    background: Theme.raised;
-                    height: act-panel.preferred-height + 2 * Theme.space-3;
-                    act-panel := VerticalLayout {
-                        x: Theme.space-3;
-                        y: Theme.space-3;
-                        width: parent.width - 2 * Theme.space-3;
-                        spacing: Theme.space-2;
-                        // Compact status header row: keeps the Ready / tone
-                        // pill on its own line so the 2-tab switcher below gets
-                        // the full panel width and never crushes tab labels.
-                        HorizontalLayout {
-                            height: 20px;
-                            spacing: Theme.space-2;
-                            cross-axis-alignment: center;
-                            Rectangle {
-                                horizontal-stretch: 1;
-                                background: transparent;
-                            }
-                            Rectangle {
-                                min-width: 0px;
-                                height: 20px;
-                                border-radius: 10px;
-                                border-width: 1px;
-                                border-color: Shell.activity-pill-tone == "error" ? Theme.warn-red.mix(transparent, 0.5) : Theme.border;
-                                background: transparent;
-                                HorizontalLayout {
-                                    padding-left: Theme.space-2;
-                                    padding-right: Theme.space-2;
-                                    alignment: center;
-                                    Text {
-                                        min-width: 0px;
-                                        text: Shell.activity-pill-label;
-                                        color: Shell.activity-pill-tone == "error" ? Theme.warn-red
-                                            : Shell.activity-pill-tone == "warn" ? Theme.warn-yellow
-                                            : Shell.activity-pill-tone == "busy" ? Theme.accent-text
-                                            : Theme.ok-green;
-                                        font-size: Theme.font-xs;
-                                        vertical-alignment: center;
-                                        overflow: elide;
-                                    }
-                                }
-                            }
+                    if !root.models && Shell.activity-running.length + Shell.activity-now.length > 0: VerticalLayout {
+                        spacing: 2px;
+                        ActHead {
+                            title: @tr("Now");
+                            count: Shell.activity-running.length + Shell.activity-now.length;
                         }
-                        // Full-width equal-split 2-tab switcher (Activity / Setup).
-                        HorizontalLayout {
-                            height: 28px;
-                            spacing: Theme.space-1;
-                            cross-axis-alignment: center;
-                            Rectangle {
-                                horizontal-stretch: 1;
-                                min-width: 0px;
-                                height: 26px;
-                                border-radius: Theme.radius-sm;
-                                background: Shell.activity-tab == "activity" ? Theme.hover : transparent;
-                                accessible-role: tab;
-                                accessible-label: @tr("Activity");
-                                accessible-action-default => { Shell.activity-tab = "activity"; }
-                                HorizontalLayout {
-                                    padding-left: Theme.space-2;
-                                    padding-right: Theme.space-2;
-                                    spacing: 6px;
-                                    alignment: center;
-                                    cross-axis-alignment: center;
-                                    if Shell.activity-running.length > 0: Rectangle {
-                                        width: 6px;
-                                        height: 6px;
-                                        border-radius: 3px;
-                                        background: Theme.accent-text;
-                                    }
-                                    Text {
-                                        min-width: 0px;
-                                        text: @tr("Activity");
-                                        color: Shell.activity-tab == "activity" ? Theme.text : Theme.text-secondary;
-                                        font-size: Theme.font-sm;
-                                        font-weight: Shell.activity-tab == "activity" ? Theme.weight-medium : Theme.weight-regular;
-                                        vertical-alignment: center;
-                                        overflow: elide;
-                                    }
-                                }
-                                TouchArea {
-                                    mouse-cursor: MouseCursor.pointer;
-                                    clicked => { Shell.activity-tab = "activity"; }
-                                }
-                            }
-                            Rectangle {
-                                horizontal-stretch: 1;
-                                min-width: 0px;
-                                height: 26px;
-                                border-radius: Theme.radius-sm;
-                                background: Shell.activity-tab == "models" ? Theme.hover : transparent;
-                                accessible-role: tab;
-                                accessible-label: @tr("Setup");
-                                accessible-action-default => { Shell.activity-tab = "models"; }
-                                HorizontalLayout {
-                                    padding-left: Theme.space-2;
-                                    padding-right: Theme.space-2;
-                                    spacing: 6px;
-                                    alignment: center;
-                                    cross-axis-alignment: center;
-                                    Rectangle {
-                                        width: 6px;
-                                        height: 6px;
-                                        border-radius: 3px;
-                                        background: (Shell.activity-local-total > 0 && Shell.activity-local-ready < Shell.activity-local-total) || Shell.activity-vision-total > Shell.activity-vision-ready ? Theme.warn-yellow : Theme.ok-green;
-                                    }
-                                    Text {
-                                        min-width: 0px;
-                                        text: @tr("Setup");
-                                        color: Shell.activity-tab == "models" ? Theme.text : Theme.text-secondary;
-                                        font-size: Theme.font-sm;
-                                        font-weight: Shell.activity-tab == "models" ? Theme.weight-medium : Theme.weight-regular;
-                                        vertical-alignment: center;
-                                        overflow: elide;
-                                    }
-                                    if Shell.activity-local-total > 0: Text {
-                                        min-width: 0px;
-                                        text: Shell.activity-local-ready + "/" + Shell.activity-local-total;
-                                        color: Theme.text-dim;
-                                        font-size: Theme.font-xs;
-                                        vertical-alignment: center;
-                                    }
-                                }
-                                TouchArea {
-                                    mouse-cursor: MouseCursor.pointer;
-                                    clicked => { Shell.activity-tab = "models"; }
-                                }
-                            }
+                        for job in Shell.activity-now: ActJobRow {
+                            job: job;
+                            paused: Shell.activity-scan-paused;
+                            stopping: Shell.activity-stopping;
+                            parked: Shell.activity-parked;
+                            open => { root.close(); Shell.open-job(job.id); }
+                            pause => { Shell.activity-pause(); }
+                            resume => { Shell.activity-resume(); }
+                            stop => { Shell.activity-stop(); }
+                            cancel(key) => { Shell.activity-cancel(key); }
+                            resume-stage(stage) => { Shell.activity-resume-stage(stage); }
                         }
-                        if Shell.activity-tab == "activity": Flickable {
-                            width: 100%;
-                            height: min(act-body.preferred-height, 400px);
-                            interactive: true;
-                            act-body := VerticalLayout {
-                                width: parent.width;
-                                spacing: Theme.space-3;
-                                alignment: start;
-                                // Running tasks and their controls.
-                                if Shell.activity-running.length > 0: VerticalLayout {
-                                    width: 100%;
-                                    spacing: Theme.space-1;
-                                    HorizontalLayout {
-                                        width: 100%;
-                                        Text {
-                                            horizontal-stretch: 1;
-                                            text: @tr("Running");
-                                            color: Theme.text-muted;
-                                            font-size: Theme.font-xs;
-                                            font-weight: Theme.weight-medium;
-                                            vertical-alignment: center;
-                                        }
-                                        Text {
-                                            text: "" + Shell.activity-running.length;
-                                            color: Theme.text-dim;
-                                            font-size: Theme.font-xs;
-                                            vertical-alignment: center;
-                                        }
-                                    }
-                                    for task in Shell.activity-running: VerticalLayout {
-                                        width: 100%;
-                                        spacing: 2px;
-                                        HorizontalLayout {
-                                            width: 100%;
-                                            spacing: Theme.space-2;
-                                            cross-axis-alignment: center;
-                                            Text {
-                                                horizontal-stretch: 1;
-                                                text: task.label;
-                                                color: Theme.text;
-                                                font-size: Theme.font-xs;
-                                                font-weight: Theme.weight-medium;
-                                                vertical-alignment: center;
-                                                overflow: elide;
-                                            }
-                                            if task.cancel-key != "": Button {
-                                                text: @tr("Cancel");
-                                                kind: ButtonKind.ghost;
-                                                clicked => { Shell.activity-cancel(task.cancel-key); }
-                                            }
-                                            if task.cancel-key == "": Text {
-                                                text: task.state;
-                                                color: Theme.text-muted;
-                                                font-size: Theme.font-xs;
-                                                vertical-alignment: center;
-                                            }
-                                        }
-                                        if task.percent >= 0: Rectangle {
-                                            width: 100%;
-                                            height: 4px;
-                                            border-radius: 2px;
-                                            background: Theme.border;
-                                            clip: true;
-                                            Rectangle {
-                                                x: 0;
-                                                width: parent.width * task.percent / 100;
-                                                height: 100%;
-                                                background: task.state == "paused" ? Theme.warn-yellow : Theme.accent-text;
-                                            }
-                                        }
-                                        if task.meta != "": Text {
-                                            width: 100%;
-                                            text: task.meta;
-                                            color: Theme.text-muted;
-                                            font-size: Theme.font-xs;
-                                            wrap: word-wrap;
-                                        }
-                                    }
-                                    if Shell.activity-open-job-id >= 0: HorizontalLayout {
-                                        width: 100%;
-                                        spacing: Theme.space-1;
-                                        alignment: start;
-                                        Button {
-                                            text: Shell.activity-scan-paused ? @tr("Resume") : @tr("Pause");
-                                            kind: ButtonKind.ghost;
-                                            clicked => {
-                                                if (Shell.activity-scan-paused) { Shell.activity-resume(); }
-                                                else { Shell.activity-pause(); }
-                                            }
-                                        }
-                                        for parked in Shell.activity-parked: Button {
-                                            text: @tr("Resume") + " " + parked.label;
-                                            kind: ButtonKind.ghost;
-                                            clicked => { Shell.activity-resume-stage(parked.stage); }
-                                        }
-                                        Button {
-                                            text: Shell.activity-stopping ? @tr("Stopping…") : @tr("Stop scan");
-                                            kind: ButtonKind.ghost;
-                                            enabled: !Shell.activity-stopping;
-                                            clicked => { Shell.activity-stop(); }
-                                        }
-                                    }
-                                }
-                                // The albums: what runs now, what waits, and
-                                // the rest, each row with its album's name and
-                                // its state's word.
-                                VerticalLayout {
-                                    width: 100%;
-                                    spacing: Theme.space-1;
-                                    if Shell.activity-jobs.length == 0: Text {
-                                        width: 100%;
-                                        text: @tr("No albums yet. Import a folder to start one.");
-                                        color: Theme.text-muted;
-                                        font-size: Theme.font-xs;
-                                        wrap: word-wrap;
-                                    }
-                                    for job[at] in Shell.activity-jobs: VerticalLayout {
-                                        width: 100%;
-                                        spacing: 2px;
-                                        if at == 0 || Shell.activity-jobs[max(at - 1, 0)].section != job.section: HorizontalLayout {
-                                            width: 100%;
-                                            Text {
-                                                horizontal-stretch: 1;
-                                                text: job.section == "now" ? @tr("Now")
-                                                    : job.section == "queued" ? @tr("Queued")
-                                                    : @tr("Recent");
-                                                color: Theme.text-muted;
-                                                font-size: Theme.font-xs;
-                                                font-weight: Theme.weight-medium;
-                                                vertical-alignment: center;
-                                            }
-                                        }
-                                        HorizontalLayout {
-                                            width: 100%;
-                                            spacing: Theme.space-2;
-                                            cross-axis-alignment: center;
-                                            Rectangle {
-                                                horizontal-stretch: 1;
-                                                height: 20px;
-                                                background: transparent;
-                                                accessible-role: button;
-                                                accessible-label: job.label;
-                                                accessible-action-default => {
-                                                    Shell.activity-open = false;
-                                                    Shell.open-job(job.id);
-                                                }
-                                                HorizontalLayout {
-                                                    spacing: Theme.space-2;
-                                                    cross-axis-alignment: center;
-                                                    Text {
-                                                        horizontal-stretch: 1;
-                                                        text: job.label;
-                                                        color: Theme.text;
-                                                        font-size: Theme.font-xs;
-                                                        font-weight: Theme.weight-medium;
-                                                        vertical-alignment: center;
-                                                        overflow: elide;
-                                                    }
-                                                    if job.section != "now" && job.percent > 0 && job.percent < 100: Text {
-                                                        text: job.percent + "%";
-                                                        color: Theme.text-muted;
-                                                        font-size: Theme.font-xs;
-                                                        vertical-alignment: center;
-                                                    }
-                                                    Text {
-                                                        text: job.chip;
-                                                        color: job.tone == "bad" ? Theme.warn-red
-                                                            : job.tone == "warn" ? Theme.warn-yellow
-                                                            : job.tone == "accent" || job.tone == "caution" ? Theme.accent-text
-                                                            : job.tone == "ok" ? Theme.ok-green
-                                                            : Theme.text-muted;
-                                                        font-size: Theme.font-xs;
-                                                        vertical-alignment: center;
-                                                    }
-                                                }
-                                                TouchArea {
-                                                    mouse-cursor: MouseCursor.pointer;
-                                                    clicked => {
-                                                        Shell.activity-open = false;
-                                                        Shell.open-job(job.id);
-                                                    }
-                                                }
-                                            }
-                                            if job.active: Button {
-                                                text: Shell.activity-scan-paused ? @tr("Resume") : @tr("Pause");
-                                                kind: ButtonKind.ghost;
-                                                clicked => {
-                                                    if (Shell.activity-scan-paused) { Shell.activity-resume(); }
-                                                    else { Shell.activity-pause(); }
-                                                }
-                                            }
-                                            if job.active: Button {
-                                                text: Shell.activity-stopping ? @tr("Stopping…") : @tr("Stop");
-                                                kind: ButtonKind.ghost;
-                                                enabled: !Shell.activity-stopping;
-                                                clicked => { Shell.activity-stop(); }
-                                            }
-                                            if job.cancel-key != "": Button {
-                                                text: @tr("Cancel");
-                                                kind: ButtonKind.ghost;
-                                                clicked => { Shell.activity-cancel(job.cancel-key); }
-                                            }
-                                            if job.queued: Button {
-                                                text: @tr("Remove");
-                                                kind: ButtonKind.ghost;
-                                                clicked => { Shell.activity-unqueue(job.id); }
-                                            }
-                                        }
-                                        if job.section == "now" && job.percent >= 0: Rectangle {
-                                            width: 100%;
-                                            height: 4px;
-                                            border-radius: 2px;
-                                            background: Theme.border;
-                                            clip: true;
-                                            Rectangle {
-                                                x: 0;
-                                                width: parent.width * job.percent / 100;
-                                                height: 100%;
-                                                background: Theme.accent-text;
-                                            }
-                                        }
-                                        if job.meta != "": Text {
-                                            width: 100%;
-                                            text: job.meta;
-                                            color: Theme.text-muted;
-                                            font-size: Theme.font-xs;
-                                            wrap: word-wrap;
-                                        }
-                                        for parked in Shell.activity-parked: HorizontalLayout {
-                                            if job.active: Button {
-                                                text: @tr("Resume") + " " + parked.label;
-                                                kind: ButtonKind.ghost;
-                                                clicked => { Shell.activity-resume-stage(parked.stage); }
-                                            }
-                                        }
-                                    }
-                                }
-                                // Recent activity: the finished tasks, then
-                                // the event log inside it.
-                                VerticalLayout {
-                                    width: 100%;
-                                    spacing: Theme.space-1;
-                                    Rectangle {
-                                        width: 100%;
-                                        height: 22px;
-                                        background: transparent;
-                                        accessible-role: button;
-                                        accessible-label: @tr("Recent activity") + " (" + Shell.activity-finished.length + ")";
-                                        accessible-action-default => { Shell.activity-history-open = !Shell.activity-history-open; }
-                                        HorizontalLayout {
-                                            padding-left: 0px;
-                                            spacing: Theme.space-2;
-                                            cross-axis-alignment: center;
-                                            Text {
-                                                width: 12px;
-                                                text: Shell.activity-history-open ? "–" : "+";
-                                                color: Theme.text-secondary;
-                                                font-size: Theme.font-sm;
-                                                horizontal-alignment: center;
-                                                vertical-alignment: center;
-                                            }
-                                            Text {
-                                                text: @tr("Recent activity") + " (" + Shell.activity-finished.length + ")";
-                                                color: Theme.text-secondary;
-                                                font-size: Theme.font-xs;
-                                                font-weight: Theme.weight-medium;
-                                                vertical-alignment: center;
-                                            }
-                                        }
-                                        TouchArea {
-                                            mouse-cursor: MouseCursor.pointer;
-                                            clicked => { Shell.activity-history-open = !Shell.activity-history-open; }
-                                        }
-                                    }
-                                    if Shell.activity-history-open && Shell.activity-finished.length == 0: Text {
-                                        width: 100%;
-                                        text: @tr("Nothing finished yet");
-                                        color: Theme.text-muted;
-                                        font-size: Theme.font-xs;
-                                        wrap: word-wrap;
-                                    }
-                                    if Shell.activity-history-open: VerticalLayout {
-                                        width: 100%;
-                                        spacing: Theme.space-1;
-                                        for task in Shell.activity-finished: VerticalLayout {
-                                        width: 100%;
-                                        spacing: 1px;
-                                        HorizontalLayout {
-                                            width: 100%;
-                                            spacing: Theme.space-2;
-                                            cross-axis-alignment: center;
-                                            Text {
-                                                horizontal-stretch: 1;
-                                                text: task.label;
-                                                color: Theme.text;
-                                                font-size: Theme.font-xs;
-                                                font-weight: Theme.weight-medium;
-                                                vertical-alignment: center;
-                                                overflow: elide;
-                                            }
-                                            Text {
-                                                text: task.state;
-                                                color: task.state == "failed" ? Theme.warn-red : Theme.text-muted;
-                                                font-size: Theme.font-xs;
-                                                vertical-alignment: center;
-                                            }
-                                        }
-                                        if task.meta != "": Text {
-                                            width: 100%;
-                                            text: task.meta;
-                                            color: Theme.text-muted;
-                                            font-size: Theme.font-xs;
-                                            wrap: word-wrap;
-                                        }
-                                        if task.folder != "": Button {
-                                            text: @tr("Show the file");
-                                            kind: ButtonKind.ghost;
-                                            clicked => { Shell.activity-show-file(task.folder); }
-                                        }
-                                        }
-                                    }
-                                    if Shell.activity-history-open: VerticalLayout {
-                                        width: 100%;
-                                        spacing: Theme.space-1;
-                                        Rectangle {
-                                            width: 100%;
-                                            height: 20px;
-                                            background: transparent;
-                                            accessible-role: button;
-                                            accessible-label: @tr("Event log");
-                                            accessible-action-default => { Shell.activity-log-open = !Shell.activity-log-open; }
-                                            HorizontalLayout {
-                                                spacing: Theme.space-2;
-                                                cross-axis-alignment: center;
-                                                Text {
-                                                    width: 12px;
-                                                    text: Shell.activity-log-open ? "–" : "+";
-                                                    color: Theme.text-secondary;
-                                                    font-size: Theme.font-sm;
-                                                    horizontal-alignment: center;
-                                                    vertical-alignment: center;
-                                                }
-                                                Text {
-                                                    text: @tr("Event log");
-                                                    color: Theme.text-secondary;
-                                                    font-size: Theme.font-xs;
-                                                    vertical-alignment: center;
-                                                }
-                                            }
-                                            TouchArea {
-                                                mouse-cursor: MouseCursor.pointer;
-                                                clicked => { Shell.activity-log-open = !Shell.activity-log-open; }
-                                            }
-                                        }
-                                        if Shell.activity-log-open: Text {
-                                            width: 100%;
-                                            text: Shell.activity-log-text != "" ? Shell.activity-log-text : @tr("Nothing yet");
-                                            color: Theme.text-muted;
-                                            font-size: Theme.font-xs;
-                                            wrap: word-wrap;
-                                        }
-                                    }
-                                }
-                            }
+                        for task in Shell.activity-running: ActTaskRow {
+                            task: task;
+                            cancel(key) => { Shell.activity-cancel(key); }
+                            show-file(folder) => { Shell.activity-show-file(folder); }
                         }
-                        if Shell.activity-tab == "models": Flickable {
-                            width: 100%;
-                            height: min(act-setup.preferred-height, 400px);
-                            interactive: true;
-                            act-setup := VerticalLayout {
-                                width: parent.width;
-                                spacing: Theme.space-3;
-                                alignment: start;
+                    }
+                    if !root.models && Shell.activity-queued.length > 0: VerticalLayout {
+                        spacing: 2px;
+                        ActHead {
+                            title: @tr("Queued");
+                            count: Shell.activity-queued.length;
+                        }
+                        for job in Shell.activity-queued: ActJobRow {
+                            job: job;
+                            open => { root.close(); Shell.open-job(job.id); }
+                            unqueue => { Shell.activity-unqueue(job.id); }
+                            cancel(key) => { Shell.activity-cancel(key); }
+                        }
+                    }
+                    if !root.models && Shell.activity-recent.length + Shell.activity-finished.length > 0: VerticalLayout {
+                        spacing: 2px;
+                        ActHead {
+                            title: @tr("Recent");
+                            count: Shell.activity-recent.length + Shell.activity-finished.length;
+                            clearable: true;
+                            clear => { Shell.activity-clear-recent(); }
+                        }
+                        for job in Shell.activity-recent: ActJobRow {
+                            job: job;
+                            open => { root.close(); Shell.open-job(job.id); }
+                            dismiss => { Shell.activity-dismiss(job.id); }
+                        }
+                        for task in Shell.activity-finished: ActTaskRow {
+                            task: task;
+                            show-file(folder) => { Shell.activity-show-file(folder); }
+                        }
+                    }
+                    if root.models: VerticalLayout {
+                        padding-left: Theme.space-2;
+                        padding-right: Theme.space-2;
+                        spacing: Theme.space-3;
                                 VerticalLayout {
                                     width: 100%;
                                     spacing: Theme.space-1;
@@ -1643,10 +1202,348 @@ export component App inherits Window {
                                         }
                                     }
                                 }
+                    }
+                }
+            }
+        }
+        // Setup, one line: quiet while every model is in, a warning when
+        // one is missing. It opens the model list in place.
+        if !root.models: Rectangle {
+            height: 1px;
+            background: Theme.border;
+        }
+        if !root.models: Rectangle {
+            height: 26px;
+            border-radius: Theme.radius-sm;
+            background: setup-area.has-hover ? Theme.hover : transparent;
+            accessible-role: button;
+            accessible-label: setup-text.text;
+            accessible-action-default => { Shell.activity-tab = "models"; }
+            setup-area := TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => { Shell.activity-tab = "models"; }
+            }
+            HorizontalLayout {
+                padding-left: Theme.space-2;
+                padding-right: Theme.space-1;
+                spacing: Theme.space-2;
+                cross-axis-alignment: center;
+                Rectangle {
+                    width: 7px;
+                    height: 7px;
+                    border-radius: 4px;
+                    background: root.missing > 0 ? Theme.warn-yellow : Theme.ok-green;
+                }
+                setup-text := Text {
+                    horizontal-stretch: 1;
+                    accessible-role: none;
+                    text: Shell.activity-local-total == 0 ? @tr("Checking models…")
+                        : root.missing == 1 ? @tr("1 model missing")
+                        : root.missing > 1 ? @tr("{} models missing", root.missing)
+                        : @tr("Models ready");
+                    color: root.missing > 0 ? Theme.warn-yellow : Theme.text-muted;
+                    font-size: Theme.font-xs;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                Icon {
+                    source: @image-url("icons/chevron-right.svg");
+                    icon-size: 12px;
+                    tint: Theme.text-dim;
+                }
+            }
+        }
+    }
+}
+
+component EmptyStage inherits Rectangle {
+    in property <bool> open: true;
+    visible: root.open;
+    width: 100%;
+    height: 100%;
+    background: Theme.canvas;
+    EmptyState {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        icon: @image-url("icons/layout-grid.svg");
+        title: @tr("Nothing open");
+        text: @tr("Choose a page from the sidebar.");
+    }
+}
+
+export component App inherits Window {
+    title: AppState.title;
+    icon: @image-url("../icons/conrod.png");
+    // The window has no OS frame: the title strip, the window buttons and the
+    // resize border in `panel/titlebar.slint` are its chrome.
+    no-frame: true;
+    // No Slint resize border: `src/shell/chrome.rs` resizes from the edges
+    // itself, from the raw window events. The backend's own border stays on
+    // while maximized (over the window buttons' top edge) and keeps the edge
+    // it last saw until the pointer moves, so a click after a maximize or a
+    // snap could start a resize that never happens instead of reaching the
+    // button under it.
+    resize-border-width: 0px;
+    preferred-width: 1440px;
+    preferred-height: 920px;
+    min-width: 900px;
+    min-height: 620px;
+    background: Theme.canvas;
+    default-font-family: Theme.font-ui;
+    default-font-weight: Theme.weight-regular;
+    default-font-size: Theme.font-md;
+
+    // The title strip's path, from `src/navigation.rs`: Library ▸ Album ▸
+    // Photo, each word a link but the last.
+    in-out property <[Breadcrumb]> crumbs: [{
+        label: AppState.page == "kit" ? @tr("Control kit")
+            : AppState.page == "splash" ? @tr("Starting")
+            : AppState.page == "loupe-demo" ? @tr("Loupe")
+            : @tr("Library"),
+        clickable: false,
+        mono: false,
+    }];
+    // The dev slot's words and the running task's percent, filled by
+    // `src/main.rs`.
+    in-out property <string> dev-text: "";
+    in-out property <float> task-progress: -1;
+
+    // The Import sheet's own switch, mirrored so the shell's sheet
+    // bookkeeping follows whichever side closed it: the sheet's backdrop,
+    // Escape or Cancel sets `ImportState.open` false inside the sheet, and
+    // the shell's `sheet-import`/`sheet` must not keep claiming it (L36a).
+    in-out property <bool> import-open <=> ImportState.open;
+    changed import-open => {
+        if (!root.import-open) {
+            Shell.sheet-import = false;
+            if (Shell.sheet == "import") { Shell.sheet = ""; }
+        }
+    }
+
+    // The wizard draws its own plate (no kit Sheet), so its close neither
+    // asks for the root scope back nor clears `Shell.sheet` by itself: both
+    // are this window's bookkeeping.
+    in-out property <bool> wizard-open <=> Shell.sheet-wizard;
+    changed wizard-open => {
+        if (!root.wizard-open) {
+            if (Shell.sheet == "wizard") { Shell.sheet = ""; }
+            root.take_hotkeys();
+        }
+    }
+
+    // The actions the title strip and its resize border raise. The chrome
+    // functions in `src/shell/chrome.rs` answer the window ones; the window
+    // answers `crumb-clicked` and `close-window`'s quit itself.
+    callback crumb-clicked(int);
+    callback theme-toggled();
+    callback maximize-toggle();
+    callback minimise();
+    callback close-window();
+    /// A key the page and its sheets did not take: text, Ctrl/Cmd, Shift, Alt,
+    /// and whether the key is being held (`e.repeat`). The host asks
+    /// `src/hotkeys.rs` and sets `Shell.key-taken` when it answers.
+    callback hotkey(string, bool, bool, bool, bool);
+    /// A sheet's focus ring stepped past its tail (or before its head): the
+    /// host sends the Tab (or Shift+Tab) the ring asks for, as the kit
+    /// sheets' own hosts do.
+    callback sheet-stepped(int);
+
+    // The loupe demo page lives in the stage slot below, so
+    // the empty plate must not cover it either.
+    property <bool> no-slot: AppState.page != "library" && AppState.page != "review"
+        && AppState.page != "scan" && AppState.page != "identify"
+        && AppState.page != "known" && AppState.page != "benchmark"
+        && AppState.page != "settings" && AppState.page != "kit"
+        && AppState.page != "loupe-demo";
+    property <bool> in-album: AppState.page == "review" || AppState.page == "scan"
+        || AppState.page == "identify";
+    init => {
+        Shell.window-width = self.width;
+        Shell.window-height = self.height;
+        MenuFit.window-height = self.height;
+    }
+    /// The host gives the window's keys to the root scope once the window is
+    /// up. A page that owns keys (the grid, the loupe) focuses its own scope
+    /// afterwards and takes them from there; root still hears what it rejects.
+    public function take_hotkeys() {
+        hotkeys.focus();
+    }
+    /// The other half of that hand-over: a confirm already up was raised
+    /// before the window's first frame (a `--state confirm` snapshot), so the
+    /// sheet's `changed visible` had no change to see and its key scope never
+    /// took the keys. Escape was then swallowed by the runtime and the sheet
+    /// could not be put down from the keyboard. The host calls this once the
+    /// window is up. A prompt standing over it keeps the keys (its field owns
+    /// them, as `changed prompt-open` asks), so the confirm stands down.
+    public function retake-modal-keys() {
+        if (root.confirm-open && !root.prompt-open) {
+            modal-confirm.retake-keys();
+        }
+    }
+    changed width => {
+        Shell.window-width = self.width;
+    }
+    changed height => {
+        Shell.window-height = self.height;
+        MenuFit.window-height = self.height;
+    }
+
+    // Where the title strip's free area is, for `src/shell/chrome.rs`.
+    out property <length> strip-crumbs-x: title-strip.crumbs-x;
+    out property <length> strip-crumbs-end: title-strip.crumbs-end;
+    out property <length> strip-controls-x: title-strip.controls-x;
+
+    // The chrome, over every page.
+    title-strip := TitleBar {
+        y: 0;
+        width: parent.width;
+        crumbs: root.crumbs;
+        dev: AppState.dev;
+        dev-text: root.dev-text;
+        progress: root.task-progress;
+        status-label: Shell.activity-label;
+        status-step: Shell.activity-step;
+        status-tone: Shell.activity-tone;
+        status-open: Shell.activity-open;
+        status-clicked => { Shell.activity-open = !Shell.activity-open; }
+        crumb-clicked(index) => { root.crumb-clicked(index); }
+        theme-toggled => { root.theme-toggled(); }
+        maximize-toggle => { root.maximize-toggle(); }
+        minimise => { root.minimise(); }
+        close-window => { root.close-window(); }
+    }
+
+    // The shell: the sidebar, the stage and the Review inspector, with the
+    // filmstrip under them, all below the 40 px strip.
+    shell := VerticalLayout {
+        y: 40px;
+        width: parent.width;
+        height: parent.height - 40px;
+
+        HorizontalLayout {
+            spacing: 0px;
+
+            if Shell.side-live && !Shell.side-hidden: SidePane {
+                // Min 0 (and the width clamp): a pane restored wider than a
+                // small window can hold must shrink the pane, never push
+                // the inspector past the window's right edge (R4).
+                width: min(Shell.side-width, max(200px, Shell.window-width - 32px - 240px - Shell.insp-width));
+                title: @tr("Albums and filters");
+
+                // The screen's top slot is the screen's (Review's mode tabs,
+                // `ReviewSidebar.tsx:28-36`); the shell draws the album
+                // navigation around it.
+                if AppState.page == "review": Segmented {
+                    width: 100%;
+                    equal-width: true;
+                    label: @tr("View");
+                    options: ["grid", "loupe"];
+                    labels: [@tr("Grid"), @tr("Loupe")];
+                    tips: [@tr("Grid (G)"), @tr("Loupe (E)")];
+                    // Through the shell's own switch (`set-review-view` in
+                    // main.rs), so the layout mode and panes follow and
+                    // G/E stay live; `ReviewTopState.view` alone (the old
+                    // route) left the mode untouched and G dead.
+                    current <=> Shell.review-view;
+                    selected(option) => { Shell.set-review-view(option); }
+                }
+
+                // React's `.side-scroll`: the album navigation and, on
+                // Review, the filter sections below it share ONE scroll
+                // region, so the leftover height is never split between
+                // two stretch regions (that left a dead gap under the
+                // navigation and clipped the filters under the footer,
+                // R4). The footer below (activity, Import, Settings,
+                // Shortcuts) stays pinned (`.side-foot`), so every
+                // destination stays reachable at any window height.
+                side-scroll := ScrollPane {
+                    // The bar sits at the sidebar's outer edge; the boxes end
+                    // a gap before its track.
+                    gutter: self.band-width + Theme.space-2;
+                    edge-fade: true;
+                    fade-color: Theme.base;
+                    vertical-stretch: 1;
+                    min-height: 0px;
+                    // Said outright: the pane's reach (and so its edge fade and
+                    // its bar) comes from these, not from what the child asks.
+                    content-height: side-col.preferred-height;
+                    content-width: self.visible-width;
+                    Rectangle {
+                        x: 0px;
+                        y: 0px;
+                        width: side-scroll.visible-width;
+                        height: side-col.preferred-height;
+                        background: transparent;
+                        side-col := VerticalLayout {
+                            width: parent.width;
+                            spacing: 2px;
+                            SideRow {
+                                has-icon: true;
+                                icon: @image-url("icons/images.svg");
+                                label: @tr("All albums");
+                                note: "" + Shell.albums.length;
+                                active: AppState.page == "library";
+                                clicked => { Shell.set-page("library"); }
+                            }
+
+                            SideFold {
+                                title: @tr("Albums");
+                                count: Shell.albums.length;
+                                open: !Shell.albums-folded;
+                                toggled => { Shell.toggle-albums(); }
+                            }
+                            if !Shell.albums-folded: VerticalLayout {
+                                spacing: 0px;
+                                if Shell.albums.length == 0: Text {
+                                    height: 28px;
+                                    width: 100%;
+                                    text: @tr("No albums yet");
+                                    color: Theme.text-muted;
+                                    font-size: Theme.font-sm;
+                                    vertical-alignment: center;
+                                    horizontal-alignment: left;
+                                }
+                                for album in Shell.albums: SideRow {
+                                    dot: album.status;
+                                    label: album.label;
+                                    note: album.note;
+                                    active: root.in-album && Shell.job == album.id;
+                                    clicked => { Shell.open-job(album.id); }
+                                }
+                            }
+
+                            // The Library screen's Status filter (React's
+                            // `SideSection id="status"` in `Library.tsx`): one row per
+                            // bucket with its count, fed by the page controller.
+                            if AppState.page == "library" && LibraryState.has-albums: SideFold {
+                                title: @tr("Status");
+                                count: -1;
+                                open: !root.status-folded;
+                                toggled => { root.status-folded = !root.status-folded; }
+                            }
+                            if AppState.page == "library" && LibraryState.has-albums && !root.status-folded: VerticalLayout {
+                                spacing: 0px;
+                                for row in LibraryState.status-rows: SideRow {
+                                    label: row.label;
+                                    note: "" + row.count;
+                                    active: LibraryState.status == row.value;
+                                    clicked => { LibraryState.status-filter(row.value); }
+                                }
+                            }
+
+                            // The screen's filter slot (Review's facets,
+                            // L41): plain content inside this same scroll,
+                            // directly under the navigation, so scrolling
+                            // the sidebar reaches every section.
+                            if AppState.page == "review": ReviewFilters {
+                                width: 100%;
                             }
                         }
                     }
                 }
+
                 SideRow {
                     has-icon: true;
                     icon: @image-url("icons/plus.svg");
@@ -1909,6 +1806,23 @@ export component App inherits Window {
     // and the sheet's own cancel/start), so the sidebar button, Ctrl+I and a
     // folder drop all raise the same sheet. `--page import` keeps the demo
     // page's words in the visible condition.
+    // The activity panel, dropped from the title bar's status button. A
+    // press anywhere outside it closes it.
+    if Shell.activity-open: TouchArea {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        clicked => { Shell.activity-open = false; }
+    }
+    if Shell.activity-open: ActivityDropdown {
+        width: min(380px, root.width - 16px);
+        x: max(8px, title-strip.status-x + title-strip.status-width - self.width);
+        y: 40px + 4px;
+        room: root.height - 40px - 24px;
+        close => { Shell.activity-open = false; }
+    }
+
     ImportSheet {
         visible: AppState.page == "import" || ImportState.open;
     }

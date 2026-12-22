@@ -68,6 +68,12 @@ pub struct Ctl {
     /// Refetched rows landed: the jobs and model panels must follow them.
     jobs_ver: Cell<u64>,
     models_ver: Cell<u64>,
+    /// The albums that ran or waited since the app started: Recent lists
+    /// only these, so a restart opens on an empty history. A cleared or
+    /// dismissed album leaves the set.
+    session: RefCell<std::collections::HashSet<i64>>,
+    /// Finished tasks up to this id were cleared from Recent.
+    cleared_tasks: Cell<i64>,
     #[cfg(test)]
     publishes: Cell<u32>,
 }
@@ -85,6 +91,8 @@ pub fn install(app: &App, exec: Rc<RefCell<Option<Exec>>>) -> Rc<Ctl> {
         published: Cell::new(None),
         jobs_ver: Cell::new(0),
         models_ver: Cell::new(0),
+        session: RefCell::new(std::collections::HashSet::new()),
+        cleared_tasks: Cell::new(i64::MIN),
         #[cfg(test)]
         publishes: Cell::new(0),
     });
@@ -162,6 +170,46 @@ fn wire(ctl: &Rc<Ctl>) {
                         json!({ "jobId": job, "stage": stage.as_str(), "paused": false }),
                     );
                 }
+            });
+        }
+        {
+            let weak = weak.clone();
+            let ctl = ctl.clone();
+            shell.on_activity_dismiss(move |id| {
+                ctl.session.borrow_mut().remove(&(id as i64));
+                if let Some(app) = weak.upgrade() {
+                    ctl.published.set(None);
+                    ctl.publish(&app);
+                }
+            });
+        }
+        {
+            let weak = weak.clone();
+            let ctl = ctl.clone();
+            shell.on_activity_clear_recent(move || {
+                let Some(app) = weak.upgrade() else { return };
+                // What still runs or waits stays; the finished go.
+                let live: std::collections::HashSet<i64> = crate::job_board::states(&app)
+                    .iter()
+                    .filter(|state| {
+                        matches!(
+                            state.status,
+                            JobStatus::Running | JobStatus::Paused | JobStatus::Queued
+                        )
+                    })
+                    .map(|state| state.id)
+                    .collect();
+                ctl.session.borrow_mut().retain(|id| live.contains(id));
+                let newest = status_tasks(&app)
+                    .iter()
+                    .filter(|task| task.state != "running" && task.state != "paused")
+                    .map(|task| task.id)
+                    .max();
+                if let Some(newest) = newest {
+                    ctl.cleared_tasks.set(ctl.cleared_tasks.get().max(newest));
+                }
+                ctl.published.set(None);
+                ctl.publish(&app);
             });
         }
         {
@@ -404,13 +452,35 @@ impl Ctl {
         }
         shell.set_activity_running(model(running_rows));
 
-        // Scans group rows.
-        shell.set_activity_jobs(model(job_rows(app, &jobs, &states, &board, &tasks)));
+        // Scans group rows: what runs and waits, then this session's
+        // finished albums.
+        {
+            let mut session = self.session.borrow_mut();
+            for state in &states {
+                if matches!(
+                    state.status,
+                    JobStatus::Running | JobStatus::Paused | JobStatus::Queued
+                ) {
+                    session.insert(state.id);
+                }
+            }
+        }
+        let session = self.session.borrow().clone();
+        let rows = job_rows(app, &jobs, &states, &board, &tasks, &session);
+        let in_section = |name: &str| -> Vec<ActivityJobRow> {
+            rows.iter().filter(|row| row.section == name).cloned().collect()
+        };
+        shell.set_activity_now(model(in_section("now")));
+        shell.set_activity_queued(model(in_section("queued")));
+        shell.set_activity_recent(model(in_section("recent")));
+        shell.set_activity_jobs(model(rows));
 
         // Finished history, newest first, with failed-write folders.
+        let cleared = self.cleared_tasks.get();
         let mut finished: Vec<&Task> = tasks
             .iter()
             .filter(|task| task.state != "running" && task.state != "paused")
+            .filter(|task| task.id > cleared)
             .collect();
         finished.sort_by(|a, b| b.id.cmp(&a.id));
         shell.set_activity_finished(model(
@@ -905,6 +975,7 @@ fn job_rows(
     states: &[JobState],
     board: &JobContext,
     tasks: &[Task],
+    session: &std::collections::HashSet<i64>,
 ) -> Vec<ActivityJobRow> {
     let status = app.global::<Status>();
     let created = |id: i64| {
@@ -923,6 +994,7 @@ fn job_rows(
     let mut recent: Vec<&JobState> = states
         .iter()
         .filter(|state| !is_now(state) && state.status != JobStatus::Queued)
+        .filter(|state| session.contains(&state.id))
         .collect();
     recent.sort_by(|a, b| created(b.id).total_cmp(&created(a.id)));
     recent.truncate(RECENT_ALBUMS);

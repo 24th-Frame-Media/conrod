@@ -100,7 +100,7 @@ pub struct ShotLines {
 /// The camera line (body, lens, settings) and the date, from the frame's shot rows.
 /// A camera's name without the body serial some files append to the model
 /// ("Canon EOS R7 358034000852"): a trailing run of six or more digits.
-fn without_serial(camera: &str) -> String {
+pub(crate) fn without_serial(camera: &str) -> String {
     match camera.rsplit_once(' ') {
         Some((name, tail)) if tail.len() >= 6 && tail.bytes().all(|b| b.is_ascii_digit()) => {
             name.trim_end().to_string()

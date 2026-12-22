@@ -372,13 +372,18 @@ pub fn camera_rows(stats: Option<&ShootStats>) -> Vec<GearRow> {
     let Some(stats) = stats else {
         return Vec::new();
     };
-    gear_rows(
+    let mut rows = gear_rows(
         &stats.cameras,
         stats.most_used.camera.as_deref(),
         num(stats.frames.map(|frames| frames as f64)),
         stats.cameras.len(),
     )
-    .rows
+    .rows;
+    // The body's name, without the serial some files append to it.
+    for row in &mut rows {
+        row.name = crate::inspector::without_serial(&row.name);
+    }
+    rows
 }
 
 /// The lens rows, biggest first, each with its share of the frames.

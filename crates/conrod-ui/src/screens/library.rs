@@ -105,6 +105,9 @@ pub struct LibraryCtl {
     /// The index into `view::sort_options`.
     sort: Cell<usize>,
     cell: Cell<i64>,
+    /// The prefs file the size slider is kept in (`conrod.cell.albums`);
+    /// none in tests and demos.
+    prefs: RefCell<Option<Rc<RefCell<crate::prefs::Prefs>>>>,
     width: Cell<f64>,
     /// The page's own height (the window minus the title strip): the
     /// viewport arrow navigation reveals cards against.
@@ -165,6 +168,7 @@ impl LibraryCtl {
             search: RefCell::new(String::new()),
             sort: Cell::new(0),
             cell: Cell::new(view::DEFAULT_CELL),
+            prefs: RefCell::new(None),
             width: Cell::new(1440.0),
             height: Cell::new(0.0),
             attention_len: Cell::new(0),
@@ -1320,6 +1324,14 @@ impl LibraryCtl {
                     ctl.cell.set(cell);
                     ctl.publish_size();
                     ctl.request_covers();
+                    // Kept, so the library opens at the size it was left at.
+                    if let Some(prefs) = ctl.prefs.borrow().as_ref() {
+                        let mut prefs = prefs.borrow_mut();
+                        prefs.set_cell("albums", cell as f64);
+                        if let Err(error) = prefs.flush() {
+                            eprintln!("Conrod: saving the album card size: {error}");
+                        }
+                    }
                 });
             }
             {
@@ -1471,6 +1483,19 @@ impl LibraryCtl {
 /// with the real empty library and `attach` fills it — fixture albums are
 /// never actionable on a live page, before the engine lands or if the
 /// attach fails.
+/// Keep the size slider in `prefs`, and open at the size stored there.
+pub fn attach_prefs(ctl: &Rc<LibraryCtl>, prefs: Rc<RefCell<crate::prefs::Prefs>>) {
+    let stored = prefs.borrow().cell("albums");
+    let at = view::cell_index(stored.round() as i64);
+    *ctl.prefs.borrow_mut() = Some(prefs);
+    let cell = view::CELL_STEPS[at];
+    if cell != ctl.cell.get() {
+        ctl.cell.set(cell);
+        ctl.publish_size();
+        ctl.request_covers();
+    }
+}
+
 pub fn install(app: &App, state: Option<&str>, sheet: Option<&str>, demo: bool) -> Rc<LibraryCtl> {
     let ctl = LibraryCtl::new(app);
     LibraryCtl::wire(&ctl);

@@ -317,6 +317,12 @@ fn run() -> Result<(), String> {
         cli.sheet.as_deref(),
         library_demo,
     ));
+    if let Some(library) = &library {
+        screens::library::attach_prefs(
+            library,
+            std::rc::Rc::new(std::cell::RefCell::new(prefs::Prefs::in_root(&root))),
+        );
+    }
     // The Library statistics sheet (L49b) is part of the window from the start;
     // its engine arrives below.
     let global_stats = screens::global_stats::install(&app);
