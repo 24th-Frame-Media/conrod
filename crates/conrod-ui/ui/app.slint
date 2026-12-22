@@ -1021,6 +1021,27 @@ component ActivityDropdown inherits Rectangle {
                             cancel(key) => { Shell.activity-cancel(key); }
                             show-file(folder) => { Shell.activity-show-file(folder); }
                         }
+                        // A scan whose album's row has not been read yet
+                        // still pauses and stops from here.
+                        if Shell.activity-now.length == 0 && Shell.activity-open-job-id >= 0: HorizontalLayout {
+                            padding-left: 7px + Theme.space-1;
+                            spacing: Theme.space-1;
+                            alignment: start;
+                            Button {
+                                text: Shell.activity-scan-paused ? @tr("Resume") : @tr("Pause");
+                                kind: ButtonKind.ghost;
+                                clicked => {
+                                    if (Shell.activity-scan-paused) { Shell.activity-resume(); }
+                                    else { Shell.activity-pause(); }
+                                }
+                            }
+                            Button {
+                                text: Shell.activity-stopping ? @tr("Stopping…") : @tr("Stop");
+                                kind: ButtonKind.ghost;
+                                enabled: !Shell.activity-stopping;
+                                clicked => { Shell.activity-stop(); }
+                            }
+                        }
                     }
                     if !root.models && Shell.activity-queued.length > 0: VerticalLayout {
                         spacing: 2px;
@@ -1384,6 +1405,12 @@ export component App inherits Window {
     // picked is under it.
     property <string> place: AppState.page + "/" + Shell.job + "/" + Shell.review-view;
     changed place => { Shell.side-out = false; }
+    // The activity panel's key scope goes with it: hand the keys back, or
+    // the page's own (P, X, the arrows) stay dead until the next click.
+    property <bool> activity-up: Shell.activity-open;
+    changed activity-up => {
+        if (!root.activity-up) { ChromeKeys.sheet-closed(); }
+    }
     init => {
         Shell.window-width = self.width;
         Shell.window-height = self.height;
@@ -1419,6 +1446,7 @@ export component App inherits Window {
     out property <length> strip-crumbs-x: title-strip.crumbs-x;
     out property <length> strip-crumbs-end: title-strip.crumbs-end;
     out property <length> strip-controls-x: title-strip.controls-x;
+    out property <length> strip-lead-end: title-strip.lead-end;
 
     // The chrome, over every page.
     title-strip := TitleBar {

@@ -10,6 +10,7 @@
 // bar exactly like a row on any other tab.
 
 import { Theme } from "../../theme.slint";
+import { Chrome } from "../titlebar.slint";
 import {
     Button, ButtonKind, Select, Switch, TextField,
 } from "../../controls.slint";
@@ -77,6 +78,8 @@ export global AdvancedState {
 
     // Display
     callback theme-picked(string);
+    /// The window buttons: "auto", "windows", "kde" or "mac".
+    callback controls-picked(string);
     callback previews-toggled(bool);
     callback album-cell-picked(int);
     callback burst-cell-picked(int);
@@ -178,6 +181,19 @@ export component DisplayCard inherits TabCard {
             current: Theme.name;
             label: @tr("Theme");
             selected(option) => { AdvancedState.theme-picked(option); }
+        }
+    }
+    TabRow {
+        control-room: 340px;
+        label: @tr("Window buttons");
+        hint: @tr("The style of the minimise, maximise and close buttons. Automatic follows your system.");
+        PillOptions {
+            width: 340px;
+            options: ["auto", "windows", "kde", "mac"];
+            labels: [@tr("Automatic"), "Windows", "KDE", "macOS"];
+            current: Chrome.controls-choice;
+            label: @tr("Window buttons");
+            selected(option) => { AdvancedState.controls-picked(option); }
         }
     }
     TabRow {

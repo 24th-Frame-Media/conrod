@@ -1186,10 +1186,11 @@ mod tests {
         assert_eq!(finished.folder, "/photos");
         assert_eq!(finished.meta, "/photos/DSC_9.CR3: Permission denied");
         assert!(shell.get_activity_label().contains("Scanning") || shell.get_activity_tone() == "busy");
-        // Opening the panel draws its tabs and controls by name.
+        // Opening the panel draws its controls by name, the scan's own even
+        // before its album's row is read.
         shell.set_activity_open(true);
         settle(&app);
-        for label in ["Activity", "Setup", "Pause", "Stop scan"] {
+        for label in ["Activity", "Checking models…", "Pause", "Stop", "Cancel", "Show the file"] {
             assert!(
                 i_slint_backend_testing::ElementHandle::find_by_accessible_label(&app, label).count() > 0,
                 "no control named {label}"

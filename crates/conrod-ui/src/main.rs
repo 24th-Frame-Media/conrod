@@ -232,6 +232,7 @@ fn run() -> Result<(), String> {
         None => shell.borrow().prefs.theme(),
     };
     app.global::<Theme>().set_name(theme.into());
+    chrome::set_controls(&app, shell.borrow().prefs.get(chrome::CONTROLS_KEY));
     shell.borrow_mut().theme = theme.to_string();
     {
         let globals = app.global::<Shell>();
@@ -3049,6 +3050,10 @@ mod tests {
         let found = i_slint_backend_testing::ElementHandle::find_by_accessible_label(app, label)
             .next()
             .unwrap_or_else(|| panic!("no control named {label}"));
+        click_element(app, &found);
+    }
+
+    fn click_element(app: &App, found: &i_slint_backend_testing::ElementHandle) {
         let (at, size) = (found.absolute_position(), found.size());
         let position = LogicalPosition::new(at.x + size.width / 2.0, at.y + size.height / 2.0);
         for event in [
@@ -3508,7 +3513,11 @@ mod tests {
         let app = shell_window();
         screens::import::install(&app, None, false, None);
         assert!(!app.global::<ImportState>().get_open());
-        click_label(&app, "Import photos");
+        // The Library's own button has the same name.
+        let row = i_slint_backend_testing::ElementHandle::find_by_element_type_name(&app, "SideRow")
+            .find(|row| row.accessible_label().as_deref() == Some("Import photos"))
+            .expect("the sidebar's import row");
+        click_element(&app, &row);
         assert!(app.global::<Shell>().get_sheet_import());
         assert!(app.global::<ImportState>().get_open());
     }
@@ -3793,7 +3802,7 @@ mod tests {
             .collect();
         app.global::<Shell>().set_albums(model(rows));
         settle(&app);
-        for label in ["Shortcuts", "Activity and setup"] {
+        for label in ["Import photos", "Settings", "Shortcuts"] {
             let found =
                 i_slint_backend_testing::ElementHandle::find_by_accessible_label(&app, label)
                     .next()
@@ -3834,12 +3843,13 @@ mod tests {
         assert_eq!(app.global::<AppState>().get_page(), "library");
         press_key(&app, Key::Return);
         assert_eq!(app.global::<AppState>().get_page(), "settings");
-        // The activity block's "…" toggles by keyboard too.
+        // The title bar's status button opens the activity panel, which
+        // takes the keys: Escape puts it away.
         shell.invoke_set_page("library".into());
         settle(&app);
-        click_label(&app, "Activity and setup");
+        click_label(&app, &shell.get_activity_label());
         assert!(shell.get_activity_open());
-        press_key(&app, Key::Return);
+        press_key(&app, Key::Escape);
         assert!(!shell.get_activity_open());
     }
 
@@ -3974,6 +3984,32 @@ mod tests {
         assert!(!shell.get_activity_open());
         click_label(&app, "Bathurst");
         assert!(shell.get_activity_open(), "its main press opens the panel");
+    }
+
+    #[test]
+    fn a_small_window_floats_the_side_panes_and_keeps_the_docked_choice() {
+        let app = shell_window();
+        let shell = app.global::<Shell>();
+        shell.invoke_set_page("review".into());
+        settle(&app);
+        assert!(!shell.get_floating(), "1440 px seats both panes");
+        let docked = (shell.get_side_hidden(), shell.get_insp_hidden());
+
+        app.window().set_size(LogicalSize::new(900.0, 620.0));
+        shell.set_window_width(900.0);
+        settle(&app);
+        assert!(shell.get_floating());
+        assert!(!shell.get_side_out() && !shell.get_insp_out(), "both start tucked away");
+        shell.invoke_toggle_panel("side".into());
+        shell.invoke_toggle_panel("insp".into());
+        assert!(shell.get_side_out() && shell.get_insp_out());
+        shell.invoke_toggle_all();
+        assert!(!shell.get_side_out() && !shell.get_insp_out());
+        assert_eq!(
+            (shell.get_side_hidden(), shell.get_insp_hidden()),
+            docked,
+            "floating never touches the docked choice"
+        );
     }
 
     #[test]

@@ -2012,6 +2012,10 @@ mod tests {
     #[test]
     fn each_decide_and_tab_control_is_found_by_its_accessible_label() {
         let (app, _ctl) = install(review());
+        app.window().set_size(slint::LogicalSize::new(1440.0, 920.0));
+        app.window().dispatch_event(slint::platform::WindowEvent::PointerMoved {
+            position: slint::LogicalPosition::new(0.0, 0.0),
+        });
         for label in [
             "Keeper",
             "Reject",

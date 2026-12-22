@@ -114,6 +114,40 @@ pub fn install(app: &App) {
     }
 }
 
+/// The pref that names the window buttons' style.
+pub const CONTROLS_KEY: &str = "conrod-window-buttons";
+
+/// A stored or picked choice, `auto` for anything unknown.
+fn controls_choice(value: Option<&str>) -> &'static str {
+    match value {
+        Some("windows") => "windows",
+        Some("kde") => "kde",
+        Some("mac") => "mac",
+        _ => "auto",
+    }
+}
+
+/// The style a choice draws on `os` (`std::env::consts::OS`): automatic is
+/// the platform's own, and KDE's on Linux and the BSDs.
+fn controls_style(choice: &str, os: &str) -> &'static str {
+    match controls_choice(Some(choice)) {
+        "auto" => match os {
+            "windows" => "windows",
+            "macos" => "mac",
+            _ => "kde",
+        },
+        style => style,
+    }
+}
+
+/// Draw the window buttons `choice` asks for, and say so in Settings.
+pub fn set_controls(app: &App, choice: Option<&str>) {
+    let choice = controls_choice(choice);
+    let chrome = app.global::<Chrome>();
+    chrome.set_controls_choice(choice.into());
+    chrome.set_controls(controls_style(choice, std::env::consts::OS).into());
+}
+
 /// Flip the maximized state and report it to the strip, whoever asked: the
 /// middle window button or a double-click on the strip itself.
 ///
@@ -161,6 +195,8 @@ struct Frame {
     crumbs_x: f64,
     crumbs_end: f64,
     controls_x: f64,
+    /// Where leading window buttons (macOS's) end; 0 when they trail.
+    lead_end: f64,
 }
 
 /// What a left press does.
@@ -181,7 +217,7 @@ fn edge_at(pos: (f64, f64), f: &Frame) -> Option<slint::winit_030::winit::window
     let (x, y) = pos;
     let west = x < EDGE;
     let east = x >= f.width - EDGE;
-    let north = y < TOP_EDGE && x < f.controls_x;
+    let north = y < TOP_EDGE && x >= f.lead_end && x < f.controls_x;
     let south = y >= f.height - EDGE;
     let (near_w, near_e) = (x < CORNER, x >= f.width - CORNER);
     let (near_n, near_s) = (y < CORNER, y >= f.height - CORNER);
@@ -202,7 +238,7 @@ fn edge_at(pos: (f64, f64), f: &Frame) -> Option<slint::winit_030::winit::window
 fn on_free_strip(pos: (f64, f64), f: &Frame) -> bool {
     let (x, y) = pos;
     (0.0..STRIP).contains(&y)
-        && x >= 0.0
+        && x >= f.lead_end
         && (x < f.crumbs_x || (x >= f.crumbs_end && x < f.controls_x))
 }
 
@@ -268,6 +304,7 @@ fn frame(app: &App, window: &slint::winit_030::winit::window::Window) -> Frame {
         crumbs_x: app.get_strip_crumbs_x() as f64,
         crumbs_end: app.get_strip_crumbs_end() as f64,
         controls_x: app.get_strip_controls_x() as f64,
+        lead_end: app.get_strip_lead_end() as f64,
     }
 }
 
@@ -630,6 +667,7 @@ mod tests {
             crumbs_x: 126.0,
             crumbs_end: 300.0,
             controls_x: 1252.0,
+            lead_end: 0.0,
         }
     }
 
@@ -670,6 +708,65 @@ mod tests {
         assert_eq!(press_at((1265.0, 20.0), &f), Press::Pass, "the theme button");
         assert_eq!(press_at((1400.0, 20.0), &f), Press::Pass, "Close");
         assert_eq!(press_at((700.0, 41.0), &f), Press::Pass, "below the strip");
+    }
+
+    /// macOS's buttons lead the strip: a press on them is theirs, and the
+    /// top edge over them too.
+    #[test]
+    fn leading_buttons_keep_their_presses() {
+        use super::{press_at, Press};
+        let f = super::Frame { lead_end: 68.0, crumbs_x: 190.0, controls_x: 1300.0, ..frame(false) };
+        assert_eq!(press_at((20.0, 20.0), &f), Press::Pass, "Close");
+        assert_eq!(press_at((40.0, 1.0), &f), Press::Pass, "Minimise's top edge");
+        assert_eq!(press_at((100.0, 20.0), &f), Press::Move, "the brand");
+    }
+
+    #[test]
+    fn automatic_window_buttons_follow_the_platform() {
+        use super::controls_style;
+        assert_eq!(controls_style("auto", "windows"), "windows");
+        assert_eq!(controls_style("auto", "macos"), "mac");
+        assert_eq!(controls_style("auto", "linux"), "kde");
+        assert_eq!(controls_style("nonsense", "linux"), "kde");
+        assert_eq!(controls_style("windows", "linux"), "windows");
+    }
+
+    /// Every style draws the three buttons where a press reaches them, the
+    /// macOS ones at the left with Close first.
+    #[test]
+    fn every_button_style_answers_its_presses() {
+        use i_slint_backend_testing::ElementHandle;
+        use slint::platform::{PointerEventButton, WindowEvent};
+        use slint::LogicalPosition;
+        use std::{cell::Cell, rc::Rc};
+
+        let app = crate::testing::window();
+        let closed = Rc::new(Cell::new(0));
+        let count = closed.clone();
+        app.on_close_window(move || count.set(count.get() + 1));
+        for (round, style) in ["windows", "kde", "mac"].into_iter().enumerate() {
+            super::set_controls(&app, Some(style));
+            let centre = |label: &str| {
+                let item = ElementHandle::find_by_accessible_label(&app, label).next().unwrap();
+                let (at, size) = (item.absolute_position(), item.size());
+                LogicalPosition::new(at.x + size.width / 2.0, at.y + size.height / 2.0)
+            };
+            let (close, minimise, maximise) = (centre("Close"), centre("Minimise"), centre("Maximise"));
+            if style == "mac" {
+                assert!(close.x < minimise.x && minimise.x < maximise.x && maximise.x < 80.0);
+            } else {
+                assert!(minimise.x < maximise.x && maximise.x < close.x && minimise.x > 700.0);
+            }
+            let button = PointerEventButton::Left;
+            for event in [
+                WindowEvent::PointerMoved { position: close },
+                WindowEvent::PointerPressed { position: close, button },
+                WindowEvent::PointerReleased { position: close, button },
+            ] {
+                app.window().dispatch_event(event);
+            }
+            assert_eq!(closed.get(), round + 1, "{style}: Close took the press");
+        }
     }
 
     /// Two quick, close presses are a double-click; slow or far ones are not.

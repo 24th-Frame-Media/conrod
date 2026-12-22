@@ -661,6 +661,15 @@ fn wire_advanced(app: &App, ctl: &Rc<RefCell<Extra>>) {
     {
         let ctl = ctl.clone();
         let weak = app.as_weak();
+        state.on_controls_picked(move |choice| {
+            let Some(app) = weak.upgrade() else { return };
+            crate::chrome::set_controls(&app, Some(choice.as_str()));
+            save_pref(&ctl, crate::chrome::CONTROLS_KEY, choice.as_str());
+        });
+    }
+    {
+        let ctl = ctl.clone();
+        let weak = app.as_weak();
         state.on_previews_toggled(move |on| {
             if let Some(app) = weak.upgrade() {
                 app.global::<AdvancedState>().set_manage_previews(on);
