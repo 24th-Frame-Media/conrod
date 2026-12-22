@@ -295,16 +295,7 @@ fn scanned(state: &State) -> bool {
 /// React's `decisionOf` (`stacks.mjs:9-14`). `conrod-view` has no per-frame
 /// port of it yet; the four lines live here until it does.
 fn undecided(frame: &ReviewFrame, facts: &HashMap<i64, ReviewFrameFacts>) -> bool {
-    if frame.rejected != 0 {
-        return false;
-    }
-    if frame.picked != 0 {
-        return false;
-    }
-    !facts
-        .get(&frame.id)
-        .map(|fact| fact.cull.is_some())
-        .unwrap_or(false)
+    conrod_view::stacks::decision_of(frame, facts.get(&frame.id)) == "undecided"
 }
 
 // ---- the primary action ---------------------------------------------------

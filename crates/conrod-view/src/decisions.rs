@@ -7,7 +7,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::i18n::t;
-use crate::stacks::decision_of;
+use crate::stacks::{is_rejected, FrameFact};
 use crate::types::Frame;
 
 /// The mark values a decision sends to `mark`.
@@ -114,38 +114,38 @@ pub struct DecisionCounts {
     pub total: i64,
 }
 
-pub fn decision_counts(
+pub fn decision_counts<F: FrameFact>(
     frames: &[Frame],
     keepers: Option<&HashSet<i64>>,
-    facts: Option<&HashMap<i64, DecisionFact>>,
+    facts: Option<&HashMap<i64, F>>,
 ) -> DecisionCounts {
     decision_counts_iter(frames.iter(), keepers, facts)
 }
 
 /// [`decision_counts`] over frames already borrowed in place, so a caller
 /// that only counts (the Show chips) never clones them to ask.
-pub fn decision_counts_refs(
+pub fn decision_counts_refs<F: FrameFact>(
     frames: &[&Frame],
     keepers: Option<&HashSet<i64>>,
-    facts: Option<&HashMap<i64, DecisionFact>>,
+    facts: Option<&HashMap<i64, F>>,
 ) -> DecisionCounts {
     decision_counts_iter(frames.iter().copied(), keepers, facts)
 }
 
-fn decision_counts_iter<'a>(
+fn decision_counts_iter<'a, F: FrameFact>(
     frames: impl Iterator<Item = &'a Frame>,
     keepers: Option<&HashSet<i64>>,
-    facts: Option<&HashMap<i64, DecisionFact>>,
+    facts: Option<&HashMap<i64, F>>,
 ) -> DecisionCounts {
     let mut kept = 0;
     let mut rejected = 0;
     let mut total = 0;
     for frame in frames {
         total += 1;
-        if keepers.is_some_and(|keepers| keepers.contains(&frame.id)) {
-            kept += 1;
-        } else if decision_of(frame, facts.and_then(|facts| facts.get(&frame.id))) == "rejected" {
+        if is_rejected(frame, facts.and_then(|facts| facts.get(&frame.id))) {
             rejected += 1;
+        } else if keepers.is_some_and(|keepers| keepers.contains(&frame.id)) {
+            kept += 1;
         }
     }
     DecisionCounts {
@@ -343,5 +343,62 @@ mod tests {
             decision_counts(&[], Some(&keepers), Some(&facts)),
             DecisionCounts::default()
         );
+    }
+    fn culled(id: i64, picked: i64, manual_stars: Option<i64>) -> Frame {
+        Frame {
+            id,
+            picked,
+            manual_stars,
+            ..Frame::default()
+        }
+    }
+
+    #[test]
+    fn an_engine_culled_frame_counts_as_rejected_never_as_keeper_or_undecided() {
+        // 1: culled; 2: culled but hand-picked; 3: culled but hand-rated;
+        // 4: culled and also the engine's suggested pick; 5: plain; 6: hand reject.
+        let frames = [
+            culled(1, 0, None),
+            culled(2, 1, None),
+            culled(3, 0, Some(3)),
+            culled(4, 0, None),
+            culled(5, 0, None),
+            Frame {
+                rejected: 1,
+                ..culled(6, 0, None)
+            },
+        ];
+        let cull = |pick| DecisionFact {
+            pick,
+            cull: Some("obstructed".into()),
+        };
+        let facts = HashMap::from([(1, cull(false)), (2, cull(false)), (3, cull(false)), (4, cull(true))]);
+        // The keeper set as `keeper_ids` would build it from the same facts.
+        let keepers = crate::stacks::keeper_ids(&frames, &facts);
+        assert!(keepers.contains(&2), "a hand pick is a keeper");
+        assert!(!keepers.contains(&1) && !keepers.contains(&4));
+        let counts = decision_counts(&frames, Some(&keepers), Some(&facts));
+        assert_eq!(counts.rejected, 3, "frames 1, 4 and 6");
+        assert_eq!(counts.keepers, 1, "the hand-picked culled frame");
+        assert_eq!(counts.undecided, 2, "the hand-rated and the plain frame");
+        assert_eq!(counts.keepers + counts.rejected + counts.undecided, counts.total);
+        // Without the facts the culls are invisible: this was the live bug.
+        let blind = decision_counts(&frames, Some(&keepers), None::<&HashMap<i64, DecisionFact>>);
+        assert_eq!(blind.rejected, 1);
+    }
+
+    #[test]
+    fn a_frame_in_the_keeper_set_but_rejected_is_counted_once_as_rejected() {
+        let frames = [culled(1, 0, None)];
+        let facts = HashMap::from([(
+            1,
+            DecisionFact {
+                pick: true,
+                cull: Some("soft".into()),
+            },
+        )]);
+        let keepers = HashSet::from([1]);
+        let counts = decision_counts(&frames, Some(&keepers), Some(&facts));
+        assert_eq!((counts.keepers, counts.rejected, counts.undecided), (0, 1, 0));
     }
 }

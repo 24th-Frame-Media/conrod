@@ -31,18 +31,25 @@ impl FrameFact for DecisionFact {
     }
 }
 
+/// The one "rejected" predicate: a hand reject, or an engine cull that no hand
+/// pick and no hand rating overrides. The card pill, the inspector, the Show
+/// counts and the Show filters all ask this.
+pub fn is_rejected<F: FrameFact + ?Sized>(frame: &Frame, fact: Option<&F>) -> bool {
+    frame.rejected != 0
+        || (frame.picked == 0
+            && frame.manual_stars.is_none()
+            && fact.and_then(|fact| fact.cull()).is_some())
+}
+
 /// A fact's cull beats nothing by hand; the manual flags win first.
 pub fn decision_of<F: FrameFact + ?Sized>(frame: &Frame, fact: Option<&F>) -> &'static str {
-    if frame.rejected != 0 {
-        return "rejected";
+    if is_rejected(frame, fact) {
+        "rejected"
+    } else if frame.picked != 0 {
+        "picked"
+    } else {
+        "undecided"
     }
-    if frame.picked != 0 {
-        return "picked";
-    }
-    if fact.and_then(|fact| fact.cull()).is_some() {
-        return "rejected";
-    }
-    "undecided"
 }
 
 /// A burst's keeper frames: the ones picked by hand if any, else the engine's
