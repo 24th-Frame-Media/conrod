@@ -1061,7 +1061,11 @@ impl InspectorCtl {
         let excluded = frame_excluded(&frame, &dets);
 
         ui.set_has_frame(true);
-        ui.set_title(car_title(facts, &file).into());
+        let title = car_title(facts, &file);
+        // With no subject read the title is the file's name already: the
+        // line under it then says only where the frame sits.
+        let file_shown = title == file;
+        ui.set_title(title.into());
         ui.set_title_tip(frame.path.clone().into());
         ui.set_detail(car_detail(facts).into());
         let colour = car_colour(facts);
@@ -1086,20 +1090,23 @@ impl InspectorCtl {
         )));
         ui.set_file_line(
             if position.is_empty() {
-                file.clone()
+                if file_shown { String::new() } else { file.clone() }
+            } else if file_shown {
+                position.clone()
             } else {
                 format!("{file} · {position}")
             }
             .into(),
         );
-        let shot_line = [shot.camera.is_empty(), shot.settings.is_empty()]
-            .iter()
-            .zip([&shot.camera, &shot.settings])
-            .filter(|(empty, _)| !**empty)
-            .map(|(_, value)| value.as_str())
-            .collect::<Vec<_>>()
-            .join(" · ");
-        ui.set_shot_line(shot_line.into());
+        // The camera and lens on one line; the settings as their own chips.
+        ui.set_shot_line(shot.camera.clone().into());
+        let shot_facts: Vec<slint::SharedString> = shot
+            .settings
+            .split(" · ")
+            .filter(|fact| !fact.is_empty())
+            .map(Into::into)
+            .collect();
+        ui.set_shot_facts(slint::ModelRc::new(VecModel::from(shot_facts)));
         ui.set_taken_line(shot.taken.clone().into());
         ui.set_status(
             if frame.status != "done" {
@@ -1892,7 +1899,7 @@ mod tests {
         assert_eq!(rows.row_data(0).unwrap().label.as_str(), "Size");
         assert_eq!(rows.row_data(0).unwrap().value.as_str(), "6000 × 4000");
         assert_eq!(rows.row_data(1).unwrap().value.as_str(), "0.500");
-        assert_eq!(rows.row_data(2).unwrap().value.as_str(), "0");
+        assert_eq!(rows.row_data(2).unwrap().value.as_str(), "5 frames");
         assert_eq!(ui.get_classifier_line().as_str(), "");
     }
 
@@ -2440,7 +2447,10 @@ mod tests {
         // Frame 10 has no detection of its own: its head falls back to the
         // file name. The first album's #17 must not come back either.
         assert_eq!(ui.get_title().as_str(), "IMG_4209.CR3");
-        assert!(ui.get_file_line().as_str().contains("IMG_4209.CR3"));
+        assert!(
+            !ui.get_file_line().as_str().contains("IMG_4209.CR3"),
+            "the file's name is the title already, not said twice"
+        );
     }
 
     /// The pane puts its loading plate up while the read it waits for is out,

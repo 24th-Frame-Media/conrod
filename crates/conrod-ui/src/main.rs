@@ -697,11 +697,11 @@ fn run() -> Result<(), String> {
                             images::warm::install(
                                 move |id| cached.preview_path_cached(id).is_some(),
                                 move |id| make.preview_path(id).is_some_and(|path| path.is_file()),
-                                move |id| {
+                                move |id, made| {
                                     let weak = weak.clone();
                                     let _ = slint::invoke_from_event_loop(move || {
                                         if let Some(app) = weak.upgrade() {
-                                            frame_warmed(&app, id);
+                                            frame_warmed(&app, id, made);
                                         }
                                     });
                                 },
@@ -1126,10 +1126,11 @@ fn run() -> Result<(), String> {
     Ok(())
 }
 
-/// A warmed view file landed: re-open the frame in whichever viewer still
-/// shows it, replacing the thumbnail fallback with the sharp view.
-fn frame_warmed(app: &App, id: i64) {
-    screens::loupe_ctl::frame_warmed(app, id);
+/// A warm ended: re-open the frame in whichever viewer still shows it,
+/// replacing the thumbnail fallback with the sharp view, or stop waiting for
+/// one that could not be made.
+fn frame_warmed(app: &App, id: i64, made: bool) {
+    screens::loupe_ctl::frame_warmed(app, id, made);
 }
 
 // ── The shell's state and its helpers ──────────────────────────────
@@ -2541,7 +2542,6 @@ fn install_hotkeys(app: &App, shell: Rc<RefCell<ShellState>>) {
                 let loupe = app.global::<LoupeState>();
                 match key {
                     hotkeys::LoupeKey::Boxes => loupe.invoke_toggle_boxes(),
-                    hotkeys::LoupeKey::Labels => loupe.invoke_toggle_labels(),
                 }
             }
             // The Review surface's own verbs: forwarded with the row's name and
@@ -2722,9 +2722,9 @@ fn step_size(app: &App, shell: &Rc<RefCell<ShellState>>, page: &str, view: &str,
     };
     let index = {
         let mut state = shell.borrow_mut();
-        let width = conrod_view::layout::step_cell(state.prefs.cell(kind), delta as f64);
+        let width = conrod_view::layout::step_cell(kind, state.prefs.cell(kind), delta as f64);
         state.prefs.set_cell(kind, width);
-        conrod_view::layout::cell_index(width)
+        conrod_view::layout::cell_index(kind, width)
     };
     if library {
         app.global::<LibraryState>()
@@ -3430,9 +3430,13 @@ mod tests {
         // album 1, and none of album 2's selection, undo history or feed
         // survives.
         let ui = app.global::<InspectorState>();
+        // The file's name is the title when no car was read, else the line
+        // under it: either way the pane names the frame once.
         assert!(
-            ui.get_file_line().as_str().contains("IMG_0042.CR3"),
-            "the pane still names album 2's frame: {}",
+            ui.get_title().as_str().contains("IMG_0042.CR3")
+                || ui.get_file_line().as_str().contains("IMG_0042.CR3"),
+            "the pane still names album 2's frame: {} / {}",
+            ui.get_title().as_str(),
             ui.get_file_line().as_str()
         );
         // Back to Library through the shell, then the other album's card: a
@@ -3448,8 +3452,10 @@ mod tests {
         assert_eq!(loupe.get_caption(), "IMG_0051.CR3", "the loupe followed");
         assert_eq!(strip_ids(&loupe), [51, 52, 53], "the strip walks album 1 only");
         assert!(
-            ui.get_file_line().as_str().contains("IMG_0051.CR3"),
-            "the pane followed the album: {}",
+            ui.get_title().as_str().contains("IMG_0051.CR3")
+                || ui.get_file_line().as_str().contains("IMG_0051.CR3"),
+            "the pane followed the album: {} / {}",
+            ui.get_title().as_str(),
             ui.get_file_line().as_str()
         );
         assert_eq!(

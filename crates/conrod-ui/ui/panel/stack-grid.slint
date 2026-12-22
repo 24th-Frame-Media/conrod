@@ -380,7 +380,7 @@ component StackExpanded inherits Rectangle {
 /// The stack grid: the window of cards, the open stack's drawer under its row,
 /// the scroll band, and the keys.
 export component StackGrid inherits Rectangle {
-    background: Theme.sheet;
+    background: Theme.canvas;
     /// This is the page on screen: only then are the keys the grid's, so a
     /// hidden stacks page never takes the focus from another page's grid.
     in property <bool> active: false;

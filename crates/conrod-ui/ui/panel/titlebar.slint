@@ -2,14 +2,15 @@
 // Adapted from greycard crates/greycard-slint/ui/app.slint @0f3e037
 
 // The frameless window's chrome: a 40 px title strip over the surface tone,
-// the resize border round the window, and the state the shell writes into it.
+// and the state the shell writes into it.
 //
 // The strip mirrors the React window's `.topbar` (frontend/src/components/
 // TitleBar.tsx and styles/base.css): the brand mark and wordmark, an optional
 // dev cluster, the breadcrumbs, the theme toggle and the window controls, with
-// the running task's hairline along the bottom edge. Every part that is not a
-// control drags the window; a double-click on the strip toggles maximize
-// (watched for in `src/shell/chrome.rs`).
+// the running task's hairline along the bottom edge. The free strip (not a
+// crumb, not a control) drags the window and a double-click on it toggles
+// maximize; the window's edges resize it. Both are handled from the raw
+// window events in `src/shell/chrome.rs`, using the geometry exported below.
 //
 // `Chrome.maximized` is kept current by `src/shell/chrome.rs`, whose resize and
 // maximize handlers read the winit window back after each change.
@@ -44,6 +45,12 @@ export component TitleBar inherits Rectangle {
     /// The running task's percentage, 0 to 100; below 0 hides the hairline.
     in property <float> progress: -1;
     in-out property <bool> maximized <=> Chrome.maximized;
+    /// The strip's free area, for the press that moves the window
+    /// (`src/shell/chrome.rs`): everything left of `crumbs-x`, and from
+    /// `crumbs-end` up to `controls-x`, where the theme button starts.
+    out property <length> crumbs-x: crumbs-area.x;
+    out property <length> crumbs-end: crumbs-area.x + min(crumbs-row.preferred-width, crumbs-area.width);
+    out property <length> controls-x: theme-button.x;
 
     callback crumb-clicked(int);
     callback theme-toggled();
@@ -65,22 +72,12 @@ export component TitleBar inherits Rectangle {
         background: Theme.surface;
     }
 
-    // The strip's free area: press and drag moves the window, as a native
-    // title bar does. Controls declared after it take their own presses first.
-    //
-    // This must be a `WindowMoveArea`, not a TouchArea calling a drag on the
-    // press (L73): a TouchArea grabs the mouse on press, and on Wayland the
-    // compositor's move grab takes the pointer device away from the surface
-    // (xdg-shell: it loses the device focus, with no guarantee of return), so
-    // the button release never arrives, the grab never clears, and every
-    // later press anywhere routes back here and drags instead of reaching a
-    // control. `WindowMoveArea` does not grab: a plain press is passed on,
-    // and the move starts only once the pointer travels past its threshold.
-    // The strip's double-click maximize is watched for in `chrome.rs`.
-    WindowMoveArea {
-        width: 100%;
-        height: 100%;
-    }
+    // The strip's free area moves the window, but not from here: a press on
+    // it is taken in `src/shell/chrome.rs` from the raw window events, before
+    // Slint sees it, and starts the compositor move at once. Nothing in Slint
+    // ever holds the press, so the release a Wayland move grab swallows
+    // cannot leave a grab behind (L73), and a quick drag cannot slip off the
+    // strip before a threshold is crossed (the `WindowMoveArea` failure).
 
     // The development marker, the 2 px amber line React gives the top edge.
     Rectangle {
@@ -156,7 +153,7 @@ export component TitleBar inherits Rectangle {
         width: max(0px, parent.width - 188px - 16px - self.x);
         height: 100%;
         clip: true;
-        HorizontalLayout {
+        crumbs-row := HorizontalLayout {
             width: 100%;
             height: 100%;
             spacing: 0px;

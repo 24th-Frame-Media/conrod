@@ -3793,8 +3793,15 @@ impl Desktop {
                 .query_row("SELECT path FROM images WHERE id=?", [image], |r| r.get(0))
                 .map_err(err)?;
             let raw = conrod_io::raw::read(Path::new(&path))?;
-            let rgb = Rgb::decode_jpeg(&raw.preview, 1)?.orient(raw.orientation);
-            save_jpeg(&rgb, &output)?;
+            if matches!(raw.orientation, 3 | 6 | 8) || !raw.preview.starts_with(&[0xFF, 0xD8]) {
+                let rgb = Rgb::decode_jpeg(&raw.preview, 1)?.orient(raw.orientation);
+                save_jpeg(&rgb, &output)?;
+            } else {
+                // An upright frame's embedded JPEG is the view as it is:
+                // written whole, it skips a full decode and re-encode, the
+                // most of the wait for a frame opened before it was warmed.
+                save_bytes(&raw.preview, &output)?;
+            }
             task.finish();
         }
         Ok(json!(output))
@@ -3900,6 +3907,31 @@ pub(crate) fn insert_subject(
 ) -> Result<()> {
     db.execute("INSERT INTO detections(image_id,x1,y1,x2,y2,cls,conf,sharpness,rating,rating_verdict,panning,sharp_end,cull_reason,features,heuristic,region_type,quality,attributes,cut_sides,subject_frac,lead_room,framing_score,bystander,af_bystander) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",params![image,s.bbox[0],s.bbox[1],s.bbox[2],s.bbox[3],s.class,s.conf,s.sharpness,s.rating,conrod_vision::sharpness::rating_for(s.rating,0.825,0.606),s.panning,s.sharp_end,s.cull_reason,serde_json::to_string(&s.features).map_err(err)?,s.heuristic,s.region_type,s.quality,Option::<String>::None,s.cut_sides,s.subject_frac,s.lead_room,s.framing_score,s.bystander.then_some(1),s.af_bystander.then_some(1)]).map_err(err)?;
     Ok(())
+}
+
+/// Write `bytes` to `path` through a temporary file in the same folder, so a
+/// reader never sees half a file.
+fn save_bytes(bytes: &[u8], path: &Path) -> Result<()> {
+    if let Some(dir) = path.parent() {
+        if !dir.as_os_str().is_empty() {
+            std::fs::create_dir_all(dir).map_err(err)?;
+        }
+    }
+    static NEXT_TMP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = NEXT_TMP.fetch_add(1, Ordering::Relaxed);
+    let mut name = path
+        .file_name()
+        .map(|n| n.to_os_string())
+        .unwrap_or_else(|| std::ffi::OsString::from("image.jpg"));
+    name.push(format!(".{}.{}.bytes.tmp", std::process::id(), seq));
+    let temp = path.with_file_name(name);
+    let res = std::fs::write(&temp, bytes)
+        .map_err(err)
+        .and_then(|()| std::fs::rename(&temp, path).map_err(err));
+    if res.is_err() {
+        let _ = std::fs::remove_file(&temp);
+    }
+    res
 }
 
 pub fn save_jpeg(rgb: &Rgb, path: &Path) -> Result<()> {

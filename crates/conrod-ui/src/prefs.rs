@@ -220,6 +220,7 @@ impl Prefs {
     /// The thumbnail width of one grid ("albums" or "bursts").
     pub fn cell(&self, kind: &str) -> f64 {
         parse_cell(
+            kind,
             self.get(&format!("conrod.cell.{kind}")),
             conrod_view::layout::default_cell(kind),
         )

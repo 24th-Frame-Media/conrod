@@ -18,9 +18,12 @@ use slint::ComponentHandle;
 use crate::App;
 
 type Handler = Rc<RefCell<dyn FnMut(&slint::Window, &slint::winit_030::winit::event::WindowEvent)>>;
+type Filter =
+    Rc<RefCell<dyn FnMut(&slint::Window, &slint::winit_030::winit::event::WindowEvent) -> bool>>;
 
 thread_local! {
     static HANDLERS: RefCell<Vec<Handler>> = const { RefCell::new(Vec::new()) };
+    static FILTERS: RefCell<Vec<Filter>> = const { RefCell::new(Vec::new()) };
     static INSTALLED: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -33,25 +36,53 @@ pub fn on_window_event(
     handler: impl FnMut(&slint::Window, &slint::winit_030::winit::event::WindowEvent) + 'static,
 ) {
     HANDLERS.with(|handlers| handlers.borrow_mut().push(Rc::new(RefCell::new(handler))));
+    install(app);
+}
+
+/// Like [`on_window_event`], but `filter` may take the event for itself:
+/// returning `true` keeps it from Slint (and from later filters). Every
+/// plain handler has already seen it by then.
+pub fn filter_window_event(
+    app: &App,
+    filter: impl FnMut(&slint::Window, &slint::winit_030::winit::event::WindowEvent) -> bool + 'static,
+) {
+    FILTERS.with(|filters| filters.borrow_mut().push(Rc::new(RefCell::new(filter))));
+    install(app);
+}
+
+fn install(app: &App) {
     if INSTALLED.with(Cell::get) {
         return;
     }
     INSTALLED.with(|installed| installed.set(true));
     use slint::winit_030::WinitWindowAccessor;
     app.window().on_winit_window_event(|window, event| {
-        dispatch(window, event);
-        slint::winit_030::EventResult::Propagate
+        if dispatch(window, event) {
+            slint::winit_030::EventResult::PreventDefault
+        } else {
+            slint::winit_030::EventResult::Propagate
+        }
     });
 }
 
-/// Hand one event to every subscriber, oldest first.
-fn dispatch(window: &slint::Window, event: &slint::winit_030::winit::event::WindowEvent) {
+/// Hand one event to every subscriber, oldest first, then to the filters
+/// until one takes it. Whether one did.
+fn dispatch(window: &slint::Window, event: &slint::winit_030::winit::event::WindowEvent) -> bool {
     let handlers = HANDLERS.with(|h| h.borrow().clone());
     for handler in handlers {
         if let Ok(mut f) = handler.try_borrow_mut() {
             f(window, event);
         }
     }
+    let filters = FILTERS.with(|f| f.borrow().clone());
+    for filter in filters {
+        if let Ok(mut f) = filter.try_borrow_mut() {
+            if f(window, event) {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 #[cfg(test)]
@@ -70,7 +101,7 @@ mod tests {
             on_window_event(&app, move |_window, _event| seen.borrow_mut().push(name));
         }
         let event = slint::winit_030::winit::event::WindowEvent::RedrawRequested;
-        dispatch(&app.window(), &event);
+        assert!(!dispatch(&app.window(), &event), "no filter took it");
         assert_eq!(*seen.borrow(), vec!["capture", "chrome"]);
     }
 }

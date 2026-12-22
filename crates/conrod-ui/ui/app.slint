@@ -549,10 +549,13 @@ export component App inherits Window {
     // The window has no OS frame: the title strip, the window buttons and the
     // resize border in `panel/titlebar.slint` are its chrome.
     no-frame: true;
-    // Let the winit backend own the frameless edge resize. It consumes the
-    // press before Slint hit-tests it, so a compositor resize cannot leave a
-    // Slint TouchArea holding the mouse grab and swallowing later clicks.
-    resize-border-width: 4px;
+    // No Slint resize border: `src/shell/chrome.rs` resizes from the edges
+    // itself, from the raw window events. The backend's own border stays on
+    // while maximized (over the window buttons' top edge) and keeps the edge
+    // it last saw until the pointer moves, so a click after a maximize or a
+    // snap could start a resize that never happens instead of reaching the
+    // button under it.
+    resize-border-width: 0px;
     preferred-width: 1440px;
     preferred-height: 920px;
     min-width: 900px;
@@ -657,8 +660,13 @@ export component App inherits Window {
         MenuFit.window-height = self.height;
     }
 
+    // Where the title strip's free area is, for `src/shell/chrome.rs`.
+    out property <length> strip-crumbs-x: title-strip.crumbs-x;
+    out property <length> strip-crumbs-end: title-strip.crumbs-end;
+    out property <length> strip-controls-x: title-strip.controls-x;
+
     // The chrome, over every page.
-    TitleBar {
+    title-strip := TitleBar {
         y: 0;
         width: parent.width;
         crumbs: root.crumbs;

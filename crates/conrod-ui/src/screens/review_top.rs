@@ -117,10 +117,11 @@ fn live() -> Option<Rc<ReviewCtl>> {
 }
 
 /// The stored burst cell's index (React's `cellIndex(cell)`), or the
-/// default step 2 when no prefs were handed over.
+/// default step when no prefs were handed over.
 fn stored_cell(prefs: &Option<Rc<RefCell<Prefs>>>) -> usize {
-    prefs.as_ref().map_or(2, |prefs| {
-        conrod_view::layout::cell_index(prefs.borrow().cell("bursts"))
+    let default = conrod_view::layout::cell_index("bursts", conrod_view::layout::DEFAULT_CELL_BURSTS);
+    prefs.as_ref().map_or(default, |prefs| {
+        conrod_view::layout::cell_index("bursts", prefs.borrow().cell("bursts"))
     })
 }
 
@@ -803,6 +804,27 @@ fn manage_items(state: &State) -> Vec<ReviewMenuRow> {
             true,
             false,
         ),
+        item("rename", t("Rename album…", None, None), "", "", true, false),
+        item(
+            "stats",
+            t("Album statistics…", None, None),
+            t("Frames, gear, exposure and quality", None, None),
+            "",
+            true,
+            false,
+        ),
+        item(
+            "lightroom_import",
+            t("Import from Lightroom…", None, None),
+            t(
+                "Read the flags, stars and colour labels you gave this shoot in Lightroom Classic",
+                None,
+                None,
+            ),
+            "",
+            true,
+            false,
+        ),
         divider(),
         header(t("Culling", None, None)),
         choice(
@@ -832,10 +854,10 @@ fn manage_items(state: &State) -> Vec<ReviewMenuRow> {
         item(
             "reset_ratings",
             t("Remove all ratings…", None, None),
-            t("Clears the stars you gave and puts back Conrod's", None, None),
+            t("Clears the stars you gave; Conrod's measured stars come back", None, None),
             "",
             true,
-            true,
+            false,
         ),
         item(
             "reset_identifications",
@@ -843,7 +865,7 @@ fn manage_items(state: &State) -> Vec<ReviewMenuRow> {
             t("Clears plates, numbers, and detected subject names", None, None),
             "",
             true,
-            true,
+            false,
         ),
         item(
             "reset_detections",
@@ -851,7 +873,7 @@ fn manage_items(state: &State) -> Vec<ReviewMenuRow> {
             t("Removes the boxes and saved crops", None, None),
             "",
             true,
-            true,
+            false,
         ),
         item(
             "reset_album",
@@ -864,28 +886,6 @@ fn manage_items(state: &State) -> Vec<ReviewMenuRow> {
             "",
             true,
             true,
-        ),
-        divider(),
-        item("rename", t("Rename album…", None, None), "", "", true, false),
-        item(
-            "stats",
-            t("Album statistics…", None, None),
-            t("Frames, gear, exposure and quality", None, None),
-            "",
-            true,
-            false,
-        ),
-        item(
-            "lightroom_import",
-            t("Import from Lightroom…", None, None),
-            t(
-                "Read the flags, stars and colour labels you gave this shoot in Lightroom Classic",
-                None,
-                None,
-            ),
-            "",
-            true,
-            false,
         ),
     ]
 }
@@ -1795,7 +1795,7 @@ fn wire(ctl: &Rc<ReviewCtl>) {
             // Persist the step (`conrod.cell.bursts`), as Settings and the
             // `+`/`-` keys do, so the slider opens where it was left.
             if let Some(prefs) = &ctl.prefs {
-                let width = conrod_view::layout::CELL_STEPS
+                let width = conrod_view::layout::BURST_CELL_STEPS
                     .get(at)
                     .copied()
                     .unwrap_or(conrod_view::layout::DEFAULT_CELL_BURSTS);
@@ -1807,6 +1807,15 @@ fn wire(ctl: &Rc<ReviewCtl>) {
             }
             if let Some(app) = weak.upgrade() {
                 ctl.notify_filters(&app);
+            }
+        });
+    }
+    // The grid foot bar's size slider: the same step, through the same path.
+    if let Some(app) = ctl.app.upgrade() {
+        let weak = ctl.app.clone();
+        app.global::<crate::ReviewBodyState>().on_cell_changed(move |index| {
+            if let Some(app) = weak.upgrade() {
+                app.global::<ReviewTopState>().invoke_cell_changed(index);
             }
         });
     }
@@ -2617,8 +2626,8 @@ mod tests {
         app.global::<ReviewTopState>().invoke_cell_changed(0);
         assert_eq!(
             Prefs::load(&file).cell("bursts"),
-            200.0,
-            "and a step writes it back"
+            120.0,
+            "and a step writes it back (the least burst step)"
         );
         let _ = std::fs::remove_file(&file);
     }

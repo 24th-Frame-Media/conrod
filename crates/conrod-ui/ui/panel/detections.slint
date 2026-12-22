@@ -284,7 +284,7 @@ component DetTab inherits Rectangle {
         padding-right: 2px;
         Text {
             text: root.text;
-            color: root.active ? Theme.text : Theme.text-dim;
+            color: root.active ? Theme.text : root.count == 0 ? Theme.text-muted : Theme.text-dim;
             font-size: Theme.font-xs;
             font-weight: Theme.weight-medium;
             vertical-alignment: center;
@@ -306,6 +306,7 @@ component DetTab inherits Rectangle {
         }
     }
     area := TipArea {
+        mouse-cursor: MouseCursor.pointer;
         words: root.tip;
         clicked => { root.clicked(); }
     }
@@ -674,18 +675,20 @@ component DetectionCard inherits Rectangle {
     property <color> tone-ink: root.data.tone == "sharp" ? Theme.keep
         : root.data.tone == "fair" ? Theme.warn-yellow
         : Theme.cull;
+    // A quiet row: no frame of its own until it is hovered or picked, so a
+    // frame full of people reads as a list, not a wall of cards.
     border-radius: Theme.radius-md;
-    border-width: 1px;
-    border-color: root.data.selected ? Theme.accent
-        : base.has-hover ? Theme.border-strong
-        : Theme.border;
-    background: base.has-hover && !root.data.selected ? Theme.hover : Theme.surface;
+    border-width: root.data.selected ? 1px : 0px;
+    border-color: Theme.accent;
+    background: root.data.selected ? Theme.raised : base.has-hover ? Theme.hover : transparent;
+    property <bool> has-badges: root.data.plate != "" || root.data.entry-label != "" || root.data.ocr
+        || root.data.panned || root.data.bystander || root.data.cull != "";
     opacity: root.data.bystander && !root.data.selected ? 0.5 : 1;
     height: body.preferred-height;
     body := VerticalLayout {
         spacing: 0px;
         main := Rectangle {
-            min-height: 56px;
+            min-height: 44px;
             // The whole summary row is the press; the badges over it take
             // their own (and forward it).
             base := TouchArea {
@@ -699,13 +702,18 @@ component DetectionCard inherits Rectangle {
                 accessible-action-default => { DetectionsState.select(root.data.id); }
             }
             row := HorizontalLayout {
-                padding: Theme.space-2;
+                padding-left: Theme.space-1;
+                padding-right: Theme.space-2;
+                padding-top: Theme.space-1;
+                padding-bottom: Theme.space-1;
                 spacing: Theme.space-2;
                 cross-axis-alignment: center;
-                // The avatar: the subject's crop, or its category's icon.
-                Rectangle {
-                    width: 44px;
-                    height: 44px;
+                // The avatar: the subject's crop, else its box cut from the
+                // frame on show, else its category's icon.
+                avatar := Rectangle {
+                    property <bool> cut: !root.data.has-crop && DetectionsState.stage-has-image;
+                    width: 36px;
+                    height: 36px;
                     border-radius: Theme.radius-sm;
                     background: #0a0a0d;
                     border-width: 1px;
@@ -722,9 +730,23 @@ component DetectionCard inherits Rectangle {
                         image-fit: ImageFit.cover;
                         accessible-label: root.data.pill;
                     }
+                    for b in DetectionsState.stage-boxes: Image {
+                        visible: avatar.cut && b.id == root.data.id;
+                        width: 100%;
+                        height: 100%;
+                        source: DetectionsState.stage-image;
+                        source-clip-x: Math.round(DetectionsState.stage-image.width * min(b.x1, b.x2));
+                        source-clip-y: Math.round(DetectionsState.stage-image.height * min(b.y1, b.y2));
+                        source-clip-width: max(1, Math.round(DetectionsState.stage-image.width * abs(b.x2 - b.x1)));
+                        source-clip-height: max(1, Math.round(DetectionsState.stage-image.height * abs(b.y2 - b.y1)));
+                        image-fit: ImageFit.cover;
+                        // A standing person is tall: keep the head in view.
+                        vertical-alignment: top;
+                        accessible-role: none;
+                    }
                     Icon {
-                        visible: !root.data.has-crop;
-                        icon-size: 20px;
+                        visible: !root.data.has-crop && !avatar.cut;
+                        icon-size: 18px;
                         x: (parent.width - self.width) / 2;
                         y: (parent.height - self.height) / 2;
                         tint: Theme.overlay-dim;
@@ -735,25 +757,57 @@ component DetectionCard inherits Rectangle {
                             : @image-url("../icons/car.svg");
                     }
                     TipArea {
-                        visible: !root.data.has-crop;
+                        visible: !root.data.has-crop && !avatar.cut;
                         words: root.data.category;
                         clicked => { DetectionsState.select(root.data.id); }
                     }
                 }
-                // The words.
+                // The words: the title, its muted line, then any badges.
                 VerticalLayout {
                     horizontal-stretch: 1;
                     min-width: 0px;
-                    spacing: Theme.space-1;
-                    FlexboxLayout {
+                    spacing: 2px;
+                    alignment: center;
+                    HorizontalLayout {
+                        spacing: Theme.space-2;
+                        title-text := Text {
+                            horizontal-stretch: 0;
+                            min-width: 0px;
+                            text: root.data.title;
+                            color: Theme.text;
+                            font-size: Theme.font-xs;
+                            font-weight: Theme.weight-medium;
+                            overflow: elide;
+                        }
+                        // The burst's best of this subject: a mark by its
+                        // name, not a line of its own.
+                        if root.data.best: Text {
+                            text: "✓ " + @tr("Best");
+                            color: Theme.keep;
+                            font-size: Theme.font-xs;
+                            vertical-alignment: center;
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                    }
+                    Rectangle {
+                        height: sub-text.preferred-height;
+                        background: transparent;
+                        sub-text := Text {
+                            width: 100%;
+                            text: root.data.sub;
+                            color: Theme.text-dim;
+                            font-size: Theme.font-xs;
+                            wrap: word-wrap;
+                        }
+                        TipArea {
+                            words: root.data.sub-title;
+                            clicked => { DetectionsState.select(root.data.id); }
+                        }
+                    }
+                    if root.has-badges: FlexboxLayout {
                         flex-wrap: wrap;
                         min-width: 0px;
                         spacing: Theme.space-1;
-                        SubjectPill {
-                            text: root.data.pill;
-                            ink: root.cat-ink;
-                            clicked => { DetectionsState.select(root.data.id); }
-                        }
                         if root.data.plate != "": PlateChip {
                             text: root.data.plate;
                             clicked => { DetectionsState.select(root.data.id); }
@@ -770,17 +824,12 @@ component DetectionCard inherits Rectangle {
                             tip: @tr("Only OCR read this number; the vision model has not confirmed it.");
                             clicked => { DetectionsState.select(root.data.id); }
                         }
-                        if root.data.best: Badge {
-                            text: @tr("Best");
-                            tick: true;
-                            clicked => { DetectionsState.select(root.data.id); }
-                        }
                         if root.data.panned: Badge {
                             text: @tr("panned");
                             clicked => { DetectionsState.select(root.data.id); }
                         }
                         if root.data.bystander: Badge {
-                            text: @tr("Background subject: not checked");
+                            text: @tr("Background");
                             tip: @tr("Another subject in the frame; the camera did not focus on it, so it is never rated, picked or read.");
                             clicked => { DetectionsState.select(root.data.id); }
                         }
@@ -788,42 +837,6 @@ component DetectionCard inherits Rectangle {
                             text: root.data.cull;
                             tone: "bad";
                             clicked => { DetectionsState.select(root.data.id); }
-                        }
-                    }
-                    // The title on its own line, the muted sub under it
-                    // wrapping to two lines: at the rail width the old
-                    // one-row pair always cut the team name off with
-                    // "…", and the name must not be lost.
-                    VerticalLayout {
-                        spacing: 0px;
-                        Rectangle {
-                            height: title-text.preferred-height;
-                            width: 100%;
-                            background: transparent;
-                            title-text := Text {
-                                width: 100%;
-                                text: root.data.title;
-                                color: Theme.text;
-                                font-size: Theme.font-xs;
-                                font-weight: Theme.weight-medium;
-                                overflow: elide;
-                            }
-                        }
-                        Rectangle {
-                            height: sub-text.preferred-height;
-                            width: 100%;
-                            background: transparent;
-                            sub-text := Text {
-                                width: 100%;
-                                text: root.data.sub;
-                                color: Theme.text-dim;
-                                font-size: Theme.font-xs;
-                                wrap: word-wrap;
-                            }
-                            TipArea {
-                                words: root.data.sub-title;
-                                clicked => { DetectionsState.select(root.data.id); }
-                            }
                         }
                     }
                 }
@@ -922,21 +935,14 @@ export component DetectionsPanel inherits Rectangle {
                         tip: @tr("Show all detections");
                         clicked => { DetectionsState.filter-changed("all"); }
                     }
+                    // All, then only the kinds this frame has.
                     if DetectionsState.count-vehicles > 0: DetTab {
                         horizontal-stretch: 1;
-                        text: @tr("Vehicles");
+                        text: @tr("Cars");
                         count: DetectionsState.count-vehicles;
                         active: DetectionsState.filter == "vehicles";
                         tip: @tr("Show vehicle detections");
                         clicked => { DetectionsState.filter-changed("vehicles"); }
-                    }
-                    if DetectionsState.count-animals > 0: DetTab {
-                        horizontal-stretch: 1;
-                        text: @tr("Animals");
-                        count: DetectionsState.count-animals;
-                        active: DetectionsState.filter == "animals";
-                        tip: @tr("Show animal detections");
-                        clicked => { DetectionsState.filter-changed("animals"); }
                     }
                     if DetectionsState.count-people > 0: DetTab {
                         horizontal-stretch: 1;
@@ -946,6 +952,15 @@ export component DetectionsPanel inherits Rectangle {
                         tip: @tr("Show person detections");
                         clicked => { DetectionsState.filter-changed("people"); }
                     }
+                    if DetectionsState.count-animals > 0: DetTab {
+                        horizontal-stretch: 1;
+                        text: @tr("Animals");
+                        count: DetectionsState.count-animals;
+                        active: DetectionsState.filter == "animals";
+                        tip: @tr("Show animal detections");
+                        clicked => { DetectionsState.filter-changed("animals"); }
+                    }
+
                 }
                 accessible-role: tab-panel;
                 accessible-label: @tr("Detection categories");
@@ -961,7 +976,7 @@ export component DetectionsPanel inherits Rectangle {
                 // scrolls sideways.
                 width: max(0px, wrap.visible-width - ScrollBars.band);
                 padding-right: Theme.space-1;
-                spacing: Theme.space-2;
+                spacing: 2px;
                 if DetectionsState.rows.length == 0: Rectangle {
                     border-radius: Theme.radius-md;
                     background: Theme.surface;

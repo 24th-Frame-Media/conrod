@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Adapted from greycard crates/greycard-slint/ui/panel/grid.slint @0f3e037
 
-// One card on the Review grids: the picture fills it, and the marks sit over
-// it. At the foot a shade carries the subject (the car's number and name, else
-// "No subject read"), a quiet line under it (the time, the car's colour, a pan
-// and what the card adds) and the stars. At the top left a burst has its count
-// with one dot a frame, and one state pill (Pick, Keeper, Rejected or No
-// keeper) beside it. A burst's paper edges peek out above the card in the room
-// `reserve` keeps for them. The file's name is the tooltip.
+// One card on the Review grids: a square picture, and few marks over it, each
+// on its own small plate so the photograph stays the card. At the foot, left,
+// the subject when one was read (the number chip and the car's name); right,
+// the lit stars. At the top left a burst has its count with one dot a frame,
+// and one state pill (Pick, Keeper, Rejected or No keeper) beside it. A
+// burst's paper edges peek out above the card in the room `reserve` keeps for
+// them. The file's name is the tooltip; the time and the rest are the
+// inspector's.
 //
 // What each part says is worked out in `conrod_view::card` and handed over as
 // `CardMeta`, so this file draws what it is given. The plates, shade and inks
@@ -163,6 +164,8 @@ export component ColourSwatch inherits Rectangle {
 /// A pill over the picture: a plate with its marks in a row.
 component CardPill inherits Rectangle {
     in property <length> pill-height: 20px;
+    /// The plate's width at its content's own size.
+    out property <length> natural: row.preferred-width;
     height: root.pill-height;
     width: row.preferred-width;
     border-radius: root.pill-height / 2;
@@ -217,14 +220,19 @@ export component ThumbCell inherits Rectangle {
     // stars under 130 px, where the pills shrink too. The numbers are
     // `conrod_view::card::LINE_TWO_MIN` and `STARS_MIN`.
     property <bool> small: root.cell-width < 130px;
-    property <bool> has-line-two: root.cell-width >= 170px;
     property <bool> has-stars: root.cell-width >= 130px;
     // A burst's count pill leaves a narrow card no room for the state's words.
-    property <bool> state-glyph: root.small || (thumb.card.burst && root.cell-width < 200px);
+    // Keeper and Rejected read as their mark alone: the words (and a
+    // reject's reason) are the inspector's and the pill's tooltip. Only the
+    // Pick action keeps its word, where the card has the room.
+    property <bool> state-glyph: thumb.card.state != "pick" || root.small
+        || (thumb.card.burst && root.cell-width < 200px);
     property <length> pill-h: root.small ? 16px : 20px;
-    property <bool> subject-read: thumb.chips.number != "" || thumb.chips.vehicle != "";
+    property <bool> subject-read: thumb.chips.number != "" || (root.has-name && thumb.chips.vehicle != "");
+    // The car's name needs room beside the stars; a smaller card keeps
+    // only its number chip (the inspector names it).
+    property <bool> has-name: root.cell-width >= 220px;
     property <bool> has-colour: thumb.chips.swatches.length > 0 || thumb.chips.swatch-unknown;
-    property <length> shade-h: root.has-line-two ? 64px : 44px;
 
     width: cell-width;
     height: root.reserve + picture-height;
@@ -237,7 +245,7 @@ export component ThumbCell inherits Rectangle {
         y: root.reserve - 10px;
         width: parent.width - 32px;
         height: 24px;
-        border-radius: 9px;
+        border-radius: 2px;
         background: Theme.raised;
         border-width: 1px;
         border-color: Theme.border-strong;
@@ -247,7 +255,7 @@ export component ThumbCell inherits Rectangle {
         y: root.reserve - 5px;
         width: parent.width - 16px;
         height: 24px;
-        border-radius: 9px;
+        border-radius: 2px;
         background: Theme.hover;
         border-width: 1px;
         border-color: Theme.border-strong;
@@ -259,7 +267,8 @@ export component ThumbCell inherits Rectangle {
         y: root.reserve;
         width: parent.width;
         height: picture-height;
-        border-radius: 9px;
+        // Square: a clip with no radius is a plain scissor, while a rounded
+        // one costs every visible card its own offscreen layer per frame.
         background: #000000;
         clip: true;
 
@@ -311,111 +320,53 @@ export component ThumbCell inherits Rectangle {
             double-clicked => { root.opened(); }
         }
 
-        // The shade the foot's words stand on.
-        Rectangle {
-            y: parent.height - root.shade-h;
-            height: root.shade-h;
-            background: @linear-gradient(180deg, Theme.overlay-plate.with-alpha(0), Theme.overlay-plate);
-        }
-
-        // Foot, left: the subject, then the quiet line.
-        VerticalLayout {
-            x: 10px;
-            y: parent.height - self.height - 8px;
-            width: parent.width - 20px - (root.has-stars ? stars-row.preferred-width + Theme.space-2 : 0px);
-            height: subject-row.preferred-height + (root.has-line-two ? 15px : 0px);
-            spacing: 1px;
-            alignment: end;
-            subject-row := HorizontalLayout {
-                height: 17px;
-                spacing: 6px;
-                alignment: start;
-                cross-axis-alignment: center;
-                if thumb.chips.number != "": Rectangle {
-                    width: max(20px, number-text.preferred-width + 10px);
-                    height: 16px;
-                    border-radius: 4px;
-                    background: Theme.overlay-chip;
-                    number-text := Text {
-                        width: 100%;
-                        height: 100%;
-                        text: thumb.chips.number;
-                        color: Theme.overlay-chip-ink;
-                        font-size: Theme.font-xs;
-                        font-weight: Theme.weight-semibold;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                    }
-                }
-                if root.subject-read && thumb.chips.vehicle != "": Text {
-                    min-width: 0px;
-                    horizontal-stretch: 1;
-                    text: thumb.chips.vehicle;
-                    color: thumb.card.dim ? Theme.overlay-dim : Theme.overlay-text;
-                    font-size: Theme.font-sm;
+        // Foot, left: the subject, only when one was read: the number chip
+        // and the car's name on one small plate. Nothing is drawn for a
+        // frame with no subject; its time and file are the inspector's.
+        if root.subject-read: subject-plate := CardPill {
+            x: 6px;
+            y: parent.height - self.height - 6px;
+            width: min(parent.width - 12px - (stars-plate.visible ? stars-plate.width + 6px : 0px), self.natural);
+            pill-height: root.pill-h;
+            if thumb.chips.number != "": Rectangle {
+                width: max(18px, number-text.preferred-width + 8px);
+                height: root.pill-h - 6px;
+                border-radius: 3px;
+                background: Theme.overlay-chip;
+                number-text := Text {
+                    width: 100%;
+                    height: 100%;
+                    text: thumb.chips.number;
+                    color: Theme.overlay-chip-ink;
+                    font-size: root.small ? 10px : Theme.font-xs;
                     font-weight: Theme.weight-semibold;
+                    horizontal-alignment: center;
                     vertical-alignment: center;
-                    overflow: elide;
-                }
-                if !root.subject-read: Text {
-                    min-width: 0px;
-                    horizontal-stretch: 1;
-                    text: @tr("No subject read");
-                    color: Theme.overlay-dim;
-                    font-size: Theme.font-sm;
-                    font-weight: Theme.weight-semibold;
-                    vertical-alignment: center;
-                    overflow: elide;
                 }
             }
-            if root.has-line-two: line-two := HorizontalLayout {
-                height: 14px;
-                spacing: 4px;
-                alignment: start;
-                cross-axis-alignment: center;
-                if thumb.card.line-lead != "": Text {
-                    text: thumb.card.line-lead;
-                    color: Theme.overlay-dim;
-                    font-size: Theme.font-xs;
-                    vertical-alignment: center;
-                }
-                if root.has-colour && thumb.chips.colour != "": ColourSwatch {
-                    width: 10px;
-                    height: 10px;
-                    parts: thumb.chips.swatches;
-                    unknown: thumb.chips.swatch-unknown;
-                }
-                if thumb.card.line-rest != "": Text {
-                    min-width: 0px;
-                    horizontal-stretch: 1;
-                    text: thumb.card.line-rest;
-                    color: Theme.overlay-dim;
-                    font-size: Theme.font-xs;
-                    vertical-alignment: center;
-                    overflow: elide;
-                }
+            if root.has-name && thumb.chips.vehicle != "": Text {
+                min-width: 0px;
+                horizontal-stretch: 1;
+                text: thumb.chips.vehicle;
+                color: thumb.card.dim ? Theme.overlay-dim : Theme.overlay-text;
+                font-size: Theme.font-xs;
+                font-weight: Theme.weight-medium;
+                vertical-alignment: center;
+                overflow: elide;
             }
         }
 
-        // Foot, right: the stars, the lit ones amber and the rest dimmed, in
-        // the same place on every card.
-        stars-row := HorizontalLayout {
-            visible: root.has-stars;
-            x: parent.width - self.preferred-width - 10px;
-            y: parent.height - 8px - self.preferred-height;
-            height: 14px;
-            spacing: 0px;
-            cross-axis-alignment: center;
+        // Foot, right: the lit stars only, on their own small plate, in the
+        // same place on every card. An unrated frame shows none.
+        stars-plate := CardPill {
+            visible: root.has-stars && thumb.card.stars-on != "";
+            x: parent.width - self.width - 6px;
+            y: parent.height - self.height - 6px;
+            pill-height: root.pill-h;
             Text {
                 text: thumb.card.stars-on;
                 color: Theme.overlay-amber;
-                font-size: Theme.font-xs;
-                vertical-alignment: center;
-            }
-            Text {
-                text: thumb.card.stars-off;
-                color: Theme.overlay-star-off;
-                font-size: Theme.font-xs;
+                font-size: root.small ? 9px : 10px;
                 vertical-alignment: center;
             }
         }
@@ -523,7 +474,6 @@ export component ThumbCell inherits Rectangle {
         y: root.reserve - 2px;
         width: parent.width + 4px;
         height: picture-height + 4px;
-        border-radius: 11px;
         border-width: 1px;
         border-color: Theme.selection-ring;
         background: transparent;
@@ -533,18 +483,16 @@ export component ThumbCell inherits Rectangle {
         y: root.reserve + 2px;
         width: parent.width - 4px;
         height: picture-height - 4px;
-        border-radius: 7px;
         border-width: 1px;
         border-color: Theme.focus-ring;
         background: transparent;
     }
     // The selection: amber, 2 px, 2 px off the card's edge.
     if selected: Rectangle {
-        x: -4px;
-        y: root.reserve - 4px;
-        width: parent.width + 8px;
-        height: picture-height + 8px;
-        border-radius: 13px;
+        x: -3px;
+        y: root.reserve - 3px;
+        width: parent.width + 6px;
+        height: picture-height + 6px;
         border-width: 2px;
         border-color: Theme.accent-text;
         background: transparent;

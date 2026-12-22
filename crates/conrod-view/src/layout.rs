@@ -390,11 +390,23 @@ pub fn parse_section_open(raw: Option<&str>, fallback: bool) -> bool {
     }
 }
 
-/// Thumbnail width steps for the size slider, in px. Albums open on 340,
-/// bursts on 280.
+/// Thumbnail width steps for the album slider, in px. Albums open on 280.
 pub const CELL_STEPS: [f64; 5] = [200.0, 240.0, 280.0, 340.0, 420.0];
-pub const DEFAULT_CELL_ALBUMS: f64 = 340.0;
-pub const DEFAULT_CELL_BURSTS: f64 = 280.0;
+/// The least card width steps for Review's slider, in px: a culling grid
+/// wants many frames in view, so it opens on 150 (five cards across the
+/// Review stage of a 1440 px window with both side panels open).
+pub const BURST_CELL_STEPS: [f64; 5] = [120.0, 150.0, 200.0, 280.0, 400.0];
+pub const DEFAULT_CELL_ALBUMS: f64 = 280.0;
+pub const DEFAULT_CELL_BURSTS: f64 = 150.0;
+
+/// The slider's steps for one grid ("albums" or "bursts").
+pub fn cell_steps(kind: &str) -> &'static [f64; 5] {
+    if kind == "albums" {
+        &CELL_STEPS
+    } else {
+        &BURST_CELL_STEPS
+    }
+}
 
 /// The default width of one grid ("albums" or "bursts").
 pub fn default_cell(kind: &str) -> f64 {
@@ -407,10 +419,11 @@ pub fn default_cell(kind: &str) -> f64 {
 
 /// The step nearest a stored width, so an old or odd value still lands on the
 /// slider.
-pub fn cell_index(width: f64) -> usize {
+pub fn cell_index(kind: &str, width: f64) -> usize {
+    let steps = cell_steps(kind);
     let mut best = 0;
-    for (i, step) in CELL_STEPS.iter().enumerate().skip(1) {
-        if (step - width).abs() < (CELL_STEPS[best] - width).abs() {
+    for (i, step) in steps.iter().enumerate().skip(1) {
+        if (step - width).abs() < (steps[best] - width).abs() {
             best = i;
         }
     }
@@ -418,7 +431,7 @@ pub fn cell_index(width: f64) -> usize {
 }
 
 /// One + or - press: the next width up or down, held at the ends.
-pub fn step_cell(width: f64, delta: f64) -> f64 {
+pub fn step_cell(kind: &str, width: f64, delta: f64) -> f64 {
     let sign = if delta == 0.0 {
         0
     } else if delta > 0.0 {
@@ -426,14 +439,15 @@ pub fn step_cell(width: f64, delta: f64) -> f64 {
     } else {
         -1
     };
-    let i = (cell_index(width) as i64 + sign).clamp(0, CELL_STEPS.len() as i64 - 1) as usize;
-    CELL_STEPS[i]
+    let steps = cell_steps(kind);
+    let i = (cell_index(kind, width) as i64 + sign).clamp(0, steps.len() as i64 - 1) as usize;
+    steps[i]
 }
 
-pub fn parse_cell(raw: Option<&str>, fallback: f64) -> f64 {
+pub fn parse_cell(kind: &str, raw: Option<&str>, fallback: f64) -> f64 {
     raw.and_then(|text| text.trim().parse::<f64>().ok())
         .filter(|value| value.is_finite() && *value > 0.0)
-        .map(|value| CELL_STEPS[cell_index(value)])
+        .map(|value| cell_steps(kind)[cell_index(kind, value)])
         .unwrap_or(fallback)
 }
 
@@ -633,16 +647,21 @@ mod tests {
     #[test]
     fn the_size_slider_has_five_steps_and_moves_one_and_holds_at_the_ends() {
         assert_eq!(CELL_STEPS, [200.0, 240.0, 280.0, 340.0, 420.0]);
-        assert_eq!(default_cell("albums"), 340.0);
-        assert_eq!(default_cell("bursts"), 280.0);
-        assert_eq!(step_cell(340.0, 1.0), 420.0);
-        assert_eq!(step_cell(420.0, 1.0), 420.0);
-        assert_eq!(step_cell(200.0, -1.0), 200.0);
-        assert_eq!(step_cell(280.0, -1.0), 240.0);
-        assert_eq!(cell_index(300.0), 2);
-        assert_eq!(parse_cell(Some("999"), 280.0), 420.0);
-        assert_eq!(parse_cell(None, 280.0), 280.0);
-        assert_eq!(parse_cell(Some("abc"), 340.0), 340.0);
+        assert_eq!(BURST_CELL_STEPS, [120.0, 150.0, 200.0, 280.0, 400.0]);
+        assert_eq!(default_cell("albums"), 280.0);
+        assert_eq!(default_cell("bursts"), 150.0);
+        assert_eq!(step_cell("albums", 340.0, 1.0), 420.0);
+        assert_eq!(step_cell("albums", 420.0, 1.0), 420.0);
+        assert_eq!(step_cell("albums", 200.0, -1.0), 200.0);
+        assert_eq!(step_cell("albums", 280.0, -1.0), 240.0);
+        assert_eq!(step_cell("bursts", 150.0, 1.0), 200.0);
+        assert_eq!(step_cell("bursts", 120.0, -1.0), 120.0);
+        assert_eq!(cell_index("albums", 300.0), 2);
+        assert_eq!(cell_index("bursts", 150.0), 1);
+        assert_eq!(parse_cell("albums", Some("999"), 280.0), 420.0);
+        assert_eq!(parse_cell("bursts", Some("999"), 150.0), 400.0);
+        assert_eq!(parse_cell("albums", None, 280.0), 280.0);
+        assert_eq!(parse_cell("albums", Some("abc"), 340.0), 340.0);
     }
 
     #[test]

@@ -2939,11 +2939,12 @@ pub fn install(
             .get_cell()
             .round()
             .clamp(0.0, 4.0) as usize;
+        let width = conrod_view::layout::BURST_CELL_STEPS[at] as f32;
         if let Some(grid) = ctl.grid.borrow().as_ref() {
-            grid.set_cell(conrod_view::grid::STEPS[at]);
+            grid.set_cell(width);
         }
         if let Some(stacks) = ctl.stacks.borrow().as_ref() {
-            stacks.set_min_w(conrod_view::layout::CELL_STEPS[at] as f32);
+            stacks.set_min_w(width);
         }
     }
     wire(&ctl);
@@ -3249,14 +3250,14 @@ fn wire(ctl: &Rc<ReviewCtl>) {
                     model.new_scope();
                 }
                 if let Some(grid) = ctl.grid.borrow().as_ref() {
-                    let steps = conrod_view::grid::STEPS;
+                    let steps = conrod_view::layout::BURST_CELL_STEPS;
                     let at = (cell as usize).min(steps.len().saturating_sub(1));
-                    grid.set_cell(steps[at]);
+                    grid.set_cell(steps[at] as f32);
                 }
                 // The same slider sizes the stack cards (`minW={cell}`,
-                // `Review.tsx:1356`): one cell step through `CELL_STEPS`.
+                // `Review.tsx:1356`): one cell step through `BURST_CELL_STEPS`.
                 if let Some(stacks) = ctl.stacks.borrow().as_ref() {
-                    let steps = conrod_view::layout::CELL_STEPS;
+                    let steps = conrod_view::layout::BURST_CELL_STEPS;
                     let at = (cell as usize).min(steps.len().saturating_sub(1));
                     stacks.set_min_w(steps[at] as f32);
                 }
@@ -4243,7 +4244,7 @@ mod tests {
         crate::images::warm::install(
             move |id| cached.preview_path_cached(id).is_some(),
             move |id| make.preview_path(id).is_some(),
-            |_| {},
+            |_, _| {},
         );
     }
 
@@ -4290,15 +4291,18 @@ mod tests {
         let ctl = install_for_test(&app, engine.clone(), 1);
         settle(&app);
         assert_eq!(ctl.current(), Some(1));
-        assert_eq!(wait_previews(&engine, 1), vec![1], "the cold frame warms");
+        // The shown frame warms first, then its neighbour (frame 1 has
+        // none before it), so the next arrow finds its sharp view made.
+        assert_eq!(wait_previews(&engine, 2), vec![1, 2], "the cold frame warms, then its neighbour");
 
         app.global::<Shell>().invoke_hotkey("step-frame".into(), 1);
         settle(&app);
         assert_eq!(ctl.current(), Some(2), "the arrow moves to the next frame");
-        assert_eq!(
-            wait_previews(&engine, 2),
-            vec![1, 2],
-            "both shown frames warmed, and nothing else in the album"
+        let seen = wait_previews(&engine, 3);
+        assert!(seen.contains(&3), "the new neighbour warms: {seen:?}");
+        assert!(
+            seen.iter().all(|id| (1..=3).contains(id)),
+            "only the shown frames and their neighbours, nothing else in the album: {seen:?}"
         );
         crate::images::warm::shutdown();
     }
@@ -5031,93 +5035,6 @@ mod tests {
         app.global::<Shell>().invoke_review_entered();
         assert!(body.get_has_frame(), "entering Review republishes the strip");
         assert_eq!(body.get_frame_name().as_str(), "IMG_0001.CR3");
-    }
-
-    /// The flat grid over frames whose cars carry the given attributes and
-    /// pans, one detection each.
-    fn flat_cells(notes: &[(i64, Option<&str>, Option<&str>)]) -> (App, Vec<(LogicalPosition, LogicalSize)>) {
-        use i_slint_backend_testing::ElementHandle;
-        let mut payload = review();
-        for (id, colour, sharp_end) in notes {
-            let det = payload
-                .detections
-                .iter_mut()
-                .find(|det| det.image_id == *id)
-                .expect("a detection for the frame");
-            if let Some(colour) = colour {
-                det.attributes = Some(format!(r#"{{"colour":"{colour}"}}"#));
-            }
-            if let Some(end) = sharp_end {
-                det.panning = Some(1);
-                det.sharp_end = Some((*end).into());
-            }
-        }
-        let (app, _ctl) = page(Recorder::new(payload));
-        app.global::<ReviewTopState>().invoke_filters_changed(
-            "".into(),
-            "flat".into(),
-            "frame".into(),
-            2,
-        );
-        settle(&app);
-        let cells = ElementHandle::find_by_element_type_name(&app, "ThumbCell")
-            .map(|cell| (cell.absolute_position(), cell.size()))
-            .collect();
-        (app, cells)
-    }
-
-    #[test]
-    fn a_pan_reads_in_its_own_cards_second_line_and_only_cards_with_the_data_say_one() {
-        use i_slint_backend_testing::ElementHandle;
-        let (app, cells) = flat_cells(&[(3, None, Some("right")), (5, None, Some("left"))]);
-        assert_eq!(cells.len(), 7);
-        let words: Vec<_> = ElementHandle::find_by_accessible_label(&app, "panned, sharp right end")
-            .chain(ElementHandle::find_by_accessible_label(&app, "panned, sharp left end"))
-            .collect();
-        assert_eq!(words.len(), 2, "one line for each card with a sharp end, none for the rest");
-        for text in words {
-            let (at, size) = (text.absolute_position(), text.size());
-            let (cell_at, cell_size) = cells
-                .iter()
-                .find(|(cell, cell_size)| {
-                    at.x >= cell.x && at.x < cell.x + cell_size.width
-                        && at.y >= cell.y && at.y < cell.y + cell_size.height
-                })
-                .expect("the line is over a card");
-            assert!(
-                at.x + size.width <= cell_at.x + cell_size.width + 0.5
-                    && at.y + size.height <= cell_at.y + cell_size.height + 0.5,
-                "the line {at:?} {size:?} is inside its card {cell_at:?} {cell_size:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn a_narrow_card_drops_its_second_line_and_a_wide_one_keeps_it() {
-        use i_slint_backend_testing::ElementHandle;
-        let line = |app: &App| {
-            ElementHandle::find_by_accessible_label(app, "panned, sharp right end").count()
-        };
-        let (app, _cells) = flat_cells(&[(3, None, Some("right"))]);
-        assert_eq!(line(&app), 1, "a card at the default step has its second line");
-        // The smallest step is under the 170 px a second line needs.
-        app.global::<ReviewTopState>()
-            .invoke_filters_changed("".into(), "flat".into(), "frame".into(), 0);
-        settle(&app);
-        assert_eq!(line(&app), 0, "a card under 170 px has no second line");
-        app.global::<ReviewTopState>()
-            .invoke_filters_changed("".into(), "flat".into(), "frame".into(), 4);
-        settle(&app);
-        assert_eq!(line(&app), 1, "a large card has it again");
-    }
-
-    #[test]
-    fn a_colour_swatch_has_one_part_for_each_colour_and_an_unknown_word_has_none() {
-        use i_slint_backend_testing::ElementHandle;
-        let (app, _cells) = flat_cells(&[(1, Some("white and red"), None), (2, Some("black"), None)]);
-        // A frame in the second burst reads a word no colour table knows.
-        let parts = ElementHandle::find_by_element_type_name(&app, "SwatchPart").count();
-        assert_eq!(parts, 3, "two parts for white and red, one for black");
     }
 
     #[test]

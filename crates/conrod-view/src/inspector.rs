@@ -98,6 +98,17 @@ pub struct ShotLines {
 }
 
 /// The camera line (body, lens, settings) and the date, from the frame's shot rows.
+/// A camera's name without the body serial some files append to the model
+/// ("Canon EOS R7 358034000852"): a trailing run of six or more digits.
+fn without_serial(camera: &str) -> String {
+    match camera.rsplit_once(' ') {
+        Some((name, tail)) if tail.len() >= 6 && tail.bytes().all(|b| b.is_ascii_digit()) => {
+            name.trim_end().to_string()
+        }
+        _ => camera.to_string(),
+    }
+}
+
 pub fn shot_lines(frame: Option<&Frame>) -> ShotLines {
     let rows = shot_rows(frame);
     let row = |label: &str| {
@@ -105,7 +116,8 @@ pub fn shot_lines(frame: Option<&Frame>) -> ShotLines {
             .find(|row| row.label == label)
             .map(|row| row.value.as_str())
     };
-    let camera = [row("Camera"), row("Lens")]
+    let body = row("Camera").map(without_serial);
+    let camera = [body.as_deref(), row("Lens")]
         .into_iter()
         .flatten()
         .collect::<Vec<_>>()
@@ -249,7 +261,8 @@ pub fn detail_rows(frame: Option<&Frame>, all_frames: &[Frame]) -> Vec<DetailRow
     let Some(frame) = frame else {
         return Vec::new();
     };
-    let none = || t("None", None, None);
+    // Unknown reads as a dash, never a made-up value or the word "None".
+    let none = || "—".to_string();
     let mut rows = vec![
         DetailRow {
             label: tx("Size").to_string(),
@@ -269,19 +282,20 @@ pub fn detail_rows(frame: Option<&Frame>, all_frames: &[Frame]) -> Vec<DetailRow
             tip: String::new(),
         },
     ];
-    let burst = match frame.burst_key {
-        None => none(),
-        Some(key)
-            if !all_frames.is_empty()
-                && all_frames
-                    .iter()
-                    .filter(|other| other.burst_key == Some(key))
-                    .count()
-                    < 2 =>
-        {
-            none()
-        }
-        Some(key) => key.to_string(),
+    // The head says where the burst sits ("Burst 3 of 281"); this row says
+    // how big it is. A key no other frame shares is a single frame.
+    let burst_size = match frame.burst_key {
+        None => 1,
+        Some(key) => all_frames
+            .iter()
+            .filter(|other| other.burst_key == Some(key))
+            .count()
+            .max(1),
+    };
+    let burst = if burst_size < 2 {
+        t("Single frame", None, None)
+    } else {
+        t("{n} frames", Some(&[("n", burst_size.to_string())]), None)
     };
     rows.push(DetailRow {
         label: tx("Burst").to_string(),
@@ -454,6 +468,16 @@ mod tests {
         };
         let lines = shot_lines(Some(&frame));
         assert_eq!(lines.camera, "Canon EOS R7 · EF100-400mm");
+        let serial = Frame {
+            camera: Some("Canon EOS R7 358034000852".to_string()),
+            ..Frame::default()
+        };
+        assert_eq!(shot_lines(Some(&serial)).camera, "Canon EOS R7", "the body serial is dropped");
+        let model = Frame {
+            camera: Some("Nikon Z 9".to_string()),
+            ..Frame::default()
+        };
+        assert_eq!(shot_lines(Some(&model)).camera, "Nikon Z 9", "a short number is the model's");
         assert_eq!(lines.settings, "400 mm · 1/1000 s · ƒ/5.6 · ISO 400");
         assert_eq!(lines.taken, "");
         assert_eq!(
@@ -594,16 +618,16 @@ mod tests {
         assert_eq!(rows[0].label, "Size");
         assert_eq!(rows[0].value, "6000 × 4000");
         assert_eq!(rows[1].value, "0.500");
-        // A burst key no other frame shares reads as no burst.
-        assert_eq!(rows[2].value, "None");
+        // A burst key no other frame shares is a single frame.
+        assert_eq!(rows[2].value, "Single frame");
         assert!(rows.iter().any(|row| row.label == "File size"));
         assert!(!rows.iter().any(|row| row.label == "Camera"));
         let rows = detail_rows(Some(&frame), &[frame.clone(), frame.clone()]);
-        assert_eq!(rows[2].value, "0");
+        assert_eq!(rows[2].value, "2 frames");
         let bare = detail_rows(Some(&Frame::default()), &[]);
-        assert_eq!(bare[0].value, "None");
-        assert_eq!(bare[1].value, "None");
-        assert_eq!(bare[2].value, "None");
+        assert_eq!(bare[0].value, "—");
+        assert_eq!(bare[1].value, "—");
+        assert_eq!(bare[2].value, "Single frame");
         assert!(detail_rows(None, &[]).is_empty());
     }
 }

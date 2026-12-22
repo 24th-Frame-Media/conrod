@@ -627,9 +627,10 @@ export component Filmstrip inherits Rectangle {
         }
         Text {
             text: root.next;
-            color: Theme.text-muted;
+            color: Theme.text-dim;
             font-size: Theme.font-xs;
             vertical-alignment: center;
+            horizontal-alignment: right;
             horizontal-stretch: 1;
             overflow: elide;
         }
@@ -693,10 +694,13 @@ export component Filmstrip inherits Rectangle {
                 y: 0;
                 width: self.place.width;
                 height: root.effective-photo + 16px;
-                // A quiet hairline in the middle of the 24 px burst gutter.
+                // A quiet hairline in the middle of the 24 px gutter round
+                // an open burst (folded bursts sit one plain gap apart).
                 // The wrapper sits at `place.x`, so the line is 16 px left
                 // of the cell (8 px gap + half the 24 px gutter).
-                if i > 0 && cell.entry.burst-start: Rectangle {
+                if i > 0 && cell.entry.burst-start && root.expanded > 0
+                    && (cell.entry.burst == root.expanded
+                        || root.frames[root.indices[i - 1]].burst == root.expanded): Rectangle {
                     x: -16px;
                     y: 6px;
                     width: 1px;

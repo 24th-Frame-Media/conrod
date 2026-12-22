@@ -821,7 +821,14 @@ impl DetectionsCtl {
         };
         let detections = self.shown_dets();
         let counts = counts(&detections);
-        let filter = self.filter.get();
+        // A kind this frame does not have has no tab: show All for it, and
+        // keep the choice for the next frame that has that kind again.
+        let filter = match self.filter.get() {
+            Filter::Vehicles if counts.vehicles == 0 => Filter::All,
+            Filter::Animals if counts.animals == 0 => Filter::All,
+            Filter::People if counts.people == 0 => Filter::All,
+            chosen => chosen,
+        };
         let images = self.images.borrow().clone();
         let rows: Vec<DetectionRow> = detections
             .iter()
@@ -916,7 +923,7 @@ impl DetectionsCtl {
                 "person" => t("Person #{n}", Some(&[("n", n)]), None),
                 other => t(
                     "{kind} #{n}",
-                    Some(&[("kind", other.to_string()), ("n", n)]),
+                    Some(&[("kind", capitalize(other)), ("n", n)]),
                     None,
                 ),
             }
@@ -936,9 +943,9 @@ impl DetectionsCtl {
         .join(" · ");
         let (width, height) = box_size(detection);
         let sub = if secondary.is_empty() {
-            format!("· {width}×{height}px")
+            format!("{width} × {height} px")
         } else {
-            format!("· {secondary}")
+            secondary.clone()
         };
         let sharpness = sharpness_of(detection);
         let tone = sharpness_tone(sharpness);
@@ -1835,7 +1842,7 @@ mod tests {
     #[test]
     fn every_subject_tab_is_found_by_its_accessible_label() {
         let (app, _ctl) = page(None);
-        for label in ["All 3", "Vehicles 1", "Animals 1", "People 1"] {
+        for label in ["All 3", "Cars 1", "Animals 1", "People 1"] {
             assert!(at(&app, label).is_some(), "no tab named {label}");
         }
         assert!(at(&app, "Detection categories").is_some());

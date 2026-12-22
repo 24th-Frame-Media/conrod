@@ -2367,12 +2367,12 @@ mod tests {
         let selected = state.get_selected_id();
         let sizes = [(2560.0, 1396.0), (1440.0, 920.0), (900.0, 620.0)];
         for step in [1, 2, 3] {
-            // Only the wide toolbar exposes the slider. Drive its actual
-            // track, then check the same selection at each narrower size.
+            // Drive the grid foot bar's slider track at the wide size, then
+            // check the same selection at each narrower size.
             resize(2560.0, 1396.0);
             let slider = ElementHandle::find_by_accessible_label(&app, "Thumbnail size")
                 .next()
-                .expect("wide Review toolbar slider");
+                .expect("the foot bar's size slider");
             let at = slider.absolute_position();
             let size = slider.size();
             let position = LogicalPosition::new(

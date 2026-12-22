@@ -944,6 +944,13 @@ fn position_words(inner: &Inner) -> String {
 /// Rebuild the strip's layout from the frames and the pictures' height,
 /// keeping the view steady under the new cells (or revealing the selection
 /// when the selection is what changed).
+/// How many bursts the strip keeps either side of the current one. A
+/// folded burst is one cell, so this is about a strip and a half of cells
+/// each way at the default height: the strip reads as the album running
+/// past, as Lightroom's does, while only this window is ever instantiated.
+const STRIP_BEFORE: i64 = 24;
+const STRIP_AFTER: i64 = 40;
+
 fn burst_range(frames: &[FrameRow], selected: usize) -> std::ops::Range<usize> {
     if frames.is_empty() { return 0..0; }
     let mut starts = vec![0];
@@ -952,8 +959,7 @@ fn burst_range(frames: &[FrameRow], selected: usize) -> std::ops::Range<usize> {
     }
     let group = starts.partition_point(|&i| i <= selected).saturating_sub(1);
     let window = conrod_view::filmstrip::burst_window(
-        starts.len() as i64, group as i64,
-        conrod_view::filmstrip::BEFORE, conrod_view::filmstrip::AFTER,
+        starts.len() as i64, group as i64, STRIP_BEFORE, STRIP_AFTER,
     );
     starts[window.from]..starts.get(window.to).copied().unwrap_or(frames.len())
 }
@@ -967,8 +973,17 @@ fn relayout(inner: &mut Inner, keep_view: bool) {
         rows[i].burst.is_none() || i == inner.strip_range.start || rows[i].burst != rows[i - 1].burst
             || rows[i].burst.map(|b| b.0) == inner.expanded_burst
     }).collect();
+    // The wider burst gutter sets an open burst apart from its neighbours;
+    // folded bursts sit one plain gap apart, as Lightroom's strip does (an
+    // album of single frames would otherwise be all gutter).
+    let expanded = inner.expanded_burst;
+    let opened = |row: usize| rows[row].burst.map(|b| b.0) == expanded && expanded.is_some();
     let after = strip::Layout::grouped(indices.len(), inner.strip_photo,
-        |i| rows[indices[i]].aspect, |i| i == 0 || rows[indices[i]].burst != rows[indices[i - 1]].burst);
+        |i| rows[indices[i]].aspect, |i| {
+            i > 0
+                && rows[indices[i]].burst != rows[indices[i - 1]].burst
+                && (opened(indices[i]) || opened(indices[i - 1]))
+        });
     let view = inner.strip_view;
     let offset = -inner.strip_x;
     let selected = indices.partition_point(|&i| i <= inner.selected).saturating_sub(1) as i32;
@@ -1235,6 +1250,9 @@ fn open_frame(app: &App, shared: &Shared, index: usize, preview: &Arc<PreviewSer
         .or_else(|| crate::screens::review::cached_thumb(id));
     state.set_picture(thumb.unwrap_or_default());
     state.set_loading(true);
+    // The sharp view is on its way until a full-size picture lands, or the
+    // warmer says it could not make one. The demo page makes none.
+    state.set_sharpening(!demo_page(app, "loupe"));
     // The viewer is Review's: a frame picked in its filmstrip is the frame
     // P/X and the decide strip act on. The demo page has no Review behind it.
     if viewer_shown(app, "loupe") {
@@ -1263,6 +1281,7 @@ fn open_frame(app: &App, shared: &Shared, index: usize, preview: &Arc<PreviewSer
             picture_failed(&fail_shared, id);
             if let Some(app) = fail_weak.upgrade() {
                 app.global::<LoupeState>().set_loading(false);
+                app.global::<LoupeState>().set_sharpening(false);
             }
         },
     );
@@ -1270,15 +1289,31 @@ fn open_frame(app: &App, shared: &Shared, index: usize, preview: &Arc<PreviewSer
     // Make this frame's missing RAW view in the background; the viewer
     // keeps painting the thumbnail meanwhile. `frame_warmed` re-opens it
     // when the file lands, so the sharp view replaces the fallback.
+    // The neighbours are warmed after it, so the next arrow finds its sharp
+    // view made (the queue keeps only the newest asks under a burst of keys).
     if !demo_page(app, "loupe") {
         crate::images::warm::warm(&[id]);
+        crate::images::warm::warm(&neighbours);
     }
 }
 
 /// A warmed view file landed: re-open the frame if it is still the one on
 /// show, forgetting the thumbnail decode the open fell back to.
-pub(crate) fn frame_warmed(app: &App, id: i64) {
+pub(crate) fn frame_warmed(app: &App, id: i64, made: bool) {
     if !viewer_shown(app, "loupe") || demo_page(app, "loupe") {
+        return;
+    }
+    if !made {
+        // No sharp view will come for this frame: stop saying one is.
+        let current = LIVE.with(|live| {
+            live.borrow().as_ref().and_then(|live| {
+                let inner = lock(&live.shared);
+                inner.frames.get(inner.selected).map(|row| row.id)
+            })
+        });
+        if current == Some(id) {
+            app.global::<LoupeState>().set_sharpening(false);
+        }
         return;
     }
     let Some(live) = LIVE.with(|live| live.borrow().clone()) else {
@@ -1326,6 +1361,7 @@ pub(crate) fn is_full_size(decoded: (f64, f64), row: (f64, f64)) -> bool {
 /// (the idle-redraw gotcha: an unchanged Image is never set).
 fn picture_landed(app: &App, shared: &Shared, expected: i64, image: slint::Image, full: bool) {
     let size = image.size();
+    let sharp;
     {
         let mut inner = lock(shared);
         let Some(row) = inner.frames.get(inner.selected) else {
@@ -1338,12 +1374,12 @@ fn picture_landed(app: &App, shared: &Shared, expected: i64, image: slint::Image
         if inner.shown == Some((id, full)) {
             return;
         }
-        if full
+        sharp = full
             && is_full_size(
                 (size.width as f64, size.height as f64),
                 (row.width, row.height),
-            )
-        {
+            );
+        if sharp {
             // The full picture is the photo's true size: the stage's 1:1
             // scale is read from it from now on. A thumbnail fallback (no
             // cached preview yet) is shown at the fit size instead and
@@ -1359,6 +1395,9 @@ fn picture_landed(app: &App, shared: &Shared, expected: i64, image: slint::Image
     }
     app.global::<LoupeState>().set_picture(image);
     app.global::<LoupeState>().set_loading(false);
+    if sharp {
+        app.global::<LoupeState>().set_sharpening(false);
+    }
     apply(app, shared);
     maybe_preset(app, shared);
 }
@@ -1371,6 +1410,7 @@ fn picture_landed(app: &App, shared: &Shared, expected: i64, image: slint::Image
 /// ask again. The next such ask reopens it, by then usually with the
 /// file painted (or the thumbnail fallback in `decoded_view`).
 fn picture_failed(shared: &Shared, id: i64) {
+    // (The caller clears `loading` and `sharpening` on the window's thread.)
     let mut inner = lock(shared);
     if inner.opening == Some(id) {
         inner.opening = None;
@@ -2078,7 +2118,7 @@ mod tests {
     }
 
     #[test]
-    fn every_keycap_centres_its_words_and_the_close_pill_centres_its_cap() {
+    fn every_keycap_centres_its_words_and_each_bar_toggle_centres_its_cap() {
         use i_slint_backend_testing::ElementHandle;
         let app = page();
         let _services = install(&app, Some(6), None, true);
@@ -2102,22 +2142,23 @@ mod tests {
             assert!((lx - cx).abs() <= 0.5, "the words are off the cap's middle across: {lx} v {cx}");
             assert!((ly - cy).abs() <= 0.5, "the words are off the cap's middle down: {ly} v {cy}");
         }
-        // The close control's cap sits on its pill's middle, not at its top.
-        let close = ElementHandle::find_by_element_type_name(&app, "StageClose")
-            .next()
-            .expect("the close control");
-        let (_, pill_y) = middle(&close);
-        let esc = caps
-            .iter()
-            .find(|cap| {
-                let (x, y) = middle(cap);
-                let at = close.absolute_position();
-                let size = close.size();
-                x >= at.x && x <= at.x + size.width && y >= at.y && y <= at.y + size.height
-            })
-            .expect("the Esc cap is inside the close control");
-        let (_, cap_y) = middle(esc);
-        assert!((cap_y - pill_y).abs() <= 0.5, "the Esc cap is off its pill's middle: {cap_y} v {pill_y}");
+        // Each bar toggle's cap sits on the toggle's middle, not at its top.
+        let toggles: Vec<_> = ElementHandle::find_by_element_type_name(&app, "BarToggle").collect();
+        assert!(!toggles.is_empty(), "the loupe bar draws its toggles");
+        for toggle in &toggles {
+            let (_, pill_y) = middle(toggle);
+            let at = toggle.absolute_position();
+            let size = toggle.size();
+            let cap = caps
+                .iter()
+                .find(|cap| {
+                    let (x, y) = middle(cap);
+                    x >= at.x && x <= at.x + size.width && y >= at.y && y <= at.y + size.height
+                })
+                .expect("the toggle's key cap is inside it");
+            let (_, cap_y) = middle(cap);
+            assert!((cap_y - pill_y).abs() <= 0.5, "a cap is off its toggle's middle: {cap_y} v {pill_y}");
+        }
     }
 
     #[test]
@@ -2204,13 +2245,13 @@ mod tests {
                 .dispatch_event(WindowEvent::KeyReleased { text });
         };
         press("l");
-        assert_eq!(labels.get(), 1, "L toggles the labels");
+        assert_eq!(labels.get(), 0, "L has no part of its own: O shows the boxes with their labels");
         press("o");
-        assert_eq!(boxes.get(), 1, "O toggles the outlines");
+        assert_eq!(boxes.get(), 1, "O toggles the boxes");
         press("q");
         assert_eq!(
             (labels.get(), boxes.get()),
-            (1, 1),
+            (0, 1),
             "a key the viewer does not know is left alone"
         );
     }
@@ -2396,29 +2437,43 @@ mod tests {
         assert!(feed(&app, &album, album[2000].id));
         let state = app.global::<LoupeState>();
         assert_eq!(state.get_selected(), 2000);
-        assert_eq!(state.get_strip_first(), 1980);
-        assert_eq!(state.get_frames().row_count(), 60, "two bursts before, three after");
+        assert_eq!(state.get_strip_first(), 1760);
+        assert_eq!(state.get_frames().row_count(), 650, "24 bursts before, 40 after");
         assert!(state.get_strip_head().as_str().starts_with("Burst 201"));
         let first = state.get_frames().row_data(0).unwrap();
-        assert_eq!(first.burst, 199);
+        assert_eq!(first.burst, 177);
         assert!(first.burst_start);
         assert!(!state.get_frames().row_data(1).unwrap().burst_start);
         assert!(state.get_frames().row_data(10).unwrap().burst_start);
-        assert_eq!(state.get_strip_indices().iter().collect::<Vec<_>>(), [0, 10, 20, 30, 40, 50]);
+        assert_eq!(
+            state.get_strip_indices().iter().collect::<Vec<_>>(),
+            (0..65).map(|b| b * 10).collect::<Vec<_>>(),
+            "one cell a folded burst"
+        );
+        // Folded bursts sit one plain gap apart.
+        let shape = state.get_strip_shape();
+        let a = state.invoke_strip_place(3, shape);
+        let b = state.invoke_strip_place(4, shape);
+        assert!(b.x - a.x - a.width < 16.0, "no gutter between folded bursts");
         state.invoke_toggle_burst(201);
-        assert_eq!(state.get_strip_indices().row_count(), 15);
-        assert_eq!(state.get_strip_indices().row_data(11), Some(29));
-        let a = state.invoke_strip_place(11, state.get_strip_shape());
-        let b = state.invoke_strip_place(12, state.get_strip_shape());
-        assert!(b.x - a.x - a.width >= 32.0, "burst boundary has a real gutter");
+        assert_eq!(state.get_strip_indices().row_count(), 74);
+        assert_eq!(state.get_strip_indices().row_data(24), Some(240));
+        assert_eq!(state.get_strip_indices().row_data(33), Some(249));
+        let shape = state.get_strip_shape();
+        let before = state.invoke_strip_place(23, shape);
+        let first = state.invoke_strip_place(24, shape);
+        assert!(first.x - before.x - before.width >= 32.0, "the open burst has a real gutter before");
+        let last = state.invoke_strip_place(33, shape);
+        let after = state.invoke_strip_place(34, shape);
+        assert!(after.x - last.x - last.width >= 32.0, "and after");
         state.invoke_toggle_burst(201);
-        assert_eq!(state.get_strip_indices().row_count(), 6);
+        assert_eq!(state.get_strip_indices().row_count(), 65);
 
         select_only(&app, album[2150].id);
         assert_eq!(state.get_selected(), 2150);
-        assert_eq!(state.get_strip_first(), 2130);
-        assert_eq!(state.get_frames().row_data(20).unwrap().id, album[2150].id as i32);
-        assert_eq!(state.get_frames().row_count(), 60);
+        assert_eq!(state.get_strip_first(), 1910, "burst 216, 24 bursts back");
+        assert_eq!(state.get_frames().row_data(240).unwrap().id, album[2150].id as i32);
+        assert_eq!(state.get_frames().row_count(), 650);
     }
 
     #[test]

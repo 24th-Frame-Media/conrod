@@ -24,7 +24,8 @@ const MAX_QUEUE: usize = 8;
 
 type Exists = Box<dyn Fn(i64) -> bool + Send + Sync>;
 type Make = Box<dyn Fn(i64) -> bool + Send + Sync>;
-type Ready = Box<dyn Fn(i64) + Send + Sync>;
+/// A frame's make ended: its id and whether the view file was made.
+type Ready = Box<dyn Fn(i64, bool) + Send + Sync>;
 
 #[derive(Default)]
 struct State {
@@ -138,13 +139,15 @@ fn work(inner: Arc<Inner>) {
                 state = guard;
             }
         };
-        let made = !(inner.exists)(id) && (inner.make)(id);
+        // A frame already cached needs nothing; otherwise the viewer hears
+        // how the make ended, so a failed one stops waiting for it.
+        let made = if (inner.exists)(id) { None } else { Some((inner.make)(id)) };
         {
             let mut state = lock(&inner.state);
             state.known.remove(&id);
         }
-        if made {
-            (inner.ready)(id);
+        if let Some(made) = made {
+            (inner.ready)(id, made);
         }
     }
 }
@@ -158,7 +161,7 @@ thread_local! {
 pub fn install(
     exists: impl Fn(i64) -> bool + Send + Sync + 'static,
     make: impl Fn(i64) -> bool + Send + Sync + 'static,
-    ready: impl Fn(i64) + Send + Sync + 'static,
+    ready: impl Fn(i64, bool) + Send + Sync + 'static,
 ) {
     let warmer = Warmer::start(Box::new(exists), Box::new(make), Box::new(ready));
     WARMER.with(|slot| *slot.borrow_mut() = Some(warmer));
@@ -218,7 +221,7 @@ mod tests {
                 lock(&pushed).push(id);
                 true
             }),
-            Box::new(|_| {}),
+            Box::new(|_, _| {}),
         );
         (warmer, made, gate)
     }

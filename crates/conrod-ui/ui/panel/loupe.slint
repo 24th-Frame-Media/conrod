@@ -16,7 +16,7 @@
 
 import { Theme } from "../theme.slint";
 import { ChromeKeys } from "../globals.slint";
-import { Button, ButtonKind, Diag, Icon, IconButton, Keycap, Loading, LoadingSize, TipArea } from "../controls.slint";
+import { Button, ButtonKind, Diag, Icon, IconButton, Keycap, Loading, LoadingSize, Spinner, TipArea } from "../controls.slint";
 import { Filmstrip, FilmFrame, StripPlace } from "filmstrip.slint";
 
 /// One detection box, placed in the stage's pixels by the Rust side: the
@@ -45,6 +45,9 @@ export global LoupeState {
     in-out property <int> strip-selected;
     in-out property <int> expanded-burst;
     in-out property <bool> loading;
+    // The sharp view is still being made: the stage shows the thumbnail
+    // (or nothing) until it lands.
+    in-out property <bool> sharpening;
     callback toggle-burst(int);
     in-out property <int> selected: 0;
 
@@ -128,42 +131,39 @@ export global LoupeState {
     pure callback strip-length(int) -> length;
 }
 
-/// A pill over the picture: a stage control with its key, lit when on.
-component StagePill inherits Rectangle {
+/// A toggle in the loupe's bar: its words and its key, lit when on.
+component BarToggle inherits Rectangle {
     in property <string> text;
     in property <string> shortcut;
     in property <bool> on: false;
     callback clicked();
-    height: 24px;
+    height: 28px;
     width: row.preferred-width;
-    border-radius: 12px;
-    background: ta.pressed ? Theme.pressed : ta.has-hover ? Theme.hover : #000000b3;
-    border-width: root.on ? 1px : 0px;
-    border-color: Theme.accent;
+    border-radius: Theme.radius-sm;
+    background: ta.pressed ? Theme.pressed
+        : root.on ? Theme.selection
+        : ta.has-hover ? Theme.hover : transparent;
     row := HorizontalLayout {
-        padding-left: 8px;
-        padding-right: root.shortcut == "" ? 8px : 6px;
+        padding-left: 10px;
+        padding-right: root.shortcut == "" ? 10px : 6px;
         spacing: 6px;
         alignment: center;
         cross-axis-alignment: center;
         Text {
             accessible-role: none;
             text: root.text;
-            color: root.on ? Theme.accent : #ffffff;
+            color: root.on ? Theme.accent-text : Theme.text-secondary;
             font-size: Theme.font-xs;
             font-weight: Theme.weight-medium;
             vertical-alignment: center;
         }
         if root.shortcut != "": Keycap {
             text: root.shortcut;
-            cap-height: 15px;
+            cap-height: 16px;
             pad: 4px;
-            font-size: 11px;
+            font-size: 10px;
             weight: Theme.weight-regular;
-            ink: #ffffffd9;
-            plate: #ffffff1f;
-            line: transparent;
-            line-width: 0px;
+            ink: Theme.text-muted;
         }
     }
     ta := TipArea {
@@ -171,7 +171,34 @@ component StagePill inherits Rectangle {
         mouse-cursor: MouseCursor.pointer;
         accessible-role: button;
         accessible-label: root.text;
+        accessible-checked: root.on;
         accessible-description: root.shortcut == "" ? "" : @tr("Shortcut {}", root.shortcut);
+        clicked => { root.clicked(); }
+    }
+}
+
+/// One segment of the bar's zoom control.
+component ZoomSeg inherits Rectangle {
+    in property <string> text;
+    in property <bool> on: false;
+    in property <string> label: root.text;
+    callback clicked();
+    height: 24px;
+    width: max(32px, words.preferred-width + 16px);
+    border-radius: Theme.radius-sm;
+    background: root.on ? Theme.raised : ta.has-hover ? Theme.hover : transparent;
+    words := Text {
+        text: root.text;
+        color: root.on ? Theme.text : Theme.text-secondary;
+        font-size: Theme.font-xs;
+        font-weight: root.on ? Theme.weight-semibold : Theme.weight-regular;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        accessible-role: button;
+        accessible-label: root.label;
         clicked => { root.clicked(); }
     }
 }
@@ -487,7 +514,6 @@ export component Loupe inherits Rectangle {
                 return reject;
             }
             root.activity();
-            if (e.text == "l" || e.text == "L") { root.toggle-labels(); return accept; }
             if (e.text == "o" || e.text == "O") { root.toggle-boxes(); return accept; }
             if (e.text == "z" || e.text == "Z") { root.toggle-zoom(ta.mouse-x, ta.mouse-y); return accept; }
             if (e.text == " ") { ta.space-held = true; ta.space-panned = false; return accept; }
@@ -524,10 +550,13 @@ export component LoupePage inherits Rectangle {
     // strip keeps a floor under its stored height so its photo row and
     // stars are never clipped at the window's foot.
     property <length> strip-h: LoupeState.strip-hidden ? 0px : max(LoupeState.strip-height, 88px);
-    property <length> stage-height: root.height - root.strip-h;
+    // The bar above the stage: the way back, the frame's state and place,
+    // the zoom and the overlays, on the page and never over the picture.
+    property <length> bar-h: 40px;
+    property <length> stage-height: root.height - root.strip-h - root.bar-h;
 
     stage := Loupe {
-        y: 0;
+        y: root.bar-h;
         width: parent.width;
         height: root.stage-height;
         source: LoupeState.picture;
@@ -537,7 +566,8 @@ export component LoupePage inherits Rectangle {
         picture-height: LoupeState.picture-height;
         boxes: LoupeState.boxes;
         show-boxes: LoupeState.show-boxes;
-        show-labels: LoupeState.show-labels;
+        // A box is read by its label: the two show and hide together.
+        show-labels: LoupeState.show-boxes;
         has-af: LoupeState.has-af;
         af-x: LoupeState.af-x;
         af-y: LoupeState.af-y;
@@ -555,7 +585,8 @@ export component LoupePage inherits Rectangle {
         pinch(factor, x, y) => { LoupeState.pinch(factor, x, y); }
         zoom-step(dir) => { LoupeState.zoom-step(dir); }
         toggle-boxes => { LoupeState.toggle-boxes(); }
-        toggle-labels => { LoupeState.toggle-labels(); }
+        // O alone shows and hides the boxes; L has no part of its own now.
+        toggle-labels => { }
         cycle-box => { LoupeState.cycle-box(); }
         step-frame(delta) => { LoupeState.step-frame(delta); }
         close => { LoupeState.close(); }
@@ -565,6 +596,7 @@ export component LoupePage inherits Rectangle {
     }
 
     if LoupeState.picture.width == 0 && LoupeState.caption != "" && !LoupeState.loading: Text {
+        y: stage.y;
         width: parent.width; height: stage.height;
         horizontal-alignment: center; vertical-alignment: center;
         color: Theme.text-secondary;
@@ -573,20 +605,11 @@ export component LoupePage inherits Rectangle {
     // The picture is being decoded: a ring and its words over the empty
     // stage, or a small ring in the corner while a thumbnail stands there.
     Loading {
-        y: 0;
+        y: stage.y;
         width: parent.width;
         height: stage.height;
-        loading: LoupeState.loading && LoupeState.picture.width == 0 && LoupeState.caption != "";
+        loading: LoupeState.loading && LoupeState.picture.width == 0;
         size: LoadingSize.page;
-        label: @tr("Loading preview…");
-    }
-    Loading {
-        x: parent.width - self.width - Theme.space-4;
-        y: stage.height - self.height - Theme.space-4;
-        width: 32px;
-        height: 32px;
-        loading: LoupeState.loading && LoupeState.picture.width > 0;
-        size: LoadingSize.inline;
         label: @tr("Loading preview…");
     }
 
@@ -594,7 +617,7 @@ export component LoupePage inherits Rectangle {
     // hides them when idle).
     IconButton {
         x: Theme.space-3;
-        y: stage.height / 2 - self.height / 2;
+        y: stage.y + stage.height / 2 - self.height / 2;
         icon: @image-url("../icons/chevron-left.svg");
         label: @tr("Previous frame");
         active: false;
@@ -604,7 +627,7 @@ export component LoupePage inherits Rectangle {
     }
     IconButton {
         x: parent.width - self.width - Theme.space-3;
-        y: stage.height / 2 - self.height / 2;
+        y: stage.y + stage.height / 2 - self.height / 2;
         icon: @image-url("../icons/chevron-right.svg");
         label: @tr("Next frame");
         opacity: LoupeState.idle ? 0 : 1;
@@ -612,136 +635,110 @@ export component LoupePage inherits Rectangle {
         clicked => { LoupeState.step-frame(1); }
     }
 
-    // The outlines and labels pills, top right in their plate, as React's
-    // `.viewer-stage-controls` are (`screens.css:501-514`). The plate's
-    // width is the row's own: a bare layout here fills the stage and
-    // anchored its pills at the left edge instead.
+    // The bar. Left: back to the grid and the frame's state and place;
+    // centre: the zoom; right: the overlays. Both sides stretch alike, so
+    // the zoom stays centred on the stage.
     Rectangle {
-        x: parent.width - pills.preferred-width - Theme.space-3;
-        y: Theme.space-3;
-        width: pills.preferred-width;
-        height: pills.preferred-height;
-        background: transparent;
-        pills := HorizontalLayout {
-            spacing: Theme.space-2;
-            StagePill {
-                text: @tr("Outlines");
-                shortcut: "O";
-                on: LoupeState.show-boxes;
-                clicked => { LoupeState.toggle-boxes(); }
-            }
-            if LoupeState.show-boxes: StagePill {
-                text: @tr("Labels");
-                shortcut: "L";
-                on: LoupeState.show-labels;
-                clicked => { LoupeState.toggle-labels(); }
-            }
+        y: 0;
+        height: root.bar-h;
+        background: Theme.canvas;
+        Rectangle {
+            y: parent.height - 1px;
+            height: 1px;
+            background: Theme.border;
         }
-    }
+        HorizontalLayout {
+            padding-left: Theme.space-3;
+            padding-right: Theme.space-3;
+            spacing: Theme.space-3;
+            cross-axis-alignment: center;
 
-    // The stage's top-left row: back to the grid, when there is one (an x
-    // with Esc; G still goes back and is no longer advertised here), then
-    // the keeper or rejected pill beside it (`.loupe-state`,
-    // `screens.css:477-480`), which follows the control's real width.
-    HorizontalLayout {
-        x: Theme.space-3;
-        y: Theme.space-3;
-        height: 24px;
-        width: parent.width / 2 - 2 * Theme.space-3;
-        spacing: Theme.space-2;
-        alignment: start;
-        cross-axis-alignment: center;
-        if LoupeState.closable: StageClose {
-            clicked => { LoupeState.close(); }
-        }
-        if LoupeState.kept || LoupeState.rejected: Rectangle {
-            width: state-words.preferred-width + 16px;
-            height: 20px;
-            border-radius: 10px;
-            background: LoupeState.rejected ? Theme.cull.mix(#000000, 0.25) : Theme.keep.mix(#000000, 0.25);
-            state-words := Text {
-                x: 8px;
-                y: 0;
-                height: parent.height;
-                text: LoupeState.rejected ? @tr("Rejected") : @tr("Keeper");
-                color: #ffffff;
-                font-size: Theme.font-xs;
-                font-weight: Theme.weight-medium;
-                vertical-alignment: center;
+            HorizontalLayout {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                spacing: Theme.space-2;
+                alignment: start;
+                cross-axis-alignment: center;
+                if LoupeState.closable: BarToggle {
+                    text: @tr("Grid");
+                    shortcut: "Esc";
+                    clicked => { LoupeState.close(); }
+                }
+                if LoupeState.kept || LoupeState.rejected: Rectangle {
+                    width: state-words.preferred-width + 16px;
+                    height: 20px;
+                    border-radius: 10px;
+                    background: LoupeState.rejected ? Theme.cull.with-alpha(0.18) : Theme.keep.with-alpha(0.18);
+                    state-words := Text {
+                        x: 8px;
+                        height: parent.height;
+                        text: LoupeState.rejected ? @tr("Rejected") : @tr("Keeper");
+                        color: LoupeState.rejected ? Theme.cull : Theme.keep;
+                        font-size: Theme.font-xs;
+                        font-weight: Theme.weight-semibold;
+                        vertical-alignment: center;
+                    }
+                }
+                if LoupeState.position != "": Text {
+                    min-width: 0px;
+                    horizontal-stretch: 1;
+                    text: LoupeState.position;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-xs;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
             }
-        }
-    }
 
-    // The zoom tools, floating along the top centre of the stage, as
-    // React's `.zoom-tools` are (`base.css:407-425`).
-    Rectangle {
-        x: (parent.width - self.width) / 2;
-        y: Theme.space-3;
-        width: tools.preferred-width + 8px;
-        height: 36px;
-        border-radius: Theme.radius-md;
-        background: #000000b3;
-        tools := HorizontalLayout {
-            x: 4px;
-            y: 4px;
-            height: 28px;
-            spacing: 2px;
-            Button {
-                text: @tr("Fit");
-                kind: LoupeState.at-fit ? ButtonKind.primary : ButtonKind.ghost;
-                clicked => { LoupeState.preset("fit"); }
+            HorizontalLayout {
+                spacing: 2px;
+                alignment: center;
+                cross-axis-alignment: center;
+                ZoomSeg { text: @tr("Fit"); on: LoupeState.at-fit; clicked => { LoupeState.preset("fit"); } }
+                ZoomSeg { text: "1:1"; on: LoupeState.at-one-to-one; clicked => { LoupeState.preset("1:1"); } }
+                ZoomSeg { text: "2:1"; on: LoupeState.at-two-to-one; clicked => { LoupeState.preset("2:1"); } }
+                Rectangle { width: 1px; height: 16px; background: Theme.border; }
+                ZoomSeg { text: "−"; label: @tr("Zoom out"); clicked => { LoupeState.zoom-step(-1); } }
+                Text {
+                    min-width: 44px;
+                    text: LoupeState.zoom-percent;
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-xs;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                ZoomSeg { text: "+"; label: @tr("Zoom in"); clicked => { LoupeState.zoom-step(1); } }
             }
-            Button {
-                text: "1:1";
-                kind: LoupeState.at-one-to-one ? ButtonKind.primary : ButtonKind.ghost;
-                clicked => { LoupeState.preset("1:1"); }
-            }
-            Button {
-                text: "2:1";
-                kind: LoupeState.at-two-to-one ? ButtonKind.primary : ButtonKind.ghost;
-                clicked => { LoupeState.preset("2:1"); }
-            }
-            Button {
-                text: "−";
-                kind: ButtonKind.ghost;
-                clicked => { LoupeState.zoom-step(-1); }
-            }
-            Text {
-                min-width: 48px;
-                text: LoupeState.zoom-percent;
-                color: #ffffff;
-                font-size: Theme.font-xs;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-            }
-            Button {
-                text: "+";
-                kind: ButtonKind.ghost;
-                clicked => { LoupeState.zoom-step(1); }
-            }
-        }
-    }
 
-    // The caption: the file, and where it sits in the burst. Plain words
-    // along the stage's foot, as React's `.loupe-caption` strip is
-    // (`screens.css:472`): no plate of its own.
-    Rectangle {
-        x: Theme.space-3;
-        y: stage.height - self.height - Theme.space-2;
-        width: min(caption-text.preferred-width + 16px, parent.width / 2);
-        height: 22px;
-        background: transparent;
-        caption-text := Text {
-            x: 8px;
-            y: 0;
-            width: parent.width - 16px;
-            height: parent.height;
-            text: LoupeState.position == "" ? LoupeState.caption
-                : LoupeState.caption + " · " + LoupeState.position;
-            color: #ffffffd0;
-            font-size: Theme.font-xs;
-            vertical-alignment: center;
-            overflow: elide;
+            HorizontalLayout {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                spacing: Theme.space-1;
+                alignment: end;
+                cross-axis-alignment: center;
+                if LoupeState.sharpening: HorizontalLayout {
+                    spacing: Theme.space-2;
+                    padding-right: Theme.space-2;
+                    alignment: end;
+                    cross-axis-alignment: center;
+                    Spinner {
+                        size: 14px;
+                        label: @tr("Loading the full preview");
+                    }
+                    Text {
+                        text: @tr("Loading preview");
+                        color: Theme.text-muted;
+                        font-size: Theme.font-xs;
+                        vertical-alignment: center;
+                    }
+                }
+                BarToggle {
+                    text: @tr("Boxes");
+                    shortcut: "O";
+                    on: LoupeState.show-boxes;
+                    clicked => { LoupeState.toggle-boxes(); }
+                }
+            }
         }
     }
 

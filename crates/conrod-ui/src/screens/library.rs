@@ -1762,15 +1762,14 @@ mod tests {
     }
 
     #[test]
-    fn the_groups_fill_the_stage_at_1440_without_leaving_an_empty_track() {
+    fn short_groups_keep_the_full_row_card_size_at_1440() {
         let app = page_sized(1440.0, 920.0);
         let state = app.global::<LibraryState>();
         // No sidebar in this harness: the stage is the window, so the
-        // content is 1440 - 32. Four tracks fit at the default cell; each
-        // two-album group uses two columns and stretches past the cell
-        // toward filling its row, capped at one and a half cells (510 px)
-        // instead of stopping at 340 px with tracks to spare (R5). The
-        // cap keeps the second group's cards on screen at 1440x920.
+        // content is 1440 - 32. Four tracks fit at the default cell (280);
+        // each two-album group uses two of them at the full row's card
+        // width and leaves the rest of its row empty, so every card on the
+        // page is one size and none turns into a billboard.
         assert_eq!(state.get_columns(), 4, "four tracks fit the stage");
         assert_eq!(state.get_attention_columns(), 2, "the group holds two albums");
         assert_eq!(state.get_ready_columns(), 2, "the group holds two albums");
@@ -1778,8 +1777,7 @@ mod tests {
             state.get_attention_card_width(),
             state.get_ready_card_width(),
         ] {
-            assert_eq!(card, 510.0, "a short group stretches to the 1.5-cell cap");
-            assert!(card > 340.0, "past the cell, toward filling the row");
+            assert_eq!(card, 340.0, "the full row's share: (1408 - 3 x 16) / 4");
         }
         // The drawn cards agree: the last card of the ready group ends
         // inside the window, not past its right edge.
@@ -1901,9 +1899,10 @@ mod tests {
                 rect.x
             );
             assert!(
-                size.width > 500.0 && size.width <= 511.0,
-                "lone card keeps its 1.5-cell cap at {width}: w {}",
-                size.width
+                (size.width - state.get_card_width()).abs() <= 1.0 && size.width < 500.0,
+                "a lone card is a full row's card, not a billboard, at {width}: w {} v {}",
+                size.width,
+                state.get_card_width()
             );
             click(&app, 20.0, rect.y + size.height / 2.0);
             settle(&app);

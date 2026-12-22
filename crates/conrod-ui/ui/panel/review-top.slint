@@ -87,8 +87,9 @@ export global ReviewTopState {
     in-out property <int> group-index: 0;
     in-out property <int> order-index: 0;
 
-    /// Cell size, React's `cellIndex(cell)` over `CELL_STEPS` (0-4).
-    in-out property <float> cell: 2;
+    /// Cell size, the step over `BURST_CELL_STEPS` (0-4), shared with the
+    /// grid foot bar's slider.
+    in-out property <float> cell <=> ReviewBodyState.cell;
 
     /// The primary split button: its words, its hint, and whether it is the
     /// quiet Export state (`primary={label === 'Export'}`).
@@ -155,11 +156,14 @@ export global ReviewTopState {
     callback menu-key(string);
 }
 
-/// One trigger of the bar: a ghost word and a caret, 28 px tall.
+/// One trigger of the bar: a ghost word and a caret, 28 px tall. With no
+/// caret it is a plain word button of the same look.
 component BarMenuTrigger inherits Rectangle {
     in property <string> words;
+    in property <string> label: root.words;
     in property <string> tip;
     in property <bool> live: false;
+    in property <bool> caret: true;
     callback clicked();
     height: Theme.control-height;
     border-radius: Theme.radius-sm;
@@ -167,12 +171,12 @@ component BarMenuTrigger inherits Rectangle {
     min-width: row.preferred-width;
     preferred-width: row.preferred-width;
     accessible-role: button;
-    accessible-label: root.words;
+    accessible-label: root.label;
     accessible-description: root.tip;
     accessible-action-default => { root.clicked(); }
     row := HorizontalLayout {
         padding-left: Theme.space-3;
-        padding-right: Theme.space-2;
+        padding-right: root.caret ? Theme.space-2 : Theme.space-3;
         spacing: Theme.space-2;
         alignment: center;
         Text {
@@ -183,7 +187,7 @@ component BarMenuTrigger inherits Rectangle {
             font-weight: Theme.weight-medium;
             vertical-alignment: center;
         }
-        Icon {
+        if root.caret: Icon {
             source: @image-url("../icons/chevron-down.svg");
             icon-size: 12px;
             tint: root.live ? Theme.text : Theme.text-secondary;
@@ -207,6 +211,8 @@ component StepsPill inherits Rectangle {
     in property <string> new-to-read: "";
     in property <string> tip;
     in property <bool> live: false;
+    /// A narrow bar: the stages as their marks alone, the words in the tip.
+    in property <bool> compact: false;
     callback clicked();
     height: Theme.control-height;
     border-radius: Theme.control-height / 2;
@@ -222,7 +228,7 @@ component StepsPill inherits Rectangle {
     row := HorizontalLayout {
         padding-left: Theme.space-3;
         padding-right: Theme.space-2;
-        spacing: Theme.space-2;
+        spacing: root.compact ? 4px : Theme.space-2;
         alignment: center;
         if root.running: HorizontalLayout {
             spacing: 5px;
@@ -235,25 +241,26 @@ component StepsPill inherits Rectangle {
                 vertical-alignment: center;
             }
         }
+        // `if` on each part, not `visible` on the row: a hidden row would
+        // still hold its width in the pill while a step runs.
         for seg[i] in root.steps: HorizontalLayout {
-            visible: !root.running;
             spacing: 5px;
             // React puts a middot before every segment but the first.
-            if i > 0: Text {
+            if i > 0 && !root.running && !root.compact: Text {
                 accessible-role: none;
                 text: "·";
                 color: Theme.text-muted;
                 font-size: Theme.font-xs;
                 vertical-alignment: center;
             }
-            if seg.state == "done": Icon {
+            if !root.running && seg.state == "done": Icon {
                 source: @image-url("../icons/check.svg");
                 icon-size: 12px;
                 tint: Theme.text;
                 y: (parent.height - self.height) / 2;
             }
-            if seg.state == "active": Spinner { size: 12px; }
-            if seg.state == "open": Rectangle {
+            if !root.running && seg.state == "active": Spinner { size: 12px; }
+            if !root.running && seg.state == "open": Rectangle {
                 width: 10px;
                 height: 10px;
                 y: (parent.height - self.height) / 2;
@@ -262,7 +269,7 @@ component StepsPill inherits Rectangle {
                 border-color: Theme.text-muted;
                 background: transparent;
             }
-            Text {
+            if !root.running && !root.compact: Text {
                 accessible-role: none;
                 text: seg.label;
                 color: seg.state == "active" ? Theme.text
@@ -804,14 +811,16 @@ export component ReviewTop inherits Rectangle {
         // React's `.mode-tabs` (Grid, Loupe, Compare) sit at the top of the
         // sidebar (`ReviewSidebar.tsx:28-36`), in the shell's sidebar top
         // slot (`ui/app.slint`); they are not drawn here.
-        bar := FlexboxLayout {
+        // One row that never wraps: as the page narrows, the pieces that
+        // matter least step out whole (the stepper, then the selects for the
+        // View menu), and the title elides.
+        bar := HorizontalLayout {
+            height: 48px;
             padding-left: Theme.space-4;
             padding-right: Theme.space-4;
-            padding-top: Theme.space-1;
-            padding-bottom: Theme.space-1;
             spacing: Theme.space-2;
             alignment: start;
-            flex-wrap: wrap;
+            cross-axis-alignment: center;
 
             // The title block: the album's name over the shoot type and the
             // two counters (`Review.tsx:1060-1076`).
@@ -823,7 +832,10 @@ export component ReviewTop inherits Rectangle {
                 // it anyway, so the title takes the whole line: capping it
                 // at 120 px there elided the album name beside empty bar
                 // space (R4, at the 900x620 minimum).
-                width: root.roomy ? 320px : root.width >= 480px ? 192px : max(120px, root.width - 2 * Theme.space-4);
+                min-width: 96px;
+                preferred-width: 280px;
+                max-width: 320px;
+                horizontal-stretch: 1;
                 height: 34px;
                 background: transparent;
                 album-name := Text {
@@ -906,20 +918,21 @@ export component ReviewTop inherits Rectangle {
                 }
             }
 
-            // The stepper and its menu.
+            // The stepper and its menu. A hidden piece still holds its room
+            // in a layout, so the box gives its width back when it steps
+            // out (else the controls at the right are pushed off the bar).
+            // Never gone: as the bar narrows the pill drops the "new to
+            // read" words, then the stages' words, keeping their marks and
+            // its menu.
             steps-btn := StepsPill {
                 visible: !ReviewBodyState.plate;
                 steps: ReviewTopState.steps;
                 running: ReviewTopState.running;
                 running-label: ReviewTopState.running-label;
-                // The "N new vehicles to read" segment is the bar's slack:
-                // React hides bar extras whole below its container-query
-                // widths (`screens.css:154,170`). The docked inspector
-                // (not React's overlay) narrows this bar by its pane, so
-                // the segment's floor is the width the docked bar can
-                // still carry it at (L70final review S1): below that it
-                // hides whole rather than pushing controls down a row.
-                new-to-read: root.width >= 760px ? ReviewTopState.new-to-read : "";
+                // The "N new vehicles to read" segment is the bar's slack;
+                // the stages' words go next, the marks and menu stay.
+                new-to-read: root.width >= 1100px ? ReviewTopState.new-to-read : "";
+                compact: root.width < 920px;
                 tip: ReviewTopState.apply-line;
                 live: ReviewTopState.open-menu == "steps";
                 clicked => {
@@ -931,7 +944,8 @@ export component ReviewTop inherits Rectangle {
             // line so the controls after it sit at the right.
             Rectangle {
                 horizontal-stretch: 1;
-                min-width: Theme.space-2;
+                min-width: 0px;
+                preferred-width: 0px;
                 height: 1px;
                 background: transparent;
             }
@@ -968,9 +982,12 @@ export component ReviewTop inherits Rectangle {
                     ReviewTopState.sort-picked(ReviewTopState.order-options[index]);
                 }
             }
-            // Kept instantiated (and hidden) so its panel can anchor to it.
+            // Kept instantiated (and hidden, at no width) so its panel can
+            // anchor to it.
             view-btn := BarMenuTrigger {
                 visible: !root.wide;
+                max-width: root.wide ? 0px : 100000px;
+                min-width: root.wide ? 0px : self.preferred-width;
                 words: @tr("View");
                 tip: @tr("Group and order the photos");
                 live: ReviewTopState.open-menu == "view";
@@ -979,39 +996,18 @@ export component ReviewTop inherits Rectangle {
                 }
             }
 
-            // The thumbnail size: React's images icon beside a 0-4 range.
-            if root.roomy: HorizontalLayout {
-                spacing: Theme.space-2;
-                alignment: center;
-                Icon {
-                    source: @image-url("../icons/images.svg");
-                    icon-size: 14px;
-                    tint: Theme.text-muted;
-                    y: (parent.height - self.height) / 2;
-                }
-                size-slider := Slider {
-                    width: 96px;
-                    label: @tr("Thumbnail size");
-                    label-width: 0px;
-                    value-width: 0px;
-                    text: "";
-                    minimum: 0;
-                    maximum: 4;
-                    step: 1;
-                    value <=> ReviewTopState.cell;
-                    changed(value) => { ReviewTopState.cell-changed(round(value)); }
-                }
-            }
+            // The card size lives in the grid's foot bar (`review-body.slint`).
 
             // Multi-select mode: the same switch as the S key. A stacked grid
             // cannot select several photos, so a press there says what to
             // change instead of doing nothing.
-            select-btn := IconButton {
+            select-btn := BarMenuTrigger {
                 visible: !ReviewBodyState.plate;
-                icon: ReviewBodyState.picking ? @image-url("../icons/check.svg") : @image-url("../icons/square.svg");
+                caret: false;
+                words: ReviewBodyState.picking ? @tr("Done") : @tr("Select");
                 label: @tr("Select several photos");
-                shortcut: "S";
-                active: ReviewBodyState.picking;
+                tip: @tr("Select several photos (S)");
+                live: ReviewBodyState.picking;
                 clicked => { ReviewBodyState.select-toggled(); }
             }
 

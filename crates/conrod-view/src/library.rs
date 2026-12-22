@@ -96,12 +96,12 @@ pub fn group_title(name: &str, count: i64) -> String {
 }
 
 /// Cover cards never get narrower than this, whatever the thumbnail slider says.
-pub const GRID_MIN: i64 = 320;
+pub const GRID_MIN: i64 = 200;
 /// The thumbnail slider's five widths in px, as `CELL_STEPS` in
-/// `frontend/src/lib/layout.mjs`. Albums open on 340.
+/// `frontend/src/lib/layout.mjs`. Albums open on 280.
 pub const CELL_STEPS: [i64; 5] = [200, 240, 280, 340, 420];
 /// The album wall's default cell.
-pub const DEFAULT_CELL: i64 = 340;
+pub const DEFAULT_CELL: i64 = 280;
 
 /// The step nearest a stored width, so an old or odd value still lands on the
 /// slider. `frontend/src/lib/layout.mjs::cellIndex`.
@@ -122,9 +122,6 @@ pub fn cell_step(width: i64, delta: i64) -> i64 {
     let at = (cell_index(width) as i64 + delta.signum()).clamp(0, last);
     CELL_STEPS[at as usize]
 }
-/// A lone album is capped at this many cells, then drawn at the left edge
-/// of its row like every other card, so one card is not a wall.
-pub const LONE_SCALE: f64 = 1.5;
 
 /// The shortest track: the slider's cell, but never under a readable card.
 pub fn grid_min(cell: i64) -> i64 {
@@ -164,24 +161,13 @@ pub fn grid_group_columns(content_width: f64, cell: i64, gap: f64, group_len: us
     }
 }
 
-/// The width one card gets in a group of `group_len` albums: an equal share
-/// of the content at the group's columns. A group shorter than the fit
-/// count stretches toward filling its row but is capped at one and a half
-/// cells ([`lone_card_width`]): the slider's cell is the size the person
-/// chose, and an uncapped stretch turns a two-album group at 1440 px into
-/// 568 px billboards whose second group starts below the fold. A lone
-/// album is capped the same way and left-anchored in its row (the wall
-/// draws every card from the left edge; leftover space stays right).
-pub fn grid_group_card_width(content_width: f64, cell: i64, gap: f64, group_len: usize) -> i64 {
-    let fit = grid_columns(content_width, cell, gap);
-    let columns = grid_group_columns(content_width, cell, gap, group_len);
-    let share = ((content_width - gap * (columns as f64 - 1.0)) / columns as f64).round() as i64;
-    if group_len == 1 || (group_len > 0 && group_len < fit) {
-        share.min(lone_card_width(cell).round() as i64)
-    } else {
-        share
-    }
-    .max(1)
+/// The width one card gets in a group of `group_len` albums: the width a
+/// full row gives, whatever the group holds. A short group leaves the end of
+/// its row empty rather than stretching: every card on the page is one size,
+/// the size the slider chose, and three albums on a wide screen stay cards
+/// instead of billboards.
+pub fn grid_group_card_width(content_width: f64, cell: i64, gap: f64, _group_len: usize) -> i64 {
+    grid_card_width(content_width, cell, gap).max(1)
 }
 
 /// Where one arrow step lands on the album cards, as album ids per group
@@ -258,12 +244,6 @@ pub fn card_nav_target(
         }
         Some(flat[at])
     }
-}
-
-/// The cap for a group holding one album: at most one and a half cells,
-/// left-anchored in the row (no centring offset).
-pub fn lone_card_width(cell: i64) -> f64 {
-    cell as f64 * LONE_SCALE
 }
 
 /// How far the scrolled column must move to reveal a card, scrolling just
@@ -1402,13 +1382,15 @@ mod tests {
 
     #[test]
     fn the_album_grid_fits_3_4_and_6_equal_cards_on_1366_1920_and_2560() {
-        assert_eq!(GRID_MIN, 320);
-        assert_eq!(grid_min(200), 320);
+        // The floor is the slider's least step, so every step draws.
+        assert_eq!(GRID_MIN, 200);
+        assert_eq!(grid_min(200), 200);
+        assert_eq!(grid_min(240), 240);
         assert_eq!(grid_min(340), 340);
         assert_eq!(grid_min(420), 420);
         assert_eq!(
             grid_template(340),
-            "repeat(auto-fill, minmax(min(100%, max(320px, 340px)), 1fr))"
+            "repeat(auto-fill, minmax(min(100%, max(200px, 340px)), 1fr))"
         );
         assert_eq!(grid_columns(1086.0, 340, 16.0), 3);
         assert_eq!(grid_columns(1640.0, 340, 16.0), 4);
@@ -1419,47 +1401,34 @@ mod tests {
     }
 
     #[test]
-    fn a_short_group_fills_the_row_at_1440_and_one_card_fills_the_row_at_900() {
-        // Content widths are the stage's (window minus the 248 px sidebar
-        // and the zone's 16 px pipes): 1440 -> 1160-ish, 900 -> 620-ish;
-        // the exact stage figures are not load-bearing, the fill is.
+    fn a_short_group_keeps_the_full_row_card_width() {
+        // Content widths are the stage's (window minus the sidebar and the
+        // zone's pipes): 1440 -> 1152, 900 -> 610.
         let wide = 1152.0;
         let narrow = 610.0;
-        // 1440: three tracks fit, a two-album group uses two columns and
-        // stretches past the cell toward filling the row, capped at one
-        // and a half cells so the cards stay billboard-free (510 px).
+        // 1440: three tracks fit. A two-album group uses two columns at
+        // the full row's card width, leaving the third track empty.
         assert_eq!(grid_columns(wide, 340, 16.0), 3);
         assert_eq!(grid_group_columns(wide, 340, 16.0, 2), 2);
-        assert_eq!(grid_group_card_width(wide, 340, 16.0, 2), 510);
-        // A fuller group keeps the fit count and the equal share.
+        assert_eq!(grid_group_card_width(wide, 340, 16.0, 2), 373);
         assert_eq!(grid_group_columns(wide, 340, 16.0, 5), 3);
         assert_eq!(grid_group_card_width(wide, 340, 16.0, 5), 373);
-        // 900: one track fits at the default cell, so the group is one
-        // full-width column however many albums it holds.
+        assert_eq!(grid_group_card_width(wide, 340, 16.0, 1), 373);
+        // 900: one track fits, so a card is the row's width.
         assert_eq!(grid_columns(narrow, 340, 16.0), 1);
         assert_eq!(grid_group_columns(narrow, 340, 16.0, 2), 1);
         assert_eq!(grid_group_card_width(narrow, 340, 16.0, 2), 610);
-        // A lone album is capped at one and a half cells at either width.
-        assert_eq!(grid_group_columns(wide, 340, 16.0, 1), 1);
-        assert_eq!(grid_group_card_width(wide, 340, 16.0, 1), 510);
-        assert_eq!(grid_group_card_width(narrow, 340, 16.0, 1), 510);
-        // A full group rebuilds the content width from its columns, cards
-        // and gaps; a capped short group rebuilds to less, never more.
-        for (content, group) in [(wide, 5usize), (narrow, 2), (narrow, 4)] {
+        assert_eq!(grid_group_card_width(narrow, 340, 16.0, 1), 610);
+        // No group ever overflows the content.
+        for (content, group) in [(wide, 1usize), (wide, 2), (wide, 5), (narrow, 2), (narrow, 4)] {
             let cols = grid_group_columns(content, 340, 16.0, group);
             let card = grid_group_card_width(content, 340, 16.0, group);
             let rebuilt = cols as i64 * card + (cols as i64 - 1) * 16;
             assert!(
-                (rebuilt as f64 - content).abs() <= cols as f64,
+                rebuilt as f64 <= content + cols as f64,
                 "content {content} group {group}: {cols} x {card} rebuilds to {rebuilt}"
             );
         }
-        let short_cols = grid_group_columns(wide, 340, 16.0, 2);
-        let short_card = grid_group_card_width(wide, 340, 16.0, 2);
-        assert!(
-            short_cols as i64 * short_card + (short_cols as i64 - 1) * 16 <= wide as i64,
-            "a capped short group never overflows the content"
-        );
     }
 
     #[test]
@@ -1514,37 +1483,22 @@ mod tests {
     }
 
     #[test]
-    fn a_lone_album_is_capped_at_one_and_a_half_cells_and_left_anchored_in_its_row() {
-        assert_eq!(LONE_SCALE, 1.5);
-        assert_eq!(lone_card_width(340), 510.0);
-        assert_eq!(lone_card_width(420), 630.0);
-        // Left-anchored at every window size: the wall draws a lone card
-        // at x 0 of its row (never centred), so its right edge is just
-        // the capped width and the leftover space stays on the right.
-        // Content widths are the stage's (window minus the 248 px
-        // sidebar and the zone's pipes): 900 -> ~610, 1440 -> ~1152,
-        // and a large desktop -> 2280.
+    fn a_lone_album_is_a_full_row_card_left_anchored_in_its_row() {
+        // Content widths are the stage's: 900 -> ~610, 1440 -> ~1152, and
+        // a large desktop -> 2280. A lone album is one track at the card
+        // width a full row would give; the leftover space stays right.
         for content in [610.0, 1152.0, 2280.0] {
-            assert_eq!(
-                grid_group_columns(content, 340, 16.0, 1),
-                1,
-                "one track for a lone album at content {content}"
-            );
+            assert_eq!(grid_group_columns(content, 340, 16.0, 1), 1);
             let card = grid_group_card_width(content, 340, 16.0, 1);
-            assert_eq!(card, 510, "the 1.5-cell cap at content {content}");
-            assert!(
-                card <= content as i64,
-                "a left-anchored lone card fits content {content}: right edge {card}"
-            );
+            assert_eq!(card, grid_card_width(content, 340, 16.0), "content {content}");
+            assert!(card <= content as i64, "fits content {content}: {card}");
         }
-        // The cap itself is pinned here; the x 0 placement is the Slint
-        // wall's (CardWall draws every card from its column, lone or not).
     }
 
     #[test]
     fn the_size_slider_walks_the_five_cell_steps_and_stops_at_the_ends() {
         assert_eq!(CELL_STEPS, [200, 240, 280, 340, 420]);
-        assert_eq!(DEFAULT_CELL, 340);
+        assert_eq!(DEFAULT_CELL, 280);
         assert_eq!(cell_index(340), 3);
         assert_eq!(cell_index(341), 3);
         assert_eq!(cell_index(201), 0);

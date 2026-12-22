@@ -80,11 +80,11 @@ pub enum Mark {
     CullStack,
 }
 
-/// Loupe's overlay toggles (`O` outlines, `L` labels), handled at the window
-/// root so they still work before the stage `FocusScope` has focus.
+/// Loupe's overlay toggle (`O`: the subject boxes, with their labels),
+/// handled at the window root so it still works before the stage
+/// `FocusScope` has focus.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LoupeKey {
-    Labels,
     Boxes,
 }
 
@@ -210,7 +210,6 @@ pub fn action(press: &Press, scope: &Scope) -> Option<Action> {
         && !scope.sheet_open
     {
         match key.as_str() {
-            "l" => return Some(Action::Loupe(LoupeKey::Labels)),
             "o" => return Some(Action::Loupe(LoupeKey::Boxes)),
             _ => {}
         }
@@ -729,15 +728,14 @@ mod tests {
     }
 
     #[test]
-    fn loupe_keys_toggle_boxes_and_labels_without_stage_focus() {
+    fn the_loupe_boxes_key_works_without_stage_focus() {
         let loupe = Scope {
             view: View::Loupe.id(),
             ..review()
         };
         assert_eq!(action(&press("o"), &loupe), Some(Action::Loupe(LoupeKey::Boxes)));
         assert_eq!(action(&press("O"), &loupe), Some(Action::Loupe(LoupeKey::Boxes)));
-        assert_eq!(action(&press("l"), &loupe), Some(Action::Loupe(LoupeKey::Labels)));
-        assert_eq!(action(&press("L"), &loupe), Some(Action::Loupe(LoupeKey::Labels)));
+        assert_eq!(action(&press("l"), &loupe), None, "O alone toggles the boxes");
 
         let demo = Scope {
             page: "loupe-demo",
@@ -745,7 +743,7 @@ mod tests {
             ..review()
         };
         assert_eq!(action(&press("o"), &demo), Some(Action::Loupe(LoupeKey::Boxes)));
-        assert_eq!(action(&press("l"), &demo), Some(Action::Loupe(LoupeKey::Labels)));
+
 
         assert_eq!(action(&press("o"), &review()), None);
         assert_eq!(action(&press("l"), &review()), None);
