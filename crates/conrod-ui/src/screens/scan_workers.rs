@@ -585,19 +585,26 @@ fn fixture_recent() -> Vec<ScanRecentFrame> {
                  file: &str,
                  verdict: &str,
                  stars: Option<i64>,
-                 label: &str,
-                 box_: Option<LaneBox>| ScanRecentFrame {
-        image_id,
-        thumb_url: format!("/thumbs/{image_id}.jpg"),
-        subject: label.to_string(),
-        verdict: verdict.to_string(),
-        panning: None,
-        label: Some(label.to_string()),
-        file: Some(file.to_string()),
-        stars,
-        boxes: box_.into_iter().collect(),
-        af: None,
-        af_kind: None,
+                 box_: Option<LaneBox>| -> ScanRecentFrame {
+        let car = crate::bridge::mock::mock_car_for_image(image_id);
+        let label = if verdict == "blurred" {
+            "Not read".to_string()
+        } else {
+            format!("{} {}", car[0], car[1])
+        };
+        ScanRecentFrame {
+            image_id,
+            thumb_url: format!("/thumbs/{image_id}.jpg"),
+            subject: label.clone(),
+            verdict: verdict.to_string(),
+            panning: None,
+            label: Some(label),
+            file: Some(file.to_string()),
+            stars,
+            boxes: box_.into_iter().collect(),
+            af: None,
+            af_kind: None,
+        }
     };
     vec![
         frame(
@@ -605,42 +612,13 @@ fn fixture_recent() -> Vec<ScanRecentFrame> {
             "DSC_1046.CR3",
             "sharp",
             Some(5),
-            crate::bridge::mock::FIXTURE_ALBUM_HILLCLIMB,
             Some(box_of("plate", 0.90, [0.28, 0.55, 0.46, 0.63])),
         ),
-        frame(
-            1004,
-            "DSC_1045.CR3",
-            "sharp",
-            Some(4),
-            crate::bridge::mock::FIXTURE_ALBUM_HILLCLIMB,
-            None,
-        ),
-        frame(1003, "DSC_1044.CR3", "blurred", None, "Not read", None),
-        frame(
-            1002,
-            "DSC_1043.CR3",
-            "soft",
-            Some(3),
-            crate::bridge::mock::FIXTURE_ALBUM_HILLCLIMB,
-            None,
-        ),
-        frame(
-            1001,
-            "DSC_1042.CR3",
-            "sharp",
-            Some(4),
-            crate::bridge::mock::FIXTURE_ALBUM_HILLCLIMB,
-            None,
-        ),
-        frame(
-            1000,
-            "DSC_1041.CR3",
-            "sharp",
-            Some(4),
-            crate::bridge::mock::FIXTURE_ALBUM_HILLCLIMB,
-            None,
-        ),
+        frame(1004, "DSC_1045.CR3", "sharp", Some(4), None),
+        frame(1003, "DSC_1044.CR3", "blurred", None, None),
+        frame(1002, "DSC_1043.CR3", "soft", Some(3), None),
+        frame(1001, "DSC_1042.CR3", "sharp", Some(4), None),
+        frame(1000, "DSC_1041.CR3", "sharp", Some(4), None),
     ]
 }
 
@@ -860,7 +838,7 @@ fn fixture_ocr_card(
         boxes: model(boxes),
         has_detections: !detections.is_empty(),
         detections: model(detections),
-        detections_title: translate("OCR DETECTIONS & BOUNDING BOXES").into(),
+        detections_title: translate("OCR detections & boxes").into(),
         has_footer: !footer.is_empty(),
         footer: footer.into(),
         aria: aria.into(),
@@ -1415,7 +1393,7 @@ fn live_ocr_card(
         boxes: model(boxes),
         has_detections: !detections.is_empty(),
         detections: model(detections),
-        detections_title: translate("OCR DETECTIONS & BOUNDING BOXES").into(),
+        detections_title: translate("OCR detections & boxes").into(),
         has_footer: !footer.is_empty(),
         footer: footer.into(),
         aria: aria.into(),
@@ -1737,7 +1715,7 @@ fn fallback_live_ocr_card(
         boxes: model(boxes),
         has_detections: !detections.is_empty(),
         detections: model(detections),
-        detections_title: translate("OCR DETECTIONS & BOUNDING BOXES").into(),
+        detections_title: translate("OCR detections & boxes").into(),
         has_footer: !footer.is_empty(),
         footer: footer.into(),
         aria: format!("{header}, {status_text}, {file}").into(),

@@ -497,7 +497,6 @@ export component Switch inherits Rectangle {
         height: 12px;
         border-radius: 6px;
         background: root.enabled ? Theme.knob : Theme.text-muted;
-        animate x { duration: 120ms; easing: ease-out; }
     }
     fs := FocusScope {
         enabled: root.enabled;
@@ -601,7 +600,6 @@ export component Toggle inherits Rectangle {
             height: 12px;
             border-radius: 6px;
             background: root.enabled ? Theme.knob : Theme.text-muted;
-            animate x { duration: 120ms; easing: ease-out; }
         }
     }
     fs := FocusScope {
@@ -3417,7 +3415,6 @@ export component ScrollBand inherits TouchArea {
         property <length> edge: round(((root.horizontal ? parent.height : parent.width) - root.thumb-inset) / 1phx) * 1phx;
         property <color> tone: root.lit ? Theme.scrollbar-thumb-hover : Theme.scrollbar-thumb;
         visible: root.bar-fade > 0;
-        animate thick { duration: 150ms; easing: ease-out; }
         x: root.horizontal ? self.at : self.edge - self.thick;
         y: root.horizontal ? self.edge - self.thick : self.at;
         width: root.horizontal ? self.long : self.thick;

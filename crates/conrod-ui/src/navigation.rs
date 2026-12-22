@@ -255,7 +255,7 @@ impl Crumb {
 /// one-step trail on Library, Settings and the two table pages.
 pub fn crumbs(page: Page, album: Option<&str>, photo: Option<&str>) -> Vec<Crumb> {
     let library = || Crumb::link(&Page::Library.title());
-    let album = |clickable: bool| Crumb {
+    let album_crumb = |clickable: bool| Crumb {
         label: album
             .filter(|name| !name.is_empty())
             .map(str::to_string)
@@ -268,20 +268,26 @@ pub fn crumbs(page: Page, album: Option<&str>, photo: Option<&str>) -> Vec<Crumb
         // so it carries the same Library › Album › Photo trail.
         Page::Review | Page::LoupeDemo => {
             match photo.filter(|name| !name.is_empty()) {
-                Some(photo) => vec![library(), album(true), Crumb::mono(photo)],
-                None => vec![library(), album(false)],
+                Some(photo) => vec![library(), album_crumb(true), Crumb::mono(photo)],
+                None => vec![library(), album_crumb(false)],
             }
         }
-        Page::Scan => vec![
-            library(),
-            album(true),
-            Crumb::here(&t("Import", None, None)),
-        ],
-        Page::Identify => vec![
-            library(),
-            album(true),
-            Crumb::here(&t("Identify", None, None)),
-        ],
+        Page::Scan => match album.filter(|name| !name.is_empty()) {
+            Some(name) => vec![
+                library(),
+                Crumb::link(name),
+                Crumb::here(&Page::Scan.title()),
+            ],
+            None => vec![library(), Crumb::here(&Page::Scan.title())],
+        },
+        Page::Identify => match album.filter(|name| !name.is_empty()) {
+            Some(name) => vec![
+                library(),
+                Crumb::link(name),
+                Crumb::here(&Page::Identify.title()),
+            ],
+            None => vec![library(), Crumb::here(&Page::Identify.title())],
+        },
         // Known and Benchmark open from Settings (React), so they share its
         // one-step trail.
         Page::Settings | Page::AiSettings | Page::Known | Page::Benchmark => {
@@ -546,9 +552,30 @@ mod tests {
         let scan = crumbs(Page::Scan, Some("Bathurst"), None);
         assert_eq!(scan.len(), 3);
         assert!(scan[1].clickable);
-        assert_eq!(scan[2].label, "Import");
+        assert_eq!(scan[2].label, "Scan");
         assert!(!scan[2].clickable);
-        assert_eq!(crumbs(Page::Identify, None, None)[2].label, "Identify");
+        let scan_no_album = crumbs(Page::Scan, None, None);
+        assert_eq!(scan_no_album.len(), 2);
+        assert_eq!(scan_no_album[0].label, "Library");
+        assert!(scan_no_album[0].clickable);
+        assert_eq!(scan_no_album[1].label, "Scan");
+        assert!(!scan_no_album[1].clickable);
+        let scan_empty_album = crumbs(Page::Scan, Some(""), None);
+        assert_eq!(scan_empty_album.len(), 2);
+        assert_eq!(scan_empty_album[1].label, "Scan");
+        let identify = crumbs(Page::Identify, Some("Bathurst"), None);
+        assert_eq!(identify.len(), 3);
+        assert_eq!(identify[1].label, "Bathurst");
+        assert!(identify[1].clickable);
+        assert_eq!(identify[2].label, "Identify");
+        assert!(!identify[2].clickable);
+        let identify_no_album = crumbs(Page::Identify, None, None);
+        assert_eq!(identify_no_album.len(), 2);
+        assert_eq!(identify_no_album[0].label, "Library");
+        assert_eq!(identify_no_album[1].label, "Identify");
+        let identify_empty_album = crumbs(Page::Identify, Some(""), None);
+        assert_eq!(identify_empty_album.len(), 2);
+        assert_eq!(identify_empty_album[1].label, "Identify");
         let settings = crumbs(Page::Settings, None, None);
         assert_eq!(settings.len(), 2);
         assert_eq!(settings[1].label, "Settings");

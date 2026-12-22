@@ -124,8 +124,10 @@ export component Splash inherits Rectangle {
                     overflow: elide;
                 }
                 HorizontalLayout {
+                    alignment: start;
                     spacing: Theme.space-2;
                     if Startup.total > 0: HorizontalLayout {
+                        alignment: start;
                         spacing: 2px;
                         Text {
                             text: Startup.done;

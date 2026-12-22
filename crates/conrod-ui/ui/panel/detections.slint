@@ -320,7 +320,7 @@ component Hairline inherits Rectangle {
     background: Theme.border;
 }
 
-// One editable field of the drawer: a 38 px label and a compact box. It
+// One editable field of the drawer: a 54 px label and a compact box. It
 // saves on blur when the words changed, and Enter saves and leaves the field
 // (`DetectionsTable.tsx:488-540`).
 component EditField inherits Rectangle {
@@ -347,7 +347,7 @@ component EditField inherits Rectangle {
         cross-axis-alignment: center;
         Text {
             accessible-role: none;
-            width: 38px;
+            width: 54px;
             text: root.data.label;
             color: Theme.text-muted;
             font-size: Theme.font-xs;
@@ -612,11 +612,10 @@ component DetectionDrawer inherits Rectangle {
                 placeholder: @tr("Comma-separated names");
                 saved(words) => { DetectionsState.edit(root.det-id, "sponsors", words); }
             }
-            if DetectionsState.edit-fields.length > 0: FlexboxLayout {
+            if DetectionsState.edit-fields.length > 0: VerticalLayout {
                 spacing: Theme.space-1;
-                flex-wrap: wrap;
                 for field in DetectionsState.edit-fields: EditField {
-                    width: (parent.width - Theme.space-1) / 2;
+                    width: 100%;
                     data: field;
                     saved(words) => {
                         DetectionsState.edit(root.det-id, field.key, words);

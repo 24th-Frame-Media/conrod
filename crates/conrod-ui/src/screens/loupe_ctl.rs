@@ -43,11 +43,11 @@ const FIRST_ID: i64 = 1000;
 /// The most frames the demo paints: every frame is three JPEGs on disk, and
 /// the loupe only needs a burst's worth. `--frames` beyond this is cut.
 const MOST_FRAMES: usize = 64;
-/// What the strip's panel keeps for itself: the head line, the pads, the
-/// ring and the name line under a picture, and the drag edge of the host that
-/// has one (Compare's). A picture sized from less than this had its name cut
-/// at the window's bottom edge.
-const STRIP_CHROME: f32 = 62.0;
+/// What the strip's panel keeps for itself: the compact head line, the
+/// bottom pad and scrollbar, and the cell's ring, gap and 10 px star row. A
+/// picture sized from more than the panel leaves had its star row cut at the
+/// window's bottom edge.
+const STRIP_CHROME: f32 = 36.0;
 
 /// The services the window keeps alive: dropping them stops their threads.
 pub struct Services {
@@ -1010,15 +1010,15 @@ fn sync_strip_model(app: &App, shared: &Shared, force: bool) {
     }
 }
 
-/// The strip height the window's size asks for: 120, 96 under 1600 wide,
-/// 140 from 2400, held to 88..25% of the window.
+/// The strip height the window's size asks for: 112 under 1600 wide, 124 up
+/// to 2400, 140 from 2400, held to 88..25% of the window.
 fn strip_default(width: f32) -> f32 {
     if width < 1600.0 {
-        96.0
+        112.0
     } else if width >= 2400.0 {
         140.0
     } else {
-        120.0
+        124.0
     }
 }
 
@@ -1152,6 +1152,40 @@ fn apply(app: &App, shared: &Shared) {
     state.set_strip_content_x(shown.strip_x);
     state.set_strip_head(shown.strip_head.into());
     state.set_strip_next(shown.strip_next.into());
+}
+
+/// Keep the controller's strip height and photo height in step with the
+/// shell's layout (window resize, F6 / panel toggle, a stored height): the
+/// live loupe relayouts and LoupeState is updated. Safe before the loupe is
+/// installed.
+pub fn sync_strip_height(app: &App, height: f32) {
+    let state = app.global::<LoupeState>();
+    let photo = (height - STRIP_CHROME).max(40.0);
+    if (state.get_strip_height() - height).abs() > 0.01 {
+        state.set_strip_height(height);
+    }
+    let Some(live) = LIVE.with(|live| live.borrow().clone()) else {
+        if (state.get_strip_photo() - photo).abs() > 0.01 {
+            state.set_strip_photo(photo);
+        }
+        return;
+    };
+    let changed = {
+        let mut inner = lock(&live.shared);
+        if (inner.strip_height - height).abs() <= 0.01
+            && (inner.strip_photo - photo).abs() <= 0.01
+        {
+            false
+        } else {
+            inner.strip_height = height;
+            inner.strip_photo = photo;
+            relayout(&mut inner, true);
+            true
+        }
+    };
+    if changed {
+        apply(app, &live.shared);
+    }
 }
 
 /// The marks and words of the selected frame, outside the lock.
@@ -1499,8 +1533,8 @@ fn install_inner(app: &App, demo_frames: Option<usize>, zoom_preset: Option<&str
     state.set_strip_first(0);
     state.set_frames(ModelRc::new(VecModel::from(frame_model(&frames_rows))));
     state.set_boxes(ModelRc::new(VecModel::from(Vec::<LoupeBox>::new())));
-    state.set_strip_photo(58.0);
-    state.set_strip_height(120.0);
+    state.set_strip_photo(76.0);
+    state.set_strip_height(112.0);
     // The stage can always go back to a grid from here: the Grid pill
     // and G, as on the integrated review loupe.
     state.set_closable(true);
@@ -1514,7 +1548,7 @@ fn install_inner(app: &App, demo_frames: Option<usize>, zoom_preset: Option<&str
         .map(|row| (row.width, row.height))
         .unwrap_or((0.0, 0.0));
     let first_zoom = Zoom::new((0.0, 0.0), (first_w, first_h));
-    let strip = strip::Layout::new(0, 70.0, |_| 0.0);
+    let strip = strip::Layout::new(0, 76.0, |_| 0.0);
     let has_frames = !frames_rows.is_empty();
     let initial = signature(&frames_rows);
     let shared: Shared = Arc::new(Mutex::new(Inner {
@@ -1530,12 +1564,12 @@ fn install_inner(app: &App, demo_frames: Option<usize>, zoom_preset: Option<&str
         strip_range: 0..0,
         strip_indices: Vec::new(),
         expanded_burst: None,
-        strip_photo: 58.0,
+        strip_photo: 76.0,
         strip_view: 0.0,
         strip_x: 0.0,
         strip_shape: 0,
         strip_hidden: false,
-        strip_height: 120.0,
+        strip_height: 112.0,
         sized: false,
         preset: zoom_preset.map(str::to_owned),
         shown: None,
@@ -1754,6 +1788,9 @@ fn install_inner(app: &App, demo_frames: Option<usize>, zoom_preset: Option<&str
                 if width <= 0.0 || height <= 0.0 {
                     return;
                 }
+                // The shell's layout may have set the strip height before the
+                // stage first reports; prefer it so panel and controller agree.
+                let preferred_strip = app.global::<LoupeState>().get_strip_height() as f32;
                 {
                     let mut inner = lock(&shared);
                     // The stage re-reports its size when a picture lands
@@ -1767,7 +1804,11 @@ fn install_inner(app: &App, demo_frames: Option<usize>, zoom_preset: Option<&str
                     let most = strip_most(height, inner.strip_height);
                     if !inner.sized {
                         inner.sized = true;
-                        inner.strip_height = strip_default(width);
+                        inner.strip_height = if preferred_strip > 0.0 {
+                            preferred_strip
+                        } else {
+                            strip_default(width)
+                        };
                     }
                     inner.strip_height = inner.strip_height.clamp(88.0, most);
                     inner.strip_photo = (inner.strip_height - STRIP_CHROME).max(40.0);
@@ -2543,9 +2584,9 @@ mod tests {
 
     #[test]
     fn the_default_strip_follows_the_window() {
-        assert_eq!(strip_default(1440.0), 96.0, "compact under 1600");
-        assert_eq!(strip_default(1200.0), 96.0);
-        assert_eq!(strip_default(1800.0), 120.0);
+        assert_eq!(strip_default(1440.0), 112.0, "compact under 1600");
+        assert_eq!(strip_default(1200.0), 112.0);
+        assert_eq!(strip_default(1800.0), 124.0);
         assert_eq!(strip_default(2560.0), 140.0, "large from 2400");
         assert_eq!(strip_most(800.0, 120.0), 230.0);
         assert_eq!(strip_most(100.0, 96.0), 88.0, "never under the least");

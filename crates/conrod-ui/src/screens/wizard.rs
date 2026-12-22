@@ -1013,20 +1013,16 @@ fn load_settings(app: &App) {
 
 /// Ask the fourth screen's questions, once: the card, the sizes, the rows.
 fn ask_hardware(app: &App) {
-    let fresh = WIZARD.with(|slot| {
-        slot.borrow_mut()
-            .as_mut()
-            .map(|wizard| {
-                let fresh = !wizard.asked;
-                wizard.asked = true;
-                fresh
-            })
-            .unwrap_or(false)
+    let asked = WIZARD.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .map(|wizard| wizard.asked)
+            .unwrap_or(true)
     });
-    if !fresh {
+    if asked {
         return;
     }
-    pool_call(app, "decider_status", json!({}), |app, result| {
+    let sent = pool_call(app, "decider_status", json!({}), |app, result| {
         let status = result
             .ok()
             .and_then(|value| serde_json::from_value::<DeciderStatus>(value).ok());
@@ -1036,6 +1032,14 @@ fn ask_hardware(app: &App) {
             }
         });
         render(app);
+    });
+    if !sent {
+        return;
+    }
+    WIZARD.with(|slot| {
+        if let Some(wizard) = slot.borrow_mut().as_mut() {
+            wizard.asked = true;
+        }
     });
     pool_call(app, "models_status", json!({}), |app, result| {
         let Ok(reply) = result else { return };
@@ -2192,5 +2196,32 @@ mod tests {
             at(&app, "Finish and open Settings").is_some(),
             "the way to Settings is on the screen"
         );
+    }
+
+    /// Opening straight on step 4 before adoption installs the pool must not
+    /// spend the one `asked` flag with no command sent: adoption's `refresh`
+    /// still asks for the card and the model rows.
+    #[test]
+    fn adoption_asks_hardware_after_an_install_with_no_pool() {
+        let app = wizard_at(3);
+        let recorder = std::sync::Arc::new(Recorder::default());
+        let engine: std::sync::Arc<dyn crate::bridge::EngineApi> = recorder.clone();
+        let exec = Rc::new(RefCell::new(Some(Exec::new(engine))));
+        refresh(&app, Some(exec));
+        let limit = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let calls = recorder.calls.lock().unwrap();
+            let asked_card = calls.iter().any(|(action, _)| action == "decider_status");
+            let asked_models = calls.iter().any(|(action, _)| action == "models_status");
+            if asked_card && asked_models {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < limit,
+                "adoption did not ask the engine: {calls:?}"
+            );
+            drop(calls);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
     }
 }

@@ -178,9 +178,9 @@ pub fn defaults_for(mode: LayoutMode, vw: f64, vh: f64) -> Layout {
             if large {
                 140.0
             } else if compact {
-                96.0
+                112.0
             } else {
-                120.0
+                124.0
             },
             vh,
         ),
@@ -458,10 +458,10 @@ mod tests {
                 loupe.strip_hidden,
                 loupe.strip_h
             ),
-            (true, false, false, 120.0)
+            (true, false, false, 124.0)
         );
         let small = defaults_for(LayoutMode::Loupe, 1366.0, 768.0);
-        assert_eq!((small.insp_w, small.strip_h), (288.0, 96.0));
+        assert_eq!((small.insp_w, small.strip_h), (288.0, 112.0));
         let big = defaults_for(LayoutMode::Grid, 2560.0, 1440.0);
         assert_eq!((big.side_w, big.insp_w), (248.0, 360.0));
         assert_eq!(

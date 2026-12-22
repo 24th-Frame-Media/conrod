@@ -1563,6 +1563,7 @@ fn apply_layout(app: &App, state: &mut ShellState) {
         let loupe = app.global::<LoupeState>();
         loupe.set_strip_hidden(shell.get_strip_hidden());
         loupe.set_strip_height(shell.get_strip_height());
+        screens::loupe_ctl::sync_strip_height(app, shell.get_strip_height());
         state.strip_hidden_sync = Some(shell.get_strip_hidden());
     }
 }
@@ -1643,6 +1644,7 @@ fn sync_loupe_strip(app: &App, state: &mut ShellState) {
     if app.global::<LoupeState>().get_strip_height() != height {
         app.global::<LoupeState>().set_strip_height(height);
     }
+    screens::loupe_ctl::sync_strip_height(app, height);
 }
 
 /// Put a sheet up: its id, its own switch, and the ones that were up away.

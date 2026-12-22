@@ -315,7 +315,7 @@ component FrameBoxesOcr inherits Rectangle {
         width: 100%;
         height: 100%;
         text: root.empty;
-        color: Theme.text-muted;
+        color: Theme.overlay-dim;
         font-size: Theme.font-xs;
         horizontal-alignment: center;
         vertical-alignment: center;
@@ -363,7 +363,7 @@ component FrameBoxesVision inherits Rectangle {
         width: 100%;
         height: 100%;
         text: root.empty;
-        color: Theme.text-muted;
+        color: Theme.overlay-dim;
         font-size: Theme.font-xs;
         horizontal-alignment: center;
         vertical-alignment: center;
@@ -383,7 +383,7 @@ component FrameBoxesVision inherits Rectangle {
             y: 5px;
             width: parent.width - 14px;
             text: root.chip;
-            color: Theme.text;
+            color: Theme.overlay-text;
             font-size: Theme.font-xs;
             wrap: word-wrap;
         }
@@ -413,7 +413,7 @@ component FrameMoment inherits Rectangle {
         width: 100%;
         height: 100%;
         text: root.empty;
-        color: Theme.text-muted;
+        color: Theme.overlay-dim;
         font-size: Theme.font-xs;
         horizontal-alignment: center;
         vertical-alignment: center;
@@ -452,7 +452,7 @@ component FrameMoment inherits Rectangle {
             y: 0px;
             height: 22px;
             text: root.frame-counter;
-            color: Theme.text;
+            color: Theme.overlay-text;
             font-size: Theme.font-xs;
             vertical-alignment: center;
         }
@@ -498,7 +498,7 @@ component OcrCrop inherits Rectangle {
         width: 100%;
         height: 100%;
         text: "—";
-        color: Theme.text-dim;
+        color: Theme.overlay-dim;
         font-size: Theme.font-sm;
         horizontal-alignment: center;
         vertical-alignment: center;
@@ -628,7 +628,7 @@ component OcrCard inherits Rectangle {
                 spacing: Theme.space-3;
                 cross-axis-alignment: start;
                 FrameBoxesOcr {
-                    width: (root.width - 24px) * 0.56;
+                    width: (root.width - 24px) * 0.52;
                     height: min(280px, max(160px, self.width * 2 / 3));
                     picture: root.card.image;
                     has-picture: root.card.has-image;
@@ -777,6 +777,7 @@ component MomentChart inherits Rectangle {
 
     if root.show-threshold: label := Text {
         x: max(0px, min(root.mark-x - self.width / 2, root.width - self.width));
+        y: 0px;
         width: self.preferred-width;
         height: root.legend-h;
         text: root.threshold-label;
@@ -806,13 +807,14 @@ component MomentChart inherits Rectangle {
 
 component MetaRowView inherits HorizontalLayout {
     in property <ScanMetaRow> entry;
+    in property <length> label-width: 100px;
     width: 100%;
     spacing: Theme.space-2;
     cross-axis-alignment: start;
     accessible-role: AccessibleRole.groupbox;
     accessible-label: root.entry.aria;
     Text {
-        width: 100px;
+        width: root.label-width;
         text: root.entry.label;
         color: Theme.text-muted;
         font-size: Theme.font-xs;
@@ -1203,6 +1205,7 @@ component VisionCard inherits Rectangle {
                         spacing: 3px;
                         for row_data in root.card.rows: MetaRowView {
                             entry: row_data;
+                            label-width: 76px;
                         }
                     }
                     if root.card.feature-tags.length > 0: TagChips {

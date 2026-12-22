@@ -90,8 +90,8 @@ export global LoupeState {
 
     // The filmstrip's section.
     in-out property <bool> strip-hidden: false;
-    in-out property <length> strip-height: 120px;
-    in-out property <length> strip-photo: 70px;
+    in-out property <length> strip-height: 112px;
+    in-out property <length> strip-photo: 76px;
     in-out property <int> strip-shape: 0;
     in-out property <length> strip-content-x: 0px;
     in-out property <length> strip-view: 0px;
@@ -521,9 +521,9 @@ export component LoupePage inherits Rectangle {
     clip: true;
 
     // The stage's share: the window less the filmstrip's section. The
-    // strip keeps a floor under its stored height so its names row is
-    // never clipped at the window's foot.
-    property <length> strip-h: LoupeState.strip-hidden ? 0px : max(LoupeState.strip-height, 132px);
+    // strip keeps a floor under its stored height so its photo row and
+    // stars are never clipped at the window's foot.
+    property <length> strip-h: LoupeState.strip-hidden ? 0px : max(LoupeState.strip-height, 88px);
     property <length> stage-height: root.height - root.strip-h;
 
     stage := Loupe {

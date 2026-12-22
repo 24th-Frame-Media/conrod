@@ -342,7 +342,7 @@ export component WizardSheet inherits Rectangle {
             // which stays lit, and the plate sits in the room below it.
             y: Theme.titlebar-height + max(Theme.space-4, (root.height - Theme.titlebar-height) * 8 / 100);
             width: min(640px, root.width - 2 * Theme.space-5);
-            height: min(max(480px, outer.preferred-height), (root.height - Theme.titlebar-height) * 84 / 100);
+            height: min(max(WizardState.step == 4 ? 300px : 480px, outer.preferred-height), (root.height - Theme.titlebar-height) * 84 / 100);
             background: Theme.sheet;
             border-radius: Theme.radius-lg;
             border-width: 1px;
