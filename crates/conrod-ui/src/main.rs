@@ -1472,7 +1472,7 @@ fn set_page(app: &App, shell: &Rc<RefCell<ShellState>>, page: Page) {
         app.global::<Shell>().invoke_review_entered();
     }
     if page != Page::Review && page != Page::LoupeDemo {
-        screens::loupe_ctl::reset_stage_cursor(app);
+        screens::loupe_ctl::left(app);
     }
     // An open Library overflow menu does not survive leaving the page.
     if page != Page::Library {
@@ -2850,7 +2850,7 @@ fn set_review_view(app: &App, shell: &Rc<RefCell<ShellState>>, chosen: hotkeys::
     // the grid element is rebuilt by the switch and must not resurrect the
     // row it held before the viewer was opened (R1).
     if view == "grid" {
-        screens::loupe_ctl::reset_stage_cursor(app);
+        screens::loupe_ctl::left(app);
         screens::review::grid_shown(app);
     }
     {
@@ -3812,10 +3812,7 @@ mod tests {
         sync_loupe_strip(&app, &mut state.borrow_mut());
         assert!(shell.get_strip_hidden());
         let window = include_str!("../ui/app.slint");
-        assert!(
-            window.contains("!(AppState.page == \"review\" && Shell.review-view == \"loupe\")"),
-            "the shell's strip region stands down under the loupe"
-        );
+        assert!(!window.contains("FilmstripRegion"), "the loupe's strip is the only one");
     }
 
     #[test]

@@ -897,7 +897,7 @@ fn model_items<T: Clone>(model: &ModelRc<T>) -> Vec<T> {
 /// selection is deliberately not here: it syncs through the cheap path in
 /// `publish` (the rows are rebuilt only when this fingerprint moves, while
 /// an arrow step re-selects in the viewers at once — R1).
-fn viewer_signature(visible: &[Frame], detections: usize) -> u64 {
+fn viewer_signature(visible: &[Frame], detections: usize, stacked: bool) -> u64 {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     let mut add = |value: u64| {
         hash ^= value;
@@ -917,18 +917,20 @@ fn viewer_signature(visible: &[Frame], detections: usize) -> u64 {
     // The box overlay is built in the rows: a scan or identify pass that adds
     // detections must refresh it even when no mark moved.
     add(detections as u64);
+    // The strip folds bursts where the wall does.
+    add(u64::from(stacked));
     hash
 }
 
-/// The visible frames as the loupe's strip takes them, and the current
-/// frame's burst in shooting order for compare's panes. The boxes and the AF
+/// The visible frames as the loupe's strip takes them. The boxes and the AF
 /// area are made here, once per feed, from the payload's own detections.
+/// `covers` are the frames the wall's cards show.
 fn viewer_rows(
     model: &Model,
     api: &Api,
     visible: &[Frame],
-    current: Option<&Frame>,
-) -> (Vec<loupe_ctl::FrameRow>, Vec<i64>) {
+    covers: &HashSet<i64>,
+) -> Vec<loupe_ctl::FrameRow> {
     // The burst numbers, in the order the strip walks them. A frame with no
     // burst is its own group (the same key `rows::from_review` uses).
     let burst_key = |frame: &Frame| frame.burst_key.unwrap_or(-frame.id - 1);
@@ -942,7 +944,6 @@ fn viewer_rows(
         }
     }
     let bursts = order.len() as i64;
-    let current_key = current.map(burst_key);
     // The payload's detections, by frame: one pass for the whole strip.
     let mut detections: HashMap<i64, Vec<&conrod_view::types::Detection>> = HashMap::new();
     for detection in &model.review.detections {
@@ -1020,19 +1021,11 @@ fn viewer_rows(
             boxes,
             af: conrod_view::viewer::af_box(Some(frame)),
             burst,
+            cover: covers.contains(&frame.id),
             label_color: row.thumb.label_color,
         });
     }
-    let stack_ids = current_key
-        .map(|key| {
-            visible
-                .iter()
-                .filter(|frame| burst_key(frame) == key)
-                .map(|frame| frame.id)
-                .collect()
-        })
-        .unwrap_or_default();
-    (rows, stack_ids)
+    rows
 }
 
 impl ReviewCtl {
@@ -1167,7 +1160,7 @@ impl ReviewCtl {
         // album out of the viewers explicitly, or their strips keep it.
         if self.model.borrow().selected.is_none() {
             if let Some(app) = self.app() {
-                loupe_ctl::feed(&app, &[], -1);
+                loupe_ctl::feed(&app, &[], -1, true);
             }
         }
         // The bar shares this switch: job row and payload in hand, no second
@@ -2013,6 +2006,12 @@ impl ReviewCtl {
         }
     }
 
+    /// The frames the wall's cards show.
+    fn covers(&self) -> HashSet<i64> {
+        let stacks = self.stacks.borrow();
+        stacks.as_ref().map(|stacks| stacks.covers()).unwrap_or_default()
+    }
+
     fn flat(&self, act: impl FnOnce(GridState<'_>)) {
         if let Some(app) = self.app() {
             act(app.global::<GridState>());
@@ -2832,12 +2831,12 @@ impl ReviewCtl {
         // then suppressed every later feed of the same rows.
         let selection = frame.map(|frame| frame.id);
         let feed = frame.and_then(|frame| {
-            let signature = viewer_signature(&visible, model.review.detections.len());
+            let signature = viewer_signature(&visible, model.review.detections.len(), stacked);
             if self.viewer_sig.get() == Some(signature) {
                 return None;
             }
-            let (rows, stack_ids) = viewer_rows(&model, &self.api, &visible, Some(frame));
-            Some((signature, rows, stack_ids, frame.id))
+            let rows = viewer_rows(&model, &self.api, &visible, &self.covers());
+            Some((signature, rows, frame.id))
         });
 
         // The sidebar filters.
@@ -2990,8 +2989,8 @@ impl ReviewCtl {
         body.set_facet_sections(ModelRc::new(VecModel::from(sections)));
 
         drop(model);
-        if let Some((signature, rows, _stack_ids, id)) = feed {
-            let loupe_fed = loupe_ctl::feed(&app, &rows, id);
+        if let Some((signature, rows, id)) = feed {
+            let loupe_fed = loupe_ctl::feed(&app, &rows, id, stacked);
             if loupe_fed {
                 self.viewer_sig.set(Some(signature));
                 *self.viewer_cache.borrow_mut() = Some(rows);
@@ -3244,7 +3243,7 @@ pub fn album_reset(app: &App, album: i64) {
     *ctl.viewer_cache.borrow_mut() = None;
     ctl.start_over();
     ctl.publish();
-    loupe_ctl::feed(app, &[], -1);
+    loupe_ctl::feed(app, &[], -1, true);
     app.global::<ReviewBodyState>().set_line_visible(false);
 }
 
@@ -3339,18 +3338,17 @@ pub fn viewers_shown(app: &App) {
             return;
         }
     }
-    let (rows, id, _stack_ids, signature) = {
+    let (rows, id, stacked, signature) = {
         let model = ctl.model.borrow();
         let visible = model.visible();
-        let frame = model
-            .selected
-            .and_then(|id| model.review.frames.iter().find(|frame| frame.id == id));
-        let (rows, stack_ids) = viewer_rows(&model, &ctl.api, &visible, frame);
-        let signature = viewer_signature(&visible, model.review.detections.len());
-        (rows, frame.map(|frame| frame.id), stack_ids, signature)
+        let stacked = model.stacked();
+        let id = model.selected.filter(|&id| model.frame(id).is_some());
+        let rows = viewer_rows(&model, &ctl.api, &visible, &ctl.covers());
+        let signature = viewer_signature(&visible, model.review.detections.len(), stacked);
+        (rows, id, stacked, signature)
     };
     let Some(id) = id else { return };
-    let loupe_fed = loupe_ctl::feed(app, &rows, id);
+    let loupe_fed = loupe_ctl::feed(app, &rows, id, stacked);
     if loupe_fed {
         ctl.viewer_sig.set(Some(signature));
         *ctl.viewer_cache.borrow_mut() = Some(rows);
@@ -4773,8 +4771,8 @@ mod tests {
         assert_eq!(loupe.get_caption(), "IMG_0001.CR3");
         assert_eq!(
             loupe.get_position(),
-            "Frame 1 of 7 · burst 1 of 3",
-            "the position names the frame and its burst in the album"
+            "Frame 1 of 3 · burst 1 of 3",
+            "the position names the frame in its burst, and the burst"
         );
         assert_eq!(
             loupe.get_strip_head(),
@@ -4845,7 +4843,7 @@ mod tests {
             "the loupe follows the selection"
         );
         assert_eq!(loupe.get_selected(), 1, "the strip's ring follows too");
-        assert_eq!(loupe.get_position(), "Frame 2 of 7 · burst 1 of 3");
+        assert_eq!(loupe.get_position(), "Frame 2 of 3 · burst 1 of 3");
         assert_eq!(
             app.global::<ReviewBodyState>().get_frame_name(),
             "IMG_0002.CR3",
@@ -4943,7 +4941,7 @@ mod tests {
         let model = Model::new(1, engine.review(1).unwrap(), "bursts", "frame");
         let visible = model.visible();
         assert_eq!(visible.len(), 1);
-        let (rows, stack_ids) = viewer_rows(&model, &api, &visible, visible.first());
+        let rows = viewer_rows(&model, &api, &visible, &HashSet::from([9]));
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].thumb, PathBuf::from("/photos/thumb-9.jpg"));
         assert_eq!(
@@ -4955,7 +4953,7 @@ mod tests {
             (6000.0, 4000.0),
             "fit reads the photo's real size, not the thumb's"
         );
-        assert_eq!(stack_ids, vec![9]);
+        assert!(rows[0].cover, "the strip shows what the wall's card does");
     }
 
     #[test]

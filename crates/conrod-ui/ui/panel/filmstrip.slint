@@ -10,13 +10,14 @@
 // - `Filmstrip`: the bottom section of the loupe: a compact muted head line,
 //   a collapse chevron, a drag on its top edge, and the navigation order's
 //   pictures placed by `conrod-view`'s strip arithmetic through the host's
-//   pure callbacks.
+//   pure callbacks. Where the wall stacks bursts, the burst on the stage shows
+//   its frames and every other one is a single cell with its count.
 //
 // The stack drawer's `StripCell` is a working surface and wears the marks the
 // grid's cards do, with the name, a line of comparison and the decision pill
 // under the picture. The bottom strip is a quieter photo navigator and uses
-// `FilmstripCell`: the picture in its ring, a small state dot, an inline
-// stack badge and a tiny star row under it.
+// `FilmstripCell`: the picture in its ring, a small state dot, the count of a
+// folded burst and a tiny star row under it.
 
 import { Theme } from "../theme.slint";
 import { DragEdge, Diag, Icon, DecisionPill, Loading, LoadingSize } from "../controls.slint";
@@ -27,7 +28,7 @@ import { CardPill } from "thumb-cell.slint";
 /// its thumbnail lands), and the marks a cull shows.
 export struct FilmFrame {
     burst: int,
-    burst-start: bool,
+    /// The frames of its burst, on a strip that folds bursts; else 0.
     burst-count: int,
     id: int,
     name: string,
@@ -188,23 +189,21 @@ component StripCell inherits Rectangle {
 }
 
 /// One photo tile of the loupe's bottom filmstrip: the picture in its ring,
-/// a state dot at its top left, a stack badge at its top right when the tile
-/// is a burst cover, and five tiny stars under it. No name, rank or footer
+/// a state dot at its top left, the count at its top right when the tile stands
+/// for a whole burst, and five tiny stars under it. No name, rank or footer
 /// pill; the bottom strip is a navigator of pictures.
 component FilmstripCell inherits Rectangle {
     in property <FilmFrame> frame;
     in property <bool> selected: false;
-    in property <bool> stack: false;
     in property <bool> folded: false;
-    in property <bool> expanded: false;
     in property <length> photo: 76px;
     in property <length> ring: 2px;
     in property <length> inset: 0px;
     in property <length> picture-width: 114px;
     callback clicked();
-    callback stack-toggle();
     accessible-role: list-item;
-    accessible-label: root.frame.name;
+    accessible-label: root.folded
+        ? @tr("Burst of {} photos, {}", root.frame.burst-count, root.frame.name) : root.frame.name;
     accessible-item-selected: root.selected;
     accessible-action-default => { root.clicked(); }
     // A culled frame is still there to step to, dimmed as React dims it.
@@ -212,8 +211,6 @@ component FilmstripCell inherits Rectangle {
     // The picture, its ring and the 10 px star row under it: 16 px more than
     // the picture itself. The host sets the cell height to match.
 
-    // The click on the tile; the stack badge below is declared later and
-    // takes its own clicks on top of this.
     TouchArea {
         width: parent.width;
         height: parent.height;
@@ -315,21 +312,14 @@ component FilmstripCell inherits Rectangle {
             vertical-alignment: center;
         }
     }
-    // The burst cover's compact count badge, at the photo's top right.
-    if root.stack: Rectangle {
+    // How many photos a folded burst stands for, at the photo's top right.
+    if root.folded: Rectangle {
         x: root.inset + root.ring + root.picture-width - self.width - 4px;
         y: root.ring + 4px;
         width: badge-row.preferred-width + 8px;
         height: 16px;
         border-radius: 8px;
-        background: root.expanded ? Theme.accent-dark : Theme.overlay-plate;
-        border-width: root.expanded ? 1px : 0px;
-        border-color: Theme.accent;
-        accessible-role: button;
-        accessible-label: root.folded
-            ? @tr("Expand stack of {} frames", root.frame.burst-count)
-            : @tr("Collapse stack of {} frames", root.frame.burst-count);
-        accessible-action-default => { root.stack-toggle(); }
+        background: Theme.overlay-plate;
         badge-row := HorizontalLayout {
             x: 4px;
             y: 0;
@@ -350,10 +340,6 @@ component FilmstripCell inherits Rectangle {
                 font-weight: Theme.weight-semibold;
                 vertical-alignment: center;
             }
-        }
-        TouchArea {
-            mouse-cursor: MouseCursor.pointer;
-            clicked => { root.stack-toggle(); }
         }
     }
     // The stars under the picture: tiny filled amber up to the rating,
@@ -504,18 +490,19 @@ export component BurstFilmstrip inherits Rectangle {
 /// numbers it tested).
 export component Filmstrip inherits Rectangle {
     in property <[FilmFrame]> frames;
+    /// The row of `frames` each cell shows.
     in property <[int]> indices;
+    /// The burst that shows its frames, 0 for none.
     in property <int> expanded;
-    callback toggle-burst(int);
+    /// The current photo's cell.
     in property <int> selected: 0;
     /// The pictures' height, from the panel's height by the page.
     in property <length> photo: 70px;
     /// The layout's number: changes as the shapes or the height do, so a
     /// binding that asks `strip-place` asks again.
     in property <int> shape: 0;
-    /// The head line ("Burst 1 · 12 frames · 3 keepers") and the next burst.
+    /// The head line ("Burst 1 · 12 frames · 3 keepers").
     in property <string> head: "";
-    in property <string> next: "";
     /// The Flickable's content offset, negative when scrolled along: the page
     /// writes it to reveal a frame, and the strip reports the person's own
     /// scrolls back.
@@ -539,9 +526,7 @@ export component Filmstrip inherits Rectangle {
     height: 100%;
     // The picture height the panel has room for: the controller's photo
     // height, held to the panel's own height less the 16 px head, the 4 px
-    // foot (drag edge / scrollbar) and the 16 px cell extra (ring, gap and
-    // star row). The host region that wraps this component loses 4 px to
-    // its drag edge, so this keeps the star row unclipped there too.
+    // foot (scrollbar) and the 16 px cell extra (ring, gap and star row).
     property <length> effective-photo: min(root.photo, max(40px, root.height - 36px));
 
     Rectangle {
@@ -558,29 +543,16 @@ export component Filmstrip inherits Rectangle {
         dragged(delta) => { root.resized(delta); }
         evened => { root.reset(); }
     }
-    // The head: a compact muted line, the current burst and the one after.
-    HorizontalLayout {
+    Text {
         x: Theme.space-3;
         y: 1px;
         width: parent.width - Theme.space-3 - 36px;
         height: 15px;
-        spacing: Theme.space-2;
-        Text {
-            text: root.head;
-            color: Theme.text-muted;
-            font-size: Theme.font-xs;
-            vertical-alignment: center;
-            overflow: elide;
-        }
-        Text {
-            text: root.next;
-            color: Theme.text-dim;
-            font-size: Theme.font-xs;
-            vertical-alignment: center;
-            horizontal-alignment: right;
-            horizontal-stretch: 1;
-            overflow: elide;
-        }
+        text: root.head;
+        color: Theme.text-muted;
+        font-size: Theme.font-xs;
+        vertical-alignment: center;
+        overflow: elide;
     }
     // The collapse chevron, 32 by 15 at the top right, as React's.
     collapse-button := Rectangle {
@@ -634,20 +606,18 @@ export component Filmstrip inherits Rectangle {
             changed content-x => { root.scrolled(self.content-x); }
             for index[i] in root.indices: cell := Rectangle {
                 property <FilmFrame> entry: root.frames[index];
-                property <bool> stack: entry.burst-count > 1;
-                property <bool> folded: stack && entry.burst != root.expanded;
+                property <int> before: i > 0 ? root.frames[root.indices[i - 1]].burst : self.entry.burst;
                 property <StripPlace> place: root.strip-place(i, root.shape);
                 x: self.place.x;
                 y: 0;
                 width: self.place.width;
                 height: root.effective-photo + 16px;
                 // A quiet hairline in the middle of the 24 px gutter round
-                // an open burst (folded bursts sit one plain gap apart).
+                // the open burst (folded bursts sit one plain gap apart).
                 // The wrapper sits at `place.x`, so the line is 16 px left
                 // of the cell (8 px gap + half the 24 px gutter).
-                if i > 0 && cell.entry.burst-start && root.expanded > 0
-                    && (cell.entry.burst == root.expanded
-                        || root.frames[root.indices[i - 1]].burst == root.expanded): Rectangle {
+                if root.expanded > 0 && cell.before != cell.entry.burst
+                    && (cell.entry.burst == root.expanded || cell.before == root.expanded): Rectangle {
                     x: -16px;
                     y: 6px;
                     width: 1px;
@@ -659,21 +629,14 @@ export component Filmstrip inherits Rectangle {
                     height: parent.height;
                     frame: cell.entry;
                     selected: i == root.selected;
-                    stack: cell.stack;
-                    folded: cell.folded;
-                    expanded: cell.stack && !cell.folded;
+                    folded: cell.entry.burst-count > 1 && cell.entry.burst != root.expanded;
                     photo: root.effective-photo;
                     ring: root.ring;
                     inset: cell.place.inset;
                     picture-width: cell.place.photo;
                     clicked => {
                         ChromeKeys.to-wall();
-                        if (cell.folded) { root.toggle-burst(cell.entry.burst); }
-                        else { root.frame-clicked(index); }
-                    }
-                    stack-toggle => {
-                        ChromeKeys.to-wall();
-                        root.toggle-burst(cell.entry.burst);
+                        root.frame-clicked(index);
                     }
                 }
             }

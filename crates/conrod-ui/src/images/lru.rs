@@ -92,6 +92,14 @@ impl Lru {
         }
     }
 
+    /// Drop `id`'s pictures at every size.
+    pub fn forget_frame(&mut self, id: i64) {
+        let keys: Vec<Key> = self.entries.keys().filter(|key| key.id == id).copied().collect();
+        for key in keys {
+            self.forget(key);
+        }
+    }
+
     /// Drop every picture.
     pub fn clear(&mut self) {
         self.entries.clear();

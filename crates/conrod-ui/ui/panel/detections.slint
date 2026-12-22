@@ -153,44 +153,6 @@ export global DetectionsState {
     callback evidence-picked(int, string, string);
 }
 
-// A 6 px subject dot.
-component Dot inherits Rectangle {
-    in property <color> ink: Theme.text-muted;
-    width: 6px;
-    height: 6px;
-    border-radius: 3px;
-    background: root.ink;
-}
-
-// The class pill: a dot and the class word on a quiet plate (`det-pill`).
-component SubjectPill inherits Rectangle {
-    in property <string> text;
-    in property <color> ink: Theme.text-muted;
-    in property <string> tip;
-    callback clicked();
-    height: 18px;
-    border-radius: Theme.radius-sm;
-    background: Theme.raised;
-    HorizontalLayout {
-        padding-left: 6px;
-        padding-right: 6px;
-        spacing: 6px;
-        alignment: center;
-        cross-axis-alignment: center;
-        Dot { ink: root.ink; }
-        Text {
-            text: root.text;
-            color: Theme.text-dim;
-            font-size: Theme.font-xs;
-            vertical-alignment: center;
-        }
-    }
-    if root.tip != "": TipArea {
-        words: root.tip;
-        clicked => { root.clicked(); }
-    }
-}
-
 // A small badge: entry list, OCR, Best, panned, background, culled.
 component Badge inherits Rectangle {
     in property <string> text;

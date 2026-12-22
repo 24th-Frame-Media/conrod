@@ -1011,7 +1011,6 @@ impl StacksCtl {
             frames.push(FilmFrame {
                 burst: 0,
                 burst_count: 0,
-                burst_start: false,
                 id: frame.id as i32,
                 name: review::frame_number(&frame.path).into(),
                 image: images.get(&frame.id).cloned().unwrap_or_default(),
@@ -1453,6 +1452,11 @@ impl StacksCtl {
         let lead = self.lead_of(self.here()?)?;
         self.place(lead, false, Reveal::Peek, false);
         Some(lead)
+    }
+
+    /// The frame each card shows, for the loupe's strip to show too.
+    pub fn covers(&self) -> HashSet<i64> {
+        self.stacks.borrow().iter().map(|stack| stack.lead.id).collect()
     }
 
     /// The frame id at the cursor, if a stack is current.

@@ -1157,6 +1157,7 @@ dependencies = [
  "conrod-core",
  "conrod-engine",
  "conrod-view",
+ "conrod-vision",
  "crossbeam-channel",
  "i-slint-backend-testing",
  "image",

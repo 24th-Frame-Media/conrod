@@ -1,35 +1,33 @@
-//! The loupe's previews: `view-{id}.jpg`, decoded at the fit size first and
-//! at its own size after.
+//! The loupe's pictures of `view-{id}.jpg`: one made to fit the stage, and the
+//! photo at its own size for a zoom.
 //!
-//! A CR3 preview is 6000 × 4000 at most, under the 16384 texture limit the
-//! window asks for, so the full picture is the file as it is; the fit one is
-//! the same file scaled to [`PreviewSettings::fit_px`], which lands in tens
-//! of milliseconds where the full decode takes a few hundred. `on_fit` is
-//! therefore called before `on_full`, once per [`PreviewService::open`], and
-//! where a Slint event loop is running they run on it, where a
-//! `slint::Image` may be made. A second `open` supersedes the first: the
-//! older frame's full decode is dropped rather than drawn over the newer
-//! one.
+//! The fit picture is about as many pixels as the stage has
+//! ([`PreviewService::set_fit_px`]). It is scaled while it is decoded, a few
+//! dozen of them stay in hand, and it is the sharper of the two at fit: a whole
+//! photo squeezed four times over by the graphics card sparkles. So stepping
+//! from frame to frame needs fit pictures only, and [`PreviewService::prefetch`]
+//! has the next few ready before the person gets there.
 //!
-//! [`PreviewService::prefetch`] fills the cache for the frames either side
-//! of the one open, so stepping to the neighbour is a hit. A prefetch
-//! changes nothing on the window: it has no callbacks.
+//! The full picture is the file as it is, 130 MB of a 32 megapixel photo. It is
+//! made for the open frame alone once the person has rested on it
+//! ([`PreviewSettings::rest`]), or at once when a zoom asks for it
+//! ([`PreviewService::ask`]).
 //!
-//! The full picture is what the cache keeps; the fit picture is thrown away
-//! after its one delivery.
+//! Where a Slint event loop is running the callbacks run on it, where a
+//! `slint::Image` may be made. A second `open` supersedes the first: what is
+//! still being made for the older frame is kept for a step back, not drawn.
 
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::color::ColorState;
 
-use super::{prepare, read, Key, Lru, Pending, Picture, BUDGET, MAX_TEXTURE};
+use super::{prepare, prepare_fit, read, Key, Lru, Pending, Picture, BUDGET, MAX_TEXTURE};
 
-/// The fit picture's long edge: 2560 keeps a 6000 × 4000 preview whole in
-/// the loupe of a 1440 × 920 window sharp at 2× scale.
+/// The fit picture's long edge until a stage says what it needs.
 pub const FIT_PX: u32 = 2560;
 
 /// A callback the caller gives [`PreviewService::open`]. Boxed and only
@@ -52,14 +50,16 @@ struct Callbacks {
 /// What a preview is decoded at, and how much of it is kept.
 #[derive(Debug, Clone, Copy)]
 pub struct PreviewSettings {
-    /// The fit picture's long edge.
+    /// The fit picture's long edge, to begin with.
     pub fit_px: u32,
     /// The device's largest texture; a bigger picture is reduced.
     pub max_texture: u32,
     /// Decoder threads.
     pub threads: usize,
-    /// Bytes of full pictures kept.
+    /// Bytes of fit pictures kept, and as many again of full ones.
     pub budget: usize,
+    /// How long a frame stays open before its full picture is made unasked.
+    pub rest: Duration,
 }
 
 impl Default for PreviewSettings {
@@ -69,15 +69,16 @@ impl Default for PreviewSettings {
             max_texture: MAX_TEXTURE,
             threads: default_preview_threads(),
             budget: BUDGET,
+            rest: Duration::ZERO,
         }
     }
 }
 
-/// How many threads decode previews: a quarter of the machine, one or two,
-/// so a prefetch never delays the frame being opened for long.
+/// How many threads decode previews: a quarter of the machine, from two (the
+/// open frame never waits behind a prefetch) to four.
 pub fn default_preview_threads() -> usize {
     let cores = std::thread::available_parallelism().map_or(2, |n| n.get());
-    (cores / 4).clamp(1, 2)
+    (cores / 4).clamp(2, 4)
 }
 
 /// A preview that has landed, on its way to the event loop.
@@ -87,9 +88,11 @@ enum PreviewEvent {
         picture: Arc<Picture>,
         pending: Pending,
     },
+    /// A full picture that overtook the fit one carries its ticket.
     Full {
         token: u64,
         picture: Arc<Picture>,
+        pending: Option<Pending>,
     },
     FullFailed {
         token: u64,
@@ -102,20 +105,86 @@ enum PreviewEvent {
     },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Size {
+    Fit,
+    Full,
+}
+
+/// One picture to make.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Job {
     id: i64,
-    /// The open this decode belongs to; `0` for a prefetch.
+    size: Size,
+}
+
+/// The frame the window has open, and what it is still owed.
+struct Opened {
+    id: i64,
     token: u64,
-    pending: Pending,
+    /// The fit picture's ticket, until it lands.
+    fit: Option<Pending>,
+    full: bool,
+    /// When the full picture is due.
+    full_at: Instant,
+}
+
+/// What the decoders share.
+struct Work {
+    opened: Option<Opened>,
+    /// The pictures to have ready, the likeliest step first.
+    ahead: VecDeque<Job>,
+    busy: Vec<Job>,
+    fits: Lru,
+    fulls: Lru,
+    fit_px: u32,
+    closed: bool,
+}
+
+impl Work {
+    fn held(&self, job: Job) -> bool {
+        match job.size {
+            Size::Fit => self.fits.contains(Key::new(job.id, self.fit_px)),
+            Size::Full => self.fulls.contains(Key::new(job.id, 0)),
+        }
+    }
+
+    fn get(&mut self, job: Job) -> Option<Arc<Picture>> {
+        match job.size {
+            Size::Fit => self.fits.get(Key::new(job.id, self.fit_px)),
+            Size::Full => self.fulls.get(Key::new(job.id, 0)),
+        }
+    }
+
+    /// The next picture to make: the open frame's, then the ones ahead. With
+    /// none to make now, how long until the open frame's full one is due.
+    fn next(&mut self, now: Instant) -> Result<Job, Option<Duration>> {
+        let mut wait = None;
+        if let Some(opened) = &self.opened {
+            let fit = Job { id: opened.id, size: Size::Fit };
+            let full = Job { id: opened.id, size: Size::Full };
+            if opened.fit.is_some() && !self.busy.contains(&fit) {
+                return Ok(fit);
+            }
+            if opened.full && !self.busy.contains(&full) {
+                if opened.full_at <= now {
+                    return Ok(full);
+                }
+                wait = Some(opened.full_at - now);
+            }
+        }
+        while let Some(job) = self.ahead.pop_front() {
+            if !self.busy.contains(&job) && !self.held(job) {
+                return Ok(job);
+            }
+        }
+        Err(wait)
+    }
 }
 
 struct Inner {
-    jobs: Mutex<VecDeque<Job>>,
+    work: Mutex<Work>,
     wake: Condvar,
-    lru: Mutex<Lru>,
-    /// The `(frame, token)` pairs being decoded, so a prefetch does not ask
-    /// for one already in hand.
-    inflight: Mutex<Vec<(i64, u64)>>,
     /// The token of the newest open: anything else is superseded.
     current: AtomicU64,
     next_token: AtomicU64,
@@ -123,7 +192,6 @@ struct Inner {
     resolve: Box<dyn Fn(i64) -> Option<PathBuf> + Send + Sync>,
     colors: Arc<ColorState>,
     settings: PreviewSettings,
-    closed: AtomicBool,
 }
 
 /// A mutex's contents, past a poisoned lock: a decoder that panicked leaves
@@ -147,17 +215,22 @@ impl PreviewService {
         colors: Arc<ColorState>,
     ) -> Arc<PreviewService> {
         let inner = Arc::new(Inner {
-            jobs: Mutex::new(VecDeque::new()),
+            work: Mutex::new(Work {
+                opened: None,
+                ahead: VecDeque::new(),
+                busy: Vec::new(),
+                fits: Lru::new(settings.budget),
+                fulls: Lru::new(settings.budget),
+                fit_px: settings.fit_px,
+                closed: false,
+            }),
             wake: Condvar::new(),
-            lru: Mutex::new(Lru::new(settings.budget)),
-            inflight: Mutex::new(Vec::new()),
             current: AtomicU64::new(0),
             next_token: AtomicU64::new(0),
             callbacks: Mutex::new(HashMap::new()),
             resolve: Box::new(resolve),
             colors,
             settings,
-            closed: AtomicBool::new(false),
         });
         let mut threads = Vec::with_capacity(settings.threads);
         for n in 0..settings.threads {
@@ -171,11 +244,12 @@ impl PreviewService {
         Arc::new(PreviewService { inner, threads })
     }
 
-    /// Open frame `id`: `on_fit` is called with the fit picture, then
-    /// `on_full` with the whole one; if neither can be decoded (no file,
-    /// no readable picture), `on_failed` is called instead. A call to
-    /// `open` supersedes the one before it.
-    pub fn open<F, G, H>(&self, id: i64, on_fit: F, on_full: G, on_failed: H)
+    /// Open frame `id`. A fit picture in hand is the answer; otherwise
+    /// `on_fit` is called with it once it is made. `on_full` is called with
+    /// the photo at its own size after that, and `on_failed` instead of
+    /// either when the file cannot be decoded at all. A call to `open`
+    /// supersedes the one before it.
+    pub fn open<F, G, H>(&self, id: i64, on_fit: F, on_full: G, on_failed: H) -> Option<slint::Image>
     where
         F: Fn(slint::Image) + Send + 'static,
         G: Fn(slint::Image) + Send + 'static,
@@ -195,81 +269,93 @@ impl PreviewService {
             );
         }
         self.inner.current.store(token, Ordering::SeqCst);
-        let key = Key::new(id, 0);
-        // The lock is released before the callbacks: a callback that opens
-        // another frame must not find the cache held. Scoped so the guard
-        // is dropped here whichever way this toolchain scopes a let
-        // temporary - held over the resolve/enqueue below it would invert
-        // the inflight-then-lru order `prefetch` takes.
-        let cached = { lock(&self.inner.lru).get(key) };
-        if let Some(picture) = cached {
-            // In hand: both callbacks at once, nothing queued. The fit
-            // delivery carries a ticket of its own: the events are only
-            // queued on the event loop at this point, and the capture's
-            // idle test must not see PENDING at zero (and snapshot a
-            // pane with no picture yet) while they are still in flight.
-            self.inner.post(PreviewEvent::Fit {
+        // The lock is released before anything is delivered: a callback that
+        // opens another frame must not find it held.
+        let (fit, full) = {
+            let mut work = lock(&self.inner.work);
+            let full = work.get(Job { id, size: Size::Full });
+            let fit = work.get(Job { id, size: Size::Fit }).or_else(|| full.clone());
+            work.opened = Some(Opened {
+                id,
                 token,
-                picture: picture.clone(),
-                pending: Pending::new(),
+                fit: fit.is_none().then(Pending::new),
+                full: full.is_none(),
+                full_at: Instant::now() + self.inner.settings.rest,
             });
-            self.inner.post(PreviewEvent::Full { token, picture });
-            return;
+            (fit, full)
+        };
+        self.inner.wake.notify_all();
+        if let Some(picture) = full {
+            // The ticket: a capture must not snapshot the window while the
+            // delivery is still on its way to it.
+            self.inner.post(PreviewEvent::Full {
+                token,
+                picture,
+                pending: Some(Pending::new()),
+            });
         }
-        self.inner.enqueue(Job {
-            id,
-            token,
-            pending: Pending::new(),
-        });
+        fit.map(|picture| picture.to_image())
     }
 
-    /// Fill the cache for `ids`, so stepping to one of them is a hit. The
-    /// frame already being decoded is not asked for twice, and nothing is
-    /// drawn.
-    pub fn prefetch(&self, ids: &[i64]) {
-        // The frames worth asking for, decided and marked in-flight under
-        // the locks (`inflight` then `lru`); the queueing outside `lru`,
-        // so no duplicate decodes or TOCTOU slips in between.
-        let wanted: Vec<i64> = {
-            let mut inflight = lock(&self.inner.inflight);
-            let lru = lock(&self.inner.lru);
-            let mut wanted = Vec::new();
-            for &id in ids {
-                if !inflight.iter().any(|(busy, _)| *busy == id)
-                    && !lru.contains(Key::new(id, 0))
-                {
-                    inflight.push((id, 0));
-                    wanted.push(id);
+    /// The open frame's fit picture, or its full one, for a stage that has
+    /// zoomed past the other. One that is not in hand is made next, and comes
+    /// through the callbacks of the `open`.
+    pub fn ask(&self, id: i64, full: bool) -> Option<slint::Image> {
+        let size = if full { Size::Full } else { Size::Fit };
+        let picture = {
+            let mut work = lock(&self.inner.work);
+            let picture = work.get(Job { id, size });
+            if let Some(opened) = work.opened.as_mut().filter(|opened| opened.id == id) {
+                match (size, picture.is_some()) {
+                    (_, true) => {}
+                    (Size::Full, false) => {
+                        opened.full = true;
+                        opened.full_at = Instant::now();
+                    }
+                    (Size::Fit, false) => {
+                        opened.fit.get_or_insert_with(Pending::new);
+                    }
                 }
             }
-            wanted
+            picture
         };
-        if wanted.is_empty() {
-            return;
+        if picture.is_none() {
+            self.inner.wake.notify_all();
         }
+        picture.map(|picture| picture.to_image())
+    }
+
+    /// Have the pictures of `fits` ready, and the full ones of `fulls`, in that
+    /// order. They stand in for whatever an earlier call still had to make: the
+    /// person has moved on.
+    pub fn prefetch(&self, fits: &[i64], fulls: &[i64]) {
         {
-            let mut jobs = lock(&self.inner.jobs);
-            for id in wanted {
-                jobs.push_back(Job {
-                    id,
-                    token: 0,
-                    pending: Pending::none(),
-                });
-            }
+            let mut work = lock(&self.inner.work);
+            work.ahead.clear();
+            work.ahead.extend(fits.iter().map(|&id| Job { id, size: Size::Fit }));
+            work.ahead.extend(fulls.iter().map(|&id| Job { id, size: Size::Full }));
         }
         self.inner.wake.notify_all();
     }
 
-    /// The bytes of full pictures held.
-    pub fn cached_bytes(&self) -> usize {
-        lock(&self.inner.lru).bytes()
+    /// Make fit pictures `px` on the long edge from now on.
+    pub fn set_fit_px(&self, px: u32) {
+        lock(&self.inner.work).fit_px = px.max(1);
     }
 
-    /// Forget `id`'s decoded picture, so the next open reads its file again.
+    /// The bytes of pictures held.
+    pub fn cached_bytes(&self) -> usize {
+        let work = lock(&self.inner.work);
+        work.fits.bytes() + work.fulls.bytes()
+    }
+
+    /// Forget `id`'s decoded pictures, so the next open reads its file again.
     /// A preview warmed after a thumbnail fallback replaces that fallback
     /// once the viewer re-opens the frame.
     pub fn forget(&self, id: i64) {
-        lock(&self.inner.lru).forget(Key::new(id, 0));
+        let mut work = lock(&self.inner.work);
+        work.fits.forget_frame(id);
+        work.fulls.forget_frame(id);
     }
 }
 
@@ -277,23 +363,6 @@ impl Inner {
     /// Whether `token` is the open preview still.
     fn is_current(&self, token: u64) -> bool {
         token != 0 && token == self.current.load(Ordering::SeqCst)
-    }
-
-    /// Queue `job` and wake a decoder.
-    fn enqueue(&self, job: Job) {
-        {
-            let mut inflight = lock(&self.inflight);
-            if !inflight.contains(&(job.id, job.token)) {
-                inflight.push((job.id, job.token));
-            }
-        }
-        let mut jobs = lock(&self.jobs);
-        if job.token == 0 {
-            jobs.push_back(job);
-        } else {
-            jobs.push_front(job);
-        }
-        self.wake.notify_one();
     }
 
     /// Hand a finished decode to the event loop, where a `slint::Image` may
@@ -322,80 +391,104 @@ impl Inner {
                 // is dropped instead: its ticket releases itself, and
                 // no worker is left calling into the window from the
                 // wrong thread while the join waits for it.
-                if !self.closed.load(Ordering::Relaxed) {
+                if !lock(&self.work).closed {
                     self.apply(event);
                 }
             }
         }
     }
 
-    /// Call the open preview's callback, if this token is still the open
-    /// one: a superseded decode changes nothing on the window. Whatever the
-    /// outcome, the decode's ticket is released here.
+    /// Call one of the open preview's callbacks, if `token` is still the open
+    /// one. They are taken out of the map for the call, so a callback that
+    /// opens another preview does not deadlock on its lock, and go back for
+    /// the next delivery if it did not.
+    fn call(&self, token: u64, act: impl FnOnce(&Callbacks)) {
+        let held = { lock(&self.callbacks).remove(&token) };
+        let Some(callbacks) = held.filter(|_| self.is_current(token)) else {
+            return;
+        };
+        act(&callbacks);
+        if self.is_current(token) {
+            lock(&self.callbacks).insert(token, callbacks);
+        }
+    }
+
+    /// Deliver an event to the open preview: a superseded decode changes
+    /// nothing on the window. Whatever the outcome, its ticket is released
+    /// here.
     fn apply(&self, event: PreviewEvent) {
         match event {
-            PreviewEvent::Fit {
-                token,
-                picture,
-                pending,
-            } => {
-                // Taken out for the call, so a callback that opens another
-                // preview does not deadlock on the map's lock. The remove
-                // is scoped: the guard must be gone before the callback
-                // runs and before the re-insert below re-locks the map,
-                // whichever way this toolchain scopes a let temporary -
-                // held across either, the re-lock blocks on itself and
-                // the thread applying the delivery (the event loop, or a
-                // worker at teardown) never comes back.
-                let held = { lock(&self.callbacks).remove(&token) };
-                if self.is_current(token) {
-                    if let Some(callbacks) = held.as_ref() {
-                        (callbacks.fit)(picture.to_image());
-                    }
-                }
-                let still_current = self.is_current(token);
-                if let Some(callbacks) = held {
-                    if still_current {
-                        lock(&self.callbacks).insert(token, callbacks);
-                    }
-                }
+            PreviewEvent::Fit { token, picture, pending } => {
+                self.call(token, |callbacks| (callbacks.fit)(picture.to_image()));
                 pending.done();
             }
-            PreviewEvent::Full { token, picture } => {
-                let callbacks = { lock(&self.callbacks).remove(&token) };
-                if self.is_current(token) {
-                    if let Some(callbacks) = callbacks {
-                        (callbacks.full)(picture.to_image());
-                    }
-                }
+            PreviewEvent::Full { token, picture, pending } => {
+                self.call(token, |callbacks| (callbacks.full)(picture.to_image()));
+                drop(pending);
             }
             PreviewEvent::FullFailed { token, error } => {
-                lock(&self.callbacks).remove(&token);
                 if self.is_current(token) {
                     eprintln!("Conrod preview: {error}");
                 }
             }
-            PreviewEvent::Failed {
-                token,
-                error,
-                pending,
-            } => {
-                let callbacks = { lock(&self.callbacks).remove(&token) };
+            PreviewEvent::Failed { token, error, pending } => {
                 if self.is_current(token) {
                     eprintln!("Conrod preview: {error}");
-                    if let Some(callbacks) = callbacks {
-                        (callbacks.failed)();
-                    }
                 }
+                self.call(token, |callbacks| (callbacks.failed)());
                 pending.done();
             }
+        }
+    }
+
+    /// Keep a picture that was made for `job` at `px`, and deliver it if the
+    /// open frame is waiting for it.
+    fn finish(self: &Arc<Self>, job: Job, px: u32, made: Result<Picture, String>) {
+        let event = {
+            let mut work = lock(&self.work);
+            work.busy.retain(|busy| *busy != job);
+            let picture = made.map(Arc::new);
+            if let Ok(picture) = &picture {
+                match job.size {
+                    Size::Fit => work.fits.put(Key::new(job.id, px), picture.clone()),
+                    Size::Full => work.fulls.put(Key::new(job.id, 0), picture.clone()),
+                }
+            }
+            let opened = work.opened.as_mut().filter(|opened| opened.id == job.id);
+            opened.and_then(|opened| {
+                let token = opened.token;
+                match (job.size, picture) {
+                    (Size::Fit, Ok(picture)) => opened
+                        .fit
+                        .take()
+                        .map(|pending| PreviewEvent::Fit { token, picture, pending }),
+                    (Size::Fit, Err(error)) => opened.fit.take().map(|pending| {
+                        opened.full = false;
+                        PreviewEvent::Failed { token, error, pending }
+                    }),
+                    (Size::Full, Ok(picture)) => {
+                        std::mem::take(&mut opened.full).then(|| PreviewEvent::Full {
+                            token,
+                            picture,
+                            pending: opened.fit.take(),
+                        })
+                    }
+                    // The fit picture is on the window: the loupe keeps what it
+                    // shows, and the log says why it never sharpens.
+                    (Size::Full, Err(error)) => std::mem::take(&mut opened.full)
+                        .then_some(PreviewEvent::FullFailed { token, error }),
+                }
+            })
+        };
+        if let Some(event) = event {
+            self.post(event);
         }
     }
 }
 
 impl Drop for PreviewService {
     fn drop(&mut self) {
-        self.inner.closed.store(true, Ordering::Relaxed);
+        lock(&self.inner.work).closed = true;
         self.inner.wake.notify_all();
         for thread in std::mem::take(&mut self.threads) {
             let _ = thread.join();
@@ -406,118 +499,44 @@ impl Drop for PreviewService {
 /// One decoder's loop.
 fn work(inner: Arc<Inner>) {
     loop {
-        let job = {
-            let mut jobs = lock(&inner.jobs);
+        let (job, px) = {
+            let mut work = lock(&inner.work);
             loop {
-                if inner.closed.load(Ordering::Relaxed) {
+                if work.closed {
                     return;
                 }
-                if let Some(job) = jobs.pop_front() {
-                    break job;
-                }
-                let (guard, _) = inner
-                    .wake
-                    .wait_timeout(jobs, Duration::from_millis(200))
-                    .unwrap_or_else(|e| e.into_inner());
-                jobs = guard;
+                work = match work.next(Instant::now()) {
+                    Ok(job) => {
+                        work.busy.push(job);
+                        break (job, work.fit_px);
+                    }
+                    Err(Some(due)) => {
+                        inner
+                            .wake
+                            .wait_timeout(work, due)
+                            .unwrap_or_else(|e| e.into_inner())
+                            .0
+                    }
+                    Err(None) => inner.wake.wait(work).unwrap_or_else(|e| e.into_inner()),
+                };
             }
         };
-        run(&inner, job);
+        let made = make(&inner, job, px);
+        inner.finish(job, px, made);
     }
 }
 
-/// Decode one job: the fit picture, then the full one, or the cache alone
-/// for a prefetch.
-fn run(inner: &Arc<Inner>, job: Job) {
-    let key = Key::new(job.id, 0);
-    let done = |id: i64, token: u64| {
-        lock(&inner.inflight).retain(|(busy, ours)| (*busy, *ours) != (id, token));
-    };
-    // A superseded open stops before it costs a decode.
-    if job.token != 0 && !inner.is_current(job.token) {
-        done(job.id, job.token);
-        return;
-    }
-    let Some(path) = (inner.resolve)(job.id) else {
-        done(job.id, job.token);
-        inner.post(PreviewEvent::Failed {
-            token: job.token,
-            error: format!("frame {}: no preview file", job.id),
-            pending: job.pending,
-        });
-        return;
-    };
-    let bytes = match read(&path) {
-        Ok(bytes) => bytes,
-        Err(error) => {
-            done(job.id, job.token);
-            inner.post(PreviewEvent::Failed {
-                token: job.token,
-                error,
-                pending: job.pending,
-            });
-            return;
-        }
-    };
+/// Decode one picture.
+fn make(inner: &Inner, job: Job, px: u32) -> Result<Picture, String> {
+    let path = (inner.resolve)(job.id)
+        .ok_or_else(|| format!("frame {}: no preview file", job.id))?;
+    let bytes = read(&path)?;
     let target = inner.colors.target();
-
-    // The ticket covers the fit picture: it is released once the fit has
-    // been drawn, or with the failure that stopped either decode.
-    let mut pending = Some(job.pending);
-    if job.token != 0 {
-        match prepare(
-            &bytes,
-            Some(inner.settings.fit_px),
-            &target,
-            inner.settings.max_texture,
-        ) {
-            Ok(picture) => inner.post(PreviewEvent::Fit {
-                token: job.token,
-                picture: Arc::new(picture),
-                pending: pending.take().expect("one ticket"),
-            }),
-            Err(error) => {
-                done(job.id, job.token);
-                inner.post(PreviewEvent::Failed {
-                    token: job.token,
-                    error,
-                    pending: pending.take().expect("one ticket"),
-                });
-                return;
-            }
-        }
+    let most = inner.settings.max_texture;
+    match job.size {
+        Size::Fit => prepare_fit(&bytes, px, &target, most),
+        Size::Full => prepare(&bytes, None, &target, most),
     }
-
-    let full = prepare(&bytes, None, &target, inner.settings.max_texture);
-    done(job.id, job.token);
-    match full {
-        Ok(picture) => {
-            let picture = Arc::new(picture);
-            { lock(&inner.lru).put(key, picture.clone()); }
-            if inner.is_current(job.token) {
-                inner.post(PreviewEvent::Full {
-                    token: job.token,
-                    picture,
-                });
-            }
-        }
-        Err(error) => {
-            // The fit picture is already on the window (or this was a
-            // prefetch): there is no second callback to fail, so the loupe
-            // keeps what it shows, drops the callback entry after Fit on the
-            // event loop, and logs why it never sharpens.
-            if job.token != 0 {
-                inner.post(PreviewEvent::FullFailed {
-                    token: job.token,
-                    error,
-                });
-            }
-        }
-    }
-    // A prefetch, or an open superseded during its full decode: the ticket
-    // is released here rather than travelling with an event nobody waits
-    // for.
-    drop(pending);
 }
 
 #[cfg(test)]
@@ -548,6 +567,7 @@ mod tests {
             max_texture: 16384,
             threads: 1,
             budget: 64 << 20,
+            rest: Duration::ZERO,
         }
     }
 
@@ -591,7 +611,7 @@ mod tests {
     }
 
     #[test]
-    fn a_second_open_of_a_cached_frame_is_both_callbacks_at_once() {
+    fn a_second_open_of_a_frame_in_hand_is_answered_at_once() {
         let _serial = test_serial();
         let dir = std::env::temp_dir().join(format!("conrod-preview-hit-{}", std::process::id()));
         let path = view_jpeg(&dir, "view-6.jpg", 640, 480);
@@ -599,10 +619,11 @@ mod tests {
         let service = PreviewService::new(move |_id| Some(path.clone()), settings(320), colors());
         service.open(6, watch(0, 6, tx.clone()), watch(1, 6, tx.clone()), || {});
         let _ = stages(&rx);
-        // In hand now: both callbacks fire from the cache, at native size.
-        service.open(6, watch(0, 6, tx.clone()), watch(1, 6, tx), || {});
+        let fit = service.open(6, watch(0, 6, tx.clone()), watch(1, 6, tx), || {});
+        let size = fit.expect("the fit picture is in hand").size();
+        assert_eq!((size.width, size.height), (320, 240));
         let events = stages(&rx);
-        assert_eq!(events, vec![(0, 6, 640, 480), (1, 6, 640, 480)]);
+        assert_eq!(events, vec![(1, 6, 640, 480)], "and the full one with it");
         drop(service);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -613,23 +634,20 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("conrod-preview-pre-{}", std::process::id()));
         let path = view_jpeg(&dir, "view-7.jpg", 900, 600);
         let service = PreviewService::new(move |_id| Some(path.clone()), settings(300), colors());
-        service.prefetch(&[7]);
+        service.prefetch(&[7], &[]);
         let started = std::time::Instant::now();
         while service.cached_bytes() == 0 && started.elapsed() < Duration::from_secs(5) {
             std::thread::sleep(Duration::from_millis(10));
         }
-        assert!(
-            service.cached_bytes() >= 900 * 600 * 4,
-            "the prefetch fills the cache"
+        assert_eq!(
+            service.cached_bytes(),
+            300 * 200 * 4,
+            "a step ahead costs a fit picture, not the whole photo"
         );
         let (tx, rx) = std::sync::mpsc::channel();
-        service.open(7, watch(0, 7, tx.clone()), watch(1, 7, tx), || {});
-        let events = stages(&rx);
-        assert_eq!(
-            events,
-            vec![(0, 7, 900, 600), (1, 7, 900, 600)],
-            "a hit needs no fit decode: the full picture serves both"
-        );
+        let fit = service.open(7, watch(0, 7, tx.clone()), watch(1, 7, tx), || {});
+        assert_eq!(fit.map(|image| image.size().width), Some(300));
+        assert_eq!(stages(&rx), vec![(1, 7, 900, 600)]);
         drop(service);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -790,7 +808,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("conrod-preview-skip-{}", std::process::id()));
         let path = view_jpeg(&dir, "view-11.jpg", 300, 300);
         let service = PreviewService::new(move |_id| Some(path.clone()), settings(300), colors());
-        service.prefetch(&[11]);
+        service.prefetch(&[11], &[]);
         let started = std::time::Instant::now();
         while service.cached_bytes() == 0 && started.elapsed() < Duration::from_secs(5) {
             std::thread::sleep(Duration::from_millis(10));
@@ -799,9 +817,96 @@ mod tests {
         assert!(held > 0);
         // A second prefetch of the same frame adds nothing and decodes
         // nothing: the cache is what it was.
-        service.prefetch(&[11]);
+        service.prefetch(&[11], &[]);
         std::thread::sleep(Duration::from_millis(150));
         assert_eq!(service.cached_bytes(), held);
+        drop(service);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_full_picture_waits_until_the_person_rests_on_the_frame_or_zooms_in() {
+        let _serial = test_serial();
+        let dir = std::env::temp_dir().join(format!("conrod-preview-rest-{}", std::process::id()));
+        let path = view_jpeg(&dir, "view-12.jpg", 800, 600);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let service = PreviewService::new(
+            move |_id| Some(path.clone()),
+            PreviewSettings {
+                rest: Duration::from_secs(3600),
+                ..settings(400)
+            },
+            colors(),
+        );
+        let in_hand = service.open(12, watch(0, 12, tx.clone()), watch(1, 12, tx), || {});
+        assert!(in_hand.is_none());
+        let first = rx.recv_timeout(Duration::from_secs(5));
+        assert_eq!(first, Ok((0, 12, 400, 300)));
+        assert!(
+            rx.recv_timeout(Duration::from_millis(300)).is_err(),
+            "a frame passed by never costs its full picture"
+        );
+        assert!(service.ask(12, true).is_none(), "a zoom asks for it");
+        let full = rx.recv_timeout(Duration::from_secs(5));
+        assert_eq!(full, Ok((1, 12, 800, 600)));
+        let again = service.ask(12, true).expect("it stays in hand");
+        assert_eq!(again.size().width, 800);
+        let fit = service.ask(12, false).expect("so does the fit one");
+        assert_eq!(fit.size().width, 400);
+        drop(service);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_step_on_replaces_what_the_last_one_wanted_ready() {
+        let _serial = test_serial();
+        let dir = std::env::temp_dir().join(format!("conrod-preview-ahead-{}", std::process::id()));
+        let path = view_jpeg(&dir, "view-20.jpg", 60, 40);
+        let (asked, asks) = std::sync::mpsc::channel();
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let held = Mutex::new(held);
+        let service = PreviewService::new(
+            move |id| {
+                let _ = asked.send(id);
+                let _ = lock(&held).recv_timeout(Duration::from_secs(5));
+                Some(path.clone())
+            },
+            settings(60),
+            colors(),
+        );
+        service.prefetch(&[20, 21, 22], &[]);
+        assert_eq!(asks.recv_timeout(Duration::from_secs(5)), Ok(20));
+        // The one decoder is on frame 20: the person is two steps on.
+        service.prefetch(&[22, 23], &[]);
+        for _ in 0..4 {
+            let _ = release.send(());
+        }
+        assert_eq!(asks.recv_timeout(Duration::from_secs(5)), Ok(22));
+        assert_eq!(asks.recv_timeout(Duration::from_secs(5)), Ok(23));
+        assert!(asks.recv_timeout(Duration::from_millis(200)).is_err());
+        drop(service);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_stage_of_another_size_gets_fit_pictures_of_that_size() {
+        let _serial = test_serial();
+        let dir = std::env::temp_dir().join(format!("conrod-preview-px-{}", std::process::id()));
+        let path = view_jpeg(&dir, "view-30.jpg", 900, 600);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let service = PreviewService::new(
+            move |_id| Some(path.clone()),
+            PreviewSettings {
+                rest: Duration::from_secs(3600),
+                ..settings(300)
+            },
+            colors(),
+        );
+        service.open(30, watch(0, 30, tx.clone()), watch(1, 30, tx), || {});
+        assert_eq!(rx.recv_timeout(Duration::from_secs(5)), Ok((0, 30, 300, 200)));
+        service.set_fit_px(600);
+        assert!(service.ask(30, false).is_none(), "the small one no longer serves");
+        assert_eq!(rx.recv_timeout(Duration::from_secs(5)), Ok((0, 30, 600, 400)));
         drop(service);
         let _ = std::fs::remove_dir_all(&dir);
     }

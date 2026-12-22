@@ -22,7 +22,7 @@ import {
     Button, ButtonKind, Icon, Keycap, ScrollPane, Segmented, ToastNote, ToastHost, Sheet, ConfirmSheet, EmptyState, TipLayer, Tips,
 } from "controls.slint";
 import { Splash } from "panel/splash.slint";
-import { SidePane, PaneEdge, FilmstripRegion } from "panel/panes.slint";
+import { SidePane, PaneEdge } from "panel/panes.slint";
 import { KitPage, KitState } from "panel/kit.slint";
 import {
     SettingsPage, SettingsState, SettingsNavRow, SettingsRowData, SettingsCardData, SettingsCardCol,
@@ -1618,25 +1618,6 @@ export component App inherits Window {
             if Shell.insp-live: Rectangle {
                 width: 16px + (Shell.floating || Shell.insp-hidden ? 0px : root.insp-room);
             }
-        }
-
-        // The filmstrip's room, under the row and only when the Review view
-        // has one.
-        // One filmstrip in Review -> Loupe: the loupe carries its own
-        // (frames, collapse, resize) inside the stage, so the shell's
-        // region stands down there; main.rs keeps the two hide states
-        // (LoupeState's and the shell's F6) one state. In compare the
-        // region itself hosts the filmstrip (panes.slint), fed by the same
-        // frames the panes show.
-        if Shell.strip-live && !(AppState.page == "review" && Shell.review-view == "loupe"): FilmstripRegion {
-            hidden: Shell.strip-hidden;
-            room: Shell.strip-height;
-            most: max(88px, round(Shell.window-height / 1px / 4) * 1px);
-            label: @tr("Resize the filmstrip");
-            shortcut: "F6";
-            resized(h) => { Shell.pane-size("strip", h); }
-            reset => { Shell.pane-reset("strip"); }
-            toggled => { Shell.toggle-panel("strip"); }
         }
     }
 

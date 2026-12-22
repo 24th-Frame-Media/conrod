@@ -196,6 +196,23 @@ impl Layout {
         };
         wanted.clamp(0.0, self.max_scroll(view))
     }
+
+    /// The scroll that puts rows `first` to `last` in the middle of a view
+    /// `view` wide, or row `row` of them when they are too many to fit: a step
+    /// among rows that fit moves nothing.
+    pub fn centre(&self, first: i32, last: i32, row: i32, view: f32) -> f32 {
+        let span = |from: i32, to: i32| {
+            let (left, _) = self.place(from)?;
+            let (right, width) = self.place(to)?;
+            Some((left, right + width))
+        };
+        let fits = |&(left, right): &(f32, f32)| right - left + 2.0 * PAD <= view;
+        let middle = span(first, last).filter(fits).or_else(|| span(row, row));
+        let Some((left, right)) = middle else {
+            return 0.0;
+        };
+        ((left + right - view) / 2.0).round().clamp(0.0, self.max_scroll(view))
+    }
 }
 
 /// The scroll that keeps a view `view` wide still, scrolled `scroll`
@@ -340,6 +357,29 @@ mod tests {
         // The last frame: the strip's end.
         assert_eq!(l.reveal(0.0, view, 39), l.max_scroll(view));
         assert_eq!(l.reveal(0.0, view, 0), 0.0);
+    }
+
+    #[test]
+    fn a_run_that_fits_sits_in_the_middle_and_a_step_in_it_moves_nothing() {
+        // Portraits, 65 wide at a pitch of 73 from 12.
+        let l = Layout::new(60, PHOTO, |_| PORTRAIT);
+        let view = 900.0;
+        let to = l.centre(20, 27, 20, view);
+        let (left, _) = l.place(20).unwrap();
+        let (right, width) = l.place(27).unwrap();
+        assert!((left - to - (to + view - right - width)).abs() <= 1.0);
+        for row in 20..=27 {
+            assert_eq!(l.centre(20, 27, row, view), to);
+        }
+        // Too many to fit: the row itself is in the middle.
+        let to = l.centre(10, 40, 30, view);
+        let (left, width) = l.place(30).unwrap();
+        assert!((left + width / 2.0 - to - view / 2.0).abs() <= 1.0);
+        // The strip's ends hold it.
+        assert_eq!(l.centre(0, 3, 1, view), 0.0);
+        assert_eq!(l.centre(57, 59, 58, view), l.max_scroll(view));
+        // Nothing to show.
+        assert_eq!(Layout::new(0, PHOTO, |_| 0.0).centre(0, 0, 0, view), 0.0);
     }
 
     #[test]

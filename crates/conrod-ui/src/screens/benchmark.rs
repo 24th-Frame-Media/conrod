@@ -814,7 +814,9 @@ impl BenchCtl {
         };
         // The thumbnail is already on the zoom, so a failed preview
         // leaves that showing and the next zoom asks again.
-        self.preview.open(id, open.clone(), open, || {});
+        if let Some(image) = self.preview.open(id, open.clone(), open.clone(), || {}) {
+            open(image);
+        }
     }
 
     fn close_zoom(&self) {

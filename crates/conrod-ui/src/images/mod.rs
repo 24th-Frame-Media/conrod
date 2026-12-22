@@ -149,16 +149,7 @@ impl Picture {
     pub fn new(width: u32, height: u32, rgb: Vec<u8>) -> Picture {
         debug_assert_eq!(rgb.len(), (width as usize) * (height as usize) * 3);
         let mut rgba = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(width, height);
-        for (dst, src) in rgba
-            .make_mut_bytes()
-            .chunks_exact_mut(4)
-            .zip(rgb.chunks_exact(3))
-        {
-            dst[0] = src[0];
-            dst[1] = src[1];
-            dst[2] = src[2];
-            dst[3] = 255;
-        }
+        conrod_vision::imageops::expand_rgba(&rgb, rgba.make_mut_bytes());
         Picture {
             width,
             height,
@@ -309,7 +300,47 @@ pub fn prepare(
     if width == 0 || height == 0 {
         return Err("empty image".to_string());
     }
-    let mut rgb = image.into_rgb8().into_raw();
+    Ok(finish(
+        bytes,
+        width,
+        height,
+        image.into_rgb8().into_raw(),
+        target,
+        max_texture,
+    ))
+}
+
+/// [`prepare`] for a stage: at most `px` on the long edge, of a preview with
+/// many times the pixels. A JPEG is scaled while it is decoded.
+pub fn prepare_fit(
+    bytes: &[u8],
+    px: u32,
+    target: &MonitorProfile,
+    max_texture: u32,
+) -> Result<Picture, String> {
+    match conrod_vision::imageops::Rgb::decode_jpeg_fit(bytes, px as usize) {
+        Ok(rgb) if rgb.width > 0 && rgb.height > 0 => Ok(finish(
+            bytes,
+            rgb.width as u32,
+            rgb.height as u32,
+            rgb.data,
+            target,
+            max_texture,
+        )),
+        _ => prepare(bytes, Some(px), target, max_texture),
+    }
+}
+
+/// The pixels decoded from `bytes`, in the monitor's colours and within its
+/// largest texture.
+fn finish(
+    bytes: &[u8],
+    width: u32,
+    height: u32,
+    mut rgb: Vec<u8>,
+    target: &MonitorProfile,
+    max_texture: u32,
+) -> Picture {
     let icc = read_jpeg_icc(bytes);
     if let Err(error) = transform(&mut rgb, icc.as_deref(), target) {
         // The picture is still shown, as sRGB: a colour shift beats a blank
@@ -322,9 +353,9 @@ pub fn prepare(
         let k = factor(width, height, max_texture);
         let (reduced_width, reduced_height) = reduced_size(width, height, k);
         let reduced = reduce(&rgb, width, height, k);
-        return Ok(Picture::new(reduced_width, reduced_height, reduced));
+        return Picture::new(reduced_width, reduced_height, reduced);
     }
-    Ok(Picture::new(width, height, rgb))
+    Picture::new(width, height, rgb)
 }
 
 #[cfg(test)]
