@@ -64,6 +64,21 @@ pub struct CoverArgs {
     pub full: bool,
 }
 
+/// `scan_feed`: what one pipeline step has produced so far, newest first.
+/// `kind` is `detect`, `sharpness`, `ocr`, `moments` or `vision`; `since_id`
+/// keeps only rows with a higher id and `limit` is capped by the engine.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScanFeedArgs {
+    #[serde(deserialize_with = "positive")]
+    pub job_id: i64,
+    pub kind: String,
+    #[serde(default)]
+    pub since_id: Option<i64>,
+    #[serde(default)]
+    pub limit: Option<usize>,
+}
+
 /// `taste_rank`: score every frame's cached preview, unless it already has a
 /// score -- `force` rescores the whole album.
 #[derive(Debug, Deserialize)]
@@ -724,6 +739,8 @@ pub enum Command {
     OpenInGreycard {
         path: String,
     },
+    /// What one pipeline step has produced so far, for the Scan page's live feed.
+    ScanFeed(ScanFeedArgs),
 }
 
 impl Command {

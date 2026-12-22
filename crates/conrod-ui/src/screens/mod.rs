@@ -25,6 +25,7 @@ pub mod review;
 pub mod review_sheets;
 pub mod review_top;
 pub mod scan;
+pub mod scan_feed;
 pub mod scan_flow;
 pub mod scan_workers;
 pub mod settings;
