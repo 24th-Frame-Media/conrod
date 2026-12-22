@@ -121,6 +121,22 @@ impl EngineApi for Real {
             .and_then(|cover| cover.get("path").and_then(Value::as_str).map(PathBuf::from))
     }
 
+    fn cover_paths(&self, job: i64, full: bool) -> Vec<PathBuf> {
+        self.desktop
+            .dispatch("cover", json!({ "jobId": job, "full": full }))
+            .ok()
+            .and_then(|cover| {
+                cover.get("paths").and_then(Value::as_array).map(|paths| {
+                    paths
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(PathBuf::from)
+                        .collect()
+                })
+            })
+            .unwrap_or_default()
+    }
+
     fn review(&self, job: i64) -> anyhow::Result<ReviewPayload> {
         self.desktop.review_data(job).map_err(anyhow::Error::msg)
     }

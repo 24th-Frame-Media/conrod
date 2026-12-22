@@ -272,18 +272,14 @@ pub fn cover(d: &Desktop, job: i64, full: bool) -> Result<Value> {
             rows(
                 &db,
                 &format!(
-                    "SELECT d.crop_path FROM detections d JOIN images i ON i.id=d.image_id WHERE i.job_id=? AND d.crop_path IS NOT NULL AND d.rejected=0 AND COALESCE(i.copy_of,0)=0 AND {VEHICLE} ORDER BY d.conf * (d.x2-d.x1) * (d.y2-d.y1) * (1 + COALESCE(d.sharpness,0)) DESC LIMIT 20"
+                    "SELECT d.crop_path, d.image_id, COALESCE('n'||NULLIF(d.number,''), 'p'||NULLIF(d.plate,''), 'g'||d.group_key) AS ident FROM detections d JOIN images i ON i.id=d.image_id WHERE i.job_id=? AND d.crop_path IS NOT NULL AND d.rejected=0 AND COALESCE(i.copy_of,0)=0 AND {VEHICLE} ORDER BY d.conf * (d.x2-d.x1) * (d.y2-d.y1) * (1 + COALESCE(d.sharpness,0)) DESC LIMIT 60"
                 ),
                 [job],
             )?
         };
-        if let Some(path) = crop_rows
-            .iter()
-            .filter_map(|r| r["crop_path"].as_str())
-            .find(|p| Path::new(p).is_file())
-            .map(str::to_owned)
-        {
-            return Ok(json!({"path": path, "source": "crop"}));
+        let paths = mosaic_paths(&crop_rows);
+        if let Some(path) = paths.first() {
+            return Ok(json!({"path": path, "paths": paths, "source": "crop"}));
         }
     }
     let best = {
@@ -306,11 +302,40 @@ pub fn cover(d: &Desktop, job: i64, full: bool) -> Result<Value> {
             .flatten()
             .map(|id| d.root.join(format!("cache/native/view-{id}.jpg")));
         if let Some(view) = view.filter(|p| p.is_file()) {
-            return Ok(json!({"path": view, "source": "view"}));
+            return Ok(json!({"path": view, "paths": [view], "source": "view"}));
         }
-        return Ok(json!({"path": path, "source": "thumb"}));
+        return Ok(json!({"path": path, "paths": [path], "source": "thumb"}));
     }
     Ok(Value::Null)
+}
+
+/// Up to three crops that are still on disk, best first, each of a different
+/// car: one per frame, and one per identity (number, else plate, else the
+/// burst group) when the row has one. The first is the plain cover.
+fn mosaic_paths(crops: &[Value]) -> Vec<String> {
+    let mut frames = std::collections::HashSet::new();
+    let mut cars = std::collections::HashSet::new();
+    let mut paths = Vec::new();
+    for row in crops {
+        let Some(path) = row["crop_path"].as_str().filter(|p| Path::new(p).is_file()) else {
+            continue;
+        };
+        let frame = row["image_id"].as_i64();
+        if frame.is_some_and(|f| frames.contains(&f)) {
+            continue;
+        }
+        if let Some(car) = row["ident"].as_str() {
+            if !cars.insert(car.to_owned()) {
+                continue;
+            }
+        }
+        frames.extend(frame);
+        paths.push(path.to_owned());
+        if paths.len() == 3 {
+            break;
+        }
+    }
+    paths
 }
 
 /// Index-only and older libraries acquire thumbnails without invoking detection.
@@ -534,6 +559,51 @@ mod tests {
         assert_eq!(
             out["path"].as_str().map(std::path::Path::new),
             Some(present.as_path())
+        );
+    }
+
+    #[test]
+    fn the_cover_mosaic_names_distinct_cars_one_crop_per_frame() {
+        let lib = Lib::new("cover-mosaic");
+        let frames: Vec<i64> = (1..=5)
+            .map(|n| lib.frame(&format!("{n}.jpg"), Some(n)))
+            .collect();
+        // (frame, number, plate, conf): frame 0 holds two crops of car 7; frames
+        // 1 and 2 are car 7 again; 3 is car 9; 4 has no identity at all.
+        let shots = [
+            (0, Some("7"), None, 0.99),
+            (0, Some("8"), None, 0.98),
+            (1, Some("7"), None, 0.97),
+            (2, None, Some("PLT"), 0.96),
+            (3, Some("9"), None, 0.95),
+            (4, None, None, 0.94),
+        ];
+        let mut want = Vec::new();
+        for (i, (frame, number, plate, conf)) in shots.iter().enumerate() {
+            let det = lib.detection(frames[*frame], "vehicle", 0.9);
+            let crop = lib.root.join(format!("crop-{i}.jpg"));
+            std::fs::write(&crop, b"x").unwrap();
+            lib.sql(
+                "UPDATE detections SET crop_path=?,conf=?,number=?,plate=? WHERE id=?",
+                params![crop.to_string_lossy(), conf, number, plate, det],
+            );
+            want.push(crop.to_string_lossy().into_owned());
+        }
+        let out = lib.run("cover", json!({"jobId": lib.job})).unwrap();
+        assert_eq!(out["source"], "crop");
+        assert_eq!(out["path"], json!(want[0]), "the big tile is the plain cover");
+        assert_eq!(
+            out["paths"],
+            json!([want[0], want[3], want[4]]),
+            "car 7 once, never two crops of one frame, then the plate, then car 9"
+        );
+
+        std::fs::remove_file(&want[3]).unwrap();
+        let out = lib.run("cover", json!({"jobId": lib.job})).unwrap();
+        assert_eq!(
+            out["paths"],
+            json!([want[0], want[4], want[5]]),
+            "a crop gone from disk drops out; a car with no identity still counts"
         );
     }
 

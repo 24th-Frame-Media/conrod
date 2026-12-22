@@ -633,6 +633,11 @@ impl Api {
         self.engine.cover_path(job_id, full)
     }
 
+    /// The card's mosaic: the cover and up to two more crops of other cars.
+    pub fn cover_paths(&self, job_id: i64, full: bool) -> Vec<PathBuf> {
+        self.engine.cover_paths(job_id, full)
+    }
+
     // ---- the folder chooser (not an engine command) ---------------------
 
     /// The engine's own folder picker, exactly as the Tauri `choose_folder`

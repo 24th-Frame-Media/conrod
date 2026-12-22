@@ -3209,6 +3209,19 @@ impl EngineApi for Mock {
         Some(PathBuf::from(self.images.thumb(FIRST_ID + job.max(1) - 1)))
     }
 
+    fn cover_paths(&self, job: i64, full: bool) -> Vec<PathBuf> {
+        // Albums cycle through a three-car mosaic, two cars and a single cover.
+        let mut paths: Vec<PathBuf> = self.cover_path(job, full).into_iter().collect();
+        let first = FIRST_ID + job.max(1) - 1;
+        let extra = match job.max(1) % 3 {
+            1 => 2,
+            2 => 1,
+            _ => 0,
+        };
+        paths.extend((1..=extra).map(|k| PathBuf::from(self.images.crop(first + k))));
+        paths
+    }
+
     fn review(&self, job: i64) -> anyhow::Result<ReviewPayload> {
         slow("CONROD_MOCK_SLOW_REVIEW_MS");
         Ok(self.review_payload(job))

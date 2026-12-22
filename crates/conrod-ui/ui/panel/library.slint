@@ -45,6 +45,10 @@ export struct LibraryCardRow {
     /// The cover's lookup or decode is out: a spinner stands where it will be.
     cover-loading: bool,
     cover: image,
+    /// The mosaic's other cars, packed: the second is set before the third. An
+    /// album with neither shows its cover alone.
+    tile-2: image,
+    tile-3: image,
     tint-a: color,
     tint-b: color,
     open-disabled: bool,
@@ -410,11 +414,42 @@ component AlbumCard inherits Rectangle {
             ? transparent
             : @linear-gradient(135deg, root.card.tint-a 0%, root.card.tint-b 100%);
 
-        if root.card.cover.width > 0 && !root.card.placeholder: Image {
+        if root.card.cover.width > 0 && !root.card.placeholder: mosaic := Rectangle {
             width: 100%;
             height: 100%;
-            source: root.card.cover;
-            image-fit: cover;
+            background: Theme.canvas;
+            property <bool> three: root.card.tile-3.width > 0;
+            property <bool> two: root.card.tile-2.width > 0;
+            property <length> gap: 2px;
+            // One car or none: the cover fills the card. Two: 60/40. Three:
+            // a big tile left, two stacked right.
+            Image {
+                x: 0;
+                y: 0;
+                width: !mosaic.two ? mosaic.width
+                    : mosaic.three ? (mosaic.width - mosaic.gap) * 2 / 3
+                    : (mosaic.width - mosaic.gap) * 0.6;
+                height: mosaic.height;
+                source: root.card.cover;
+                image-fit: cover;
+            }
+            if mosaic.two: Image {
+                x: mosaic.three ? (mosaic.width - mosaic.gap) * 2 / 3 + mosaic.gap
+                    : (mosaic.width - mosaic.gap) * 0.6 + mosaic.gap;
+                y: 0;
+                width: mosaic.width - self.x;
+                height: mosaic.three ? (mosaic.height - mosaic.gap) / 2 : mosaic.height;
+                source: root.card.tile-2;
+                image-fit: cover;
+            }
+            if mosaic.three: Image {
+                x: (mosaic.width - mosaic.gap) * 2 / 3 + mosaic.gap;
+                y: (mosaic.height - mosaic.gap) / 2 + mosaic.gap;
+                width: mosaic.width - self.x;
+                height: mosaic.height - self.y;
+                source: root.card.tile-3;
+                image-fit: cover;
+            }
         }
         if root.card.placeholder && !root.card.cover-loading: VerticalLayout {
             width: 100%;
