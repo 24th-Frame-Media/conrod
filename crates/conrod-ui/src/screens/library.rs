@@ -113,6 +113,10 @@ pub struct LibraryCtl {
     /// viewport arrow navigation reveals cards against.
     height: Cell<f64>,
     attention_len: Cell<usize>,
+    /// Whether a card of the group has a line under its action, so the group's
+    /// cards make room for it.
+    attention_hint: Cell<bool>,
+    ready_hint: Cell<bool>,
     ready_len: Cell<usize>,
     empty_page: Cell<bool>,
     /// The albums stay empty (`--state empty`) even after the engine attaches.
@@ -140,6 +144,8 @@ pub struct LibraryCtl {
     /// The card the keyboard is on (-1 for none), mirrored to the global
     /// so its ring and real focus follow arrows and clicks (audit R5).
     focused: Cell<i64>,
+    /// The column a run of ↑ and ↓ keeps to, past the short rows on its way.
+    column: Cell<Option<usize>>,
     /// Whether the one start-up key grab has fired (see `drain`).
     grabbed: Cell<bool>,
     /// What the engine is doing (active slot, queue, operations, the scan
@@ -175,6 +181,8 @@ impl LibraryCtl {
             width: Cell::new(1440.0),
             height: Cell::new(0.0),
             attention_len: Cell::new(0),
+            attention_hint: Cell::new(false),
+            ready_hint: Cell::new(false),
             ready_len: Cell::new(0),
             empty_page: Cell::new(false),
             empty: Cell::new(false),
@@ -195,6 +203,7 @@ impl LibraryCtl {
             confirm_job: Cell::new(-1),
             prompt_job: Cell::new(-1),
             focused: Cell::new(-1),
+            column: Cell::new(None),
             grabbed: Cell::new(false),
             ctx: RefCell::new(JobContext::default()),
             shape: RefCell::new(Vec::new()),
@@ -325,9 +334,10 @@ impl LibraryCtl {
     }
 
     /// One card's whole height at a card width: the 3:2 cover, the name,
-    /// the meta line, the action and its hint.
-    fn card_height_at(card_width: i64) -> f64 {
-        (card_width.max(1) as f64 * 2.0 / 3.0 + 106.0).round()
+    /// the meta line and the action, with its hint where the group has one.
+    fn card_height_at(card_width: i64, hint: bool) -> f64 {
+        let words = if hint { 106.0 } else { 84.0 };
+        (card_width.max(1) as f64 * 2.0 / 3.0 + words).round()
     }
 
     /// Where the groups and the cards sit in the scrolled column, worked out
@@ -339,8 +349,8 @@ impl LibraryCtl {
         let ready = self.ready_len.get();
         let (attention_cols, attention_w) = self.group_size(attention);
         let (ready_cols, ready_w) = self.group_size(ready);
-        let attention_h_full = Self::card_height_at(attention_w);
-        let ready_h_full = Self::card_height_at(ready_w);
+        let attention_h_full = Self::card_height_at(attention_w, self.attention_hint.get());
+        let ready_h_full = Self::card_height_at(ready_w, self.ready_hint.get());
         let rows = |n: usize, cols: usize| -> f64 {
             (n as f64 / cols.max(1) as f64).ceil()
         };
@@ -416,10 +426,10 @@ impl LibraryCtl {
         )
     }
 
-    /// Put the keyboard on one card (or nowhere, for -1): the global moves,
-    /// and the card whose id it becomes takes the keys in Slint.
+    /// Put the wall's cursor on one card (or nowhere, for -1).
     fn focus_card(&self, id: i64) {
         self.focused.set(id);
+        self.column.set(None);
         if let Some(app) = self.app.upgrade() {
             app.global::<LibraryState>().set_focused_id(id as i32);
         }
@@ -436,15 +446,60 @@ impl LibraryCtl {
             self.group_size(attention.len()).0,
             self.group_size(ready.len()).0,
         ];
-        if let Some(id) = view::card_nav_target(&groups, &columns, self.focused.get(), dx, dy) {
+        let from = self.focused.get();
+        let column = self.column.get().or_else(|| {
+            view::card_place(&groups, &columns, from).map(|(_, _, column)| column)
+        });
+        if let Some(id) = view::card_nav_target(&groups, &columns, from, column, dx, dy) {
+            self.focus_card(id);
+            if dy != 0 {
+                self.column.set(column);
+            }
+            self.reveal(id, &attention, &ready);
+        }
+    }
+
+    /// Home and End: the wall's first card, or its last.
+    fn card_jump(&self, end: bool) {
+        let (attention, ready) = self.group_orders();
+        let mut ids = attention.iter().chain(&ready).copied();
+        if let Some(id) = if end { ids.last() } else { ids.next() } {
             self.focus_card(id);
             self.reveal(id, &attention, &ready);
         }
     }
 
+    /// The cursor's card in view, where there is one.
+    fn show_focused(&self) {
+        let (attention, ready) = self.group_orders();
+        self.reveal(self.focused.get(), &attention, &ready);
+    }
+
+    /// Page Up and Down: as many rows as the pane shows, and at least one.
+    fn card_page(&self, dir: i32) {
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        let state = app.global::<LibraryState>();
+        let row = state.get_ready_card_height().max(state.get_attention_card_height()) as f64
+            + GRID_GAP;
+        let rows = (self.viewport_height(&state) / row).floor().max(1.0) as i32;
+        for _ in 0..rows {
+            self.card_nav(0, dir.signum());
+        }
+    }
+
+    /// The height the wall shows its cards in: the page less its bar and the
+    /// alert line.
+    fn viewport_height(&self, state: &LibraryState) -> f64 {
+        let bar = if self.width.get() < 760.0 { 84.0 } else { 48.0 };
+        let alert = if state.get_alert().is_empty() { 0.0 } else { 30.0 };
+        self.height.get() - bar - alert
+    }
+
     /// Whether a sheet or a text field owns the keyboard right now: the
-    /// start-up grab and scroll-into-view both stand down then, so neither
-    /// steals from a dialog or a half-typed search.
+    /// start-up grab stands down then, so it never steals from a dialog or a
+    /// half-typed search.
     fn keys_busy(app: &App) -> bool {
         app.global::<crate::Keys>().get_typing()
             || !app.global::<crate::Shell>().get_sheet().is_empty()
@@ -453,8 +508,10 @@ impl LibraryCtl {
             || app.global::<crate::WhatsNewState>().get_open()
     }
 
-    /// One card's top and height in the scrolled column, from the geometry
-    /// `publish_geometry` published (headings are 32 px, the gap 16 px).
+    /// What the wall must show for one card, as a top and a height in the
+    /// scrolled column: the card with the gap around it, and its group's
+    /// heading (32 px) when it is in the first row. From the geometry
+    /// `publish_geometry` published.
     fn card_rect(
         &self,
         state: &LibraryState,
@@ -466,9 +523,10 @@ impl LibraryCtl {
             let at = ids.iter().position(|candidate| *candidate == id)?;
             let cols = self.group_size(ids.len()).0.max(1);
             let row = at / cols;
+            let above = if row == 0 { 32.0 } else { 0.0 };
             Some((
-                top as f64 + 32.0 + row as f64 * (height as f64 + GRID_GAP),
-                height as f64,
+                top as f64 + 32.0 + row as f64 * (height as f64 + GRID_GAP) - above - GRID_GAP,
+                height as f64 + above + 2.0 * GRID_GAP,
             ))
         };
         group(attention, state.get_attention_y(), state.get_attention_card_height())
@@ -477,26 +535,19 @@ impl LibraryCtl {
 
     /// Scroll the wall just enough to reveal the focused card in the
     /// pane's actual viewport (the page height less the bar and any alert
-    /// line). Sets only the scroll global: focus itself never moves here,
-    /// and nothing happens while a sheet or field owns the keys.
+    /// line). Sets only the scroll global: focus itself never moves here.
     fn reveal(&self, id: i64, attention: &[i64], ready: &[i64]) {
         let Some(app) = self.app.upgrade() else {
             return;
         };
-        if Self::keys_busy(&app) {
-            return;
-        }
-        let page_h = self.height.get();
-        if page_h <= 0.0 {
+        if self.height.get() <= 0.0 {
             return;
         }
         let state = app.global::<LibraryState>();
         let Some((card_y, card_h)) = self.card_rect(&state, attention, ready, id) else {
             return;
         };
-        let bar_h = if self.width.get() < 760.0 { 84.0 } else { 48.0 };
-        let alert_h = if state.get_alert().is_empty() { 0.0 } else { 30.0 };
-        let viewport_h = page_h - bar_h - alert_h;
+        let viewport_h = self.viewport_height(&state);
         let content_h = state.get_content_height() as f64;
         let current = -(state.get_scroll_y() as f64);
         let target = view::reveal_scroll(current, card_y, card_h, viewport_h, content_h);
@@ -600,6 +651,9 @@ impl LibraryCtl {
         } else {
             "".into()
         });
+        let hinted = |rows: &[LibraryCardRow]| rows.iter().any(|row| !row.hint.is_empty());
+        self.attention_hint.set(hinted(&attention_rows));
+        self.ready_hint.set(hinted(&ready_rows));
         self.attention_len.set(attention_rows.len());
         self.ready_len.set(ready_rows.len());
         // The keyboard's card survives a republish only while its album is
@@ -1336,6 +1390,13 @@ impl LibraryCtl {
                 state.on_search_edited(move |words| {
                     ctl.search.replace(words.to_string());
                     ctl.publish();
+                    // The cursor waits on the first album found: Enter goes
+                    // to it, and Enter again opens it.
+                    if words.is_empty() {
+                        ctl.show_focused();
+                    } else {
+                        ctl.card_jump(false);
+                    }
                 });
             }
             {
@@ -1387,30 +1448,27 @@ impl LibraryCtl {
             {
                 // A card click is React's `onOpen` (`Library.tsx:106`): the
                 // shell's `openJob` picks Review or Scan for the album (L36a).
+                // The cursor stays on it, for the way back.
                 let ctl = ctl.clone();
                 state.on_card_opened(move |id| {
                     ctl.record(format!("open:{id}"));
+                    ctl.focus_card(id as i64);
                     if let Some(app) = ctl.app.upgrade() {
                         app.global::<crate::Shell>().invoke_open_job(id);
                     }
                 });
             }
             {
-                // The wall's arrows and Enter (audit R5): a card's own
-                // scope and the page's entry scope both land here.
                 let ctl = ctl.clone();
                 state.on_card_nav(move |dx, dy| ctl.card_nav(dx, dy));
             }
             {
-                // A key the wall does not own goes to the window's root
-                // hotkeys, as the Review grid forwards its rejects, so a
-                // focused card cannot silence F6, `?` or Ctrl+I.
-                let weak = ctl.app.clone();
-                state.on_forward_key(move |text, control, shift, alt, repeat| {
-                    if let Some(app) = weak.upgrade() {
-                        app.invoke_hotkey(text, control, shift, alt, repeat);
-                    }
-                });
+                let ctl = ctl.clone();
+                state.on_card_jump(move |end| ctl.card_jump(end));
+            }
+            {
+                let ctl = ctl.clone();
+                state.on_card_page(move |dir| ctl.card_page(dir));
             }
             {
                 let ctl = ctl.clone();
@@ -1932,6 +1990,55 @@ mod tests {
             SharedString::from(format!("open:{}", attention[0])),
             "enter opens the focused album"
         );
+    }
+
+    #[test]
+    fn home_end_and_the_page_keys_reach_the_ends_of_the_wall() {
+        let app = page_sized(900.0, 620.0);
+        let state = app.global::<LibraryState>();
+        let first = state.get_attention().iter().next().expect("an album").id;
+        let last = state.get_ready().iter().last().expect("an album").id;
+        press(&app, Key::End);
+        settle(&app);
+        assert_eq!(state.get_focused_id(), last);
+        assert!(state.get_scroll_y() < 0.0, "the last card is in view");
+        press(&app, Key::Home);
+        settle(&app);
+        assert_eq!(state.get_focused_id(), first);
+        assert_eq!(state.get_scroll_y(), 0.0, "with its group's heading");
+        press(&app, Key::PageDown);
+        press(&app, Key::PageDown);
+        settle(&app);
+        let ready: Vec<i32> = state.get_ready().iter().map(|row| row.id).collect();
+        assert!(ready.contains(&state.get_focused_id()));
+        press(&app, Key::PageUp);
+        press(&app, Key::PageUp);
+        settle(&app);
+        assert_eq!(state.get_focused_id(), first);
+    }
+
+    #[test]
+    fn a_search_waits_on_the_first_album_it_finds_and_enter_goes_to_it() {
+        let app = page_sized(1440.0, 920.0);
+        let weak = app.as_weak();
+        app.global::<crate::ChromeKeys>()
+            .on_give_back(move || weak.unwrap().invoke_take_hotkeys());
+        let state = app.global::<LibraryState>();
+        click_label(&app, "Search albums");
+        for letter in "island".chars() {
+            let text: SharedString = letter.into();
+            app.window().dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+            app.window().dispatch_event(WindowEvent::KeyReleased { text });
+        }
+        settle(&app);
+        assert_eq!(state.get_focused_id(), 2, "the ring is on what Enter goes to");
+        press(&app, Key::Return);
+        settle(&app);
+        assert_eq!(state.get_last_action(), "", "the first Enter leaves the box");
+        press(&app, Key::Return);
+        settle(&app);
+        assert_eq!(state.get_last_action(), "open:2");
+        assert_eq!(state.get_focused_id(), 2, "the cursor is there on the way back");
     }
 
     #[test]

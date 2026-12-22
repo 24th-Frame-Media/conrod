@@ -10,6 +10,7 @@
 
 import { Theme } from "../theme.slint";
 import { DragEdge, Icon } from "../controls.slint";
+import { ChromeKeys } from "../globals.slint";
 import { Filmstrip } from "filmstrip.slint";
 import { LoupeState } from "loupe.slint";
 
@@ -87,7 +88,7 @@ export component PaneEdge inherits Rectangle {
                     root.toggled();
                     return accept;
                 }
-                return reject;
+                return ChromeKeys.pass(e);
             }
         }
         Icon {
@@ -102,7 +103,7 @@ export component PaneEdge inherits Rectangle {
         area := TouchArea {
             mouse-cursor: MouseCursor.pointer;
             clicked => {
-                plate-fs.focus();
+                if (!ChromeKeys.to-wall()) { plate-fs.focus(); }
                 root.toggled();
             }
         }
@@ -209,7 +210,7 @@ export component FilmstripRegion inherits Rectangle {
                         root.toggled();
                         return accept;
                     }
-                    return reject;
+                    return ChromeKeys.pass(e);
                 }
             }
             Icon {
@@ -222,7 +223,7 @@ export component FilmstripRegion inherits Rectangle {
             area := TouchArea {
                 mouse-cursor: MouseCursor.pointer;
                 clicked => {
-                    hide-fs.focus();
+                    if (!ChromeKeys.to-wall()) { hide-fs.focus(); }
                     root.toggled();
                 }
             }
@@ -294,7 +295,7 @@ export component FilmstripRegion inherits Rectangle {
                         root.toggled();
                         return accept;
                     }
-                    return reject;
+                    return ChromeKeys.pass(e);
                 }
             }
             Icon {
@@ -307,7 +308,7 @@ export component FilmstripRegion inherits Rectangle {
             restore-area := TouchArea {
                 mouse-cursor: MouseCursor.pointer;
                 clicked => {
-                    show-fs.focus();
+                    if (!ChromeKeys.to-wall()) { show-fs.focus(); }
                     root.toggled();
                 }
             }

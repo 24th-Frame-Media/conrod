@@ -109,8 +109,13 @@ pub enum Action {
         delta: i32,
         repeat: bool,
     },
-    /// ↓ / ↑.
-    StepBurst(i32),
+    /// ↓ / ↑: the row below or above in a grid, the next or previous burst in
+    /// the loupe.
+    StepRow(i32),
+    /// Home (`false`) / End.
+    Jump(bool),
+    /// Page Down / Page Up.
+    Page(i32),
     Mark(Mark),
     ToggleSelection,
     NextUndecided,
@@ -249,10 +254,16 @@ pub fn action(press: &Press, scope: &Scope) -> Option<Action> {
         });
     }
     if key == "arrowdown" {
-        return Some(Action::StepBurst(1));
+        return Some(Action::StepRow(1));
     }
     if key == "arrowup" {
-        return Some(Action::StepBurst(-1));
+        return Some(Action::StepRow(-1));
+    }
+    if key == "home" || key == "end" {
+        return Some(Action::Jump(key == "end"));
+    }
+    if key == "pagedown" || key == "pageup" {
+        return Some(Action::Page(if key == "pagedown" { 1 } else { -1 }));
     }
     // A modal owns the decision keys; the arrows and Tab above stay live, as
     // React's handler has them above the `dialog[open]` check.
@@ -560,16 +571,25 @@ mod tests {
     }
 
     #[test]
-    fn down_and_up_step_bursts() {
+    fn down_and_up_step_rows() {
         assert_eq!(
             action(&press("arrowdown"), &review()),
-            Some(Action::StepBurst(1))
+            Some(Action::StepRow(1))
         );
         assert_eq!(
             action(&press("arrowup"), &review()),
-            Some(Action::StepBurst(-1))
+            Some(Action::StepRow(-1))
         );
         assert_eq!(action(&press("arrowdown"), &scope("Scan")), None);
+    }
+
+    #[test]
+    fn home_end_and_the_page_keys_jump_on_review_only() {
+        assert_eq!(action(&press("home"), &review()), Some(Action::Jump(false)));
+        assert_eq!(action(&press("end"), &review()), Some(Action::Jump(true)));
+        assert_eq!(action(&press("pagedown"), &review()), Some(Action::Page(1)));
+        assert_eq!(action(&press("pageup"), &review()), Some(Action::Page(-1)));
+        assert_eq!(action(&press("home"), &scope("Library")), None);
     }
 
     #[test]
@@ -893,7 +913,7 @@ mod window_tests {
         click(app, 500.0, 350.0);
         key(app, Key::RightArrow);
         key(app, Key::DownArrow);
-        assert_eq!(*seen.borrow(), vec![("step-frame".into(), 1), ("step-burst".into(), 1)]);
+        assert_eq!(*seen.borrow(), vec![("step-frame".into(), 1), ("step-row".into(), 1)]);
         key(app, Key::Escape);
         assert_eq!(fix.state.borrow().view, "grid");
         assert_eq!(fix.state.borrow().page, Page::Review);
@@ -917,7 +937,196 @@ mod window_tests {
         seen.borrow_mut().clear();
         key(app, Key::RightArrow);
         key(app, Key::DownArrow);
-        assert_eq!(*seen.borrow(), vec![("step-frame".into(), 1), ("step-burst".into(), 1)]);
+        assert_eq!(*seen.borrow(), vec![("step-frame".into(), 1), ("step-row".into(), 1)]);
+    }
+
+    /// Every verb the shell hands to Review, as it arrives.
+    fn verbs(app: &App) -> Rc<RefCell<Vec<(String, i32)>>> {
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let recorded = seen.clone();
+        app.global::<Shell>()
+            .on_hotkey(move |verb, arg| recorded.borrow_mut().push((verb.to_string(), arg)));
+        seen
+    }
+
+    /// The first control named `label` that is drawn, pressed in its middle.
+    fn press_label(app: &App, label: &str) {
+        let found = i_slint_backend_testing::ElementHandle::find_by_accessible_label(app, label)
+            .find(|item| item.size().width > 0.0 && item.size().height > 0.0)
+            .unwrap_or_else(|| panic!("no control named {label}"));
+        let at = found.absolute_position();
+        let size = found.size();
+        click(app, at.x + size.width / 2.0, at.y + size.height / 2.0);
+    }
+
+    /// Let the `changed` handlers of the last event run.
+    fn settle(app: &App) {
+        app.window().dispatch_event(WindowEvent::PointerMoved {
+            position: LogicalPosition::new(0.0, 0.0),
+        });
+    }
+
+    #[test]
+    fn shift_with_a_cursor_key_picks_along_the_way() {
+        let fix = fixture("shift-arrows", Page::Review, "grid");
+        let app = &fix.app;
+        let seen = verbs(app);
+        for key in [Key::RightArrow, Key::UpArrow, Key::End, Key::PageUp] {
+            let text: slint::SharedString = key.into();
+            with_modifier(app, Key::Shift, &text);
+        }
+        assert_eq!(
+            *seen.borrow(),
+            vec![
+                ("extend-frame".to_string(), 1),
+                ("extend-row".into(), -1),
+                ("extend-jump".into(), 1),
+                ("extend-page".into(), -1)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_menu_has_the_arrows_while_it_is_open_and_gives_them_back() {
+        let fix = fixture("menu-arrows", Page::Review, "grid");
+        let app = &fix.app;
+        app.window().set_size(slint::LogicalSize::new(1440.0, 920.0));
+        settle(app);
+        let seen = verbs(app);
+        press_label(app, "View");
+        settle(app);
+        assert_eq!(app.global::<crate::ReviewTopState>().get_open_menu(), "view");
+        key(app, Key::DownArrow);
+        assert!(seen.borrow().is_empty(), "the open menu walks its own rows");
+        key(app, Key::Escape);
+        settle(app);
+        assert_eq!(app.global::<crate::ReviewTopState>().get_open_menu(), "");
+        key(app, Key::DownArrow);
+        assert_eq!(*seen.borrow(), vec![("step-row".to_string(), 1)]);
+    }
+
+    #[test]
+    fn choosing_a_group_leaves_the_arrows_with_the_wall() {
+        let fix = fixture("group-arrows", Page::Review, "grid");
+        let app = &fix.app;
+        app.window().set_size(slint::LogicalSize::new(2000.0, 1000.0));
+        let top = app.global::<crate::ReviewTopState>();
+        top.set_group_options(slint::ModelRc::from(["bursts".into(), "flat".into()]));
+        settle(app);
+        let picks = Rc::new(RefCell::new(Vec::new()));
+        let recorded = picks.clone();
+        top.on_grouping_picked(move |group| recorded.borrow_mut().push(group.to_string()));
+        let seen = verbs(app);
+        press_label(app, "Group");
+        key(app, Key::DownArrow);
+        key(app, Key::DownArrow);
+        key(app, Key::Return);
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(20));
+        assert_eq!(*picks.borrow(), vec!["flat"]);
+        assert!(seen.borrow().is_empty(), "the menu had those keys");
+        key(app, Key::DownArrow);
+        assert_eq!(*seen.borrow(), vec![("step-row".to_string(), 1)]);
+    }
+
+    #[test]
+    fn leaving_the_search_box_gives_the_keys_to_the_wall() {
+        let fix = fixture("search-arrows", Page::Review, "grid");
+        let app = &fix.app;
+        app.window().set_size(slint::LogicalSize::new(1440.0, 920.0));
+        settle(app);
+        let seen = verbs(app);
+        press_label(app, "Search photos");
+        text(app, "24");
+        assert!(app.global::<Keys>().get_typing());
+        assert_eq!(app.global::<crate::ReviewTopState>().get_search(), "24");
+        key(app, Key::Return);
+        assert!(!app.global::<Keys>().get_typing(), "Enter goes on to what it found");
+        assert_eq!(app.global::<crate::ReviewTopState>().get_search(), "24");
+        key(app, Key::RightArrow);
+        assert_eq!(*seen.borrow(), vec![("step-frame".to_string(), 1)]);
+        press_label(app, "Search photos");
+        key(app, Key::Escape);
+        assert_eq!(app.global::<crate::ReviewTopState>().get_search(), "", "Escape empties it");
+        assert_eq!(fix.state.borrow().page, Page::Review, "and goes no further");
+        key(app, Key::RightArrow);
+        assert_eq!(seen.borrow().len(), 2);
+        // A click on a control lets the box go as well.
+        press_label(app, "Search photos");
+        assert!(app.global::<Keys>().get_typing());
+        press_label(app, "Select several photos");
+        assert!(!app.global::<Keys>().get_typing());
+        key(app, Key::RightArrow);
+        assert_eq!(seen.borrow().len(), 3);
+    }
+
+    #[test]
+    fn the_keys_go_with_the_page() {
+        let fix = fixture("page-keys", Page::Library, "");
+        let app = &fix.app;
+        app.window().set_size(slint::LogicalSize::new(1440.0, 920.0));
+        let library = app.global::<crate::LibraryState>();
+        library.set_has_albums(true);
+        let steps = Rc::new(RefCell::new(Vec::new()));
+        let recorded = steps.clone();
+        library.on_card_nav(move |dx, dy| recorded.borrow_mut().push((dx, dy)));
+        let seen = verbs(app);
+        app.invoke_take_hotkeys();
+        key(app, Key::DownArrow);
+        assert_eq!(*steps.borrow(), vec![(0, 1)]);
+        crate::set_page(app, &fix.state, Page::Review);
+        settle(app);
+        key(app, Key::DownArrow);
+        assert_eq!(*seen.borrow(), vec![("step-row".to_string(), 1)]);
+        crate::set_page(app, &fix.state, Page::Library);
+        settle(app);
+        key(app, Key::RightArrow);
+        assert_eq!(*steps.borrow(), vec![(0, 1), (1, 0)]);
+        // The window's own keys still answer from the wall.
+        key(app, Key::F7);
+        assert!(app.global::<Shell>().get_side_hidden());
+    }
+
+    #[test]
+    fn escape_lets_the_picked_photos_go_before_it_leaves_the_grid() {
+        let fix = fixture("picks-escape", Page::Library, "grid");
+        let app = &fix.app;
+        crate::set_page(app, &fix.state, Page::Review);
+        let body = app.global::<crate::ReviewBodyState>();
+        body.set_picked_count(2);
+        let weak = app.as_weak();
+        body.on_bulk(move |action| {
+            assert_eq!(action, "clear-selection");
+            weak.unwrap().global::<crate::ReviewBodyState>().set_picked_count(0);
+        });
+        key(app, Key::Escape);
+        assert_eq!(body.get_picked_count(), 0);
+        assert_eq!(fix.state.borrow().page, Page::Review);
+        key(app, Key::Escape);
+        assert_eq!(fix.state.borrow().page, Page::Library);
+    }
+
+    #[test]
+    fn the_loupe_has_its_keys_without_a_click_and_the_space_that_opened_it_is_no_zoom() {
+        let fix = fixture("loupe-keys", Page::Review, "grid");
+        let app = &fix.app;
+        app.window().set_size(slint::LogicalSize::new(1440.0, 920.0));
+        settle(app);
+        let loupe = app.global::<crate::LoupeState>();
+        let zooms = Rc::new(RefCell::new(0));
+        let recorded = zooms.clone();
+        loupe.on_toggle_zoom(move |x, _| {
+            assert!(x < 0.0, "about the subject: the pointer is elsewhere");
+            *recorded.borrow_mut() += 1;
+        });
+        text(app, " ");
+        assert_eq!(fix.state.borrow().view, "loupe");
+        assert_eq!(*zooms.borrow(), 0, "the release of the Space that opened it");
+        text(app, " ");
+        text(app, "z");
+        assert_eq!(*zooms.borrow(), 2);
+        text(app, "g");
+        settle(app);
+        assert_eq!(*zooms.borrow(), 2);
     }
 
     #[test]

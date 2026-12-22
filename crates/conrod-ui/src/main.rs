@@ -46,6 +46,8 @@ mod taskbar;
 #[cfg(test)]
 mod testing;
 mod ui_trace;
+#[path = "shell/tips.rs"]
+mod tips;
 #[path = "shell/tray.rs"]
 mod tray;
 mod update;
@@ -194,6 +196,7 @@ fn run() -> Result<(), String> {
     instance.listen(&app);
     dialogs::install(&app);
     drop::install(&app);
+    tips::install(&app);
     // A sheet is a page here, so `--sheet import` and `--page import` both open
     // the Import sheet over the window; the shell will raise it over any page.
     let page = if cli.sheet.as_deref() == Some("import") {
@@ -1504,6 +1507,12 @@ fn set_page(app: &App, shell: &Rc<RefCell<ShellState>>, page: Page) {
     );
     app.global::<Shell>().set_albums_folded(!open);
     apply_layout(app, &mut state);
+    drop(state);
+    // The keys come along: the control that was pressed for this page, or the
+    // old page's own scope, would keep them from under it.
+    if !keys_held(app) {
+        app.invoke_take_hotkeys();
+    }
 }
 
 /// The panes for the page's mode, from the stored choices over the defaults.
@@ -2428,11 +2437,21 @@ fn toggle_every_panel(app: &App, state: &mut ShellState) {
 /// while one does, or the top layer stops hearing Escape and the field
 /// stops taking letters.
 fn keys_held(app: &App) -> bool {
-    app.global::<Keys>().get_typing()
-        || !app.global::<Shell>().get_sheet().is_empty()
+    app.global::<Keys>().get_typing() || sheet_up(app)
+}
+
+/// A sheet, a modal prompt or confirm, or What's new stands over the page.
+fn sheet_up(app: &App) -> bool {
+    !app.global::<Shell>().get_sheet().is_empty()
         || app.get_confirm_open()
         || app.get_prompt_open()
         || app.global::<WhatsNewState>().get_open()
+}
+
+/// One of the pages' own menus is open: it has the keys until it closes.
+fn menu_up(app: &App) -> bool {
+    !app.global::<ReviewTopState>().get_open_menu().is_empty()
+        || app.global::<LibraryState>().get_menu_for() != -1
 }
 
 /// The window's first hand-over of the keys, once it is up. A confirm already
@@ -2472,17 +2491,13 @@ fn install_hotkeys(app: &App, shell: Rc<RefCell<ShellState>>) {
         let typing = app.global::<Keys>().get_typing();
         let page = app.global::<AppState>().get_page();
         let view = app.global::<Shell>().get_review_view();
-        let sheet = app.global::<Shell>().get_sheet();
         let scope = hotkeys::Scope {
             page: page.as_str(),
             view: view.as_str(),
             // The prompt and confirm dialogs are sheets too, and the topmost:
             // the decision keys stand down while one is up, not only while a
             // shell sheet is.
-            sheet_open: !sheet.is_empty()
-                || app.global::<WhatsNewState>().get_open()
-                || app.get_prompt_open()
-                || app.get_confirm_open(),
+            sheet_open: sheet_up(&app),
             typing,
             // A chrome control presses itself on Enter and Space before the
             // key ever reaches the root scope, as `ownsActivationKeys` says.
@@ -2508,34 +2523,37 @@ fn install_hotkeys(app: &App, shell: Rc<RefCell<ShellState>>) {
                 let mut state = shell.borrow_mut();
                 toggle_every_panel(&app, &mut state);
             }
-            // On Review the arrows step from the body's selected frame —
-            // the stacked grid's step there, the flat grid's in flat
-            // mode — never from the flat grid's focused row, which is
-            // stale whenever another surface moved the cursor (R3).
-            // Elsewhere (the grid demo) the grid answers itself.
-            hotkeys::Action::StepFrame { delta, .. } => {
-                if hotkeys::is_review(&page) {
-                    app.global::<Shell>()
-                        .invoke_hotkey("step-frame".into(), delta);
-                } else {
-                    app.global::<GridState>().invoke_arrow(delta, 0, false);
-                }
+            // The cursor keys step from Review's selected frame, on whichever
+            // surface shows: the same moves the grids' own scopes make. With
+            // Shift they pick along the way, where photos can be picked.
+            hotkeys::Action::StepFrame { delta, repeat } => {
+                let verb = match (shift, repeat) {
+                    (true, _) => "extend-frame",
+                    (_, true) => "step-frame-held",
+                    _ => "step-frame",
+                };
+                app.global::<Shell>().invoke_hotkey(verb.into(), delta);
             }
-            hotkeys::Action::StepBurst(delta) => {
-                if hotkeys::is_review(&page) {
-                    app.global::<Shell>()
-                        .invoke_hotkey("step-burst".into(), delta);
-                } else {
-                    app.global::<GridState>().invoke_arrow(0, delta, false);
-                }
+            hotkeys::Action::StepRow(delta) => {
+                let verb = if shift { "extend-row" } else { "step-row" };
+                app.global::<Shell>().invoke_hotkey(verb.into(), delta);
+            }
+            hotkeys::Action::Jump(end) => {
+                let verb = if shift { "extend-jump" } else { "jump" };
+                app.global::<Shell>().invoke_hotkey(verb.into(), end as i32);
+            }
+            hotkeys::Action::Page(dir) => {
+                let verb = if shift { "extend-page" } else { "page" };
+                app.global::<Shell>().invoke_hotkey(verb.into(), dir);
             }
             hotkeys::Action::Mark(mark) => apply_mark(&app, mark),
             hotkeys::Action::ToggleSelection => {
                 app.global::<GridState>().invoke_toggle_selecting();
             }
-            hotkeys::Action::Enter | hotkeys::Action::OpenViewer => {
-                open_viewer(&app, &shell);
+            hotkeys::Action::Enter => {
+                app.global::<Shell>().invoke_hotkey("enter".into(), 0);
             }
+            hotkeys::Action::OpenViewer => open_viewer(&app, &shell),
             hotkeys::Action::SetView(chosen) => set_review_view(&app, &shell, chosen),
             hotkeys::Action::Loupe(key) => {
                 let loupe = app.global::<LoupeState>();
@@ -2586,15 +2604,29 @@ fn install_hotkeys(app: &App, shell: Rc<RefCell<ShellState>>) {
             toggle_shortcuts(&app);
         }
     });
-    // A sheet went down: its scope went with it, so the window's hotkeys go
-    // back to the root scope or every page hotkey stays dead.
+    // A sheet or a menu went down: its scope went with it, so the keys go back
+    // to the page or every one of its keys stays dead.
     let weak = app.as_weak();
-    app.global::<ChromeKeys>().on_sheet_closed(move || {
+    app.global::<ChromeKeys>().on_give_back(move || {
         if let Some(app) = weak.upgrade() {
             if !keys_held(&app) {
                 app.invoke_take_hotkeys();
             }
         }
+    });
+    // A control on a page with a wall was clicked. A text field left by the
+    // click lets the keys go before its focus does.
+    let weak = app.as_weak();
+    app.global::<ChromeKeys>().on_to_wall(move || {
+        let Some(app) = weak.upgrade() else { return false };
+        let page = app.global::<AppState>().get_page();
+        let wall = hotkeys::is_review(&page) || hotkeys::is_library(&page);
+        if !wall || sheet_up(&app) || menu_up(&app) {
+            return false;
+        }
+        app.global::<Keys>().set_typing(false);
+        app.invoke_take_hotkeys();
+        true
     });
     // The sheets without a state global of their own (shortcuts, the two
     // confirms, the prompt) step through the window.
@@ -2633,6 +2665,19 @@ fn close_overlays(app: &App, shell: &Rc<RefCell<ShellState>>) {
     if app.global::<Shell>().get_review_view() == "grid" && !app.global::<ReviewTopState>().get_open_menu().is_empty() {
         app.global::<ReviewTopState>().set_open_menu("".into());
         app.invoke_take_hotkeys();
+        return;
+    }
+    if app.global::<Shell>().get_activity_open() {
+        app.global::<Shell>().set_activity_open(false);
+        return;
+    }
+    // Photos picked on the grid: letting them go comes before leaving it.
+    let body = app.global::<ReviewBodyState>();
+    if hotkeys::is_review(&app.global::<AppState>().get_page())
+        && app.global::<Shell>().get_review_view() == "grid"
+        && (body.get_picking() || body.get_picked_count() > 0)
+    {
+        body.invoke_bulk("clear-selection".into());
         return;
     }
     enum CloseAction {
@@ -2815,7 +2860,7 @@ fn set_review_view(app: &App, shell: &Rc<RefCell<ShellState>>, chosen: hotkeys::
     app.invoke_take_hotkeys();
 }
 
-/// Space, Enter or E: the loupe over the grid, when the grid is what shows.
+/// Space: the loupe over the grid, when the grid is what shows.
 fn open_viewer(app: &App, shell: &Rc<RefCell<ShellState>>) {
     let should_open = {
         let state = shell.borrow();
@@ -3271,13 +3316,13 @@ mod tests {
     #[test]
     fn changing_page_takes_down_an_open_tooltip() {
         let app = shell_window();
-        app.global::<Tips>().invoke_show("#24 · 8 photos".into(), 400.0, 300.0);
+        app.global::<Tips>().invoke_show("#24 · 8 photos".into(), 400.0, 300.0, 90.0, 60.0);
         settle(&app);
         assert_eq!(app.global::<Tips>().get_text(), "#24 · 8 photos", "the tip is up");
         app.global::<AppState>().set_page("settings".into());
         settle(&app);
         assert_eq!(app.global::<Tips>().get_text(), "", "leaving the page took the tip down");
-        app.global::<Tips>().invoke_show("again".into(), 400.0, 300.0);
+        app.global::<Tips>().invoke_show("again".into(), 400.0, 300.0, 90.0, 60.0);
         app.global::<Shell>().set_review_view("loupe".into());
         settle(&app);
         assert_eq!(app.global::<Tips>().get_text(), "", "so did a view change");
@@ -3825,24 +3870,32 @@ mod tests {
     }
 
     #[test]
-    fn sidebar_rows_and_folds_answer_enter() {
+    fn a_fold_answers_enter_and_a_new_page_takes_the_keys_from_the_sidebar() {
         let app = shell_window();
         let shell = app.global::<Shell>();
-        // Albums fold: click focuses and folds; Enter folds back.
+        shell.invoke_set_page("settings".into());
+        settle(&app);
+        // The Albums fold, on a page with no wall to give the keys to: click
+        // focuses and folds, Enter folds back.
         assert!(!shell.get_albums_folded());
         click_label(&app, "Albums");
         assert!(shell.get_albums_folded());
         press_key(&app, Key::Return);
         assert!(!shell.get_albums_folded(), "Enter reached the focused fold");
-        // A footer row: click goes to Settings and keeps focus there;
-        // back on Library, Enter goes to Settings again.
+        // A footer row pressed on the way out does not keep the keys: back on
+        // Library, Enter is the albums' own.
+        shell.invoke_set_page("library".into());
+        settle(&app);
         click_label(&app, "Settings");
         assert_eq!(app.global::<AppState>().get_page(), "settings");
         shell.invoke_set_page("library".into());
         settle(&app);
-        assert_eq!(app.global::<AppState>().get_page(), "library");
         press_key(&app, Key::Return);
-        assert_eq!(app.global::<AppState>().get_page(), "settings");
+        assert_eq!(
+            app.global::<AppState>().get_page(),
+            "library",
+            "Enter did not go back to Settings"
+        );
         // The title bar's status button opens the activity panel, which
         // takes the keys: Escape puts it away.
         shell.invoke_set_page("library".into());

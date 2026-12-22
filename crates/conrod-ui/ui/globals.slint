@@ -20,19 +20,28 @@ export global Keys {
     in-out property <bool> typing: false;
 }
 
-/// `?` pressed while a sheet holds the keyboard. The sheet's own scope would
-/// otherwise swallow it: the window's hotkey scope is a sibling, not an
-/// ancestor, so a rejected key never reaches it. The kit `Sheet` asks this
-/// instead, and the host (`src/main.rs`) toggles the shortcuts sheet exactly
-/// as its own `?` row does.
+/// How the controls and the page share the keyboard; `src/main.rs` answers.
+/// The window's hotkey scope is a sibling of everything else, not an ancestor,
+/// so a key a control rejects never reaches it by itself.
 export global ChromeKeys {
-    /// Rejected keys do not bubble to the window's sibling FocusScope.
-    /// Chrome controls offer unhandled shortcuts to the host explicitly.
     callback forward-key(string, bool, bool, bool, bool) -> bool;
+    /// The end of a control's key handler: a key it has no use for itself is
+    /// the window's.
+    public function pass(e: KeyEvent) -> EventResult {
+        return root.forward-key(e.text, e.modifiers.control || e.modifiers.meta,
+            e.modifiers.shift, e.modifiers.alt, e.repeat) ? EventResult.accept : EventResult.reject;
+    }
+    /// A control was clicked. On a page with a wall of photos or albums the
+    /// keys go to the wall, so the arrows walk it whatever was pressed last;
+    /// a control there has them only when Tab brought it the focus. False on
+    /// the other pages, and under a sheet or a menu: the control keeps them.
+    callback to-wall() -> bool;
+    /// What held the keys (a sheet, a menu, the activity panel) went down: the
+    /// page gets them back, unless something else has them by then.
+    callback give-back();
+    /// `?` pressed while a sheet holds the keyboard: the shortcuts sheet comes
+    /// or goes, as on the page.
     callback toggle-help();
-    /// A sheet that held the keyboard went down: the host gives the keys back
-    /// to the window's root scope, or no page hotkey reaches it again.
-    callback sheet-closed();
 }
 
 /// One start-up step the splash shows.

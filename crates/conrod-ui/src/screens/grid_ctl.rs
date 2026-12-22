@@ -20,7 +20,6 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use conrod_view::grid::{self, Layout};
-use conrod_view::selection;
 use slint::{ComponentHandle, ModelRc, VecModel};
 
 use crate::bridge::api::Api;
@@ -41,6 +40,10 @@ const TICK: Duration = Duration::from_millis(33);
 const RETRY: Duration = Duration::from_millis(250);
 /// How many tries a thumbnail gets, a few seconds' worth.
 const TRIES: u32 = 40;
+/// How much of the next row a key keeps in view, as a share of a row.
+const PEEK: f32 = 0.35;
+/// The most decoded pictures the sheet holds before it lets the far ones go.
+const MAX_PICTURES: usize = 512;
 
 /// One layout's inputs: the cache key of [`Layout`].
 type LayoutKey = (u32, i32, i32, i32);
@@ -58,6 +61,9 @@ pub struct GridCtl {
     /// the service dropped (the file already in hand) would otherwise hold
     /// its ticket forever.
     held: RefCell<HashMap<i64, (Pending, Instant)>>,
+    /// The size each picture was last asked for at: a cell now drawn larger
+    /// asks for a larger one.
+    asked: RefCell<HashMap<i64, u32>>,
     tries: RefCell<HashMap<i64, u32>>,
     retry_at: RefCell<HashMap<i64, Instant>>,
     layout: RefCell<Option<(LayoutKey, Rc<Layout>)>>,
@@ -67,11 +73,20 @@ pub struct GridCtl {
     columns: Cell<i32>,
     scroll: Cell<f32>,
     max_scroll: Cell<f32>,
+    /// The current frame's row, -1 for none.
     selected: Cell<i32>,
-    focused: Cell<i32>,
+    /// Where a Shift run starts, and what was picked before it: the run is
+    /// added to that, and shrinks again as the keys turn back.
     anchor: Cell<i32>,
+    before_run: RefCell<Vec<i32>>,
+    /// The picked rows, sorted: what a bulk edit marks. None picked, a press
+    /// marks the current frame alone.
     chosen: RefCell<Vec<i32>>,
+    /// Select mode: a plain click picks and unpicks.
     selecting: Cell<bool>,
+    /// Another view is on screen: the cursor follows, and nothing is laid out
+    /// or decoded.
+    hidden: Cell<bool>,
     generation: Cell<u64>,
     /// How many times a scroll has cancelled the older requests, for the
     /// tests that a scroll does.
@@ -108,6 +123,7 @@ impl GridCtl {
             thumbs,
             events,
             held: RefCell::new(HashMap::new()),
+            asked: RefCell::new(HashMap::new()),
             tries: RefCell::new(HashMap::new()),
             retry_at: RefCell::new(HashMap::new()),
             layout: RefCell::new(None),
@@ -122,10 +138,11 @@ impl GridCtl {
             scroll: Cell::new(0.0),
             max_scroll: Cell::new(0.0),
             selected: Cell::new(selected),
-            focused: Cell::new(selected),
             anchor: Cell::new(selected),
-            chosen: RefCell::new(if count > 0 { vec![0] } else { Vec::new() }),
+            before_run: RefCell::new(Vec::new()),
+            chosen: RefCell::new(Vec::new()),
             selecting: Cell::new(false),
+            hidden: Cell::new(false),
             generation: Cell::new(0),
             cancels: Cell::new(0),
             shape: Cell::new(1),
@@ -158,7 +175,7 @@ impl GridCtl {
         {
             let ctl = ctl.clone();
             state.on_arrow(move |dx, dy, extend| {
-                let to = grid::step(ctl.focused.get(), dx, dy, ctl.columns.get(), ctl.count());
+                let to = grid::step(ctl.selected.get(), dx, dy, ctl.columns.get(), ctl.count());
                 ctl.move_to(to, extend);
             });
         }
@@ -172,12 +189,10 @@ impl GridCtl {
         {
             let ctl = ctl.clone();
             state.on_page(move |dir, extend| {
-                let ctl2 = ctl.clone();
-                let step = ctl2.page_rows();
                 let to = grid::step(
-                    ctl.focused.get(),
+                    ctl.selected.get(),
                     0,
-                    dir * step,
+                    dir * ctl.page_rows(),
                     ctl.columns.get(),
                     ctl.count(),
                 );
@@ -190,12 +205,7 @@ impl GridCtl {
         }
         {
             let ctl = ctl.clone();
-            state.on_toggle_selecting(move || {
-                ctl.selecting.set(!ctl.selecting.get());
-                if let Some(app) = ctl.app.upgrade() {
-                    app.global::<GridState>().set_selecting(ctl.selecting.get());
-                }
-            });
+            state.on_toggle_selecting(move || ctl.toggle_picked());
         }
         {
             let ctl = ctl.clone();
@@ -326,11 +336,53 @@ impl GridCtl {
         if width <= 0.0 || height <= 0.0 {
             return;
         }
+        if self.width.get() == width && self.height.get() == height {
+            return;
+        }
+        let anchor = self.anchor_row();
         self.width.set(width);
         self.height.set(height);
         self.columns.set(grid::columns(width, self.cell.get()));
         self.renumber();
-        self.refresh();
+        self.settle_on(anchor);
+    }
+
+    /// The row a change of size keeps where it is: the current frame while it
+    /// is on screen, else the first whole row's first. With it, how far down
+    /// the sheet it sits.
+    fn anchor_row(&self) -> Option<(i32, f32)> {
+        if self.hidden.get() || self.width.get() <= 0.0 || self.height.get() <= 0.0 {
+            return None;
+        }
+        let layout = self.layout();
+        let offset = |row: i32| Some(grid::PAD + layout.place(row)?.y - self.scroll.get());
+        let pitch = grid::common_pitch(self.fit());
+        let here = self.selected.get();
+        offset(here)
+            .filter(|at| *at > -pitch && *at < self.height.get())
+            .map(|at| (here, at))
+            .or_else(|| {
+                (0..self.count())
+                    .step_by(self.columns.get().max(1) as usize)
+                    .find_map(|row| offset(row).filter(|at| *at >= 0.0).map(|at| (row, at)))
+            })
+    }
+
+    /// Lay out again after a change of size, the anchored row left where it
+    /// was as far as the sheet allows; with none, the current frame in view.
+    fn settle_on(&self, anchor: Option<(i32, f32)>) {
+        let Some((row, offset)) = anchor else {
+            self.reveal(self.selected.get());
+            return;
+        };
+        if let Some(place) = self.layout().place(row) {
+            self.scroll.set(grid::PAD + place.y - offset);
+        }
+        if row == self.selected.get() {
+            self.reveal(row);
+        } else {
+            self.refresh();
+        }
     }
 
     /// A layout input changed: every binding that asks `place` asks again.
@@ -344,7 +396,7 @@ impl GridCtl {
     /// Lay the window out afresh at the current scroll: the cells it holds,
     /// the scroll's range, and the thumbnails they need.
     fn refresh(&self) {
-        if self.width.get() <= 0.0 || self.height.get() <= 0.0 {
+        if self.hidden.get() || self.width.get() <= 0.0 || self.height.get() <= 0.0 {
             return;
         }
         self.columns
@@ -359,16 +411,22 @@ impl GridCtl {
         if first != had && self.store.window().1 > 0 {
             // The sheet has left the rows the older requests were for:
             // drop them, so a fast scroll never paints a row gone.
-            self.generation.set(self.generation.get() + 1);
             self.cancels.set(self.cancels.get() + 1);
-            self.thumbs.cancel_below(self.generation.get());
-            self.held.borrow_mut().clear();
-            self.tries.borrow_mut().clear();
-            self.retry_at.borrow_mut().clear();
+            self.drop_requests();
         }
         self.store.show(first, count);
         self.publish();
         self.request_window(first, count, &layout, scroll);
+    }
+
+    /// Let go of every picture still being waited for.
+    fn drop_requests(&self) {
+        self.generation.set(self.generation.get() + 1);
+        self.thumbs.cancel_below(self.generation.get());
+        let dropped = std::mem::take(&mut *self.held.borrow_mut());
+        self.asked.borrow_mut().retain(|id, _| !dropped.contains_key(id));
+        self.tries.borrow_mut().clear();
+        self.retry_at.borrow_mut().clear();
     }
 
     /// Put the controller's numbers on the Slint global.
@@ -384,7 +442,6 @@ impl GridCtl {
         state.set_count(self.count());
         state.set_shape(self.shape.get());
         state.set_selected(self.selected.get());
-        state.set_focused(self.focused.get());
         state.set_selecting(self.selecting.get());
     }
 
@@ -401,38 +458,39 @@ impl GridCtl {
         }
     }
 
-    /// Ask for row `row`'s picture, unless it has one, failed, or waits.
+    /// Ask for row `row`'s picture, once at each size it is drawn at.
     fn request_row(&self, row: usize, priority: u8) {
-        let (id, path, has) = {
+        let (id, path, failed) = {
             let rows = self.rows.borrow();
             let Some(row) = rows.get(row) else {
                 return;
             };
-            (
-                row.id,
-                row.thumb_path.clone(),
-                row.thumb.image.size().width > 0 || row.thumb.failed,
-            )
+            (row.id, row.thumb_path.clone(), row.thumb.failed)
         };
-        if has {
-            return;
-        }
-        let Some(path) = path else {
+        let Some(path) = path.filter(|_| !failed) else {
             return;
         };
-        if self.held.borrow().contains_key(&id) {
+        let px = grid::render_size(self.fit());
+        let asked = self.asked.borrow().get(&id).copied();
+        if asked.is_some_and(|asked| !grid::asks_again(asked, px)) {
             return;
         }
+        self.asked.borrow_mut().insert(id, px);
         self.held
             .borrow_mut()
             .insert(id, (Pending::new(), Instant::now()));
-        self.thumbs.request(
-            id,
-            path,
-            grid::render_size(self.fit()),
-            priority,
-            self.generation.get(),
-        );
+        self.thumbs
+            .request(id, path, px, priority, self.generation.get());
+    }
+
+    /// Ask for frame `id`'s picture again: the last ask came to nothing.
+    fn request_again(&self, id: i64) {
+        self.held.borrow_mut().remove(&id);
+        self.asked.borrow_mut().remove(&id);
+        let row = self.by_id.borrow().get(&id).copied();
+        if let Some(row) = row {
+            self.request_row(row, MARGIN);
+        }
     }
 
     /// Take what the decoders have left, and retry the files not written
@@ -452,10 +510,7 @@ impl GridCtl {
             .collect();
         for id in due {
             self.retry_at.borrow_mut().remove(&id);
-            let row_at = self.by_id.borrow().get(&id).copied();
-            if let Some(row) = row_at {
-                self.request_row(row, MARGIN);
-            }
+            self.request_again(id);
         }
         // A ticket no event will answer: the service dropped the ask
         // because the same file was already being decoded. Let it go and
@@ -468,11 +523,7 @@ impl GridCtl {
             .map(|(id, _)| *id)
             .collect();
         for id in stuck {
-            self.held.borrow_mut().remove(&id);
-            let row_at = self.by_id.borrow().get(&id).copied();
-            if let Some(row) = row_at {
-                self.request_row(row, MARGIN);
-            }
+            self.request_again(id);
         }
     }
 
@@ -482,17 +533,25 @@ impl GridCtl {
         match event {
             ThumbEvent::Ready {
                 id,
+                px,
                 generation,
                 picture,
                 pending,
                 ..
             } => {
                 drop(pending);
-                self.held.borrow_mut().remove(&id);
-                self.tries.borrow_mut().remove(&id);
                 if generation < self.generation.get() {
                     return;
                 }
+                // A smaller picture asked for earlier can land after the one
+                // that took its place.
+                if self.asked.borrow().get(&id).is_some_and(|asked| px < *asked)
+                    && self.cached_thumb(id).is_some()
+                {
+                    return;
+                }
+                self.held.borrow_mut().remove(&id);
+                self.tries.borrow_mut().remove(&id);
                 let image = picture.to_image();
                 let row_at = self.by_id.borrow().get(&id).copied();
                 if let Some(row) = row_at {
@@ -506,6 +565,7 @@ impl GridCtl {
                         row.thumb.clone()
                     };
                     self.store.set_row(row, thumb);
+                    self.trim_pictures();
                 }
             }
             ThumbEvent::Failed {
@@ -550,13 +610,42 @@ impl GridCtl {
         }
     }
 
+    /// Let go of the pictures farthest from the window once there are many:
+    /// a walk through a whole album must not hold every frame of it decoded.
+    fn trim_pictures(&self) {
+        let (first, count) = self.store.window();
+        let keep = first.saturating_sub(count)..first + 2 * count;
+        let most = MAX_PICTURES.max(3 * count);
+        let far: Vec<usize> = {
+            let rows = self.rows.borrow();
+            let has = |row: &Row| row.thumb.image.size().width > 0;
+            if self.asked.borrow().len() <= most || rows.iter().filter(|row| has(row)).count() <= most {
+                return;
+            }
+            (0..rows.len())
+                .filter(|at| !keep.contains(at) && has(&rows[*at]))
+                .collect()
+        };
+        for at in far {
+            let (id, thumb) = {
+                let mut rows = self.rows.borrow_mut();
+                rows[at].thumb.image = slint::Image::default();
+                (rows[at].id, rows[at].thumb.clone())
+            };
+            self.asked.borrow_mut().remove(&id);
+            self.store.set_row(at, thumb);
+        }
+    }
+
     /// Scroll by `dy`, or with `ctrl` step the cell size (greycard's
-    /// `wheel-resizes`).
+    /// `wheel-resizes`), by the same callback as the keys: Review answers it
+    /// with its own slider's step.
     fn wheel(&self, dy: f32, ctrl: bool) {
-        if ctrl {
-            self.size_step(if dy < 0.0 { 1 } else { -1 });
-        } else {
+        if !ctrl {
             self.scroll_by(dy);
+        } else if let Some(app) = self.app.upgrade() {
+            app.global::<GridState>()
+                .invoke_size_step(if dy < 0.0 { 1 } else { -1 });
         }
     }
 
@@ -587,14 +676,14 @@ impl GridCtl {
         if next == self.cell.get() {
             return;
         }
-        self.cell.set(next);
-        self.columns.set(grid::columns(self.width.get(), next));
-        self.renumber();
-        self.reveal(self.selected.get());
+        self.set_cell(next);
     }
 
     /// The scroll that shows `row` with the least movement.
     fn reveal(&self, row: i32) {
+        if self.hidden.get() {
+            return;
+        }
         if row < 0 {
             self.refresh();
             return;
@@ -605,142 +694,205 @@ impl GridCtl {
         self.refresh();
     }
 
-    /// Move the focus to `to`, extending the selection from the anchor
-    /// when `extend` (Shift).
+    /// A key's step: the cursor onto row `to`. With `extend` (Shift) the run
+    /// from the anchor is picked; in Select mode the picks stay as they are;
+    /// otherwise a step lets them go.
     fn move_to(&self, to: i32, extend: bool) {
         if to < 0 {
             return;
         }
-        self.focused.set(to);
         if extend {
-            let anchor = if self.anchor.get() >= 0 {
-                self.anchor.get()
-            } else {
-                to
-            };
-            let shown: Vec<usize> = (0..self.count() as usize).collect();
-            let run = selection::range(&shown, anchor as usize, to as usize);
-            self.set_chosen(run.iter().map(|row| *row as i32).collect());
-            self.selected.set(to);
+            self.extend_to(to);
         } else {
-            self.selected.set(to);
             self.anchor.set(to);
-            self.set_chosen(vec![to]);
+            if !self.selecting.get() {
+                self.clear_picks();
+            }
         }
-        self.reveal(to);
+        self.selected.set(to);
+        self.reveal_step(to);
+        self.announce_cursor();
     }
 
-    /// A click on `row`: plain, Ctrl, Shift or in multi-select mode.
+    /// Bring a key's frame into view, a part of the next row with it.
+    fn reveal_step(&self, row: i32) {
+        if self.hidden.get() || row < 0 {
+            return;
+        }
+        let peek = grid::common_pitch(self.fit()) * PEEK;
+        let wanted = self
+            .layout()
+            .reveal_step(self.scroll.get(), self.height.get(), row, 0.0, peek);
+        self.scroll.set(wanted);
+        self.refresh();
+    }
+
+    /// A click on `row`: plain, Ctrl, Shift or in Select mode.
     fn click(&self, row: i32, ctrl: bool, shift: bool) {
         if row < 0 {
             return;
         }
-        self.focused.set(row);
+        let mut at = row;
         if shift {
-            let anchor = if self.anchor.get() >= 0 {
-                self.anchor.get()
-            } else {
-                row
-            };
-            let shown: Vec<usize> = (0..self.count() as usize).collect();
-            let run = selection::range(&shown, anchor as usize, row as usize);
-            self.set_chosen(run.iter().map(|r| *r as i32).collect());
-            self.selected.set(row);
-        } else if ctrl || self.selecting.get() {
-            let mut chosen = self.chosen.borrow().clone();
-            match chosen.binary_search(&row) {
-                Ok(at) => {
-                    chosen.remove(at);
-                }
-                Err(at) => chosen.insert(at, row),
+            self.extend_to(row);
+        } else if self.selecting.get() {
+            self.toggle_row(row);
+        } else if ctrl {
+            // The first Ctrl+click picks the frame it was on along with it.
+            if self.chosen.borrow().is_empty() && self.selected.get() >= 0 {
+                self.chosen.replace(vec![self.selected.get()]);
             }
-            self.set_chosen(chosen);
-            self.selected.set(row);
+            self.toggle_row(row);
+            // The current frame is one of the picked: a frame taken out gives
+            // it to the nearest still in.
+            let left = self.chosen.borrow();
+            if left.binary_search(&row).is_err() {
+                at = *left.iter().min_by_key(|had| (*had - row).abs()).unwrap_or(&row);
+            }
         } else {
-            self.selected.set(row);
             self.anchor.set(row);
-            self.set_chosen(vec![row]);
+            self.clear_picks();
         }
-        self.reveal(row);
+        self.selected.set(at);
+        self.reveal(at);
+        self.announce_cursor();
     }
 
-    /// Ctrl+A: every frame in the current filter, in multi-select, as React's
-    /// `selectAll` does (`Review.tsx:341-343`).
-    fn select_all(&self) {
-        let all: Vec<i32> = (0..self.count()).collect();
-        self.set_chosen(all);
+    /// Pick the run from the anchor to `row`, with what was picked before it.
+    fn extend_to(&self, row: i32) {
+        if self.anchor.get() < 0 {
+            self.anchor.set(row);
+        }
+        let anchor = self.anchor.get();
+        let mut run = self.before_run.borrow().clone();
+        // Back on its anchor a run is one frame, the current one: no pick.
+        if row != anchor || !run.is_empty() {
+            run.extend(anchor.min(row)..=anchor.max(row));
+        }
+        self.set_picks(run, self.selecting.get());
+    }
+
+    /// Row `row` in or out of the picks. A Shift run starts from here.
+    fn toggle_row(&self, row: i32) {
+        let mut chosen = self.chosen.borrow().clone();
+        match chosen.binary_search(&row) {
+            Ok(at) => {
+                chosen.remove(at);
+            }
+            Err(at) => chosen.insert(at, row),
+        }
+        self.anchor.set(row);
+        self.before_run.replace(chosen.clone());
+        self.set_picks(chosen, self.selecting.get());
+    }
+
+    /// S: the current frame in or out of the picks. The first one starts
+    /// Select mode, and with none left it is over.
+    pub fn toggle_picked(&self) {
+        let row = self.selected.get();
+        if row < 0 {
+            return;
+        }
+        if self.selecting.get() && *self.chosen.borrow() == [row] {
+            self.clear_picks();
+            return;
+        }
         self.selecting.set(true);
-        self.publish();
+        self.toggle_row(row);
     }
 
-    /// The selection's set, as rows: every row whose flag changed is told
-    /// to its cell. A user move announces the change to Review; a
-    /// programmatic sync from Review does not (see `set_chosen_quiet`).
-    fn set_chosen(&self, rows: Vec<i32>) {
-        self.set_chosen_inner(rows, true);
+    /// Select mode on, with what is picked already, or off, with nothing.
+    pub fn set_selecting(&self, on: bool) {
+        if on {
+            let picked = self.chosen.borrow().clone();
+            self.set_picks(picked, true);
+        } else {
+            self.clear_picks();
+        }
     }
 
-    /// Set the chosen rows without announcing them: Review already owns
-    /// this cursor move, and an announcement would write the grid's row
-    /// index back over Review's frame id as if it were a fresh user move.
-    fn set_chosen_quiet(&self, rows: Vec<i32>) {
-        self.set_chosen_inner(rows, false);
+    pub fn selecting(&self) -> bool {
+        self.selecting.get()
     }
 
-    fn set_chosen_inner(&self, rows: Vec<i32>, announce: bool) {
-        let mut rows = rows;
-        rows.sort_unstable();
-        rows.dedup();
-        let old = std::mem::replace(&mut *self.chosen.borrow_mut(), rows);
-        let new = self.chosen.borrow().clone();
-        let mut changed: Vec<i32> = old.iter().chain(new.iter()).copied().collect();
-        changed.sort_unstable();
-        changed.dedup();
-        for row in changed {
-            let on = new.binary_search(&row).is_ok();
-            let thumb = {
-                let mut rows = self.rows.borrow_mut();
-                let Some(row) = rows.get_mut(row.max(0) as usize) else {
-                    continue;
-                };
-                if row.thumb.chosen == on {
-                    continue;
-                }
+    /// Nothing picked, and Select mode off.
+    pub fn clear_picks(&self) {
+        self.before_run.borrow_mut().clear();
+        self.set_picks(Vec::new(), false);
+    }
+
+    /// Ctrl+A: every frame in the current filter, in Select mode, as React's
+    /// `selectAll` does (`Review.tsx:341-343`).
+    pub fn select_all(&self) {
+        self.set_picks((0..self.count()).collect(), true);
+    }
+
+    /// Pick `rows`, Select mode on or off: every cell whose mark changed is
+    /// told, and Review hears of it.
+    fn set_picks(&self, mut picks: Vec<i32>, selecting: bool) {
+        picks.sort_unstable();
+        picks.dedup();
+        let mut changed = Vec::new();
+        for (at, row) in self.rows.borrow_mut().iter_mut().enumerate() {
+            let on = picks.binary_search(&(at as i32)).is_ok();
+            if row.thumb.chosen != on {
                 row.thumb.chosen = on;
-                row.thumb.clone()
-            };
-            self.store.set_row(row.max(0) as usize, thumb);
+                changed.push((at, row.thumb.clone()));
+            }
         }
-        if announce {
-            self.announce();
+        self.chosen.replace(picks);
+        self.selecting.set(selecting);
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        let state = app.global::<GridState>();
+        if changed.is_empty() && state.get_selecting() == selecting {
+            return;
         }
+        for (at, thumb) in changed {
+            self.store.set_row(at, thumb);
+        }
+        state.set_selecting(selecting);
+        let picks = self.chosen.borrow().clone();
+        state.invoke_selection_changed(ModelRc::new(VecModel::from(picks)));
     }
 
-    /// Tell the Review body which rows the multi-select holds now, and which
-    /// row is current: the strip follows the cursor, not only the set.
-    fn announce(&self) {
+    /// Tell the Review body which row is current: the inspector follows it.
+    fn announce_cursor(&self) {
         if let Some(app) = self.app.upgrade() {
-            let chosen: Vec<i32> = self.chosen.borrow().clone();
-            let state = app.global::<GridState>();
-            state.invoke_selection_changed(ModelRc::new(VecModel::from(chosen)));
-            state.invoke_current_changed(self.selected.get());
+            app.global::<GridState>()
+                .invoke_current_changed(self.selected.get());
         }
     }
 
     /// Move the cursor to `row` from another control (the Review body).
     /// Quiet: the caller already set Review's selected frame, so no
-    /// `current-changed`/`selection-changed` is announced back — an
-    /// announcement here is what overwrote Review's frame with the row
-    /// the hidden grid happened to sit on.
+    /// `current-changed` is announced back — an announcement here is what
+    /// overwrote Review's frame with the row the hidden grid happened to sit
+    /// on.
     pub fn select_row(&self, row: i32) {
         if row < 0 || row >= self.count() {
             return;
         }
-        self.selected.set(row);
-        self.focused.set(row);
         self.anchor.set(row);
-        self.set_chosen_quiet(vec![row]);
-        self.reveal(row);
+        if !self.selecting.get() {
+            self.clear_picks();
+        }
+        self.selected.set(row);
+        self.reveal_step(row);
+    }
+
+    /// Whether another view is on screen. A hidden sheet keeps its cursor and
+    /// nothing more: Review feeds it again (`set_rows`) when it comes back.
+    pub fn set_hidden(&self, hidden: bool) {
+        if self.hidden.replace(hidden) != hidden && hidden {
+            self.drop_requests();
+        }
+    }
+
+    /// The current frame in view, after the list changed under it.
+    pub fn show_current(&self) {
+        self.reveal_step(self.selected.get());
     }
 
     /// The row index of frame `id`, if the sheet shows it.
@@ -759,14 +911,14 @@ impl GridCtl {
 
     /// Sync the cursor to frame `id` without announcing it (Review's
     /// selected frame is authoritative; the grid only follows). A no-op
-    /// when the cursor is already on that row, so a Shift-extended user
-    /// selection the grid just announced is not collapsed by the sync
-    /// that follows it. Returns whether the sheet shows `id`.
+    /// when the cursor is already on that row, so a Shift run the grid just
+    /// announced is not let go by the sync that follows it. Returns whether
+    /// the sheet shows `id`.
     pub fn sync_to_id(&self, id: i64) -> bool {
         let Some(row) = self.row_of_id(id) else {
             return false;
         };
-        if self.selected.get() == row && self.focused.get() == row {
+        if self.selected.get() == row {
             return true;
         }
         self.select_row(row);
@@ -784,35 +936,57 @@ impl GridCtl {
         if (cell - self.cell.get()).abs() < 0.5 {
             return;
         }
+        let anchor = self.anchor_row();
         self.cell.set(cell);
         self.columns.set(grid::columns(self.width.get(), cell));
         self.renumber();
-        self.reveal(self.selected.get());
+        self.settle_on(anchor);
     }
 
     /// Replace the rows under the sheet (a filter, a mark): the window, the
-    /// selection and the scroll follow, keeping the frame when it is shown.
-    /// Quiet, like `select_row`: `keep` is Review's selected frame id, and
-    /// the sheet must not announce its row back as a new selection.
-    pub fn set_rows(&self, rows: Vec<Row>, keep: Option<i64>) {
+    /// cursor and the scroll follow, keeping the frame when it is shown, and
+    /// the pictures already decoded stay. Quiet, like `select_row`: `keep` and
+    /// `picked` are Review's own frame ids, and the sheet must not announce
+    /// its rows back as a new selection.
+    pub fn set_rows(&self, mut rows: Vec<Row>, keep: Option<i64>, picked: &[i64]) {
         let by_id: HashMap<i64, usize> = rows
             .iter()
             .enumerate()
             .map(|(at, row)| (row.id, at))
             .collect();
+        {
+            let (had, old) = (self.by_id.borrow(), self.rows.borrow());
+            for row in &mut rows {
+                if let Some(at) = had.get(&row.id) {
+                    row.thumb.image = old[*at].thumb.image.clone();
+                }
+            }
+        }
+        let mut chosen: Vec<i32> = picked
+            .iter()
+            .filter_map(|id| by_id.get(id).map(|at| *at as i32))
+            .collect();
+        chosen.sort_unstable();
+        for at in &chosen {
+            rows[*at as usize].thumb.chosen = true;
+        }
         self.store
             .set_rows(rows.iter().map(|row| row.thumb.clone()).collect());
         let at = keep
             .and_then(|id| by_id.get(&id).copied())
             .map(|at| at as i32)
             .unwrap_or(if rows.is_empty() { -1 } else { 0 });
+        self.asked.borrow_mut().retain(|id, _| {
+            by_id
+                .get(id)
+                .is_some_and(|at| rows[*at].thumb.image.size().width > 0)
+        });
         self.rows.replace(rows);
         *self.by_id.borrow_mut() = by_id;
-        self.selected.set(at);
-        self.focused.set(at);
         self.anchor.set(at);
-        self.chosen.borrow_mut().clear();
-        self.set_chosen_quiet(if at >= 0 { vec![at] } else { Vec::new() });
+        self.before_run.replace(chosen.clone());
+        self.chosen.replace(chosen);
+        self.selected.set(at);
         self.renumber();
         self.refresh();
     }
@@ -984,19 +1158,18 @@ mod tests {
         let (app, ctl) = grid(40);
         let columns = ctl.columns.get();
         assert!(columns > 1);
-        assert_eq!(ctl.focused.get(), 0);
+        assert_eq!(ctl.selected.get(), 0);
         press(&app, Key::RightArrow);
-        assert_eq!(ctl.focused.get(), 1);
         assert_eq!(ctl.selected.get(), 1);
         press(&app, Key::DownArrow);
-        assert_eq!(ctl.focused.get(), 1 + columns);
+        assert_eq!(ctl.selected.get(), 1 + columns);
         press(&app, Key::LeftArrow);
-        assert_eq!(ctl.focused.get(), columns);
+        assert_eq!(ctl.selected.get(), columns);
         press(&app, Key::UpArrow);
-        assert_eq!(ctl.focused.get(), 0);
+        assert_eq!(ctl.selected.get(), 0);
         // Down from the top row never leaves the list.
         press(&app, Key::UpArrow);
-        assert_eq!(ctl.focused.get(), 0);
+        assert_eq!(ctl.selected.get(), 0);
     }
 
     #[test]
@@ -1009,10 +1182,10 @@ mod tests {
         assert_eq!(ctl.selected.get(), 0);
         assert_eq!(ctl.scroll.get(), 0.0);
         press(&app, Key::PageDown);
-        assert!(ctl.focused.get() >= ctl.page_rows(), "a page down");
-        let after = ctl.focused.get();
+        assert!(ctl.selected.get() >= ctl.page_rows(), "a page down");
+        let after = ctl.selected.get();
         press(&app, Key::PageUp);
-        assert!(ctl.focused.get() < after, "and back");
+        assert!(ctl.selected.get() < after, "and back");
     }
 
     #[test]
@@ -1040,7 +1213,7 @@ mod tests {
         for _ in 0..10 {
             press(&app, Key::DownArrow);
         }
-        let focused = ctl.focused.get();
+        let focused = ctl.selected.get();
         assert!(focused >= 10);
         assert!(ctl.scroll.get() > 0.0);
         let layout = ctl.layout();
@@ -1128,7 +1301,7 @@ mod tests {
     }
 
     #[test]
-    fn a_click_moves_the_current_frame_and_ctrl_toggles_the_set() {
+    fn a_click_moves_the_current_frame_and_ctrl_picks_from_it() {
         let (app, ctl) = grid(40);
         let columns = ctl.columns.get();
         // A plain click on the second cell of the first row.
@@ -1152,9 +1325,9 @@ mod tests {
             app.window().dispatch_event(event);
         }
         assert_eq!(ctl.selected.get(), 1);
-        assert_eq!(*ctl.chosen.borrow(), vec![1]);
-        // Ctrl+click the first cell adds it to the set, and the current
-        // frame follows the pointer as React's `onSelect` does.
+        assert!(ctl.chosen.borrow().is_empty(), "a click looks at a frame, it picks none");
+        // Ctrl+click on the first cell picks it and the frame the cursor was
+        // on, and the cursor follows the pointer.
         let first = ctl.place(0);
         app.window().dispatch_event(WindowEvent::KeyPressed {
             text: Key::Control.into(),
@@ -1216,7 +1389,7 @@ mod tests {
         assert_eq!(*seen.borrow(), vec!["3", "?", "u"]);
         // And the sheet's own keys still work from the same focus.
         press(&app, Key::RightArrow);
-        assert_eq!(ctl.focused.get(), 2);
+        assert_eq!(ctl.selected.get(), 2);
     }
 
     #[test]
@@ -1236,10 +1409,9 @@ mod tests {
         assert_eq!(ctl.selected_id(), Some(4), "row 3 is frame id 4 here");
         assert_eq!(ctl.row_of_id(4), Some(3));
 
-        ctl.set_rows(rows::from_review(&review(40)), Some(5));
+        ctl.set_rows(rows::from_review(&review(40)), Some(5), &[]);
         assert!(seen.borrow().is_empty(), "set_rows stays quiet");
         assert_eq!(ctl.selected_id(), Some(5));
-        assert_eq!(ctl.focused.get(), 4);
 
         // A real user move still announces, from the synced row.
         press(&app, Key::RightArrow);
@@ -1247,4 +1419,140 @@ mod tests {
         assert_eq!(ctl.selected_id(), Some(6));
     }
 
+    fn picked(ctl: &GridCtl) -> Vec<i32> {
+        ctl.chosen.borrow().clone()
+    }
+
+    #[test]
+    fn an_arrow_only_moves_the_cursor_and_lets_a_run_go() {
+        let (app, ctl) = grid(40);
+        let told = Rc::new(Cell::new(0));
+        let count = told.clone();
+        app.global::<GridState>()
+            .on_selection_changed(move |_| count.set(count.get() + 1));
+        press(&app, Key::RightArrow);
+        press(&app, Key::DownArrow);
+        assert_eq!(picked(&ctl), Vec::<i32>::new());
+        assert_eq!(told.get(), 0, "nothing picked, nothing to tell");
+        // A Shift run is picked, and shrinks as the keys turn back.
+        press(&app, Key::Home);
+        press_shifted(&app, Key::RightArrow);
+        press_shifted(&app, Key::RightArrow);
+        assert_eq!(picked(&ctl), vec![0, 1, 2]);
+        press_shifted(&app, Key::LeftArrow);
+        assert_eq!(picked(&ctl), vec![0, 1]);
+        press_shifted(&app, Key::LeftArrow);
+        assert_eq!(picked(&ctl), Vec::<i32>::new(), "back where it began");
+        press_shifted(&app, Key::RightArrow);
+        press(&app, Key::RightArrow);
+        assert_eq!((picked(&ctl), ctl.selected.get()), (vec![], 2));
+    }
+
+    #[test]
+    fn s_picks_as_the_arrows_walk_and_the_last_one_out_ends_it() {
+        let (app, ctl) = grid(40);
+        let state = app.global::<GridState>();
+        let s = || {
+            for event in [
+                WindowEvent::KeyPressed { text: "s".into() },
+                WindowEvent::KeyReleased { text: "s".into() },
+            ] {
+                app.window().dispatch_event(event);
+            }
+        };
+        s();
+        assert_eq!((picked(&ctl), state.get_selecting()), (vec![0], true));
+        press(&app, Key::RightArrow);
+        press(&app, Key::RightArrow);
+        s();
+        assert_eq!(picked(&ctl), vec![0, 2], "a walk keeps what is picked");
+        // A run adds to it, from the frame picked last.
+        press_shifted(&app, Key::RightArrow);
+        assert_eq!(picked(&ctl), vec![0, 2, 3]);
+        press_shifted(&app, Key::LeftArrow);
+        assert_eq!(picked(&ctl), vec![0, 2]);
+        s();
+        press(&app, Key::Home);
+        s();
+        assert_eq!((picked(&ctl), state.get_selecting()), (vec![], false));
+    }
+
+    #[test]
+    fn a_click_in_select_mode_picks_and_unpicks() {
+        let (_app, ctl) = grid(40);
+        ctl.set_selecting(true);
+        assert_eq!(picked(&ctl), Vec::<i32>::new());
+        for row in [4, 7, 4] {
+            ctl.click(row, false, false);
+        }
+        assert_eq!((picked(&ctl), ctl.selected.get()), (vec![7], 4));
+        ctl.click(9, false, true);
+        assert_eq!(picked(&ctl), vec![4, 5, 6, 7, 8, 9], "Shift runs from the last click");
+        ctl.set_selecting(false);
+        assert_eq!(picked(&ctl), Vec::<i32>::new());
+    }
+
+    #[test]
+    fn a_frame_taken_out_leaves_the_cursor_on_one_still_picked() {
+        let (_app, ctl) = grid(40);
+        ctl.click(2, false, false);
+        ctl.click(6, true, false);
+        ctl.click(20, true, false);
+        assert_eq!((picked(&ctl), ctl.selected.get()), (vec![2, 6, 20], 20));
+        ctl.click(20, true, false);
+        assert_eq!((picked(&ctl), ctl.selected.get()), (vec![2, 6], 6));
+    }
+
+    #[test]
+    fn the_picks_and_the_pictures_outlive_a_change_of_rows() {
+        let (_app, ctl) = grid(40);
+        ctl.rows.borrow_mut()[6].thumb.image = pixel();
+        ctl.click(2, false, false);
+        ctl.click(6, true, false);
+        // The filter lets the first three frames go.
+        let mut fewer = rows::from_review(&review(40));
+        fewer.drain(..3);
+        ctl.set_rows(fewer, Some(7), &[7]);
+        assert_eq!((picked(&ctl), ctl.selected_id()), (vec![3], Some(7)));
+        assert!(ctl.cached_thumb(7).is_some());
+    }
+
+    #[test]
+    fn a_hidden_sheet_keeps_its_cursor_and_asks_for_nothing() {
+        let (_app, ctl) = grid(400);
+        ctl.set_hidden(true);
+        let (scroll, window) = (ctl.scroll.get(), ctl.store.window());
+        assert!(ctl.sync_to_id(300));
+        ctl.set_cell(360.0);
+        assert_eq!((ctl.scroll.get(), ctl.store.window()), (scroll, window));
+        ctl.set_hidden(false);
+        ctl.set_rows(rows::from_review(&review(400)), Some(300), &[]);
+        ctl.show_current();
+        assert!(ctl.scroll.get() > 0.0, "back on screen, on its frame");
+        assert!(ctl.store.has_cell(299));
+    }
+
+    #[test]
+    fn a_long_walk_lets_go_of_the_pictures_behind_it() {
+        let (_app, ctl) = grid(2000);
+        for row in 0..1500 {
+            ctl.rows.borrow_mut()[row].thumb.image = pixel();
+            ctl.asked.borrow_mut().insert(row as i64 + 1, 256);
+        }
+        ctl.trim_pictures();
+        let (first, count) = ctl.store.window();
+        let held = ctl
+            .rows
+            .borrow()
+            .iter()
+            .filter(|row| row.thumb.image.size().width > 0)
+            .count();
+        assert!(held <= first + 2 * count, "{held} held");
+        assert!(ctl.cached_thumb(1).is_some(), "what is on screen stays");
+        assert!(!ctl.asked.borrow().contains_key(&1500), "and is asked for again");
+    }
+
+    fn pixel() -> slint::Image {
+        slint::Image::from_rgb8(slint::SharedPixelBuffer::new(1, 1))
+    }
 }

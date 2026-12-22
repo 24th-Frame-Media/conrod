@@ -3,17 +3,16 @@
 
 // The burst stack grid and its expanded drawer (L32).
 //
-// React is the reference (frontend/src/components/StackGrid.tsx and
-// BurstFilmstrip.tsx): a stack is a layered cover with its count, its keeper
-// and the engine's suggestion; a burst of one is that frame itself, drawn with
-// the grid's ThumbCell. The open stack's drawer sits under its row, in shooting
-// order, and its height feeds back into the layout so the rows below move.
+// A stack is a layered cover with its count, its keeper and the engine's
+// suggestion; a burst of one is that frame itself, drawn with the grid's
+// ThumbCell. The open stack's drawer sits under its row, in shooting order, and
+// the rows below make room for it.
 //
 // The arithmetic is conrod_view::stacks (layout, rows in view, scroll-to),
 // answered by src/screens/stacks_ctl.rs: this file draws what it is given.
 
 import { Theme } from "../theme.slint";
-import { Button, ButtonKind, Diag, Loading, LoadingSize, ScrollBand, TipArea } from "../controls.slint";
+import { Button, ButtonKind, Diag, IconButton, ScrollBand } from "../controls.slint";
 import { Thumb, ThumbCell } from "thumb-cell.slint";
 import { BurstFilmstrip, FilmFrame } from "filmstrip.slint";
 
@@ -87,20 +86,19 @@ export global StacksState {
     in-out property <length> viewport-height: 800px;
     in-out property <bool> bar-awake: false;
 
+    /// A stack is open, on screen or scrolled off it.
+    in-out property <bool> open: false;
     // The open stack's drawer and cover card geometry.
     in-out property <bool> expanded-shown: false;
     in-out property <length> expanded-top: 0px;
     in-out property <length> expanded-card-x: 0px;
     in-out property <length> expanded-card-w: 0px;
     in-out property <length> expanded-card-bottom: 0px;
-    /// Measured from the drawer's preferred height, never a fixed guess.
-    in-out property <length> expanded-height: 320px;
-    in-out property <string> expanded-head: "";
-    in-out property <string> expanded-note: "";
-    in-out property <string> expanded-hint: "";
-    in-out property <string> kept-text: "";
-    in-out property <bool> kept-any: false;
-    in-out property <string> expanded-low: "";
+    in-out property <length> expanded-height: 240px;
+    /// The drawer's head: the car (or the file's name), and how many of its
+    /// photos are kept, rejected and still to decide.
+    in-out property <string> drawer-title: "";
+    in-out property <string> drawer-note: "";
     in-out property <[FilmFrame]> strip;
     in-out property <[string]> strip-notes;
     in-out property <int> strip-selected: 0;
@@ -125,18 +123,23 @@ export global StacksState {
     callback strip-decided(int, bool);
     /// Keep this and cull the rest (true), or cull the stack (false).
     callback stack-action(bool);
-    /// An arrow along the burst (+1/-1) and whether the key repeats.
+    /// Left/right: the card, or the open burst's frame, before or after, and
+    /// whether the key repeats.
     callback step(int, bool);
-    /// Up/down and Tab: the previous/next burst.
+    /// Up/down: the row above or below.
+    callback row-step(int);
+    /// Tab: the previous/next burst.
     callback burst-step(int);
+    /// Home/End: the first card or the last, or frame of the open burst.
+    callback jump(bool);
+    /// Page Up/Down.
+    callback page(int);
     /// Enter: expand the closed stack, or open the frame.
     callback enter();
     /// Escape: close the drawer.
     callback escape();
     /// P / X on the selected frame.
     callback mark(bool);
-    /// The drawer's preferred height changed: the layout asks again.
-    callback expanded-measured(length);
     /// A key the stacks do not own, forwarded to the window's root hotkeys:
     /// after a click took the keys into the stacks, the root verbs (stars,
     /// undo, `?`, F8) still answer.
@@ -150,29 +153,6 @@ export global StacksState {
     pure callback bar-length(length, length) -> length;
     pure callback bar-offset(length, length, length) -> length;
     pure callback bar-drag(length, length, length, length) -> length;
-}
-
-// A small badge over the cover: words on a dark plate.
-component MarkPill inherits Rectangle {
-    in property <string> text;
-    // The cover is a photograph, as bright in Light as in Charcoal: the words
-    // are the overlay's, not the page's, or they vanish on the dark plate.
-    in property <color> ink: Theme.overlay-text;
-    in property <color> plate: Theme.overlay-plate;
-    height: 16px;
-    width: words.preferred-width + 2 * Theme.space-2;
-    border-radius: Theme.radius-sm;
-    background: root.plate;
-    words := Text {
-        width: 100%;
-        height: 100%;
-        text: root.text;
-        color: root.ink;
-        font-size: Theme.font-xs;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-        overflow: elide;
-    }
 }
 
 // One card of the grid: the grid's own ThumbCell, a burst with its paper
@@ -224,7 +204,6 @@ component StackCard inherits Rectangle {
             picture-height: root.card.open ? parent.height : parent.height - StacksState.reserve;
             thumb: root.card.thumb;
             selected: root.card.selected && !root.card.open;
-            focused: false;
             clicked(_, _) => { root.toggled(); }
             opened => { root.opened(); }
             keep => { root.decided(true); }
@@ -240,7 +219,7 @@ component StackCard inherits Rectangle {
         width: 100%;
         height: 100%;
         border-radius: Theme.radius-md;
-        background: Theme.sheet.with-alpha(dim-ta.has-hover ? 0.22 : 0.55);
+        background: Theme.canvas.with-alpha(dim-ta.has-hover ? 0.1 : 0.45);
         dim-ta := TouchArea {
             mouse-cursor: MouseCursor.pointer;
             clicked => { root.toggled(); }
@@ -249,110 +228,81 @@ component StackCard inherits Rectangle {
     }
 }
 
-// The open stack's drawer: its head line, the kept line with the two bulk
-// buttons, and the burst in shooting order.
+// The open burst's drawer: what it is and how far its choosing has come, the
+// two actions for the whole burst, and its frames in shooting order.
 component StackExpanded inherits Rectangle {
-    callback measured(length);
+    /// A press in the drawer: the grid takes the keys back.
+    callback pressed();
 
     property <length> room: max(0px, self.width - 2 * Theme.space-3);
-    property <length> frame-width: min(root.room, StacksState.strip-item-width);
-    property <bool> has-heading: StacksState.expanded-head != ""
-        || StacksState.expanded-note != "" || StacksState.expanded-hint != "";
-    property <bool> has-summary: StacksState.kept-text != "" || StacksState.expanded-low != "";
+    property <bool> narrow: self.width < 460px;
 
     x: Theme.space-4;
     y: StacksState.expanded-top;
     visible: StacksState.expanded-shown;
-    height: body.preferred-height;
-    /// The drawer's content height, fed back to the layout.
-    // Closing resets the host's row reservation. Re-measure even if the next
-    // stack has exactly the same dimensions as the previous one.
-    out property <length> wanted-height: StacksState.expanded-shown ? body.preferred-height : 0px;
+    height: StacksState.expanded-height;
     border-radius: Theme.radius-md;
     background: Theme.surface;
     border-width: 1.5px;
     border-color: Theme.accent.with-alpha(0.40);
 
-    body := VerticalLayout {
+    VerticalLayout {
         padding: Theme.space-3;
         spacing: Theme.space-2;
 
-        if root.has-heading: HorizontalLayout {
+        HorizontalLayout {
+            height: Theme.control-height;
             spacing: Theme.space-2;
             cross-axis-alignment: center;
-            if StacksState.expanded-head != "": Text {
-                text: StacksState.expanded-head;
+            Text {
+                text: StacksState.drawer-title;
                 color: Theme.text;
                 font-size: Theme.font-md;
                 font-weight: Theme.weight-semibold;
                 vertical-alignment: center;
                 overflow: elide;
             }
-            if StacksState.expanded-note != "": Text {
-                text: StacksState.expanded-note;
-                color: Theme.warn-yellow;
-                font-size: Theme.font-xs;
-                vertical-alignment: center;
-                overflow: elide;
-            }
-            Rectangle { horizontal-stretch: 1; background: transparent; }
-            if StacksState.expanded-hint != "": Text {
-                text: StacksState.expanded-hint;
+            if !root.narrow: Text {
+                text: StacksState.drawer-note;
                 color: Theme.text-secondary;
-                font-size: Theme.font-xs;
+                font-size: Theme.font-sm;
                 vertical-alignment: center;
                 overflow: elide;
             }
-        }
-
-        HorizontalLayout {
-            height: Theme.control-height;
-            alignment: root.has-summary ? stretch : end;
-            spacing: Theme.space-2;
-            cross-axis-alignment: center;
-            if StacksState.kept-text != "": Text {
-                text: StacksState.kept-text;
-                overflow: elide;
-                color: StacksState.kept-any ? Theme.keep : Theme.text-muted;
-                font-size: Theme.font-xs;
-                vertical-alignment: center;
-            }
-            if StacksState.expanded-low != "": MarkPill {
-                text: StacksState.expanded-low;
-                plate: transparent;
-                ink: Theme.text-muted;
-            }
-            if root.has-summary: Rectangle { horizontal-stretch: 1; background: transparent; }
+            Rectangle { horizontal-stretch: 1; }
             Button {
                 kind: ButtonKind.ghost;
-                text: @tr("Keep this, cull rest");
-                tip: @tr("Keep the focused frame and cull every other frame of this stack (B)");
-                clicked => { StacksState.stack-action(true); }
+                text: @tr("Keep only this");
+                tip: @tr("Keep the selected photo and reject the rest of the burst (B)");
+                clicked => { root.pressed(); StacksState.stack-action(true); }
             }
             Button {
                 kind: ButtonKind.ghost;
-                text: @tr("Cull stack");
-                tip: @tr("Cull every frame of this stack (Shift+B)");
-                clicked => { StacksState.stack-action(false); }
+                text: @tr("Reject all");
+                tip: @tr("Reject every photo of this burst (Shift+B)");
+                clicked => { root.pressed(); StacksState.stack-action(false); }
+            }
+            IconButton {
+                icon: @image-url("../icons/chevron-up.svg");
+                label: @tr("Close the burst");
+                shortcut: "Esc";
+                clicked => { root.pressed(); StacksState.escape(); }
             }
         }
 
         strip := BurstFilmstrip {
             height: self.item-height;
-            pad: 0px;
             frames: StacksState.strip;
             notes: StacksState.strip-notes;
-            composition: true;
-            decisions: true;
             selected: StacksState.strip-selected;
-            item-width: root.frame-width;
+            item-width: StacksState.strip-item-width;
             label: @tr("Burst frames, in shooting order");
-            frame-selected(i) => { StacksState.frame-selected(i); }
+            frame-selected(i) => { root.pressed(); StacksState.frame-selected(i); }
             frame-opened(i) => { StacksState.frame-opened(i); }
-            frame-decided(i, keep) => { StacksState.strip-decided(i, keep); }
+            frame-decided(i, keep) => { root.pressed(); StacksState.strip-decided(i, keep); }
         }
         // A separate row keeps the drag target clear of the frame decisions.
-        if strip.content-width > root.room: ScrollBand {
+        if strip.content-width > root.room + 0.5px: ScrollBand {
             horizontal: true;
             height: Theme.scrollbar-band;
             width: 100%;
@@ -369,11 +319,6 @@ component StackExpanded inherits Rectangle {
             bar-offset(a, b, c) => { return StacksState.bar-offset(a, b, c); }
             bar-drag(a, b, c, d) => { return StacksState.bar-drag(a, b, c, d); }
         }
-    }
-    changed wanted-height => {
-        if (!StacksState.expanded-shown) { return; }
-        StacksState.expanded-height = max(320px, root.wanted-height);
-        root.measured(root.wanted-height);
     }
 }
 
@@ -399,13 +344,20 @@ export component StackGrid inherits Rectangle {
     changed height => { if (root.visible) { StacksState.resized(root.cards-width, self.height); } }
     changed visible => { if (root.visible) { StacksState.resized(root.cards-width, self.height); } }
 
-    // The grid's keys, as React's useHotkeys has them for the stacks view.
     keys := FocusScope {
         key-pressed(e) => {
             if (e.text == Key.RightArrow) { StacksState.step(1, e.repeat); return accept; }
             if (e.text == Key.LeftArrow) { StacksState.step(-1, e.repeat); return accept; }
-            if (e.text == Key.DownArrow || (e.text == Key.Tab && !e.modifiers.shift)) { StacksState.burst-step(1); return accept; }
-            if (e.text == Key.UpArrow || (e.text == Key.Tab && e.modifiers.shift)) { StacksState.burst-step(-1); return accept; }
+            if (e.text == Key.DownArrow) { StacksState.row-step(1); return accept; }
+            if (e.text == Key.UpArrow) { StacksState.row-step(-1); return accept; }
+            if (e.text == Key.Home) { StacksState.jump(false); return accept; }
+            if (e.text == Key.End) { StacksState.jump(true); return accept; }
+            if (e.text == Key.PageUp) { StacksState.page(-1); return accept; }
+            if (e.text == Key.PageDown) { StacksState.page(1); return accept; }
+            if (e.text == Key.Tab || e.text == Key.Backtab) {
+                StacksState.burst-step(e.modifiers.shift || e.text == Key.Backtab ? -1 : 1);
+                return accept;
+            }
             if (e.text == Key.Return) { StacksState.enter(); return accept; }
             if (e.text == Key.Escape) { StacksState.escape(); return accept; }
             if (e.text == "b" || e.text == "B") {
@@ -432,6 +384,12 @@ export component StackGrid inherits Rectangle {
         TouchArea {
             scroll-event(e) => {
                 if (e.delta-y == 0px) { return reject; }
+                if (e.modifiers.control) {
+                    // The size is the window's, as with the keys: its slider
+                    // moves with it.
+                    StacksState.forward-key(e.delta-y > 0 ? "+" : "-", false, false, false, false);
+                    return accept;
+                }
                 Diag.wheel("stacks", e.delta-x, e.delta-y, e.delta-y > 0 ? "scroll up" : "scroll down");
                 StacksState.wheel-scroll(-e.delta-y);
                 return accept;
@@ -455,7 +413,7 @@ export component StackGrid inherits Rectangle {
 
         StackExpanded {
             width: root.cards-width;
-            measured(h) => { StacksState.expanded-measured(h); }
+            pressed => { keys.focus(); }
         }
 
         // Seamless bridge joining the expanded cover card to the drawer below.

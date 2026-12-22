@@ -26,19 +26,26 @@ export global Diag {
 
 export global Tips {
     out property <string> text;
+    /// What the tip is about, in the window: it hangs under this, and it goes
+    /// when the pointer leaves it (`shell::tips`), whether or not whatever
+    /// asked for it is still there to say so.
     out property <length> x;
     out property <length> y;
+    out property <length> width;
+    out property <length> height;
     out property <int> serial;
     /// How long the pointer rests before a tip comes up.
     out property <duration> rest: 600ms;
-    public function show(words: string, at-x: length, at-y: length) {
+    public function show(words: string, of-x: length, of-y: length, of-width: length, of-height: length) {
         self.text = words;
-        self.x = at-x;
-        self.y = at-y;
+        self.x = of-x;
+        self.y = of-y;
+        self.width = of-width;
+        self.height = of-height;
         self.serial += 1;
     }
     public function hide() {
-        self.show("", 0, 0);
+        self.show("", 0, 0, 0, 0);
     }
 }
 
@@ -61,7 +68,7 @@ export component TipArea inherits TouchArea {
         running: root.has-hover && !root.tipped && root.words != "";
         triggered => {
             root.tipped = true;
-            Tips.show(root.words, root.absolute-position.x, root.absolute-position.y + root.height + 2px);
+            Tips.show(root.words, root.absolute-position.x, root.absolute-position.y, root.width, root.height);
         }
     }
     /// A press of any button, after the tip is taken down.
@@ -96,9 +103,10 @@ export component TipLayer inherits Rectangle {
     tip := Rectangle {
         visible: Tips.text != "";
         x: clamp(Tips.x, Theme.space-1, max(Theme.space-1, parent.width - self.width - Theme.space-1));
-        y: Tips.y + self.height + Theme.space-1 > parent.height
-            ? max(Theme.space-1, Tips.y - self.height - Theme.space-2)
-            : Tips.y;
+        property <length> under: Tips.y + Tips.height + 2px;
+        y: self.under + self.height + Theme.space-1 > parent.height
+            ? max(Theme.space-1, Tips.y - self.height - 2px)
+            : self.under;
         width: words.preferred-width + 2 * Theme.space-2;
         height: words.preferred-height + 2 * Theme.space-1;
         background: Theme.sheet;
@@ -219,6 +227,9 @@ export component Button inherits Rectangle {
             overflow: elide;
         }
     }
+    function take-keys() {
+        if (!ChromeKeys.to-wall()) { fs.focus(); }
+    }
     fs := FocusScope {
         enabled: root.enabled;
         key-pressed(e) => {
@@ -228,9 +239,7 @@ export component Button inherits Rectangle {
                 }
                 return accept;
             }
-            if (ChromeKeys.forward-key(e.text, e.modifiers.control || e.modifiers.meta,
-                e.modifiers.shift, e.modifiers.alt, e.repeat)) { return accept; }
-            return reject;
+            return ChromeKeys.pass(e);
         }
     }
     ta := TipArea {
@@ -238,7 +247,7 @@ export component Button inherits Rectangle {
         enabled: root.enabled;
         mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
         clicked => {
-            fs.focus();
+            root.take-keys();
             root.clicked();
         }
     }
@@ -286,6 +295,9 @@ export component IconButton inherits Rectangle {
     property <string> words: root.shortcut == ""
         ? root.label
         : root.label + " · " + root.shortcut;
+    function take-keys() {
+        if (!ChromeKeys.to-wall()) { fs.focus(); }
+    }
     fs := FocusScope {
         enabled: root.enabled;
         key-pressed(e) => {
@@ -295,9 +307,7 @@ export component IconButton inherits Rectangle {
                 }
                 return accept;
             }
-            if (ChromeKeys.forward-key(e.text, e.modifiers.control || e.modifiers.meta,
-                e.modifiers.shift, e.modifiers.alt, e.repeat)) { return accept; }
-            return reject;
+            return ChromeKeys.pass(e);
         }
     }
     ta := TipArea {
@@ -305,7 +315,7 @@ export component IconButton inherits Rectangle {
         enabled: root.enabled;
         mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
         clicked => {
-            fs.focus();
+            root.take-keys();
             root.clicked();
         }
     }
@@ -415,10 +425,13 @@ export component SplitButton inherits Rectangle {
             enabled: root.enabled;
             mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
             clicked => {
-                fs.focus();
+                root.take-keys();
                 root.menu();
             }
         }
+    }
+    function take-keys() {
+        if (!ChromeKeys.to-wall()) { fs.focus(); }
     }
     fs := FocusScope {
         enabled: root.enabled;
@@ -435,7 +448,7 @@ export component SplitButton inherits Rectangle {
                 }
                 return accept;
             }
-            return reject;
+            return ChromeKeys.pass(e);
         }
     }
     ta := TipArea {
@@ -446,7 +459,7 @@ export component SplitButton inherits Rectangle {
         enabled: root.enabled;
         mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
         clicked => {
-            fs.focus();
+            root.take-keys();
             root.clicked();
         }
     }
@@ -478,7 +491,7 @@ export component Switch inherits Rectangle {
     accessible-enabled: root.enabled;
     accessible-action-default => {
         if (root.enabled) {
-            fs.focus();
+            root.take-keys();
             root.checked = !root.checked;
             root.toggled();
         }
@@ -498,6 +511,9 @@ export component Switch inherits Rectangle {
         border-radius: 6px;
         background: root.enabled ? Theme.knob : Theme.text-muted;
     }
+    function take-keys() {
+        if (!ChromeKeys.to-wall()) { fs.focus(); }
+    }
     fs := FocusScope {
         enabled: root.enabled;
         key-pressed(e) => {
@@ -510,7 +526,7 @@ export component Switch inherits Rectangle {
                 }
                 return accept;
             }
-            return reject;
+            return ChromeKeys.pass(e);
         }
     }
     // Enabled either way: a disabled switch takes the press and does
@@ -520,7 +536,7 @@ export component Switch inherits Rectangle {
         mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
         clicked => {
             if (root.enabled) {
-                fs.focus();
+                root.take-keys();
                 if (!root.follows) {
                     root.checked = !root.checked;
                 }
@@ -551,7 +567,7 @@ export component Toggle inherits Rectangle {
     accessible-description: root.tip;
     accessible-action-default => {
         if (!root.enabled) { return; }
-        fs.focus();
+        root.take-keys();
         if (!root.follows) {
             root.checked = !root.checked;
         }
@@ -602,6 +618,9 @@ export component Toggle inherits Rectangle {
             background: root.enabled ? Theme.knob : Theme.text-muted;
         }
     }
+    function take-keys() {
+        if (!ChromeKeys.to-wall()) { fs.focus(); }
+    }
     fs := FocusScope {
         enabled: root.enabled;
         key-pressed(e) => {
@@ -614,7 +633,7 @@ export component Toggle inherits Rectangle {
                 }
                 return accept;
             }
-            return reject;
+            return ChromeKeys.pass(e);
         }
     }
     // The words at the pointer: the tip, or else the whole label where the
@@ -627,7 +646,7 @@ export component Toggle inherits Rectangle {
         mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
         clicked => {
             if (!root.enabled) { return; }
-            fs.focus();
+            root.take-keys();
             if (!root.follows) {
                 root.checked = !root.checked;
             }
@@ -710,6 +729,9 @@ export component Checkbox inherits Rectangle {
         vertical-alignment: center;
         overflow: elide;
     }
+    function take-keys() {
+        if (!ChromeKeys.to-wall()) { fs.focus(); }
+    }
     fs := FocusScope {
         enabled: root.enabled;
         key-pressed(e) => {
@@ -720,14 +742,14 @@ export component Checkbox inherits Rectangle {
                 }
                 return accept;
             }
-            return reject;
+            return ChromeKeys.pass(e);
         }
     }
     ta := TouchArea {
         enabled: root.enabled;
         mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
         clicked => {
-            fs.focus();
+            root.take-keys();
             root.checked = !root.checked;
             root.toggled();
         }
@@ -789,6 +811,9 @@ export component Radio inherits Rectangle {
         vertical-alignment: center;
         overflow: elide;
     }
+    function take-keys() {
+        if (!ChromeKeys.to-wall()) { fs.focus(); }
+    }
     fs := FocusScope {
         enabled: root.enabled;
         key-pressed(e) => {
@@ -799,14 +824,14 @@ export component Radio inherits Rectangle {
                 }
                 return accept;
             }
-            return reject;
+            return ChromeKeys.pass(e);
         }
     }
     ta := TouchArea {
         enabled: root.enabled;
         mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
         clicked => {
-            fs.focus();
+            root.take-keys();
             root.checked = true;
             root.toggled();
         }
@@ -868,6 +893,9 @@ export component Segmented inherits Rectangle {
         if (root.picks) { root.current = option; }
         root.selected(option);
     }
+    function take-keys() {
+        if (!ChromeKeys.to-wall()) { fs.focus(); }
+    }
     fs := FocusScope {
         enabled: root.enabled;
         focus-on-click: false;
@@ -893,7 +921,7 @@ export component Segmented inherits Rectangle {
                 }
                 return accept;
             }
-            return reject;
+            return ChromeKeys.pass(e);
         }
     }
     HorizontalLayout {
@@ -938,7 +966,7 @@ export component Segmented inherits Rectangle {
                 mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
                 clicked => {
                     if (root.enabled) {
-                        fs.focus();
+                        root.take-keys();
                         root.pick(i);
                     }
                 }
@@ -1228,6 +1256,9 @@ export component Stars inherits Rectangle {
         stroke-width: 1.5px;
         commands: "M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z";
     }
+    function take-keys() {
+        if (!ChromeKeys.to-wall()) { fs.focus(); }
+    }
     fs := FocusScope {
         enabled: root.enabled;
         key-pressed(e) => {
@@ -1257,14 +1288,14 @@ export component Stars inherits Rectangle {
                 if (root.enabled) { root.picked(root.value); }
                 return accept;
             }
-            return reject;
+            return ChromeKeys.pass(e);
         }
     }
     ta := TouchArea {
         enabled: root.enabled;
         mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
         clicked => {
-            fs.focus();
+            root.take-keys();
             root.preview = 0;
             if (root.enabled) {
                 let n = min(5, floor(self.mouse-x / 18px) + 1);
@@ -1297,7 +1328,7 @@ export component DecisionPill inherits Rectangle {
     border-color: #ffffff2e;
     clip: true;
     accessible-role: groupbox;
-    accessible-label: @tr("Keep or cull this photo");
+    accessible-label: @tr("Keep or reject this photo");
     accessible-enabled: root.enabled;
     property <color> keep-ink: root.kept ? Theme.on-accent : #ececec;
     property <color> cull-ink: root.culled ? #ffffff : #ececec;
@@ -1313,7 +1344,7 @@ export component DecisionPill inherits Rectangle {
         accessible-enabled: root.enabled;
         accessible-action-default => {
             if (root.enabled) {
-                root.kept = !root.kept;
+                if (root.picks) { root.kept = !root.kept; }
                 root.keep();
             }
         };
@@ -1338,7 +1369,7 @@ export component DecisionPill inherits Rectangle {
                     }
                     return accept;
                 }
-                return reject;
+                return ChromeKeys.pass(e);
             }
         }
         if keep-fs.has-focus: Rectangle {
@@ -1355,7 +1386,7 @@ export component DecisionPill inherits Rectangle {
             enabled: root.enabled;
             mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
             clicked => {
-                keep-fs.focus();
+                if (!ChromeKeys.to-wall()) { keep-fs.focus(); }
                 if (root.picks) { root.kept = !root.kept; }
                 root.keep();
             }
@@ -1374,13 +1405,13 @@ export component DecisionPill inherits Rectangle {
         height: root.height;
         background: root.culled ? Theme.cull : cull-ta.pressed ? #ffffff24 : cull-ta.has-hover ? #ffffff14 : transparent;
         accessible-role: button;
-        accessible-label: root.culled ? @tr("Culled. Click to clear") : @tr("Cull this photo");
+        accessible-label: root.culled ? @tr("Rejected. Click to clear") : @tr("Reject this photo");
         accessible-checkable: true;
         accessible-checked: root.culled;
         accessible-enabled: root.enabled;
         accessible-action-default => {
             if (root.enabled) {
-                root.culled = !root.culled;
+                if (root.picks) { root.culled = !root.culled; }
                 root.cull();
             }
         };
@@ -1405,7 +1436,7 @@ export component DecisionPill inherits Rectangle {
                     }
                     return accept;
                 }
-                return reject;
+                return ChromeKeys.pass(e);
             }
         }
         if cull-fs.has-focus: Rectangle {
@@ -1422,7 +1453,7 @@ export component DecisionPill inherits Rectangle {
             enabled: root.enabled;
             mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
             clicked => {
-                cull-fs.focus();
+                if (!ChromeKeys.to-wall()) { cull-fs.focus(); }
                 if (root.picks) { root.culled = !root.culled; }
                 root.cull();
             }
@@ -1718,6 +1749,9 @@ export component Slider inherits Rectangle {
         vertical-alignment: center;
         overflow: elide;
     }
+    function take-keys() {
+        if (!ChromeKeys.to-wall()) { fs.focus(); }
+    }
     fs := FocusScope {
         enabled: root.enabled;
         key-pressed(e) => {
@@ -1732,7 +1766,7 @@ export component Slider inherits Rectangle {
             }
             if (e.text == Key.Home) { root.value = root.minimum; root.changed(root.value); return accept; }
             if (e.text == Key.End) { root.value = root.maximum; root.changed(root.value); return accept; }
-            return reject;
+            return ChromeKeys.pass(e);
         }
     }
     ta := TouchArea {
@@ -1742,7 +1776,7 @@ export component Slider inherits Rectangle {
         pointer-event(e) => {
             if (e.button != PointerEventButton.left) { return; }
             if (e.kind == PointerEventKind.down) {
-                fs.focus();
+                root.take-keys();
                 ta.on-track = self.mouse-x >= root.track-left && self.mouse-x <= root.track-right;
                 if (ta.on-track) { root.set-from(self.mouse-x); }
             }
@@ -1817,7 +1851,7 @@ component RangeHandle inherits Rectangle {
                 root.done();
                 return accept;
             }
-            return reject;
+            return ChromeKeys.pass(e);
         }
         key-released(e) => {
             let arrow = !e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta
@@ -2090,6 +2124,9 @@ export component StrictnessSlider inherits Rectangle {
         vertical-alignment: center;
         overflow: elide;
     }
+    function take-keys() {
+        if (!ChromeKeys.to-wall()) { fs.focus(); }
+    }
     fs := FocusScope {
         enabled: root.enabled;
         key-pressed(e) => {
@@ -2104,14 +2141,14 @@ export component StrictnessSlider inherits Rectangle {
             }
             if (e.text == Key.Home) { root.pick(0); return accept; }
             if (e.text == Key.End) { root.pick(root.last); return accept; }
-            return reject;
+            return ChromeKeys.pass(e);
         }
     }
     ta := TouchArea {
         enabled: root.enabled;
         mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
         clicked => {
-            fs.focus();
+            root.take-keys();
             let step = max(1px, (root.width - 2 * root.inset) / max(1, root.last));
             root.pick(round((self.mouse-x - root.inset) / step));
         }
@@ -2133,6 +2170,9 @@ export component TextField inherits Rectangle {
     /// Dots for the letters: a key or a password.
     in property <bool> secret: false;
     in property <TextHorizontalAlignment> alignment: left;
+    /// A page's search box: Enter or Down goes on to what it found, and Escape
+    /// empties it on the way there.
+    in property <bool> searches: false;
     /// A key typed: the words so far.
     callback edited(string);
     /// Enter: the words as they stand.
@@ -2164,6 +2204,18 @@ export component TextField inherits Rectangle {
         vertical-alignment: center;
         edited => { root.edited(field.text); }
         accepted => { root.accepted(field.text); }
+        key-pressed(e) => {
+            if (!root.searches || (e.text != Key.Escape && e.text != Key.Return && e.text != Key.DownArrow)) {
+                return reject;
+            }
+            if (e.text == Key.Escape && root.text != "") {
+                root.text = "";
+                root.edited("");
+            }
+            Keys.typing = false;
+            ChromeKeys.give-back();
+            return accept;
+        }
         changed has-focus => { Keys.typing = field.has-focus; }
     }
     if root.text == "" && root.placeholder-text != "" && !field.has-focus: Text {
@@ -2485,13 +2537,13 @@ export component Select inherits Rectangle {
             root.other-text = self.text;
             root.current = -1;
             root.other(self.text);
-            fs.focus();
+            root.take-keys();
         }
         key-pressed(e) => {
             if (e.text == Key.Escape) {
                 Keys.typing = false;
                 root.editing-other = false;
-                fs.focus();
+                root.take-keys();
                 return accept;
             }
             return reject;
@@ -2504,6 +2556,9 @@ export component Select inherits Rectangle {
         source: @image-url("icons/chevron-down.svg");
         tint: root.enabled ? Theme.text-secondary : Theme.text-muted;
     }
+    function take-keys() {
+        if (!ChromeKeys.to-wall()) { fs.focus(); }
+    }
     fs := FocusScope {
         enabled: root.enabled;
         key-pressed(e) => {
@@ -2512,14 +2567,14 @@ export component Select inherits Rectangle {
                 root.open-menu();
                 return accept;
             }
-            return reject;
+            return ChromeKeys.pass(e);
         }
     }
     ta := TouchArea {
         enabled: root.enabled;
         mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
         clicked => {
-            fs.focus();
+            root.take-keys();
             root.open-menu();
         }
     }
@@ -2563,7 +2618,7 @@ export component Select inherits Rectangle {
         triggered => {
             root.refocus = false;
             if (root.editing-other) { return; }
-            fs.focus();
+            root.take-keys();
         }
     }
 }
@@ -2883,11 +2938,14 @@ export component Tabs inherits Rectangle {
                 enabled: root.enabled;
                 mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
                 clicked => {
-                    fs.focus();
+                    root.take-keys();
                     root.pick(i);
                 }
             }
         }
+    }
+    function take-keys() {
+        if (!ChromeKeys.to-wall()) { fs.focus(); }
     }
     fs := FocusScope {
         enabled: root.enabled;
@@ -2907,7 +2965,7 @@ export component Tabs inherits Rectangle {
                 if (root.enabled && root.tabs.length > 0) { root.selected(root.current); }
                 return accept;
             }
-            return reject;
+            return ChromeKeys.pass(e);
         }
     }
 }
@@ -2985,6 +3043,9 @@ export component MenuButton inherits Rectangle {
             tint: root.words-color;
         }
     }
+    function take-keys() {
+        if (!ChromeKeys.to-wall()) { fs.focus(); }
+    }
     fs := FocusScope {
         enabled: root.enabled;
         key-pressed(e) => {
@@ -2992,7 +3053,7 @@ export component MenuButton inherits Rectangle {
                 root.open-menu();
                 return accept;
             }
-            return reject;
+            return ChromeKeys.pass(e);
         }
     }
     ta := TipArea {
@@ -3000,7 +3061,7 @@ export component MenuButton inherits Rectangle {
         enabled: root.enabled;
         mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
         clicked => {
-            fs.focus();
+            root.take-keys();
             root.open-menu();
         }
     }
@@ -3031,7 +3092,7 @@ export component MenuButton inherits Rectangle {
         running: root.refocus;
         triggered => {
             root.refocus = false;
-            fs.focus();
+            root.take-keys();
         }
     }
 }
@@ -3872,14 +3933,14 @@ export component Sheet inherits Rectangle {
     // passes everything else to the walk: no control shows a focus ring on a
     // sheet nobody has touched (the close cross used to, in amber). When the
     // sheet goes down the scope goes with it, so the host must hand the keys
-    // back to the window's root scope (`ChromeKeys.sheet-closed`); without
-    // that, every page hotkey is dead until something is clicked.
+    // back to the page (`ChromeKeys.give-back`); without that, every page
+    // hotkey is dead until something is clicked.
     changed visible => {
         if (root.visible && root.open && !root.inline) {
             root.retake-keys();
         } else if (!root.visible && root.was-up) {
             root.was-up = false;
-            ChromeKeys.sheet-closed();
+            ChromeKeys.give-back();
         }
     }
     /// Where the sheet's veil, backdrop and plate begin: under the window's

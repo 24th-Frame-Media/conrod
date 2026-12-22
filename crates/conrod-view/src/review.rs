@@ -5,6 +5,7 @@
 //! function works on plain frames and a facts map, so the Slint grid, the
 //! inspector and the keyboard all read the same numbers the React tree did.
 
+use std::borrow::Borrow;
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
@@ -23,6 +24,20 @@ pub fn filename(path: &str) -> &str {
         .next()
         .filter(|name| !name.is_empty())
         .unwrap_or(path)
+}
+
+/// The number a camera gives a file, for a row of frames whose names differ
+/// only there: "20261011_B1000_0020.CR3" is "0020". A name that does not end
+/// in a number of three digits or more is itself, without the extension.
+pub fn frame_number(path: &str) -> &str {
+    let name = filename(path);
+    let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
+    let digits = stem.trim_end_matches(|c: char| c.is_ascii_digit()).len();
+    if stem.len() - digits >= 3 {
+        &stem[digits..]
+    } else {
+        stem
+    }
 }
 
 /// The keeper floor, mirrored from `conrod_vision::sharpness::KEEPER_MIN_RATING`
@@ -504,26 +519,25 @@ pub fn cull_detail(frame: &Frame, dets: &[Detection]) -> Option<String> {
 
 /// The detection the frame is about: a vehicle, the burst pick first, then the
 /// sharpest.
-pub fn main_detection(dets: &[Detection]) -> Option<&Detection> {
+pub fn main_detection<D: Borrow<Detection>>(dets: &[D]) -> Option<&Detection> {
     if dets.is_empty() {
         return None;
     }
+    let dets: Vec<&Detection> = dets.iter().map(Borrow::borrow).collect();
     let vehicles: Vec<&Detection> = dets
         .iter()
+        .copied()
         .filter(|detection| region_is(detection, "vehicle") && !bystander(detection))
         .collect();
     let pool: Vec<&Detection> = if vehicles.is_empty() {
         dets.iter()
+            .copied()
             .filter(|detection| !bystander(detection))
             .collect()
     } else {
         vehicles
     };
-    let candidates: Vec<&Detection> = if pool.is_empty() {
-        dets.iter().collect()
-    } else {
-        pool
-    };
+    let candidates: Vec<&Detection> = if pool.is_empty() { dets } else { pool };
     if let Some(pick) = candidates
         .iter()
         .find(|detection| detection.burst_pick.unwrap_or(0) != 0)

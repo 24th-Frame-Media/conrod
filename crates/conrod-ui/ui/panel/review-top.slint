@@ -28,8 +28,9 @@
 import { Theme, ScrollBars } from "../theme.slint";
 import {
     Button, ButtonKind, Icon, IconButton, ScrollPane, Select, Skeleton, Slider, Spinner,
-    SplitButton, TextField, TipArea,
+    SplitButton, Stars, TextField, TipArea,
 } from "../controls.slint";
+import { ChromeKeys } from "../globals.slint";
 import { ReviewBodyState } from "review-body.slint";
 
 /// One segment of the pipeline stepper: the stage's word and what it is at
@@ -62,8 +63,6 @@ export global ReviewTopState {
     in-out property <string> shoot-tip: "";
     /// " · Bursts reviewed: 12 of 128", or empty when the bar is too narrow.
     in-out property <string> reviewed: "";
-    /// " · 3 selected", or empty.
-    in-out property <string> selection: "";
 
     /// The stepper: its segments, or the one stage a rerun is running.
     in-out property <[ReviewStepSeg]> steps;
@@ -197,7 +196,7 @@ component BarMenuTrigger inherits Rectangle {
     ta := TipArea {
         words: root.tip;
         mouse-cursor: MouseCursor.pointer;
-        clicked => { root.clicked(); }
+        clicked => { ChromeKeys.to-wall(); root.clicked(); }
     }
 }
 
@@ -893,15 +892,6 @@ export component ReviewTop inherits Rectangle {
                         font-size: Theme.font-xs;
                         vertical-alignment: center;
                     }
-                    if ReviewTopState.selection != "": Text {
-                        accessible-role: none;
-                        width: self.preferred-width;
-                        height: 100%;
-                        text: ReviewTopState.selection;
-                        color: Theme.text;
-                        font-size: Theme.font-xs;
-                        vertical-alignment: center;
-                    }
                 }
                 if ReviewBodyState.plate: Rectangle {
                     background: Theme.canvas;
@@ -940,6 +930,7 @@ export component ReviewTop inherits Rectangle {
                 text <=> ReviewTopState.search;
                 label: @tr("Search photos");
                 placeholder-text: @tr("Search");
+                searches: true;
                 edited(text) => { ReviewTopState.search-edited(text); }
             }
 
@@ -999,6 +990,75 @@ export component ReviewTop inherits Rectangle {
                 tip: @tr("Select several photos (S)");
                 live: ReviewBodyState.picking;
                 clicked => { ReviewBodyState.select-toggled(); }
+            }
+
+            // The selection bar stands in for all that is left of the Select
+            // button while photos are picked or being picked: the photos under
+            // it never move for it.
+            if ReviewBodyState.picking || ReviewBodyState.picked-count > 0: select-bar := Rectangle {
+                property <bool> some: ReviewBodyState.picked-count > 0;
+                x: 0;
+                y: 0;
+                width: select-btn.x - root.gap;
+                height: parent.height - 1px;
+                background: Theme.canvas;
+                clip: true;
+                TouchArea { }
+                HorizontalLayout {
+                    padding-left: root.edge;
+                    spacing: root.gap;
+                    cross-axis-alignment: center;
+                    IconButton {
+                        icon: @image-url("../icons/x.svg");
+                        label: @tr("Clear the selection");
+                        shortcut: "Esc";
+                        clicked => { ReviewBodyState.bulk("clear-selection"); }
+                    }
+                    Text {
+                        text: select-bar.some ? ReviewBodyState.picked-label
+                            : @tr("Click photos to select them");
+                        color: select-bar.some ? Theme.text : Theme.text-secondary;
+                        font-size: Theme.font-md;
+                        font-weight: select-bar.some ? Theme.weight-semibold : Theme.weight-regular;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        min-width: 0px;
+                    }
+                    Rectangle { width: Theme.space-1; }
+                    Button {
+                        text: @tr("Keep");
+                        icon: @image-url("../icons/check.svg");
+                        tip: @tr("Keep every selected photo (P)");
+                        enabled: select-bar.some;
+                        clicked => { ReviewBodyState.bulk("keep"); }
+                    }
+                    Button {
+                        text: @tr("Reject");
+                        icon: @image-url("../icons/x.svg");
+                        tip: @tr("Reject every selected photo (X)");
+                        enabled: select-bar.some;
+                        clicked => { ReviewBodyState.bulk("cull"); }
+                    }
+                    if root.width >= 1050px: Stars {
+                        enabled: select-bar.some;
+                        label: @tr("Stars for every selected photo");
+                        picked(n) => { ReviewBodyState.bulk("star:" + n); self.value = 0; }
+                    }
+                    if root.width >= 1050px: Button {
+                        text: @tr("Clear marks");
+                        kind: ButtonKind.ghost;
+                        tip: @tr("Clear stars, keeper and reject on every selected photo (U)");
+                        enabled: select-bar.some;
+                        clicked => { ReviewBodyState.bulk("clear"); }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    Button {
+                        text: @tr("Select all");
+                        kind: ButtonKind.ghost;
+                        tip: @tr("Every photo shown (Ctrl+A)");
+                        clicked => { ReviewBodyState.bulk("all"); }
+                    }
+                }
             }
 
             // The primary split: what the album needs next, and the rest of
@@ -1066,7 +1126,12 @@ export component ReviewTop inherits Rectangle {
     // ── The menus ──────────────────────────────────────────────────────
     // Escape closes the menu and is swallowed, so it cannot also leave a
     // view. The scope is always here (a conditional one cannot take the keys
-    // the instant it is created); it is focused when a menu opens.
+    // the instant it is created); it is focused when a menu opens, and however
+    // the menu closes the page gets the keys back.
+    property <string> open-now: ReviewTopState.open-menu;
+    changed open-now => {
+        if (self.open-now == "") { ChromeKeys.give-back(); }
+    }
     menu-keys := FocusScope {
         x: 0;
         y: 0;

@@ -12,14 +12,16 @@
 //   pictures placed by `conrod-view`'s strip arithmetic through the host's
 //   pure callbacks.
 //
-// The cells' look is shared in the stack drawer: `StripCell` draws a picture
-// in a selection ring, the name under it, the keeper/cull mark over it and
-// its decision footer. The bottom strip is a quieter photo navigator and uses
+// The stack drawer's `StripCell` is a working surface and wears the marks the
+// grid's cards do, with the name, a line of comparison and the decision pill
+// under the picture. The bottom strip is a quieter photo navigator and uses
 // `FilmstripCell`: the picture in its ring, a small state dot, an inline
 // stack badge and a tiny star row under it.
 
 import { Theme } from "../theme.slint";
 import { DragEdge, Diag, Icon, DecisionPill, Loading, LoadingSize } from "../controls.slint";
+import { ChromeKeys } from "../globals.slint";
+import { CardPill } from "thumb-cell.slint";
 
 /// One frame of a strip: its row's identity, the picture in hand (empty until
 /// its thumbnail lands), and the marks a cull shows.
@@ -68,150 +70,120 @@ export component StarGlyph inherits Path {
     commands: "M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z";
 }
 
-/// One frame's cell: the picture in its ring, the name below, the marks over.
-/// `cell-width` is the row's whole cell; the picture is centred in it when the
-/// cell is wider than the picture.
+/// One frame of an open burst: the picture in its ring, with the marks the
+/// cards have in the places the cards have them, and its name and one line of
+/// comparison under it.
 component StripCell inherits Rectangle {
     in property <FilmFrame> frame;
     in property <bool> selected: false;
     in property <length> photo: 70px;
-    in property <length> ring: 2px;
-    in property <length> inset: 0px;
-    in property <length> picture-width: 70px;
-    in property <length> name-height: 14px;
-    in property <bool> decision-footer: false;
+    in property <string> note;
+    /// The room the decision pill takes at the right of the words.
+    in property <length> pill-room: 0px;
     in property <string> label: "";
+    property <length> ring: 2px;
+    property <length> picture-width: self.width - 2 * self.ring;
     accessible-role: list-item;
     accessible-label: root.label != "" ? root.label : root.frame.name;
     accessible-item-selected: root.selected;
-    // A culled frame is still there to step to, dimmed as React dims it.
-    opacity: root.frame.culled ? 0.6 : 1.0;
 
-    // The ring and the selected ground hug the picture, never the name.
     frame-plate := Rectangle {
-        x: root.inset;
         y: 0;
-        width: root.picture-width + 2 * root.ring;
-        height: root.ring + root.photo + root.ring;
+        width: root.width;
+        height: root.photo;
         border-radius: Theme.radius-sm;
         background: root.selected ? Theme.selection : transparent;
         border-width: root.selected ? 2px : 0px;
         border-color: Theme.accent-text;
 
+        Rectangle {
+            x: root.ring;
+            y: root.ring;
+            width: root.picture-width;
+            height: root.photo - 2 * root.ring;
+            background: #000000;
+        }
         Image {
             x: root.ring;
             y: root.ring;
             width: root.picture-width;
-            height: root.photo;
+            height: root.photo - 2 * root.ring;
             source: root.frame.image;
             image-fit: contain;
+            // A frame set aside is still there to step to.
+            opacity: root.frame.culled ? 0.45 : 1;
         }
         Loading {
             x: root.ring;
             y: root.ring;
             width: root.picture-width;
-            height: root.photo;
+            height: root.photo - 2 * root.ring;
             loading: root.frame.image.width == 0 && !root.frame.failed;
             size: LoadingSize.inline;
             label: @tr("Loading photo");
         }
         if root.frame.label-color != transparent: Rectangle {
             x: root.ring;
-            y: root.ring + root.photo - 3px;
+            y: root.photo - root.ring - 3px;
             width: root.picture-width;
             height: 3px;
             background: root.frame.label-color;
         }
     }
-    // The keeper and cull marks, at the picture's top right corner.
-    Rectangle {
-        visible: root.frame.kept || root.frame.culled;
-        x: root.inset + root.picture-width + 2 * root.ring - 15px;
-        y: root.ring + 2px;
-        width: 14px;
-        height: 14px;
-        border-radius: 7px;
-        // The same language as the grid's cards: green for a keeper, amber
-        // for the engine's pick that is not yet a keeper, red when set aside.
-        background: root.frame.culled ? Theme.cull
-            : root.frame.picked ? Theme.keep : Theme.overlay-amber;
-        border-width: 1px;
-        border-color: #00000060;
-        if root.frame.culled || root.frame.picked: Icon {
-            width: 9px;
-            height: 9px;
-            x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2;
-            source: root.frame.culled ? @image-url("../icons/x.svg") : @image-url("../icons/check.svg");
-            tint: #ffffff;
-        }
-        if !root.frame.culled && !root.frame.picked: Text {
-            width: parent.width;
-            height: parent.height;
-            text: "★";
-            color: #111111;
-            font-size: 10.5px;
-            horizontal-alignment: center;
-            vertical-alignment: center;
-        }
-    }
-    // The engine's rank, top left.
-    Rectangle {
-        visible: root.frame.rank > 0;
-        x: root.inset + root.ring + 2px;
-        y: root.ring + 2px;
-        width: 14px;
-        height: 14px;
-        border-radius: 7px;
-        background: #000000b3;
+    // Top left, one state: rejected, kept, the suggested pick, or the next
+    // two the engine would have picked.
+    if root.frame.culled || root.frame.kept || root.frame.rank == 2 || root.frame.rank == 3: CardPill {
+        x: root.ring + 6px;
+        y: root.ring + 6px;
         Text {
-            width: parent.width;
-            height: parent.height;
-            text: root.frame.rank;
-            color: #ffffff;
-            font-size: 10.5px;
+            text: root.frame.culled ? "✕" : root.frame.picked ? "✓" : root.frame.kept ? "★"
+                : root.frame.rank == 2 ? @tr("2nd") : @tr("3rd");
+            color: root.frame.culled ? Theme.overlay-bad
+                : root.frame.picked ? Theme.overlay-good
+                : root.frame.kept ? Theme.overlay-amber
+                : Theme.overlay-text;
+            font-size: Theme.font-xs;
             font-weight: Theme.weight-semibold;
-            horizontal-alignment: center;
             vertical-alignment: center;
         }
     }
-    // The stars, bottom left of the picture: one star and the count.
-    Rectangle {
-        visible: root.frame.stars > 0;
-        x: root.inset + root.ring + 2px;
-        y: root.ring + root.photo - 15px;
-        width: 27px;
-        height: 14px;
-        border-radius: 7px;
-        background: #000000b3;
-        StarGlyph {
-            x: 2px;
-            y: 2px;
-            width: 10px;
-            height: 10px;
-        }
-        Text {
-            x: 13px;
-            width: parent.width - 15px;
-            height: parent.height;
-            text: root.frame.stars;
-            color: #ffffff;
-            font-size: 10.5px;
-            vertical-alignment: center;
+    if root.frame.stars > 0: CardPill {
+        x: root.width - self.width - root.ring - 6px;
+        y: root.photo - self.height - root.ring - 6px;
+        HorizontalLayout {
+            spacing: 1px;
+            cross-axis-alignment: center;
+            for _ in root.frame.stars: StarGlyph {
+                width: 9px;
+                height: 9px;
+                ink: Theme.overlay-amber;
+            }
         }
     }
-    name := Text {
-        x: 0;
-        y: root.ring + root.photo + (root.decision-footer ? 6px : 2px);
-        width: root.decision-footer ? max(0px, root.width - 56px) : root.width;
-        height: root.name-height;
+    // The words sit level with the pill beside them, one line or two.
+    Text {
+        x: 2px;
+        y: root.photo + (root.note != "" ? 3px : 11px);
+        width: max(0px, root.width - root.pill-room - 4px);
+        height: 16px;
         text: root.frame.name;
         color: root.selected ? Theme.text : Theme.text-secondary;
-        font-size: root.decision-footer ? Theme.font-sm : Theme.font-xs;
-        horizontal-alignment: root.decision-footer ? left : center;
-        vertical-alignment: top;
+        font-size: Theme.font-sm;
+        font-weight: root.selected ? Theme.weight-semibold : Theme.weight-regular;
+        vertical-alignment: center;
         overflow: elide;
         accessible-role: none;
+    }
+    if root.note != "": Text {
+        x: 2px;
+        y: root.photo + 19px;
+        width: max(0px, root.width - root.pill-room - 4px);
+        height: 16px;
+        text: root.note;
+        color: Theme.text-muted;
+        font-size: Theme.font-xs;
+        vertical-alignment: center;
+        overflow: elide;
     }
 }
 
@@ -407,8 +379,7 @@ component FilmstripCell inherits Rectangle {
 
 /// One burst's frames in a row: fixed-width items, scrolled sideways by the
 /// wheel and dragged by the hand, the selected item kept in view when the
-/// selection changes. The stack grid's expanded burst card (L32) and the
-/// bottom filmstrip's own row both come from here.
+/// selection changes. The stack grid's open burst (L32).
 export component BurstFilmstrip inherits Rectangle {
     in property <[FilmFrame]> frames;
     /// The selected row's index in `frames`.
@@ -416,16 +387,9 @@ export component BurstFilmstrip inherits Rectangle {
     /// One item's width: its picture is 3:2 inside it.
     in property <length> item-width: 120px;
     in property <length> gap: Theme.space-2;
-    in property <length> pad: Theme.space-3;
-    /// The name under each picture.
-    in property <bool> names: true;
-    /// One line of context under each name (the expanded stack's composition
-    /// chips); the row grows by a line when it is on.
+    in property <length> pad: 0px;
+    /// One line under each name: how the frame compares with its burst.
     in property <[string]> notes;
-    in property <bool> composition: false;
-    /// Each item's own keep/cull pill, for a strip that is a working surface
-    /// (the expanded stack), not just a navigator.
-    in property <bool> decisions: false;
     callback frame-selected(int);
     callback frame-opened(int);
     /// A decision pill: the frame's index and keep (true) or cull (false).
@@ -437,10 +401,9 @@ export component BurstFilmstrip inherits Rectangle {
     accessible-role: list;
     accessible-label: root.label;
     out property <length> photo-height: root.item-width / 1.5;
-    property <length> caption: (root.names ? (root.decisions ? 16px : 15px) : 0px)
-        + (root.composition ? 16px : 0px);
-    out property <length> item-height: self.photo-height
-        + (root.decisions ? 8px + max(24px, root.caption) : root.caption);
+    /// The picture, then 36 px for its words and its pill
+    /// (`stacks_ctl::CAPTION`).
+    out property <length> item-height: self.photo-height + 36px;
     out property <length> content-width: root.frames.length == 0 ? 0px
         : root.pad + root.frames.length * (root.item-width + root.gap) - root.gap + root.pad;
     out property <length> scroll-at: -strip.content-x;
@@ -487,10 +450,9 @@ export component BurstFilmstrip inherits Rectangle {
                     height: parent.height;
                     frame: f;
                     selected: i == root.selected;
-                    decision-footer: root.decisions;
                     photo: root.photo-height;
-                    picture-width: min(root.photo-height * 1.5, parent.width - 4px);
-                    inset: (parent.width - self.picture-width - 4px) / 2;
+                    note: i < root.notes.length ? root.notes[i] : "";
+                    pill-room: 52px;
                     label: @tr("Frame {}", i + 1);
                 }
                 TouchArea {
@@ -498,30 +460,15 @@ export component BurstFilmstrip inherits Rectangle {
                     clicked => { root.frame-selected(i); }
                     double-clicked => { root.frame-opened(i); }
                 }
-                // Keep the whole frame visible. Decisions share the caption
-                // area with the filename and composition note.
-                if root.decisions: DecisionPill {
+                DecisionPill {
                     x: parent.width - self.width - 2px;
                     y: root.photo-height + 8px;
                     picks: false;
-                    kept: f.kept && !f.culled;
+                    // The engine's pick is a suggestion until it is taken.
+                    kept: f.picked && !f.culled;
                     culled: f.culled;
                     keep => { root.frame-decided(i, true); }
                     cull => { root.frame-decided(i, false); }
-                }
-                // The composition line: the stack's own median decides the
-                // words, so they compare frames with their burst, never with
-                // an absolute "busy".
-                if root.composition && i < root.notes.length && root.notes[i] != "": Text {
-                    x: 2px;
-                    y: root.item-height - 16px;
-                    width: max(0px, parent.width - (root.decisions ? 56px : 4px));
-                    height: 16px;
-                    text: root.notes[i];
-                    color: Theme.text-muted;
-                    font-size: Theme.font-xs;
-                    vertical-alignment: top;
-                    overflow: elide;
                 }
             }
         }
@@ -654,7 +601,7 @@ export component Filmstrip inherits Rectangle {
             tint: Theme.text-muted;
         }
         collapse-ta := TouchArea {
-            clicked => { root.collapse(); }
+            clicked => { ChromeKeys.to-wall(); root.collapse(); }
         }
     }
     // The frames: placed by the host's strip arithmetic, drawn where it puts
@@ -720,10 +667,14 @@ export component Filmstrip inherits Rectangle {
                     inset: cell.place.inset;
                     picture-width: cell.place.photo;
                     clicked => {
+                        ChromeKeys.to-wall();
                         if (cell.folded) { root.toggle-burst(cell.entry.burst); }
                         else { root.frame-clicked(index); }
                     }
-                    stack-toggle => { root.toggle-burst(cell.entry.burst); }
+                    stack-toggle => {
+                        ChromeKeys.to-wall();
+                        root.toggle-burst(cell.entry.burst);
+                    }
                 }
             }
         }

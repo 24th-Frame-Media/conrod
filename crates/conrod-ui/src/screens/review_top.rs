@@ -1172,7 +1172,6 @@ impl ReviewCtl {
             })
             .into(),
         );
-        ui.set_selection("".into());
         ui.set_steps(Self::publish(segments));
         ui.set_running(running.is_some());
         ui.set_running_label(

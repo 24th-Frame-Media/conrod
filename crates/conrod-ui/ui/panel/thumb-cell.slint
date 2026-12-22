@@ -2,13 +2,13 @@
 // Adapted from greycard crates/greycard-slint/ui/panel/grid.slint @0f3e037
 
 // One card on the Review grids: a square picture, and few marks over it, each
-// on its own small plate so the photograph stays the card. At the foot, left,
-// the subject when one was read (the number chip and the car's name); right,
-// the lit stars. At the top left a burst has its count with one dot a frame,
-// and one state pill (Pick, Keeper, Rejected or No keeper) beside it. A
-// burst's paper edges peek out above the card in the room `reserve` keeps for
-// them. The file's name is the tooltip; the time and the rest are the
-// inspector's.
+// on its own small plate so the photograph stays the card. Every mark has its
+// corner, the same on a burst, a lone frame and a frame of an open burst: top
+// left the state (Pick, Keeper, Rejected or No keeper), top right a burst's
+// count with one dot a frame, bottom left the subject when one was read (the
+// number chip and the car's name), bottom right the lit stars. A burst's paper
+// edges peek out above the card in the room `reserve` keeps for them. The
+// file's name is the tooltip; the time and the rest are the inspector's.
 //
 // What each part says is worked out in `conrod_view::card` and handed over as
 // `CardMeta`, so this file draws what it is given. The plates, shade and inks
@@ -17,7 +17,7 @@
 // theme.
 
 import { Theme } from "../theme.slint";
-import { DecisionPill, Icon, Loading, LoadingSize, TipArea } from "../controls.slint";
+import { DecisionPill, Icon, TipArea } from "../controls.slint";
 
 /// The car facts under a frame, as React's `FrameChips` shows them.
 export struct ThumbChips {
@@ -162,21 +162,29 @@ export component ColourSwatch inherits Rectangle {
 }
 
 /// A pill over the picture: a plate with its marks in a row.
-component CardPill inherits Rectangle {
+export component CardPill inherits Rectangle {
     in property <length> pill-height: 20px;
+    /// The mark has a plate of its own: this one goes.
+    in property <bool> bare: false;
+    in property <bool> pressable: false;
+    callback clicked();
     /// The plate's width at its content's own size.
     out property <length> natural: row.preferred-width;
     height: root.pill-height;
     width: row.preferred-width;
     border-radius: root.pill-height / 2;
-    background: Theme.overlay-plate;
+    background: root.bare ? transparent : Theme.overlay-plate;
     row := HorizontalLayout {
-        padding-left: root.pill-height < 18px ? 6px : 8px;
-        padding-right: root.pill-height < 18px ? 6px : 8px;
+        padding-left: root.bare ? 0px : root.pill-height < 18px ? 6px : 8px;
+        padding-right: self.padding-left;
         spacing: 5px;
         alignment: center;
         cross-axis-alignment: center;
         @children
+    }
+    if root.pressable: TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
     }
 }
 
@@ -198,8 +206,8 @@ export component ThumbCell inherits Rectangle {
     in property <Thumb> thumb;
     /// The current frame: the amber ring, a step outside the card.
     in property <bool> selected;
-    /// The keyboard's focus: its own ring, inside the picture's edge.
-    in property <bool> focused;
+    /// Select mode: the cell shows whether it is picked, and no decisions.
+    in property <bool> picking;
     in property <length> cell-width: 176px;
     /// The picture's height at the cell's width.
     in property <length> picture-height: 117px;
@@ -221,6 +229,9 @@ export component ThumbCell inherits Rectangle {
     // `conrod_view::card::LINE_TWO_MIN` and `STARS_MIN`.
     property <bool> small: root.cell-width < 130px;
     property <bool> has-stars: root.cell-width >= 130px;
+    // A frame's dot each, where the card has the room for all of them; the
+    // count alone says it on a smaller one.
+    property <bool> has-dots: root.cell-width >= 200px;
     // A burst's count pill leaves a narrow card no room for the state's words.
     // Keeper and Rejected read as their mark alone: the words (and a
     // reject's reason) are the inspector's and the pill's tooltip. Only the
@@ -228,10 +239,13 @@ export component ThumbCell inherits Rectangle {
     property <bool> state-glyph: thumb.card.state != "pick" || root.small
         || (thumb.card.burst && root.cell-width < 200px);
     property <length> pill-h: root.small ? 16px : 20px;
-    property <bool> subject-read: thumb.chips.number != "" || (root.has-name && thumb.chips.vehicle != "");
+    property <bool> subject-read: thumb.chips.number != "" || root.named;
     // The car's name needs room beside the stars; a smaller card keeps
     // only its number chip (the inspector names it).
     property <bool> has-name: root.cell-width >= 220px;
+    property <bool> named: root.has-name && thumb.chips.vehicle != "";
+    /// How far the marks stand off the picture's edges.
+    property <length> inset: 6px;
     property <bool> has-colour: thumb.chips.swatches.length > 0 || thumb.chips.swatch-unknown;
 
     width: cell-width;
@@ -269,7 +283,9 @@ export component ThumbCell inherits Rectangle {
         height: picture-height;
         // Square: a clip with no radius is a plain scissor, while a rounded
         // one costs every visible card its own offscreen layer per frame.
-        background: #000000;
+        // A picture still being decoded is a plain plate: a ring on each of a
+        // screenful of cards would be all there is to see.
+        background: thumb.image.width == 0 ? Theme.surface : #000000;
         clip: true;
 
         Image {
@@ -284,14 +300,6 @@ export component ThumbCell inherits Rectangle {
             background: #80808038;
         }
 
-        // The picture is still being decoded: a ring stands where it will be.
-        Loading {
-            width: 100%;
-            height: 100%;
-            loading: thumb.image.width == 0 && !thumb.failed && !thumb.offline;
-            size: LoadingSize.inline;
-            label: @tr("Loading photo");
-        }
         if thumb.failed: Rectangle {
             background: Theme.sheet;
             Text {
@@ -324,13 +332,14 @@ export component ThumbCell inherits Rectangle {
         // and the car's name on one small plate. Nothing is drawn for a
         // frame with no subject; its time and file are the inspector's.
         if root.subject-read: subject-plate := CardPill {
-            x: 6px;
-            y: parent.height - self.height - 6px;
-            width: min(parent.width - 12px - (stars-plate.visible ? stars-plate.width + 6px : 0px), self.natural);
+            x: root.inset;
+            y: parent.height - self.height - root.inset;
+            width: min(parent.width - 2 * root.inset - (stars-plate.visible ? stars-plate.width + root.inset : 0px), self.natural);
             pill-height: root.pill-h;
+            bare: !root.named;
             if thumb.chips.number != "": Rectangle {
                 width: max(18px, number-text.preferred-width + 8px);
-                height: root.pill-h - 6px;
+                height: root.named ? root.pill-h - 6px : root.pill-h - 2px;
                 border-radius: 3px;
                 background: Theme.overlay-chip;
                 number-text := Text {
@@ -344,7 +353,7 @@ export component ThumbCell inherits Rectangle {
                     vertical-alignment: center;
                 }
             }
-            if root.has-name && thumb.chips.vehicle != "": Text {
+            if root.named: Text {
                 min-width: 0px;
                 horizontal-stretch: 1;
                 text: thumb.chips.vehicle;
@@ -360,8 +369,8 @@ export component ThumbCell inherits Rectangle {
         // same place on every card. An unrated frame shows none.
         stars-plate := CardPill {
             visible: root.has-stars && thumb.card.stars-on != "";
-            x: parent.width - self.width - 6px;
-            y: parent.height - self.height - 6px;
+            x: parent.width - self.width - root.inset;
+            y: parent.height - self.height - root.inset;
             pill-height: root.pill-h;
             Text {
                 text: thumb.card.stars-on;
@@ -371,73 +380,70 @@ export component ThumbCell inherits Rectangle {
             }
         }
 
-        // Top left: a burst's count and dots, then the one state pill.
-        HorizontalLayout {
-            x: 8px;
-            y: 8px;
-            height: root.pill-h;
-            spacing: 5px;
-            alignment: start;
-            if thumb.card.burst: count-pill := CardPill {
-                pill-height: root.pill-h;
-                accessible-role: text;
-                accessible-label: @tr("{} frames", thumb.card.count);
-                if !root.small: Icon {
-                    icon-size: 12px;
-                    source: @image-url("../icons/layers.svg");
-                    tint: Theme.overlay-text;
-                }
-                Text {
-                    text: thumb.card.count;
-                    color: Theme.overlay-text;
-                    font-size: root.small ? 10px : Theme.font-xs;
-                    font-weight: Theme.weight-semibold;
-                    vertical-alignment: center;
-                }
-                HorizontalLayout {
-                    spacing: 3px;
-                    alignment: center;
-                    cross-axis-alignment: center;
-                    for kind in thumb.card.dots: CardDot {
-                        kind: kind;
-                    }
-                }
-                if thumb.card.dots-more > 0: Text {
-                    text: "+" + thumb.card.dots-more;
-                    color: Theme.overlay-dim;
-                    font-size: root.small ? 10px : Theme.font-xs;
-                    vertical-alignment: center;
+        // Top left: the one state.
+        if thumb.card.state != "": state-pill := CardPill {
+            x: root.inset;
+            y: root.inset;
+            pill-height: root.pill-h;
+            pressable: thumb.card.state == "pick";
+            clicked => { root.pick(); }
+            accessible-role: button;
+            accessible-label: thumb.card.state-text;
+            accessible-enabled: thumb.card.state == "pick";
+            accessible-action-default => { if (thumb.card.state == "pick") { root.pick(); } }
+            Text {
+                text: thumb.card.state == "pick" ? "★" : thumb.card.state == "keeper" ? "✓" : "✕";
+                color: thumb.card.state == "pick" ? Theme.overlay-amber
+                    : thumb.card.state == "keeper" ? Theme.overlay-good
+                    : Theme.overlay-bad;
+                font-size: root.small ? 10px : Theme.font-xs;
+                font-weight: Theme.weight-semibold;
+                vertical-alignment: center;
+            }
+            if !root.state-glyph: Text {
+                text: thumb.card.state-text;
+                color: thumb.card.state == "pick" ? Theme.overlay-amber
+                    : thumb.card.state == "keeper" ? Theme.overlay-good
+                    : Theme.overlay-bad;
+                font-size: Theme.font-xs;
+                font-weight: Theme.weight-semibold;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+
+        // Top right: a burst's count, and its dots.
+        if thumb.card.burst: count-pill := CardPill {
+            x: parent.width - self.width - root.inset;
+            y: root.inset;
+            pill-height: root.pill-h;
+            accessible-role: text;
+            accessible-label: @tr("{} frames", thumb.card.count);
+            if root.has-dots: HorizontalLayout {
+                spacing: 3px;
+                alignment: center;
+                cross-axis-alignment: center;
+                for kind in thumb.card.dots: CardDot {
+                    kind: kind;
                 }
             }
-            if thumb.card.state != "": state-pill := CardPill {
-                pill-height: root.pill-h;
-                accessible-role: button;
-                accessible-label: thumb.card.state-text;
-                accessible-enabled: thumb.card.state == "pick";
-                accessible-action-default => { if (thumb.card.state == "pick") { root.pick(); } }
-                Text {
-                    text: thumb.card.state == "pick" ? "★" : thumb.card.state == "keeper" ? "✓" : "✕";
-                    color: thumb.card.state == "pick" ? Theme.overlay-amber
-                        : thumb.card.state == "keeper" ? Theme.overlay-good
-                        : Theme.overlay-bad;
-                    font-size: root.small ? 10px : Theme.font-xs;
-                    font-weight: Theme.weight-semibold;
-                    vertical-alignment: center;
-                }
-                if !root.state-glyph: Text {
-                    text: thumb.card.state-text;
-                    color: thumb.card.state == "pick" ? Theme.overlay-amber
-                        : thumb.card.state == "keeper" ? Theme.overlay-good
-                        : Theme.overlay-bad;
-                    font-size: Theme.font-xs;
-                    font-weight: Theme.weight-semibold;
-                    vertical-alignment: center;
-                    overflow: elide;
-                }
-                if thumb.card.state == "pick": TouchArea {
-                    mouse-cursor: MouseCursor.pointer;
-                    clicked => { root.pick(); }
-                }
+            if root.has-dots && thumb.card.dots-more > 0: Text {
+                text: "+" + thumb.card.dots-more;
+                color: Theme.overlay-dim;
+                font-size: Theme.font-xs;
+                vertical-alignment: center;
+            }
+            if !root.small: Icon {
+                icon-size: 12px;
+                source: @image-url("../icons/layers.svg");
+                tint: Theme.overlay-text;
+            }
+            Text {
+                text: thumb.card.count;
+                color: Theme.overlay-text;
+                font-size: root.small ? 10px : Theme.font-xs;
+                font-weight: Theme.weight-semibold;
+                vertical-alignment: center;
             }
         }
 
@@ -457,9 +463,10 @@ export component ThumbCell inherits Rectangle {
     // `visible` so `decision-pill.hovered` holds it open while moving onto
     // the keep/cull segments instead of flickering when `ct.has-hover` drops.
     decision-pill := DecisionPill {
-        visible: (ct.has-hover || self.hovered) && !root.small && !thumb.card.burst;
-        x: parent.width - Theme.space-2 - self.width;
-        y: root.reserve + Theme.space-2;
+        visible: (ct.has-hover || self.hovered) && !root.small && !thumb.card.burst
+            && !root.picking && !thumb.chosen;
+        x: parent.width - root.inset - self.width;
+        y: root.reserve + root.inset;
         picks: false;
         kept: thumb.picked;
         culled: thumb.rejected;
@@ -467,8 +474,32 @@ export component ThumbCell inherits Rectangle {
         cull => { root.cull(); }
     }
 
-    // The set's ring, then the keyboard's focus, drawn over the picture so the
-    // card's own edge never moves it.
+    // Top right, in the pill's place: whether the photo is picked. A press on
+    // it is this photo's alone, Select mode or not.
+    if root.picking || thumb.chosen: Rectangle {
+        x: parent.width - root.inset - self.width;
+        y: root.reserve + root.inset;
+        width: root.small ? 16px : 22px;
+        height: self.width;
+        border-radius: self.width / 2;
+        background: thumb.chosen ? Theme.accent : #00000066;
+        border-width: 1.5px;
+        border-color: thumb.chosen ? Theme.accent : #ffffffd9;
+        if thumb.chosen: Icon {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            icon-size: root.small ? 10px : 14px;
+            source: @image-url("../icons/check.svg");
+            tint: Theme.on-accent;
+        }
+        TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            clicked => { root.clicked(true, false); }
+        }
+    }
+
+    // A picked photo's ring, over the picture so the card's own edge never
+    // moves it.
     if thumb.chosen && !selected: Rectangle {
         x: -2px;
         y: root.reserve - 2px;
@@ -476,15 +507,6 @@ export component ThumbCell inherits Rectangle {
         height: picture-height + 4px;
         border-width: 1px;
         border-color: Theme.selection-ring;
-        background: transparent;
-    }
-    if focused: Rectangle {
-        x: 2px;
-        y: root.reserve + 2px;
-        width: parent.width - 4px;
-        height: picture-height - 4px;
-        border-width: 1px;
-        border-color: Theme.focus-ring;
         background: transparent;
     }
     // The selection: amber, 2 px, 2 px off the card's edge.

@@ -82,14 +82,31 @@ impl RowStore {
         })
     }
 
-    /// Put `thumbs` in as the rows, in place of what the store had. The
-    /// window is held to the new list's length and every cell is made
-    /// again; the grid says what it shows next as it lays the list out.
+    /// Put `thumbs` in as the rows, in place of what the store had. The same
+    /// frames with other marks change the cells whose marks they are; another
+    /// list holds the window to its length and makes every cell again, and the
+    /// grid says what it shows next as it lays the list out.
     pub fn set_rows(&self, thumbs: Vec<Thumb>) {
         let count = thumbs.len();
-        *self.rows.borrow_mut() = thumbs;
-        self.window.fit(count);
-        self.window.notify.reset();
+        let old = self.rows.replace(thumbs);
+        let (first, slots) = self.window();
+        let shown = first..first + slots;
+        let same = old.len() == count && {
+            let rows = self.rows.borrow();
+            shown.clone().all(|row| old[row].name == rows[row].name)
+        };
+        if !same {
+            self.window.fit(count);
+            self.window.notify.reset();
+            return;
+        }
+        let changed: Vec<usize> = {
+            let rows = self.rows.borrow();
+            shown.filter(|row| old[*row] != rows[*row]).collect()
+        };
+        for row in changed {
+            self.window.notify.row_changed(row % slots);
+        }
     }
 
     /// Give the grid cells for `wanted` rows from `first`, held to the

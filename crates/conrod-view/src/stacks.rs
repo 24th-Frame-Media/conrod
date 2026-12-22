@@ -666,6 +666,49 @@ pub fn scroll_top_for(
     None
 }
 
+/// [`scroll_top_for`] for a key press: the row lands with `peek` pixels of the
+/// rows before and after it in view, so a step never stops blind against the
+/// window's edge. A window with no room to spare gives up the peek first. The
+/// first and last rows go right to the end of the wall.
+pub fn scroll_top_for_step(
+    layout: &StackLayout,
+    index: usize,
+    scroll_top: f64,
+    view_h: f64,
+    peek: f64,
+) -> Option<f64> {
+    let row = index / layout.cols;
+    let top = layout.row_top(row);
+    let bottom = if layout.expanded_row == row as i64 {
+        layout.expanded_top + layout.expanded_h
+    } else {
+        top + layout.row_h
+    };
+    let spare = view_h - (bottom - top) - 2.0 * layout.pad;
+    if spare <= 0.0 {
+        return scroll_top_for(layout, index, scroll_top, view_h, layout.pad, 0.0);
+    }
+    let margin = layout.pad + peek.clamp(0.0, spare / 2.0);
+    let next = if top - margin < scroll_top {
+        (top - margin).max(0.0)
+    } else if bottom + margin > scroll_top + view_h {
+        (bottom + margin - view_h).min((layout.height() - view_h).max(0.0))
+    } else {
+        return None;
+    };
+    (next != scroll_top).then_some(next)
+}
+
+/// The whole rows that fit `view_h`, at least one: what Page Up and Page Down
+/// move by.
+pub fn page_rows(layout: &StackLayout, view_h: f64) -> usize {
+    let pitch = layout.row_h + layout.gap;
+    if pitch <= 0.0 {
+        return 1;
+    }
+    ((view_h - 2.0 * layout.pad + layout.gap) / pitch).floor().max(1.0) as usize
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1361,5 +1404,64 @@ mod tests {
             scroll_top_for(&layout, 0, 3000.0, 600.0, 10.0, 96.0),
             Some(0.0)
         );
+    }
+
+    fn wall(expanded_index: i64) -> StackLayout {
+        stack_layout(StackLayoutParams {
+            count: 98,
+            cols: 4,
+            row_h: 200.0,
+            gap: 20.0,
+            pad: 10.0,
+            expanded_index,
+            expanded_h: 180.0,
+        })
+    }
+
+    #[test]
+    fn a_key_keeps_a_peek_of_the_rows_either_side() {
+        let layout = wall(-1);
+        // Row 2 ends at 650: down past the fold, 60 px of row 3 show under it.
+        let down = scroll_top_for_step(&layout, 8, 0.0, 600.0, 60.0).unwrap();
+        assert_eq!(down, layout.row_top(2) + 200.0 + 70.0 - 600.0);
+        assert_eq!(scroll_top_for_step(&layout, 8, down, 600.0, 60.0), None);
+        // Back up one row at a time, the row above peeks the same way.
+        let up = scroll_top_for_step(&layout, 20, 1400.0, 600.0, 60.0).unwrap();
+        assert_eq!(up, layout.row_top(5) - 70.0);
+    }
+
+    #[test]
+    fn a_key_onto_the_first_or_last_row_reaches_the_end_of_the_wall() {
+        let layout = wall(-1);
+        assert_eq!(scroll_top_for_step(&layout, 1, 400.0, 600.0, 60.0), Some(0.0));
+        assert_eq!(scroll_top_for_step(&layout, 1, 0.0, 600.0, 60.0), None);
+        let end = layout.height() - 600.0;
+        assert_eq!(scroll_top_for_step(&layout, 97, 0.0, 600.0, 60.0), Some(end));
+        assert_eq!(scroll_top_for_step(&layout, 97, end, 600.0, 60.0), None);
+    }
+
+    #[test]
+    fn a_key_onto_an_open_stack_shows_its_tray_and_gives_up_the_peek_first() {
+        let open = wall(40);
+        let tray = open.expanded_top + open.expanded_h;
+        let at = scroll_top_for_step(&open, 40, 0.0, 600.0, 60.0).unwrap();
+        assert_eq!(at, tray + 70.0 - 600.0, "cover, tray and a peek");
+        // 430 px hold the cover and its tray with nothing to spare.
+        let tight = scroll_top_for_step(&open, 40, 0.0, 430.0, 60.0).unwrap();
+        assert!(tight <= open.row_top(10) && tight + 430.0 >= tray);
+        // A window too short for both keeps the tray, as a click does.
+        assert_eq!(
+            scroll_top_for_step(&open, 40, 0.0, 300.0, 60.0),
+            scroll_top_for(&open, 40, 0.0, 300.0, 10.0, 0.0)
+        );
+    }
+
+    #[test]
+    fn a_page_is_the_whole_rows_that_fit() {
+        let layout = wall(-1);
+        assert_eq!(page_rows(&layout, 700.0), 3);
+        assert_eq!(page_rows(&layout, 660.0), 3);
+        assert_eq!(page_rows(&layout, 659.0), 2);
+        assert_eq!(page_rows(&layout, 90.0), 1);
     }
 }

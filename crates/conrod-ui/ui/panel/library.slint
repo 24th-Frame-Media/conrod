@@ -16,7 +16,7 @@
 // this file is the page body alone. The global statistics sheet is L49b, so
 // the Statistics button only raises its callback here.
 
-import { AppState, Keys } from "../globals.slint";
+import { AppState, ChromeKeys, Keys } from "../globals.slint";
 import { Theme, ScrollBars } from "../theme.slint";
 import {
     Button, ButtonKind, EmptyState, Icon, Loading, LoadingSize, ScrollPane,
@@ -166,11 +166,12 @@ export global LibraryState {
     callback status-filter(string);
     callback card-opened(int);
     /// An arrow on the wall: its x and y steps (one of them 0). The
-    /// controller moves `focused-id`; the card it lands on takes the keys.
+    /// controller moves `focused-id`.
     callback card-nav(int, int);
-    /// A key the wall does not own, forwarded to the window's root hotkeys
-    /// (the grid's pattern: a sibling scope never hears a rejection).
-    callback forward-key(string, bool, bool, bool, bool);
+    /// Home and End: the first card or the last. Page Up and Down: as many
+    /// rows as the pane shows.
+    callback card-jump(bool);
+    callback card-page(int);
     callback primary-picked(int);
     callback menu-picked(int, string);
     /// L49b's sheet opens from here; the shell forwards the callback.
@@ -313,8 +314,7 @@ component CardAction inherits Rectangle {
     accessible-action-default => { root.clicked(); }
     Text {
         accessible-role: none;
-        x: 2px;
-        width: parent.width - 4px;
+        width: 100%;
         height: 100%;
         text: root.text + " ›";
         color: ta.has-hover || fs.has-focus ? Theme.text : Theme.text-secondary;
@@ -329,14 +329,14 @@ component CardAction inherits Rectangle {
                 root.clicked();
                 return accept;
             }
-            return reject;
+            return ChromeKeys.pass(e);
         }
     }
     ta := TipArea {
         words: root.hint;
         mouse-cursor: MouseCursor.pointer;
         clicked => {
-            fs.focus();
+            if (!ChromeKeys.to-wall()) { fs.focus(); }
             root.clicked();
         }
     }
@@ -356,50 +356,28 @@ component AlbumCard inherits Rectangle {
     // Every card in a row is the same height, as a CSS grid row is.
     height: root.card-height;
     preferred-height: root.card-height;
-    // React's `.lib-card:focus-visible` outline: the keyboard's ring around the
-    // whole card. It follows the controller's focused card as well as this
-    // card's own scope, so the ring survives the menu's redraw pass.
-    border-width: fs.has-focus || LibraryState.focused-id == root.card.id ? 2px : 0px;
-    border-color: Theme.accent;
-    border-radius: Theme.radius-md;
     background: transparent;
     property <bool> menu-open: LibraryState.menu-for == root.card.id;
-    // The keyboard landed on this card (an arrow, worked out by the
-    // controller): take its keys, or the arrows would die on the page scope.
-    property <bool> kb-focused: LibraryState.focused-id == root.card.id;
-    changed kb-focused => {
-        if (self.kb-focused) {
-            fs.focus();
-        }
+
+    // The wall's cursor (the page's scope has the keys): a ring off the card's
+    // edge, clear of its picture and its words.
+    if LibraryState.focused-id == root.card.id: Rectangle {
+        x: -7px;
+        y: -7px;
+        width: parent.width + 14px;
+        height: parent.height + 14px;
+        border-width: 2px;
+        border-color: Theme.accent;
+        border-radius: Theme.radius-lg;
     }
 
-    // The card's own press and keys sit behind the body, so the primary
-    // action, the overflow and the menu rows take their own presses first.
-    // Arrows move the wall's focus (the controller answers where to), Enter
-    // and Space open, and anything else goes on to the window's hotkeys.
-    fs := FocusScope {
-        key-pressed(e) => {
-            if (e.text == Key.RightArrow) { LibraryState.card-nav(1, 0); return accept; }
-            if (e.text == Key.LeftArrow) { LibraryState.card-nav(-1, 0); return accept; }
-            if (e.text == Key.DownArrow) { LibraryState.card-nav(0, 1); return accept; }
-            if (e.text == Key.UpArrow) { LibraryState.card-nav(0, -1); return accept; }
-            if (e.text == " " || e.text == Key.Return) {
-                root.opened(root.card.id);
-                return accept;
-            }
-            LibraryState.forward-key(e.text, e.modifiers.control || e.modifiers.meta,
-                                      e.modifiers.shift, e.modifiers.alt, e.repeat);
-            return accept;
-        }
-    }
+    // The card's own press sits behind the body, so the primary action, the
+    // overflow and the menu rows take their own presses first.
     ta := TouchArea {
         width: 100%;
         height: 100%;
         mouse-cursor: MouseCursor.pointer;
-        clicked => {
-            fs.focus();
-            root.opened(root.card.id);
-        }
+        clicked => { root.opened(root.card.id); }
     }
 
     shot := Rectangle {
@@ -551,10 +529,7 @@ component AlbumCard inherits Rectangle {
         height: 18px;
         words: root.card.root-path;
         mouse-cursor: MouseCursor.pointer;
-        clicked => {
-            fs.focus();
-            root.opened(root.card.id);
-        }
+        clicked => { root.opened(root.card.id); }
     }
     Text {
         accessible-role: none;
@@ -796,6 +771,7 @@ component ScreenBar inherits Rectangle {
                 width: LibraryState.cramped ? 130px : LibraryState.narrow ? 170px : 220px;
                 label: @tr("Search albums");
                 placeholder-text: @tr("Search albums");
+                searches: true;
                 text <=> LibraryState.search;
                 edited(words) => { LibraryState.search-edited(words); }
             }
@@ -965,22 +941,19 @@ export component LibraryPage inherits Rectangle {
                 LibraryState.menu-for = -1;
                 return accept;
             }
-            LibraryState.forward-key(e.text, e.modifiers.control || e.modifiers.meta,
-                                      e.modifiers.shift, e.modifiers.alt, e.repeat);
-            return accept;
+            return ChromeKeys.pass(e);
         }
     }
 
-    // The wall's keys before any card holds them: the first arrow enters
-    // the wall (the controller lands it on the first card, or keeps the
-    // card it is on), and Enter or Space opens the focused card. Focused
-    // whenever the library page opens with albums and once at start-up
-    // when the controller bumps `keys-grab` (the shell hands the window's
-    // keys to its root scope after this page is first published, and the
-    // controller's grab is sheet-aware, so it never steals from a dialog
-    // the page raises during start-up). A click into a card, the search
-    // field or a bar control takes the keys from here in the usual way.
-    // Anything else is forwarded to the window's hotkeys.
+    /// The window's keys come to the wall (`take_hotkeys` in `app.slint`).
+    public function take-keys() { page-keys.focus(); }
+
+    // The wall's keys: the arrows move its cursor (the first one enters at
+    // the first card), Enter or Space opens the card it is on, and anything
+    // else is the window's. Focused whenever the library page opens with
+    // albums, and once at start-up when the controller bumps `keys-grab` (the
+    // window's first hand-over comes before the albums do; the grab is
+    // sheet-aware, so it never steals from a dialog raised during start-up).
     property <string> page-now: AppState.page;
     property <int> grab-now: LibraryState.keys-grab;
     changed page-now => {
@@ -1004,13 +977,15 @@ export component LibraryPage inherits Rectangle {
             if (e.text == Key.LeftArrow) { LibraryState.card-nav(-1, 0); return accept; }
             if (e.text == Key.DownArrow) { LibraryState.card-nav(0, 1); return accept; }
             if (e.text == Key.UpArrow) { LibraryState.card-nav(0, -1); return accept; }
+            if (e.text == Key.Home) { LibraryState.card-jump(false); return accept; }
+            if (e.text == Key.End) { LibraryState.card-jump(true); return accept; }
+            if (e.text == Key.PageUp) { LibraryState.card-page(-1); return accept; }
+            if (e.text == Key.PageDown) { LibraryState.card-page(1); return accept; }
             if ((e.text == " " || e.text == Key.Return) && LibraryState.focused-id != -1) {
                 LibraryState.card-opened(LibraryState.focused-id);
                 return accept;
             }
-            LibraryState.forward-key(e.text, e.modifiers.control || e.modifiers.meta,
-                                      e.modifiers.shift, e.modifiers.alt, e.repeat);
-            return accept;
+            return ChromeKeys.pass(e);
         }
     }
 

@@ -31,14 +31,13 @@ export global GridState {
     in-out property <length> max-scroll: 0px;
     /// The current frame's row, -1 for none.
     in-out property <int> selected: -1;
-    /// The keyboard's row, -1 for none.
-    in-out property <int> focused: -1;
     /// Moves whenever the layout's inputs do, so every `place` binding
     /// asks again: the cell size, the columns, the count, the shapes.
     in-out property <int> shape: 0;
     in-out property <length> viewport-width: 1000px;
     in-out property <length> viewport-height: 800px;
-    /// Multi-select mode (S): a plain click toggles instead of opening.
+    /// Select mode: a click picks a photo or lets it go, and every cell shows
+    /// its mark. Off, a click only goes to the photo.
     in-out property <bool> selecting: false;
     in-out property <bool> bar-awake: false;
 
@@ -64,7 +63,7 @@ export global GridState {
     callback page(int, bool);
     /// The + and - keys: a cell-size step.
     callback size-step(int);
-    /// S: in or out of multi-select.
+    /// S: the current photo in or out of the picks.
     callback toggle-selecting();
     /// Ctrl+A: every frame in the current filter, in multi-select.
     callback select-all();
@@ -101,9 +100,9 @@ export component PhotoGrid inherits Rectangle {
     changed width => { GridState.resized(self.width, self.height); }
     changed height => { GridState.resized(self.width, self.height); }
 
-    // The sheet's keys, as React's useHotkeys has them for the grid:
-    // arrows move, Home and End jump, PageUp and PageDown page, Shift
-    // extends the selection, S toggles multi-select, + and - size the cells.
+    // The sheet's keys: arrows move, Home and End jump, PageUp and PageDown
+    // page, Shift picks along the way, S picks the photo they are on, + and -
+    // size the cells.
     keys := FocusScope {
         key-pressed(e) => {
             if (e.text == Key.RightArrow) { GridState.arrow(1, 0, e.modifiers.shift); return accept; }
@@ -157,7 +156,7 @@ export component PhotoGrid inherits Rectangle {
             picture-height: p.pic;
             thumb: c.thumb;
             selected: c.row == GridState.selected;
-            focused: c.row == GridState.focused;
+            picking: GridState.selecting;
             clicked(ctrl, shift) => {
                 keys.focus();
                 GridState.frame-clicked(c.row, ctrl, shift);

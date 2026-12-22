@@ -176,13 +176,15 @@ pub fn grid_group_card_width(content_width: f64, cell: i64, gap: f64, _group_len
 /// (attention first, then ready, as drawn) with each group's column count.
 /// Left and right step through the flattened wall and stop at its ends.
 /// Down and up move by rows within the group and cross into the next or
-/// previous group at the same column (clamped to that group's last card).
+/// previous group at the same column (clamped to a short row's last card);
+/// `column` is the one a run of them keeps to, past the short rows on its way.
 /// With no current card (or a stale id) any arrow enters at the first card.
 /// `None` when the wall holds no album.
 pub fn card_nav_target(
     groups: &[&[i64]],
     columns: &[usize],
     current: i64,
+    column: Option<usize>,
     dx: i32,
     dy: i32,
 ) -> Option<i64> {
@@ -202,24 +204,14 @@ pub fn card_nav_target(
     if dy == 0 {
         return Some(flat[at]);
     }
-    // The current card's group, row and column.
-    let mut base = 0usize;
-    let mut group_at = 0usize;
-    let mut index = 0usize;
-    for (g, group) in groups.iter().enumerate() {
-        if at < base + group.len() {
-            group_at = g;
-            index = at - base;
-            break;
-        }
-        base += group.len();
-    }
+    let (group_at, row, own) = card_place(groups, columns, current)?;
     let cols_here = columns.get(group_at).copied().unwrap_or(1).max(1);
-    let col = index % cols_here;
+    let col = column.unwrap_or(own);
+    let here = groups[group_at];
+    let in_row = |row: usize| here[(row * cols_here + col.min(cols_here - 1)).min(here.len() - 1)];
     if dy > 0 {
-        let below = index + cols_here;
-        if below < groups[group_at].len() {
-            return Some(groups[group_at][below]);
+        if row < (here.len() - 1) / cols_here {
+            return Some(in_row(row + 1));
         }
         // Cross into the next non-empty group at the same column.
         for next in (group_at + 1)..groups.len() {
@@ -230,8 +222,8 @@ pub fn card_nav_target(
         }
         Some(flat[at])
     } else {
-        if index >= cols_here {
-            return Some(groups[group_at][index - cols_here]);
+        if row > 0 {
+            return Some(in_row(row - 1));
         }
         // Cross into the previous non-empty group's last row, same column.
         for prev in (0..group_at).rev() {
@@ -241,11 +233,20 @@ pub fn card_nav_target(
             }
             let cols_prev = columns.get(prev).copied().unwrap_or(1).max(1);
             let last_row = (group.len() - 1) / cols_prev;
-            let target = (last_row * cols_prev + col).min(group.len() - 1);
+            let target = (last_row * cols_prev + col.min(cols_prev - 1)).min(group.len() - 1);
             return Some(group[target]);
         }
         Some(flat[at])
     }
+}
+
+/// One album card's group, row and column on the wall.
+pub fn card_place(groups: &[&[i64]], columns: &[usize], id: i64) -> Option<(usize, usize, usize)> {
+    groups.iter().enumerate().find_map(|(group_at, group)| {
+        let at = group.iter().position(|card| *card == id)?;
+        let cols = columns.get(group_at).copied().unwrap_or(1).max(1);
+        Some((group_at, at / cols, at % cols))
+    })
 }
 
 /// How far the scrolled column must move to reveal a card, scrolling just
@@ -1457,29 +1458,36 @@ mod tests {
         let groups: &[&[i64]] = &[attention, ready];
         let cols = &[2usize, 2];
         // Any arrow enters at the first card.
-        assert_eq!(card_nav_target(&groups, cols, -1, 0, 1), Some(3));
-        assert_eq!(card_nav_target(&groups, cols, 99, 1, 0), Some(3));
+        assert_eq!(card_nav_target(&groups, cols, -1, None, 0, 1), Some(3));
+        assert_eq!(card_nav_target(&groups, cols, 99, None, 1, 0), Some(3));
         // Down crosses into the next group at the same column.
-        assert_eq!(card_nav_target(&groups, cols, 3, 0, 1), Some(1));
-        assert_eq!(card_nav_target(&groups, cols, 4, 0, 1), Some(2));
+        assert_eq!(card_nav_target(&groups, cols, 3, None, 0, 1), Some(1));
+        assert_eq!(card_nav_target(&groups, cols, 4, None, 0, 1), Some(2));
         // Up crosses back at the same column, into the last row there.
-        assert_eq!(card_nav_target(&groups, cols, 1, 0, -1), Some(3));
-        assert_eq!(card_nav_target(&groups, cols, 2, 0, -1), Some(4));
+        assert_eq!(card_nav_target(&groups, cols, 1, None, 0, -1), Some(3));
+        assert_eq!(card_nav_target(&groups, cols, 2, None, 0, -1), Some(4));
         // Left and right walk the flattened wall and stop at the ends.
-        assert_eq!(card_nav_target(&groups, cols, 4, 1, 0), Some(1));
-        assert_eq!(card_nav_target(&groups, cols, 1, -1, 0), Some(4));
-        assert_eq!(card_nav_target(&groups, cols, 3, -1, 0), Some(3));
-        assert_eq!(card_nav_target(&groups, cols, 2, 1, 0), Some(2));
+        assert_eq!(card_nav_target(&groups, cols, 4, None, 1, 0), Some(1));
+        assert_eq!(card_nav_target(&groups, cols, 1, None, -1, 0), Some(4));
+        assert_eq!(card_nav_target(&groups, cols, 3, None, -1, 0), Some(3));
+        assert_eq!(card_nav_target(&groups, cols, 2, None, 1, 0), Some(2));
         // Down and up within a taller group move by its rows.
         let tall: &[i64] = &[10, 11, 12, 13, 14];
         let tall_groups: &[&[i64]] = &[tall, ready];
-        assert_eq!(card_nav_target(tall_groups, &[2, 2], 11, 0, 1), Some(13));
-        assert_eq!(card_nav_target(tall_groups, &[2, 2], 13, 0, -1), Some(11));
+        assert_eq!(card_nav_target(tall_groups, &[2, 2], 11, None, 0, 1), Some(13));
+        assert_eq!(card_nav_target(tall_groups, &[2, 2], 13, None, 0, -1), Some(11));
         // From the short last row, down crosses at the same column.
-        assert_eq!(card_nav_target(tall_groups, &[2, 2], 14, 0, 1), Some(1));
+        assert_eq!(card_nav_target(tall_groups, &[2, 2], 14, None, 0, 1), Some(1));
+        // A card over the gap of a short last row goes down to its last card,
+        // not past it, and a run of steps comes out in the column it began in.
+        assert_eq!(card_nav_target(tall_groups, &[2, 2], 13, None, 0, 1), Some(14));
+        assert_eq!(card_nav_target(tall_groups, &[2, 2], 14, Some(1), 0, 1), Some(2));
+        assert_eq!(card_nav_target(tall_groups, &[2, 2], 14, Some(1), 0, -1), Some(13));
+        assert_eq!(card_place(tall_groups, &[2, 2], 13), Some((0, 1, 1)));
+        assert_eq!(card_place(tall_groups, &[2, 2], 99), None);
         // An empty wall has nowhere to land.
         let empty: &[&[i64]] = &[&[], &[]];
-        assert_eq!(card_nav_target(empty, &[2, 2], -1, 0, 1), None);
+        assert_eq!(card_nav_target(empty, &[2, 2], -1, None, 0, 1), None);
     }
 
     #[test]

@@ -369,6 +369,21 @@ struct Inner {
     generation: u64,
 }
 
+impl Inner {
+    /// Where a press zooms, in stage pixels: at the pointer, or for a key with
+    /// the pointer elsewhere (below 0) in the middle of the frame's first box,
+    /// its subject, else of the stage.
+    fn zoom_point(&self, x: f64, y: f64) -> (f64, f64) {
+        if x >= 0.0 {
+            return (x, y);
+        }
+        let middle = [0.0, 0.0, 1.0, 1.0];
+        let subject = self.boxes.first().map_or(middle, |subject| subject.frac);
+        let (left, top, width, height) = self.zoom.box_rect(subject);
+        (left + width / 2.0, top + height / 2.0)
+    }
+}
+
 /// The state shared by the window's callbacks and the decoders' deliveries.
 type Shared = Arc<Mutex<Inner>>;
 
@@ -1692,7 +1707,11 @@ fn install_inner(app: &App, demo_frames: Option<usize>, zoom_preset: Option<&str
         app.global::<LoupeState>().on_toggle_zoom(move |x, y| {
             wake();
             let Some(app) = weak.upgrade() else { return };
-            lock(&shared).zoom.toggle((x as f64, y as f64));
+            {
+                let mut inner = lock(&shared);
+                let at = inner.zoom_point(x as f64, y as f64);
+                inner.zoom.toggle(at);
+            }
             app.global::<LoupeState>().set_animate(true);
             apply(&app, &shared);
         });

@@ -3,11 +3,16 @@
 //!
 //! `ui/panel/stack-grid.slint` draws what this fills: the cards of the virtual
 //! stack grid, placed by `conrod_view::stacks`, the expanded drawer under its
-//! row, and the burst strip in shooting order. Every React rule of the stacks
-//! view lives here: the keeper concept (`keepers_of`), the engine's suggestion
-//! (`suggestion_sizes`), the soft bursts, the cross-stack arrows
-//! (`conrod_view::navigation`), Tab between bursts, Enter to expand, Escape to
-//! close, and B / Shift+B for the drawer's two bulk actions.
+//! row, and the burst strip in shooting order. The rules of the stacks view
+//! live here: the keeper concept (`keepers_of`), the engine's suggestion
+//! (`suggestion_sizes`), the soft bursts, and B / Shift+B for the drawer's two
+//! bulk actions.
+//!
+//! The keys read the wall as it is drawn. With every drawer shut the arrows
+//! move between cards, left and right along the rows, up and down the columns.
+//! Enter opens a burst; then left and right walk its frames and on into the
+//! next burst, up shuts the drawer, and down leaves for the row under it.
+//! [`StacksCtl::place`] is the one way the cursor moves, whoever asks.
 //!
 //! Thumbnails come from [`ThumbService`]: the cards in the window first, the
 //! open strip behind them. Delivery runs on the decoder threads, crosses a
@@ -23,6 +28,7 @@ use conrod_view::composition::{
     composition_labels, pan_comparison, relative_cleaner, stack_clutter,
 };
 use conrod_view::decisions::low_star_badge;
+use conrod_view::grid;
 use conrod_view::i18n::{t, tx};
 use conrod_view::navigation::{self, Direction, NavStack, StepTarget};
 use conrod_view::review::{self, ReviewFrameFacts};
@@ -46,8 +52,16 @@ const GAP: f32 = 16.0;
 const MIN_W: f32 = 230.0;
 /// The room above every card's picture for a burst's paper edges.
 const RESERVE: f32 = 10.0;
-/// The drawer's floor; its content can want more.
-const EXPANDED_H: f32 = 320.0;
+/// The drawer's padding, and the room between its rows and its frames.
+const DRAWER_PAD: f32 = 12.0;
+const DRAWER_GAP: f32 = 8.0;
+/// A frame's name, note and decision pill, under its picture
+/// (`BurstFilmstrip.item-height`).
+const CAPTION: f32 = 36.0;
+/// How much larger than its card the drawer draws a frame, given the room.
+const ENLARGE: f32 = 1.6;
+/// How much of the next row a key keeps in view, as a share of a card.
+const PEEK: f32 = 0.35;
 
 /// How often the controller looks for landed pictures.
 const TICK: Duration = Duration::from_millis(33);
@@ -70,6 +84,15 @@ fn inactive_card() -> StackCardData {
     };
     data.thumb.failed = true;
     data
+}
+
+/// How far the wall may scroll to show the card the cursor lands on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Reveal {
+    /// Only what the card needs: a click must not move what is under it.
+    Least,
+    /// With a peek of the next row: a key's step.
+    Peek,
 }
 
 /// One layout's inputs: the cache key of [`StackLayout`].
@@ -95,7 +118,16 @@ pub struct StacksCtl {
     images: RefCell<HashMap<i64, Image>>,
     selected: Cell<i64>,
     expanded: RefCell<Option<String>>,
-    expanded_height: Cell<f32>,
+    /// The keys walk frames, not cards: a burst was opened by hand, and the
+    /// next one opens in its turn, across the lone frames between them. A
+    /// drawer the wall opened by itself, to show the frame Review went to,
+    /// is not a walk until an arrow moves inside it.
+    walking: Cell<bool>,
+    /// The column ↑ and ↓ keep to, past a short last row.
+    column: Cell<Option<usize>>,
+    /// Another view is on screen: the cursor follows, and nothing is laid out
+    /// or decoded.
+    hidden: Cell<bool>,
     /// The least card width: the toolbar cell size on Review (React's
     /// `minW={cell}`), the component's own 230 px on the demo page.
     min_w: Cell<f32>,
@@ -116,8 +148,9 @@ pub struct StacksCtl {
     events: crossbeam_channel::Receiver<ThumbEvent>,
     /// The decode tickets of frames waiting for a picture.
     held: RefCell<HashMap<i64, Pending>>,
-    /// What was asked for already: a rebuild asks only for the new.
-    asked: RefCell<HashSet<i64>>,
+    /// The size each picture was last asked for at: a rebuild asks only for
+    /// the new, and for those a card now draws larger.
+    asked: RefCell<HashMap<i64, u32>>,
     tries: RefCell<HashMap<i64, u32>>,
     retry_at: RefCell<HashMap<i64, Instant>>,
     generation: Cell<u64>,
@@ -197,8 +230,10 @@ impl StacksCtl {
             strip_ids: RefCell::new(Vec::new()),
             images: RefCell::new(HashMap::new()),
             selected: Cell::new(selected),
+            walking: Cell::new(expanded.is_some()),
+            column: Cell::new(None),
+            hidden: Cell::new(false),
             expanded: RefCell::new(expanded),
-            expanded_height: Cell::new(EXPANDED_H),
             min_w: Cell::new(MIN_W),
             width: Cell::new(0.0),
             height: Cell::new(0.0),
@@ -214,7 +249,7 @@ impl StacksCtl {
             thumbs,
             events,
             held: RefCell::new(HashMap::new()),
-            asked: RefCell::new(HashSet::new()),
+            asked: RefCell::new(HashMap::new()),
             tries: RefCell::new(HashMap::new()),
             retry_at: RefCell::new(HashMap::new()),
             generation: Cell::new(0),
@@ -233,10 +268,10 @@ impl StacksCtl {
         state.set_cards(ModelRc::new(ctl.cards.clone()));
         state.set_strip(ModelRc::new(ctl.strip.clone()));
         state.set_strip_notes(ModelRc::new(ctl.notes.clone()));
-        state.on_bar_length(|height, far| conrod_view::grid::bar_length(height, far));
-        state.on_bar_offset(|height, far, at| conrod_view::grid::bar_offset(height, far, at));
+        state.on_bar_length(|height, far| grid::bar_length(height, far));
+        state.on_bar_offset(|height, far, at| grid::bar_offset(height, far, at));
         state.on_bar_drag(|height, far, from, by| {
-            conrod_view::grid::bar_drag(height, far, from, by)
+            grid::bar_drag(height, far, from, by)
         });
         {
             let ctl = ctl.clone();
@@ -272,7 +307,19 @@ impl StacksCtl {
         }
         {
             let ctl = ctl.clone();
+            state.on_row_step(move |delta| ctl.row_step(delta));
+        }
+        {
+            let ctl = ctl.clone();
             state.on_burst_step(move |delta| ctl.burst_step(delta));
+        }
+        {
+            let ctl = ctl.clone();
+            state.on_jump(move |end| ctl.jump(end));
+        }
+        {
+            let ctl = ctl.clone();
+            state.on_page(move |dir| ctl.page(dir));
         }
         {
             let ctl = ctl.clone();
@@ -301,10 +348,6 @@ impl StacksCtl {
         {
             let ctl = ctl.clone();
             state.on_strip_decided(move |index, keep| ctl.decide_strip(index, keep));
-        }
-        {
-            let ctl = ctl.clone();
-            state.on_expanded_measured(move |height| ctl.expanded_measured(height));
         }
         // A key the stacks do not own (stars, undo, `?`, F8) goes to the
         // window's root hotkeys, so a click into the stacks cannot silence
@@ -351,7 +394,10 @@ impl StacksCtl {
         state.set_card_width(card_width);
         state.set_card_height(self.card_height(card_width));
         state.set_reserve(RESERVE);
-        state.set_strip_item_width(card_width);
+        let (frame_width, drawer_height) = self.drawer(card_width);
+        state.set_strip_item_width(frame_width);
+        state.set_expanded_height(drawer_height);
+        state.set_open(self.expanded_stack().is_some());
         if self.expanded_stack().is_none() {
             state.set_expanded_card_x(0.0);
             state.set_expanded_card_w(0.0);
@@ -369,6 +415,36 @@ impl StacksCtl {
         ((width * 2.0) / 3.0).round() + RESERVE
     }
 
+    /// The open burst's drawer: the width of its frames and its own height,
+    /// worked out here so the wall is laid out once, never measured and moved.
+    ///
+    /// The frames are as large as lets the whole burst show at once, with the
+    /// cover still in view above it, from a card's own width up.
+    fn drawer(&self, card_width: f32) -> (f32, f32) {
+        let frames = match self.expanded_stack() {
+            Some(index) => self.stacks.borrow()[index].frames.len() as f32,
+            None => return (card_width, 0.0),
+        };
+        let (head, band) = self.app.upgrade().map_or((0.0, 0.0), |app| {
+            let theme = app.global::<crate::Theme>();
+            (theme.get_control_height(), theme.get_scrollbar_band())
+        });
+        let chrome = 2.0 * DRAWER_PAD + head + DRAWER_GAP + CAPTION;
+        let room = (self.width.get() - 2.0 * DRAWER_PAD).max(1.0);
+        let whole = (room - DRAWER_GAP * (frames - 1.0)) / frames;
+        let tall = self.height.get() - self.card_height(card_width) - GAP - 2.0 * PAD - chrome;
+        let width = (card_width * ENLARGE)
+            .min(grid::MAX_RENDER as f32)
+            .min(whole)
+            .min(tall * 1.5)
+            .floor()
+            .max(card_width)
+            .min(room);
+        let over = frames * (width + DRAWER_GAP) - DRAWER_GAP > room + 0.5;
+        let band = if over { DRAWER_GAP + band } else { 0.0 };
+        (width, chrome + width / 1.5 + band)
+    }
+
     /// The layout at the current width, count and drawer height.
     fn layout(&self) -> Rc<StackLayout> {
         let width = self.width.get();
@@ -381,7 +457,7 @@ impl StacksCtl {
             .expanded_stack()
             .map(|index| index as i64)
             .unwrap_or(-1);
-        let expanded_h = self.expanded_height.get();
+        let expanded_h = self.drawer(card_width).1;
         let key: LayoutKey = (
             width.to_bits(),
             count as i32,
@@ -414,9 +490,68 @@ impl StacksCtl {
         if self.width.get() == width && self.height.get() == height {
             return;
         }
+        let anchor = self.anchor();
         self.width.set(width);
         self.height.set(height);
-        self.settle_at(self.expanded_stack());
+        self.settle_on(anchor);
+    }
+
+    /// Whether there is a wall to lay out: its size is known and it shows.
+    fn on_screen(&self) -> bool {
+        !self.hidden.get() && self.width.get() > 0.0 && self.height.get() > 0.0
+    }
+
+    /// Whether another view is on screen. A hidden wall keeps its cursor and
+    /// nothing more: Review feeds it again (`reload_with`) when it comes back.
+    pub fn set_hidden(&self, hidden: bool) {
+        if self.hidden.replace(hidden) != hidden && hidden {
+            self.drop_requests();
+        }
+    }
+
+    /// Let go of every picture still being waited for.
+    fn drop_requests(&self) {
+        self.generation.set(self.generation.get() + 1);
+        self.thumbs.cancel_below(self.generation.get());
+        let dropped = std::mem::take(&mut *self.held.borrow_mut());
+        self.asked.borrow_mut().retain(|id, _| !dropped.contains_key(id));
+        self.tries.borrow_mut().clear();
+        self.retry_at.borrow_mut().clear();
+    }
+
+    /// The card a change of size keeps where it is: the cursor's while its row
+    /// is on screen, else the first whole row's. With it, how far down the
+    /// view its row starts.
+    fn anchor(&self) -> Option<(usize, f32)> {
+        if !self.on_screen() {
+            return None;
+        }
+        let layout = self.layout();
+        let cols = layout.cols.max(1);
+        let offset = |index: usize| layout.row_top(index / cols) as f32 - self.scroll.get();
+        let seen = |index: &usize| {
+            let at = offset(*index);
+            at > -(layout.row_h as f32) && at < self.height.get()
+        };
+        self.here()
+            .filter(seen)
+            .or_else(|| (0..self.stacks.borrow().len()).step_by(cols).find(|index| offset(*index) >= 0.0))
+            .map(|index| (index, offset(index)))
+    }
+
+    /// Lay out again after a change of size, the anchored card left where it
+    /// was as far as the wall allows.
+    fn settle_on(&self, anchor: Option<(usize, f32)>) {
+        if !self.on_screen() {
+            return;
+        }
+        let Some((index, offset)) = anchor else {
+            self.settle_at(self.expanded_stack());
+            return;
+        };
+        let layout = self.layout();
+        self.scroll.set(layout.row_top(index / layout.cols.max(1)) as f32 - offset);
+        self.settle_at(Some(index));
     }
 
     /// Recompute the layout from the current scroll, and draw it.
@@ -427,7 +562,7 @@ impl StacksCtl {
     // Only explicit navigation or a geometry change should reveal a stack.
     // Ordinary model refreshes keep the user's scroll position.
     fn settle_at(&self, target: Option<usize>) {
-        if self.width.get() <= 0.0 || self.height.get() <= 0.0 {
+        if !self.on_screen() {
             return;
         }
         let layout = self.layout();
@@ -456,6 +591,12 @@ impl StacksCtl {
             1,
         );
         let count = self.stacks.borrow().len();
+        let had = self.cards_window.get();
+        if had.0 != first && had.1 > 0 {
+            // The wall has left the rows the older requests were for: the
+            // decoders take the rows it is on first.
+            self.drop_requests();
+        }
         if count == 0 {
             if self.cards.row_count() != 0 {
                 self.cards.set_vec(Vec::new());
@@ -623,7 +764,12 @@ impl StacksCtl {
             let lead_fact = facts.get(&stack.lead.id);
             let name = review::filename(&stack.lead.path).to_string();
             let colour = thumb.chips.colour.to_string();
-            let tip = format!("{name} · {}", self.subtitle_of(stack));
+            // The open drawer says all of it, right under the pointer.
+            let tip = if self.expanded.borrow().as_deref() == Some(stack.key.as_str()) {
+                String::new()
+            } else {
+                format!("{name} · {}", self.subtitle_of(stack))
+            };
             thumb.card = card_meta::burst(
                 &card_meta::Common {
                     name: &name,
@@ -675,7 +821,7 @@ impl StacksCtl {
             },
             culled_text: if !single && culled > 0 && culled < stack.frames.len() {
                 t(
-                    "Culled {culled}/{count}",
+                    "{culled} of {count} rejected",
                     Some(&[
                         ("culled", culled.to_string()),
                         ("count", stack.frames.len().to_string()),
@@ -774,7 +920,7 @@ impl StacksCtl {
         let top = layout.expanded_top as f32 - self.scroll.get();
         let expanded = self.expanded_stack();
         let shown = expanded.is_some()
-            && top + self.expanded_height.get() > -200.0
+            && top + layout.expanded_h as f32 > -200.0
             && top < self.height.get() + 200.0;
         state.set_expanded_top(top);
         state.set_expanded_shown(shown);
@@ -824,8 +970,8 @@ impl StacksCtl {
         } else {
             pan_comparison(Some(&stack.frames)).map(|(id, _)| id)
         };
-        let keepers = self.keepers.borrow().clone();
-        let ranks = self.ranks.borrow().clone();
+        let keepers = self.keepers.borrow();
+        let ranks = self.ranks.borrow();
         let images = self.images.borrow();
         let mut frames = Vec::new();
         let mut notes = Vec::new();
@@ -867,7 +1013,7 @@ impl StacksCtl {
                 burst_count: 0,
                 burst_start: false,
                 id: frame.id as i32,
-                name: review::filename(&frame.path).into(),
+                name: review::frame_number(&frame.path).into(),
                 image: images.get(&frame.id).cloned().unwrap_or_default(),
                 failed: self.rows.borrow().get(&frame.id).is_some_and(|row| row.thumb.failed),
                 kept,
@@ -879,23 +1025,63 @@ impl StacksCtl {
             });
             notes.push(words.join(" · ").into());
         }
+        drop((keepers, ranks, images));
         self.strip_ids.borrow_mut().clone_from(&ids);
-        self.strip.set_vec(frames);
-        self.notes.set_vec(notes);
+        fill(&self.strip, frames);
+        fill(&self.notes, notes);
+        state.set_drawer_title(self.title_of(&stack).into());
+        state.set_drawer_note(self.tally(&stack).into());
         let selected = ids
             .iter()
             .position(|id| *id == self.selected.get())
             .unwrap_or(0);
         state.set_strip_selected(selected as i32);
-        for id in &ids {
-            self.request_thumb(*id, self.card_width(layout), MARGIN);
-        }
-        state.set_expanded_shown(true);
+        self.request_strip_pictures(layout);
     }
 
-    /// Ask for a frame's picture unless it has one, failed, or waits.
+    /// The pictures of the open burst's frames, at the size the drawer draws.
+    fn request_strip_pictures(&self, layout: &StackLayout) {
+        let ids = self.strip_ids.borrow().clone();
+        if ids.is_empty() {
+            return;
+        }
+        let width = self.drawer(self.card_width(layout)).0;
+        for id in ids {
+            self.request_thumb(id, width, VISIBLE);
+        }
+    }
+
+    /// The drawer's line: how many frames, and how far their choosing is.
+    fn tally(&self, stack: &Stack) -> String {
+        let total = stack.frames.len();
+        let kept = stack.frames.iter().filter(|frame| frame.picked != 0).count();
+        let set_aside = stack
+            .frames
+            .iter()
+            .filter(|frame| frame.picked == 0 && self.culled(frame))
+            .count();
+        let left = total - kept - set_aside;
+        let count = |words: &str, n: usize| {
+            (n > 0).then(|| t(words, Some(&[("n", n.to_string())]), None))
+        };
+        [
+            count("{n} photos", total),
+            count("{n} kept", kept),
+            count("{n} rejected", set_aside),
+            // A keeper settles the burst: what is left is no longer to do.
+            count("{n} to decide", left).filter(|_| kept == 0),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" · ")
+    }
+
+    /// Ask for a frame's picture, once at each size it is drawn at.
     fn request_thumb(&self, id: i64, width: f32, priority: u8) {
-        if self.images.borrow().contains_key(&id) || self.held.borrow().contains_key(&id) {
+        let px = grid::render_size(width);
+        let asked = self.asked.borrow().get(&id).copied();
+        if asked.is_some_and(|asked| !grid::asks_again(asked, px)) {
             return;
         }
         let Some(path) = self
@@ -906,17 +1092,10 @@ impl StacksCtl {
         else {
             return;
         };
-        if !self.asked.borrow_mut().insert(id) {
-            return;
-        }
+        self.asked.borrow_mut().insert(id, px);
         self.held.borrow_mut().insert(id, Pending::new());
-        self.thumbs.request(
-            id,
-            path,
-            conrod_view::grid::render_size(width),
-            priority,
-            self.generation.get(),
-        );
+        self.thumbs
+            .request(id, path, px, priority, self.generation.get());
     }
 
     pub(super) fn cached_thumb(&self, id: i64) -> Option<Image> {
@@ -1005,12 +1184,20 @@ impl StacksCtl {
         match event {
             ThumbEvent::Ready {
                 id,
+                px,
                 generation,
                 picture,
                 pending,
                 ..
             } => {
                 drop(pending);
+                // A smaller picture asked for earlier can land after the one
+                // that took its place.
+                if self.images.borrow().contains_key(&id)
+                    && self.asked.borrow().get(&id).is_some_and(|asked| px < *asked)
+                {
+                    return;
+                }
                 self.held.borrow_mut().remove(&id);
                 self.tries.borrow_mut().remove(&id);
                 self.retry_at.borrow_mut().remove(&id);
@@ -1100,6 +1287,7 @@ impl StacksCtl {
             );
             if self.cards_window.get() != window {
                 self.refresh_cards(&layout);
+                self.request_strip_pictures(&layout);
             }
             self.position_strip(&layout);
         }
@@ -1117,94 +1305,154 @@ impl StacksCtl {
         .map_or(self.scroll.get(), |next| next as f32)
     }
 
-    /// The scroll that shows stack `index` with the least movement.
-    fn reveal(&self, index: usize) {
-        let layout = self.layout();
-        let next = self.scroll_target(&layout, index).clamp(0.0, self.max_scroll.get());
-        if next != self.scroll.get() {
-            self.scroll.set(next);
-            if let Some(app) = self.app.upgrade() {
-                app.global::<StacksState>().set_scroll(next);
-            }
-        }
-        self.refresh(&layout);
-    }
-
-    fn select(&self, id: i64) {
-        if id < 0 || self.selected.get() == id {
-            return;
-        }
-        self.selected.set(id);
-        if let Some(app) = self.app.upgrade() {
-            app.global::<StacksState>().set_selected_id(id as i32);
-            app.global::<StacksState>()
-                .invoke_selected_changed(id as i32);
-        }
-        if let Some(at) = self
-            .strip_ids
-            .borrow()
-            .iter()
-            .position(|frame| *frame == id)
-        {
-            if let Some(app) = self.app.upgrade() {
-                app.global::<StacksState>().set_strip_selected(at as i32);
-            }
-        }
-        if let Some(index) = self
-            .stacks
+    /// The stack that holds frame `id`.
+    fn stack_of(&self, id: i64) -> Option<usize> {
+        self.stacks
             .borrow()
             .iter()
             .position(|stack| stack.frames.iter().any(|frame| frame.id == id))
-        {
-            self.reveal(index);
-        } else {
-            let layout = self.layout();
-            self.refresh(&layout);
-        }
     }
 
-    /// Move the selection to `id` without announcing it: Review already
-    /// set its selected frame, and an announcement here would write this
-    /// grid's id back over Review's as if the user had just moved.
-    /// Returns whether a shown stack holds `id`.
-    fn select_quiet(&self, id: i64) -> bool {
-        let index = self
-            .stacks
-            .borrow()
-            .iter()
-            .position(|stack| stack.frames.iter().any(|frame| frame.id == id));
-        let Some(index) = index else {
+    /// The stack the cursor is in.
+    fn here(&self) -> Option<usize> {
+        self.stack_of(self.selected.get())
+    }
+
+    fn lead_of(&self, index: usize) -> Option<i64> {
+        self.stacks.borrow().get(index).map(|stack| stack.lead.id)
+    }
+
+    /// The one way the cursor moves: onto frame `id`, with its burst's drawer
+    /// open or every drawer shut, the wall drawn once for both. A lone frame
+    /// has no drawer. `announce` tells Review, which only follows the moves
+    /// made here. False when no stack on the wall holds the frame.
+    fn place(&self, id: i64, drawer: bool, how: Reveal, announce: bool) -> bool {
+        let Some(index) = self.stack_of(id) else {
             return false;
         };
-        self.selected.set(id);
-        if let Some(app) = self.app.upgrade() {
-            let state = app.global::<StacksState>();
-            state.set_selected_id(id as i32);
-            if let Some(at) = self
-                .strip_ids
-                .borrow()
-                .iter()
-                .position(|frame| *frame == id)
-            {
-                state.set_strip_selected(at as i32);
+        let open = {
+            let stacks = self.stacks.borrow();
+            let stack = &stacks[index];
+            (drawer && has_drawer(stack)).then(|| stack.key.clone())
+        };
+        let moved = self.selected.replace(id) != id;
+        let relaid = self.expanded.replace(open.clone()) != open;
+        self.draw_cursor(index, how, relaid);
+        if announce && moved {
+            if let Some(app) = self.app.upgrade() {
+                app.global::<StacksState>()
+                    .invoke_selected_changed(id as i32);
             }
         }
-        self.reveal(index);
         true
     }
 
-    /// Sync the cursor to frame `id` without announcing it (Review's
-    /// selected frame is authoritative; the cards only follow). A no-op
-    /// when already on `id`. Returns whether a shown stack holds `id`.
-    pub fn sync_to_id(&self, id: i64) -> bool {
-        if self.selected.get() == id {
-            return self
-                .stacks
-                .borrow()
-                .iter()
-                .any(|stack| stack.frames.iter().any(|frame| frame.id == id));
+    /// Bring stack `index` into view and move the ring to it. The cards and
+    /// the drawer are made again only when they changed.
+    fn draw_cursor(&self, index: usize, how: Reveal, relaid: bool) {
+        if self.hidden.get() {
+            return;
         }
-        self.select_quiet(id)
+        if !self.on_screen() {
+            self.publish_all();
+            return;
+        }
+        let layout = self.layout();
+        let max = (layout.height() as f32 - self.height.get()).max(0.0);
+        self.max_scroll.set(max);
+        let wanted = match how {
+            Reveal::Least => self.scroll_target(&layout, index),
+            Reveal::Peek => stacks::scroll_top_for_step(
+                &layout,
+                index,
+                self.scroll.get() as f64,
+                self.height.get() as f64,
+                layout.row_h * PEEK as f64,
+            )
+            .map_or(self.scroll.get(), |next| next as f32),
+        };
+        self.scroll.set(wanted.clamp(0.0, max));
+        self.publish_all();
+        let window = stacks::visible_rows(
+            &layout,
+            self.scroll.get() as f64,
+            self.height.get() as f64,
+            1,
+        );
+        if relaid || self.cards_window.get() != window {
+            self.refresh(&layout);
+            return;
+        }
+        for slot in 0..self.cards.row_count() {
+            let Some(mut card) = self.cards.row_data(slot) else {
+                continue;
+            };
+            let on = card.index == index as i32;
+            if card.selected != on {
+                card.selected = on;
+                self.cards.set_row_data(slot, card);
+            }
+        }
+        self.position_strip(&layout);
+        self.point_strip();
+    }
+
+    /// The drawer's ring on the cursor's frame.
+    fn point_strip(&self) {
+        let at = self
+            .strip_ids
+            .borrow()
+            .iter()
+            .position(|id| *id == self.selected.get());
+        if let (Some(at), Some(app)) = (at, self.app.upgrade()) {
+            app.global::<StacksState>().set_strip_selected(at as i32);
+        }
+    }
+
+    /// Whether the drawer is open with the cursor on frame `id`: while frames
+    /// are being walked, and for a frame its burst's cover does not show.
+    fn wants_drawer(&self, id: i64) -> bool {
+        self.walking.get()
+            || self
+                .stack_of(id)
+                .and_then(|index| self.lead_of(index))
+                .is_some_and(|lead| lead != id)
+    }
+
+    /// The cursor onto `id`, its burst opened when that is where the frame is.
+    fn select(&self, id: i64) {
+        self.column.set(None);
+        self.place(id, self.wants_drawer(id), Reveal::Least, true);
+    }
+
+    /// Follow Review to frame `id` without announcing it: Review's selected
+    /// frame is authoritative, and an announcement here would write this
+    /// wall's id back over it. An open drawer goes along to the frame's burst,
+    /// so a decision that moves on never leaves the last burst open behind it.
+    /// Returns whether a shown stack holds `id`.
+    pub fn sync_to_id(&self, id: i64) -> bool {
+        let drawer = self.wants_drawer(id);
+        if self.selected.get() == id && drawer == self.expanded_stack().is_some() {
+            return self.stack_of(id).is_some();
+        }
+        self.column.set(None);
+        self.place(id, drawer, Reveal::Peek, false)
+    }
+
+    /// Every drawer shut, with nothing drawn: what the wall shows is about to
+    /// change (a filter, the group, the order).
+    pub fn shut(&self) {
+        self.walking.set(false);
+        self.column.set(None);
+        self.expanded.replace(None);
+    }
+
+    /// The cursor onto the cover of the card it is on, in view. Returns that
+    /// frame, for Review to go to.
+    pub fn show_cover(&self) -> Option<i64> {
+        let lead = self.lead_of(self.here()?)?;
+        self.place(lead, false, Reveal::Peek, false);
+        Some(lead)
     }
 
     /// The frame id at the cursor, if a stack is current.
@@ -1217,186 +1465,171 @@ impl StacksCtl {
         }
     }
 
-    /// ← / → starting from frame `id` (Review's current frame), not from
-    /// wherever this hidden grid was left: sync first, then take the
-    /// stack step, which announces the frame it lands on.
-    pub fn step_from_id(&self, id: i64, delta: i32) {
-        if self.sync_to_id(id) {
-            self.step(delta, false);
-        }
-    }
-
-    /// Up / down bursts starting from frame `id`: sync, then burst-step.
-    pub fn burst_step_from_id(&self, id: i64, delta: i32) {
-        if self.sync_to_id(id) {
-            self.burst_step(delta);
-        }
-    }
-
     /// The open stack's place in the list, if it is a real burst.
     fn expanded_stack(&self) -> Option<usize> {
         let key = self.expanded.borrow();
         let key = key.as_ref()?;
         let stacks = self.stacks.borrow();
-        let index = stacks.iter().position(|stack| &stack.key == key)?;
-        if stacks::is_singleton(&stacks[index]) {
-            return None;
-        }
-        Some(index)
+        stacks
+            .iter()
+            .position(|stack| &stack.key == key && has_drawer(stack))
     }
 
-    /// A click on a card.
+    /// A click on a card: a burst's drawer opens or shuts, a lone frame is
+    /// selected.
     fn toggle(&self, index: i32) {
-        let stacks = self.stacks.borrow();
-        let Some(stack) = stacks.get(index.max(0) as usize) else {
+        let index = index.max(0) as usize;
+        let Some(lead) = self.lead_of(index) else {
             return;
         };
-        let here = stack
-            .frames
-            .iter()
-            .any(|frame| frame.id == self.selected.get());
-        let target = if here {
+        let open = has_drawer(&self.stacks.borrow()[index]) && self.expanded_stack() != Some(index);
+        let id = if open && self.here() == Some(index) {
             self.selected.get()
         } else {
-            stack.lead.id
+            lead
         };
-        self.select(target);
-        if stacks::is_singleton(stack) {
-            // The cards are made again by a relayout, and a card made again
-            // under the pointer loses the second click of a double-click, so
-            // a lone frame's click only relays out when it closed a drawer.
-            let was_open = self.expanded.borrow_mut().take().is_some();
-            if was_open {
-                self.after_expand();
-            }
-            return;
-        }
-        let open = self.expanded.borrow().as_deref() == Some(stack.key.as_str());
-        *self.expanded.borrow_mut() = if open { None } else { Some(stack.key.clone()) };
-        self.selected.set(target);
-        self.after_expand();
+        self.column.set(None);
+        self.walking.set(open);
+        self.place(id, open, Reveal::Least, true);
     }
 
-    fn after_expand(&self) {
-        let target = self.expanded_stack().or_else(|| {
-            // Closing a drawer that displaced its cover brings the selected
-            // cover back, using the collapsed layout's scroll range.
-            self.expanded_height.set(EXPANDED_H);
-            self.stacks.borrow().iter().position(|stack| {
-                stack.frames.iter().any(|frame| frame.id == self.selected.get())
-            })
-        });
-        self.settle_at(target);
-    }
-
-    fn expanded_measured(&self, height: f32) {
-        // The hidden drawer still measures; only an open one moves the grid.
-        let Some(index) = self.expanded_stack() else {
+    /// Left and right. Between cards: the one before or after, on along the
+    /// rows. Inside a burst: the frame before or after in shooting order, and
+    /// past either end the next burst opens in its turn. A held key stops at
+    /// the burst's end, so it never runs off into the next.
+    pub fn step(&self, delta: i32, held: bool) {
+        self.column.set(None);
+        let Some(index) = self.here() else {
+            self.land(0);
             return;
         };
-        let clamped = height.max(EXPANDED_H);
-        if (clamped - self.expanded_height.get()).abs() < 0.5 {
+        if !self.walking.get() && self.expanded_stack().is_none() {
+            let count = self.stacks.borrow().len() as i32;
+            self.land(grid::step(index as i32, delta, 0, 1, count));
             return;
         }
-        self.expanded_height.set(clamped);
-        self.settle_at(Some(index));
-    }
-
-    /// → / ←: along the burst, crossing stacks at its ends exactly as React.
-    fn step(&self, delta: i32, repeat: bool) {
-        let stacks = self.stacks.borrow();
-        if stacks.is_empty() {
-            return;
-        }
-        let nav = self.nav.borrow();
-        let Some(index) = stacks.iter().position(|stack| {
-            stack
-                .frames
-                .iter()
-                .any(|frame| frame.id == self.selected.get())
-        }) else {
-            self.select(stacks[0].lead.id);
-            return;
-        };
-        let stack = &stacks[index];
-        let open = self.expanded.borrow().as_deref() == Some(stack.key.as_str());
+        self.walking.set(true);
         let direction = if delta > 0 {
             Direction::Forward
         } else {
             Direction::Back
         };
-        // A collapsed card is the stack's cover: → enters it at its first frame.
-        if !open && delta > 0 && self.selected.get() == stack.lead.id && stack.frames.len() > 1 {
-            self.select(stack.frames[0].id);
-            *self.expanded.borrow_mut() = Some(stack.key.clone());
-            self.after_expand();
-            return;
-        }
-        // Inside an open strip a held key stays put; ← closes it onto the
-        // cover before it ever crosses. A cross takes one keydown.
-        let edge = !repeat && (delta > 0 || !open);
-        match navigation::step_in_stack(&nav, index, self.selected.get(), direction, edge) {
-            Some(StepTarget::Frame { id, .. }) => {
-                self.select(id);
-                if open { return; }
-                if open || stack.frames.len() > 1 {
-                    *self.expanded.borrow_mut() = Some(stack.key.clone());
+        let id = {
+            let nav = self.nav.borrow();
+            match navigation::step_in_stack(&nav, index, self.selected.get(), direction, !held) {
+                Some(StepTarget::Frame { id, .. }) => Some(id),
+                Some(StepTarget::Stack { stack_index }) => {
+                    navigation::edge_frame_id(&nav[stack_index], direction)
                 }
-                self.after_expand();
+                None => None,
             }
-            Some(StepTarget::Stack { stack_index }) => {
-                if let Some(id) = navigation::edge_frame_id(&nav[stack_index], direction) {
-                    self.select(id);
-                    *self.expanded.borrow_mut() = Some(stacks[stack_index].key.clone());
-                    self.after_expand();
-                }
-            }
-            None => {
-                // ← from an open stack's first frame closes it onto its cover.
-                if delta < 0 && open && self.selected.get() == stack.frames[0].id {
-                    self.select(stack.lead.id);
-                    *self.expanded.borrow_mut() = None;
-                    self.after_expand();
-                }
-            }
-        }
+        };
+        self.place(id.unwrap_or(self.selected.get()), true, Reveal::Peek, true);
     }
 
-    /// Up/down and Tab: the previous or next burst, landing on its lead.
-    fn burst_step(&self, delta: i32) {
-        let stacks = self.stacks.borrow();
-        if let Some(id) = stacks::step_stack(&stacks, Some(self.selected.get()), delta as i64) {
-            self.select(id);
-            *self.expanded.borrow_mut() = None;
-            self.after_expand();
-        }
-    }
-
-    fn enter(&self) {
-        let stacks = self.stacks.borrow();
-        let Some(stack) = stacks.iter().find(|stack| {
-            stack
-                .frames
-                .iter()
-                .any(|frame| frame.id == self.selected.get())
-        }) else {
+    /// Up and down: the card above or below in the same column. An open drawer
+    /// sits between its card and the next row, so up shuts it onto its own
+    /// cover, and down leaves it for the row under.
+    pub fn row_step(&self, delta: i32) {
+        let shut = self.expanded_stack().is_some();
+        self.walking.set(false);
+        let Some(index) = self.here() else {
+            self.land(0);
             return;
         };
-        if stack.frames.len() > 1 && self.expanded.borrow().as_deref() != Some(stack.key.as_str()) {
-            *self.expanded.borrow_mut() = Some(stack.key.clone());
-            self.after_expand();
-        } else if stacks::is_singleton(stack) {
-            let id = self.selected.get();
-            drop(stacks);
-            if let Some(app) = self.app.upgrade() {
-                crate::screens::review::open_in_loupe(&app, id);
+        if shut && delta < 0 {
+            self.land(index as i32);
+            return;
+        }
+        self.move_rows(index, delta);
+    }
+
+    /// Page Up and Page Down: as many rows as the window shows whole.
+    pub fn page(&self, dir: i32) {
+        self.walking.set(false);
+        let Some(index) = self.here() else {
+            self.land(0);
+            return;
+        };
+        let rows = stacks::page_rows(&self.layout(), self.height.get() as f64) as i32;
+        self.move_rows(index, dir * rows);
+    }
+
+    /// `rows` down (or up) from card `index`. The column is kept past a short
+    /// last row: down to its end and up again comes back to the same card.
+    fn move_rows(&self, index: usize, rows: i32) {
+        let cols = self.layout().cols.max(1) as i32;
+        let count = self.stacks.borrow().len() as i32;
+        let column = self.column.get().unwrap_or(index % cols as usize);
+        let last = grid::rows(count, cols) - 1;
+        let row = (index as i32 / cols + rows).clamp(0, last.max(0));
+        self.column.set(Some(column));
+        self.land(grid::at(row, column as i32, cols, count));
+    }
+
+    /// Home and End: the first or last card, or frame of the open burst.
+    pub fn jump(&self, end: bool) {
+        self.column.set(None);
+        let frame = self.expanded_stack().and_then(|index| {
+            let stacks = self.stacks.borrow();
+            let frames = &stacks[index].frames;
+            if end { frames.last() } else { frames.first() }.map(|frame| frame.id)
+        });
+        match frame {
+            Some(id) => {
+                self.place(id, true, Reveal::Peek, true);
+            }
+            None => {
+                self.walking.set(false);
+                self.land(grid::end(end, self.stacks.borrow().len() as i32));
             }
         }
     }
 
+    /// Tab and Shift+Tab: done with this burst. The next one opens when this
+    /// one was.
+    pub fn burst_step(&self, delta: i32) {
+        self.column.set(None);
+        self.walking.set(self.walking.get() || self.expanded_stack().is_some());
+        let Some(index) = self.here() else {
+            self.land(0);
+            return;
+        };
+        let last = self.stacks.borrow().len() as i32 - 1;
+        self.land((index as i32 + delta).clamp(0, last));
+    }
+
+    /// The cursor onto card `index`'s lead, its drawer open only while frames
+    /// are being walked.
+    fn land(&self, index: i32) {
+        if let Some(lead) = self.lead_of(index.max(0) as usize) {
+            self.place(lead, self.walking.get(), Reveal::Peek, true);
+        }
+    }
+
+    /// Enter: a shut burst opens, anything else is one frame and goes to the
+    /// loupe.
+    pub fn enter(&self) {
+        let Some(index) = self.here() else {
+            return;
+        };
+        let shut = has_drawer(&self.stacks.borrow()[index]) && self.expanded_stack() != Some(index);
+        let id = self.selected.get();
+        if shut {
+            self.walking.set(true);
+            self.place(id, true, Reveal::Peek, true);
+        } else if let Some(app) = self.app.upgrade() {
+            crate::screens::review::open_in_loupe(&app, id);
+        }
+    }
+
+    /// Escape: the drawer shuts onto its cover, or the key is the window's.
     fn escape(&self) {
-        if self.expanded.borrow_mut().take().is_some() {
-            self.after_expand();
+        let open = self.expanded_stack();
+        self.walking.set(false);
+        if let Some(index) = open {
+            self.column.set(None);
+            self.land(index as i32);
         } else if let Some(app) = self.app.upgrade() {
             app.invoke_hotkey(slint::platform::Key::Escape.into(), false, false, false, false);
         }
@@ -1444,8 +1677,13 @@ impl StacksCtl {
         self.rebuild();
     }
 
-    /// A decision pill on a card or the drawer's strip.
+    /// A decision pill on a card or the drawer's strip. Inside Review the
+    /// Review body stores it, undo step and all, as it does a key's.
     fn decide(&self, id: i64, keep: bool) {
+        if self.review_mode.get() {
+            self.review_verb(if keep { "keep-frame" } else { "cull-frame" }, id as i32);
+            return;
+        }
         let frame = self
             .frames
             .borrow()
@@ -1472,31 +1710,28 @@ impl StacksCtl {
         }
     }
 
+    fn strip_frame(&self, index: i32) -> Option<i64> {
+        self.strip_ids.borrow().get(index.max(0) as usize).copied()
+    }
+
+    /// A click on a frame of the open drawer.
     fn select_strip(&self, index: i32) {
-        let id = self.strip_ids.borrow().get(index.max(0) as usize).copied();
-        if let Some(id) = id {
+        if let Some(id) = self.strip_frame(index) {
+            self.walking.set(true);
             self.select(id);
-            if let Some(app) = self.app.upgrade() {
-                app.global::<StacksState>().set_strip_selected(index);
-            }
         }
     }
 
-    /// A double-click on a frame in the open stack's strip: make it the frame
-    /// on show and open the loupe on it, as React's viewer does. On the demo
-    /// page there is no Review view to switch, so the selection is all.
+    /// A double-click on a frame of the open drawer: the loupe opens on it.
     fn open_strip(&self, index: i32) {
-        let id = self.strip_ids.borrow().get(index.max(0) as usize).copied();
-        let Some(id) = id else { return };
-        self.select(id);
-        let Some(app) = self.app.upgrade() else { return };
-        app.global::<StacksState>().set_strip_selected(index);
-        crate::screens::review::open_in_loupe(&app, id);
+        self.select_strip(index);
+        if let Some(id) = self.strip_frame(index) {
+            self.open_card(id);
+        }
     }
 
-    /// A double-click on a card, or Enter on a lone frame: the loupe opens on
-    /// the card's frame. A burst's cover opens its lead; a frame alone opens
-    /// itself, the same as a frame in an open drawer.
+    /// A double-click on a card: the loupe opens on the card's frame, a
+    /// burst's lead or the lone frame itself.
     fn open_card(&self, id: i64) {
         self.select(id);
         if let Some(app) = self.app.upgrade() {
@@ -1604,9 +1839,10 @@ impl StacksCtl {
         if (min_w - self.min_w.get()).abs() < 0.5 {
             return;
         }
+        let anchor = self.anchor();
         self.min_w.set(min_w);
         self.layout.borrow_mut().take();
-        self.settle_at(self.expanded_stack());
+        self.settle_on(anchor);
     }
 
     /// Replace the album under the grid (a filter, a mark): the frames,
@@ -1644,6 +1880,8 @@ impl StacksCtl {
             }
         };
         if !same_album {
+            self.shut();
+            self.scroll.set(0.0);
             self.images.borrow_mut().clear();
             self.held.borrow_mut().clear();
             self.tries.borrow_mut().clear();
@@ -1652,7 +1890,10 @@ impl StacksCtl {
         self.frames.replace(frames);
         self.facts.replace(facts);
         self.rows.replace(by_id);
-        self.asked.borrow_mut().clear();
+        {
+            let images = self.images.borrow();
+            self.asked.borrow_mut().retain(|id, _| images.contains_key(id));
+        }
         let started = Instant::now();
         self.rebuild();
         crate::ui_trace::span("stacks-rebuild", started, "review");
@@ -1666,10 +1907,36 @@ impl StacksCtl {
             .or_else(|| stacks.first().map(|stack| stack.lead.id))
         };
         self.selected.set(target.unwrap_or(-1));
+        // The open burst may have left the filter: a walk goes on where the
+        // cursor went.
+        if self.walking.get() && self.expanded_stack().is_none() {
+            let here = self.here().map(|index| self.stacks.borrow()[index].clone());
+            *self.expanded.borrow_mut() = here.filter(has_drawer).map(|stack| stack.key);
+        }
         let started = Instant::now();
         self.settle();
         crate::ui_trace::span("stacks-settle", started, "review");
     }
+}
+
+/// Put `rows` in `model`, touching only the rows that changed: a row left
+/// alone keeps its element, so the drawer's pictures do not blink at a mark.
+fn fill<T: Clone + PartialEq + 'static>(model: &VecModel<T>, rows: Vec<T>) {
+    if model.row_count() != rows.len() {
+        model.set_vec(rows);
+        return;
+    }
+    for (at, row) in rows.into_iter().enumerate() {
+        if model.row_data(at).as_ref() != Some(&row) {
+            model.set_row_data(at, row);
+        }
+    }
+}
+
+/// Whether a card opens: more than one of its frames is on the wall. A burst
+/// the filter left one frame of is that frame.
+fn has_drawer(stack: &Stack) -> bool {
+    stack.frames.len() > 1
 }
 
 /// The burst stacks of the frames the filter shows, album-wide sizes kept.
@@ -1919,15 +2186,54 @@ mod tests {
     }
 
     #[test]
-    fn a_filter_that_drops_the_open_stack_closes_it_without_panicking() {
+    fn an_open_burst_that_leaves_the_wall_hands_the_walk_on_and_a_new_filter_shuts_it() {
         let (_app, ctl) = grid();
         ctl.toggle(0);
-        assert!(ctl.expanded.borrow().is_some(), "the first burst is open");
+        assert_eq!(at(&ctl), (0, true));
         let mut narrowed = review();
         narrowed.frames.retain(|frame| frame.burst_key != Some(1));
-        ctl.reload(narrowed, None);
-        assert!(ctl.expanded.borrow().is_none(), "the filtered-out stack is no longer open");
-        assert!(!ctl.stacks.borrow().is_empty(), "the other stacks remain");
+        // A decision emptied the burst: the next one opens in its turn.
+        ctl.reload(narrowed, Some(5));
+        assert_eq!((at(&ctl), ctl.selected.get()), ((0, true), 5));
+        // A filter is a new wall: its bursts are shut, the cursor on a cover.
+        ctl.shut();
+        ctl.reload(review(), Some(5));
+        assert_eq!(at(&ctl), (1, false));
+        assert_eq!(ctl.show_cover(), Some(6));
+        assert_eq!((at(&ctl), ctl.selected.get()), ((1, false), 6));
+    }
+
+    #[test]
+    fn a_hidden_wall_keeps_its_cursor_and_asks_for_nothing() {
+        let payload = Review {
+            frames: (1..=800).map(|id| frame(id, (id - 1) / 4 + 1, 0.9)).collect(),
+            ..Review::default()
+        };
+        let (_app, ctl) = wall(payload.clone(), 3);
+        ctl.set_hidden(true);
+        let (scroll, drawn) = (ctl.scroll.get(), ctl.card_refreshes.get());
+        assert!(ctl.sync_to_id(701));
+        ctl.set_min_w(150.0);
+        assert_eq!((ctl.scroll.get(), ctl.card_refreshes.get()), (scroll, drawn));
+        assert!(ctl.held.borrow().is_empty());
+        ctl.set_hidden(false);
+        ctl.reload(payload, Some(701));
+        ctl.show_cover();
+        assert!(ctl.scroll.get() > 0.0, "back on screen, on its card");
+    }
+
+    #[test]
+    fn a_fast_scroll_forgets_the_pictures_of_the_rows_it_passed() {
+        let payload = Review {
+            frames: (1..=800).map(|id| frame(id, (id - 1) / 4 + 1, 0.9)).collect(),
+            ..Review::default()
+        };
+        let (_app, ctl) = wall(payload, 3);
+        assert!(ctl.asked.borrow().contains_key(&1));
+        ctl.scroll_by(6000.0);
+        let asked: HashSet<i64> = ctl.asked.borrow().keys().copied().collect();
+        let shown: HashSet<i64> = ctl.card_at.borrow().keys().copied().collect();
+        assert_eq!(asked, shown);
     }
 
     #[test]
@@ -2015,7 +2321,7 @@ mod tests {
         assert_eq!(layout.expanded_row, 0);
         assert!((layout.expanded_top - top).abs() < 0.5);
         assert!(
-            layout.row_top(1) >= top + ctl.expanded_height.get() as f64,
+            layout.expanded_h > 0.0 && layout.row_top(1) >= top + layout.expanded_h,
             "row 1 moved down"
         );
     }
@@ -2029,16 +2335,15 @@ mod tests {
         };
         let ctl = install_review(&app, burst, None, None);
         let state = app.global::<StacksState>();
-        // Captured 900x620 Review with sidebar and inspector: the grid runs
-        // from (264, 260) to (564, 592). Its only row is also the last row.
+        // The grid's room in Review at 900x620 with its panes out; its only
+        // row is also the last.
         ctl.resized(300.0, 332.0);
         for _ in 0..2 {
             assert_eq!(state.get_max_scroll(), 0.0);
             ctl.toggle(0);
-            ctl.expanded_measured(328.0);
-            let top = 260.0 + state.get_expanded_top();
+            let (top, height) = (state.get_expanded_top(), state.get_expanded_height());
             assert!(state.get_expanded_shown());
-            assert!(top >= 260.0 && top + 328.0 <= 592.0, "drawer at {top}");
+            assert!(top >= 0.0 && top + height <= 332.0, "drawer at {top}, {height} tall");
             let selected = state.get_strip_selected() as usize;
             let photo = state.get_strip().row_data(selected).expect("selected photo");
             assert_eq!(photo.id as i64, ctl.selected.get());
@@ -2052,123 +2357,234 @@ mod tests {
     }
 
     #[test]
-    fn an_initially_expanded_stack_follows_resize_but_not_manual_scroll() {
+    fn an_open_stack_stays_in_view_through_a_resize_and_out_of_the_way_of_a_scroll() {
         let app = window();
         let ctl = install_review(&app, review(), None, Some("expanded"));
         let state = app.global::<StacksState>();
         ctl.resized(840.0, 737.0);
-        ctl.expanded_measured(380.0);
         assert_eq!(state.get_scroll(), 0.0, "cover and drawer fit together");
         ctl.resized(300.0, 332.0);
-        assert_eq!(state.get_expanded_top(), 0.0, "oversize drawer starts in view");
-        ctl.expanded_measured(320.0);
-        assert!(state.get_expanded_top() + 320.0 <= 332.0);
+        let (top, height) = (state.get_expanded_top(), state.get_expanded_height());
+        assert!(top >= 0.0 && top + height <= 332.0, "drawer at {top}, {height} tall");
         ctl.scroll_by(96.0);
         let scrolled = state.get_scroll();
-        assert_eq!(state.get_expanded_top(), -96.0);
+        assert_eq!(state.get_expanded_top(), top - 96.0);
         ctl.settle();
         ctl.resized(300.0, 332.0);
-        ctl.expanded_measured(320.0);
         assert_eq!(state.get_scroll(), scrolled, "a refresh must not snap back");
-        assert_eq!(state.get_expanded_top(), -96.0);
+        assert_eq!(state.get_expanded_top(), top - 96.0);
     }
 
     #[test]
-    fn a_larger_drawer_measurement_reveals_the_new_bottom() {
+    fn a_drawer_shows_its_whole_burst_when_it_can_and_never_smaller_than_the_cards() {
+        let (_app, ctl) = grid();
+        ctl.resized(1200.0, 900.0);
+        let card = ctl.card_width(&ctl.layout());
+        assert_eq!(ctl.drawer(card), (card, 0.0), "nothing is open");
+        // Three frames across: larger than the cards, and all of them in view.
+        ctl.toggle(1);
+        let (width, height) = ctl.drawer(card);
+        assert!(width > card, "{width} against a card of {card}");
+        assert!(3.0 * width + 2.0 * DRAWER_GAP <= 1200.0 - 2.0 * DRAWER_PAD);
+        // The cover stays in view above it.
+        assert!(ctl.card_height(card) + GAP + height + 2.0 * PAD <= 900.0);
+        // With no room for that, the frames keep the cards' size and scroll.
+        ctl.resized(560.0, 900.0);
+        let card = ctl.card_width(&ctl.layout());
+        assert_eq!(ctl.drawer(card).0, card);
+    }
+
+    #[test]
+    fn larger_cards_keep_the_open_stack_in_view() {
         let (app, ctl) = grid();
         let state = app.global::<StacksState>();
-        ctl.resized(300.0, 440.0);
+        ctl.resized(700.0, 640.0);
         ctl.toggle(0);
-        let before = state.get_expanded_top();
-        assert!(before + 400.0 > 440.0, "growth would hide the footer");
-        ctl.expanded_measured(400.0);
-        let after = state.get_expanded_top();
-        assert!(after >= 0.0 && after + 400.0 <= 440.0, "drawer at {after}");
+        ctl.set_min_w(330.0);
+        let (top, height) = (state.get_expanded_top(), state.get_expanded_height());
+        assert!(top >= 0.0 && top + height <= 640.0, "drawer at {top}, {height} tall");
     }
 
-    #[test]
-    fn right_on_a_collapsed_stack_enters_it_at_the_first_frame() {
-        let (_app, ctl) = grid();
-        ctl.select(1);
-        assert_eq!(ctl.expanded.borrow().as_deref(), None);
-        // The key path, not the method: the grid's own FocusScope.
-        let app = ctl.app.upgrade().unwrap();
-        press(&app, Key::RightArrow);
-        assert_eq!(ctl.selected.get(), 1, "still on the cover's frame");
-        assert_eq!(ctl.expanded.borrow().as_deref(), Some("b1"));
-    }
-
-    #[test]
-    fn right_at_the_last_frame_crosses_to_the_next_stack_once_per_press() {
-        let (app, ctl) = grid();
-        ctl.select(1);
-        press(&app, Key::RightArrow); // enter at frame 1 (the lead is 1 here)
-                                      // The stack's frames are 1..4 in name order; walk to its last.
-        for _ in 0..4 {
-            press(&app, Key::RightArrow);
-        }
-        let stacks = ctl.stacks.borrow().clone();
-        let next = stacks[1].frames[0].id;
-        assert_eq!(
-            ctl.selected.get(),
-            next,
-            "crossed to the next stack's first frame"
-        );
-        assert_eq!(
-            ctl.expanded.borrow().as_deref(),
-            Some(stacks[1].key.as_str())
-        );
-        // A held key repeats inside the stack: no second crossing.
-        app.window().dispatch_event(WindowEvent::KeyPressed {
-            text: Key::RightArrow.into(),
-        });
-        assert_eq!(ctl.selected.get(), next + 1);
-    }
-
-    #[test]
-    fn left_from_the_first_frame_closes_onto_the_cover_and_the_next_left_crosses() {
+    /// The wall in a window of its own, `cols` cards wide: a key lays the
+    /// window out again, so a size told to the controller alone does not last.
+    fn wall(payload: Review, cols: usize) -> (App, Rc<StacksCtl>) {
         let app = window();
-        app.global::<crate::AppState>()
-            .set_page("stacks-demo".into());
-        let review = Review {
-            frames: vec![
-                frame(21, 10, 0.9),
-                frame(22, 10, 0.8),
-                frame(31, 20, 0.9),
-                frame(32, 20, 0.8),
-            ],
+        app.window().set_size(slint::LogicalSize::new(900.0, 620.0));
+        app.global::<crate::AppState>().set_page("stacks-demo".into());
+        let ctl = install_review(&app, payload, None, None);
+        app.window().dispatch_event(WindowEvent::PointerMoved {
+            position: LogicalPosition::new(1.0, 1.0),
+        });
+        let across = cols as f32;
+        ctl.set_min_w((ctl.width.get() - GAP * (across - 1.0)) / across - 1.0);
+        assert_eq!(ctl.layout().cols, cols);
+        (app, ctl)
+    }
+
+    /// The wall two cards wide: the first two bursts, and under them the third
+    /// and the lone frame. The cursor is on the first.
+    fn two_by_two() -> (App, Rc<StacksCtl>) {
+        let (app, ctl) = wall(review(), 2);
+        ctl.select(1);
+        (app, ctl)
+    }
+
+    /// The card the cursor is on, and whether its drawer is open.
+    fn at(ctl: &StacksCtl) -> (usize, bool) {
+        (ctl.here().expect("the cursor is on the wall"), ctl.expanded_stack().is_some())
+    }
+
+    #[test]
+    fn with_every_drawer_shut_the_arrows_move_between_the_cards_as_they_lie() {
+        let (app, ctl) = two_by_two();
+        press(&app, Key::RightArrow);
+        assert_eq!(at(&ctl), (1, false), "the card to the right, still shut");
+        assert_eq!(Some(ctl.selected.get()), ctl.lead_of(1), "on its cover's frame");
+        press(&app, Key::DownArrow);
+        assert_eq!(at(&ctl), (3, false), "the card under it");
+        press(&app, Key::LeftArrow);
+        assert_eq!(at(&ctl), (2, false));
+        press(&app, Key::LeftArrow);
+        assert_eq!(at(&ctl), (1, false), "on along the row above");
+        press(&app, Key::LeftArrow);
+        press(&app, Key::UpArrow);
+        assert_eq!(at(&ctl), (0, false), "no row above the first");
+        press(&app, Key::End);
+        assert_eq!(at(&ctl), (3, false));
+        press(&app, Key::RightArrow);
+        assert_eq!(at(&ctl), (3, false), "nothing after the last");
+        press(&app, Key::Home);
+        assert_eq!(at(&ctl), (0, false));
+    }
+
+    #[test]
+    fn a_column_is_kept_past_a_short_last_row() {
+        // Five bursts, three across: the last row has two.
+        let payload = Review {
+            frames: (1..=10).map(|id| frame(id, (id + 1) / 2, 0.9)).collect(),
             ..Review::default()
         };
-        let ctl = install_review(&app, review, None, None);
-        let second = ctl.stacks.borrow()[1].lead.id;
-        assert_eq!(second, 31, "the second burst's lead is its first frame");
-        ctl.select(second);
-        press(&app, Key::RightArrow);
-        assert_eq!(ctl.expanded.borrow().as_deref(), Some("b31"));
+        let (app, ctl) = wall(payload, 3);
+        ctl.select(ctl.lead_of(2).unwrap());
+        press(&app, Key::DownArrow);
+        assert_eq!(at(&ctl).0, 4, "the last card, for want of one under this");
+        press(&app, Key::UpArrow);
+        assert_eq!(at(&ctl).0, 2, "back up the column it came down");
+        // A step along the row is a new column.
+        press(&app, Key::DownArrow);
         press(&app, Key::LeftArrow);
-        assert_eq!(ctl.selected.get(), second, "back on the cover");
-        assert_eq!(ctl.expanded.borrow().as_deref(), None, "the drawer closed");
-        press(&app, Key::LeftArrow);
-        assert_eq!(
-            ctl.selected.get(),
-            22,
-            "crossed back to the previous stack's last frame"
-        );
-        assert_eq!(ctl.expanded.borrow().as_deref(), Some("b21"));
+        press(&app, Key::UpArrow);
+        assert_eq!(at(&ctl).0, 0);
     }
 
     #[test]
-    fn tab_steps_bursts_and_enter_opens_a_closed_one() {
-        let (app, ctl) = grid();
-        ctl.select(1);
-        press(&app, Key::Tab);
-        assert_eq!(ctl.selected.get(), ctl.stacks.borrow()[1].lead.id);
-        press_shifted(&app, Key::Tab);
-        assert_eq!(ctl.selected.get(), ctl.stacks.borrow()[0].lead.id);
+    fn enter_opens_a_burst_and_left_and_right_walk_its_frames_into_the_next() {
+        let (app, ctl) = two_by_two();
         press(&app, Key::Return);
-        assert_eq!(ctl.expanded.borrow().as_deref(), Some("b1"));
+        assert_eq!((at(&ctl), ctl.selected.get()), ((0, true), 1));
+        for id in [2, 3, 4] {
+            press(&app, Key::RightArrow);
+            assert_eq!(ctl.selected.get(), id);
+        }
+        press(&app, Key::RightArrow);
+        assert_eq!((at(&ctl), ctl.selected.get()), ((1, true), 5), "the next burst opens at its first frame");
+        press(&app, Key::LeftArrow);
+        assert_eq!((at(&ctl), ctl.selected.get()), ((0, true), 4), "and back into the last frame of this one");
+        press(&app, Key::Home);
+        assert_eq!((at(&ctl), ctl.selected.get()), ((0, true), 1), "Home is the burst's first frame");
+        press(&app, Key::End);
+        assert_eq!((at(&ctl), ctl.selected.get()), ((0, true), 4));
+    }
+
+    #[test]
+    fn a_walk_goes_on_across_a_lone_frame() {
+        let (app, ctl) = two_by_two();
+        ctl.select(9);
+        press(&app, Key::RightArrow);
+        assert_eq!((at(&ctl), ctl.selected.get()), ((3, false), 10), "a lone frame has no drawer");
+        press(&app, Key::LeftArrow);
+        assert_eq!((at(&ctl), ctl.selected.get()), ((2, true), 9), "the burst beside it opens again");
+    }
+
+    #[test]
+    fn a_held_key_stops_at_the_end_of_a_burst() {
+        let (app, ctl) = two_by_two();
+        press(&app, Key::Return);
+        press(&app, Key::End);
+        let text: SharedString = Key::RightArrow.into();
+        app.window().dispatch_event(WindowEvent::KeyPressRepeated { text });
+        assert_eq!(ctl.selected.get(), 4, "a held key never runs off into the next");
+        press(&app, Key::RightArrow);
+        assert_eq!(ctl.selected.get(), 5, "a press does");
+    }
+
+    #[test]
+    fn up_shuts_a_drawer_onto_its_cover_and_down_leaves_it_for_the_row_below() {
+        let (app, ctl) = two_by_two();
+        press(&app, Key::Return);
+        press(&app, Key::RightArrow);
+        press(&app, Key::UpArrow);
+        assert_eq!((at(&ctl), ctl.selected.get()), ((0, false), 1), "back on the cover");
+        press(&app, Key::RightArrow);
+        assert_eq!(at(&ctl), (1, false), "and between cards again");
+        press(&app, Key::Return);
+        press(&app, Key::DownArrow);
+        assert_eq!(at(&ctl), (3, false), "the row under the drawer");
+        press(&app, Key::UpArrow);
+        press(&app, Key::Return);
         press(&app, Key::Escape);
-        assert_eq!(ctl.expanded.borrow().as_deref(), None);
+        assert_eq!((at(&ctl), ctl.selected.get()), ((1, false), 6), "Escape is on the cover too");
+    }
+
+    #[test]
+    fn tab_goes_to_the_next_burst_and_opens_it_when_this_one_was() {
+        let (app, ctl) = two_by_two();
+        press(&app, Key::Tab);
+        assert_eq!((at(&ctl), ctl.selected.get()), ((1, false), 6), "on its lead");
+        press_shifted(&app, Key::Tab);
+        assert_eq!(at(&ctl), (0, false));
+        press(&app, Key::Return);
+        press(&app, Key::Tab);
+        assert_eq!((at(&ctl), ctl.selected.get()), ((1, true), 6));
+    }
+
+    #[test]
+    fn a_drawer_the_wall_opened_by_itself_shuts_when_review_moves_on() {
+        let (app, ctl) = two_by_two();
+        // Review goes to a frame the cover does not show: the drawer does.
+        assert!(ctl.sync_to_id(3));
+        assert_eq!(at(&ctl), (0, true));
+        // On to the next burst's cover: nobody asked for a drawer there.
+        ctl.sync_to_id(6);
+        assert_eq!(at(&ctl), (1, false));
+        // Opened by hand, the drawer goes along.
+        press(&app, Key::Return);
+        ctl.sync_to_id(8);
+        assert_eq!(at(&ctl), (2, true));
+    }
+
+    #[test]
+    fn a_step_shows_a_part_of_the_row_after_the_next() {
+        let payload = Review {
+            frames: (1..=80).map(|id| frame(id, (id + 1) / 2, 0.9)).collect(),
+            ..Review::default()
+        };
+        let (app, ctl) = wall(payload, 3);
+        let tall = ctl.height.get();
+        ctl.select(1);
+        for _ in 0..6 {
+            press(&app, Key::DownArrow);
+        }
+        let layout = ctl.layout();
+        let row = ctl.here().unwrap() / layout.cols;
+        let below = ctl.scroll.get() + tall - (layout.row_top(row) + layout.row_h) as f32;
+        assert!(below > layout.gap as f32 + 20.0, "{below} px of the next row show");
+        assert_eq!(ctl.card_width(&layout), ctl.cards.row_data(0).unwrap().width);
+        // A page is the rows in view, less the one the eye was on.
+        let before = ctl.here().unwrap();
+        press(&app, Key::PageDown);
+        let rows = stacks::page_rows(&layout, tall as f64);
+        assert_eq!(ctl.here().unwrap(), before + rows * layout.cols);
     }
 
     #[test]
@@ -2302,7 +2718,7 @@ mod tests {
             let right = left + strip.size().width;
             let x = frame.absolute_position().x;
             let w = frame.size().width;
-            assert!(w > 0.0 && 4.0 * w > strip.size().width, "the burst must overflow");
+            assert!(w > 0.0);
             assert!(
                 x >= left - 0.5 && x + w <= right + 0.5,
                 "selected cell {x}..{} outside strip {left}..{right}",
@@ -2317,9 +2733,9 @@ mod tests {
         check_last();
         ctl.escape();
         settle();
-        // The selected index is still 3 when the strip model fills again.
-        // A handler watching only the index would leave the first cell shown.
-        ctl.toggle(0);
+        // The strip fills again with the cursor on its last frame at once: a
+        // handler watching only the index would leave the first cell shown.
+        ctl.sync_to_id(4);
         check_last();
     }
 
@@ -2404,8 +2820,11 @@ mod tests {
                     x >= -0.5 && x + w <= strip.size().width + 0.5,
                     "{width}: clipped {label}"
                 );
-                let expected = state.get_card_width().min(strip.size().width);
-                assert!((w - expected).abs() < 1.0, "{width}: step {step}, {w} vs cover {expected}");
+                let card = state.get_card_width().min(strip.size().width);
+                assert!(
+                    w + 1.0 >= card && w <= card * ENLARGE + 1.0,
+                    "{width}: step {step}, {w} against a card of {card}"
+                );
             }
         }
     }
@@ -2457,6 +2876,9 @@ mod tests {
         app.global::<StacksState>().invoke_mark(false);
         app.global::<StacksState>().invoke_stack_action(true);
         app.global::<StacksState>().invoke_picked(6);
+        app.global::<StacksState>().invoke_decided(10, false);
+        ctl.toggle(0);
+        app.global::<StacksState>().invoke_strip_decided(1, true);
         assert_eq!(
             *verbs.borrow(),
             vec![
@@ -2464,8 +2886,10 @@ mod tests {
                 ("cull".to_string(), 0),
                 ("stack-keep".to_string(), 0),
                 ("pick-frame".to_string(), 6),
+                ("cull-frame".to_string(), 10),
+                ("keep-frame".to_string(), 2),
             ],
-            "P/X, the drawer bulk and the suggestion go to the Review body"
+            "P/X, the drawer bulk, the suggestion and the pills go to the Review body"
         );
     }
 
@@ -2527,10 +2951,14 @@ mod tests {
         assert!(seen.borrow().is_empty(), "reload stays quiet");
         assert_eq!(ctl.selected_id(), Some(2), "reload follows Review's id");
 
-        // A step from a given frame syncs first, then announces its landing.
-        ctl.step_from_id(2, 1);
-        assert_eq!(*seen.borrow(), vec![3]);
-        assert_eq!(ctl.selected_id(), Some(3));
+        // A key's step is the user's, and is announced: to the next card, for
+        // the drawer here is the wall's own doing.
+        ctl.toggle(0);
+        ctl.toggle(0);
+        seen.borrow_mut().clear();
+        ctl.step(1, false);
+        assert_eq!(*seen.borrow(), vec![6]);
+        assert_eq!(ctl.selected_id(), Some(6));
     }
 
 }

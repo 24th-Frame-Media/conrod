@@ -411,9 +411,7 @@ component SideRow inherits Rectangle {
                 root.clicked();
                 return accept;
             }
-            if (ChromeKeys.forward-key(e.text, e.modifiers.control || e.modifiers.meta,
-                e.modifiers.shift, e.modifiers.alt, e.repeat)) { return accept; }
-            return reject;
+            return ChromeKeys.pass(e);
         }
     }
     accessible-role: button;
@@ -478,7 +476,7 @@ component SideRow inherits Rectangle {
     area := TouchArea {
         mouse-cursor: MouseCursor.pointer;
         clicked => {
-            fs.focus();
+            if (!ChromeKeys.to-wall()) { fs.focus(); }
             root.clicked();
         }
     }
@@ -504,9 +502,7 @@ component SideFold inherits Rectangle {
                 root.toggled();
                 return accept;
             }
-            if (ChromeKeys.forward-key(e.text, e.modifiers.control || e.modifiers.meta,
-                e.modifiers.shift, e.modifiers.alt, e.repeat)) { return accept; }
-            return reject;
+            return ChromeKeys.pass(e);
         }
     }
     accessible-role: button;
@@ -547,7 +543,7 @@ component SideFold inherits Rectangle {
     area := TouchArea {
         mouse-cursor: MouseCursor.pointer;
         clicked => {
-            fs.focus();
+            if (!ChromeKeys.to-wall()) { fs.focus(); }
             root.toggled();
         }
     }
@@ -1409,18 +1405,25 @@ export component App inherits Window {
     // the page's own (P, X, the arrows) stay dead until the next click.
     property <bool> activity-up: Shell.activity-open;
     changed activity-up => {
-        if (!root.activity-up) { ChromeKeys.sheet-closed(); }
+        if (!root.activity-up) { ChromeKeys.give-back(); }
     }
     init => {
         Shell.window-width = self.width;
         Shell.window-height = self.height;
         MenuFit.window-height = self.height;
     }
-    /// The host gives the window's keys to the root scope once the window is
-    /// up. A page that owns keys (the grid, the loupe) focuses its own scope
-    /// afterwards and takes them from there; root still hears what it rejects.
+    /// Give the keys to the page on screen: to its own scope where it has one
+    /// (the Library's wall, the loupe's stage), else to the window's, which
+    /// has Review's grid in its table.
     public function take_hotkeys() {
-        hotkeys.focus();
+        if (AppState.page == "library" && LibraryState.has-albums) {
+            library-page.take-keys();
+        } else if (AppState.page == "loupe-demo"
+                || (AppState.page == "review" && Shell.review-view == "loupe")) {
+            loupe-page.take-keys();
+        } else {
+            hotkeys.focus();
+        }
     }
     /// The other half of that hand-over: a confirm already up was raised
     /// before the window's first frame (a `--state confirm` snapshot), so the
@@ -1502,7 +1505,7 @@ export component App inherits Window {
                     width: 100%;
                     height: 100%;
                     background: Theme.canvas;
-                    LibraryPage {
+                    library-page := LibraryPage {
                         width: 100%;
                         height: 100%;
                         // A sheet, the prompt/confirm or What's new is the
@@ -1540,7 +1543,7 @@ export component App inherits Window {
                     width: 100%;
                     height: 100%;
                     background: Theme.canvas;
-                    LoupePage {
+                    loupe-page := LoupePage {
                         width: 100%;
                         height: 100%;
                     }

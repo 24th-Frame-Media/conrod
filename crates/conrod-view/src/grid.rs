@@ -20,7 +20,7 @@
 /// 4 px outside it, so the gap holds two neighbours' rings apart.
 pub const GAP: f32 = 8.0;
 /// The padding round the whole grid, logical pixels.
-pub const PAD: f32 = 12.0;
+pub const PAD: f32 = 16.0;
 /// The room under a cell's picture, logical pixels: none. A card is its
 /// picture, and what it says (the subject, the time, the stars, the state)
 /// sits over the picture's foot.
@@ -792,6 +792,32 @@ impl Layout {
         };
         wanted.clamp(0.0, self.max_scroll(height, top))
     }
+
+    /// [`reveal`](Self::reveal) for a key press: `peek` pixels of the rows
+    /// before and after stay in view beside the frame's, so a step never
+    /// stops blind against the window's edge. A window with no room to spare
+    /// gives up the peek first.
+    pub fn reveal_step(&self, offset: f32, height: f32, selected: i32, top: f32, peek: f32) -> f32 {
+        let least = self.reveal(offset, height, selected, top);
+        let Some(p) = self.place(selected) else {
+            return least;
+        };
+        let y = PAD + top + p.y;
+        let bottom = y + self.rooms[p.line as usize] + LABEL;
+        let spare = height - (bottom - y) - 2.0 * PAD;
+        if spare <= 0.0 {
+            return least;
+        }
+        let margin = PAD + peek.clamp(0.0, spare / 2.0);
+        let wanted = if y - margin < offset {
+            least.min(y - margin)
+        } else if bottom + margin > offset + height {
+            least.max(bottom + margin - height)
+        } else {
+            least
+        };
+        wanted.clamp(0.0, self.max_scroll(height, top))
+    }
 }
 
 #[cfg(test)]
@@ -1030,8 +1056,8 @@ mod tests {
         // the sheet exactly and no gutter is left beside it.
         let (w, cell) = (886.0, 176.0);
         assert_eq!(columns(w, cell), 4);
-        assert_eq!(cell_width(w, cell), 209.5);
-        assert_eq!(2.0 * PAD + 4.0 * 209.5 + 3.0 * GAP, w);
+        assert_eq!(cell_width(w, cell), 207.5);
+        assert_eq!(2.0 * PAD + 4.0 * 207.5 + 3.0 * GAP, w);
         // Every width and every size: the row of columns is exactly the
         // sheet, and a cell is never drawn narrower than it was asked
         // for unless even one does not fit.

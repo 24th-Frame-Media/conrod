@@ -4,7 +4,6 @@
 // beside the shell's sidebar. React draws it in `Review.tsx:1133-1400`:
 //
 //  - the scan and identify banners,
-//  - the bulk bar once frames are picked,
 //  - the grid host: the stack grid or the flat photo grid, with the loading
 //    overlay and the empty / failed states,
 //  - the grid hint under it,
@@ -19,10 +18,11 @@
 
 import { ScrollBars, Theme } from "../theme.slint";
 import {
-    Button, ButtonKind, EmptyState, Icon, Keycap, Loading, LoadingSize, Section, Skeleton, Slider, Stars,
+    Button, ButtonKind, EmptyState, Icon, Keycap, Loading, LoadingSize, Section, Skeleton, Slider,
 } from "../controls.slint";
+import { ChromeKeys } from "../globals.slint";
 import { PhotoGrid } from "photo-grid.slint";
-import { StackGrid } from "stack-grid.slint";
+import { StackGrid, StacksState } from "stack-grid.slint";
 
 /// One chip of the Show, Stars or Colour label sections: the id the model
 /// stores, its words, its count and whether it is the current choice.
@@ -84,7 +84,7 @@ export global ReviewBodyState {
     in-out property <bool> picking: false;
     in-out property <string> select-tip: "";
 
-    // ── the bulk bar ───────────────────────────────────────────────
+    // ── the picked photos (the toolbar's selection bar) ───────────────
     in-out property <int> picked-count: 0;
     in-out property <string> picked-label: "";
 
@@ -121,10 +121,10 @@ export global ReviewBodyState {
     in-out property <string> empty-action-text: "";
 
     // ── the hint under the grid ────────────────────────────────────
-    in-out property <string> hint: "";
-    /// The hint as boxed keys and words, flat: key, word, key, word, …;
-    /// empty when only the plain `hint` below is drawn.
+    /// The keys and what they do, flat: key, word, key, word, …
     in-out property <[string]> hint-parts: [];
+    /// The same while a burst is open: the arrows walk its photos then.
+    in-out property <[string]> drawer-hint-parts: [];
 
     // ── the sidebar filters ────────────────────────────────────────
     in-out property <[FilterChip]> show-options;
@@ -134,7 +134,8 @@ export global ReviewBodyState {
 
     /// The toolbar's Select button: multi-select mode on or off.
     callback select-toggled();
-    /// A bulk-bar press: "keep", "cull", "clear", "star:N", "clear-selection".
+    /// A press on the selection bar: "keep", "cull", "clear", "star:N",
+    /// "all", "clear-selection".
     callback bulk(string);
     /// A Show / Stars / Colour chip: its section and id.
     callback filter-picked(string, string);
@@ -212,7 +213,7 @@ component FilterChipRow inherits Rectangle {
     ta := TouchArea {
         enabled: root.enabled;
         mouse-cursor: MouseCursor.pointer;
-        clicked => { root.clicked(); }
+        clicked => { ChromeKeys.to-wall(); root.clicked(); }
     }
 }
 
@@ -273,7 +274,7 @@ component FacetValueRow inherits Rectangle {
     }
     ta := TouchArea {
         mouse-cursor: MouseCursor.pointer;
-        clicked => { root.clicked(); }
+        clicked => { ChromeKeys.to-wall(); root.clicked(); }
     }
 }
 
@@ -472,13 +473,16 @@ component Banner inherits Rectangle {
     }
 }
 
-/// The Review page body under the toolbar: the banners, the bulk bar, the
-/// grid host and the hint.
+/// The Review page body under the toolbar: the banners, the grid host and the
+/// hint.
 export component ReviewBody inherits Rectangle {
     /// This is the page on screen: only then are the grids made, so a hidden
     /// Review never takes the keys from another page's grid.
     in property <bool> active: false;
     background: Theme.canvas;
+
+    property <[string]> hints: ReviewBodyState.stacked && StacksState.open
+        ? ReviewBodyState.drawer-hint-parts : ReviewBodyState.hint-parts;
 
     VerticalLayout {
         spacing: 0px;
@@ -529,70 +533,6 @@ export component ReviewBody inherits Rectangle {
                 text: ReviewBodyState.line-text;
                 action: ReviewBodyState.line-busy ? "" : ReviewBodyState.line-action;
                 acted => { ReviewBodyState.banner-action("reject-line"); }
-            }
-        }
-
-        // ── The bulk bar (`Review.tsx:1332-1349`) ──────────────────
-        if ReviewBodyState.picked-count > 0: Rectangle {
-            height: 38px;
-            background: Theme.surface;
-            HorizontalLayout {
-                width: parent.width;
-                height: parent.height;
-                padding-left: Theme.space-4;
-                padding-right: Theme.space-4;
-                spacing: Theme.space-2;
-                cross-axis-alignment: center;
-                Text {
-                    accessible-role: none;
-                    text: ReviewBodyState.picked-label;
-                    color: Theme.text;
-                    font-size: Theme.font-xs;
-                    vertical-alignment: center;
-                }
-                Button {
-                    text: @tr("Keep");
-                    icon: @image-url("../icons/check.svg");
-                    kind: ButtonKind.secondary;
-                    tip: @tr("Keep every selected photo");
-                    clicked => { ReviewBodyState.bulk("keep"); }
-                }
-                Button {
-                    text: @tr("Reject");
-                    icon: @image-url("../icons/x.svg");
-                    kind: ButtonKind.secondary;
-                    tip: @tr("Reject every selected photo");
-                    clicked => { ReviewBodyState.bulk("cull"); }
-                }
-                Button {
-                    text: @tr("Clear marks");
-                    icon: @image-url("../icons/undo-2.svg");
-                    kind: ButtonKind.secondary;
-                    tip: @tr("Clear stars, keeper and reject on every selected photo");
-                    clicked => { ReviewBodyState.bulk("clear"); }
-                }
-                Text {
-                    accessible-role: none;
-                    text: @tr("Stars");
-                    color: Theme.text-secondary;
-                    font-size: Theme.font-xs;
-                    vertical-alignment: center;
-                }
-                Stars {
-                    value: 0;
-                    label: @tr("Star rating");
-                    picked(n) => { ReviewBodyState.bulk("star:" + n); }
-                }
-                Rectangle {
-                    horizontal-stretch: 1;
-                    height: 1px;
-                    background: transparent;
-                }
-                Button {
-                    text: @tr("Clear selection");
-                    kind: ButtonKind.ghost;
-                    clicked => { ReviewBodyState.bulk("clear-selection"); }
-                }
             }
         }
 
@@ -671,27 +611,18 @@ export component ReviewBody inherits Rectangle {
                     spacing: Theme.space-4;
                     alignment: start;
                     cross-axis-alignment: center;
-                    if ReviewBodyState.hint-parts.length == 0: Text {
-                        accessible-role: none;
-                        text: ReviewBodyState.hint;
-                        color: Theme.text-muted;
-                        font-size: Theme.font-xs;
-                        vertical-alignment: center;
-                        horizontal-stretch: 1;
-                        overflow: elide;
-                    }
                     // At a narrow stage the trailing key hints give way whole
                     // (L70final review S3) instead of running off the edge:
                     // the parts are key, word, key, word, …, so keeping the
                     // first four (P keep · X reject) at the minimum window, then
-                    // six and eight as it widens, leaves room for the slider.
-                    for part[i] in ReviewBodyState.hint-parts: HorizontalLayout {
-                        if Math.mod(i, 2) == 0 && i < (root.width < 400px ? 4 : root.width < 560px ? 6 : root.width < 680px ? 8 : 100): HorizontalLayout {
+                    // more as it widens, leaves room for the slider.
+                    for part[i] in root.hints: HorizontalLayout {
+                        if Math.mod(i, 2) == 0 && i < (root.width < 400px ? 4 : root.width < 560px ? 6 : root.width < 700px ? 8 : 100): HorizontalLayout {
                             spacing: 5px;
                             Keycap { text: part; cap-height: 18px; ink: Theme.text-secondary; }
                             Text {
                                 accessible-role: none;
-                                text: ReviewBodyState.hint-parts[i + 1];
+                                text: root.hints[i + 1];
                                 color: Theme.text-muted;
                                 font-size: Theme.font-xs;
                                 vertical-alignment: center;

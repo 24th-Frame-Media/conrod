@@ -282,7 +282,7 @@ fn the_burst_strip_omits_empty_headings_and_reserves_a_bar_only_for_overflow() {
     fill(2);
     // The drawer begins directly under the 40 px title bar. With no metadata
     // its first row is the toolbar, then the strip after a single 8 px gap.
-    let actions = find("Keep this, cull rest").expect("stack actions");
+    let actions = find("Keep only this").expect("stack actions");
     assert!((actions.absolute_position().y - 52.0).abs() < 0.5);
     let strip = find("Burst frames, in shooting order").expect("burst strip");
     assert!((strip.absolute_position().y - 88.0).abs() < 0.5);
@@ -292,6 +292,7 @@ fn the_burst_strip_omits_empty_headings_and_reserves_a_bar_only_for_overflow() {
     fill(6);
     assert!(find("Burst frames scroll").is_none(), "six narrow cards fit");
     stacks.set_strip_item_width(300.0);
+    stacks.set_expanded_height(340.0);
     fill(6);
     let strip = find("Burst frames, in shooting order").expect("overflowing strip");
     let bar = find("Burst frames scroll").expect("horizontal bar at rest");

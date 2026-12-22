@@ -17,6 +17,7 @@
 
 import { Theme } from "../theme.slint";
 import { Icon, TipArea } from "../controls.slint";
+import { ChromeKeys } from "../globals.slint";
 
 /// One breadcrumb: its words, whether the host makes it a link, and whether it
 /// is a machine value (a frame name, a path) set smaller in the strip.
@@ -66,7 +67,7 @@ component WindowButton inherits Rectangle {
                 root.clicked();
                 return accept;
             }
-            return reject;
+            return ChromeKeys.pass(e);
         }
     }
     // The plate: the whole cell on Windows, a disc on KDE, the 12 px light
@@ -282,7 +283,7 @@ export component TitleBar inherits Rectangle {
                                 root.crumb-clicked(i);
                                 return accept;
                             }
-                            return reject;
+                            return ChromeKeys.pass(e);
                         }
                     }
                     crumb-plate := Rectangle {
@@ -317,7 +318,7 @@ export component TitleBar inherits Rectangle {
                     crumb-area := TouchArea {
                         mouse-cursor: MouseCursor.pointer;
                         clicked => {
-                            crumb-fs.focus();
+                            if (!ChromeKeys.to-wall()) { crumb-fs.focus(); }
                             root.crumb-clicked(i);
                         }
                     }
@@ -377,7 +378,7 @@ export component TitleBar inherits Rectangle {
                     root.status-clicked();
                     return accept;
                 }
-                return reject;
+                return ChromeKeys.pass(e);
             }
         }
         status-row := HorizontalLayout {
@@ -456,7 +457,7 @@ export component TitleBar inherits Rectangle {
                     root.theme-toggled();
                     return accept;
                 }
-                return reject;
+                return ChromeKeys.pass(e);
             }
         }
         accessible-role: button;
@@ -475,8 +476,10 @@ export component TitleBar inherits Rectangle {
             words: Theme.light ? @tr("Switch to the dark theme") : @tr("Switch to the light theme");
             mouse-cursor: pointer;
             clicked => {
-                theme-fs.focus();
-                theme-button.pointer-focus = true;
+                if (!ChromeKeys.to-wall()) {
+                    theme-fs.focus();
+                    theme-button.pointer-focus = true;
+                }
                 root.theme-toggled();
             }
         }

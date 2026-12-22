@@ -104,6 +104,7 @@ export global LoupeState {
     // What a hand or a key asked; the controller answers.
     callback wheel(float, length, length);
     callback pan(length, length);
+    /// Fit or 1:1 about a point of the stage; below 0, about the subject.
     callback toggle-zoom(length, length);
     callback double-click(length, length);
     callback pinch(float, length, length);
@@ -173,7 +174,7 @@ component BarToggle inherits Rectangle {
         accessible-label: root.text;
         accessible-checked: root.on;
         accessible-description: root.shortcut == "" ? "" : @tr("Shortcut {}", root.shortcut);
-        clicked => { root.clicked(); }
+        clicked => { ChromeKeys.to-wall(); root.clicked(); }
     }
 }
 
@@ -199,7 +200,7 @@ component ZoomSeg inherits Rectangle {
         mouse-cursor: MouseCursor.pointer;
         accessible-role: button;
         accessible-label: root.label;
-        clicked => { root.clicked(); }
+        clicked => { ChromeKeys.to-wall(); root.clicked(); }
     }
 }
 
@@ -280,7 +281,8 @@ export component Loupe inherits Rectangle {
     callback wheel(float, length, length);
     /// A drag of the picture, in stage pixels.
     callback pan(length, length);
-    /// A click (never a drag) toggles the zoom at the point.
+    /// A click (never a drag) or a key: Fit or 1:1 about a point of the stage;
+    /// below 0, about the subject.
     callback toggle-zoom(length, length);
     callback double-click(length, length);
     callback pinch(float, length, length);
@@ -502,38 +504,54 @@ export component Loupe inherits Rectangle {
         }
     }
 
-    // The viewer's keys, on the stage: L labels, O outlines, Z/Space 1:1,
-    // + and - steps, F cycles the boxes, Home/End the burst's ends, G the grid.
+    public function take-keys() {
+        if (!root.compact) { keys.focus(); }
+    }
+    // Z and a tap of Space: 1:1 at the pointer, or at the subject while the
+    // pointer is elsewhere.
+    function zoom-by-key() {
+        if (ta.has-hover) {
+            root.toggle-zoom(ta.mouse-x, ta.mouse-y);
+        } else {
+            root.toggle-zoom(-1px, -1px);
+        }
+    }
+
+    // The viewer's keys, on the stage: O the boxes, Z or Space 1:1, Space held
+    // the hand, + and - steps, F cycles the boxes, G the grid. The rest (the
+    // arrows, Home and End, the marks) is the window's.
     keys := FocusScope {
         key-pressed(e) => {
             // A compare pane has no keys of its own: the window's hotkey
             // table (`hotkeys::action`, scope compare) has them.
             if (root.compact || e.modifiers.control || e.modifiers.meta || e.modifiers.alt) {
-                if (ChromeKeys.forward-key(e.text, e.modifiers.control || e.modifiers.meta,
-                    e.modifiers.shift, e.modifiers.alt, e.repeat)) { return accept; }
-                return reject;
+                return ChromeKeys.pass(e);
             }
             root.activity();
             if (e.text == "o" || e.text == "O") { root.toggle-boxes(); return accept; }
-            if (e.text == "z" || e.text == "Z") { root.toggle-zoom(ta.mouse-x, ta.mouse-y); return accept; }
-            if (e.text == " ") { ta.space-held = true; ta.space-panned = false; return accept; }
+            if (e.text == "z" || e.text == "Z") { root.zoom-by-key(); return accept; }
+            if (e.text == " ") {
+                if (!e.repeat) { ta.space-held = true; ta.space-panned = false; }
+                return accept;
+            }
             if (e.text == "+" || e.text == "=") { root.zoom-step(1); return accept; }
             if (e.text == "-" || e.text == "_") { root.zoom-step(-1); return accept; }
             if (e.text == "f" || e.text == "F") { root.cycle-box(); return accept; }
-            if (e.text == Key.Home) { root.step-frame(-1000000); return accept; }
-            if (e.text == Key.End) { root.step-frame(1000000); return accept; }
             if (e.text == "g" || e.text == "G") { if (root.closable) { root.close(); } return accept; }
-            if (ChromeKeys.forward-key(e.text, false, e.modifiers.shift, false, e.repeat)) { return accept; }
-            return reject;
+            return ChromeKeys.pass(e);
         }
         key-released(e) => {
-            if (root.compact) { return reject; }
-            if (e.text == " ") {
+            if (root.compact || e.text != " ") { return reject; }
+            // The Space that opened the loupe went down on the grid: its
+            // release is no tap here.
+            if (ta.space-held) {
                 ta.space-held = false;
-                if (!ta.space-panned) { root.toggle-zoom(ta.mouse-x, ta.mouse-y); }
-                return accept;
+                if (!ta.space-panned) { root.zoom-by-key(); }
             }
-            return reject;
+            return accept;
+        }
+        changed has-focus => {
+            if (!self.has-focus) { ta.space-held = false; }
         }
     }
 }
@@ -554,6 +572,8 @@ export component LoupePage inherits Rectangle {
     // the zoom and the overlays, on the page and never over the picture.
     property <length> bar-h: 40px;
     property <length> stage-height: root.height - root.strip-h - root.bar-h;
+
+    public function take-keys() { stage.take-keys(); }
 
     stage := Loupe {
         y: root.bar-h;
