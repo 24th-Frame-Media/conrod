@@ -679,6 +679,28 @@ pub fn why_note(frame: &Frame, dets: &[Detection], burst_size: usize) -> Option<
             ))
         };
     };
+    let note = kept_words(frame, main, dets, burst_size);
+    // A pan is sharp along part of the car at most: say which end, whatever
+    // the verdict was.
+    let end = main
+        .sharp_end
+        .as_deref()
+        .filter(|end| main.panning.unwrap_or(0) != 0 && matches!(*end, "left" | "right"));
+    Some(match end {
+        Some(end) => format!(
+            "{note} {}",
+            t(
+                "Sharp only at its {end} end.",
+                Some(&[("end", end_word(end))]),
+                None,
+            )
+        ),
+        None => note,
+    })
+}
+
+/// Why a kept frame was kept, in one sentence, from its main subject.
+fn kept_words(frame: &Frame, main: &Detection, dets: &[Detection], burst_size: usize) -> String {
     let named = read_subject_name(main);
     let name = named.clone().unwrap_or_else(|| subject_name(main));
     let panned = dets
@@ -688,8 +710,10 @@ pub fn why_note(frame: &Frame, dets: &[Detection], burst_size: usize) -> Option<
     let pick = main.burst_pick.unwrap_or(0) != 0 || frame.burst_pick.unwrap_or(0) != 0;
     let stars = subject_stars(main);
     let under_keeper = verdict != "good" && (stars > 0 && stars < 3 || verdict == "poor");
-    if pick && !under_keeper {
-        return Some(if burst_size > 1 {
+    // The pick of a burst is only "sharp" when its subject was judged good:
+    // a fair pick is the best of what was there, and says so below.
+    if pick && !under_keeper && (verdict == "good" || verdict.is_empty()) {
+        return if burst_size > 1 {
             match named {
                 Some(named) => t(
                     "Sharp photo: {name}, best of its burst.",
@@ -703,13 +727,13 @@ pub fn why_note(frame: &Frame, dets: &[Detection], burst_size: usize) -> Option<
                 Some(named) => t("Sharp photo: {name}.", Some(&[("name", named)]), None),
                 None => t("Sharp photo.", None, None),
             }
-        });
+        };
     }
     if verdict == "good" {
-        return Some(match named {
+        return match named {
             Some(named) => t("Sharp photo: {name}.", Some(&[("name", named)]), None),
             None => t("Sharp photo.", None, None),
-        });
+        };
     }
     if under_keeper {
         // Kept only because the reject line sits below it: say how soft it
@@ -724,7 +748,7 @@ pub fn why_note(frame: &Frame, dets: &[Detection], burst_size: usize) -> Option<
         );
         let vars = [("name", name), ("stars", stars)];
         let blurred = verdict == "poor" || count == 1;
-        return Some(if panned {
+        return if panned {
             t(
                 "Kept: {name} is blurred against a panning background ({stars}), but not under your reject line.",
                 Some(&vars),
@@ -742,20 +766,20 @@ pub fn why_note(frame: &Frame, dets: &[Detection], burst_size: usize) -> Option<
                 Some(&vars),
                 None,
             )
-        });
+        };
     }
     if panned {
-        return Some(t(
-            "Kept: {name} is blurred against a panning background.",
+        return t(
+            "Kept: a panned shot of {name}, sharp enough.",
             Some(&[("name", name)]),
             None,
-        ));
+        );
     }
-    Some(t(
+    t(
         "Kept: {name} is sharp enough.",
         Some(&[("name", name)]),
         None,
-    ))
+    )
 }
 
 /// The stars a subject earned: its own count, else what its rating reads as.
@@ -1979,7 +2003,49 @@ mod tests {
         );
         assert_eq!(
             kept_note(3, "fair", 1, 0).as_deref(),
-            Some("Kept: the car is blurred against a panning background.")
+            Some("Kept: a panned shot of the car, sharp enough.")
+        );
+    }
+
+    #[test]
+    fn a_panned_subject_says_which_end_is_sharp_whatever_its_verdict() {
+        let note = |stars: i64, verdict: &str, pick: i64| {
+            let detection = Detection {
+                id: 1,
+                image_id: 2,
+                region_type: Some("vehicle".into()),
+                stars: Some(stars),
+                rating_verdict: Some(verdict.into()),
+                panning: Some(1),
+                sharp_end: Some("left".into()),
+                burst_pick: Some(pick),
+                ..Detection::default()
+            };
+            let frame = Frame {
+                id: 2,
+                ..Frame::default()
+            };
+            why_note(&frame, &[detection], 1)
+        };
+        assert_eq!(
+            note(3, "fair", 1).as_deref(),
+            Some("Kept: a panned shot of the car, sharp enough. Sharp only at its left end.")
+        );
+        assert_eq!(
+            note(4, "good", 1).as_deref(),
+            Some("Sharp photo. Sharp only at its left end.")
+        );
+        assert_eq!(
+            note(2, "fair", 0).as_deref(),
+            Some("Kept: the car is blurred against a panning background (2 stars), but not under your reject line. Sharp only at its left end.")
+        );
+    }
+
+    #[test]
+    fn a_fair_burst_pick_is_sharp_enough_not_a_sharp_photo() {
+        assert_eq!(
+            kept_note(3, "fair", 0, 1).as_deref(),
+            Some("Kept: the car is sharp enough.")
         );
     }
 

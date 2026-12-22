@@ -819,7 +819,6 @@ export component ReviewTop inherits Rectangle {
             padding-left: Theme.space-4;
             padding-right: Theme.space-4;
             spacing: Theme.space-2;
-            alignment: start;
             cross-axis-alignment: center;
 
             // The title block: the album's name over the shoot type and the
@@ -918,6 +917,16 @@ export component ReviewTop inherits Rectangle {
                 }
             }
 
+            // The spacer takes what is left of the line, so the title stays at
+            // the left and every control sits at the right.
+            Rectangle {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                preferred-width: 0px;
+                height: 1px;
+                background: transparent;
+            }
+
             // The stepper and its menu. A hidden piece still holds its room
             // in a layout, so the box gives its width back when it steps
             // out (else the controls at the right are pushed off the bar).
@@ -925,6 +934,7 @@ export component ReviewTop inherits Rectangle {
             // read" words, then the stages' words, keeping their marks and
             // its menu.
             steps-btn := StepsPill {
+                horizontal-stretch: 0;
                 visible: !ReviewBodyState.plate;
                 steps: ReviewTopState.steps;
                 running: ReviewTopState.running;
@@ -938,16 +948,6 @@ export component ReviewTop inherits Rectangle {
                 clicked => {
                     root.open-id("steps", ReviewTopState.open-menu != "steps");
                 }
-            }
-
-            // The spacer: React's `.spacer`, which takes what is left of its
-            // line so the controls after it sit at the right.
-            Rectangle {
-                horizontal-stretch: 1;
-                min-width: 0px;
-                preferred-width: 0px;
-                height: 1px;
-                background: transparent;
             }
 
             TextField {
@@ -985,6 +985,7 @@ export component ReviewTop inherits Rectangle {
             // Kept instantiated (and hidden, at no width) so its panel can
             // anchor to it.
             view-btn := BarMenuTrigger {
+                horizontal-stretch: 0;
                 visible: !root.wide;
                 max-width: root.wide ? 0px : 100000px;
                 min-width: root.wide ? 0px : self.preferred-width;
@@ -1002,6 +1003,7 @@ export component ReviewTop inherits Rectangle {
             // cannot select several photos, so a press there says what to
             // change instead of doing nothing.
             select-btn := BarMenuTrigger {
+                horizontal-stretch: 0;
                 visible: !ReviewBodyState.plate;
                 caret: false;
                 words: ReviewBodyState.picking ? @tr("Done") : @tr("Select");
@@ -1027,6 +1029,7 @@ export component ReviewTop inherits Rectangle {
             }
 
             shoot-btn := BarMenuTrigger {
+                horizontal-stretch: 0;
                 words: @tr("Shoot");
                 tip: @tr("Shoot settings, culling options, resets and statistics");
                 live: ReviewTopState.open-menu == "manage";
