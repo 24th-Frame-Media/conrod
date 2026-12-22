@@ -682,7 +682,7 @@ impl LibraryCtl {
         state.set_sort_current(self.sort.get() as i32);
         state.set_status(status.clone().into());
         state.set_status_rows(model(
-            view::status_counts(&jobs, &ctx)
+            view::status_rows(&jobs, &status, &ctx)
                 .into_iter()
                 .map(|row| crate::StatusFilterRow {
                     value: row.value.into(),

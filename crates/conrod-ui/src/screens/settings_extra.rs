@@ -162,8 +162,6 @@ pub fn install(app: &App, exec: Rc<RefCell<Option<Exec>>>, prefs: Rc<RefCell<Pre
             .unwrap_or(true);
         advanced.set_manage_previews(manage);
         crate::color::set_manage_previews(manage);
-        advanced.set_album_cell(cell_index("albums", prefs.cell("albums")));
-        advanced.set_burst_cell(cell_index("bursts", prefs.cell("bursts")));
         advanced.set_developer_shown(prefs.get(DEVELOPER_KEY) == Some("1"));
         advanced.set_parallel_note(conrod_view::i18n::t(catalog::PARALLEL_NOTE, None, None).into());
     }
@@ -683,46 +681,6 @@ fn wire_advanced(app: &App, ctl: &Rc<RefCell<Extra>>) {
         });
     }
     {
-        let ctl = ctl.clone();
-        let weak = app.as_weak();
-        state.on_album_cell_picked(move |index| {
-            let Some(app) = weak.upgrade() else { return };
-            let width = conrod_view::layout::CELL_STEPS
-                .get(index.max(0) as usize)
-                .copied()
-                .unwrap_or(conrod_view::layout::DEFAULT_CELL_ALBUMS);
-            let extra = ctl.borrow();
-            let mut prefs = extra.prefs.borrow_mut();
-            prefs.set_cell("albums", width);
-            if let Err(error) = prefs.flush() {
-                eprintln!("Conrod: saving the album thumbnail size: {error}");
-            }
-            drop(prefs);
-            drop(extra);
-            app.global::<AdvancedState>().set_album_cell(index);
-        });
-    }
-    {
-        let ctl = ctl.clone();
-        let weak = app.as_weak();
-        state.on_burst_cell_picked(move |index| {
-            let Some(app) = weak.upgrade() else { return };
-            let width = conrod_view::layout::BURST_CELL_STEPS
-                .get(index.max(0) as usize)
-                .copied()
-                .unwrap_or(conrod_view::layout::DEFAULT_CELL_BURSTS);
-            let extra = ctl.borrow();
-            let mut prefs = extra.prefs.borrow_mut();
-            prefs.set_cell("bursts", width);
-            if let Err(error) = prefs.flush() {
-                eprintln!("Conrod: saving the burst thumbnail size: {error}");
-            }
-            drop(prefs);
-            drop(extra);
-            app.global::<AdvancedState>().set_burst_cell(index);
-        });
-    }
-    {
         let weak = app.as_weak();
         state.on_parallel_toggled(move |on| {
             if let Some(app) = weak.upgrade() {
@@ -869,10 +827,6 @@ fn load_developer(app: &App) {
             advanced.set_decider_warnings(model(decider_warnings));
         });
     });
-}
-
-fn cell_index(kind: &str, width: f64) -> i32 {
-    conrod_view::layout::cell_index(kind, width) as i32
 }
 
 fn stage_meta(id: &str) -> (&'static str, &'static str, &'static str) {

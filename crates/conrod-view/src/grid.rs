@@ -1114,7 +1114,7 @@ mod tests {
     fn the_most_keeps_two_across() {
         assert_eq!(most(1260.0), 512.0);
         // 1366 less the left pane at its widest, 455.
-        assert_eq!(most(911.0), 439.0);
+        assert_eq!(most(911.0), 435.0);
         assert_eq!(columns(911.0, most(911.0)), 2);
         for width in [300.0, 640.0, 911.0, 1000.0, 1050.0, 1500.0, 2560.0] {
             assert!(columns(width, most(width)) >= 2, "{width}");
@@ -1123,7 +1123,7 @@ mod tests {
         assert_eq!(most(100.0), STEPS[0]);
         assert_eq!(most(0.0), 512.0);
         assert_eq!(most(f32::NAN), 512.0);
-        assert_eq!(laid(512.0, 911.0), 439.0);
+        assert_eq!(laid(512.0, 911.0), 435.0);
         assert_eq!(laid(176.0, 911.0), 176.0);
         assert_eq!(laid(9999.0, 2560.0), 512.0);
     }

@@ -32,14 +32,6 @@ export global AdvancedState {
     // ── Display ───────────────────────────────────────────────────
     /// Colours are managed by default; the switch turns the conversion off.
     in-out property <bool> manage-previews: true;
-    /// The thumbnail widths on offer (the grid's own steps), their words, and
-    /// each grid's chosen one.
-    in-out property <[string]> cell-options: ["200", "240", "280", "340", "420"];
-    in-out property <[string]> cell-labels: ["200 px", "240 px", "280 px", "340 px", "420 px"];
-    /// Review's own steps (`conrod_view::layout::BURST_CELL_STEPS`).
-    in-out property <[string]> burst-cell-labels: ["120 px", "150 px", "200 px", "280 px", "400 px"];
-    in-out property <int> album-cell: 3;
-    in-out property <int> burst-cell: 1;
 
     // ── Identify workflow ─────────────────────────────────────────
     in-out property <bool> parallel: false;
@@ -81,8 +73,6 @@ export global AdvancedState {
     /// The window buttons: "auto", "windows", "kde" or "mac".
     callback controls-picked(string);
     callback previews-toggled(bool);
-    callback album-cell-picked(int);
-    callback burst-cell-picked(int);
     // Workflow
     callback parallel-toggled(bool);
     callback preset-picked(string);
@@ -205,32 +195,6 @@ export component DisplayCard inherits TabCard {
             checked: AdvancedState.manage-previews;
             follows: true;
             toggled => { AdvancedState.previews-toggled(!AdvancedState.manage-previews); }
-        }
-    }
-    TabRow {
-        control-room: 280px;
-        label: @tr("Album thumbnails");
-        hint: @tr("How wide one album tile is in the Library grid.");
-        Select {
-            width: 280px;
-            options: AdvancedState.cell-options;
-            labels: AdvancedState.cell-labels;
-            current: AdvancedState.album-cell;
-            label: @tr("Album thumbnails");
-            picked(index) => { AdvancedState.album-cell-picked(index); }
-        }
-    }
-    TabRow {
-        control-room: 280px;
-        label: @tr("Burst thumbnails");
-        hint: @tr("How wide one frame is in the Review grid.");
-        Select {
-            width: 280px;
-            options: AdvancedState.cell-options;
-            labels: AdvancedState.burst-cell-labels;
-            current: AdvancedState.burst-cell;
-            label: @tr("Burst thumbnails");
-            picked(index) => { AdvancedState.burst-cell-picked(index); }
         }
     }
 }

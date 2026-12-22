@@ -1719,14 +1719,15 @@ export component App inherits Window {
 
                     // The Library screen's Status filter (React's
                     // `SideSection id="status"` in `Library.tsx`): one row per
-                    // bucket with its count, fed by the page controller.
-                    if AppState.page == "library" && LibraryState.has-albums: SideFold {
+                    // bucket with its count, fed by the page controller, and
+                    // no section when the albums all have the same one.
+                    if AppState.page == "library" && LibraryState.status-rows.length > 0: SideFold {
                         title: @tr("Status");
                         count: -1;
                         open: !root.status-folded;
                         toggled => { root.status-folded = !root.status-folded; }
                     }
-                    if AppState.page == "library" && LibraryState.has-albums && !root.status-folded: VerticalLayout {
+                    if AppState.page == "library" && LibraryState.status-rows.length > 0 && !root.status-folded: VerticalLayout {
                         spacing: 0px;
                         for row in LibraryState.status-rows: SideRow {
                             label: row.label;
@@ -2047,8 +2048,16 @@ export component App inherits Window {
         stepped(dir) => { root.sheet-stepped(dir); }
     }
 
-    // The notes at the window's foot, newest lowest, at most three.
+    // The notes, newest lowest, at most three, at the foot of the stage: they
+    // cover neither the sidebar's buttons nor the loupe's strip.
     ToastHost {
+        property <length> left: Shell.floating || !root.side-shown ? 0px : root.side-room;
+        property <length> right: Shell.floating || !root.insp-shown ? 0px : root.insp-room;
+        property <bool> strip: AppState.page == "review" && Shell.review-view == "loupe" && !LoupeState.strip-hidden;
+        x: self.left;
+        y: 0px;
+        width: max(0px, root.width - self.left - self.right);
+        height: root.height - (self.strip ? max(LoupeState.strip-height, 88px) : 0px);
         notes: Shell.toasts;
         dismissed(index) => { Shell.dismiss-toast(index); }
     }

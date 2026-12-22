@@ -366,6 +366,22 @@ pub fn status_counts(jobs: &[Job], ctx: &LibraryContext) -> Vec<StatusCount> {
         .collect()
 }
 
+/// The counts worth a row in the sidebar: the statuses some album has, and the
+/// one in use, `active`. None at all while every album has the same one, as
+/// there is nothing to choose between then.
+pub fn status_rows(jobs: &[Job], active: &str, ctx: &LibraryContext) -> Vec<StatusCount> {
+    let rows: Vec<StatusCount> = status_counts(jobs, ctx)
+        .into_iter()
+        .filter(|row| row.count > 0 || row.value == active || row.value == "all")
+        .collect();
+    let narrows = rows.iter().any(|row| row.count < jobs.len());
+    if narrows || (active != "all" && !jobs.is_empty()) {
+        rows
+    } else {
+        Vec::new()
+    }
+}
+
 fn sort_compare(a: &Job, b: &Job, sort: &str) -> std::cmp::Ordering {
     match sort {
         "oldest" => a.created_at.total_cmp(&b.created_at),
@@ -1620,6 +1636,7 @@ mod tests {
             ]
         );
         assert_eq!(counts[0].label, "All statuses");
+        assert_eq!(status_rows(&jobs, "all", &ctx()), counts);
         for count in &counts {
             assert_eq!(
                 count.count,
@@ -1628,5 +1645,23 @@ mod tests {
                 count.value
             );
         }
+    }
+
+    #[test]
+    fn the_sidebar_lists_only_the_statuses_there_is_a_choice_between() {
+        let rows = |jobs: &[Job], active: &str| -> Vec<(&'static str, usize)> {
+            status_rows(jobs, active, &ctx()).iter().map(|row| (row.value, row.count)).collect()
+        };
+        assert_eq!(rows(&[done(), done()], "all"), vec![], "all of them are ready");
+        assert_eq!(
+            rows(&[done(), queued()], "all"),
+            vec![("all", 2), ("ready", 1), ("queued", 1)],
+            "no row for a status without albums"
+        );
+        assert_eq!(
+            rows(&[done(), done()], "queued"),
+            vec![("all", 2), ("ready", 2), ("queued", 0)],
+            "the one in use stays, so it can be left"
+        );
     }
 }

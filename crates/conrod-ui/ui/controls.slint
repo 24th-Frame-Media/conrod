@@ -3124,7 +3124,7 @@ export component Toast inherits Rectangle {
     accessible-label: root.text;
     min-width: 240px;
     max-width: 520px;
-    height: 34px;
+    height: max(34px, words.preferred-height + 2 * Theme.space-2);
     border-radius: Theme.radius-md;
     background: Theme.sheet;
     border-width: 1px;
@@ -3144,13 +3144,13 @@ export component Toast inherits Rectangle {
             y: (parent.height - self.height) / 2;
             background: root.bad ? Theme.warn-red : Theme.ok-green;
         }
-        Text {
+        words := Text {
             accessible-role: none;
             text: root.text;
             color: Theme.text;
             font-size: Theme.font-sm;
             vertical-alignment: center;
-            overflow: elide;
+            wrap: word-wrap;
         }
     }
     Timer {
@@ -3160,10 +3160,9 @@ export component Toast inherits Rectangle {
     }
 }
 
-/// The notes at the window's foot, newest lowest, at most three of them
-/// (the host keeps the model to three). They sit in the bottom-left corner
-/// on a fixed margin, clear of the corner's controls, and share one left
-/// edge. The host takes one away when its `dismissed` asks.
+/// The notes, newest lowest, at most three of them (the host keeps the model
+/// to three). They stand in the middle of this area's foot, on a fixed margin.
+/// The host takes one away when its `dismissed` asks.
 export component ToastHost inherits Rectangle {
     in property <[ToastNote]> notes;
     in property <bool> auto-dismiss: true;
@@ -3172,15 +3171,15 @@ export component ToastHost inherits Rectangle {
     height: 100%;
     background: transparent;
     VerticalLayout {
-        // The main axis is the column's: `alignment: end` is the bottom
-        // corner; each row's own alignment puts its note at the left.
+        // The main axis is the column's: `alignment: end` is the foot; each
+        // row's own alignment puts its note in the middle.
         alignment: end;
         padding-left: Theme.space-4;
         padding-right: Theme.space-4;
         padding-bottom: Theme.space-4;
         spacing: Theme.space-2;
         for note[i] in root.notes: HorizontalLayout {
-            alignment: start;
+            alignment: center;
             Toast {
                 text: note.text;
                 bad: note.bad;
