@@ -8,15 +8,15 @@ Settings has five tabs: **Culling**, **Identification**, **Metadata**, **Lightro
 
 ## Culling
 
-- **Blur strictness** — lenient, moderate, strict, or critical. Per album.
+- **Blur strictness** — **By shoot type**, where each type brings its own level, or one level for all of them: critical, strict, moderate or lenient. The setup wizard asks the same question. Per album.
 - **Burst gap** — seconds between frames of one camera that still belong to one burst. Per album, default 1.5.
 - **Sharp at / blurred below** — the measurement scale behind the star verdict. Changing this retires older thresholds rather than reinterpreting them.
 - **Auto-reject below (stars)** — optional automatic cull.
-- **Cull blurred frames** — whether the blur verdict writes a cull reason.
+- **Reject blurred photos** — whether a photo with nothing in focus is set aside for you.
 - **Default shoot type** — what new imports start on.
 - **Cars / Bikes / Trucks / People** — the detector lanes. Cars, bikes, and trucks are one vehicle class for rating; the switches decide what is looked for.
 - **Detection confidence** and **smallest subject** — how readily a box is accepted.
-- **Vehicles per frame** — a cap for busy frames.
+- **Vehicles per photo** — a cap for busy photos.
 - **Moments**: judge with **Vision model** or **Decision model**, **moment confidence** (default 0.85), and **where the decision model runs** (Auto, Local, OpenRouter).
 
 ## Identification

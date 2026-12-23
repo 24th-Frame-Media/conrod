@@ -10,7 +10,7 @@
 |---|---|---|
 | The splash stops on **Models** | A model is downloading, or the connection dropped | Wait; it resumes. Check disk space. |
 | **Unfinished scans ready to resume** | A close or crash left albums half-scanned | Open the album and press **Resume**. |
-| An album says **queued** | Another album is scanning; this one is waiting its turn | Wait, or press **Unqueue** to take it out of the line. |
+| An album says **queued** | Another album is scanning; this one is waiting its turn | Wait, or press **Remove from queue** to take it out of the line. |
 | A scan is slow on the first pass | The detector, faces, and quality models load on first use | Later scans of the same album are faster. |
 | **No graphics card was found** | Detection runs on the processor | Fine, just slower. Cloud vision still works. |
 | Settings shows only **1** detector on Linux | The graphics driver shares one context between every detector session | Raising it can crash the driver, so Conrod caps it at one. |

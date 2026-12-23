@@ -8,7 +8,7 @@ This page separates shipped work from plans. No dates are promised.
 
 ## Built and in main
 
-- **Scan queue** — one album at a time, waiting albums visible, **Unqueue**.
+- **Scan queue** — one album at a time, waiting albums visible, **Remove from queue**.
 - **Start-up splash** with real steps and unfinished-album detection.
 - **Vision inheritance** — an album follows the global switch or sets its own — and an explicit reason when vision is off (`album`, `settings`, `no_service`, `lanes`).
 - **AI models Settings card** — every model's job, location, state, and switch.

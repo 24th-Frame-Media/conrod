@@ -20,13 +20,13 @@ Conrod works without AI models. Detection, sharpness, bursts, and suggested keep
 
 ## What is new in this build
 
-- Scan queue: start several albums; they scan one at a time. Remove a waiting album with **Unqueue**.
+- Scan queue: start several albums; they scan one at a time. **Remove from queue** takes a waiting album out.
 - Start-up splash with real steps: library, unfinished albums, models, ExifTool, graphics card.
 - AI models card in Settings, with vision and decision model rows.
 - Vision inheritance and an explicit reason when vision is off.
 - OpenRouter and OpenCode Go vision providers; OpenRouter decision-model transport.
 - OCR demoted behind the vision model, with a race-number tiebreak across panels and a burst.
-- Identified albums can skip identification or run **Identify new only**.
+- An album's unread subjects can be skipped, or read on their own with **Read the new ones**.
 - Detector fixes: sharp autofocus frames kept, cars/trucks/buses as one vehicle class, a confidence floor for big cars, AF-selected main subject, dimmed background cars, composition never culls.
 - The decision model sees the whole frame and the crop, and runs live during identify.
 - Conrod writes suggested stars, picks, and colour labels to your files; the Lightroom plug-in is optional.

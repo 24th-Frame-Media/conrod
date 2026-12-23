@@ -29,6 +29,12 @@ Every other car in the frame is a **background car**. It is dimmed in Review and
 
 A focus grid is a depth-of-field map, not a point. Conrod trusts it only when the detector found only small objects, such as a distant truck or spectator. The scan reads focus areas on Canon bodies; other cameras fall back to the sharpest car. See the [roadmap](Roadmap).
 
+## The empty track
+
+A burst often starts or ends with a photo the car has already left. Conrod puts such a photo beside the album's other photos of the same view: when a vehicle is there in those and not in this one, it is empty. It gets one star at most and is never the pick, and the review says why. It is not set aside, and stars you give it yourself count as always.
+
+This is done only on shoots where vehicles drive past. A photo of a view nobody drove through is judged like any other.
+
 ## Composition ranks, never culls
 
 Composition measures subject placement, edge cuts, balance, and background clutter. These values order frames within a burst but never lower a sharp frame's rating or cull it.
@@ -79,10 +85,10 @@ Two switches per album:
 - **Local (this PC)**: force the on-device model.
 - **OpenRouter**: force the OpenRouter transport.
 
-The decision model sees the whole frame and the car crop, and it runs live during identify. Its questions and probabilities appear on the DECIDER node of the Ingest flowchart.
+The decision model sees the whole frame and the car crop, and it runs live during identify. What it saw in a photo shows on the [Scan page](Albums-and-scanning#the-scan-page) while that step runs.
 
 A missing key, a timeout, or a broken reply leaves the frame unjudged. Nothing is demoted and the scan does not wait.
 
 ## Your decisions win
 
-A hand star, pick, or reject is yours. **Identify new only** and the suggested keeper respect hand picks. Rescoring and regrouping preserve hand ratings. A rejected frame stays rejected until you clear it.
+A hand star, pick, or reject is yours. **Read the new ones** and the suggested keeper respect hand picks. Rescoring and regrouping preserve hand ratings. A rejected frame stays rejected until you clear it.

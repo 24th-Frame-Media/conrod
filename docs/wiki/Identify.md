@@ -73,19 +73,17 @@ The identify feed records the model and OCR reads, entry-list matches, and merge
 
 Scope is an album setting; a run can override it.
 
-## Identify new only
+## Reading the new ones
 
-After a redetect, re-import, or **Skip identify**, some subjects may be unread. **Identify new only** reads those subjects; a full identify reads eligible subjects again.
+After a second import, a new look for cars, or **Skip**, some subjects may be unread. **Read the new ones**, in the menu of the status button in Review's bar, reads just those; a full identify reads every subject of the album's scope again.
 
-## Skip identify
+## Skipping it
 
-**Skip identify** marks every unread vehicle or person as read without a model call, so Review opens. It deletes nothing. Subjects found later remain unread and can be read with **Identify new only**.
+**Skip**, in the same menu, marks every unread subject as read without asking a model. It deletes nothing. Subjects found later are unread again, and **Read the new ones** reads them.
 
 ## Watching a run
 
-The Identify screen draws one panel per worker and a flowchart: LOAD, CROP, READ, VISION, ENTRY LIST, RESULT. The DECIDER node shows the decision model's questions and probabilities while the cars are read.
-
-The feed remains after the run; the next run replaces it. Each failure appears once, not once per crop.
+A run is shown on the album's [Scan page](Albums-and-scanning#the-scan-page), in its last steps: the numbers and plates as they are read, what was seen happening in a photo, and each car with its close-up as it is named.
 
 ## Reset
 

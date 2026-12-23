@@ -56,13 +56,13 @@ Your answers become global defaults copied into each new album. Skipping the wiz
 
 ## 4. Your first scan
 
-1. Press **New scan**.
-2. Choose the folder. Subfolders are included by default.
+1. Press **Import photos** (Ctrl+I), or drop a folder on the window.
+2. Choose the folder. The sheet says how many photos are in it, and how many of them your library has already. Folders inside it are included; **Advanced** can turn that off.
 3. Pick the **shoot type**. This decides what Conrod looks for, what it reads, and which moments it understands.
-4. Leave **Scan and cull** on for a normal first pass. **Cull only** skips identification; **Identify only** skips the automatic cull.
-5. Press **Start**.
+4. Leave **Workflow** on **Identify + cull** for a normal first pass. **Cull only** reads nothing; **Identify only** rejects nothing.
+5. Press **Import … photos**.
 
-The **Ingest** tab shows the live flowchart and scan log. When the scan ends, **Review** opens on the suggested keepers. The first scan of a large album takes longest; later passes reuse stored results.
+The album's [Scan page](Albums-and-scanning#the-scan-page) opens and fills with your photos as they are read. When the scan ends, **Review** opens. The first scan of a large album takes longest; later passes reuse stored results.
 
 ## 5. What you get
 

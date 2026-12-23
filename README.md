@@ -71,11 +71,11 @@ Step-by-step guides live in the [wiki](docs/wiki/Home.md). Each feature links to
 ### [Getting started](docs/wiki/Getting-started.md)
 1. Install Conrod and launch it. The splash opens the library, checks models and ExifTool, and reads the graphics card.
 2. On first run, answer the setup wizard: the shoot types you photograph, how strict the blur check should be, and who is in your pictures.
-3. Press **New scan**, choose the folder, pick the shoot type, and start. Frames from memory cards can also be watched with **Folder watch**.
+3. Press **Import photos**, choose the folder, pick the shoot type, and start. Photos from memory cards can also be watched with **Folder watch**.
 4. When the scan finishes, Review opens on the suggested keepers. Rate, edit detections, then write XMP sidecars or export to Lightroom.
 
 ### [Albums and scanning](docs/wiki/Albums-and-scanning.md)
-Start several albums; one scans at a time and the rest wait their turn. Pull a waiting album out with **Unqueue**, or pause, resume, and stop the running one. **Folder Watch** automatically processes new frames as they copy from memory cards.
+Start several albums; one scans at a time and the rest wait their turn. **Remove from queue** takes a waiting album out again, and the running one can be paused, resumed and stopped. **Folder Watch** automatically processes new frames as they copy from memory cards.
 
 ### [How culling works](docs/wiki/How-culling-works.md)
 - **Non-destructive**: RAW files are never modified; metadata is written to `.xmp` sidecars for Lightroom, Photo Mechanic, Bridge, and Capture One. JPEGs update in place.
@@ -94,8 +94,8 @@ Stars, picks, and colour labels written to your files; an optional plug-in appli
 Shoot defaults, AI models, identification, Lightroom, storage, and the vehicle registry all live in **Settings**.
 
 ### Screens
-- **Library**: every album, its progress, queue position, and the one-click **New scan** / **Resume** actions.
-- **Ingest**: the live scan and the identification that follows it, with a flowchart of each stage and a log.
+- **Library**: every album, its progress, its place in the line, and **Import photos**.
+- **Scan**: the photos as they are read, with what each step finds in them, how far it is and how long it still takes.
 - **Review**: the cull — stacks, keepers, sharpness verdicts, detections, moments, identification, and Lightroom export.
 - **Settings**: shoot defaults, AI models, identification, Lightroom, storage, and the vehicle registry.
 
