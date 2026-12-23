@@ -883,10 +883,9 @@ fn manage_items(state: &State) -> Vec<ReviewMenuRow> {
 
 fn group_choices(state: &State) -> Vec<(&'static str, String)> {
     let mut choices = vec![("bursts", t("Burst stacks", None, None))];
-    if vehicle_browse(state) {
-        choices.push(("vehicles", t("By vehicle", None, None)));
+    if stacks::has_dupes(&state.review.frames) {
+        choices.push(("dupes", t("Duplicates", None, None)));
     }
-    choices.push(("dupes", t("Duplicates", None, None)));
     choices.push(("flat", t("Individual photos", None, None)));
     choices
 }
@@ -898,24 +897,36 @@ fn order_choices(state: &State) -> Vec<(&'static str, String)> {
         ("worst", t("Lowest rated first", None, None)),
         ("pick", t("Keepers first", None, None)),
     ];
+    let read = |of: fn(&ReviewFrameFacts) -> &Vec<String>| {
+        state.facts.values().any(|fact| !of(fact).is_empty())
+    };
+    if read(|fact| &fact.numbers) {
+        choices.push(("car", t("By race number", None, None)));
+    } else if read(|fact| &fact.plates) {
+        choices.push(("car", t("By number plate", None, None)));
+    }
     if state.review.taste_head {
         choices.push(("taste", t("Your taste", None, None)));
     }
     choices
 }
 
+/// The group and the order in use. One the album has nothing for gives way to
+/// the first of its menu.
+fn wall_choices(state: &State) -> (String, String) {
+    let offered = |choices: Vec<(&'static str, String)>, now: &str| {
+        let at = choices.iter().position(|(id, _)| *id == now).unwrap_or(0);
+        choices[at].0.to_string()
+    };
+    (
+        offered(group_choices(state), &state.grouping),
+        offered(order_choices(state), &state.sort),
+    )
+}
+
 /// The View menu (`Review.tsx:929-947`).
 fn view_items(state: &State) -> Vec<ReviewMenuRow> {
-    let grouping_now = if state.grouping == "vehicles" && !vehicle_browse(state) {
-        "bursts"
-    } else {
-        state.grouping.as_str()
-    };
-    let order_now = if !state.review.taste_head && state.sort == "taste" {
-        "frame"
-    } else {
-        state.sort.as_str()
-    };
+    let (grouping_now, order_now) = wall_choices(state);
     let mut rows = vec![header(t("Group", None, None))];
     for (id, label) in group_choices(state) {
         rows.push(choice(
@@ -995,12 +1006,22 @@ impl ReviewCtl {
 
     /// Follow the Review body to another album: its job row (or none when
     /// the jobs list does not know the album, so no previous album's
-    /// overrides linger) and the payload the body just read.
-    fn follow(&self, album: i64, job: Option<Value>, payload: Review) {
+    /// overrides linger) and the payload the body just read. Returns the group
+    /// and the order the wall keeps: the ones in use, where this album has them
+    /// too. A search was for something in the last one.
+    fn follow(&self, album: i64, job: Option<Value>, payload: Review) -> (String, String) {
         self.album.set(album);
         self.state().job = job.unwrap_or(Value::Null);
         self.analyse_payload(payload);
+        let kept = {
+            let mut state = self.state();
+            let kept = wall_choices(&state);
+            (state.grouping, state.sort) = kept.clone();
+            state.search.clear();
+            kept
+        };
         self.push();
+        kept
     }
 
     /// Re-read the album's row in the jobs list (a rename, a settings save).
@@ -1131,18 +1152,7 @@ impl ReviewCtl {
         let reviewed = reviewed_stacks(&groups, |frame| undecided(frame, &state.facts));
         let groups_now = group_choices(&state);
         let orders_now = order_choices(&state);
-        // React's `groupingNow`/`orderNow`: a choice the album cannot show
-        // falls back to the first, and the pickers read the fallback.
-        let grouping_now = if state.grouping == "vehicles" && !vehicle_browse(&state) {
-            "bursts".to_string()
-        } else {
-            state.grouping.clone()
-        };
-        let order_now = if !state.review.taste_head && state.sort == "taste" {
-            "frame".to_string()
-        } else {
-            state.sort.clone()
-        };
+        let (grouping_now, order_now) = wall_choices(&state);
         let stacked = grouping_now != "flat";
         let (kind, primary, tip, enabled) = primary_of(&state);
 
@@ -1732,11 +1742,9 @@ pub fn install_adopting(
 /// The Review body moved to another album: hand the bar that album's row and
 /// the payload the body already read, so the title, shoot type, crumb and
 /// menus follow the same `Shell.job` switch without a second `review-entered`
-/// owner or another engine query.
-pub fn album_changed(_app: &App, album: i64, job: Option<Value>, payload: Review) {
-    if let Some(ctl) = live() {
-        ctl.follow(album, job, payload);
-    }
+/// owner or another engine query. Returns the group and the order for its wall.
+pub fn album_changed(album: i64, job: Option<Value>, payload: Review) -> Option<(String, String)> {
+    Some(live()?.follow(album, job, payload))
 }
 
 fn wire(ctl: &Rc<ReviewCtl>) {
@@ -2589,6 +2597,27 @@ mod tests {
                 assert_eq!(now.checked, !was_checked, "and the {kind} flipped");
             }
         }
+    }
+
+    #[test]
+    fn another_album_keeps_the_group_and_the_order_that_it_has_too() {
+        let mut twice = read_album();
+        twice.frames[0].dupe_key = Some(1);
+        twice.frames[1].dupe_key = Some(1);
+        let (app, _, ctl) = bar(twice);
+        let ui = app.global::<ReviewTopState>();
+        ctl.toggle(&app, "group_dupes", true);
+        ctl.toggle(&app, "order_car", true);
+        ctl.state().search = "0001".into();
+        ctl.push();
+        assert_eq!((ui.get_group_index(), ui.get_order_index()), (1, 4));
+
+        let kept = ctl.follow(2, None, read_album());
+        assert_eq!(kept, ("bursts".into(), "car".into()), "no duplicates here, but numbers");
+        assert_eq!((ui.get_group_index(), ui.get_order_index()), (0, 4));
+        assert_eq!(ui.get_search(), "");
+        let kept = ctl.follow(3, None, culling_album());
+        assert_eq!(kept, ("bursts".into(), "frame".into()), "no numbers either");
     }
 
     #[test]

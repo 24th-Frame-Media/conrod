@@ -42,7 +42,7 @@ use conrod_view::preset_policy;
 use conrod_view::review::{self, frame_excluded, frame_rejected, ReviewFrameFacts};
 use conrod_view::stacks::{self, Stack};
 use conrod_view::subjects::VEHICLES;
-use conrod_view::types::{Frame, Review};
+use conrod_view::types::{Detection, Frame, Review};
 use conrod_view::wizard::WIZARD_GROUPS;
 use serde_json::{json, Value};
 use slint::{ComponentHandle, Image, Model, VecModel};
@@ -564,8 +564,18 @@ impl InspectorCtl {
         self.rebuild();
     }
 
+    /// Hand a decision on the frame on show to Review, which has the walls and
+    /// the history to keep in step with it. `false` where there is none.
+    fn press(&self, action: &str) -> bool {
+        let id = self.state().selected;
+        self.app.upgrade().is_some_and(|app| crate::screens::review::press(&app, id, action))
+    }
+
     /// Keeper (`P`): clear the pick, or keep (which clears a reject).
     fn keeper(&self) {
+        if self.press("keep") {
+            return;
+        }
         let Some(frame) = self.frame(self.state().selected) else {
             return;
         };
@@ -580,6 +590,9 @@ impl InspectorCtl {
 
     /// Reject (`X`): toggle the excluded state, as React's button does.
     fn reject(&self) {
+        if self.press("cull") {
+            return;
+        }
         let id = self.state().selected;
         let Some(frame) = self.frame(id) else {
             return;
@@ -1576,15 +1589,19 @@ fn wire(ctl: &Rc<InspectorCtl>) {
     {
         let ctl = ctl.clone();
         ui.on_stars_picked(move |stars| {
-            let id = ctl.state().selected;
-            ctl.decide(id, &json!({ "stars": stars }));
+            if !ctl.press(&format!("star:{stars}")) {
+                let id = ctl.state().selected;
+                ctl.decide(id, &json!({ "stars": stars }));
+            }
         });
     }
     {
         let ctl = ctl.clone();
         ui.on_clear_clicked(move || {
-            let id = ctl.state().selected;
-            ctl.decide(id, &json!({ "stars": Value::Null, "rejected": false }));
+            if !ctl.press("clear") {
+                let id = ctl.state().selected;
+                ctl.decide(id, &json!({ "stars": Value::Null, "rejected": false }));
+            }
         });
     }
     {
@@ -1641,51 +1658,85 @@ fn wire(ctl: &Rc<InspectorCtl>) {
     });
 }
 
+/// Take `frame`'s marks onto `own`, and say whether they were others.
+fn take_marks(own: &mut Frame, frame: &Frame) -> bool {
+    let same = own.manual_stars == frame.manual_stars
+        && own.picked == frame.picked
+        && own.rejected == frame.rejected;
+    own.manual_stars = frame.manual_stars;
+    own.picked = frame.picked;
+    own.rejected = frame.rejected;
+    !same
+}
+
+/// Review changed marks (a key, a pill, an undo) on these frames, each with its
+/// subjects: put them on the pane's own copies at once, so its stars, its
+/// buttons and its words agree with the cards instead of waiting for the next
+/// read of the album.
+pub fn follow_marks<'a>(marked: impl IntoIterator<Item = (&'a Frame, &'a [Detection])>) {
+    let Some(ctl) = LIVE.with(|live| live.borrow().as_ref().and_then(|weak| weak.upgrade())) else {
+        return;
+    };
+    let mut changed: HashMap<i64, &Frame> = HashMap::new();
+    {
+        let mut state = ctl.state.borrow_mut();
+        let State { review: album, facts, keepers, stacks: groups, .. } = &mut *state;
+        let mut subjects: HashMap<i64, &Detection> = HashMap::new();
+        for (frame, dets) in marked {
+            let own = album.frames.iter_mut().find(|own| own.id == frame.id);
+            if own.is_some_and(|own| take_marks(own, frame)) {
+                changed.insert(frame.id, frame);
+                subjects.extend(dets.iter().map(|det| (det.id, det)));
+            }
+        }
+        if changed.is_empty() {
+            return;
+        }
+        let mut own_dets: HashMap<i64, Vec<Detection>> =
+            changed.keys().map(|&id| (id, Vec::new())).collect();
+        for own in &mut album.detections {
+            if let Some(det) = subjects.get(&own.id) {
+                own.rejected = det.rejected;
+                own.stars = det.stars;
+                own.cull_reason = det.cull_reason.clone();
+            }
+            if let Some(dets) = own_dets.get_mut(&own.image_id) {
+                dets.push(own.clone());
+            }
+        }
+        let mut sizes: HashMap<i64, usize> = HashMap::new();
+        for key in album.frames.iter().filter_map(|frame| frame.burst_key) {
+            *sizes.entry(key).or_default() += 1;
+        }
+        for (id, dets) in own_dets {
+            let frame = changed[&id];
+            let size = frame.burst_key.and_then(|key| sizes.get(&key)).copied().unwrap_or(1);
+            facts.insert(id, review::facts_for_frame(frame, &dets, size));
+        }
+        *keepers = stacks::keeper_ids(&album.frames, facts);
+        for group in groups {
+            for own in group.frames.iter_mut().chain([&mut group.lead]) {
+                if let Some(frame) = changed.get(&own.id) {
+                    take_marks(own, frame);
+                }
+            }
+        }
+    }
+    // A read that started before these marks would put the old ones back.
+    ctl.edit_seq.set(ctl.edit_seq.get().wrapping_add(1));
+    let shown = ctl.state().selected;
+    let burst = ctl.stack_at(shown).map(|(_, stack)| stack.frames).unwrap_or_default();
+    if changed.contains_key(&shown) || burst.iter().any(|frame| changed.contains_key(&frame.id)) {
+        ctl.rebuild();
+    }
+}
+
 /// Install the inspector over the album the shell opens (the Review page's
 /// right pane). `state` is the command line's `--state`: `subjects` or
 /// `burst` opens that tab. `force_visible` shows the pane for the demo and
 /// snapshot runs (`--mock`, or any `--state`), where the compact-window
 /// default would hide it. `adopt` is adoption's shared `bootstrap` and
 /// album payload; without it (a direct install) the pane reads its own.
-/// Review changed a mark on `frame` (a key, a pill, an undo): put the same
-/// marks on the pane's own copy at once, so its stars and pick state agree
-/// with the grid chip instead of waiting for the next read of the album.
-pub fn follow_marks(frame: &Frame) {
-    let Some(ctl) = LIVE.with(|live| live.borrow().as_ref().and_then(|weak| weak.upgrade())) else {
-        return;
-    };
-    let changed = {
-        let mut state = ctl.state.borrow_mut();
-        let Some(own) = state
-            .review
-            .frames
-            .iter_mut()
-            .find(|own| own.id == frame.id)
-        else {
-            return;
-        };
-        if own.manual_stars == frame.manual_stars
-            && own.picked == frame.picked
-            && own.rejected == frame.rejected
-        {
-            false
-        } else {
-            own.manual_stars = frame.manual_stars;
-            own.picked = frame.picked;
-            own.rejected = frame.rejected;
-            true
-        }
-    };
-    if !changed {
-        return;
-    }
-    // A read that started before this mark would put the old one back.
-    ctl.edit_seq.set(ctl.edit_seq.get().wrapping_add(1));
-    if ctl.state().selected == frame.id {
-        ctl.rebuild();
-    }
-}
-
 pub fn install(
     app: &App,
     engine: Option<Arc<dyn EngineApi>>,
@@ -1929,16 +1980,42 @@ mod tests {
         let ui = app.global::<InspectorState>();
         let before = ui.get_stars();
         let mut rated = ctl.frame(1).unwrap();
+        let dets = ctl.state().facts[&1].dets.clone();
+        let follow = |frame: &Frame| follow_marks([(frame, dets.as_slice())]);
         rated.manual_stars = Some(if before == 3 { 2 } else { 3 });
         let edits = ctl.edit_seq.get();
-        follow_marks(&rated);
+        follow(&rated);
         assert_eq!(ui.get_stars(), rated.manual_stars.unwrap() as i32);
         assert_eq!(ui.get_star_source().as_str(), "By hand");
         assert_ne!(ctl.edit_seq.get(), edits, "an older read cannot put the old rating back");
         // The same marks again change nothing.
         let edits = ctl.edit_seq.get();
-        follow_marks(&rated);
+        follow(&rated);
         assert_eq!(ctl.edit_seq.get(), edits);
+    }
+
+    /// A reject of another photo of the burst (B, an undo of it) is on its row of
+    /// the Burst tab too, and the words of the one on show follow its subjects.
+    #[test]
+    fn marks_made_in_review_reach_the_burst_and_the_words() {
+        let (app, ctl) = install(review());
+        let ui = app.global::<InspectorState>();
+        ui.set_tab("burst".into());
+        let mut other = ctl.frame(2).unwrap();
+        other.rejected = 1;
+        follow_marks([(&other, &[][..])]);
+        assert!(ui.get_burst_frames().row_data(1).unwrap().culled);
+        assert!(!ui.get_reject_on(), "the photo on show is another one");
+
+        let mut shown = ctl.frame(1).unwrap();
+        let mut dets = ctl.state().facts[&1].dets.clone();
+        shown.rejected = 1;
+        for det in &mut dets {
+            det.rejected = 1;
+        }
+        follow_marks([(&shown, dets.as_slice())]);
+        assert!(ui.get_reject_on());
+        assert_eq!(ui.get_why().as_str(), "You rejected this frame.");
     }
 
     #[test]

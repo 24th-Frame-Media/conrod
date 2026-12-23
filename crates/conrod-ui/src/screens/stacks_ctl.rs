@@ -31,7 +31,7 @@ use conrod_view::decisions::low_star_badge;
 use conrod_view::grid;
 use conrod_view::i18n::{t, tx};
 use conrod_view::navigation::{self, Direction, NavStack, StepTarget};
-use conrod_view::review::{self, ReviewFrameFacts};
+use conrod_view::review::{self, Car, ReviewFrameFacts};
 use conrod_view::stacks::{self, SoftBurst, Stack, StackLayout, StackLayoutParams};
 use conrod_view::types::{Review, ReviewFrame};
 use slint::{ComponentHandle, Image, Model, ModelRc, VecModel};
@@ -98,12 +98,24 @@ enum Reveal {
 /// One layout's inputs: the cache key of [`StackLayout`].
 type LayoutKey = (u32, i32, i32, u32, u32);
 
+/// What Review hands the wall: the photos on it, their cards, and what is
+/// known of them.
+pub struct Wall {
+    pub frames: Rc<Vec<ReviewFrame>>,
+    pub stacks: Rc<Vec<Stack>>,
+    pub facts: HashMap<i64, ReviewFrameFacts>,
+    pub rows: HashMap<i64, Row>,
+    /// The car of each burst ([`review::cars_of_bursts`]).
+    pub cars: Rc<HashMap<String, Car>>,
+}
+
 /// The stack grid's state, shared by the Slint callbacks and the timer.
 pub struct StacksCtl {
     app: slint::Weak<App>,
-    frames: RefCell<Vec<ReviewFrame>>,
+    frames: RefCell<Rc<Vec<ReviewFrame>>>,
     facts: RefCell<HashMap<i64, ReviewFrameFacts>>,
-    stacks: RefCell<Vec<Stack>>,
+    cars: RefCell<Rc<HashMap<String, Car>>>,
+    stacks: RefCell<Rc<Vec<Stack>>>,
     /// The same stacks as ids, for `conrod_view::navigation`.
     nav: RefCell<Vec<NavStack>>,
     keepers: RefCell<HashSet<i64>>,
@@ -217,9 +229,10 @@ impl StacksCtl {
         let notes = Rc::new(VecModel::from(Vec::<slint::SharedString>::new()));
         Rc::new(StacksCtl {
             app: app.as_weak(),
-            frames: RefCell::new(frames),
+            cars: RefCell::new(Rc::new(review::cars_of_bursts(&frames, &facts))),
+            frames: RefCell::new(Rc::new(frames)),
             facts: RefCell::new(facts),
-            stacks: RefCell::new(burst_stacks),
+            stacks: RefCell::new(Rc::new(burst_stacks)),
             nav: RefCell::new(nav),
             keepers: RefCell::new(keepers),
             suggestions: RefCell::new(suggestions),
@@ -684,6 +697,7 @@ impl StacksCtl {
             .as_ref()
             .map(|row| row.thumb.clone())
             .unwrap_or_default();
+        thumb.chips.number = self.number_of(stack);
         // A picture already decoded: the cache is the truth across rebuilds.
         if let Some(image) = self.images.borrow().get(&stack.lead.id) {
             thumb.image = image.clone();
@@ -855,8 +869,21 @@ impl StacksCtl {
         }
     }
 
+    /// The race number on the card: its cover's, else the one read on the other
+    /// photos of the burst.
+    fn number_of(&self, stack: &Stack) -> slint::SharedString {
+        let rows = self.rows.borrow();
+        let own = rows.get(&stack.lead.id).map(|row| row.thumb.chips.number.clone());
+        own.filter(|number| !number.is_empty()).unwrap_or_else(|| {
+            let cars = self.cars.borrow();
+            let car = cars.get(&stacks::group_key_of(&stack.lead, false));
+            car.filter(|car| !car.plate).map(|car| car.name.as_str().into()).unwrap_or_default()
+        })
+    }
+
     /// React's `describe`: the vehicle (or the file's name) and the photos line.
     fn title_of(&self, stack: &Stack) -> String {
+        let number = self.number_of(stack);
         let rows = self.rows.borrow();
         let chips = rows.get(&stack.lead.id).map(|row| &row.thumb.chips);
         chips
@@ -865,8 +892,8 @@ impl StacksCtl {
                     Some(chips.vehicle.to_string())
                 } else if !chips.plate.is_empty() {
                     Some(chips.plate.to_string())
-                } else if !chips.number.is_empty() {
-                    Some(format!("#{}", chips.number))
+                } else if !number.is_empty() {
+                    Some(format!("#{number}"))
                 } else {
                     None
                 }
@@ -898,8 +925,9 @@ impl StacksCtl {
             if !chips.plate.is_empty() && title != chips.plate.as_str() {
                 words.push_str(&format!(" · {}", chips.plate));
             }
-            if !chips.number.is_empty() && title != format!("#{}", chips.number) {
-                words.push_str(&format!(" · #{}", chips.number));
+            let number = self.number_of(stack);
+            if !number.is_empty() && title != format!("#{number}") {
+                words.push_str(&format!(" · #{number}"));
             }
             if !chips.team.is_empty() {
                 words.push_str(&format!(" · {}", chips.team));
@@ -1454,11 +1482,6 @@ impl StacksCtl {
         Some(lead)
     }
 
-    /// The frame each card shows, for the loupe's strip to show too.
-    pub fn covers(&self) -> HashSet<i64> {
-        self.stacks.borrow().iter().map(|stack| stack.lead.id).collect()
-    }
-
     /// The frame id at the cursor, if a stack is current.
     pub fn selected_id(&self) -> Option<i64> {
         let id = self.selected.get();
@@ -1765,6 +1788,7 @@ impl StacksCtl {
     fn apply(&self, id: i64, picked: bool, rejected: bool) {
         {
             let mut frames = self.frames.borrow_mut();
+            let frames = Rc::make_mut(&mut frames);
             if let Some(frame) = frames.iter_mut().find(|frame| frame.id == id) {
                 frame.picked = picked as i64;
                 frame.rejected = rejected as i64;
@@ -1801,14 +1825,22 @@ impl StacksCtl {
         }
     }
 
-    /// The album changed under a decision: the stacks, keepers and suggestions
-    /// are made again, and the drawer's stack follows if it still exists.
+    /// The album changed under a decision made here: its cards are made again.
     fn rebuild(&self) {
+        let made = {
+            let (frames, facts) = (self.frames.borrow(), self.facts.borrow());
+            build_all(&frames, &facts, &stacks::keeper_ids(&frames, &facts))
+        };
+        self.show_cards(Rc::new(made));
+    }
+
+    /// `made` are the cards now: the keepers and suggestions follow, and the
+    /// drawer's stack if it still exists.
+    fn show_cards(&self, made: Rc<Vec<Stack>>) {
         {
             let frames = self.frames.borrow();
             let facts = self.facts.borrow();
             let keepers = stacks::keeper_ids(&frames, &facts);
-            let made = build_all(&frames, &facts, &keepers);
             *self.nav.borrow_mut() = nav_of(&made);
             *self.stacks.borrow_mut() = made;
             *self.suggestions.borrow_mut() = stacks::suggestion_sizes(&frames, &facts);
@@ -1849,31 +1881,12 @@ impl StacksCtl {
         self.settle_on(anchor);
     }
 
-    /// Replace the album under the grid (a filter, a mark): the frames,
-    /// their rows and facts are made again and the selection follows
-    /// `keep` — Review's selected frame id — when it is still shown,
-    /// else the first stack's lead. Quiet: no `selected-changed` is
-    /// announced back over Review's selection.
-    pub fn reload(&self, review: Review, keep: Option<i64>) {
-        let facts = review::build_facts(&review);
-        let by_id: HashMap<i64, Row> =
-            rows::from_review_with_facts_and_palette(&review, &facts, self.palette.get())
-                .into_iter()
-                .map(|row| (row.id, row))
-                .collect();
-        self.reload_with(review.frames, facts, by_id, keep);
-    }
-
-    /// `reload` for a caller that already holds the album's facts and rows
-    /// (Review's model builds them once per payload, off the window's thread
-    /// for the facts): the grid does not derive them a second time.
-    pub fn reload_with(
-        &self,
-        frames: Vec<ReviewFrame>,
-        facts: HashMap<i64, ReviewFrameFacts>,
-        by_id: HashMap<i64, Row>,
-        keep: Option<i64>,
-    ) {
+    /// Replace what the wall shows (a filter, a mark). The selection follows
+    /// `keep` — Review's selected frame id — when it is still shown, else the
+    /// first stack's lead. Quiet: no `selected-changed` is announced back over
+    /// Review's selection.
+    pub fn reload(&self, wall: Wall, keep: Option<i64>) {
+        let frames = wall.frames;
         let same_album = {
             let prev = self.frames.borrow();
             if prev.is_empty() || frames.is_empty() {
@@ -1892,14 +1905,15 @@ impl StacksCtl {
             self.retry_at.borrow_mut().clear();
         }
         self.frames.replace(frames);
-        self.facts.replace(facts);
-        self.rows.replace(by_id);
+        self.facts.replace(wall.facts);
+        self.rows.replace(wall.rows);
+        self.cars.replace(wall.cars);
         {
             let images = self.images.borrow();
             self.asked.borrow_mut().retain(|id, _| images.contains_key(id));
         }
         let started = Instant::now();
-        self.rebuild();
+        self.show_cards(wall.stacks);
         crate::ui_trace::span("stacks-rebuild", started, "review");
         let target = {
             let stacks = self.stacks.borrow();
@@ -1943,18 +1957,12 @@ fn has_drawer(stack: &Stack) -> bool {
     stack.frames.len() > 1
 }
 
-/// The burst stacks of the frames the filter shows, album-wide sizes kept.
 fn build_all(
     frames: &[ReviewFrame],
     facts: &HashMap<i64, ReviewFrameFacts>,
     keepers: &HashSet<i64>,
 ) -> Vec<Stack> {
-    let done: Vec<ReviewFrame> = frames
-        .iter()
-        .filter(|frame| frame.status == "done")
-        .cloned()
-        .collect();
-    stacks::build_stacks(&done, facts, keepers, frames, false)
+    stacks::build_stacks(frames, facts, keepers, frames, false)
 }
 
 fn nav_of(stacks: &[Stack]) -> Vec<NavStack> {
@@ -2060,6 +2068,21 @@ mod tests {
             ],
             ..Review::default()
         }
+    }
+
+    /// The wall over `review`, as Review hands it one.
+    fn reload(ctl: &StacksCtl, review: Review, keep: Option<i64>) {
+        let facts = review::build_facts(&review);
+        let keepers = stacks::keeper_ids(&review.frames, &facts);
+        let rows = rows::from_review_with_facts(&review, &facts);
+        let wall = Wall {
+            stacks: Rc::new(build_all(&review.frames, &facts, &keepers)),
+            cars: Rc::new(review::cars_of_bursts(&review.frames, &facts)),
+            rows: rows.into_iter().map(|row| (row.id, row)).collect(),
+            frames: Rc::new(review.frames),
+            facts,
+        };
+        ctl.reload(wall, keep);
     }
 
     fn grid() -> (App, Rc<StacksCtl>) {
@@ -2197,11 +2220,11 @@ mod tests {
         let mut narrowed = review();
         narrowed.frames.retain(|frame| frame.burst_key != Some(1));
         // A decision emptied the burst: the next one opens in its turn.
-        ctl.reload(narrowed, Some(5));
+        reload(&ctl, narrowed, Some(5));
         assert_eq!((at(&ctl), ctl.selected.get()), ((0, true), 5));
         // A filter is a new wall: its bursts are shut, the cursor on a cover.
         ctl.shut();
-        ctl.reload(review(), Some(5));
+        reload(&ctl, review(), Some(5));
         assert_eq!(at(&ctl), (1, false));
         assert_eq!(ctl.show_cover(), Some(6));
         assert_eq!((at(&ctl), ctl.selected.get()), ((1, false), 6));
@@ -2221,7 +2244,7 @@ mod tests {
         assert_eq!((ctl.scroll.get(), ctl.card_refreshes.get()), (scroll, drawn));
         assert!(ctl.held.borrow().is_empty());
         ctl.set_hidden(false);
-        ctl.reload(payload, Some(701));
+        reload(&ctl, payload, Some(701));
         ctl.show_cover();
         assert!(ctl.scroll.get() > 0.0, "back on screen, on its card");
     }
@@ -2951,7 +2974,7 @@ mod tests {
         assert_eq!(ctl.selected_id(), Some(6));
         assert_eq!(app.global::<StacksState>().get_selected_id(), 6);
 
-        ctl.reload(review(), Some(2));
+        reload(&ctl, review(), Some(2));
         assert!(seen.borrow().is_empty(), "reload stays quiet");
         assert_eq!(ctl.selected_id(), Some(2), "reload follows Review's id");
 

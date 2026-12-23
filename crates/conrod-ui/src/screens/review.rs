@@ -215,15 +215,33 @@ impl Change {
     }
 }
 
+/// The photos the filters leave, as the wall in use has them.
+#[derive(Clone)]
+struct Shown {
+    /// In display order. A card's photos stand together, in the order of its
+    /// tray, so the loupe walks the wall whatever it is sorted by.
+    frames: Rc<Vec<Frame>>,
+    /// The cards: bursts, or sets of duplicates. Bursts on the flat wall too,
+    /// for the keys that go from one to the next.
+    stacks: Rc<Vec<Stack>>,
+}
+
 /// React's `useReview` state and its pure transitions.
 struct Model {
     album: i64,
     review: Review,
+    /// Moves with every change of the photos, their marks or their facts.
+    version: u64,
+    /// The last [`Model::shown`], with what it was made for.
+    shown: RefCell<Option<((u64, Filters, String), Shown)>>,
     /// The stamp (`poll::stamp_of`) of `review` as the engine last sent it,
     /// or `None` once anything here has changed it or it came another way.
     stamp: Option<u64>,
     facts: HashMap<i64, ReviewFrameFacts>,
     keepers: HashSet<i64>,
+    /// The car of each burst that has one.
+    cars: Rc<HashMap<String, review::Car>>,
+    has_dupes: bool,
     facets: review::Facets,
     filters: Filters,
     grouping: String,
@@ -317,8 +335,12 @@ impl Model {
             stamp: None,
             album,
             review,
+            version: 0,
+            shown: RefCell::new(None),
             facts: HashMap::new(),
             keepers: HashSet::new(),
+            cars: Rc::default(),
+            has_dupes: false,
             facets: review::Facets::default(),
             filters,
             grouping: grouping.to_string(),
@@ -354,8 +376,11 @@ impl Model {
     /// Continue a payload read off the window thread: its facts and keepers
     /// came with it, so only facets and rows are built here.
     fn rebuild_with(&mut self, facts: HashMap<i64, ReviewFrameFacts>, keepers: HashSet<i64>) {
+        self.version += 1;
         self.facts = facts;
         self.keepers = keepers;
+        self.cars = Rc::new(review::cars_of_bursts(&self.review.frames, &self.facts));
+        self.has_dupes = stacks::has_dupes(&self.review.frames);
         self.facets = review::build_facets(&self.review.frames, &self.facts);
         self.rows = rows::from_review_with_facts_and_palette(
             &self.review,
@@ -398,6 +423,7 @@ impl Model {
             self.facts
                 .insert(*id, review::facts_for_frame(frame, &dets, size));
         }
+        self.version += 1;
         self.keepers = stacks::keeper_ids(&self.review.frames, &self.facts);
         self.facets = review::build_facets(&self.review.frames, &self.facts);
         self.rows = rows::from_review_with_facts_and_palette(
@@ -419,17 +445,6 @@ impl Model {
         self.review = review;
         self.stamp = None;
         self.rebuild_with(facts, keepers);
-    }
-
-    /// The frames the toolbar leaves, in display order: the one filtered model.
-    fn visible(&self) -> Vec<Frame> {
-        review::visible_frames_with_palette(
-            &self.review.frames,
-            &self.facts,
-            &self.filters,
-            Some(&self.keepers),
-            self.label_palette,
-        )
     }
 
     /// The visible frames with `filters.view` held at All, for the Show counts.
@@ -506,96 +521,79 @@ impl Model {
         )
     }
 
-    /// The stacks the current grouping shows over the visible frames.
-    fn stacks(&self) -> Vec<Stack> {
-        let frames = self.visible();
-        let all = &self.review.frames;
-        match self.grouping.as_str() {
-            "dupes" => stacks::build_stacks(&frames, &self.facts, &self.keepers, all, true),
-            "vehicles" => {
-                let seen: HashSet<i64> = frames.iter().map(|frame| frame.id).collect();
-                let order: HashMap<i64, usize> = frames
-                    .iter()
-                    .enumerate()
-                    .map(|(at, f)| (f.id, at))
-                    .collect();
-                let mut groups = review::vehicle_groups(&self.review, &seen, false);
-                groups.sort_by_key(|group| {
-                    group
-                        .frames
-                        .first()
-                        .map(|frame| order.get(&frame.id).copied().unwrap_or(usize::MAX))
-                        .unwrap_or(usize::MAX)
-                });
-                groups
-                    .iter()
-                    .map(|group| {
-                        stacks::make_stack(
-                            format!("v:{}", group.key),
-                            &group.frames,
-                            &self.facts,
-                            &self.keepers,
-                            Some(group.total),
-                        )
-                    })
-                    .collect()
+    /// What the filters leave, made once for each change of the album, the
+    /// filters or the group.
+    fn shown(&self) -> Shown {
+        let key = (self.version, self.filters.clone(), self.grouping.clone());
+        if let Some((made_for, shown)) = self.shown.borrow().as_ref() {
+            if *made_for == key {
+                return shown.clone();
             }
-            _ => stacks::build_stacks(&frames, &self.facts, &self.keepers, all, false),
         }
-    }
-
-    /// The stacks the loupe and compare walk: the burst stacks even when the
-    /// grid is flat, or the shown stacks under a dupe/vehicle grouping.
-    fn nav_stacks(&self) -> Vec<Stack> {
-        if self.grouping == "dupes" || self.grouping == "vehicles" {
-            return self.stacks();
-        }
-        stacks::build_stacks(
-            &self.visible(),
+        let frames = review::visible_frames_with_palette(
+            &self.review.frames,
+            &self.facts,
+            &self.filters,
+            Some(&self.keepers),
+            self.label_palette,
+        );
+        let stacks = stacks::build_stacks(
+            &frames,
             &self.facts,
             &self.keepers,
             &self.review.frames,
-            false,
-        )
+            self.dupes(),
+        );
+        let frames = if self.stacked() {
+            stacks.iter().flat_map(|stack| stack.frames.iter().cloned()).collect()
+        } else {
+            frames
+        };
+        let shown = Shown {
+            frames: Rc::new(frames),
+            stacks: Rc::new(stacks),
+        };
+        *self.shown.borrow_mut() = Some((key, shown.clone()));
+        shown
+    }
+
+    /// The photos the wall has, in its order.
+    fn visible(&self) -> Rc<Vec<Frame>> {
+        self.shown().frames
+    }
+
+    fn stacks(&self) -> Rc<Vec<Stack>> {
+        self.shown().stacks
     }
 
     fn stacked(&self) -> bool {
         self.grouping != "flat"
     }
 
+    /// Whether the cards are sets of duplicates. An album whose last scan found
+    /// none has its bursts.
+    fn dupes(&self) -> bool {
+        self.grouping == "dupes" && self.has_dupes
+    }
+
     fn stack_of(&self, id: i64) -> Option<Stack> {
         self.stacks()
-            .into_iter()
+            .iter()
             .find(|stack| stack.frames.iter().any(|frame| frame.id == id))
+            .cloned()
     }
 
     /// The whole group behind a frame for a bulk decision; the filter may
     /// hide frames, but a stack action settles the burst.
     fn stack_frames_of(&self, frame: &Frame) -> Vec<Frame> {
-        match self.grouping.as_str() {
-            "dupes" => self
-                .review
-                .frames
-                .iter()
-                .filter(|other| {
-                    stacks::group_key_of(other, true) == stacks::group_key_of(frame, true)
-                })
-                .cloned()
-                .collect(),
-            "vehicles" => self
-                .stack_of(frame.id)
-                .map(|stack| stack.frames)
-                .unwrap_or_else(|| vec![frame.clone()]),
-            _ => self
-                .review
-                .frames
-                .iter()
-                .filter(|other| {
-                    stacks::group_key_of(other, false) == stacks::group_key_of(frame, false)
-                })
-                .cloned()
-                .collect(),
-        }
+        let dupes = self.dupes();
+        let key = stacks::group_key_of(frame, dupes);
+        self.review
+            .frames
+            .iter()
+            .filter(|other| stacks::group_key_of(other, dupes) == key)
+            .cloned()
+            .collect()
     }
 
     fn frame(&self, id: i64) -> Option<&Frame> {
@@ -609,6 +607,7 @@ impl Model {
     /// React's `patchReview`: one frame's local values after a mark.
     fn patch(&mut self, change: &Change) {
         let values = &change.values;
+        self.version += 1;
         self.stamp = None;
         for det in &mut self.review.detections {
             if det.image_id != change.id {
@@ -651,11 +650,53 @@ impl Model {
 
     /// The undo entry one change makes: what to restore and what it set.
     fn entry(&self, change: &Change) -> UndoChange {
+        let frame = self.frame(change.id);
+        let mut restore = capture(frame, change.touched);
+        // The engine forgets why it set a photo aside once it is taken back:
+        // undoing that makes it a reject again, by hand.
+        if change.touched.rejected {
+            restore.rejected =
+                frame.map(|frame| stacks::is_rejected(frame, self.fact(change.id)));
+        }
         UndoChange {
             id: change.id,
-            restore: capture(self.frame(change.id), change.touched),
+            restore,
             after: change.values.clone(),
         }
+    }
+
+    /// Frame `id` and its subjects, for the marks on them.
+    fn marks(&self, id: i64) -> Option<(&Frame, &[conrod_view::types::Detection])> {
+        let dets = self.fact(id).map(|fact| fact.dets.as_slice()).unwrap_or_default();
+        Some((self.frame(id)?, dets))
+    }
+
+    /// The mark that takes frame `id` out of the rejects. The engine drops its
+    /// reasons along with a reject, but not a fault of the whole photo nor one
+    /// with only bystanders in it: a keeper's mark is what overrules those.
+    fn restored(&self, id: i64) -> Option<MarkValues> {
+        let lifted = Frame {
+            rejected: 0,
+            ..self.frame(id)?.clone()
+        };
+        let dets: Vec<conrod_view::types::Detection> = self
+            .fact(id)
+            .into_iter()
+            .flat_map(|fact| fact.dets.iter().cloned())
+            .map(|det| conrod_view::types::Detection {
+                rejected: 0,
+                cull_reason: None,
+                ..det
+            })
+            .collect();
+        Some(if review::frame_rejected(&lifted, &dets) {
+            MarkValues {
+                picked: Some(true),
+                ..MarkValues::default()
+            }
+        } else {
+            strip_values(None, "restore")
+        })
     }
 
     /// Record one batch as a single undo step, and drop the redo side.
@@ -922,28 +963,17 @@ fn viewer_signature(visible: &[Frame], detections: usize, stacked: bool) -> u64 
     hash
 }
 
-/// The visible frames as the loupe's strip takes them. The boxes and the AF
-/// area are made here, once per feed, from the payload's own detections.
-/// `covers` are the frames the wall's cards show.
-fn viewer_rows(
-    model: &Model,
-    api: &Api,
-    visible: &[Frame],
-    covers: &HashSet<i64>,
-) -> Vec<loupe_ctl::FrameRow> {
-    // The burst numbers, in the order the strip walks them. A frame with no
-    // burst is its own group (the same key `rows::from_review` uses).
-    let burst_key = |frame: &Frame| frame.burst_key.unwrap_or(-frame.id - 1);
-    let mut burst_at: HashMap<i64, i64> = HashMap::new();
-    let mut order: Vec<i64> = Vec::new();
-    for frame in visible {
-        let key = burst_key(frame);
-        if !burst_at.contains_key(&key) {
-            burst_at.insert(key, order.len() as i64);
-            order.push(key);
+/// The photos on the wall as the loupe's strip takes them. The boxes and the
+/// AF area are made here, once per feed, from the payload's own detections.
+fn viewer_rows(model: &Model, api: &Api, shown: &Shown) -> Vec<loupe_ctl::FrameRow> {
+    // Each photo's card, by its number on the wall, and the one its cover is.
+    let mut card_of: HashMap<i64, (i64, bool)> = HashMap::new();
+    for (at, stack) in shown.stacks.iter().enumerate() {
+        for frame in &stack.frames {
+            card_of.insert(frame.id, (at as i64 + 1, frame.id == stack.lead.id));
         }
     }
-    let bursts = order.len() as i64;
+    let cards = shown.stacks.len() as i64;
     // The payload's detections, by frame: one pass for the whole strip.
     let mut detections: HashMap<i64, Vec<&conrod_view::types::Detection>> = HashMap::new();
     for detection in &model.review.detections {
@@ -952,8 +982,8 @@ fn viewer_rows(
             .or_default()
             .push(detection);
     }
-    let mut rows = Vec::with_capacity(visible.len());
-    for frame in visible {
+    let mut rows = Vec::with_capacity(shown.frames.len());
+    for frame in shown.frames.iter() {
         let Some(row) = model.rows.get(&frame.id) else {
             continue;
         };
@@ -1003,7 +1033,7 @@ fn viewer_rows(
             .or(candidate)
             .or_else(|| api.preview_path_cached(frame.id))
             .unwrap_or_else(|| thumb.clone());
-        let burst = burst_at.get(&burst_key(frame)).map(|at| (at + 1, bursts));
+        let card = card_of.get(&frame.id);
         let (kept, culled) = crate::models::rows::loupe_flags(&row.thumb);
         rows.push(loupe_ctl::FrameRow {
             id: frame.id,
@@ -1020,8 +1050,8 @@ fn viewer_rows(
             rank: row.thumb.rank,
             boxes,
             af: conrod_view::viewer::af_box(Some(frame)),
-            burst,
-            cover: covers.contains(&frame.id),
+            burst: card.map(|(number, _)| (*number, cards)),
+            cover: card.is_some_and(|(_, cover)| *cover),
             label_color: row.thumb.label_color,
         });
     }
@@ -1124,12 +1154,24 @@ impl ReviewCtl {
         // album's shoot type or overrides may stand in for it.
         *self.job.borrow_mut() = job.clone().unwrap_or(Value::Null);
         let label_palette = resolve_label_palette(&self.job.borrow(), &self.settings);
+        // The bar shares this switch: job row and payload in hand, no second
+        // `review-entered` owner and no second payload read.
+        let kept = crate::screens::review_top::album_changed(wanted, job, review.clone());
         {
             let mut model = self.model.borrow_mut();
             model.album = wanted;
             model.label_palette = label_palette;
+            // The filters were for the last album's photos: this one opens whole.
+            let sort = match kept {
+                Some((group, order)) => {
+                    model.grouping = group;
+                    Sort::parse(&order)
+                }
+                None => model.filters.sort,
+            };
+            model.filters = Filters { sort, ..Filters::default() };
             model.loading = false;
-            model.review = review.clone();
+            model.review = review;
             model.stamp = None;
             model.selected = None;
             model.picked.clear();
@@ -1162,11 +1204,6 @@ impl ReviewCtl {
             if let Some(app) = self.app() {
                 loupe_ctl::feed(&app, &[], -1, true);
             }
-        }
-        // The bar shares this switch: job row and payload in hand, no second
-        // `review-entered` owner and no second payload read.
-        if let Some(app) = self.app() {
-            crate::screens::review_top::album_changed(&app, wanted, job, review);
         }
     }
 
@@ -1629,9 +1666,17 @@ impl ReviewCtl {
             }
             model.rebuild_marks(&ids);
         }
+        self.tell_pane(&ids);
         self.save(&changes);
         self.sync_grid();
         self.publish();
+    }
+
+    /// The right pane has the album's photos too: the marks of `ids` go on its
+    /// copies at once.
+    fn tell_pane(&self, ids: &[i64]) {
+        let model = self.model.borrow();
+        crate::screens::inspector::follow_marks(ids.iter().filter_map(|&id| model.marks(id)));
     }
 
     /// One undo step for any number of frames.
@@ -1690,6 +1735,7 @@ impl ReviewCtl {
             model.rebuild_marks(&ids);
             entries
         };
+        self.tell_pane(&ids);
         self.warn_limit(hit);
         self.sync_grid();
         self.publish();
@@ -1754,6 +1800,8 @@ impl ReviewCtl {
                     model.past.pop();
                 }
                 model.rebuild_marks(&failed);
+                drop(model);
+                self.tell_pane(&failed);
             }
             self.sync_grid();
             self.publish();
@@ -2006,12 +2054,6 @@ impl ReviewCtl {
         }
     }
 
-    /// The frames the wall's cards show.
-    fn covers(&self) -> HashSet<i64> {
-        let stacks = self.stacks.borrow();
-        stacks.as_ref().map(|stacks| stacks.covers()).unwrap_or_default()
-    }
-
     fn flat(&self, act: impl FnOnce(GridState<'_>)) {
         if let Some(app) = self.app() {
             act(app.global::<GridState>());
@@ -2034,7 +2076,7 @@ impl ReviewCtl {
         }
         let next = {
             let model = self.model.borrow();
-            stacks::step_stack(&model.nav_stacks(), model.selected, delta)
+            stacks::step_stack(&model.stacks(), model.selected, delta)
         };
         if let Some(next) = next {
             self.go_to(Some(next));
@@ -2060,7 +2102,7 @@ impl ReviewCtl {
                             .map(|frame| frame.id)
                     })
             } else {
-                let stack_list = model.nav_stacks();
+                let stack_list = model.stacks();
                 let leads: Vec<Frame> = stack_list.iter().map(|stack| stack.lead.clone()).collect();
                 let by_lead: HashMap<i64, Stack> = stack_list
                     .iter()
@@ -2116,7 +2158,7 @@ impl ReviewCtl {
                 return within;
             }
         }
-        let next = stacks::step_stack(&model.nav_stacks(), Some(id), 1);
+        let next = stacks::step_stack(&model.stacks(), Some(id), 1);
         if next == Some(id) {
             None
         } else {
@@ -2147,20 +2189,19 @@ impl ReviewCtl {
     /// P / X on the current frame, with React's auto-advance.
     fn mark_current(&self, values: MarkValues) {
         let mask = touched(&values);
-        self.mark_current_masked(values, mask);
+        let decided = values.picked == Some(true) || values.rejected == Some(true);
+        self.mark_current_masked(values, mask, decided);
     }
 
     /// A press whose touched keys are known: a clear touches a key even when
-    /// its value is null.
-    fn mark_current_masked(&self, values: MarkValues, mask: Touched) {
+    /// its value is null. One that `decided` the photo is done with it.
+    fn mark_current_masked(&self, values: MarkValues, mask: Touched, decided: bool) {
         if !self.can_act() {
             return;
         }
         let Some(target) = self.current() else { return };
         self.model.borrow_mut().settled.insert(target);
-        let next = if self.auto_advance()
-            && (values.picked == Some(true) || values.rejected == Some(true))
-        {
+        let next = if decided && self.auto_advance() {
             self.advance_from(target, &values)
         } else {
             None
@@ -2269,12 +2310,19 @@ impl ReviewCtl {
             } else {
                 strip_values(Some(frame), "keep")
             }
+        } else if stacks::is_rejected(frame, model.fact(id)) {
+            model.restored(id)?
         } else {
             MarkValues {
-                rejected: Some(!stacks::is_rejected(frame, model.fact(id))),
+                rejected: Some(true),
                 ..MarkValues::default()
             }
         })
+    }
+
+    fn rejected(&self, id: i64) -> bool {
+        let model = self.model.borrow();
+        model.frame(id).is_some_and(|frame| stacks::is_rejected(frame, model.fact(id)))
     }
 
     /// P and X on the current frame: keeper or reject, each undone by a
@@ -2294,9 +2342,34 @@ impl ReviewCtl {
         if action == "clear" {
             // A clear touches the stars too: the engine's rating comes back,
             // so the value goes even though it is null.
-            self.mark_current_masked(values, Touched::ALL);
+            self.mark_current_masked(values, Touched::ALL, false);
+        } else if action == "cull" && id.is_some_and(|id| self.rejected(id)) {
+            // A reject taken back is to be looked at, not left behind.
+            let mask = touched(&values);
+            self.mark_current_masked(values, mask, false);
         } else {
             self.mark_current(values);
+        }
+    }
+
+    /// A decision made on `id` in the right pane: what its key does, but for the
+    /// advance. The pointer is on the button, and the photo it is for stays.
+    fn press(&self, id: i64, action: &str) {
+        if !self.can_act() {
+            return;
+        }
+        let change = match action {
+            "keep" | "cull" => self.toggled(id, action == "keep").map(|values| Change::plain(id, values)),
+            "clear" => Some(Change {
+                id,
+                values: strip_values(None, "clear"),
+                touched: Touched::ALL,
+            }),
+            stars => Some(Change::plain(id, strip_values(None, stars))),
+        };
+        if let Some(change) = change {
+            self.model.borrow_mut().settled.insert(id);
+            self.decide(change);
         }
     }
 
@@ -2337,6 +2410,11 @@ impl ReviewCtl {
                     touched: Touched::ALL,
                 })
                 .collect()
+        } else if action == "restore" {
+            let model = self.model.borrow();
+            ids.iter()
+                .filter_map(|&id| Some(Change::plain(id, model.restored(id)?)))
+                .collect()
         } else {
             bulk::bulk_changes(&ids, &values)
                 .into_iter()
@@ -2369,7 +2447,7 @@ impl ReviewCtl {
             );
             let settled: HashSet<i64> = changes.iter().map(|change| change.id).collect();
             let current_lead = model.stack_of(target).map(|stack| stack.lead.id);
-            let nav = model.nav_stacks();
+            let nav = model.stacks();
             let by_lead: HashMap<i64, Stack> = nav
                 .iter()
                 .map(|stack| (stack.lead.id, stack.clone()))
@@ -2483,7 +2561,7 @@ impl ReviewCtl {
             }
             "clear" => {
                 if !self.mark_picks("clear") {
-                    self.mark_current_masked(strip_values(None, "clear"), Touched::ALL);
+                    self.mark_current_masked(strip_values(None, "clear"), Touched::ALL, false);
                 }
             }
             _ => {}
@@ -2542,20 +2620,17 @@ impl ReviewCtl {
             return;
         }
         let Some(stacks) = stacks else { return };
-        // With no filter on, the stacks' facts and rows are the model's
-        // own, already derived for this payload: hand them over instead
-        // of deriving them a second time on the window's thread. A
-        // filtered view has its own burst sizes, so it derives its own.
-        if visible.len() == model.review.frames.len() {
-            let (facts, rows) = (model.facts.clone(), model.rows.clone());
-            drop(model);
-            stacks.reload_with(visible, facts, rows, selected);
-        } else {
-            let mut filtered = model.review.clone();
-            drop(model);
-            filtered.frames = visible;
-            stacks.reload(filtered, selected);
-        }
+        // The cards are the ones every key goes by, and the facts and rows are
+        // the model's own, already derived for this payload.
+        let wall = stacks_ctl::Wall {
+            frames: visible,
+            stacks: model.stacks(),
+            facts: model.facts.clone(),
+            rows: model.rows.clone(),
+            cars: model.cars.clone(),
+        };
+        drop(model);
+        stacks.reload(wall, selected);
         crate::ui_trace::span("stacks-reload", started, "review");
     }
 
@@ -2613,11 +2688,10 @@ impl ReviewCtl {
 
     // ---- what the tree draws ----------------------------------------
 
-    fn publish_frame(&self, app: &App, frame: Option<&Frame>) {
+    fn publish_frame(&self, app: &App, model: &Model) {
         let body = app.global::<ReviewBodyState>();
-        if let Some(frame) = frame {
-            crate::screens::inspector::follow_marks(frame);
-        }
+        let frame = model.selected.and_then(|id| model.frame(id));
+        crate::screens::inspector::follow_marks(model.selected.and_then(|id| model.marks(id)));
 
         // The current frame.
         body.set_has_frame(frame.is_some());
@@ -2670,8 +2744,7 @@ impl ReviewCtl {
                 loupe_ctl::focus(&app, Some(id));
             }
         }
-        let model = self.model.borrow();
-        self.publish_frame(&app, model.frame(id));
+        self.publish_frame(&app, &self.model.borrow());
     }
 
     fn publish(&self) {
@@ -2682,7 +2755,7 @@ impl ReviewCtl {
         let stacked = model.stacked();
         let frame = model.selected.and_then(|id| model.frame(id));
         let body = app.global::<ReviewBodyState>();
-        self.publish_frame(&app, frame);
+        self.publish_frame(&app, &model);
         body.set_stacked(stacked);
         body.set_select_tip(
             if stacked {
@@ -2835,7 +2908,7 @@ impl ReviewCtl {
             if self.viewer_sig.get() == Some(signature) {
                 return None;
             }
-            let rows = viewer_rows(&model, &self.api, &visible, &self.covers());
+            let rows = viewer_rows(&model, &self.api, &model.shown());
             Some((signature, rows, frame.id))
         });
 
@@ -3183,6 +3256,18 @@ fn live() -> Option<Rc<ReviewCtl>> {
     LIVE.with(|live| live.borrow().as_ref().and_then(|weak| weak.upgrade()))
 }
 
+/// A press in the right pane on photo `id`: "keep", "cull", "clear" or
+/// "star:N". Review holds the photos, their history and the walls, so it is the
+/// one to do it; `false` when it does not have this one.
+pub(super) fn press(app: &App, id: i64, action: &str) -> bool {
+    let here = app.global::<crate::AppState>().get_page() == "review";
+    let Some(ctl) = live().filter(|ctl| here && ctl.model.borrow().frame(id).is_some()) else {
+        return false;
+    };
+    ctl.press(id, action);
+    true
+}
+
 /// Start the stage with the actual picture already painted in the grid.
 pub(super) fn cached_thumb(id: i64) -> Option<slint::Image> {
     let ctl = live()?;
@@ -3343,7 +3428,7 @@ pub fn viewers_shown(app: &App) {
         let visible = model.visible();
         let stacked = model.stacked();
         let id = model.selected.filter(|&id| model.frame(id).is_some());
-        let rows = viewer_rows(&model, &ctl.api, &visible, &ctl.covers());
+        let rows = viewer_rows(&model, &ctl.api, &model.shown());
         let signature = viewer_signature(&visible, model.review.detections.len(), stacked);
         (rows, id, stacked, signature)
     };
@@ -4939,9 +5024,9 @@ mod tests {
         let engine = Recorder::new(payload);
         let api = Api::new(engine.clone());
         let model = Model::new(1, engine.review(1).unwrap(), "bursts", "frame");
-        let visible = model.visible();
-        assert_eq!(visible.len(), 1);
-        let rows = viewer_rows(&model, &api, &visible, &HashSet::from([9]));
+        let shown = model.shown();
+        assert_eq!(shown.frames.len(), 1);
+        let rows = viewer_rows(&model, &api, &shown);
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].thumb, PathBuf::from("/photos/thumb-9.jpg"));
         assert_eq!(
@@ -5065,6 +5150,130 @@ mod tests {
         // The restore is stored too: the engine sees the frame put back.
         let last = engine.marks().last().cloned().unwrap();
         assert_eq!(last.1.get("rejected"), Some(&json!(false)));
+    }
+
+    #[test]
+    fn the_loupe_walks_the_wall_whatever_it_is_sorted_by() {
+        let (app, ctl) = page(Recorder::new(review()));
+        let _loupe = crate::screens::loupe_ctl::install(&app, None, None, false);
+        app.global::<ReviewTopState>().invoke_filters_changed(
+            "".into(),
+            "bursts".into(),
+            "worst".into(),
+            200,
+        );
+        assert_eq!(
+            ctl.model.borrow().row_ids,
+            vec![4, 5, 6, 1, 2, 3, 7],
+            "the lowest rated burst first, its photos in the order of its tray"
+        );
+        ctl.go_to(Some(6));
+        app.global::<Shell>().set_review_view("loupe".into());
+        crate::screens::review::viewers_shown(&app);
+        settle(&app);
+        ctl.hotkey("step-frame", 1);
+        assert_eq!(ctl.current(), Some(1), "past the burst's end to the next card");
+        assert_eq!(
+            app.global::<crate::LoupeState>().get_position(),
+            "Frame 1 of 3 · burst 2 of 3",
+            "by its place on the wall"
+        );
+    }
+
+    #[test]
+    fn a_wall_of_duplicates_has_a_card_for_each_set_and_no_other() {
+        let mut album = review();
+        album.frames[1].dupe_key = Some(5);
+        album.frames[3].dupe_key = Some(5);
+        album.frames[6].dupe_key = Some(6);
+        let (app, ctl) = page(Recorder::new(album));
+        let pick = |group: &str| {
+            let top = app.global::<ReviewTopState>();
+            top.invoke_filters_changed("".into(), group.into(), "frame".into(), 200);
+            settle(&app);
+        };
+        pick("dupes");
+        assert_eq!(app.global::<crate::StacksState>().get_count(), 1);
+        assert_eq!(ctl.model.borrow().row_ids, vec![2, 4], "a set of one is no duplicate");
+        ctl.go_to(Some(4));
+        ctl.hotkey("stack-keep", 0);
+        let decided = |id: i64| {
+            let model = ctl.model.borrow();
+            let frame = model.frame(id).unwrap();
+            (frame.picked, frame.rejected)
+        };
+        assert_eq!((decided(4), decided(2)), ((1, 0), (0, 1)), "one of the set is kept");
+        assert_eq!((decided(1), decided(5)), ((0, 0), (0, 0)), "their bursts are left alone");
+        pick("bursts");
+        assert_eq!(app.global::<crate::StacksState>().get_count(), 3);
+    }
+
+    #[test]
+    fn another_album_opens_with_every_photo_on_the_wall() {
+        let (_app, ctl) = page(Recorder::new(review()));
+        ctl.rescope(|model| {
+            model.filters.search = "0001".into();
+            model.filters.min_stars = 2;
+        });
+        assert_eq!(ctl.model.borrow().visible().len(), 1);
+        ctl.switch_album(2, review(), None, None);
+        assert_eq!(ctl.model.borrow().visible().len(), 7);
+    }
+
+    /// The album with its first burst set aside by the engine: a subject it
+    /// faulted, a photo blurred all over, and one with only a bystander in it.
+    fn set_aside() -> Review {
+        let mut album = review();
+        album.detections[0].cull_reason = Some("soft".into());
+        album.frames[1].flaw = Some("blurred".into());
+        album.detections[2].bystander = Some(1);
+        album
+    }
+
+    #[test]
+    fn a_reject_of_the_engines_is_taken_back_and_put_back_like_one_by_hand() {
+        let (_app, ctl) = page(Recorder::new(set_aside()));
+        for id in [1, 2, 3] {
+            ctl.go_to(Some(id));
+            assert!(ctl.rejected(id), "frame {id} starts set aside");
+            ctl.hotkey("cull", 0);
+            assert!(!ctl.rejected(id), "frame {id} is among the photos again");
+            assert_eq!(ctl.current(), Some(id), "and stays there to be looked at");
+            assert_eq!(ctl.undo(), Some(id));
+            assert!(ctl.rejected(id), "an undo sets frame {id} aside again");
+        }
+    }
+
+    #[test]
+    fn the_right_panes_buttons_decide_in_review() {
+        let engine = Recorder::new(set_aside());
+        let (app, ctl) = page(engine.clone());
+        let _insp = crate::screens::inspector::install_over(
+            &app,
+            json!({ "id": 1, "status": "done" }),
+            json!({}),
+            set_aside(),
+            None,
+            None,
+            false,
+        );
+        let ui = app.global::<InspectorState>();
+        ctl.go_to(Some(2));
+        assert_eq!(ui.get_reject_text(), "Undo reject");
+        ui.invoke_reject_clicked();
+        assert!(!ctl.rejected(2), "the wall's card has it too");
+        assert_eq!(ui.get_reject_text(), "Reject", "the button takes the word it now has");
+        assert_eq!(ctl.current(), Some(2), "the photo the button is for stays");
+        assert_eq!(engine.marks().last().unwrap().0, 2, "the engine heard");
+        ui.invoke_stars_picked(4);
+        assert_eq!(ctl.model.borrow().frame(2).unwrap().manual_stars, Some(4));
+        ui.invoke_clear_clicked();
+        assert_eq!(ui.get_star_source(), "Measured");
+        assert_eq!(ctl.model.borrow().past.len(), 3, "each press is one undo step");
+        for _ in 0..3 {
+            ctl.undo();
+        }
+        assert_eq!(ui.get_reject_text(), "Undo reject", "and the pane follows them back");
     }
 
     #[test]

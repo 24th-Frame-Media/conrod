@@ -84,11 +84,24 @@ pub fn subject_excluded(frame: &Frame, detection: &Detection) -> bool {
             && frame.manual_stars.is_none())
 }
 
-/// The frame's own fault (`images.flaw`): nothing in focus, or blown or crushed
-/// beyond recovery. A bracket member is never faulted for exposure, and a hand
-/// star outranks it.
+/// What the engine calls a subject that something in front crosses. It holds the
+/// rating to three stars and sets nothing aside: the photo is still a record.
+const OBSTRUCTED: &str = "obstructed";
+
+/// Whether something in front crosses the frame's subject and no hand star has
+/// overruled the three stars that makes it.
+pub fn obstructed(frame: &Frame) -> bool {
+    frame.manual_stars.is_none() && frame.flaw.as_deref() == Some(OBSTRUCTED)
+}
+
+/// The fault that sets the frame aside (`images.flaw`): nothing in focus, or
+/// blown or crushed beyond recovery. A bracket member is never faulted for
+/// exposure, and a hand star outranks it.
 pub fn frame_flaw(frame: &Frame) -> Option<String> {
-    let flaw = frame.flaw.clone().filter(|flaw| !flaw.is_empty())?;
+    let flaw = frame
+        .flaw
+        .clone()
+        .filter(|flaw| !flaw.is_empty() && flaw != OBSTRUCTED)?;
     if frame.manual_stars.is_some() {
         return None;
     }
@@ -117,10 +130,14 @@ pub fn flaw_words(flaw: &str) -> Option<String> {
 }
 
 /// Whether the frame is set aside, by hand or by the engine: a hand reject, or
-/// an exclusion no hand pick overrides. The inspector's Reject / Undo reject
-/// reads this, so it agrees with the card pill and the Show counts.
+/// an exclusion no hand pick or star overrides. The inspector's Reject / Undo
+/// reject reads this, so it agrees with the card pill and the Show counts
+/// ([`crate::stacks::is_rejected`]).
 pub fn frame_rejected(frame: &Frame, detections: &[Detection]) -> bool {
-    frame.rejected != 0 || (frame.picked == 0 && frame_excluded(frame, detections))
+    frame.rejected != 0
+        || (frame.picked == 0
+            && frame.manual_stars.is_none()
+            && frame_excluded(frame, detections))
 }
 
 /// The frame is not worth showing as a keeper: rejected, faulted, or every
@@ -330,6 +347,8 @@ pub enum Sort {
     Frame,
     Pick,
     Taste,
+    /// By the car's number, each burst in one piece ([`cars_of_bursts`]).
+    Car,
 }
 
 impl Sort {
@@ -340,6 +359,7 @@ impl Sort {
             "worst" => Sort::Worst,
             "pick" => Sort::Pick,
             "taste" => Sort::Taste,
+            "car" => Sort::Car,
             _ => Sort::Frame,
         }
     }
@@ -352,6 +372,7 @@ impl Sort {
             Sort::Frame => "frame",
             Sort::Pick => "pick",
             Sort::Taste => "taste",
+            Sort::Car => "car",
         }
     }
 }
@@ -693,7 +714,13 @@ pub fn why_note(frame: &Frame, dets: &[Detection], burst_size: usize) -> Option<
             ))
         };
     };
-    let note = kept_words(frame, main, dets, burst_size);
+    let mut note = kept_words(frame, main, dets, burst_size);
+    if obstructed(frame) {
+        note = format!(
+            "{note} {}",
+            t("Something in front crosses it: three stars at most.", None, None)
+        );
+    }
     // A pan is sharp along part of the car at most: say which end, whatever
     // the verdict was.
     let end = main
@@ -1308,7 +1335,15 @@ pub fn visible_frames_with_palette(
         .filter(|frame| frame_passes(frame, facts, filters, &setup, palette))
         .cloned()
         .collect();
-    sort_frames(shown, filters.sort, &setup.keepers)
+    let mut shown = sort_frames(shown, filters.sort, &setup.keepers);
+    if filters.sort == Sort::Car {
+        let cars = cars_of_bursts(frames, facts);
+        shown.sort_by_cached_key(|frame| {
+            let car = cars.get(&group_key_of(frame, false));
+            (car.is_none(), car)
+        });
+    }
+    shown
 }
 
 /// Frames that survive the toolbar, in display order. This is the one filtered
@@ -1476,7 +1511,7 @@ fn sort_frames(frames: Vec<Frame>, sort: Sort, keepers: &HashSet<i64>) -> Vec<Fr
                 .then_with(|| by_name(a, b))
         }),
         Sort::Taste => list = taste_order(&list),
-        Sort::Frame => list.sort_by(by_name),
+        Sort::Frame | Sort::Car => list.sort_by(by_name),
     }
     list
 }
@@ -1600,132 +1635,70 @@ pub fn plate_box_of(detection: &Detection, frame: &Frame) -> Option<[f64; 4]> {
     to_fraction(values, frame.width, frame.height)
 }
 
-/// One group of frames showing the same vehicle.
-#[derive(Debug, Clone, PartialEq)]
-pub struct VehicleGroup {
-    pub key: String,
-    pub frames: Vec<Frame>,
-    pub total: usize,
-    pub title: String,
-    pub subtitle: String,
+/// The car a burst is of, as far as it can be told from the others: its race
+/// number, else its number plate.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Car {
+    pub name: String,
+    pub plate: bool,
 }
 
-/// Vehicles as groups of frames (identity, visual group or burst while still
-/// identifying), each limited to `visible` frames.
-pub fn vehicle_groups(
-    review: &Review,
-    visible: &HashSet<i64>,
-    identifying: bool,
-) -> Vec<VehicleGroup> {
-    let by_id: HashMap<i64, &Frame> = review
-        .frames
-        .iter()
-        .map(|frame| (frame.id, frame))
-        .collect();
-    let mut groups: Vec<(String, Vec<Detection>)> = Vec::new();
-    let mut at: HashMap<String, usize> = HashMap::new();
-    for detection in &review.detections {
-        if !region_is(detection, "vehicle") {
-            continue;
-        }
-        let attrs = parse_attributes(detection);
-        let identity = {
-            let plate = attr_str(&attrs, "plate").filter(|plate| !plate.is_empty());
-            let number = attr_str(&attrs, "race_number").filter(|number| !number.is_empty());
-            match (plate, number) {
-                (Some(plate), _) => Some(plate),
-                (None, Some(number)) => Some(format!(
-                    "{number}-{}-{}",
-                    attr_str(&attrs, "make").unwrap_or_default(),
-                    attr_str(&attrs, "model").unwrap_or_default()
-                )),
-                _ => None,
-            }
-        };
-        let frame = by_id.get(&detection.image_id);
-        let key = if let Some(group) = detection.group_key {
-            format!("group-{group}")
-        } else if let Some(identity) = identity {
-            format!("identity-{identity}")
-        } else if identifying && frame.and_then(|frame| frame.burst_key).is_some() {
-            format!(
-                "processing-burst-{}",
-                frame.and_then(|frame| frame.burst_key).unwrap_or(0)
-            )
-        } else {
-            format!("single-{}", detection.id)
-        };
-        match at.get(&key) {
-            Some(&index) => groups[index].1.push(detection.clone()),
-            None => {
-                at.insert(key.clone(), groups.len());
-                groups.push((key, vec![detection.clone()]));
-            }
-        }
+/// Race numbers first, in counting order, then the plates.
+impl Ord for Car {
+    fn cmp(&self, other: &Car) -> Ordering {
+        self.plate
+            .cmp(&other.plate)
+            .then_with(|| cmp_natural(&self.name, &other.name))
     }
-    let mut out = Vec::new();
-    for (key, detections) in groups {
-        let mut seen: HashSet<i64> = HashSet::new();
-        let all: Vec<&Frame> = detections
-            .iter()
-            .filter(|detection| seen.insert(detection.image_id))
-            .filter_map(|detection| by_id.get(&detection.image_id).copied())
-            .collect();
-        let frames: Vec<Frame> = all
-            .iter()
-            .filter(|frame| visible.contains(&frame.id))
-            .map(|frame| (*frame).clone())
-            .collect();
-        if frames.is_empty() {
+}
+
+impl PartialOrd for Car {
+    fn partial_cmp(&self, other: &Car) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+/// The car of each burst that has one, by [`group_key_of`]: the one read on the
+/// most of its frames, as a number seldom shows on all of them and the car
+/// behind may show its own.
+pub fn cars_of_bursts(
+    frames: &[Frame],
+    facts: &HashMap<i64, ReviewFrameFacts>,
+) -> HashMap<String, Car> {
+    let mut reads: HashMap<String, Vec<(Car, usize)>> = HashMap::new();
+    for frame in frames {
+        let Some(fact) = facts.get(&frame.id) else {
             continue;
-        }
-        let attrs = parse_attributes(&detections[0]);
-        let processing = identifying && key.starts_with("processing-");
-        let make = vehicle_name(
-            attr_str(&attrs, "make").as_deref(),
-            attr_str(&attrs, "model").as_deref(),
-        );
-        let plate = attr_str(&attrs, "plate");
-        let number = attr_str(&attrs, "race_number");
-        let title = if processing {
-            "Being identified".to_string()
-        } else if !make.is_empty() {
-            make
-        } else if let Some(plate) = plate.clone().filter(|plate| !plate.is_empty()) {
-            plate
-        } else if let Some(number) = number.clone().filter(|number| !number.is_empty()) {
-            format!("#{number}")
-        } else {
-            "Unidentified vehicle".to_string()
         };
-        let subtitle = if processing {
-            format!("Reading {} photos", all.len())
-        } else {
-            let mut subtitle = format!(
-                "{} photo{}",
-                all.len(),
-                if all.len() == 1 { "" } else { "s" }
-            );
-            if let Some(plate) = plate.filter(|plate| !plate.is_empty()) {
-                subtitle.push_str(&format!(" · {plate}"));
-            }
-            if let Some(number) = number.filter(|number| !number.is_empty()) {
-                subtitle.push_str(&format!(" · #{number}"));
-            }
-            if let Some(team) = attr_str(&attrs, "team").filter(|team| !team.is_empty()) {
-                subtitle.push_str(&format!(" · {team}"));
-            }
-            subtitle
-        };
-        out.push(VehicleGroup {
-            key,
-            total: all.len(),
-            frames,
-            title,
-            subtitle,
+        let numbers = fact
+            .numbers
+            .iter()
+            .filter_map(|number| number_key(number))
+            .map(|name| Car { name, plate: false });
+        let plates = fact.plates.iter().map(|plate| Car {
+            name: plate.clone(),
+            plate: true,
         });
+        for car in numbers.chain(plates) {
+            let seen = reads.entry(group_key_of(frame, false)).or_default();
+            match seen.iter_mut().find(|(other, _)| *other == car) {
+                Some((_, count)) => *count += 1,
+                None => seen.push((car, 1)),
+            }
+        }
     }
-    out
+    reads
+        .into_iter()
+        .filter_map(|(burst, seen)| {
+            let most = seen.into_iter().min_by(|(a, times_a), (b, times_b)| {
+                a.plate
+                    .cmp(&b.plate)
+                    .then_with(|| times_b.cmp(times_a))
+                    .then_with(|| a.cmp(b))
+            });
+            Some((burst, most?.0))
+        })
+        .collect()
 }
 
 /// Candidate ranks for every burst in `frames`, keyed by frame id.
@@ -2829,6 +2802,87 @@ mod tests {
             }),
             None
         );
+    }
+
+    #[test]
+    fn the_car_order_goes_by_number_and_keeps_each_burst_in_one_piece() {
+        let shot = |id: i64, burst: i64| Frame {
+            burst_key: Some(burst),
+            status: "done".into(),
+            ..frame(id)
+        };
+        let read = |image: i64, number: Option<&str>, plate: Option<&str>| Detection {
+            image_id: image,
+            ..detection(Some("car"), number, plate)
+        };
+        let review = Review {
+            frames: vec![
+                shot(1, 1),
+                shot(2, 1),
+                shot(3, 2),
+                shot(4, 3),
+                shot(5, 3),
+                shot(6, 3),
+                shot(7, 4),
+            ],
+            detections: vec![
+                // Burst 1: car 10, its number on the second photo only.
+                read(2, Some("10"), None),
+                // Burst 2: a road car.
+                read(3, None, Some("ABC123")),
+                // Burst 3: car 9 twice, and car 1 behind it once.
+                read(4, Some("9"), None),
+                read(5, Some("09"), None),
+                read(5, Some("1"), None),
+            ],
+            taste_head: false,
+        };
+        let facts = build_facts(&review);
+        let cars = cars_of_bursts(&review.frames, &facts);
+        assert_eq!(cars["burst-3"].name, "9", "the one on the most of its photos");
+        assert!(cars["burst-2"].plate);
+        assert!(!cars.contains_key("burst-4"));
+        let by_car = Filters {
+            sort: Sort::parse("car"),
+            ..Filters::default()
+        };
+        let shown = visible_frames(&review.frames, &facts, &by_car, None, None);
+        assert_eq!(
+            shown.iter().map(|frame| frame.id).collect::<Vec<_>>(),
+            vec![4, 5, 6, 1, 2, 3, 7],
+            "9, 10, the plate, then the burst no car was read in"
+        );
+    }
+
+    #[test]
+    fn something_in_front_of_the_subject_is_a_note_and_no_reject() {
+        let crossed = Frame {
+            flaw: Some("obstructed".into()),
+            rating: Some(0.75),
+            ..frame(1)
+        };
+        let car = Detection {
+            cls: Some("car".into()),
+            rating_verdict: Some("good".into()),
+            rating: Some(0.75),
+            ..Detection::default()
+        };
+        assert_eq!(frame_flaw(&crossed), None);
+        assert!(!frame_rejected(&crossed, std::slice::from_ref(&car)));
+        assert_eq!(cull_detail(&crossed, std::slice::from_ref(&car)), None);
+        let facts = facts_for(&crossed, std::slice::from_ref(&car), 1);
+        assert_eq!(facts.cull, None);
+        assert!(
+            facts.why.as_deref().is_some_and(|why| why.ends_with("three stars at most.")),
+            "{:?}",
+            facts.why
+        );
+        // A hand star is the person's own word on it.
+        let starred = Frame {
+            manual_stars: Some(5),
+            ..crossed
+        };
+        assert!(!why_note(&starred, &[car], 1).unwrap().contains("in front"));
     }
 
     #[test]

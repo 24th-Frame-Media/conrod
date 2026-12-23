@@ -335,6 +335,16 @@ pub fn build_stacks<F: FrameFact>(
     stacks
 }
 
+/// Whether the album has a photo that was taken twice, for a wall of duplicates
+/// to show.
+pub fn has_dupes(frames: &[Frame]) -> bool {
+    let mut seen = HashSet::new();
+    frames
+        .iter()
+        .filter_map(|frame| frame.dupe_key)
+        .any(|key| !seen.insert(key))
+}
+
 fn clamp(n: i64, lo: i64, hi: i64) -> i64 {
     n.max(lo).min(hi)
 }
