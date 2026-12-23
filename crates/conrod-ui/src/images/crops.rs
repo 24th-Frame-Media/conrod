@@ -16,11 +16,12 @@ use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::Duration;
 
 use crate::color::ColorState;
 
-use super::{default_threads, prepare, read, Key, Lru, Pending, Picture, BUDGET, MAX_TEXTURE};
+use super::{
+    default_threads, prepare, prepare_fit, read, Key, Lru, Pending, Picture, BUDGET, MAX_TEXTURE,
+};
 
 /// What a crop request finished with.
 #[derive(Debug)]
@@ -170,7 +171,12 @@ impl CropService {
 
 impl Drop for CropService {
     fn drop(&mut self) {
-        self.inner.closed.store(true, Ordering::Relaxed);
+        {
+            // Under the queue's lock: a decoder about to wait has seen it, or
+            // will be woken by it.
+            let _queue = lock(&self.inner.queue);
+            self.inner.closed.store(true, Ordering::Relaxed);
+        }
         self.inner.wake.notify_all();
         for thread in std::mem::take(&mut self.threads) {
             let _ = thread.join();
@@ -189,17 +195,16 @@ fn work(inner: Arc<Inner>) {
                 if let Some(job) = queue.pop_front() {
                     break job;
                 }
-                let (guard, _) = inner
-                    .wake
-                    .wait_timeout(queue, Duration::from_millis(200))
-                    .unwrap_or_else(|e| e.into_inner());
-                queue = guard;
+                queue = inner.wake.wait(queue).unwrap_or_else(|e| e.into_inner());
             }
         };
         let key = job.key;
         let done = read(&job.path).and_then(|bytes| {
-            let px = (key.px > 0).then_some(key.px);
-            prepare(&bytes, px, &inner.colors.target(), inner.max_texture)
+            let target = inner.colors.target();
+            match key.px {
+                0 => prepare(&bytes, None, &target, inner.max_texture),
+                px => prepare_fit(&bytes, px, &target, inner.max_texture),
+            }
         });
         lock(&inner.inflight).retain(|k| *k != key);
         match done {
@@ -237,6 +242,7 @@ mod tests {
     use crate::images::test_serial;
     use std::path::Path;
     use std::sync::mpsc;
+    use std::time::Duration;
 
     fn crop_jpeg(dir: &Path, name: &str) -> PathBuf {
         let _ = std::fs::create_dir_all(dir);

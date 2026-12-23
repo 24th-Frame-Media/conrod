@@ -35,6 +35,7 @@ use conrod_view::types::{DeciderLive, IdentifyItem, IdentifyLive, Settings};
 use conrod_view::vision::vision_lane_words;
 
 use crate::bridge::exec::Exec;
+use crate::models::kept;
 use crate::{
     App, ConcurrencySeatRow, DeciderBarRow, DeciderMomentRow, DetailChipRow, DetailTraceRow,
     IdentifyDetailState, IdentifyState,
@@ -828,7 +829,7 @@ fn fill_concurrency(app: &App) {
     } else {
         Vec::new()
     };
-    state.set_seats(model(seats));
+    state.set_seats(kept(state.get_seats(), seats));
     state.set_seats_empty(translate("Worker seats appear when both models run locally.").into());
     state.set_concurrency_mode(
         (!view.vram.show_warning)

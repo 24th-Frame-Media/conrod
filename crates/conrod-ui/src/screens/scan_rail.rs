@@ -25,9 +25,10 @@ use conrod_view::scan_wall::{kind_of, Kind};
 use conrod_view::progress_words::drive_note;
 use conrod_view::types::{Job, PipelineStage, ScanProgress, WorkerLimits};
 
-use super::scan::{installed, send, write_rows};
+use super::scan::{installed, send};
 use super::scan_pictures::{Pic, Pictures};
 use crate::bridge::exec::Exec;
+use crate::models::write_rows;
 use crate::{App, ScanFigure, ScanNext, ScanRailState, ScanStep, ScanWorker};
 
 /// How long a press counts before the engine's own word does.
@@ -347,11 +348,9 @@ impl Rail {
     /// A command about the run's steps. The album's row says afterwards which
     /// are skipped, so it is read again.
     fn command(&self, app: &App, action: &'static str, args: Value) {
-        send(app, &self.exec, action, args, |app, fine| {
-            if !fine {
-                if let Some(page) = installed() {
-                    *page.rail.asked.borrow_mut() = None;
-                }
+        send(app, &self.exec, action, args, |app, reply| {
+            if let Some(page) = installed().filter(|_| reply.is_none()) {
+                *page.rail.asked.borrow_mut() = None;
             }
             super::scan::read_albums(app);
         });
@@ -376,8 +375,10 @@ impl Rail {
             &self.exec,
             "save_settings",
             Value::Object(patch),
-            |app, fine| {
-                if let Some(page) = installed().filter(|_| !fine) {
+            |app, reply| {
+                if let Some(saved) = reply {
+                    super::settings::saved(app, &saved);
+                } else if let Some(page) = installed() {
                     page.rail.read_limits(app);
                 }
             },

@@ -116,6 +116,8 @@ export component TitleBar inherits Rectangle {
     in property <string> dev-text: "";
     /// The running task's percentage, 0 to 100; below 0 hides the hairline.
     in property <float> progress: -1;
+    /// That task is on hold.
+    in property <bool> held;
     /// The status button: the run's health word, its step line, its tone
     /// ("ok", "busy", "warn" or "error"), and whether its panel is open.
     in property <string> status-label;
@@ -558,6 +560,6 @@ export component TitleBar inherits Rectangle {
         y: parent.height - 1px;
         width: parent.width * (clamp(root.progress, 0.0, 100.0) / 100.0);
         height: 1px;
-        background: Theme.accent;
+        background: root.held ? Theme.text-muted : Theme.accent;
     }
 }

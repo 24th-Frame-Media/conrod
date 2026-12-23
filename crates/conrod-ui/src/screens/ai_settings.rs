@@ -56,6 +56,7 @@ use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 use crate::bridge::exec::Exec;
 use crate::bridge::EngineApi;
+use crate::models::kept;
 use crate::{
     AiHelperRow, AiPackRow, AiPcModel, AiSeatRow, AiState, AiSvcRow, AiUpdateRow, App,
 };
@@ -2201,7 +2202,7 @@ fn fill_concurrency(state: &AiState, session: &Session) {
     } else {
         Vec::new()
     };
-    state.set_seats(model(seats));
+    state.set_seats(kept(state.get_seats(), seats));
     state.set_seats_empty(one("Worker seats appear when both models run locally.").into());
     state.set_concurrency_mode(
         (!view.vram.show_warning)

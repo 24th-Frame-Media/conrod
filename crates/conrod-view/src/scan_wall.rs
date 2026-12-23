@@ -522,26 +522,24 @@ pub fn words(item: &Item) -> Words {
             }
         }
         Kind::Name => {
-            let described = item.description.clone().unwrap_or_default();
-            match &item.title {
-                Some(title) => {
-                    out.title = title.clone();
-                    out.lines.push(described);
-                }
-                None if !described.is_empty() => out.title = described,
-                None => {
-                    out.title = t("Not recognised", None, None);
-                    out.quiet = true;
-                }
-            }
-            let facts = [
-                item.number.as_ref().map(|number| format!("#{number}")),
-                item.colour.as_deref().map(capitalised),
-                item.team.clone(),
-            ];
-            out.lines
-                .push(facts.into_iter().flatten().collect::<Vec<_>>().join(" · "));
-            out.lines.retain(|line| !line.is_empty());
+            let described = item.description.clone().filter(|said| !said.is_empty());
+            let number = item.number.as_ref().map(|number| format!("#{number}"));
+            let name = item.title.clone().or_else(|| described.clone());
+            out.quiet = name.is_none() && number.is_none();
+            out.title = if out.quiet {
+                t("Not recognised", None, None)
+            } else {
+                [number, name].into_iter().flatten().collect::<Vec<_>>().join(" ")
+            };
+            // The description names the colour and the team where it is there.
+            out.lines = match described {
+                Some(said) if item.title.is_some() => vec![said],
+                Some(_) => Vec::new(),
+                None => [item.colour.as_deref().map(capitalised), item.team.clone()]
+                    .into_iter()
+                    .flatten()
+                    .collect(),
+            };
         }
     }
     out
@@ -866,11 +864,15 @@ mod tests {
     fn a_name_leaves_out_what_was_not_read() {
         let named = words(&item(json!({"kind": "name", "id": 3, "title": "Ford Falcon",
             "description": "A red touring car", "colour": "red", "number": "7", "team": null})));
-        assert_eq!(named.title, "Ford Falcon");
-        assert_eq!(named.lines, ["A red touring car", "#7 · Red"]);
+        assert_eq!(named.title, "#7 Ford Falcon");
+        assert_eq!(named.lines, ["A red touring car"]);
         let seen = words(&item(json!({"kind": "name", "id": 3, "description": "A rider on a horse"})));
         assert_eq!(seen.title, "A rider on a horse");
         assert!(seen.lines.is_empty() && !seen.quiet);
+        let bare = words(&item(json!({"kind": "name", "id": 3, "title": "Ford Falcon",
+            "colour": "red", "team": "Shell V-Power"})));
+        assert_eq!(bare.title, "Ford Falcon");
+        assert_eq!(bare.lines, ["Red", "Shell V-Power"]);
         assert!(words(&item(json!({"kind": "name", "id": 3}))).quiet);
     }
 

@@ -37,7 +37,7 @@ import { StackGrid } from "panel/stack-grid.slint";
 import {
     ShootSettingsSheet, ShootSettingsState, PolicyRowView, PolicyGroupView,
 } from "panel/review-sheets/shoot-settings.slint";
-import { ScanPage } from "panel/scan.slint";
+import { ScanPage, ScanState } from "panel/scan.slint";
 import { KnownPage, KnownState, KnownRow, MergeField } from "panel/known.slint";
 import { IdentifyPage } from "panel/identify.slint";
 import { BenchmarkPage, BenchmarkState, BenchItemRow, BenchModel, BenchGroup, BenchAnswer, BenchResult } from "panel/benchmark.slint";
@@ -1472,7 +1472,10 @@ export component App inherits Window {
         crumbs: root.crumbs;
         dev: AppState.dev;
         dev-text: root.dev-text;
-        progress: root.task-progress;
+        // The scan's own page has this line under its header.
+        progress: AppState.page == "scan" && (ScanState.mode == "live" || ScanState.mode == "rescan")
+            ? -1 : root.task-progress;
+        held: Shell.activity-scan-paused;
         status-label: Shell.activity-label;
         status-step: Shell.activity-step;
         status-tone: Shell.activity-tone;

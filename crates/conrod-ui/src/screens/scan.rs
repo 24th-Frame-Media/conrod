@@ -31,6 +31,7 @@ use super::scan_pictures::Pictures;
 use super::scan_rail::Rail;
 use super::scan_wall::{Wall, Watch};
 use crate::bridge::exec::Exec;
+use crate::models::write_rows;
 use crate::{App, AppState, ScanAct, ScanRailState, ScanState, ScanWallState, Shell};
 
 const TICK: Duration = Duration::from_millis(250);
@@ -80,29 +81,14 @@ pub struct Page {
     timer: slint::Timer,
 }
 
-/// Write `rows` into a model in place: only what changed is drawn again.
-pub(super) fn write_rows<T: Clone + PartialEq + 'static>(model: &VecModel<T>, rows: Vec<T>) {
-    let len = rows.len();
-    for (at, row) in rows.into_iter().enumerate() {
-        match model.row_data(at) {
-            Some(have) if have == row => {}
-            Some(_) => model.set_row_data(at, row),
-            None => model.push(row),
-        }
-    }
-    while model.row_count() > len {
-        model.remove(model.row_count() - 1);
-    }
-}
-
-/// Send one command. `done` hears whether the engine took it; a refusal is said
-/// in a note as well. False when there is no engine yet.
+/// Send one command. `done` gets the engine's answer, or nothing when it
+/// refused, which is said in a note as well. False when there is no engine yet.
 pub(super) fn send(
     app: &App,
     exec: &Rc<RefCell<Option<Exec>>>,
     action: &'static str,
     args: Value,
-    done: impl FnOnce(&App, bool) + Send + 'static,
+    done: impl FnOnce(&App, Option<Value>) + Send + 'static,
 ) -> bool {
     let exec = exec.borrow();
     let Some(exec) = exec.as_ref() else {
@@ -112,7 +98,7 @@ pub(super) fn send(
         if let Err(error) = &reply {
             crate::toast(app, &engine_text_str(&error.to_string()), true);
         }
-        done(app, reply.is_ok());
+        done(app, reply.ok());
     });
     true
 }
@@ -359,12 +345,7 @@ impl Page {
             only: self.rail.kind(),
             earlier: true,
         };
-        self.wall.tick(
-            app,
-            watch,
-            &progress,
-            "What the scan finds shows up here.",
-        );
+        self.wall.tick(app, watch, &progress, "");
     }
 
     /// An album that is measured again: its photos and how far it is.
@@ -542,8 +523,8 @@ impl Page {
             return;
         }
         let action = if paused { "pause" } else { "resume_scan" };
-        let sent = send(app, &self.exec, action, json!({}), |_, fine| {
-            if let Some(page) = installed().filter(|_| !fine) {
+        let sent = send(app, &self.exec, action, json!({}), |_, reply| {
+            if let Some(page) = installed().filter(|_| reply.is_none()) {
                 page.asked.set(None);
             }
         });
@@ -554,8 +535,8 @@ impl Page {
     }
 
     fn stop(&self, app: &App) {
-        let sent = send(app, &self.exec, "stop", json!({}), |_, fine| {
-            if let Some(page) = installed().filter(|_| !fine) {
+        let sent = send(app, &self.exec, "stop", json!({}), |_, reply| {
+            if let Some(page) = installed().filter(|_| reply.is_none()) {
                 page.stopping.set(None);
             }
         });
@@ -594,8 +575,8 @@ impl Page {
             }
             "library" => app.global::<Shell>().invoke_set_page("library".into()),
             "scan" => {
-                let sent = send(app, &self.exec, "scan", json!({ "jobId": job }), move |app, fine| {
-                    if !fine {
+                let sent = send(app, &self.exec, "scan", json!({ "jobId": job }), move |app, reply| {
+                    if reply.is_none() {
                         crate::job_board::clear_starting(job);
                         refresh(app);
                     }

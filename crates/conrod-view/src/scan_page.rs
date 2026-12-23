@@ -141,7 +141,8 @@ pub struct StepRow {
     pub state: StepState,
     /// The reading at the right: a count, or why there is none.
     pub count: String,
-    /// Under the name while it works: its workers and how fast it goes.
+    /// Under the name while it works: its workers and how fast it goes. A
+    /// step on hold says so there, and the steps below stay where they are.
     pub line: String,
     /// 0..1 while there is a bar to draw.
     pub share: Option<f64>,
@@ -169,10 +170,10 @@ pub fn step_rows(progress: &ScanProgress, album: Option<&Job>) -> Vec<StepRow> {
             // The photo steps share their workers: they are told once, under
             // the step the header names.
             let told = !PHOTO_STEPS.contains(&id) || progress.stage == id;
-            let line = if state == StepState::Working && told {
-                work_line(crew(id, progress), stage.rate_per_s)
-            } else {
-                String::new()
+            let line = match state {
+                StepState::Working if told => work_line(crew(id, progress), stage.rate_per_s),
+                StepState::Paused if told => t("Paused", None, None),
+                _ => String::new(),
             };
             let share = (matches!(state, StepState::Working | StepState::Paused) && counted)
                 .then(|| (stage.done as f64 / stage.total as f64).clamp(0.0, 1.0));

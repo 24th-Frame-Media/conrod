@@ -15,7 +15,6 @@
 use std::collections::{HashSet, VecDeque};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
-use std::time::Duration;
 
 /// Frames queued at once: the loupe's frame plus compare's four panes, with
 /// room for one step ahead. A burst of arrows drops the oldest ask instead of
@@ -132,11 +131,7 @@ fn work(inner: Arc<Inner>) {
                 if let Some(id) = state.queue.pop_front() {
                     break id;
                 }
-                let (guard, _) = inner
-                    .wake
-                    .wait_timeout(state, Duration::from_millis(200))
-                    .unwrap_or_else(|e| e.into_inner());
-                state = guard;
+                state = inner.wake.wait(state).unwrap_or_else(|e| e.into_inner());
             }
         };
         // A frame already cached needs nothing; otherwise the viewer hears
@@ -185,7 +180,7 @@ pub fn shutdown() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Instant;
+    use std::time::{Duration, Instant};
 
     /// A gate the fake make call waits behind, so the worker is held down
     /// long enough for a burst of asks to arrive.

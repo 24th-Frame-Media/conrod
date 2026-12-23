@@ -668,7 +668,10 @@ impl Wall {
             {
                 String::new()
             } else {
-                t(only.map_or(empty, none_words), None, None)
+                match only.map_or(empty, none_words) {
+                    "" => String::new(),
+                    words => t(words, None, None),
+                }
             }
         };
         app.global::<ScanWallState>().set_empty(words.into());
@@ -830,6 +833,7 @@ mod tests {
         let wall = app.global::<ScanWallState>();
         assert_eq!(wall.get_empty(), "", "the first results may be on their way");
         let page = installed().unwrap();
+        app.global::<crate::ScanRailState>().invoke_pick("identify:ocr".into());
         page.wall.state.borrow_mut().empty_since = Some(Instant::now() - EMPTY_AFTER);
         look(&app);
         assert_eq!(wall.get_empty(), "No number has been read yet.");

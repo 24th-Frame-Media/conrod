@@ -101,10 +101,12 @@ export global ScanWallState {
 component Shot inherits Rectangle {
     in property <ScanShot> shot;
     in property <[ScanBox]> boxes;
-    // How high the whole picture is drawn.
-    property <length> unit: root.shot.fill
-        ? max(root.width / root.shot.shape, root.height)
-        : min(root.width / (root.shot.w * root.shot.shape), root.height / root.shot.h);
+    // How high the whole picture is drawn: over all of the frame, or so that
+    // the part to show is whole. Where a hair more fills the frame, it does.
+    property <length> filled: max(root.width / root.shot.shape, root.height);
+    property <length> whole: min(root.width / (root.shot.w * root.shot.shape), root.height / root.shot.h);
+    property <length> unit: root.shot.fill || (root.filled > root.whole && root.filled < 1.16 * root.whole)
+        ? root.filled : root.whole;
     property <length> across: root.unit * root.shot.shape;
     pure function place(room: length, size: length, middle: float) -> length {
         return size <= room ? (room - size) / 2 : clamp(room / 2 - size * middle, room - size, 0px);
@@ -194,7 +196,6 @@ component Shown inherits Rectangle {
             y: 0px;
             width: root.wide;
             height: root.picture-height(root.tile.across);
-            background: Theme.canvas;
             Shot {
                 shot: root.tile.shot;
                 boxes: root.tile.boxes;
@@ -296,7 +297,28 @@ component Shown inherits Rectangle {
                 vertical-alignment: TextVerticalAlignment.top;
             }
         }
-        if root.tile.title != "" && root.tile.across: HorizontalLayout {
+        // Under the picture: a name over its description, a number beside how
+        // sure it is.
+        if root.tile.title != "" && root.tile.across && root.tile.kind == "name": VerticalLayout {
+            x: root.facts-x;
+            y: root.top - root.under;
+            width: root.facts-width;
+            height: root.under;
+            alignment: center;
+            spacing: 2px;
+            Text {
+                accessible-role: none;
+                text: root.tile.title;
+                color: root.tile.quiet ? Theme.text-muted : Theme.text;
+                font-size: root.tile.quiet ? Theme.font-sm : Theme.font-md;
+                font-weight: root.tile.quiet ? Theme.weight-regular : Theme.weight-semibold;
+                overflow: elide;
+            }
+            for line in root.tile.lines: Words {
+                text: line;
+            }
+        }
+        if root.tile.title != "" && root.tile.across && root.tile.kind != "name": HorizontalLayout {
             x: root.facts-x;
             y: root.top - root.under;
             width: root.facts-width;
@@ -308,7 +330,7 @@ component Shown inherits Rectangle {
                 color: root.tile.asking ? Theme.accent-text
                     : root.tile.quiet ? Theme.text-muted : Theme.text;
                 font-size: root.tile.quiet || root.tile.asking ? Theme.font-sm
-                    : root.tile.kind == "number" ? (root.large ? 30px : 22px) : Theme.font-md;
+                    : root.large ? 30px : 22px;
                 font-weight: root.tile.quiet ? Theme.weight-regular : Theme.weight-semibold;
                 vertical-alignment: center;
                 overflow: elide;
@@ -389,22 +411,13 @@ export component ScanWall inherits Rectangle {
         tile: tile;
     }
 
-    if ScanWallState.empty != "": Text {
-        x: (parent.width - self.width) / 2;
-        y: (parent.height - self.height) / 2;
-        width: min(420px, root.room-width);
-        text: ScanWallState.empty;
-        color: Theme.text-secondary;
-        font-size: Theme.font-md;
-        horizontal-alignment: center;
-        wrap: word-wrap;
-    }
-
-    // The way back from one step's results, over the wall so nothing shifts.
-    if ScanWallState.only != "": Rectangle {
+    // Why the wall is empty, and the way back from one step's results. Over the
+    // wall, so nothing shifts.
+    if ScanWallState.only != "" || ScanWallState.empty != "": Rectangle {
         x: (parent.width - self.width) / 2;
         y: parent.height - self.height - Theme.space-5;
-        width: words.preferred-width + all.preferred-width + 2 * Theme.space-2 + Theme.space-4;
+        width: words.preferred-width + Theme.space-4
+            + (all.visible ? all.preferred-width + 2 * Theme.space-2 : Theme.space-4);
         height: 40px;
         border-radius: Theme.radius-lg;
         background: Theme.sheet;
@@ -416,7 +429,7 @@ export component ScanWall inherits Rectangle {
         words := Text {
             x: Theme.space-4;
             height: 100%;
-            text: ScanWallState.only;
+            text: ScanWallState.empty != "" ? ScanWallState.empty : ScanWallState.only;
             color: Theme.text;
             font-size: Theme.font-sm;
             vertical-alignment: center;
@@ -425,6 +438,7 @@ export component ScanWall inherits Rectangle {
             x: parent.width - self.width - 6px;
             y: (parent.height - self.height) / 2;
             width: self.preferred-width;
+            visible: ScanWallState.only != "";
             text: @tr("Show everything");
             kind: ButtonKind.ghost;
             clicked => { ScanWallState.show-all(); }

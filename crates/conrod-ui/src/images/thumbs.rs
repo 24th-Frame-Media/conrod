@@ -312,7 +312,12 @@ impl ThumbService {
 
 impl Drop for ThumbService {
     fn drop(&mut self) {
-        self.inner.closed.store(true, Ordering::Relaxed);
+        {
+            // Under the queue's lock: a decoder about to wait has seen it, or
+            // will be woken by it.
+            let _queues = lock(&self.inner.queues);
+            self.inner.closed.store(true, Ordering::Relaxed);
+        }
         self.inner.wake.notify_all();
         for thread in std::mem::take(&mut self.threads) {
             let _ = thread.join();
@@ -332,11 +337,7 @@ fn work(inner: Arc<Inner>) {
                 if let Some(job) = queues.pop() {
                     break job;
                 }
-                let (guard, _) = inner
-                    .wake
-                    .wait_timeout(queues, Duration::from_millis(200))
-                    .unwrap_or_else(|e| e.into_inner());
-                queues = guard;
+                queues = inner.wake.wait(queues).unwrap_or_else(|e| e.into_inner());
             }
         };
         let key = job.key;
