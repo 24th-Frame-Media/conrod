@@ -72,8 +72,8 @@ Commands returning `operation` run in the background. Check `status.tasks` and c
 | global_stats | none | The same numbers for the whole library: albums/complete albums, frames/complete frames, copies hidden, size, effective keepers, rejects, pans, bursts, blur verdicts, AF summary, shooting time (sum/average/longest span and timed-album count). Gear and exposure lists (`cameras`, `lenses`, `most_used`, `f_numbers`, `shutters`, `isos`, `focal_lengths`) count **only complete albums** -- those whose every visible frame has a non-empty camera and lens and a non-null ISO, f-number, shutter and focal length. `af.soft` uses the app's global `settings.blurred_below` (per-album strictness is not stored per frame). Nothing is backfilled from the files |
 | cover | jobId, full? | {path, source} or null; existing crop or best thumbnail, swapped for the cached loupe view when full=true and one exists |
 | known | none | Known-vehicle records |
-| save_known | plate, old_plate?, make?, model?, colour?, team?, race_number?, driver?, country? | Save a vehicle; `old_plate` is the entry's previous plate when it is renamed |
-| delete_known | plate | Delete registry entry |
+| save_known | plate, old_plate?, make?, model?, colour?, team?, race_number?, driver?, country?, body_type?, sponsors?, embedding?, aliases? | Save a vehicle. `old_plate` is the entry this one replaces, renamed or merged: it is deleted, and its body type, sponsors and look come along where this one has none. The last four stay as they are when left out |
+| delete_known | plate | Delete registry entry. Returns it as `known` lists it, for `save_known` to take back, or null |
 | delete_all_known | none | Delete every registry entry. Returns `{removed}` |
 | export_known | none | CSV text |
 | import_known | csv | written, skipped; supplied nonblank fields win |

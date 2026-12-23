@@ -1,12 +1,12 @@
-//! The Known vehicles page's controller (`--page known`), split lane L50a.
+//! The Known vehicles page's controller (`--page known`).
 //!
 //! The page is the cross-album registry as an editable table: every cell saves
-//! on blur, a plate that collides with another row opens the merge dialog, and
-//! the head's four actions import a CSV, export one, rebuild the registry from
-//! the albums' detections, or empty it. React's `screens/Known.tsx` is the
-//! behaviour reference; the rules themselves (normalisation, search, conflicts,
-//! the merge seed and delete plan) live in `conrod_view::known`, and this file
-//! keeps the drafts and talks to the engine.
+//! when it loses the keys, a plate that is another row's opens the merge dialog,
+//! ticked rows are merged or removed, and the head's four actions import
+//! a CSV, export one, rebuild the registry from the albums' detections, or empty
+//! it. The rules themselves (normalisation, search, conflicts, the merge seed and
+//! delete plan) live in `conrod_view::known`; this file keeps the drafts and
+//! talks to the engine.
 //!
 //! The CSV dialogs are the Tauri ones React used (a hidden file input and a
 //! Blob download). They are not engine commands: the bridge opens `rfd` on the
@@ -20,6 +20,7 @@ use std::sync::Arc;
 use serde_json::{json, Value};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
+use conrod_view::engine_text::engine_text_str;
 use conrod_view::i18n::t;
 use conrod_view::known::{self as catalog, field_label, KnownVehicle, MergePlan};
 
@@ -28,12 +29,12 @@ use crate::bridge::EngineApi;
 use crate::models::kept_by;
 use crate::{App, KnownRow, KnownState, MergeField, Shell};
 
-/// The merge dialog's two cars and the record being built from them.
+/// The merge dialog's cars and the record being built from them.
 #[derive(Clone)]
 struct DraftMerge {
-    a: KnownVehicle,
-    b: KnownVehicle,
+    cars: Vec<KnownVehicle>,
     merged: KnownVehicle,
+    lede: String,
 }
 
 /// What the page keeps between events.
@@ -42,8 +43,6 @@ struct Page {
     search: String,
     /// The picked plates in the order they were ticked, as React's `Set` is.
     selected: Vec<String>,
-    /// The car the banner is picking from (`mergingFrom`).
-    merging_from: Option<KnownVehicle>,
     /// The open merge dialog.
     merge: Option<DraftMerge>,
     /// The dialog is waiting for the engine.
@@ -97,7 +96,7 @@ fn install_with(app: &App, engine: Option<Arc<dyn EngineApi>>, sample: bool, def
     if rows.is_empty() && sample && !deferred {
         rows = vehicles_from(&Value::Array(crate::bridge::mock::mock_known()));
     }
-    KnownCtl::sort(&mut rows);
+    let rows = catalog::in_place(&[], rows);
     let ctl = Rc::new(KnownCtl {
         app: app.as_weak(),
         exec: engine.map(Exec::new),
@@ -105,7 +104,6 @@ fn install_with(app: &App, engine: Option<Arc<dyn EngineApi>>, sample: bool, def
             rows,
             search: String::new(),
             selected: Vec::new(),
-            merging_from: None,
             merge: None,
             submitting: false,
             add_open: false,
@@ -119,6 +117,20 @@ fn install_with(app: &App, engine: Option<Arc<dyn EngineApi>>, sample: bool, def
     if deferred {
         ctl.reload(app);
     }
+}
+
+/// The page came up: by plate again, and with what the albums have added since.
+pub fn shown(app: &App) {
+    let Some(ctl) = installed() else {
+        return;
+    };
+    {
+        let mut page = ctl.page.borrow_mut();
+        let rows = std::mem::take(&mut page.rows);
+        page.rows = catalog::in_place(&[], rows);
+    }
+    ctl.sync();
+    ctl.reload(app);
 }
 
 impl KnownCtl {
@@ -148,44 +160,19 @@ impl KnownCtl {
                     .selected
                     .iter()
                     .any(|plate| catalog::same_plate(plate, &row.plate)),
-                merging_source: page
-                    .merging_from
-                    .as_ref()
-                    .is_some_and(|car| catalog::same_plate(&car.plate, &row.plate)),
                 zebra: index % 2 == 1,
             })
             .collect();
+        let ticked = rows.iter().filter(|row| row.selected).count();
+        state.set_all_ticked(ticked > 0 && ticked == rows.len());
+        state.set_some_ticked(ticked > 0);
         // A row stays while the same cars stand in the same order: saving one
         // cell must not take the next one from under the keys.
         state.set_rows(kept_by(state.get_rows(), rows, |row| row.plate.clone(), |_, _| {}));
         state.set_total(total as i32);
-        state.set_shown(shown.len() as i32);
-        let (count, rest) = catalog::count_parts(shown.len(), total);
-        state.set_shown_count(count.into());
-        state.set_count_rest(rest.into());
-        state.set_count_title(catalog::count_title(total).into());
-
+        state.set_count_line(catalog::count_line(shown.len(), total).into());
         state.set_selected(page.selected.len() as i32);
-        state.set_clear_label(
-            if page.selected.is_empty() {
-                String::new()
-            } else {
-                format!(
-                    "{}{})",
-                    t("Clear selection (", None, None),
-                    page.selected.len()
-                )
-            }
-            .into(),
-        );
-        state.set_merging(page.merging_from.is_some());
-        state.set_merge_banner(
-            page.merging_from
-                .as_ref()
-                .map(|car| catalog::merge_banner(&car.plate))
-                .unwrap_or_default()
-                .into(),
-        );
+        state.set_selected_line(catalog::selected_line(page.selected.len()).into());
 
         state.set_add_open(page.add_open);
         state.set_can_add(!page.draft.plate.trim().is_empty());
@@ -201,8 +188,7 @@ impl KnownCtl {
         let opening = !state.get_merge_open();
         state.set_merge_open(page.merge.is_some());
         if let Some(draft) = &page.merge {
-            state
-                .set_merge_subtitle(catalog::merge_subtitle(&draft.a.plate, &draft.b.plate).into());
+            state.set_merge_lede(draft.lede.clone().into());
             // The rows hold what is typed until the dialog closes.
             if opening {
                 state.set_merge_fields(model(merge_fields(draft)));
@@ -232,27 +218,13 @@ impl KnownCtl {
             .cloned()
     }
 
-    /// By plate, as the engine orders them: a row that is saved stays where it is.
-    fn sort(rows: &mut [KnownVehicle]) {
-        rows.sort_by(|left, right| left.plate.to_uppercase().cmp(&right.plate.to_uppercase()));
-    }
-
-    /// Drop the selection and the banner when their plates are gone.
+    /// A tick goes with its car.
     fn prune(page: &mut Page) {
         page.selected.retain(|plate| {
             page.rows
                 .iter()
                 .any(|row| catalog::same_plate(&row.plate, plate))
         });
-        if let Some(from) = &page.merging_from {
-            if !page
-                .rows
-                .iter()
-                .any(|row| catalog::same_plate(&row.plate, &from.plate))
-            {
-                page.merging_from = None;
-            }
-        }
     }
 
     /// Ask the engine for the registry again and adopt its answer.
@@ -260,19 +232,18 @@ impl KnownCtl {
         let Some(exec) = &self.exec else {
             return;
         };
-        exec.call(app, "known", json!({}), |app, reply| {
+        exec.call(app, "known", json!({}), |_app, reply| {
             let Ok(value) = reply else { return };
             if let Some(ctl) = installed() {
-                ctl.adopt(&app, vehicles_from(&value));
+                ctl.adopt(vehicles_from(&value));
             }
         });
     }
 
-    fn adopt(&self, _app: &App, mut rows: Vec<KnownVehicle>) {
-        Self::sort(&mut rows);
+    fn adopt(&self, rows: Vec<KnownVehicle>) {
         {
             let mut page = self.page.borrow_mut();
-            page.rows = rows;
+            page.rows = catalog::in_place(&page.rows, rows);
             Self::prune(&mut page);
         }
         self.sync();
@@ -286,15 +257,16 @@ impl KnownCtl {
     fn save_vehicle(&self, vehicle: KnownVehicle, old: Option<String>, toast: Option<String>) {
         {
             let mut page = self.page.borrow_mut();
-            if let Some(old) = &old {
-                page.rows
-                    .retain(|row| !catalog::same_plate(&row.plate, old));
+            let was = old.as_deref().unwrap_or(&vehicle.plate);
+            match page.rows.iter().position(|row| catalog::same_plate(&row.plate, was)) {
+                Some(at) => page.rows[at] = vehicle.clone(),
+                None => catalog::insert(&mut page.rows, vehicle.clone()),
             }
-            page.rows
-                .retain(|row| !catalog::same_plate(&row.plate, &vehicle.plate));
-            page.rows.push(vehicle.clone());
-            Self::sort(&mut page.rows);
-            Self::prune(&mut page);
+            for plate in &mut page.selected {
+                if catalog::same_plate(plate, was) {
+                    *plate = vehicle.plate.clone();
+                }
+            }
         }
         self.sync();
         let Some(app) = self.app.upgrade() else {
@@ -305,37 +277,67 @@ impl KnownCtl {
         }
         if let Some(exec) = &self.exec {
             let payload = vehicle.to_json(old.as_deref());
-            exec.call(&app, "save_known", payload, |app, _reply| {
-                if let Some(ctl) = installed() {
-                    ctl.reload(&app);
-                }
-            });
+            exec.call(&app, "save_known", payload, |app, reply| settled(app, &reply));
         }
     }
 
-    /// Remove one row and its selection (`Known.tsx:184-189`).
-    fn remove(&self, plate: &str) {
-        {
+    /// Remove these cars. The note that says so can put them back.
+    fn remove(&self, plates: &[String]) {
+        let removed: Vec<KnownVehicle> = {
             let mut page = self.page.borrow_mut();
-            page.rows
-                .retain(|row| !catalog::same_plate(&row.plate, plate));
+            let (removed, kept) = std::mem::take(&mut page.rows).into_iter().partition(|row| {
+                plates.iter().any(|plate| catalog::same_plate(&row.plate, plate))
+            });
+            page.rows = kept;
             Self::prune(&mut page);
-        }
-        self.sync();
-        let Some(app) = self.app.upgrade() else {
+            removed
+        };
+        let Some(app) = self.app.upgrade().filter(|_| !removed.is_empty()) else {
             return;
         };
-        crate::toast(&app, &catalog::removed_toast(plate), false);
+        self.sync();
+        let Some(exec) = &self.exec else {
+            let cars = removed.iter().map(|car| car.to_json(None)).collect();
+            offer_back(&app, cars);
+            return;
+        };
+        exec.run(
+            &app,
+            move |engine| {
+                let cars = removed.iter().map(|car| {
+                    engine.call("delete_known", json!({ "plate": car.plate }))
+                });
+                cars.collect::<anyhow::Result<Vec<Value>>>()
+            },
+            |app, reply| {
+                settled(app, &reply);
+                if let Ok(cars) = reply {
+                    offer_back(app, cars);
+                }
+            },
+        );
+    }
+
+    /// The cars a remove took, as the engine had them.
+    fn put_back(&self, app: &App, cars: Vec<Value>) {
+        {
+            let mut page = self.page.borrow_mut();
+            let back = vehicles_from(&Value::Array(cars.clone()));
+            page.rows
+                .retain(|row| !back.iter().any(|car| catalog::same_plate(&car.plate, &row.plate)));
+            for car in back {
+                catalog::insert(&mut page.rows, car);
+            }
+        }
+        self.sync();
         if let Some(exec) = &self.exec {
-            exec.call(
-                &app,
-                "delete_known",
-                json!({ "plate": plate }),
-                |app, _reply| {
-                    if let Some(ctl) = installed() {
-                        ctl.reload(&app);
-                    }
+            exec.run(
+                app,
+                move |engine| {
+                    let mut cars = cars.into_iter();
+                    cars.try_for_each(|car| engine.call("save_known", car).map(drop))
                 },
+                |app, reply| settled(app, &reply),
             );
         }
     }
@@ -356,7 +358,7 @@ impl KnownCtl {
                 catalog::plate_conflict(&page.rows, &new, &vehicle.plate).cloned()
             };
             if let Some(conflict) = conflict {
-                self.open_merge(vehicle, conflict);
+                self.open_merge(vec![vehicle, conflict], Some(new));
                 return;
             }
             let mut updated = vehicle.clone();
@@ -389,12 +391,12 @@ impl KnownCtl {
         }
         if let Some(existing) = existing {
             let mut second = draft;
-            second.plate = clean;
+            second.plate = clean.clone();
             {
                 let mut page = self.page.borrow_mut();
                 page.draft = KnownVehicle::default();
             }
-            self.open_merge(existing, second);
+            self.open_merge(vec![existing, second], Some(clean));
             return;
         }
         let mut vehicle = draft;
@@ -409,183 +411,168 @@ impl KnownCtl {
 
     // ── the merge dialog ────────────────────────────────────────────
 
-    /// Open the dialog on two cars, seeded A then B (`Known.tsx:65-71`).
-    fn open_merge(&self, a: KnownVehicle, b: KnownVehicle) {
-        let merged = catalog::merge_seed(&a, &b);
+    /// Open the dialog on the cars that are one. `taken` is the plate that was
+    /// typed and turned out to be another row's.
+    fn open_merge(&self, cars: Vec<KnownVehicle>, taken: Option<String>) {
+        let mut merged = catalog::merge_seed(&cars);
+        let lede = match taken {
+            Some(plate) => {
+                merged.plate = plate;
+                catalog::taken_lede(&merged.plate)
+            }
+            None => catalog::merge_lede(cars.len()),
+        };
         {
             let mut page = self.page.borrow_mut();
-            page.merge = Some(DraftMerge { a, b, merged });
+            page.merge = Some(DraftMerge { cars, merged, lede });
             page.submitting = false;
         }
         self.sync();
     }
 
-    /// The dialog's primary (`Known.tsx:246-268`): save the merged record,
-    /// delete the old plates that are not its target, toast and close.
+    /// The dialog's primary: the one car stands where the first of them did.
     fn execute_merge(&self) {
         let Some(app) = self.app.upgrade() else {
             return;
         };
-        let (a, b, mut merged) = {
+        let (cars, mut merged) = {
             let page = self.page.borrow();
             let Some(draft) = &page.merge else { return };
-            if !catalog::merge_can_confirm(&draft.merged) {
+            if page.submitting || !catalog::merge_can_confirm(&draft.merged) {
                 return;
             }
-            (draft.a.clone(), draft.b.clone(), draft.merged.clone())
+            (draft.cars.clone(), draft.merged.clone())
         };
-        let MergePlan { target, deletes } = catalog::plan_merge(&a, &b, &merged);
+        let MergePlan { target, replaced } = catalog::plan_merge(&cars, &merged);
         merged.plate = target.clone();
         {
             let mut page = self.page.borrow_mut();
             // The page shows the merge at once; the engine's answer is the
             // truth and replaces it when it lands.
-            page.rows.retain(|row| {
-                !catalog::same_plate(&row.plate, &a.plate)
-                    && !catalog::same_plate(&row.plate, &b.plate)
-            });
-            page.rows.push(KnownVehicle {
-                plate: target.clone(),
-                ..merged.clone()
-            });
-            Self::sort(&mut page.rows);
+            let goes = |row: &KnownVehicle| {
+                catalog::same_plate(&row.plate, &target)
+                    || cars.iter().any(|car| catalog::same_plate(&car.plate, &row.plate))
+            };
+            let at = page.rows.iter().position(goes).unwrap_or(0);
+            page.rows.retain(|row| !goes(row));
+            page.rows.insert(at, merged.clone());
             page.submitting = true;
             page.selected.clear();
         }
         self.sync();
-        let words = catalog::merged_toast(&a.plate, &b.plate, &target);
-        self.merge_save(&app, merged, deletes, words);
+        let words = catalog::merged_toast(cars.len(), &target);
+        self.merge_save(&app, merged, replaced, words);
     }
 
-    fn merge_save(&self, app: &App, merged: KnownVehicle, deletes: Vec<String>, words: String) {
-        if let Some(exec) = &self.exec {
-            exec.call(
-                app,
-                "save_known",
-                merged.to_json(None),
-                move |app, _reply| {
-                    if let Some(ctl) = installed() {
-                        ctl.merge_delete(&app, deletes.clone(), 0, words.clone());
-                    }
-                },
-            );
+    /// Save the one car in the place of the plates it replaces.
+    fn merge_save(&self, app: &App, merged: KnownVehicle, replaced: Vec<String>, words: String) {
+        let Some(exec) = &self.exec else {
+            self.close_merge();
+            crate::toast(app, &words, false);
             return;
-        }
-        self.finish_merge(app, &words);
+        };
+        exec.run(
+            app,
+            move |engine| {
+                if replaced.is_empty() {
+                    return engine.call("save_known", merged.to_json(None)).map(drop);
+                }
+                let mut replaced = replaced.iter();
+                replaced.try_for_each(|plate| {
+                    engine.call("save_known", merged.to_json(Some(plate))).map(drop)
+                })
+            },
+            move |app, reply| {
+                if let Some(ctl) = installed() {
+                    ctl.close_merge();
+                }
+                if reply.is_ok() {
+                    crate::toast(app, &words, false);
+                }
+                settled(app, &reply);
+            },
+        );
     }
 
-    fn merge_delete(&self, app: &App, deletes: Vec<String>, at: usize, words: String) {
-        if let Some(exec) = &self.exec {
-            if let Some(plate) = deletes.get(at).cloned() {
-                let next = at + 1;
-                let rest = deletes.clone();
-                let words = words.clone();
-                exec.call(
-                    app,
-                    "delete_known",
-                    json!({ "plate": plate }),
-                    move |app, _reply| {
-                        if let Some(ctl) = installed() {
-                            ctl.merge_delete(&app, rest.clone(), next, words.clone());
-                        }
-                    },
-                );
-                return;
-            }
-        }
-        self.finish_merge(app, &words);
-    }
-
-    fn finish_merge(&self, app: &App, words: &str) {
+    fn close_merge(&self) {
         {
             let mut page = self.page.borrow_mut();
             page.merge = None;
-            page.merging_from = None;
             page.submitting = false;
         }
         self.sync();
-        crate::toast(app, words, false);
-        self.reload(app);
     }
 
     // ── the head's actions ──────────────────────────────────────────
 
-    /// Import CSV: the bridge's file dialog and the engine's `import_known`
-    /// (`Known.tsx:286-296`).
+    /// One of the head's commands: what it answers is told by `done`, a
+    /// failure is said, and the registry is read again.
+    fn ask(&self, command: &'static str, done: impl FnOnce(&App, &Value) + Send + 'static) {
+        self.note(command);
+        let (Some(exec), Some(app)) = (&self.exec, self.app.upgrade()) else {
+            return;
+        };
+        exec.call(&app, command, json!({}), move |app, reply| {
+            match &reply {
+                // The file dialog was closed.
+                Ok(Value::Null) => return,
+                Ok(value) => done(app, value),
+                Err(_) => {}
+            }
+            settled(app, &reply);
+        });
+    }
+
+    /// The engine's CSV import behind the bridge's file dialog.
     fn import(&self) {
-        self.note("import_known_file");
-        let (Some(exec), Some(app)) = (&self.exec, self.app.upgrade()) else {
-            return;
-        };
-        exec.call(&app, "import_known_file", json!({}), |app, reply| {
-            let Ok(value) = reply else { return };
-            if value.is_null() {
-                return;
-            }
-            let written = value
-                .get("written")
-                .and_then(Value::as_u64)
-                .unwrap_or_default() as usize;
-            if let Some(ctl) = installed() {
-                crate::toast(&app, &catalog::imported_toast(written), false);
-                ctl.reload(&app);
-            }
+        self.ask("import_known_file", |app, reply| {
+            crate::toast(app, &catalog::imported_toast(written(reply)), false);
         });
     }
 
-    /// Export: the engine's CSV behind the bridge's save dialog
-    /// (`Known.tsx:297-311`).
+    /// The engine's CSV behind the bridge's save dialog, which answers with the
+    /// file.
     fn export(&self) {
-        self.note("export_known_file");
-        let (Some(exec), Some(app)) = (&self.exec, self.app.upgrade()) else {
-            return;
-        };
-        exec.call(&app, "export_known_file", json!({}), |_app, _reply| {});
-    }
-
-    /// Rebuild from albums: `seed_known` over every album (`Known.tsx:312-322`).
-    fn rebuild(&self) {
-        self.note("seed_known");
-        let (Some(exec), Some(app)) = (&self.exec, self.app.upgrade()) else {
-            return;
-        };
-        exec.call(&app, "seed_known", json!({}), |app, reply| {
-            let Ok(value) = reply else { return };
-            let written = value
-                .get("written")
-                .and_then(Value::as_u64)
-                .unwrap_or_default() as usize;
-            if let Some(ctl) = installed() {
-                crate::toast(&app, &catalog::rebuilt_toast(written), false);
-                ctl.reload(&app);
+        self.ask("export_known_file", |app, reply| {
+            if let Some(path) = reply.as_str() {
+                crate::toast(app, &catalog::exported_toast(path), false);
             }
         });
     }
 
-    /// Remove all: the confirm's yes (`Known.tsx:503-522`).
+    /// Every confirmed car of every album, again.
+    fn rebuild(&self) {
+        self.ask("seed_known", |app, reply| {
+            crate::toast(app, &catalog::rebuilt_toast(written(reply)), false);
+        });
+    }
+
+    /// Remove all: the confirm's answer.
     fn remove_all(&self, yes: bool) {
-        if !yes {
-            self.page.borrow_mut().confirm_remove_all = false;
-            self.sync();
-            return;
-        }
         let removed = {
             let mut page = self.page.borrow_mut();
-            let removed = page.rows.len();
-            page.rows.clear();
-            page.selected.clear();
-            page.merging_from = None;
             page.confirm_remove_all = false;
-            removed
+            if yes {
+                page.selected.clear();
+                std::mem::take(&mut page.rows).len()
+            } else {
+                0
+            }
         };
         self.sync();
-        let Some(app) = self.app.upgrade() else {
+        let Some(app) = self.app.upgrade().filter(|_| yes) else {
             return;
         };
-        crate::toast(&app, &catalog::removed_all_toast(removed), false);
-        if let Some(exec) = &self.exec {
-            exec.call(&app, "delete_all_known", json!({}), |_app, _reply| {});
-        }
+        let Some(exec) = &self.exec else {
+            crate::toast(&app, &catalog::removed_all_toast(removed), false);
+            return;
+        };
+        exec.call(&app, "delete_all_known", json!({}), move |app, reply| {
+            if reply.is_ok() {
+                crate::toast(app, &catalog::removed_all_toast(removed), false);
+            }
+            settled(app, &reply);
+        });
     }
 
     fn note(&self, command: &str) {
@@ -636,29 +623,25 @@ impl KnownCtl {
         }
         {
             let ctl = ctl.clone();
-            state.on_merge_start(move |plate| {
-                let car = ctl.row(&plate);
+            state.on_select_shown(move || {
                 {
                     let mut page = ctl.page.borrow_mut();
-                    page.merging_from = car;
+                    let shown: Vec<String> = catalog::search_rows(&page.rows, &page.search)
+                        .iter()
+                        .map(|row| row.plate.clone())
+                        .collect();
+                    let ticked = |page: &Page, plate: &str| {
+                        page.selected.iter().any(|picked| catalog::same_plate(picked, plate))
+                    };
+                    let all = shown.iter().all(|plate| ticked(&page, plate));
+                    for plate in shown {
+                        if all {
+                            page.selected.retain(|picked| !catalog::same_plate(picked, &plate));
+                        } else if !ticked(&page, &plate) {
+                            page.selected.push(plate);
+                        }
+                    }
                 }
-                ctl.sync();
-            });
-        }
-        {
-            let ctl = ctl.clone();
-            state.on_merge_with(move |plate| {
-                let from = ctl.page.borrow().merging_from.clone();
-                let other = ctl.row(&plate);
-                if let (Some(from), Some(other)) = (from, other) {
-                    ctl.open_merge(from, other);
-                }
-            });
-        }
-        {
-            let ctl = ctl.clone();
-            state.on_cancel_merging(move || {
-                ctl.page.borrow_mut().merging_from = None;
                 ctl.sync();
             });
         }
@@ -666,14 +649,11 @@ impl KnownCtl {
             let ctl = ctl.clone();
             state.on_merge_selected(move || {
                 let plates = ctl.page.borrow().selected.clone();
-                if plates.len() != 2 {
-                    return;
+                let cars: Vec<KnownVehicle> =
+                    plates.iter().filter_map(|plate| ctl.row(plate)).collect();
+                if cars.len() > 1 {
+                    ctl.open_merge(cars, None);
                 }
-                let (Some(a), Some(b)) = (ctl.row(&plates[0]), ctl.row(&plates[1])) else {
-                    return;
-                };
-                ctl.page.borrow_mut().selected.clear();
-                ctl.open_merge(a, b);
             });
         }
         {
@@ -685,7 +665,14 @@ impl KnownCtl {
         }
         {
             let ctl = ctl.clone();
-            state.on_remove_row(move |plate| ctl.remove(&plate));
+            state.on_remove_row(move |plate| ctl.remove(&[plate.to_string()]));
+        }
+        {
+            let ctl = ctl.clone();
+            state.on_remove_selected(move || {
+                let plates = ctl.page.borrow().selected.clone();
+                ctl.remove(&plates);
+            });
         }
         {
             let ctl = ctl.clone();
@@ -775,15 +762,7 @@ impl KnownCtl {
         }
         {
             let ctl = ctl.clone();
-            state.on_merge_cancelled(move || {
-                {
-                    let mut page = ctl.page.borrow_mut();
-                    page.merge = None;
-                    page.submitting = false;
-                    page.merging_from = None;
-                }
-                ctl.sync();
-            });
+            state.on_merge_cancelled(move || ctl.close_merge());
         }
         {
             let ctl = ctl.clone();
@@ -815,6 +794,32 @@ impl KnownCtl {
     }
 }
 
+/// The engine has answered an edit: a failure is said, and the registry is read
+/// again either way, so the table never keeps what was not saved.
+fn settled<T>(app: &App, reply: &anyhow::Result<T>) {
+    if let Err(error) = reply {
+        crate::toast(app, &engine_text_str(&error.to_string()), true);
+    }
+    if let Some(ctl) = installed() {
+        ctl.reload(app);
+    }
+}
+
+/// Say which cars were removed, with the way back.
+fn offer_back(app: &App, cars: Vec<Value>) {
+    let removed = vehicles_from(&Value::Array(cars.clone()));
+    let plates: Vec<&str> = removed.iter().map(|car| car.plate.as_str()).collect();
+    crate::toast_offer(app, &catalog::removed_toast(&plates), &t("Undo", None, None), move |app| {
+        if let Some(ctl) = installed() {
+            ctl.put_back(app, cars);
+        }
+    });
+}
+
+fn written(reply: &Value) -> usize {
+    reply.get("written").and_then(Value::as_u64).unwrap_or_default() as usize
+}
+
 fn model<T: Clone + 'static>(items: Vec<T>) -> ModelRc<T> {
     ModelRc::new(VecModel::from(items))
 }
@@ -829,15 +834,14 @@ fn vehicles_from(value: &Value) -> Vec<KnownVehicle> {
 fn merge_fields(draft: &DraftMerge) -> Vec<MergeField> {
     catalog::ALL_FIELDS
         .iter()
-        .map(|key| MergeField {
-            key: (*key).into(),
-            label: field_label(key).into(),
-            a: draft.a.get(key).into(),
-            b: draft.b.get(key).into(),
-            a_title: catalog::choice_title(&draft.a.plate, draft.a.get(key)).into(),
-            b_title: catalog::choice_title(&draft.b.plate, draft.b.get(key)).into(),
-            current: draft.merged.get(key).into(),
-            placeholder: catalog::merge_placeholder(key).into(),
+        .map(|key| {
+            let choices = catalog::merge_choices(&draft.cars, key);
+            MergeField {
+                key: (*key).into(),
+                label: field_label(key).into(),
+                choices: model(choices.into_iter().map(SharedString::from).collect()),
+                current: draft.merged.get(key).into(),
+            }
         })
         .collect()
 }
@@ -933,16 +937,14 @@ mod tests {
     #[test]
     fn every_control_on_the_page_is_named() {
         let app = page(true);
-        assert!(at(&app, "← Back to settings").is_some());
         for label in [
+            "Back to Settings",
             "Import CSV",
-            "Export",
+            "Export CSV",
             "Rebuild from albums",
             "Remove all",
             "Search vehicles",
-            "+ Add vehicle",
-            "Merge",
-            "Remove",
+            "Add vehicle",
             "Select TSM17",
             "Plate TSM17",
             "Make of TSM17",
@@ -951,7 +953,7 @@ mod tests {
             assert!(at(&app, label).is_some(), "no control named {label}");
         }
 
-        click_label(&app, "+ Add vehicle");
+        click_label(&app, "Add vehicle");
         for label in [
             "Plate",
             "Make",
@@ -978,10 +980,7 @@ mod tests {
         let app = page(true);
         let state = app.global::<KnownState>();
         assert_eq!(state.get_total(), 6);
-        assert_eq!(state.get_shown(), 6);
-        assert_eq!(state.get_shown_count(), "6");
-        assert_eq!(state.get_count_rest(), "of 6 vehicles");
-        assert_eq!(state.get_count_title(), "6 known vehicles");
+        assert_eq!(state.get_count_line(), "6 vehicles");
         assert_eq!(row(&app, "TSM17").make.as_str(), "Ford");
         assert_eq!(row(&app, "TSM17").team.as_str(), "Trackside Motorsport");
         let plates: Vec<String> =
@@ -991,80 +990,100 @@ mod tests {
         assert!(row(&app, "TSM17").zebra);
     }
 
-    /// `Known.tsx:344-351`: typing in the search narrows the rows, and the
-    /// count still says how many the registry holds.
+    /// Typing in the search narrows the rows, and the count still says how many
+    /// the registry holds. Nothing found is said, with the way back.
     #[test]
     fn the_search_narrows_the_rows() {
         let app = page(true);
         click_label(&app, "Search vehicles");
         type_words(&app, "camaro");
         let state = app.global::<KnownState>();
-        assert_eq!(state.get_shown(), 1);
-        assert_eq!(state.get_shown_count(), "1");
-        assert_eq!(state.get_count_rest(), "of 6 vehicles");
+        assert_eq!(state.get_rows().row_count(), 1);
+        assert_eq!(state.get_count_line(), "1 of 6 vehicles");
         assert_eq!(state.get_rows().row_data(0).unwrap().plate, "APX88");
 
-        state.invoke_search_edited("".into());
-        assert_eq!(state.get_shown(), 6);
+        type_words(&app, "xyz");
+        assert!(at(&app, "No vehicle matches “camaroxyz”").is_some());
+        click_label(&app, "Clear search");
+        assert_eq!(state.get_search(), "");
+        assert_eq!(state.get_rows().row_count(), 6);
     }
 
-    /// `Known.tsx:226-244,355-364`: one tick offers Clear selection, two offer
-    /// the merge, and the merge opens on the two cars.
+    /// The ticked rows can be let go, removed, or made one: the merge opens on
+    /// them.
     #[test]
-    fn two_ticked_rows_open_the_merge_dialog() {
+    fn ticked_rows_open_the_merge_dialog() {
         let app = page(true);
         let state = app.global::<KnownState>();
         state.invoke_select_row("TSM17".into());
-        assert_eq!(state.get_selected(), 1);
-        assert_eq!(state.get_clear_label(), "Clear selection (1)");
-        assert!(at(&app, "Clear selection (1)").is_some());
+        assert_eq!(state.get_selected_line(), "1 selected");
+        settle(&app);
+        let merge = |app: &App| {
+            i_slint_backend_testing::ElementHandle::find_by_accessible_label(app, "Merge…")
+                .next()
+                .and_then(|button| button.accessible_enabled())
+        };
+        assert_eq!(merge(&app), Some(false), "one car is nothing to merge");
+        click_label(&app, "Clear");
+        assert_eq!(state.get_selected(), 0);
+        assert_eq!(merge(&app), None);
 
+        state.invoke_select_row("TSM17".into());
         state.invoke_select_row("APX88".into());
-        assert_eq!(state.get_selected(), 2);
-        assert!(at(&app, "Merge 2 selected vehicles…").is_some());
-
-        click_label(&app, "Merge 2 selected vehicles…");
+        assert_eq!(state.get_selected_line(), "2 selected");
+        click_label(&app, "Merge…");
         assert!(state.get_merge_open());
-        assert_eq!(
-            state.get_merge_subtitle(),
-            "Merging TSM17 and APX88. Pick which values to keep or edit them directly."
-        );
+        assert!(state.get_merge_lede().starts_with("These 2 rows become one vehicle."));
         let fields = state.get_merge_fields();
         assert_eq!(fields.row_count(), 8);
-        assert_eq!(fields.row_data(0).unwrap().key.as_str(), "plate");
-        assert_eq!(fields.row_data(0).unwrap().current.as_str(), "TSM17");
-        assert_eq!(fields.row_data(1).unwrap().label.as_str(), "Make");
-        assert_eq!(fields.row_data(1).unwrap().current.as_str(), "Ford");
-        assert_eq!(
-            fields.row_data(1).unwrap().a_title.as_str(),
-            "Keep TSM17’s value"
-        );
+        let plate = fields.row_data(0).unwrap();
+        assert_eq!((plate.key.as_str(), plate.current.as_str()), ("plate", "TSM17"));
+        assert_eq!(plate.choices.iter().collect::<Vec<_>>(), ["TSM17", "APX88"]);
+        let make = fields.row_data(1).unwrap();
+        assert_eq!((make.label.as_str(), make.current.as_str()), ("Make", "Ford"));
+        assert_eq!(make.choices.iter().collect::<Vec<_>>(), ["Ford", "Chevrolet"]);
     }
 
-    /// `Known.tsx:73-87,246-268`: the B choice replaces the merged plate,
-    /// renames the primary, and the merge saves one row and deletes the other.
+    /// Any number of rows can be one car. What is picked in the dialog is what
+    /// is saved, and the car stands where the first of them did.
     #[test]
     fn a_merge_through_the_dialog_leaves_one_row() {
         let app = page(true);
         let state = app.global::<KnownState>();
-        state.invoke_select_row("TSM17".into());
-        state.invoke_select_row("APX88".into());
+        for plate in ["TSM17", "APX88", "CLB5"] {
+            state.invoke_select_row(plate.into());
+        }
         state.invoke_merge_selected();
-        assert!(state.get_merge_open());
         assert_eq!(state.get_merge_confirm(), "Merge into TSM17");
 
-        click_label(&app, "Keep APX88’s value");
-        assert_eq!(state.get_merge_confirm(), "Merge into APX88");
+        click_label(&app, "Plate: CLB5");
+        assert_eq!(state.get_merge_confirm(), "Merge into CLB5");
+        click_label(&app, "Make: Chevrolet");
 
-        click_label(&app, "Merge into APX88");
+        click_label(&app, "Merge into CLB5");
         assert!(!state.get_merge_open());
-        assert_eq!(state.get_total(), 5);
-        let merged = row(&app, "APX88");
-        // The dialog opens on A's values, so the surviving row is TSM17's car
-        // under APX88's plate.
-        assert_eq!(merged.make.as_str(), "Ford");
+        assert_eq!((state.get_total(), state.get_selected()), (4, 0));
+        assert_eq!(state.get_rows().row_data(0).unwrap().plate, "CLB5");
+        let merged = row(&app, "CLB5");
+        assert_eq!(merged.make.as_str(), "Chevrolet");
         assert_eq!(merged.model.as_str(), "Mustang GT");
-        assert_eq!(last_toast(&app), "Merged TSM17 and APX88 into APX88");
+        assert_eq!(last_toast(&app), "Merged 3 vehicles into CLB5");
+    }
+
+    /// The head's tick takes the rows the search leaves, and lets them go again.
+    #[test]
+    fn the_head_ticks_every_row_that_is_shown() {
+        let app = page(true);
+        let state = app.global::<KnownState>();
+        state.invoke_select_row("TSM17".into());
+        assert!(state.get_some_ticked() && !state.get_all_ticked());
+        click_label(&app, "Select all");
+        assert_eq!(state.get_selected(), 6);
+        assert!(state.get_all_ticked());
+        state.invoke_search_edited("camaro".into());
+        click_label(&app, "Select all");
+        assert_eq!(state.get_selected(), 5);
+        assert!(!state.get_some_ticked());
     }
 
     /// `Known.tsx:191-207`: a new plate is saved and the form closes; a plate
@@ -1074,7 +1093,7 @@ mod tests {
     fn the_add_form_saves_a_new_plate_and_merges_a_known_one() {
         let app = page(true);
         let state = app.global::<KnownState>();
-        click_label(&app, "+ Add vehicle");
+        click_label(&app, "Add vehicle");
         assert!(state.get_add_open());
         click_label(&app, "Plate");
         type_words(&app, "new1");
@@ -1086,15 +1105,12 @@ mod tests {
         assert_eq!(row(&app, "NEW1").plate.as_str(), "NEW1");
         assert_eq!(last_toast(&app), "NEW1 saved");
 
-        click_label(&app, "+ Add vehicle");
+        click_label(&app, "Add vehicle");
         click_label(&app, "Plate");
         type_words(&app, "tsm17");
         click_label(&app, "Add");
         assert!(state.get_merge_open());
-        assert_eq!(
-            state.get_merge_subtitle(),
-            "Merging TSM17 and TSM17. Pick which values to keep or edit them directly."
-        );
+        assert!(state.get_merge_lede().starts_with("TSM17 is in the list already."));
     }
 
     /// `Known.tsx:209-224`: editing a plate onto another row opens the merge
@@ -1106,14 +1122,10 @@ mod tests {
         let state = app.global::<KnownState>();
         state.invoke_cell_committed("TSM17".into(), "plate".into(), "apx88".into());
         assert!(state.get_merge_open());
-        assert_eq!(
-            state.get_merge_subtitle(),
-            "Merging TSM17 and APX88. Pick which values to keep or edit them directly."
-        );
-        assert_eq!(
-            state.get_merge_fields().row_data(0).unwrap().current,
-            "TSM17"
-        );
+        assert!(state.get_merge_lede().starts_with("APX88 is in the list already."));
+        // The plate that was typed is the one that is wanted.
+        assert_eq!(state.get_merge_fields().row_data(0).unwrap().current, "APX88");
+        assert_eq!(state.get_merge_fields().row_data(1).unwrap().current, "Ford");
     }
 
     /// A cell save keeps a race number's letters (`C151`, `103F`): the field
@@ -1129,18 +1141,54 @@ mod tests {
         assert_eq!(state.get_total(), 6);
     }
 
-    /// `Known.tsx:468-476`: the row's × removes it and says so.
+    /// The × under the pointer removes a row, and the note about it puts the car
+    /// back as it was.
     #[test]
-    fn the_remove_button_drops_a_row() {
+    fn a_removed_car_can_be_put_back() {
         let app = page(true);
+        crate::wire_notes(&app);
         let state = app.global::<KnownState>();
-        state.invoke_remove_row("CLB5".into());
+        assert!(at(&app, "Remove CLB5").is_none(), "only on the row under the pointer");
+        let before = row(&app, "CLB5");
+        let (cell, _) = at(&app, "Make of CLB5").unwrap();
+        app.window().dispatch_event(WindowEvent::PointerMoved { position: cell });
+        let cross =
+            i_slint_backend_testing::ElementHandle::find_by_accessible_label(&app, "Remove CLB5")
+                .next()
+                .expect("the row's ×");
+        let (at, size) = (cross.absolute_position(), cross.size());
+        click(&app, at.x + size.width / 2.0, at.y + size.height / 2.0);
         assert_eq!(state.get_total(), 5);
         assert_eq!(last_toast(&app), "CLB5 removed");
-        assert!(state
-            .get_rows()
-            .iter()
-            .all(|row| row.plate.as_str() != "CLB5"));
+
+        let note = app.global::<Shell>().get_toasts().iter().last().unwrap();
+        assert_eq!(note.action, "Undo");
+        app.global::<Shell>().invoke_act_on_toast(note.id);
+        assert_eq!(state.get_total(), 6);
+        assert!(row(&app, "CLB5") == before);
+        assert_eq!(app.global::<Shell>().get_toasts().row_count(), 0);
+    }
+
+    #[test]
+    fn the_ticked_cars_are_removed_together() {
+        let app = page(true);
+        let state = app.global::<KnownState>();
+        state.invoke_select_row("CLB5".into());
+        state.invoke_select_row("APX88".into());
+        click_label(&app, "Remove");
+        assert_eq!(state.get_total(), 4);
+        assert_eq!(state.get_selected(), 0);
+        assert_eq!(last_toast(&app), "2 vehicles removed");
+    }
+
+    /// An edit the engine refuses is said, and the row goes back to what the
+    /// registry holds.
+    #[test]
+    fn a_save_that_fails_is_said() {
+        let app = page(true);
+        settled::<Value>(&app, &Err(anyhow::anyhow!("database is locked")));
+        let note = app.global::<Shell>().get_toasts().iter().last().unwrap();
+        assert!(note.bad, "{}", note.text);
     }
 
     /// `Known.tsx:503-522`: Remove all asks first, with the count in the
@@ -1155,9 +1203,9 @@ mod tests {
         assert_eq!(state.get_confirm_action(), "Remove 6 vehicles");
         assert!(state
             .get_confirm_text()
-            .starts_with("This clears the reusable vehicle registry."));
+            .starts_with("Conrod forgets every car on this page."));
         assert!(state.get_confirm_text().contains(
-            "This cannot be undone. You can rebuild the registry from your albums later."
+            "This cannot be undone. You can read the cars from your albums again later."
         ));
 
         click_label(&app, "Remove 6 vehicles");
@@ -1176,7 +1224,6 @@ mod tests {
         let state = app.global::<KnownState>();
         assert_eq!(state.get_total(), 0);
         assert!(at(&app, "No known vehicles yet").is_some());
-        assert_eq!(state.get_count_title(), "0 known vehicles");
         let remove =
             i_slint_backend_testing::ElementHandle::find_by_accessible_label(&app, "Remove all")
                 .next()
@@ -1192,7 +1239,7 @@ mod tests {
         let state = app.global::<KnownState>();
         click_label(&app, "Import CSV");
         assert_eq!(state.get_last_command(), "import_known_file");
-        click_label(&app, "Export");
+        click_label(&app, "Export CSV");
         assert_eq!(state.get_last_command(), "export_known_file");
         click_label(&app, "Rebuild from albums");
         assert_eq!(state.get_last_command(), "seed_known");
@@ -1209,6 +1256,32 @@ mod tests {
         type_words(&app, "yz");
         click_label(&app, "Search vehicles");
         assert!(row(&app, "TSM17").model.contains("yz"));
+    }
+
+    /// A new plate does not send the row off while the next field is typed in.
+    /// Opening the page again sorts it.
+    #[test]
+    fn a_row_keeps_its_place_when_its_plate_changes() {
+        let app = page(true);
+        let state = app.global::<KnownState>();
+        let plates = || {
+            state.get_rows().iter().map(|row| row.plate.to_string()).collect::<Vec<_>>()
+        };
+        click_label(&app, "Plate APX88");
+        type_words(&app, "z");
+        click_label(&app, "Make of APX88");
+        let changed = plates()[0].clone();
+        assert!(changed.contains('Z') && changed != "APX88", "{changed}");
+        assert!(app.global::<crate::Keys>().get_typing(), "the next field has the keys");
+        let answer = plates().into_iter().rev();
+        installed()
+            .unwrap()
+            .adopt(answer.map(|plate| KnownVehicle { plate, ..Default::default() }).collect());
+        assert_eq!(plates()[0], changed);
+        state.invoke_cell_committed(changed.as_str().into(), "plate".into(), "ZZ9".into());
+        assert_eq!(plates()[0], "ZZ9");
+        shown(&app);
+        assert_eq!(plates()[5], "ZZ9");
     }
 
     #[test]

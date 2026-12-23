@@ -129,7 +129,7 @@ impl Page {
             Page::Scan => tx("Scan").to_string(),
             Page::Identify => tx("Identify").to_string(),
             Page::Known => tx("Known vehicles").to_string(),
-            Page::Benchmark => tx("Benchmark").to_string(),
+            Page::Benchmark => tx("Model benchmark").to_string(),
             Page::Settings => tx("Settings").to_string(),
             Page::Kit => tx("Kit").to_string(),
             Page::StacksDemo => tx("Stacks").to_string(),
@@ -251,8 +251,9 @@ impl Crumb {
 }
 
 /// The crumbs for a page, copied from `App.tsx`: Library ▸ Album ▸ Photo on
-/// Review, Library ▸ Album ▸ Import/Identify on the worker pages, and a
-/// one-step trail on Library, Settings and the two table pages.
+/// Review, Library ▸ Album ▸ Import/Identify on the worker pages, Library ▸
+/// Settings ▸ the page on those that open from Settings, and a one-step trail on
+/// Library and Settings.
 pub fn crumbs(page: Page, album: Option<&str>, photo: Option<&str>) -> Vec<Crumb> {
     let library = || Crumb::link(&Page::Library.title());
     let album_crumb = |clickable: bool| Crumb {
@@ -288,11 +289,14 @@ pub fn crumbs(page: Page, album: Option<&str>, photo: Option<&str>) -> Vec<Crumb
             ],
             None => vec![library(), Crumb::here(&Page::Identify.title())],
         },
-        // Known and Benchmark open from Settings (React), so they share its
-        // one-step trail.
-        Page::Settings | Page::AiSettings | Page::Known | Page::Benchmark => {
+        Page::Settings | Page::AiSettings => {
             vec![library(), Crumb::here(&Page::Settings.title())]
         }
+        Page::Known | Page::Benchmark => vec![
+            library(),
+            Crumb::link(&Page::Settings.title()),
+            Crumb::here(&page.title()),
+        ],
         Page::Splash
         | Page::Shell
         | Page::Library
@@ -580,13 +584,13 @@ mod tests {
         assert_eq!(settings.len(), 2);
         assert_eq!(settings[1].label, "Settings");
         assert!(!settings[1].clickable);
-        // The Known and Benchmark pages are Settings catalogues, so the trail
-        // is Settings' own (L50 doc §4): no extra crumb.
-        for page in [Page::Known, Page::Benchmark] {
+        // These two open from Settings, so it is one press back.
+        for (page, name) in [(Page::Known, "Known vehicles"), (Page::Benchmark, "Model benchmark")] {
             let trail = crumbs(page, None, None);
-            assert_eq!(trail.len(), 2);
-            assert_eq!(trail[1].label, "Settings");
-            assert!(trail[0].clickable);
+            assert_eq!(
+                trail,
+                [Crumb::link("Library"), Crumb::link("Settings"), Crumb::here(name)]
+            );
         }
         // React has no Separate page for a review view: the trail is Review's.
         assert_eq!(route("loupe").map(|route| route.page), Some(Page::Review));

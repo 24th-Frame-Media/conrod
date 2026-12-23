@@ -1473,6 +1473,9 @@ fn set_page(app: &App, shell: &Rc<RefCell<ShellState>>, page: Page) {
     if page == Page::Settings {
         screens::settings::shown(app);
     }
+    if page == Page::Known {
+        screens::known::shown(app);
+    }
     // Review's body re-reads and republishes on landing, however the page
     // was reached; before adoption there is no handler and it is a no-op.
     // Drop the shell borrow before invoking the callback in case a handler
@@ -1999,9 +2002,10 @@ fn crumb_targets(page: Page) -> Vec<Option<Page>> {
         Page::Scan | Page::Identify => {
             vec![Some(Page::Library), Some(Page::Review), None]
         }
-        Page::Settings | Page::Known | Page::Benchmark => {
-            vec![Some(Page::Library), None]
+        Page::Known | Page::Benchmark => {
+            vec![Some(Page::Library), Some(Page::Settings), None]
         }
+        Page::Settings => vec![Some(Page::Library), None],
         Page::AiSettings => vec![Some(Page::Library), None],
         Page::Splash
         | Page::Shell

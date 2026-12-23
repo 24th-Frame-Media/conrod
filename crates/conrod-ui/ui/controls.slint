@@ -2186,6 +2186,7 @@ export component StrictnessSlider inherits Rectangle {
 /// and its words as `text`. Enter asks the host to accept them; Escape puts
 /// the field back as it was.
 export component TextField inherits Rectangle {
+    forward-focus: field;
     in-out property <string> text;
     /// The words of an owner that may put others in the field later. Typing
     /// cuts a plain binding of `text`; these still arrive.

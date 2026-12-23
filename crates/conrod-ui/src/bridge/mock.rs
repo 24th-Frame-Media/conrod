@@ -3110,11 +3110,11 @@ impl EngineApi for Mock {
             }
             "known" => Value::Array(inner.db.known.clone()),
             "save_known" => {
-                let plate = a["plate"].as_str().unwrap_or_default();
-                inner
-                    .db
-                    .known
-                    .retain(|known| known["plate"] != json!(plate));
+                let mut a = a;
+                let old = a.as_object_mut().and_then(|car| car.remove("old_plate"));
+                inner.db.known.retain(|known| {
+                    known["plate"] != a["plate"] && Some(&known["plate"]) != old.as_ref()
+                });
                 inner.db.known.push(a);
                 inner
                     .db
@@ -3123,12 +3123,8 @@ impl EngineApi for Mock {
                 Value::Null
             }
             "delete_known" => {
-                let plate = a["plate"].as_str().unwrap_or_default();
-                inner
-                    .db
-                    .known
-                    .retain(|known| known["plate"] != json!(plate));
-                Value::Null
+                let at = inner.db.known.iter().position(|known| known["plate"] == a["plate"]);
+                at.map_or(Value::Null, |at| inner.db.known.remove(at))
             }
             "delete_all_known" => {
                 let removed = inner.db.known.len();

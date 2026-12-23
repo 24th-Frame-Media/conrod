@@ -8,8 +8,11 @@
 //! fields optional). This module never touches the engine: it reads the rows
 //! the `known` command returned and says what the page should do next.
 
+use std::collections::BTreeMap;
+
 use serde_json::{Map, Value};
 
+use crate::format::plural;
 use crate::i18n::{fmt_number, t, tn};
 
 /// The seven fields beside the plate, in the table's column order
@@ -170,6 +173,29 @@ pub fn search_rows<'a>(rows: &'a [KnownVehicle], search: &str) -> Vec<&'a KnownV
         .collect()
 }
 
+/// Put a car in where its plate belongs.
+pub fn insert(rows: &mut Vec<KnownVehicle>, car: KnownVehicle) {
+    let plate = car.plate.to_uppercase();
+    let at = rows.iter().position(|row| row.plate.to_uppercase() > plate);
+    rows.insert(at.unwrap_or(rows.len()), car);
+}
+
+/// The registry as it is now, each car where it stood: a row does not move
+/// from under the hand while the page is open. A new one goes in by its plate.
+pub fn in_place(before: &[KnownVehicle], now: Vec<KnownVehicle>) -> Vec<KnownVehicle> {
+    let mut now: BTreeMap<String, KnownVehicle> =
+        now.into_iter().map(|car| (car.plate.to_uppercase(), car)).collect();
+    let mut rows: Vec<KnownVehicle> =
+        before.iter().filter_map(|row| now.remove(&row.plate.to_uppercase())).collect();
+    if rows.is_empty() {
+        return now.into_values().collect();
+    }
+    for car in now.into_values() {
+        insert(&mut rows, car);
+    }
+    rows
+}
+
 /// The row an added plate already names, case-insensitively
 /// (`Known.tsx:196`). Adding over it opens the merge dialog instead of
 /// overwriting.
@@ -194,56 +220,31 @@ pub fn plate_conflict<'a>(
     })
 }
 
-/// The dialog opens on the first value either car has, A before B
-/// (`Known.tsx:65-71`).
-pub fn merge_seed(a: &KnownVehicle, b: &KnownVehicle) -> KnownVehicle {
+/// The one car the ticked ones become, to begin with: the first value any of
+/// them has, in the order they were ticked.
+pub fn merge_seed(cars: &[KnownVehicle]) -> KnownVehicle {
     let mut merged = KnownVehicle::default();
     for key in ALL_FIELDS {
-        let value = if !a.get(key).is_empty() {
-            a.get(key)
-        } else {
-            b.get(key)
-        };
-        merged.set(key, value);
+        let mut values = cars.iter().map(|car| car.get(key).trim());
+        merged.set(key, values.find(|value| !value.is_empty()).unwrap_or_default());
     }
     merged
 }
 
-/// Which of the two choice buttons is the active one: the merged value equals
-/// that car's trimmed value, and the car has one; B is not active when both
-/// cars agree (`Known.tsx:113,124`).
-pub fn choice_marks(a_value: &str, b_value: &str, current: &str) -> (bool, bool) {
-    let a = a_value.trim();
-    let b = b_value.trim();
-    let current = current.trim();
-    let a_active = !a.is_empty() && current == a;
-    let b_active = !b.is_empty() && b != a && current == b;
-    (a_active, b_active)
-}
-
-/// The words under an A/B choice button: the trimmed value, or "None"
-/// (`Known.tsx:119,130`).
-pub fn choice_words(value: &str) -> String {
-    let value = value.trim();
-    if value.is_empty() {
-        t("None", None, None)
-    } else {
-        value.to_string()
+/// What the cars say of one field, each value once: nothing to choose from
+/// where they agree.
+pub fn merge_choices(cars: &[KnownVehicle], key: &str) -> Vec<String> {
+    let mut values: Vec<&str> = Vec::new();
+    for car in cars {
+        let value = car.get(key).trim();
+        if !value.is_empty() && !values.contains(&value) {
+            values.push(value);
+        }
     }
-}
-
-/// The tip over a choice button (`Known.tsx:116,127`): the car's plate when it
-/// has a value, otherwise "No value".
-pub fn choice_title(plate: &str, value: &str) -> String {
-    if value.trim().is_empty() {
-        t("No value", None, None)
-    } else {
-        t(
-            "Keep {plate}’s value",
-            Some(&[("plate", plate.to_string())]),
-            None,
-        )
+    if values.len() < 2 {
+        return Vec::new();
     }
+    values.into_iter().map(str::to_string).collect()
 }
 
 /// The merged plate the record is saved under (`Known.tsx:249`).
@@ -256,24 +257,24 @@ pub fn merge_can_confirm(merged: &KnownVehicle) -> bool {
     !merged.plate.trim().is_empty()
 }
 
-/// What `executeMerge` does after the save (`Known.tsx:246-268`): the plate it
-/// saves, and the old plates to delete because they are not that plate.
+/// The plate a merge saves, and the plates that go into it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MergePlan {
     pub target: String,
-    pub deletes: Vec<String>,
+    pub replaced: Vec<String>,
 }
 
-pub fn plan_merge(a: &KnownVehicle, b: &KnownVehicle, merged: &KnownVehicle) -> MergePlan {
+pub fn plan_merge(cars: &[KnownVehicle], merged: &KnownVehicle) -> MergePlan {
     let target = merge_target(merged);
-    let mut deletes = Vec::new();
-    if a.plate.to_uppercase() != target {
-        deletes.push(a.plate.clone());
+    let mut replaced: Vec<String> = Vec::new();
+    for car in cars {
+        let known = same_plate(&car.plate, &target)
+            || replaced.iter().any(|plate| same_plate(plate, &car.plate));
+        if !known {
+            replaced.push(car.plate.clone());
+        }
     }
-    if b.plate.to_uppercase() != target {
-        deletes.push(b.plate.clone());
-    }
-    MergePlan { target, deletes }
+    MergePlan { target, replaced }
 }
 
 // ── the page's words ────────────────────────────────────────────────
@@ -283,13 +284,24 @@ pub fn saved_toast(plate: &str) -> String {
     t("{plate} saved", Some(&[("plate", plate.to_string())]), None)
 }
 
-/// `{plate} removed` (`Known.tsx:188`).
-pub fn removed_toast(plate: &str) -> String {
-    t(
+/// `{plate} removed` / `{n} vehicles removed`.
+pub fn removed_toast(plates: &[&str]) -> String {
+    let n = plates.len() as f64;
+    tn(
         "{plate} removed",
-        Some(&[("plate", plate.to_string())]),
+        "{n} vehicles removed",
+        n,
+        Some(&[
+            ("plate", plates.first().copied().unwrap_or_default().to_string()),
+            ("n", fmt_number(n)),
+        ]),
         None,
     )
+}
+
+/// Where the CSV went.
+pub fn exported_toast(path: &str) -> String {
+    t("Exported to {path}", Some(&[("path", path.to_string())]), None)
 }
 
 /// `Updated plate to {plate}` (`Known.tsx:223`).
@@ -301,13 +313,12 @@ pub fn updated_plate_toast(plate: &str) -> String {
     )
 }
 
-/// `Merged A and B into T` (`Known.tsx:264`).
-pub fn merged_toast(first: &str, second: &str, target: &str) -> String {
+/// What a merge made.
+pub fn merged_toast(cars: usize, target: &str) -> String {
     t(
-        "Merged {first} and {second} into {target}",
+        "Merged {n} vehicles into {target}",
         Some(&[
-            ("first", first.to_string()),
-            ("second", second.to_string()),
+            ("n", fmt_number(cars as f64)),
             ("target", target.to_string()),
         ]),
         None,
@@ -326,12 +337,12 @@ pub fn imported_toast(written: usize) -> String {
     )
 }
 
-/// `Built registry from 1 subject` / `... {n} subjects` (`Known.tsx:318`).
+/// How many cars a rebuild took from the albums.
 pub fn rebuilt_toast(written: usize) -> String {
     let n = written as f64;
     tn(
-        "Built registry from 1 subject",
-        "Built registry from {n} subjects",
+        "Read 1 vehicle from your albums",
+        "Read {n} vehicles from your albums",
         n,
         Some(&[("n", fmt_number(n))]),
         None,
@@ -351,29 +362,16 @@ pub fn removed_all_toast(removed: usize) -> String {
     )
 }
 
-/// The catalogue bar's count: `{n} known vehicle(s)` (`Settings.tsx:405`).
-pub fn count_title(total: usize) -> String {
-    let n = total as f64;
-    tn(
-        "{n} known vehicle",
-        "{n} known vehicles",
-        n,
-        Some(&[("n", fmt_number(n))]),
-        None,
-    )
-}
-
 /// The confirm sheet's title (`Known.tsx:505`).
 pub fn remove_all_title() -> String {
     t("Remove all known vehicles?", None, None)
 }
 
-/// The confirm sheet's red action: `Remove {count} vehicles`
-/// (`Known.tsx:506`); React keeps the plural even for one.
+/// The confirm sheet's red action.
 pub fn remove_all_action(count: usize) -> String {
     t(
-        "Remove {count} vehicles",
-        Some(&[("count", fmt_number(count as f64))]),
+        "Remove {vehicles}",
+        Some(&[("vehicles", plural(count as i64, "vehicle", "vehicles"))]),
         None,
     )
 }
@@ -382,7 +380,7 @@ pub fn remove_all_action(count: usize) -> String {
 /// paragraphs joined as the one body a confirm has here.
 pub fn remove_all_body() -> String {
     let mut body = t(
-        "This clears the reusable vehicle registry. Albums, photographs, culling results and manually written metadata are not changed.",
+        "Conrod forgets every car on this page. Your albums and photos stay as they are.",
         None,
         None,
     );
@@ -390,71 +388,56 @@ pub fn remove_all_body() -> String {
     body.push_str(&t("This cannot be undone.", None, None));
     body.push(' ');
     body.push_str(&t(
-        "You can rebuild the registry from your albums later.",
+        "You can read the cars from your albums again later.",
         None,
         None,
     ));
     body
 }
 
-/// `{shown} of {rows} vehicles`, with the row count's own plural
-/// (`Known.tsx:352-353`).
-pub fn count_sentence(shown: usize, total: usize) -> String {
-    let (shown, rest) = count_parts(shown, total);
-    format!("{shown} {rest}")
-}
-
-/// The count line's two halves, because the page sets the shown number in the
-/// brighter ink (`Known.tsx:352`).
-pub fn count_parts(shown: usize, total: usize) -> (String, String) {
-    let noun = if total == 1 {
-        t("vehicle", None, None)
-    } else {
-        t("vehicles", None, None)
-    };
-    (
-        fmt_number(shown as f64),
-        format!(
-            "{} {} {}",
-            t("of", None, None),
-            fmt_number(total as f64),
-            noun
-        ),
+/// How many cars there are, and how many of them the search leaves.
+pub fn count_line(shown: usize, total: usize) -> String {
+    if shown == total {
+        return plural(total as i64, "vehicle", "vehicles");
+    }
+    t(
+        "{shown} of {vehicles}",
+        Some(&[
+            ("shown", fmt_number(shown as f64)),
+            ("vehicles", plural(total as i64, "vehicle", "vehicles")),
+        ]),
+        None,
     )
 }
 
-/// The banner while a second car is being picked (`Known.tsx:336-337`).
-pub fn merge_banner(plate: &str) -> String {
-    format!(
-        "{} {}{} {} {}",
-        t("Merging from", None, None),
-        plate,
-        t(". Click", None, None),
-        t("\"Merge with this\"", None, None),
-        t("on another vehicle to combine.", None, None)
+/// How many rows are ticked.
+pub fn selected_line(count: usize) -> String {
+    if count == 0 {
+        return String::new();
+    }
+    t(
+        "{count} selected",
+        Some(&[("count", fmt_number(count as f64))]),
+        None,
     )
 }
 
-/// The dialog's sub-line: `Merging A and B. Pick which values to keep or edit
-/// them directly.` (`Known.tsx:94-96`).
-pub fn merge_subtitle(a_plate: &str, b_plate: &str) -> String {
-    format!(
-        "{} {} {} {}{}",
-        t("Merging", None, None),
-        a_plate,
-        t("and", None, None),
-        b_plate,
-        t(
-            ". Pick which values to keep or edit them directly.",
-            None,
-            None
-        )
+/// What the merge dialog is about to do with the ticked rows.
+pub fn merge_lede(cars: usize) -> String {
+    t(
+        "These {n} rows become one vehicle. Where they differ, pick what to keep or type it.",
+        Some(&[("n", fmt_number(cars as f64))]),
+        None,
     )
 }
 
-/// A merged field's placeholder (`Known.tsx:138`).
-pub fn merge_placeholder(key: &str) -> String {
-    t("Merged {field}", Some(&[("field", field_label(key))]), None)
+/// The same, when a typed plate turned out to be another row's.
+pub fn taken_lede(plate: &str) -> String {
+    t(
+        "{plate} is in the list already. Make the two one vehicle? Where they differ, pick what to keep or type it.",
+        Some(&[("plate", normalise_plate(plate))]),
+        None,
+    )
 }
 
 /// The dialog's primary words (`Known.tsx:150`): the plate upper-cased, or
@@ -517,6 +500,24 @@ mod tests {
         assert!(search_rows(&rows, "porsche").is_empty());
     }
 
+    #[test]
+    fn a_row_keeps_its_place_and_a_new_one_goes_in_by_its_plate() {
+        let plates = |rows: &[KnownVehicle]| {
+            rows.iter().map(|row| row.plate.clone()).collect::<Vec<_>>()
+        };
+        let sorted = in_place(&[], rows());
+        assert_eq!(plates(&sorted), ["APX88", "CLB5", "TSM17"]);
+        // The first one has just been given another plate.
+        let mut shown = sorted;
+        shown[0].plate = "ZZ1".into();
+        let mut now = rows();
+        now[1].plate = "ZZ1".into();
+        now.push(car("DD4", "", ""));
+        let next = in_place(&shown, now);
+        assert_eq!(plates(&next), ["DD4", "ZZ1", "CLB5", "TSM17"]);
+        assert_eq!(plates(&in_place(&next, vec![car("clb5", "", "")])), ["clb5"]);
+    }
+
     /// `Known.tsx:196-201`: adding a plate that already exists finds the row,
     /// so the page opens the merge dialog instead of overwriting it.
     #[test]
@@ -540,26 +541,13 @@ mod tests {
         assert!(plate_conflict(&rows, "NEW2", "TSM17").is_none());
     }
 
-    /// `Known.tsx:65-71`: the merged record starts on A's value, then B's, then
-    /// empty, and A's plate wins when both have one.
     #[test]
-    fn the_merge_seed_prefers_a_then_b_then_nothing() {
-        let a = KnownVehicle {
-            plate: "TSM17".into(),
-            make: "Ford".into(),
-            model: String::new(),
-            colour: "red".into(),
-            ..KnownVehicle::default()
-        };
-        let b = KnownVehicle {
-            plate: "TSM18".into(),
-            make: "Ford Performance".into(),
-            model: "Mustang".into(),
-            colour: String::new(),
-            race_number: "C151".into(),
-            ..KnownVehicle::default()
-        };
-        let merged = merge_seed(&a, &b);
+    fn a_merge_starts_on_the_first_value_there_is() {
+        let mut first = car("TSM17", "Ford", "");
+        first.colour = "red".into();
+        let mut second = car("TSM18", "Ford Performance", "Mustang");
+        second.race_number = "C151".into();
+        let merged = merge_seed(&[first, second, car("TSM19", "", "Falcon")]);
         assert_eq!(merged.plate, "TSM17");
         assert_eq!(merged.make, "Ford");
         assert_eq!(merged.model, "Mustang");
@@ -568,33 +556,13 @@ mod tests {
         assert_eq!(merged.driver, "");
     }
 
-    /// `Known.tsx:113,124`: a choice is active when the merged value equals
-    /// that car's trimmed value; B is inactive when both cars agree.
     #[test]
-    fn the_choice_buttons_mark_the_value_they_hold() {
-        assert_eq!(
-            choice_marks("Ford", "Ford Performance", "Ford"),
-            (true, false)
-        );
-        assert_eq!(
-            choice_marks("Ford", "Ford Performance", "Ford Performance"),
-            (false, true)
-        );
-        assert_eq!(choice_marks("Ford", "Ford", "Ford"), (true, false));
-        // An empty car never marks a button, and neither does an empty field.
-        assert_eq!(choice_marks("", "Mustang", ""), (false, false));
-        assert_eq!(choice_marks("", "", "x"), (false, false));
-        // The page trims the values it compares, so a padded field still marks.
-        assert_eq!(choice_marks(" Ford ", "Chevrolet", "Ford"), (true, false));
-    }
-
-    /// `Known.tsx:119,130,116,127`: the words in and over a choice.
-    #[test]
-    fn a_choice_shows_the_value_or_none_and_names_the_car() {
-        assert_eq!(choice_words(" Mustang "), "Mustang");
-        assert_eq!(choice_words("  "), "None");
-        assert_eq!(choice_title("TSM17", "Ford"), "Keep TSM17’s value");
-        assert_eq!(choice_title("TSM17", " "), "No value");
+    fn a_merge_offers_each_value_once_and_only_where_the_cars_differ() {
+        let cars = [car("2FK1NH", "Ford", "Ranger"), car("2FK1NR", " Ford ", ""), car("2FK", "", "Raptor")];
+        assert_eq!(merge_choices(&cars, "plate"), ["2FK1NH", "2FK1NR", "2FK"]);
+        assert_eq!(merge_choices(&cars, "model"), ["Ranger", "Raptor"]);
+        assert!(merge_choices(&cars, "make").is_empty());
+        assert!(merge_choices(&cars, "driver").is_empty());
     }
 
     /// `Known.tsx:149-150,249`: the record's plate is trimmed and upper-cased
@@ -615,33 +583,14 @@ mod tests {
         assert_eq!(merge_button("TSM17", true), "Merging…");
     }
 
-    /// `Known.tsx:246-268`: after saving the merged record, the old plates are
-    /// deleted unless they already are the target.
     #[test]
-    fn a_merge_deletes_only_the_plates_that_are_not_the_target() {
-        let a = car("TSM17", "Ford", "Mustang");
-        let b = car("APX88", "Chevrolet", "Camaro");
-        let into_a = plan_merge(
-            &a,
-            &b,
-            &KnownVehicle {
-                plate: "tsm17".into(),
-                ..KnownVehicle::default()
-            },
-        );
-        assert_eq!(into_a.target, "TSM17");
-        assert_eq!(into_a.deletes, vec!["APX88".to_string()]);
-
-        let new = plan_merge(
-            &a,
-            &b,
-            &KnownVehicle {
-                plate: " M1 ".into(),
-                ..KnownVehicle::default()
-            },
-        );
-        assert_eq!(new.target, "M1");
-        assert_eq!(new.deletes, vec!["TSM17".to_string(), "APX88".to_string()]);
+    fn a_merge_replaces_every_plate_but_its_own() {
+        let cars = [car("TSM17", "Ford", "Mustang"), car("APX88", "Chevrolet", "Camaro"), car("apx88", "", "")];
+        let into = |plate: &str| plan_merge(&cars, &car(plate, "", ""));
+        assert_eq!(into("tsm17").target, "TSM17");
+        assert_eq!(into("tsm17").replaced, ["APX88"]);
+        assert_eq!(into(" M1 ").target, "M1");
+        assert_eq!(into(" M1 ").replaced, ["TSM17", "APX88"]);
     }
 
     /// `Known.tsx:180,203,222,253`: `save_known` gets every field and, when a
@@ -684,16 +633,14 @@ mod tests {
     #[test]
     fn the_toasts_join_the_words_react_used() {
         assert_eq!(saved_toast("TSM17"), "TSM17 saved");
-        assert_eq!(removed_toast("TSM17"), "TSM17 removed");
+        assert_eq!(removed_toast(&["TSM17"]), "TSM17 removed");
+        assert_eq!(removed_toast(&["TSM17", "APX88"]), "2 vehicles removed");
         assert_eq!(updated_plate_toast("NEW1"), "Updated plate to NEW1");
-        assert_eq!(
-            merged_toast("TSM17", "APX88", "M1"),
-            "Merged TSM17 and APX88 into M1"
-        );
+        assert_eq!(merged_toast(6, "M1"), "Merged 6 vehicles into M1");
         assert_eq!(imported_toast(1), "Imported 1 vehicle");
         assert_eq!(imported_toast(4), "Imported 4 vehicles");
-        assert_eq!(rebuilt_toast(1), "Built registry from 1 subject");
-        assert_eq!(rebuilt_toast(12), "Built registry from 12 subjects");
+        assert_eq!(rebuilt_toast(1), "Read 1 vehicle from your albums");
+        assert_eq!(rebuilt_toast(12), "Read 12 vehicles from your albums");
         assert_eq!(removed_all_toast(1), "1 known vehicle removed");
         assert_eq!(removed_all_toast(3), "3 known vehicles removed");
     }
@@ -702,36 +649,24 @@ mod tests {
     /// confirm's words.
     #[test]
     fn the_count_and_the_remove_all_confirm_carry_the_numbers() {
-        assert_eq!(count_sentence(6, 6), "6 of 6 vehicles");
-        assert_eq!(count_sentence(1, 1), "1 of 1 vehicle");
-        assert_eq!(
-            count_parts(3, 6),
-            ("3".to_string(), "of 6 vehicles".to_string())
-        );
-        assert_eq!(count_title(1), "1 known vehicle");
-        assert_eq!(count_title(6), "6 known vehicles");
+        assert_eq!(count_line(6, 6), "6 vehicles");
+        assert_eq!(count_line(1, 1), "1 vehicle");
+        assert_eq!(count_line(3, 6), "3 of 6 vehicles");
+        assert_eq!((selected_line(0), selected_line(2)), (String::new(), "2 selected".into()));
         assert_eq!(remove_all_title(), "Remove all known vehicles?");
-        assert_eq!(remove_all_action(1), "Remove 1 vehicles");
+        assert_eq!(remove_all_action(1), "Remove 1 vehicle");
         assert_eq!(remove_all_action(1234), "Remove 1,234 vehicles");
         assert!(remove_all_body().starts_with(
-            "This clears the reusable vehicle registry. Albums, photographs, culling results and manually written metadata are not changed."
+            "Conrod forgets every car on this page. Your albums and photos stay as they are."
         ));
         assert!(remove_all_body().ends_with(
-            "This cannot be undone. You can rebuild the registry from your albums later."
+            "This cannot be undone. You can read the cars from your albums again later."
         ));
     }
 
-    /// `Known.tsx:94-96,336-337`: the dialog's and the banner's sentences.
     #[test]
-    fn the_merge_sentences_name_both_cars() {
-        assert_eq!(
-            merge_subtitle("TSM17", "APX88"),
-            "Merging TSM17 and APX88. Pick which values to keep or edit them directly."
-        );
-        assert_eq!(
-            merge_banner("TSM17"),
-            "Merging from TSM17. Click \"Merge with this\" on another vehicle to combine."
-        );
-        assert_eq!(merge_placeholder("race_number"), "Merged Race number");
+    fn the_merge_says_what_it_will_do() {
+        assert!(merge_lede(6).starts_with("These 6 rows become one vehicle."));
+        assert!(taken_lede("apx88").starts_with("APX88 is in the list already."));
     }
 }

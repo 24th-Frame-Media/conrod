@@ -503,6 +503,12 @@ pub struct KnownArgs {
     pub race_number: Option<String>,
     pub driver: Option<String>,
     pub country: Option<String>,
+    /// What an entry holds beside the fields a photographer fills in: left out,
+    /// it stays as it is.
+    pub body_type: Option<String>,
+    pub sponsors: Option<String>,
+    pub embedding: Option<String>,
+    pub aliases: Option<String>,
 }
 
 /// `provider_models`: ask a provider which models its key can call.

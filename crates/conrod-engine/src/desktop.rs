@@ -1583,32 +1583,48 @@ impl Desktop {
     }
 
     fn save_known(&self, a: &KnownArgs) -> Result<Value> {
-        let plate = a.plate.trim();
+        let plate = a.plate.trim().to_uppercase();
         if plate.is_empty() {
             return Err("Plate is required".into());
         }
         let db = lock(&self.db);
-        if let Some(ref old) = a.old_plate {
-            let old = old.trim();
-            if !old.is_empty() && !old.eq_ignore_ascii_case(plate) {
-                db.execute(
-                    "DELETE FROM known_vehicles WHERE plate=?",
-                    [old.to_uppercase()],
-                )
-                .map_err(err)?;
-            }
+        let tx = db.unchecked_transaction().map_err(err)?;
+        tx.execute(
+            "INSERT INTO known_vehicles(plate,make,model,colour,team,race_number,driver,country,body_type,sponsors,embedding,aliases,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(plate) DO UPDATE SET make=excluded.make,model=excluded.model,colour=excluded.colour,team=excluded.team,race_number=excluded.race_number,driver=excluded.driver,country=excluded.country,body_type=COALESCE(excluded.body_type,body_type),sponsors=COALESCE(excluded.sponsors,sponsors),embedding=COALESCE(excluded.embedding,embedding),aliases=COALESCE(excluded.aliases,aliases),updated_at=excluded.updated_at",
+            params![plate, a.make, a.model, a.colour, a.team, a.race_number, a.driver, a.country, a.body_type, a.sponsors, a.embedding, a.aliases, now()],
+        )
+        .map_err(err)?;
+        let old = a.old_plate.as_deref().unwrap_or_default().trim().to_uppercase();
+        if !old.is_empty() && old != plate {
+            // It is the same car: how it looks, who sponsors it and the other
+            // ways its plate has been read come along.
+            tx.execute(
+                "UPDATE known_vehicles SET body_type=COALESCE(NULLIF(known_vehicles.body_type,''),was.body_type),sponsors=COALESCE(NULLIF(known_vehicles.sponsors,''),was.sponsors),embedding=COALESCE(NULLIF(known_vehicles.embedding,''),was.embedding) FROM known_vehicles AS was WHERE known_vehicles.plate=?1 AND was.plate=?2",
+                [&plate, &old],
+            )
+            .map_err(err)?;
+            let both = rows(
+                &tx,
+                "SELECT plate,aliases FROM known_vehicles WHERE plate IN(?,?)",
+                [&plate, &old],
+            )?;
+            let read = both.iter().flat_map(|car| [car["plate"].as_str(), car["aliases"].as_str()]);
+            tx.execute(
+                "UPDATE known_vehicles SET aliases=? WHERE plate=?",
+                [&crate::catalog::spellings(&plate, read.flatten()), &plate],
+            )
+            .map_err(err)?;
+            tx.execute("DELETE FROM known_vehicles WHERE plate=?", [&old]).map_err(err)?;
         }
-        db.execute("INSERT INTO known_vehicles(plate,make,model,colour,team,race_number,driver,country,updated_at) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(plate) DO UPDATE SET make=excluded.make,model=excluded.model,colour=excluded.colour,team=excluded.team,race_number=excluded.race_number,driver=excluded.driver,country=excluded.country,updated_at=excluded.updated_at",params![plate.to_uppercase(),a.make,a.model,a.colour,a.team,a.race_number,a.driver,a.country,now()]).map_err(err)?;
+        tx.commit().map_err(err)?;
         Ok(Value::Null)
     }
 
+    /// The deleted entry, which `save_known` takes back as it is.
     fn delete_known(&self, plate: &str) -> Result<Value> {
-        self.db
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .execute("DELETE FROM known_vehicles WHERE plate=?", [plate])
-            .map_err(err)?;
-        Ok(Value::Null)
+        let deleted =
+            rows(&lock(&self.db), "DELETE FROM known_vehicles WHERE plate=? RETURNING *", [plate])?;
+        Ok(deleted.into_iter().next().unwrap_or(Value::Null))
     }
 
     fn delete_all_known(&self) -> Result<Value> {
@@ -5408,6 +5424,37 @@ mod tests {
 
         drop(desktop);
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_known_car_keeps_its_look_through_a_new_plate_and_an_undone_delete() {
+        let lib = crate::testkit::Lib::new("known-rename");
+        lib.sql(
+            "INSERT INTO known_vehicles(plate,make,sponsors,embedding,aliases,updated_at) VALUES('2FK1NH','Ford','Shell','[1,2]','2FK1NE, 2FK1NR',1),('2FK1NR','Ford',NULL,NULL,NULL,1)",
+            [],
+        );
+        let held = |plate: &str| {
+            let all = lib.d().dispatch("known", json!({})).unwrap();
+            let all = all.as_array().unwrap().clone();
+            (all.len(), all.into_iter().find(|car| car["plate"] == plate))
+        };
+        // Two spellings of one plate made one.
+        let car = json!({ "plate": "2fk1nr", "old_plate": "2fk1nh", "make": "Ford", "model": "Ranger" });
+        lib.d().dispatch("save_known", car).unwrap();
+        let (count, car) = held("2FK1NR");
+        let car = car.unwrap();
+        assert_eq!(count, 1);
+        assert_eq!((&car["model"], &car["sponsors"], &car["embedding"]), (&json!("Ranger"), &json!("Shell"), &json!("[1,2]")));
+        assert_eq!(car["aliases"], "2FK1NE, 2FK1NH");
+
+        let deleted = lib.d().dispatch("delete_known", json!({ "plate": "2FK1NR" })).unwrap();
+        assert_eq!(held("2FK1NR").0, 0);
+        lib.d().dispatch("save_known", deleted).unwrap();
+        let back = held("2FK1NR").1.unwrap();
+        for key in ["make", "model", "sponsors", "embedding", "aliases"] {
+            assert_eq!(back[key], car[key], "{key}");
+        }
+        assert_eq!(lib.d().dispatch("delete_known", json!({ "plate": "NOBODY" })).unwrap(), Value::Null);
     }
 
     #[test]
