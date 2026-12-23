@@ -179,14 +179,15 @@ export component Button inherits Rectangle {
     height: Theme.control-height;
     border-radius: Theme.radius-sm;
     border-width: !root.enabled ? 1px : (fs.has-focus && Keys.rings) ? 2px : root.kind == ButtonKind.primary ? 0px : 1px;
-    border-color: !root.enabled ? Theme.border
+    border-color: !root.enabled ? (root.kind == ButtonKind.ghost ? transparent : Theme.border)
         : fs.has-focus && Keys.rings ? Theme.focus-ring
         : root.kind == ButtonKind.danger ? Theme.warn-red
         : root.kind == ButtonKind.ghost ? transparent
         : Theme.border-strong;
     // A disabled primary keeps a fill, greyed (L74b): on a canvas-coloured
     // plate the base fill read as a bare dark outline, as if merely unfocused.
-    background: !root.enabled ? (root.kind == ButtonKind.primary ? Theme.raised : Theme.base)
+    background: !root.enabled ? (root.kind == ButtonKind.primary ? Theme.raised
+            : root.kind == ButtonKind.ghost ? transparent : Theme.base)
         : root.kind == ButtonKind.primary
             ? (ta.pressed ? Theme.accent-pressed : ta.has-hover ? Theme.accent-hover : Theme.fill)
         : root.kind == ButtonKind.danger
@@ -346,14 +347,15 @@ export component SplitButton inherits Rectangle {
     height: Theme.control-height;
     border-radius: Theme.radius-sm;
     border-width: !root.enabled ? 1px : (fs.has-focus && Keys.rings) ? 2px : root.kind == ButtonKind.primary ? 0px : 1px;
-    border-color: !root.enabled ? Theme.border
+    border-color: !root.enabled ? (root.kind == ButtonKind.ghost ? transparent : Theme.border)
         : fs.has-focus && Keys.rings ? Theme.focus-ring
         : root.kind == ButtonKind.danger ? Theme.warn-red
         : root.kind == ButtonKind.ghost ? transparent
         : Theme.border-strong;
     // A disabled primary keeps a fill, greyed (L74b): on a canvas-coloured
     // plate the base fill read as a bare dark outline, as if merely unfocused.
-    background: !root.enabled ? (root.kind == ButtonKind.primary ? Theme.raised : Theme.base)
+    background: !root.enabled ? (root.kind == ButtonKind.primary ? Theme.raised
+            : root.kind == ButtonKind.ghost ? transparent : Theme.base)
         : root.kind == ButtonKind.primary
             ? (ta.pressed ? Theme.accent-pressed : ta.has-hover ? Theme.accent-hover : Theme.fill)
         : root.kind == ButtonKind.danger
@@ -2048,19 +2050,19 @@ export component StrictnessSlider inherits Rectangle {
     min-width: 120px;
     out property <bool> focused: fs.has-focus;
     property <int> last: max(1, root.labels.length - 1);
-    /// Half a stop's dot: the track starts and ends this far in, so an end
-    /// dot sits flush with the control's own edge and lines up with the
-    /// combo above it in a sheet's column.
-    property <length> inset: 5px;
+    /// Half the handle: the track starts and ends this far in, so the handle is
+    /// never cut, and its edge lines up with the combo above it in a sheet's
+    /// column.
+    property <length> inset: 7px;
     pure function x-of(i: int) -> length {
         return root.inset + (root.width - 2 * root.inset) * clamp(i, 0, root.last) / root.last;
     }
-    /// A name's box, one stop wide: the first one runs right from the first
-    /// dot, the last ends at the last dot, and a middle one centres on its own.
+    /// A name's box, one stop wide: the first and the last end where the
+    /// control does, and a middle one centres on its dot.
     property <length> stop-width: (root.width - 2 * root.inset) / root.last;
     pure function label-x(i: int) -> length {
-        return i == 0 ? root.x-of(0)
-            : i == root.last ? root.x-of(root.last) - root.stop-width
+        return i == 0 ? 0px
+            : i == root.last ? root.width - root.stop-width
             : root.x-of(i) - root.stop-width / 2;
     }
     function pick(i: int) {
@@ -3009,14 +3011,15 @@ export component MenuButton inherits Rectangle {
     height: Theme.control-height;
     border-radius: Theme.radius-sm;
     border-width: !root.enabled ? 1px : (fs.has-focus && Keys.rings) ? 2px : root.kind == ButtonKind.primary ? 0px : 1px;
-    border-color: !root.enabled ? Theme.border
+    border-color: !root.enabled ? (root.kind == ButtonKind.ghost ? transparent : Theme.border)
         : fs.has-focus && Keys.rings ? Theme.focus-ring
         : root.kind == ButtonKind.danger ? Theme.warn-red
         : root.kind == ButtonKind.ghost ? transparent
         : Theme.border-strong;
     // A disabled primary keeps a fill, greyed (L74b): on a canvas-coloured
     // plate the base fill read as a bare dark outline, as if merely unfocused.
-    background: !root.enabled ? (root.kind == ButtonKind.primary ? Theme.raised : Theme.base)
+    background: !root.enabled ? (root.kind == ButtonKind.primary ? Theme.raised
+            : root.kind == ButtonKind.ghost ? transparent : Theme.base)
         : root.kind == ButtonKind.primary
             ? (ta.pressed ? Theme.accent-pressed : ta.has-hover ? Theme.accent-hover : Theme.fill)
         : root.kind == ButtonKind.ghost
@@ -3558,8 +3561,9 @@ export component ScrollPane {
     vertical-stretch: 1;
     preferred-height: 100%;
     preferred-width: 100%;
-    property <length> max-x: max(0px, flick.content-width - flick.width);
-    property <length> max-y: max(0px, flick.content-height - flick.height);
+    // Less than half a pixel over is rounding, not something to scroll to.
+    property <length> max-x: flick.content-width - flick.width > 0.5px ? flick.content-width - flick.width : 0px;
+    property <length> max-y: flick.content-height - flick.height > 0.5px ? flick.content-height - flick.height : 0px;
     in property <bool> keep-in-reach: true;
     /// Whether the bar fades at rest (React's overlay scrollbar, which a sheet
     /// draws) or stays fully drawn with its track.
