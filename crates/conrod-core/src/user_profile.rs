@@ -18,7 +18,6 @@
 //!   "done": true,
 //!   "default_preset": "motorsport-track",
 //!   "shoots": ["motorsport-track", "wedding"],
-//!   "blur": "strict",
 //!   "all": { "moments_rank": false },
 //!   "presets": { "motorsport-track": { "animals": true } }
 //! }
@@ -27,9 +26,6 @@
 use crate::profile::{Overrides, ShootPreset};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
-
-/// The blur words a profile may carry (the same four the album setting has).
-pub const BLUR_WORDS: [&str; 4] = ["critical", "strict", "moderate", "lenient"];
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct UserProfile {
@@ -40,9 +36,6 @@ pub struct UserProfile {
     pub default_preset: Option<ShootPreset>,
     /// Every shoot type the photographer said they work in, most-chosen first.
     pub shoots: Vec<ShootPreset>,
-    /// How strict the blur check is for new albums; `None` leaves each shoot
-    /// type's own level.
-    pub blur: Option<&'static str>,
     /// Switches that apply to every shoot type.
     pub all: Overrides,
     /// Switches for one shoot type; they win over `all`.
@@ -124,10 +117,6 @@ impl UserProfile {
             done: map.get("done").and_then(Value::as_bool).unwrap_or(false),
             default_preset,
             shoots,
-            blur: map
-                .get("blur")
-                .and_then(Value::as_str)
-                .and_then(|w| BLUR_WORDS.into_iter().find(|b| *b == w.trim())),
             all: switches(map.get("all")),
             presets,
             unknown_shoots,
@@ -156,9 +145,6 @@ impl UserProfile {
                 .chain(self.unknown_shoots.iter().cloned())
                 .collect::<Vec<_>>();
             out.insert("shoots".into(), names.into());
-        }
-        if let Some(blur) = self.blur {
-            out.insert("blur".into(), blur.into());
         }
         if !self.all.is_empty() {
             out.insert("all".into(), Value::Object(self.all.to_map()));
@@ -217,10 +203,10 @@ mod tests {
         assert_eq!(profile("{}"), UserProfile::default());
         let junk = profile(
             r#"{"done":"yes","default_preset":"banquet","shoots":["wedding","nope","wedding"],
-                "blur":"extreme","all":{"faces":"on","nonsense":true},
+                "all":{"faces":"on","nonsense":true},
                 "presets":{"nope":{"faces":true},"portrait":{"faces":1}}}"#,
         );
-        assert!(!junk.done && junk.blur.is_none());
+        assert!(!junk.done);
         assert_eq!(junk.shoots, vec![ShootPreset::Wedding]);
         assert!(junk.all.is_empty() && junk.presets.is_empty());
         // Unknown preset settings are not understood, but they are not dropped:
@@ -300,7 +286,7 @@ mod tests {
     fn an_unknown_preset_round_trip_is_stable() {
         let Value::Object(map) = serde_json::from_str(
             r#"{"done":true,"default_preset":"time-lapse",
-                "shoots":["time-lapse","wedding"],"blur":"strict",
+                "shoots":["time-lapse","wedding"],
                 "presets":{"time-lapse":{"faces":true},"wedding":{"people":false}}}"#,
         )
         .unwrap() else {
@@ -316,13 +302,12 @@ mod tests {
     fn a_profile_round_trips() {
         let p = profile(
             r#"{"done":true,"default_preset":"motorsport-track",
-                "shoots":["motorsport-track","wedding"],"blur":"strict",
+                "shoots":["motorsport-track","wedding"],
                 "all":{"moments_rank":false},
                 "presets":{"motorsport-track":{"animals":true,"numbers":false}}}"#,
         );
         assert!(p.done);
         assert_eq!(p.default_preset, Some(ShootPreset::MotorsportTrack));
-        assert_eq!(p.blur, Some("strict"));
         assert_eq!(UserProfile::from_map(&p.to_map()), p);
         assert_eq!(UserProfile::sanitize(&p.to_map()), p.to_map());
     }

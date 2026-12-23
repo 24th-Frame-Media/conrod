@@ -1,6 +1,6 @@
 //! Application operations shared by Tauri and the CLI. Database writes and
 //! scans stay here; the frontend receives data, never arbitrary SQL or paths.
-use crate::commands::{Command, KnownArgs, MarkArgs, ScanArgs};
+use crate::commands::{Command, FolderArgs, KnownArgs, MarkArgs, ScanArgs};
 use crate::err;
 use crate::lock;
 use crate::now;
@@ -1470,6 +1470,7 @@ impl Desktop {
             Command::BenchPick {} => crate::bench::pick(self),
             Command::BenchRun(a) => crate::bench::run(self, &a),
             Command::WorkerLimits {} => Ok(self.worker_limits()),
+            Command::FolderPhotos(a) => self.folder_photos(&a),
             Command::DescribeImage { path } => crate::bench::describe_one(self, &path),
             Command::LightroomExport(a) => crate::lightroom::export(self, a.job_id),
             Command::LightroomPending(a) => crate::lightroom::pending(self, a.dir.as_deref()),
@@ -1526,9 +1527,11 @@ impl Desktop {
         // A save writes a clean file, so the "settings were unreadable" warning
         // is over: the caller has just replaced what was there.
         next.corrupt = None;
-        // The Settings screen saves the whole object, so only a changed value
-        // is a choice.
-        if next.blur_strictness != stored.blur_strictness {
+        // A new level is a choice, unless the save says it is none: the default
+        // goes back in when each shoot type is to bring its own.
+        if next.blur_strictness != stored.blur_strictness
+            && !updates.contains_key("blur_explicit")
+        {
             next.blur_explicit = true;
         }
         if !(0.0..=1.0).contains(&next.detect_conf)
@@ -1696,6 +1699,24 @@ impl Desktop {
     /// The worker count of every pool, its cap and whether a change applies
     /// live. No pool can be resized mid-scan (each is a scoped thread set), so
     /// every `live` is false and the UI says "applies next scan".
+    /// How many photos an import of the folder would find, how many of them the
+    /// library does not have yet, and the album the folder already is.
+    fn folder_photos(&self, a: &FolderArgs) -> Result<Value> {
+        let root = dunce::canonicalize(&a.root).map_err(|e| format!("Could not open folder: {e}"))?;
+        if !root.is_dir() {
+            return Err("Choose a photo folder".into());
+        }
+        let found = crate::files_with_recursion(&root, a.recursive);
+        let db = lock(&self.reader);
+        let plan = plan_import(&db, &root, &found)?;
+        let album: Option<String> = plan
+            .album
+            .map(|job| db.query_row("SELECT label FROM jobs WHERE id=?", [job], |r| r.get(0)))
+            .transpose()
+            .map_err(err)?;
+        Ok(json!({ "photos": found.len(), "fresh": plan.fresh.len(), "album": album }))
+    }
+
     pub fn worker_limits(&self) -> Value {
         let settings = lock(&self.settings);
         let caps = conrod_core::settings::worker_caps();
@@ -2022,7 +2043,7 @@ impl Desktop {
                 return Err("Choose a photo folder".into());
             }
             if let Some(strictness) = a.blur_strictness.as_deref() {
-                if !["critical", "strict", "moderate", "lenient"].contains(&strictness) {
+                if !conrod_core::settings::BLUR_WORDS.contains(&strictness) {
                     return Err("Strictness must be critical, strict, moderate or lenient".into());
                 }
             }
@@ -2198,7 +2219,7 @@ impl Desktop {
                     settings.scan_profile = preset.name().into();
                     // The photographer's own defaults for this type, copied in now:
                     // the album keeps them whatever the profile does later.
-                    settings.take_profile_defaults(a.blur_strictness.is_some());
+                    settings.take_profile_defaults();
                     // The profile is global; the album keeps only its copy.
                     settings.user_profile = Map::new();
                     if let Some(read) = a.read_plates {
@@ -4129,6 +4150,38 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_says_what_an_import_of_it_would_find() {
+        use crate::testkit::Lib;
+        let lib = Lib::new("folder-photos");
+        let folder = lib.root.join("photos");
+        std::fs::create_dir_all(folder.join("day two")).unwrap();
+        for name in ["a.CR3", "b.jpg", "notes.txt", "day two/c.jpg"] {
+            std::fs::write(folder.join(name), b"").unwrap();
+        }
+        let ask = |recursive: bool| {
+            let args = json!({ "root": folder, "recursive": recursive });
+            lib.run("folder_photos", args).unwrap()
+        };
+        assert_eq!(ask(true), json!({ "photos": 3, "fresh": 3, "album": null }));
+        assert_eq!(ask(false)["photos"], 2, "the folder inside is left out");
+
+        // The same folder once it is an album that has one of them.
+        let root = dunce::canonicalize(&folder).unwrap();
+        lib.sql(
+            "UPDATE jobs SET root=?,label='Day one' WHERE id=?",
+            params![root.to_string_lossy(), lib.job],
+        );
+        let image = lib.frame("a", None);
+        lib.sql(
+            "UPDATE images SET path=? WHERE id=?",
+            params![root.join("a.CR3").to_string_lossy(), image],
+        );
+        assert_eq!(ask(true), json!({ "photos": 3, "fresh": 2, "album": "Day one" }));
+        let gone = json!({ "root": folder.join("gone") });
+        assert!(lib.run("folder_photos", gone).is_err());
+    }
+
+    #[test]
     fn an_exposure_bracket_becomes_one_keep_set_and_is_never_culled_alone() {
         use crate::testkit::Lib;
         let lib = Lib::new("bracket-set");
@@ -4534,6 +4587,25 @@ mod tests {
     }
 
     #[test]
+    fn the_blur_level_can_be_left_to_the_shoot_types_again() {
+        let root =
+            std::env::temp_dir().join(format!("conrod-blur-back-{}-{}", std::process::id(), now()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let desktop = Desktop::open(root.clone()).unwrap();
+        let save = |patch: Value| desktop.dispatch("save_settings", patch).unwrap();
+        assert_eq!(
+            save(json!({"blur_strictness": "strict"}))["blur_explicit"],
+            true,
+            "a new level is a choice"
+        );
+        let back = save(json!({"blur_strictness": "moderate", "blur_explicit": false}));
+        assert_eq!(back["blur_explicit"], false);
+        drop(desktop);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn a_new_album_copies_the_photographers_defaults_and_keeps_them_when_the_profile_changes() {
         let root = std::env::temp_dir().join(format!(
             "conrod-user-profile-{}-{}",
@@ -4555,10 +4627,9 @@ mod tests {
                 json!({"user_profile": {
                     "done": true,
                     "default_preset": "motorsport-track",
-                    "blur": "strict",
                     "presets": {"motorsport-track": {"animals": true}, "nonsense": {"people": false}},
                     "junk": 1,
-                }, "user_defaults": {"animals": true}}),
+                }, "user_defaults": {"animals": true}, "blur_strictness": "strict"}),
             )
             .unwrap();
         // Unknown keys are dropped. An unknown shoot type is kept for the build

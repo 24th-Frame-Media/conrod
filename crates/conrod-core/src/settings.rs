@@ -142,6 +142,29 @@ pub fn migrate_burst_gap(map: &mut Map<String, Value>) -> bool {
     true
 }
 
+/// The blur levels a photo can be judged at, the strictest first.
+pub const BLUR_WORDS: [&str; 4] = ["critical", "strict", "moderate", "lenient"];
+
+/// One-time move in the global settings file: the setup wrote the blur level it
+/// was given into the photographer's profile, where it won over the one on the
+/// Settings page without that page saying so. There is one level now,
+/// `blur_strictness`, and the profile's becomes it. Returns whether anything was
+/// rewritten.
+pub fn migrate_profile_blur(map: &mut Map<String, Value>) -> bool {
+    let Some(level) = map
+        .get_mut("user_profile")
+        .and_then(Value::as_object_mut)
+        .and_then(|profile| profile.remove("blur"))
+    else {
+        return false;
+    };
+    if level.as_str().is_some_and(|word| BLUR_WORDS.contains(&word)) {
+        map.insert("blur_strictness".into(), level);
+        map.insert("blur_explicit".into(), Value::Bool(true));
+    }
+    true
+}
+
 /// One-time migration of a stored settings map (the global file or an album's
 /// `settings_json`): before `moments_services`, the moments lane chose a
 /// transport and one cloud model per provider. Synthesise the service list the
@@ -1153,6 +1176,7 @@ impl Settings {
             migrated |= migrate_burst_gap(&mut stored);
             migrated |= migrate_moments_services(&mut stored);
             migrated |= migrate_service_reasoning(&mut stored);
+            migrated |= migrate_profile_blur(&mut stored);
             // A vision list holding the moments lane's own seat would fail
             // every car read ("unknown vision provider 'in_process'"): drop it
             // once and rewrite the file.
@@ -1317,16 +1341,10 @@ impl Settings {
 
     /// Give a new album the photographer's defaults for its shoot type, as a
     /// copy: later changes to the profile never reach an album that exists.
-    /// Call it once `scan_profile` is chosen. Blur follows the profile only
-    /// where the album did not choose its own level (`chose_blur`).
-    pub fn take_profile_defaults(&mut self, chose_blur: bool) {
-        let profile = self.profile();
+    /// Call it once `scan_profile` is chosen.
+    pub fn take_profile_defaults(&mut self) {
         let preset = crate::profile::ShootPreset::parse(&self.scan_profile);
-        self.user_defaults = profile.defaults_for(preset).to_map();
-        if let (false, Some(blur)) = (chose_blur, profile.blur) {
-            self.blur_strictness = blur.to_string();
-            self.blur_explicit = true;
-        }
+        self.user_defaults = self.profile().defaults_for(preset).to_map();
     }
 
     /// These settings with the lane switches folded in: a reader the album
@@ -1707,6 +1725,27 @@ mod tests {
         let reloaded: Settings =
             serde_json::from_str(&serde_json::to_string(&chosen).unwrap()).unwrap();
         assert_eq!(reloaded, chosen, "every grouping choice survives a save");
+    }
+
+    #[test]
+    fn the_setups_blur_level_moves_into_the_settings_once() {
+        let map = |text: &str| -> Map<String, Value> { serde_json::from_str(text).unwrap() };
+        let mut stored = map(
+            r#"{"blur_strictness":"lenient","blur_explicit":true,
+                "user_profile":{"done":true,"blur":"strict"}}"#,
+        );
+        assert!(migrate_profile_blur(&mut stored));
+        assert_eq!(stored["blur_strictness"], "strict", "new albums took this one");
+        assert_eq!(stored["blur_explicit"], true);
+        assert_eq!(stored["user_profile"], serde_json::json!({"done": true}));
+        assert!(!migrate_profile_blur(&mut stored));
+
+        let mut plain = map(r#"{"blur_strictness":"lenient","user_profile":{"done":true}}"#);
+        assert!(!migrate_profile_blur(&mut plain));
+        let mut junk = map(r#"{"blur_strictness":"lenient","user_profile":{"blur":"extreme"}}"#);
+        assert!(migrate_profile_blur(&mut junk));
+        assert_eq!(junk["blur_strictness"], "lenient");
+        assert!(junk.get("blur_explicit").is_none());
     }
 
     #[test]

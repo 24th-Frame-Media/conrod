@@ -141,6 +141,14 @@ pub struct PlateArgs {
     pub plate: String,
 }
 
+/// A folder that may be imported.
+#[derive(Debug, Deserialize)]
+pub struct FolderArgs {
+    pub root: String,
+    #[serde(default = "yes")]
+    pub recursive: bool,
+}
+
 /// Start a new album (`root`) or resume an unfinished one (`jobId`).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -590,6 +598,8 @@ pub enum Command {
     ScanStatus(JobArgs),
     Jobs {},
     Review(JobArgs),
+    /// What an import of this folder would find. Starts nothing.
+    FolderPhotos(FolderArgs),
     Scan(ScanArgs),
     Pause {},
     ResumeScan {},

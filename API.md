@@ -78,6 +78,7 @@ Commands returning `operation` run in the background. Check `status.tasks` and c
 | export_known | none | CSV text |
 | import_known | csv | written, skipped; supplied nonblank fields win |
 | seed_known | jobId? | looked_at, cars, written, known; grouped consensus fills blanks and preserves aliases |
+| folder_photos | root; recursive (default true) | What an import of the folder would find: `photos`, `fresh` (not in the library yet) and `album`, the name of the album it already is, or null. Starts nothing |
 | import_entries | csv | path, count; validated CSV is saved under entries/ and selected for subsequent scans |
 | cache_info | none | path and file/byte totals for thumbs, previews, crops, orphaned, total |
 | cache_clear | orphaned=false, previews=false, jobId? | Clear only selected native cache files |
