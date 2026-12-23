@@ -1,72 +1,71 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// The Benchmark page (`--page benchmark`), split lane L50b: the intro and its
-// pick button, the sample photos with their truth fields, the enabled vision
-// servers' model groups, the run row and its progress, the results table with
-// its per-image answers, and the zoom overlay.
+// The Model benchmark page (`--page benchmark`): the picked photos with what is
+// on them, the models of the enabled services, the run and its progress, the
+// results with each photo's answers, and a photo shown large.
 //
-// React's `screens/Benchmark.tsx` is the content and behaviour reference and
 // `src/screens/benchmark.rs` is the controller: it keeps the picks, the truth
 // record, the ticked models and the run, and answers every callback here
-// through `conrod_view::benchmark` (the run gate, the truth fill, the result
-// cells and the payloads). This file only lays those strings out in the kit's
-// controls and the theme's tokens. The Settings fold's own head words are
-// `Settings.tsx:542-543`.
+// through `conrod_view::benchmark`. This file only lays those strings out in
+// the kit's controls and the theme's tokens.
 
 import { Theme } from "../theme.slint";
-import { Keys } from "../globals.slint";
+import { ChromeKeys, Keys } from "../globals.slint";
 import {
-    Button, ButtonKind, Checkbox, IconButton, ProgressBar, ScrollPane, TextField,
+    Button, ButtonKind, Checkbox, EmptyState, Icon, ProgressBar, ScrollPane, TextField,
 } from "../controls.slint";
+import { SubPageHead } from "settings/sub-page.slint";
 
-/// One picked photo as its card draws it: the picture, the two overlay
-/// buttons and the four truth fields (`Benchmark.tsx:170-190`).
+/// One picked photo as its card draws it: the car the models are shown, and
+/// what is said to be on it.
 export struct BenchItemRow {
     image-id: int,
-    path: string,
+    name: string,
     thumb: image,
-    sharp: bool,
     make: string,
     model: string,
     colour: string,
     number: string,
-    /// The fill button waits on its one answer.
+    /// Its blanks are being filled in.
     asking: bool,
 }
 
-/// One model checkbox in a server's group (`Benchmark.tsx:62-69`).
+/// One model to tick: `model` as its service calls it, `name` as this window
+/// does.
 export struct BenchModel {
     service-id: string,
     model: string,
+    name: string,
     checked: bool,
 }
 
-/// One enabled server and the vision models it offers
-/// (`Benchmark.tsx:57-70`).
+/// One enabled service and its vision models, or in `words` why there are none.
 export struct BenchGroup {
     title: string,
     models: [BenchModel],
-    empty-text: string,
+    words: string,
 }
 
-/// One image's row in a result's expanded answers
-/// (`Benchmark.tsx:238-255`).
+/// What a model said of one photo, with what is right beside a wrong answer.
 export struct BenchAnswer {
-    image: string,
+    image-id: int,
+    name: string,
+    thumb: image,
+    /// Why there is no answer at all.
+    failed: string,
     make: string,
     model: string,
     colour: string,
     number: string,
-    make-bad: bool,
-    model-bad: bool,
-    colour-bad: bool,
-    number-bad: bool,
+    make-wanted: string,
+    model-wanted: string,
+    colour-wanted: string,
+    number-wanted: string,
 }
 
-/// One model's run as the results table draws it
-/// (`Benchmark.tsx:225-257`).
+/// One model's run as the results table draws it.
 export struct BenchResult {
-    provider-model: string,
+    title: string,
     score: string,
     secs: string,
     errors: int,
@@ -76,275 +75,163 @@ export struct BenchResult {
 
 /// The page's data and every action it raises.
 export global BenchmarkState {
-    /// The Settings host embeds this page in its Advanced fold. A standalone
-    /// `--page benchmark` snapshot draws the catalogue bar; a host that has
-    /// its own chrome sets this false.
-    in-out property <bool> show-host-chrome: true;
-
-    /// The picked photos, in React's order.
     in-out property <[BenchItemRow]> items: [];
-    /// Whether there are picks: the thumbnails, models and run row show only
-    /// then (`Benchmark.tsx:171,194,203`).
-    in-out property <bool> has-items: false;
     in-out property <bool> picking: false;
-    in-out property <string> pick-label: @tr("Pick images");
-    /// Whether any card's describe is in flight: every fill button waits on
-    /// it, and the asking card shows the waiting dots
-    /// (`Benchmark.tsx:179-181`).
+    in-out property <string> pick-label: @tr("Pick photos");
+    /// One card's blanks are being filled in: the others wait for it.
     in-out property <bool> asking: false;
 
-    /// The enabled vision services and their models; `no-providers` is the
-    /// page's line when none is enabled.
     in-out property <[BenchGroup]> groups: [];
-    in-out property <string> no-providers: "";
 
-    /// The run row (`Benchmark.tsx:203-217`).
     in-out property <bool> run-enabled: false;
+    /// What a run still needs, while it cannot start.
+    in-out property <string> run-needs: "";
     in-out property <string> run-label: @tr("Run benchmark");
     in-out property <bool> running: false;
     in-out property <float> progress: 0;
-    in-out property <bool> progress-visible: false;
     in-out property <string> progress-text: "";
-    /// The last failed run's words, red under the row (`Benchmark.tsx:217`).
+    /// Why the last run failed.
     in-out property <string> error: "";
 
-    /// The results table (`Benchmark.tsx:225-257`).
     in-out property <[BenchResult]> results: [];
+    /// How many photos they are about.
+    in-out property <string> results-for: "";
 
-    /// The zoom overlay (`Benchmark.tsx:271-283`): the picture and its switch.
     in-out property <bool> zoom-open: false;
     in-out property <image> zoom-image;
 
     /// The last bridge command the page sent, for a test and the dev slot.
     in-out property <string> last-command: "";
-    /// The truth record as React stored it, for the host's `ui-prefs.json`.
+    /// The truth record, for the host's `ui-prefs.json`.
     in-out property <string> truth-json: "";
 
-    /// The catalogue bar's back button: the host opens Settings.
+    /// Back to Settings, and to the services there.
     callback back();
-    /// Pick or repick the sample (`Benchmark.tsx:89-95`).
+    callback open-services();
+    /// Pick a new sample, or another photo in the place of one card's.
     callback pick();
-    /// Repick one card's photo (`Benchmark.tsx:99-105`).
     callback repick(int);
-    /// Fill one card's blanks from the current model
-    /// (`Benchmark.tsx:108-121`).
+    /// Fill one card's blanks with what the naming model reads.
     callback fill(int);
-    /// One truth field typed in (`Benchmark.tsx:122-127`).
+    /// One field typed in: the card, the field's key and its words.
     callback truth-edited(int, string, string);
-    /// One model's checkbox (`Benchmark.tsx:129-133`).
     callback model-toggled(string, string);
-    /// Run the benchmark (`Benchmark.tsx:138-153`).
     callback run();
-    /// A results row's click: expand or fold its answers
-    /// (`Benchmark.tsx:229`).
+    /// Open or fold one model's answers.
     callback expand(int);
-    /// A thumbnail's click: the zoom overlay (`Benchmark.tsx:175`).
+    /// Show a photo large, by its id.
     callback zoom(int);
     callback close-zoom();
 }
 
-/// The catalogue bar Settings puts over the page: back at the left.
-component CatalogBar inherits Rectangle {
-    height: 49px;
-    background: Theme.canvas;
-    HorizontalLayout {
-        padding-left: Theme.space-6;
-        padding-right: Theme.space-6;
-        padding-top: Theme.space-3;
-        padding-bottom: Theme.space-3;
-        spacing: Theme.space-3;
-        Button {
-            text: "← " + @tr("Back to settings");
-            kind: ButtonKind.secondary;
-            clicked => { BenchmarkState.back(); }
-        }
-        Rectangle { horizontal-stretch: 1; }
-    }
-    Rectangle {
-        y: parent.height - 1px;
-        width: 100%;
-        height: 1px;
-        background: Theme.border;
-    }
-}
-
-/// The Settings host's save bar under the page, as the Known page draws it:
-/// a standalone `--page benchmark` still sits in Settings, save bar and all
-/// (`Settings.tsx:402-414`).
-component HostSaveBar inherits Rectangle {
-    height: 52px;
-    background: Theme.canvas;
-    Rectangle {
-        y: 0;
-        width: 100%;
-        height: 1px;
-        background: Theme.border;
-    }
-    HorizontalLayout {
-        padding-left: Theme.space-6;
-        padding-right: Theme.space-6;
-        spacing: Theme.space-3;
-        cross-axis-alignment: center;
-        Rectangle {
-            width: 7px;
-            height: 7px;
-            border-radius: 4px;
-            background: Theme.border-strong;
-        }
-        Text {
-            text: @tr("All changes saved");
-            color: Theme.text-muted;
-            font-size: Theme.font-xs;
-            vertical-alignment: center;
-        }
-        Rectangle { horizontal-stretch: 1; }
-        Button {
-            text: @tr("Discard");
-            kind: ButtonKind.ghost;
-            enabled: false;
-        }
-        Button {
-            text: @tr("Save changes");
-            kind: ButtonKind.primary;
-            enabled: false;
-            min-width: 132px;
-        }
-    }
-}
-
-/// The Settings fold's head (`Settings.tsx:542-543`): the page's name and
-/// what it is for.
-component PageHead inherits VerticalLayout {
-    spacing: Theme.space-1;
-    Text {
-        text: @tr("Model benchmark");
-        color: Theme.text;
-        font-size: 20px;
-        font-weight: Theme.weight-medium;
-    }
-    Text {
-        text: @tr("Pick a sample, mark what is right, and score vision models against it.");
-        color: Theme.text-secondary;
-        font-size: Theme.font-sm;
-        wrap: word-wrap;
-        max-width: 520px;
-        height: self.preferred-height;
-    }
-}
-
-/// The intro card (`Benchmark.tsx:164-171`): the paragraph and the one
-/// primary button.
-component IntroCard inherits Rectangle {
-    height: body.preferred-height + 2 * Theme.space-4;
-    background: Theme.surface;
-    border-width: 1px;
-    border-color: Theme.border;
-    border-radius: Theme.radius-lg;
-    body := HorizontalLayout {
-        x: Theme.space-4;
-        y: Theme.space-4;
-        width: parent.width - 2 * Theme.space-4;
-        spacing: Theme.space-6;
-        cross-axis-alignment: start;
-        Text {
-            horizontal-stretch: 1;
-            text: @tr("Pick a sample of sharp photos, mark the truth, then score vision models against it.");
-            color: Theme.text-dim;
-            font-size: Theme.font-sm;
-            wrap: word-wrap;
-            height: self.preferred-height;
-            vertical-alignment: center;
-        }
-        Button {
-            text: BenchmarkState.pick-label;
-            kind: ButtonKind.primary;
-            enabled: !BenchmarkState.picking;
-            clicked => { BenchmarkState.pick(); }
-        }
-    }
-}
-
-/// One truth field of a sample card (`Benchmark.tsx:183-188`): the placeholder
-/// names it, as React's bare `<input placeholder="make">` did.
+/// One field of a card. The controller matches on `field-key`, so that is never
+/// translated.
 component TruthField inherits TextField {
-    /// The React truth key (`make`, …): the controller matches on this, so it
-    /// is never translated.
     in property <string> field-key;
     in property <string> field-name;
     in property <int> card;
+    horizontal-stretch: 1;
+    preferred-width: 0px;
     placeholder-text: root.field-name;
     label: root.field-name;
     edited(words) => { BenchmarkState.truth-edited(root.card, root.field-key, words); }
 }
 
-/// One sample photo (`Benchmark.tsx:172-191`): the picture with its two
-/// overlay buttons, then the four truth fields. The picture is contained,
-/// not covered: a cover crop cuts into the frame-number digits the mock
-/// album paints across its thumbnails (and a real frame's edges) at the
-/// tile's sides. 132 px tall keeps the whole page — results table
-/// included — on one screen at the default window size.
-component SampleCard inherits VerticalLayout {
+/// One photo: the car the models are shown, what is on it in two columns, and
+/// under each a way to help.
+component SampleCard inherits Rectangle {
     in property <BenchItemRow> data;
     in property <int> card;
-    width: 220px;
-    height: 132px + 4 * Theme.control-height + 4 * Theme.space-1;
-    spacing: Theme.space-1;
+    in property <length> picture-height;
+    accessible-role: groupbox;
+    accessible-label: root.data.name;
+    background: Theme.surface;
+    border-radius: Theme.radius-md;
+    border-width: 1px;
+    border-color: Theme.border;
+    clip: true;
     Rectangle {
+        x: 0px;
+        y: 0px;
         width: 100%;
-        height: 132px;
+        height: root.picture-height;
         background: Theme.base;
-        border-width: 1px;
-        border-color: Theme.border;
-        border-radius: Theme.radius-md;
-        clip: true;
         Image {
             width: 100%;
             height: 100%;
             source: root.data.thumb;
             image-fit: ImageFit.contain;
         }
-        // The picture opens the zoom overlay.
         TouchArea {
             mouse-cursor: MouseCursor.pointer;
-            clicked => { BenchmarkState.zoom(root.card); }
+            clicked => { BenchmarkState.zoom(root.data.image-id); }
         }
-        HorizontalLayout {
-            x: parent.width - self.width - Theme.space-2;
-            y: Theme.space-2;
-            width: 2 * Theme.control-height + Theme.space-1;
-            spacing: Theme.space-1;
-            IconButton {
-                icon: @image-url("../icons/undo-2.svg");
-                label: @tr("Repick this photo");
-                clicked => { BenchmarkState.repick(root.card); }
-            }
-            IconButton {
-                icon: root.data.asking
-                    ? @image-url("../icons/ellipsis.svg")
-                    : @image-url("../icons/diamond.svg");
-                label: @tr("Fill blanks from the current model");
+    }
+    GridLayout {
+        x: 0px;
+        y: root.picture-height;
+        width: 100%;
+        height: root.height - self.y;
+        padding: Theme.space-3;
+        spacing: Theme.space-2;
+        Row {
+            TruthField { field-key: "make"; field-name: @tr("Make"); card: root.card; given: root.data.make; }
+            TruthField { field-key: "model"; field-name: @tr("Model"); card: root.card; given: root.data.model; }
+        }
+        Row {
+            TruthField { field-key: "colour"; field-name: @tr("Colour"); card: root.card; given: root.data.colour; }
+            TruthField { field-key: "number"; field-name: @tr("Race number"); card: root.card; given: root.data.number; }
+        }
+        Row {
+            Button {
+                preferred-width: 0px;
+                horizontal-stretch: 1;
+                kind: ButtonKind.ghost;
+                icon: @image-url("../icons/sparkles.svg");
+                text: root.data.asking ? @tr("Reading…") : @tr("Fill in");
+                tip: @tr("Fills the empty fields with what Conrod reads. Check that it is right.");
                 enabled: !BenchmarkState.asking;
                 clicked => { BenchmarkState.fill(root.card); }
             }
+            Button {
+                preferred-width: 0px;
+                horizontal-stretch: 1;
+                kind: ButtonKind.ghost;
+                text: @tr("Another photo");
+                clicked => { BenchmarkState.repick(root.card); }
+            }
         }
     }
-    TruthField { field-key: "make"; field-name: @tr("make"); card: root.card; given: root.data.make; }
-    TruthField { field-key: "model"; field-name: @tr("model"); card: root.card; given: root.data.model; }
-    TruthField { field-key: "colour"; field-name: @tr("colour"); card: root.card; given: root.data.colour; }
-    TruthField { field-key: "number"; field-name: @tr("number"); card: root.card; given: root.data.number; }
 }
 
-/// The models card (`Benchmark.tsx:193-201`): the `Models` heading, one group
-/// per enabled vision service (`Benchmark.tsx:57-70`: provider and place, then
-/// the ticked models), and the line when none is enabled. The groups sit
-/// directly in the card's layout: a wrapping `FlexboxLayout` two layouts deep
-/// reports no height of its own, and the card would clip its checkboxes.
+/// The photos, in as many columns as they can be read in.
+component Sample inherits Rectangle {
+    property <length> gap: Theme.space-4;
+    property <int> columns: max(1, floor((root.width + root.gap) / (260px + root.gap)));
+    property <length> card-width: (root.width + root.gap) / root.columns - root.gap;
+    property <length> picture-height: round(root.card-width * 0.58 / 1px) * 1px;
+    property <length> card-height: root.picture-height + 2 * Theme.space-3
+        + 3 * Theme.control-height + 2 * Theme.space-2;
+    height: ceil(BenchmarkState.items.length / root.columns) * (root.card-height + root.gap) - root.gap;
+    for item[i] in BenchmarkState.items: SampleCard {
+        x: mod(i, root.columns) * (root.card-width + root.gap);
+        y: floor(i / root.columns) * (root.card-height + root.gap);
+        width: root.card-width;
+        height: root.card-height;
+        picture-height: root.picture-height;
+        data: item;
+        card: i;
+    }
+}
+
+/// The models to tick, under the service each runs on.
 component ModelsCard inherits Rectangle {
+    height: groups.preferred-height;
     background: Theme.surface;
     border-width: 1px;
     border-color: Theme.border;
     border-radius: Theme.radius-lg;
-    VerticalLayout {
+    groups := VerticalLayout {
         padding: Theme.space-4;
         spacing: Theme.space-3;
         Text {
@@ -353,226 +240,312 @@ component ModelsCard inherits Rectangle {
             font-size: Theme.font-lg;
             font-weight: Theme.weight-medium;
         }
+        // The groups sit directly in the card's layout: a wrapping
+        // `FlexboxLayout` two layouts deep reports no height of its own.
         for group in BenchmarkState.groups: VerticalLayout {
-            spacing: Theme.space-1;
+            spacing: Theme.space-2;
             Text {
                 text: group.title;
-                color: Theme.text;
-                font-size: Theme.font-sm;
-                font-weight: Theme.weight-medium;
+                color: Theme.text-secondary;
+                font-size: Theme.font-xs;
             }
             if group.models.length > 0: FlexboxLayout {
-                spacing: Theme.space-3;
+                spacing: Theme.space-4;
                 flex-wrap: wrap;
                 for model in group.models: Checkbox {
                     width: self.preferred-w;
-                    label: model.model;
+                    label: model.name;
                     checked: model.checked;
                     follows: true;
                     toggled => { BenchmarkState.model-toggled(model.service-id, model.model); }
                 }
             }
             if group.models.length == 0: Text {
-                text: group.empty-text;
+                text: group.words;
                 color: Theme.text-muted;
-                font-size: Theme.font-xs;
+                font-size: Theme.font-sm;
             }
-        }
-        if BenchmarkState.groups.length == 0: Text {
-            text: BenchmarkState.no-providers;
-            color: Theme.text-muted;
-            font-size: Theme.font-sm;
         }
     }
 }
 
-/// The run row (`Benchmark.tsx:203-213`): the primary and, while it runs, the
-/// progress bar and its engine detail.
+/// The run: its button, and beside it what it still needs or how far it is.
 component RunRow inherits HorizontalLayout {
     spacing: Theme.space-3;
-    alignment: start;
-    cross-axis-alignment: center;
     Button {
+        horizontal-stretch: 0;
         text: BenchmarkState.run-label;
         kind: ButtonKind.primary;
         enabled: BenchmarkState.run-enabled;
         clicked => { BenchmarkState.run(); }
     }
-    if BenchmarkState.progress-visible: ProgressBar {
-        width: 160px;
-        value: BenchmarkState.progress;
-        label: @tr("Benchmark progress");
+    if BenchmarkState.running: VerticalLayout {
+        horizontal-stretch: 0;
+        alignment: center;
+        ProgressBar {
+            width: 160px;
+            value: BenchmarkState.progress;
+            label: @tr("Benchmark progress");
+        }
     }
-    if BenchmarkState.progress-visible: Text {
-        width: 360px;
-        text: BenchmarkState.progress-text;
-        color: Theme.text-muted;
+    Text {
+        horizontal-stretch: 1;
+        min-width: 0px;
+        text: BenchmarkState.running ? BenchmarkState.progress-text : BenchmarkState.run-needs;
+        color: Theme.text-secondary;
+        font-size: Theme.font-sm;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+}
+
+/// One word or number of the results, and the name of a column.
+component Cell inherits Text {
+    accessible-role: none;
+    color: Theme.text;
+    font-size: Theme.font-sm;
+    vertical-alignment: center;
+    overflow: elide;
+}
+
+component HeadCell inherits Cell {
+    color: Theme.text-secondary;
+    font-size: Theme.font-xs;
+}
+
+/// The widths of the results' columns: the numbers keep theirs, the name takes
+/// the rest.
+global Columns {
+    out property <length> fold: 16px;
+    out property <length> right: 72px;
+    out property <length> seconds: 132px;
+    out property <length> errors: 56px;
+}
+
+component ResultsHead inherits Rectangle {
+    height: 32px;
+    HorizontalLayout {
+        padding-left: Theme.space-3 + Columns.fold + Theme.space-2;
+        padding-right: Theme.space-3;
+        spacing: Theme.space-2;
+        HeadCell { horizontal-stretch: 1; min-width: 0px; text: @tr("Model"); }
+        HeadCell { width: Columns.right; text: @tr("Right"); }
+        HeadCell { width: Columns.seconds; text: @tr("Seconds per photo"); }
+        HeadCell { width: Columns.errors; text: @tr("Errors"); }
+    }
+}
+
+/// One field of an answer: what the model said, red over what is right when
+/// that is something else.
+component AnswerCell inherits Rectangle {
+    in property <string> said;
+    in property <string> wanted;
+    Text {
+        x: 0px;
+        y: root.wanted == "" ? 0px : root.height / 2 - self.height;
+        width: 100%;
+        height: root.wanted == "" ? root.height : 17px;
+        text: root.said;
+        color: root.wanted == "" ? Theme.text : Theme.warn-red;
+        font-size: Theme.font-sm;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    if root.wanted != "": Text {
+        x: 0px;
+        y: root.height / 2;
+        width: 100%;
+        height: 16px;
+        text: root.wanted;
+        color: Theme.text-secondary;
         font-size: Theme.font-xs;
         vertical-alignment: center;
         overflow: elide;
     }
 }
 
-/// The results table's shared columns, React's five `<th>`s
-/// (`Benchmark.tsx:226-228`).
-component ResultColumns inherits HorizontalLayout {
-    spacing: Theme.space-2;
-    padding-left: Theme.space-2;
-    padding-right: Theme.space-2;
-    cross-axis-alignment: center;
-    @children
-}
-
-component ResultHeadLabel inherits Text {
-    in property <length> column-width: 80px;
-    accessible-role: none;
-    width: root.column-width;
-    color: Theme.text-muted;
-    font-size: Theme.font-xs;
-    vertical-alignment: center;
-    overflow: elide;
-}
-
-/// A column that takes the rest of the row, React's untagged `<th>`/`<td>`.
-component ResultGrowHead inherits Text {
-    accessible-role: none;
-    min-width: 140px;
-    horizontal-stretch: 1;
-    color: Theme.text-muted;
-    font-size: Theme.font-xs;
-    vertical-alignment: center;
-    overflow: elide;
-}
-
-component ResultCell inherits Text {
-    in property <length> column-width: 80px;
-    width: root.column-width;
-    color: Theme.text-secondary;
-    font-size: Theme.font-xs;
-    vertical-alignment: center;
-    overflow: elide;
-}
-
-component ResultGrowCell inherits Text {
-    min-width: 140px;
-    horizontal-stretch: 1;
-    color: Theme.text-secondary;
-    font-size: Theme.font-xs;
-    vertical-alignment: center;
-    overflow: elide;
-}
-
-/// The results table's head (`Benchmark.tsx:226-228`).
-component ResultsHead inherits Rectangle {
-    height: 34px;
-    background: Theme.surface;
-    border-radius: Theme.radius-sm;
-    ResultColumns {
-        width: 100%;
-        height: 100%;
-        ResultHeadLabel { text: "#"; column-width: 40px; }
-        ResultGrowHead { text: @tr("Provider/model"); }
-        ResultHeadLabel { text: @tr("Score"); column-width: 76px; }
-        ResultHeadLabel { text: @tr("s/image"); column-width: 76px; }
-        ResultHeadLabel { text: @tr("Errors"); column-width: 64px; }
-    }
-    Rectangle {
-        y: parent.height - 1px;
-        width: 100%;
-        height: 1px;
-        background: Theme.border;
-    }
-}
-
-/// The per-image answer table under an expanded row
-/// (`Benchmark.tsx:237-255`): Image and the four fields, mismatches in red.
-component AnswersTable inherits VerticalLayout {
+/// A model's answers, a photo to a row.
+component Answers inherits VerticalLayout {
     in property <[BenchAnswer]> answers;
-    spacing: 0px;
-    padding-left: Theme.space-5;
-    padding-right: Theme.space-5;
+    /// The four fields share what the photo's column leaves.
+    property <length> room: max(0px, (root.width - 2 * Theme.space-3 - Columns.fold - 5 * Theme.space-2) / 6);
     Rectangle {
-        height: 28px;
-        background: Theme.base;
-        ResultColumns {
-            width: 100%;
-            height: 100%;
-            ResultGrowHead { text: @tr("Image"); }
-            ResultHeadLabel { text: @tr("make"); column-width: 90px; }
-            ResultHeadLabel { text: @tr("model"); column-width: 110px; }
-            ResultHeadLabel { text: @tr("colour"); column-width: 80px; }
-            ResultHeadLabel { text: @tr("number"); column-width: 70px; }
+        height: 26px;
+        HorizontalLayout {
+            padding-left: Theme.space-3 + Columns.fold + Theme.space-2;
+            padding-right: Theme.space-3;
+            spacing: Theme.space-2;
+            HeadCell { width: 2 * root.room; text: @tr("Photo"); }
+            HeadCell { width: root.room; text: @tr("Make"); }
+            HeadCell { width: root.room; text: @tr("Model"); }
+            HeadCell { width: root.room; text: @tr("Colour"); }
+            HeadCell { width: root.room; text: @tr("Race number"); }
         }
     }
     for answer in root.answers: Rectangle {
-        height: 26px;
-        background: transparent;
-        ResultColumns {
-            width: 100%;
-            height: 100%;
-            ResultGrowCell { text: answer.image; }
-            ResultCell { text: answer.make; column-width: 90px; color: answer.make-bad ? Theme.warn-red : Theme.text-secondary; }
-            ResultCell { text: answer.model; column-width: 110px; color: answer.model-bad ? Theme.warn-red : Theme.text-secondary; }
-            ResultCell { text: answer.colour; column-width: 80px; color: answer.colour-bad ? Theme.warn-red : Theme.text-secondary; }
-            ResultCell { text: answer.number; column-width: 70px; color: answer.number-bad ? Theme.warn-red : Theme.text-secondary; }
+        height: 52px;
+        HorizontalLayout {
+            padding-left: Theme.space-3 + Columns.fold + Theme.space-2;
+            padding-right: Theme.space-3;
+            spacing: Theme.space-2;
+            Rectangle {
+                width: 2 * root.room;
+                picture := Rectangle {
+                    x: 0px;
+                    width: min(72px, parent.width);
+                    height: 44px;
+                    background: Theme.surface;
+                    border-radius: Theme.radius-sm;
+                    clip: true;
+                    Image {
+                        width: 100%;
+                        height: 100%;
+                        source: answer.thumb;
+                        image-fit: ImageFit.cover;
+                    }
+                    TouchArea {
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => { BenchmarkState.zoom(answer.image-id); }
+                    }
+                }
+                Text {
+                    x: picture.width + Theme.space-2;
+                    width: max(0px, parent.width - self.x);
+                    height: 100%;
+                    text: answer.name;
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-xs;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+            if answer.failed != "": Text {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                text: answer.failed;
+                color: Theme.warn-red;
+                font-size: Theme.font-sm;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            if answer.failed == "": AnswerCell { width: root.room; said: answer.make; wanted: answer.make-wanted; }
+            if answer.failed == "": AnswerCell { width: root.room; said: answer.model; wanted: answer.model-wanted; }
+            if answer.failed == "": AnswerCell { width: root.room; said: answer.colour; wanted: answer.colour-wanted; }
+            if answer.failed == "": AnswerCell { width: root.room; said: answer.number; wanted: answer.number-wanted; }
         }
     }
+    Rectangle { height: Theme.space-2; }
 }
 
-/// One model's result (`Benchmark.tsx:229-256`): the clickable row and, when
-/// open, its per-image answers.
-component ResultRowView inherits VerticalLayout {
+/// One model's scores; a press opens its answers.
+component ResultLine inherits Rectangle {
     in property <BenchResult> data;
-    in property <int> place;
-    spacing: 0px;
-    row-area := Rectangle {
-        width: 100%;
-        height: 34px;
-        background: row-touch.has-hover ? Theme.hover : transparent;
-        accessible-role: button;
-        accessible-label: root.data.provider-model + " " + root.data.score;
-        accessible-action-default => { BenchmarkState.expand(root.place); }
-        ResultColumns {
-            width: 100%;
-            height: 100%;
-            ResultCell { text: "" + (root.place + 1); column-width: 40px; }
-            ResultGrowCell { text: root.data.provider-model; }
-            ResultCell { text: root.data.score; column-width: 76px; }
-            ResultCell { text: root.data.secs; column-width: 76px; }
-            ResultCell { text: "" + root.data.errors; column-width: 64px; }
+    callback clicked();
+    height: 36px;
+    background: ta.has-hover ? Theme.hover : transparent;
+    accessible-role: button;
+    accessible-label: root.data.title + " " + root.data.score;
+    accessible-expandable: true;
+    accessible-expanded: root.data.expanded;
+    accessible-action-default => { root.clicked(); }
+    HorizontalLayout {
+        padding-left: Theme.space-3;
+        padding-right: Theme.space-3;
+        spacing: Theme.space-2;
+        Rectangle {
+            width: Columns.fold;
+            Icon {
+                source: @image-url("../icons/chevron-down.svg");
+                icon-size: 12px;
+                tint: ta.has-hover ? Theme.text : Theme.text-secondary;
+                transform-rotation: root.data.expanded ? 0deg : -90deg;
+            }
         }
-        row-touch := TouchArea {
-            mouse-cursor: MouseCursor.pointer;
-            clicked => { BenchmarkState.expand(root.place); }
+        Cell { horizontal-stretch: 1; min-width: 0px; text: root.data.title; }
+        Cell { width: Columns.right; text: root.data.score; }
+        Cell { width: Columns.seconds; text: root.data.secs; }
+        Cell { width: Columns.errors; text: "" + root.data.errors; color: root.data.errors > 0 ? Theme.warn-red : Theme.text-dim; }
+    }
+    if fs.has-focus && Keys.rings: Rectangle {
+        border-width: 2px;
+        border-radius: Theme.radius-sm;
+        border-color: Theme.focus-ring;
+    }
+    fs := FocusScope {
+        key-pressed(e) => {
+            if (e.text == " " || e.text == Key.Return) {
+                root.clicked();
+                return accept;
+            }
+            return ChromeKeys.pass(e);
         }
     }
-    if root.data.expanded: AnswersTable { answers: root.data.answers; }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            if (!ChromeKeys.to-wall()) { fs.focus(); }
+            root.clicked();
+        }
+    }
 }
 
-/// React's fixed overlay (`Benchmark.tsx:271-283`): the preview, Esc or a
-/// click outside closes it.
-component ZoomOverlay inherits Rectangle {
-    width: 100%;
-    height: 100%;
-    visible: BenchmarkState.zoom-open;
-    background: #000000d1;
-    // A click on the backdrop closes; the picture's own area keeps it open.
-    TouchArea {
-        clicked => { BenchmarkState.close-zoom(); }
+component Results inherits Rectangle {
+    height: rows.preferred-height;
+    background: Theme.surface;
+    border-width: 1px;
+    border-color: Theme.border;
+    border-radius: Theme.radius-lg;
+    clip: true;
+    rows := VerticalLayout {
+        padding: 1px;
+        HorizontalLayout {
+            padding: Theme.space-4;
+            padding-bottom: Theme.space-2;
+            spacing: Theme.space-3;
+            Text {
+                text: @tr("Results");
+                color: Theme.text;
+                font-size: Theme.font-lg;
+                font-weight: Theme.weight-medium;
+            }
+            Text {
+                horizontal-stretch: 1;
+                text: BenchmarkState.results-for;
+                color: Theme.text-secondary;
+                font-size: Theme.font-sm;
+                vertical-alignment: center;
+            }
+        }
+        ResultsHead { }
+        for result[r] in BenchmarkState.results: VerticalLayout {
+            Rectangle {
+                height: 1px;
+                background: Theme.border;
+            }
+            ResultLine {
+                data: result;
+                clicked => { BenchmarkState.expand(r); }
+            }
+            if result.expanded: Answers { answers: result.answers; }
+        }
     }
-    picture := Rectangle {
+}
+
+/// A photo as large as the page, until a click or Escape.
+component Large inherits Rectangle {
+    background: #000000d1;
+    Image {
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
-        width: parent.width * 0.92;
-        height: parent.height * 0.92;
-        Image {
-            width: 100%;
-            height: 100%;
-            source: BenchmarkState.zoom-image;
-            image-fit: ImageFit.contain;
-        }
-        // A click on the picture itself keeps it open.
-        TouchArea { }
+        width: parent.width - 2 * Theme.space-6;
+        height: parent.height - 2 * Theme.space-6;
+        source: BenchmarkState.zoom-image;
+        image-fit: ImageFit.contain;
+    }
+    TouchArea {
+        clicked => { BenchmarkState.close-zoom(); }
+        // The page under it stays where it is.
+        scroll-event(e) => { return accept; }
     }
 }
 
@@ -581,86 +554,83 @@ export component BenchmarkPage inherits Rectangle {
     height: 100%;
     background: Theme.canvas;
 
-    // A local alias: `changed` watches this component's own properties.
     property <bool> zoomed: BenchmarkState.zoom-open;
-
-    changed zoomed => {
-        if (zoomed) { keys.focus(); }
-    }
+    changed zoomed => { if (root.zoomed) { keys.focus(); } }
 
     keys := FocusScope {
+        width: 0px;
+        height: 0px;
         key-pressed(e) => {
             if (e.text == Key.Escape && BenchmarkState.zoom-open) {
                 BenchmarkState.close-zoom();
                 return accept;
             }
-            return reject;
+            return ChromeKeys.pass(e);
         }
     }
 
-    VerticalLayout {
+    property <length> margin: root.width < 820px ? Theme.space-5 : Theme.space-6;
+    property <bool> has-items: BenchmarkState.items.length > 0;
+    property <bool> has-models: BenchmarkState.groups.length > 0;
+
+    page := ScrollPane {
         width: 100%;
         height: 100%;
-        spacing: 0px;
-        if BenchmarkState.show-host-chrome: CatalogBar { }
-        page := ScrollPane {
-            width: 100%;
-            vertical-stretch: 1;
-            content := VerticalLayout {
-                width: page.visible-width - Theme.scrollbar-band;
-                padding-left: Theme.space-6;
-                padding-right: Theme.space-6;
-                padding-top: Theme.space-4;
-                padding-bottom: Theme.space-6;
-                spacing: 0px;
-                PageHead { }
-                Rectangle { height: Theme.space-3; }
-                IntroCard { }
-                if BenchmarkState.has-items: Rectangle { height: Theme.space-4; }
-                if BenchmarkState.has-items: FlexboxLayout {
-                    spacing: Theme.space-4;
-                    flex-wrap: wrap;
-                    for item[i] in BenchmarkState.items: SampleCard {
-                        data: item;
-                        card: i;
-                    }
+        content-height: max(self.visible-height, content.preferred-height);
+        content := VerticalLayout {
+            x: 0px;
+            // An empty page's words stand in the middle of all of it.
+            width: min(page.visible-width - Theme.scrollbar-band, root.has-models && root.has-items ? 1500px : root.width);
+            height: page.content-height;
+            padding-left: root.margin;
+            padding-right: root.margin;
+            padding-top: Theme.space-4;
+            padding-bottom: Theme.space-6;
+            spacing: Theme.space-4;
+            SubPageHead {
+                title: @tr("Model benchmark");
+                lede: @tr("Say what is on a few of your photos, and see which vision model gets the most right.");
+                back => { BenchmarkState.back(); }
+                if root.has-items: Button {
+                    text: BenchmarkState.pick-label;
+                    enabled: !BenchmarkState.picking && !BenchmarkState.running;
+                    clicked => { BenchmarkState.pick(); }
                 }
-                if BenchmarkState.has-items: Rectangle { height: Theme.space-4; }
-                if BenchmarkState.has-items: ModelsCard { }
-                if BenchmarkState.has-items: Rectangle { height: Theme.space-3; }
-                if BenchmarkState.has-items: RunRow { }
-                if BenchmarkState.error != "": Rectangle { height: Theme.space-2; }
-                if BenchmarkState.error != "": Text {
-                    text: BenchmarkState.error;
-                    color: Theme.warn-red;
-                    font-size: Theme.font-sm;
-                }
-                if BenchmarkState.results.length > 0: Rectangle { height: 22px; }
-                if BenchmarkState.results.length > 0: Rectangle {
-                    width: 100%;
-                    height: results-table.preferred-height;
-                    background: Theme.base;
-                    border-width: 1px;
-                    border-color: Theme.border;
-                    border-radius: Theme.radius-md;
-                    results-table := VerticalLayout {
-                        width: 100%;
-                        spacing: 0px;
-                        ResultsHead { width: 100%; }
-                        for result[r] in BenchmarkState.results: ResultRowView {
-                            width: 100%;
-                            data: result;
-                            place: r;
-                        }
-                    }
-                }
-                // A window taller than the page: the spare height goes here,
-                // not between the heads and the cards.
-                Rectangle { vertical-stretch: 1; }
             }
+            if !root.has-models: EmptyState {
+                vertical-stretch: 1;
+                icon: @image-url("../icons/sparkles.svg");
+                title: @tr("There are no models to compare");
+                text: @tr("This compares the vision models of your services. Add a service, or switch one on, under AI models.");
+                action-text: @tr("Open AI models");
+                action => { BenchmarkState.open-services(); }
+            }
+            if root.has-models && !root.has-items: EmptyState {
+                vertical-stretch: 1;
+                icon: @image-url("../icons/images.svg");
+                title: @tr("Pick a few photos to begin");
+                text: @tr("Conrod takes sharp ones from your albums. You say what is on each, and the models are scored against that.");
+                action-text: BenchmarkState.pick-label;
+                action => { BenchmarkState.pick(); }
+            }
+            if root.has-models && root.has-items: Sample { }
+            if root.has-models && root.has-items: ModelsCard { }
+            if root.has-models && root.has-items: RunRow { }
+            if BenchmarkState.error != "": Text {
+                text: BenchmarkState.error;
+                color: Theme.warn-red;
+                font-size: Theme.font-sm;
+                wrap: word-wrap;
+            }
+            if BenchmarkState.results.length > 0: Results { }
+            // A window taller than the page: the spare height goes here,
+            // not between the heads and the cards.
+            Rectangle { vertical-stretch: root.has-items ? 1 : 0; }
         }
-        if BenchmarkState.show-host-chrome: HostSaveBar { }
     }
 
-    ZoomOverlay { }
+    if BenchmarkState.zoom-open: Large {
+        width: 100%;
+        height: 100%;
+    }
 }

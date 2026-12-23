@@ -1472,7 +1472,7 @@ impl Desktop {
             }
             Command::WatchStatus {} => Ok(crate::watching::status(self)),
             Command::SetWatch(a) => crate::watching::set(self, &a),
-            Command::BenchPick {} => crate::bench::pick(self),
+            Command::BenchPick(a) => crate::bench::pick(self, &a),
             Command::BenchRun(a) => crate::bench::run(self, &a),
             Command::WorkerLimits {} => Ok(self.worker_limits()),
             Command::FolderPhotos(a) => crate::importing::folder_photos(self, &a),

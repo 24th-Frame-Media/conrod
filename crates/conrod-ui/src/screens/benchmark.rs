@@ -1,64 +1,58 @@
-//! The Benchmark page's controller (`--page benchmark`), split lane L50b.
+//! The Model benchmark page's controller (`--page benchmark`).
 //!
-//! The page is a sharp-photo sample with the truth marked by hand, one group
-//! of vision models per enabled server, a run, and the score table the engine
-//! returns. React's `screens/Benchmark.tsx` is the behaviour reference; the
-//! rules themselves (the run gate, the truth fill, the model ticks, the result
-//! cells and the bridge payloads) live in `conrod_view::benchmark`, and this
-//! file keeps the picks, the truth record, the run and the pictures.
+//! The page is a sample of sharp photos with what is on them typed by hand, the
+//! vision models of the services that are switched on, a run, and the scores the
+//! engine returns. The rules (the run gate, the truth fill, the model ticks, the
+//! answers and the bridge payloads) live in `conrod_view::benchmark`; this file
+//! keeps the picks, the truth record, the run and the pictures.
 //!
-//! The bridge commands are the ones the React page called: `bench_pick`,
-//! `bench_run`, `describe_image` and `ollama_models`. The truth record React
-//! kept in `localStorage` under `conrod.bench.truth` is mirrored to
-//! `ui-prefs.json` by the host (the L50 doc's gap): the page publishes its
-//! record in `BenchmarkState.truth-json` and the 250 ms tick stores it.
+//! The truth record goes to `ui-prefs.json` by way of the host: the page
+//! publishes it in `BenchmarkState.truth-json`, and the shell's tick stores it.
 
-use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde_json::{json, Value};
-use slint::{ComponentHandle, Model, ModelRc, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use conrod_view::benchmark::{
     self as bench, Answer, BenchItem, ModelSpec, ResultRow, Truth, TruthStore, VlmService,
 };
+use conrod_view::engine_text::engine_text_str;
+use conrod_view::i18n::t;
 
 use crate::bridge::exec::Exec;
 use crate::bridge::EngineApi;
 use crate::color::monitor::MonitorProfile;
 use crate::color::ColorState;
-use crate::images::preview::{PreviewService, PreviewSettings};
 use crate::images::thumbs::{ThumbEvent, ThumbService, ThumbSettings, VISIBLE};
 use crate::models::{kept_by, kept_list};
 use crate::{
-    App, BenchAnswer, BenchGroup, BenchItemRow, BenchModel, BenchResult, BenchmarkState, Shell,
-    Status,
+    App, AppState, BenchAnswer, BenchGroup, BenchItemRow, BenchModel, BenchResult,
+    BenchmarkState, SettingsState, Shell, Status,
 };
 
-/// The width a sample card asks its thumbnail for: React's 220 px card, at
-/// the mock library's 320 px thumbnail.
-const THUMB_PX: u32 = 320;
-/// How often the run's progress line looks at the engine's task hub.
+/// A card's picture and the one shown large, on their long edge: the close-ups
+/// are cut at about the second.
+const CARD_PX: u32 = 560;
+const LARGE_PX: u32 = 2048;
+/// How often a run's progress is read, and a picture whose file was not there
+/// yet is asked for again: the mock album paints its files in the background.
 const TICK: Duration = Duration::from_millis(250);
-/// How long a thumbnail waits for its file to appear before its card stays
-/// blank: the mock album paints its JPEGs in the background, and the grid
-/// retries the same way (`grid_ctl.rs`).
-const THUMB_RETRY: Duration = Duration::from_millis(250);
-/// How many tries a thumbnail gets.
-const THUMB_TRIES: u32 = 12;
+/// How many tries a picture gets.
+const TRIES: u32 = 12;
 
 /// What the page keeps between events.
+#[derive(Default)]
 struct Page {
     items: Vec<BenchItem>,
     truth: TruthStore,
     selected: Vec<ModelSpec>,
-    /// The enabled vision services from settings, in their own order.
-    services: Vec<VlmService>,
-    /// Each service's models, by the service's place in `services`.
-    models: Vec<Vec<String>>,
+    groups: Vec<Group>,
     picking: bool,
     running: bool,
     /// The run's progress line, filled by the tick while `running`.
@@ -66,14 +60,34 @@ struct Page {
     progress_text: String,
     error: String,
     rows: Vec<ResultRow>,
-    /// The results row whose answers are open (`expanded` in React).
+    /// The photos `rows` are about, with what was said of them at the time: the
+    /// page may show others by now.
+    ran: Vec<BenchItem>,
+    ran_truth: TruthStore,
+    /// The results row whose answers are open.
     expanded: Option<usize>,
-    /// The sample card the zoom overlay shows.
-    zoom: Option<usize>,
-    /// The picture in the overlay: the thumbnail until the preview lands.
-    zoom_image: Option<slint::Image>,
-    /// The path whose `describe_image` is in flight (`asking`).
+    /// The photo shown large.
+    zoom: Option<i64>,
+    /// The path whose `describe_image` is in flight.
     asking: Option<String>,
+}
+
+/// A service that is switched on, with its models or why there are none.
+struct Group {
+    service: VlmService,
+    models: Vec<String>,
+    words: String,
+}
+
+impl Group {
+    fn new(service: VlmService) -> Group {
+        let asks = service.provider == "ollama";
+        Group {
+            models: bench::initial_models(&service),
+            words: if asks { bench::asking_server() } else { String::new() },
+            service,
+        }
+    }
 }
 
 thread_local! {
@@ -86,31 +100,26 @@ fn installed() -> Option<Rc<BenchCtl>> {
     INSTALLED.with(|slot| slot.borrow().clone())
 }
 
-/// The page, its engine and its image services.
+/// The page, its engine and its pictures.
 struct BenchCtl {
     app: slint::Weak<App>,
     exec: Option<Exec>,
-    engine: Option<Arc<dyn EngineApi>>,
     /// `--mock` seeds a complete page: three picks, their truth, a ticked
     /// model and two result rows, because the browser mock answers
     /// `bench_pick` with null.
-    sample: bool,
+    sample: Vec<BenchItem>,
     page: RefCell<Page>,
-    images: Rc<RefCell<HashMap<i64, slint::Image>>>,
-    /// The thumbnails asked for already.
-    asked: RefCell<HashSet<i64>>,
-    /// Failed thumbnail asks and their counts, for the retry.
-    tries: RefCell<HashMap<i64, u32>>,
-    retry_at: RefCell<HashMap<i64, Instant>>,
-    _thumbs: Arc<ThumbService>,
-    preview: Arc<PreviewService>,
+    images: RefCell<HashMap<i64, slint::Image>>,
+    /// The pictures whose files were not there yet, and how often each has been
+    /// asked for.
+    missing: RefCell<HashMap<i64, u32>>,
+    thumbs: Arc<ThumbService>,
     timer: slint::Timer,
-    /// The preview request's epoch: a picture from an older zoom is dropped.
-    zoom_epoch: Cell<u64>,
 }
 
 /// Install the page. `sample` seeds the browser mock's complete benchmark
 /// when the engine has no picks; only a `--mock` run asks for it.
+#[cfg(test)]
 pub fn install(
     app: &App,
     engine: Option<Arc<dyn EngineApi>>,
@@ -140,12 +149,13 @@ pub fn install_adopting(
         .and_then(|boot| boot.get("settings").cloned())
         .unwrap_or(Value::Null);
     let mut services = bench::enabled_services(&settings);
-    let mut truth = TruthStore::from_json(truth_blob.as_deref());
-    let mut items: Vec<BenchItem> = Vec::new();
-    let mut rows: Vec<ResultRow> = Vec::new();
-    let mut selected: Vec<ModelSpec> = Vec::new();
+    let mut page = Page {
+        truth: TruthStore::from_json(truth_blob.as_deref()),
+        ..Page::default()
+    };
+    let sample = if sample { sample_items(engine.as_deref()) } else { Vec::new() };
 
-    if sample {
+    if !sample.is_empty() {
         if services.is_empty() {
             services = vec![VlmService {
                 id: "vlm-opencode".into(),
@@ -168,14 +178,13 @@ pub fn install_adopting(
                 enabled: true,
             });
         }
-        let all = sample_items();
-        items = all.iter().take(3).cloned().collect();
+        page.items = sample[..3].to_vec();
         // The demo is deterministic: the sample truth, never a stored record.
-        truth = sample_truth(&items);
+        page.truth = sample_truth(&page.items);
         // Every group starts ticked on its first model (an Ollama group's
         // first model is the one its configured name resolves to once the
         // server answers), so the ticked models are the run's two rows.
-        selected = services
+        page.selected = services
             .iter()
             .flat_map(|service| {
                 let first = if service.provider == "ollama" {
@@ -186,100 +195,161 @@ pub fn install_adopting(
                 first.map(|model| ModelSpec::new(service.id.clone(), model))
             })
             .collect();
-        rows = sample_rows(&items);
+        page.rows = sample_rows(&page.items);
+        page.ran = page.items.clone();
+        page.ran_truth = page.truth.clone();
     }
+    page.groups = services.into_iter().map(Group::new).collect();
+    tick_the_only_model(&mut page);
 
-    let models: Vec<Vec<String>> = services
-        .iter()
-        .map(|service| bench::initial_models(service))
-        .collect();
-
-    let images: Rc<RefCell<HashMap<i64, slint::Image>>> = Rc::new(RefCell::new(HashMap::new()));
+    let settings = ThumbSettings {
+        threads: 2,
+        ..ThumbSettings::default()
+    };
     let colors = Arc::new(ColorState::new(MonitorProfile::srgb()));
-    let thumbs = ThumbService::new(ThumbSettings::default(), colors.clone(), move |event| {
-        match event {
-            ThumbEvent::Ready {
-                id,
-                picture,
-                pending,
-                ..
-            } => {
-                // The picture is made into an image on the loop that owns the
-                // window; the controller's own map is reached through its
-                // installed slot.
-                let _ = slint::invoke_from_event_loop(move || {
-                    if let Some(ctl) = installed() {
-                        ctl.tries.borrow_mut().remove(&id);
-                        ctl.retry_at.borrow_mut().remove(&id);
-                        ctl.images.borrow_mut().insert(id, picture.to_image());
-                        ctl.sync();
-                    }
-                    pending.done();
-                });
-            }
-            ThumbEvent::Failed {
-                id, error, pending, ..
-            } => {
-                let _ = slint::invoke_from_event_loop(move || {
-                    eprintln!("Conrod benchmark: thumbnail: {error}");
-                    pending.done();
-                    if let Some(ctl) = installed() {
-                        ctl.thumb_failed(id);
-                    }
-                });
-            }
+    // A picture is made into an image on the loop that owns the window; the
+    // controller is reached through its installed slot.
+    let thumbs = ThumbService::new(settings, colors, move |event| match event {
+        ThumbEvent::Ready {
+            id,
+            px,
+            picture,
+            pending,
+            ..
+        } => {
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(ctl) = installed() {
+                    ctl.landed(id, px, picture.to_image());
+                }
+                pending.done();
+            });
+        }
+        ThumbEvent::Failed {
+            id,
+            px,
+            error,
+            pending,
+            ..
+        } => {
+            let _ = slint::invoke_from_event_loop(move || {
+                eprintln!("Conrod benchmark: picture: {error}");
+                pending.done();
+                if let Some(ctl) = installed().filter(|_| px == CARD_PX) {
+                    ctl.not_there(id);
+                }
+            });
         }
     });
 
-    let resolver = engine.clone();
-    let preview = PreviewService::new(
-        move |id| resolver.as_ref().and_then(|engine| engine.preview_path(id)),
-        PreviewSettings::default(),
-        colors,
-    );
-
     let ctl = Rc::new(BenchCtl {
         app: app.as_weak(),
-        exec: engine.clone().map(Exec::new),
-        engine,
+        exec: engine.map(Exec::new),
         sample,
-        page: RefCell::new(Page {
-            items,
-            truth,
-            selected,
-            services,
-            models,
-            picking: false,
-            running: false,
-            progress: 0.0,
-            progress_text: String::new(),
-            error: String::new(),
-            rows,
-            expanded: None,
-            zoom: None,
-            zoom_image: None,
-            asking: None,
-        }),
-        images,
-        asked: RefCell::new(HashSet::new()),
-        tries: RefCell::new(HashMap::new()),
-        retry_at: RefCell::new(HashMap::new()),
-        _thumbs: thumbs,
-        preview,
+        page: RefCell::new(page),
+        images: RefCell::default(),
+        missing: RefCell::default(),
+        thumbs,
         timer: slint::Timer::default(),
-        zoom_epoch: Cell::new(0),
     });
     INSTALLED.with(|slot| *slot.borrow_mut() = Some(ctl.clone()));
     BenchCtl::wire(&ctl);
     ctl.sync();
-    ctl.request_thumbs();
-    ctl.resolve_ollama();
-    ctl.start_timer();
+    ctl.sync_results();
+    ctl.request_pictures();
+    // Any other time `shown` asks the servers, when the page is wanted.
+    if app.global::<AppState>().get_page() == "benchmark" {
+        ctl.ask_servers();
+    }
+}
+
+/// The page came up: it offers the services that are switched on by now.
+pub fn shown() {
+    let Some(ctl) = installed() else {
+        return;
+    };
+    let settings = crate::screens::settings::current();
+    if let Some(settings) = settings.filter(|_| ctl.sample.is_empty()) {
+        ctl.offer(bench::enabled_services(&settings));
+    }
+    ctl.ask_servers();
+}
+
+/// What the engine answered, or its reason on screen.
+fn said(app: &App, reply: anyhow::Result<Value>) -> Option<Value> {
+    reply
+        .map_err(|error| crate::toast(app, &engine_text_str(&error.to_string()), true))
+        .ok()
 }
 
 impl BenchCtl {
-    /// Push the state into the window's globals: every string, every card and
-    /// every result row.
+    /// Ask the engine and hand the page its answer. False without an engine.
+    fn ask(
+        &self,
+        action: &str,
+        args: Value,
+        done: impl FnOnce(&BenchCtl, &App, anyhow::Result<Value>) + Send + 'static,
+    ) -> bool {
+        let Some(app) = self.app.upgrade() else {
+            return false;
+        };
+        app.global::<BenchmarkState>().set_last_command(action.into());
+        let Some(exec) = &self.exec else {
+            return false;
+        };
+        exec.call(&app, action, args, move |app, reply| {
+            if let Some(ctl) = installed() {
+                done(&ctl, app, reply);
+            }
+        });
+        true
+    }
+
+    fn offer(&self, services: Vec<VlmService>) {
+        {
+            let mut page = self.page.borrow_mut();
+            let same = page.groups.iter().map(|group| &group.service).eq(&services);
+            if page.running {
+                return;
+            }
+            if !same {
+                page.selected
+                    .retain(|spec| services.iter().any(|service| service.id == spec.service_id));
+                page.groups = services.into_iter().map(Group::new).collect();
+            }
+            tick_the_only_model(&mut page);
+        }
+        self.sync();
+    }
+
+    /// Ask each Ollama server which vision models it has.
+    fn ask_servers(&self) {
+        let servers: Vec<VlmService> = self
+            .page
+            .borrow()
+            .groups
+            .iter()
+            .map(|group| group.service.clone())
+            .filter(|service| service.provider == "ollama")
+            .collect();
+        for service in servers {
+            let args = json!({ "host": service.host });
+            self.ask("ollama_models", args, move |ctl, _app, reply| {
+                let (models, words) = bench::server_models(&reply.unwrap_or_default());
+                {
+                    let mut page = ctl.page.borrow_mut();
+                    let of = page.groups.iter_mut().find(|group| group.service == service);
+                    if let Some(group) = of {
+                        group.models = models;
+                        group.words = words;
+                    }
+                    tick_the_only_model(&mut page);
+                }
+                ctl.sync();
+            });
+        }
+    }
+
+    /// Push the picks, the models and the run into the window's global.
     fn sync(&self) {
         let Some(app) = self.app.upgrade() else {
             return;
@@ -295,9 +365,8 @@ impl BenchCtl {
                 let truth = page.truth.get(&item.path);
                 BenchItemRow {
                     image_id: item.image_id as i32,
-                    path: item.path.clone().into(),
+                    name: bench::file_name(&item.path).into(),
                     thumb: images.get(&item.image_id).cloned().unwrap_or_default(),
-                    sharp: item.sharp,
                     make: truth.make.into(),
                     model: truth.model.into(),
                     colour: truth.colour.into(),
@@ -306,41 +375,37 @@ impl BenchCtl {
                 }
             })
             .collect();
-        let has_items = !items.is_empty();
         // Written in place: every typed letter comes back through here, and the
         // field it was typed in has to stay.
         state.set_items(kept_by(
             state.get_items(),
             items,
-            |item| (item.image_id, item.path.clone()),
+            |item| item.image_id,
             |_, _| {},
         ));
-        state.set_has_items(has_items);
         state.set_picking(page.picking);
         state.set_pick_label(bench::pick_label(page.items.len(), page.picking).into());
         state.set_asking(page.asking.is_some());
 
         let groups: Vec<BenchGroup> = page
-            .services
+            .groups
             .iter()
-            .zip(page.models.iter())
-            .map(|(service, models)| {
-                let rows: Vec<BenchModel> = models
+            .map(|group| {
+                let service = &group.service;
+                let rows: Vec<BenchModel> = group
+                    .models
                     .iter()
                     .map(|model| BenchModel {
                         service_id: service.id.clone().into(),
                         model: model.clone().into(),
+                        name: bench::model_name(&service.provider, model).into(),
                         checked: bench::model_selected(&page.selected, &service.id, model),
                     })
                     .collect();
                 BenchGroup {
                     title: bench::group_title(service).into(),
                     models: ModelRc::new(VecModel::from(rows)),
-                    empty_text: if models.is_empty() {
-                        bench::no_vision_models().into()
-                    } else {
-                        Default::default()
-                    },
+                    words: group.words.clone().into(),
                 }
             })
             .collect();
@@ -350,80 +415,15 @@ impl BenchCtl {
             |group| group.title.clone(),
             |old, new| new.models = kept_list(old.models, &new.models),
         ));
-        state.set_no_providers(bench::no_vision_providers().into());
 
-        let has_truth = page.truth.has_truth(&page.items);
-        state.set_run_enabled(bench::can_run(
-            page.selected.len(),
-            page.items.len(),
-            has_truth,
-            page.running,
-        ));
+        let labelled = page.truth.labelled(&page.items).len();
+        state.set_run_enabled(bench::can_run(page.selected.len(), labelled, page.running));
+        state.set_run_needs(bench::run_needs(page.selected.len(), labelled).into());
         state.set_run_label(bench::run_label(page.running).into());
         state.set_running(page.running);
-        state.set_progress_visible(page.running);
         state.set_progress(page.progress);
         state.set_progress_text(page.progress_text.clone().into());
         state.set_error(page.error.clone().into());
-
-        let results: Vec<BenchResult> = page
-            .rows
-            .iter()
-            .enumerate()
-            .map(|(index, row)| {
-                let answers: Vec<BenchAnswer> = page
-                    .items
-                    .iter()
-                    .enumerate()
-                    .map(|(at, item)| {
-                        let answer = row
-                            .answers
-                            .get(at)
-                            .cloned()
-                            .unwrap_or(Answer::Fields(Truth::default()));
-                        let want = page.truth.get(&item.path);
-                        let cell = |field: &str| {
-                            let words = bench::answer_text(&answer, field);
-                            if words.is_empty() {
-                                "-".to_string()
-                            } else {
-                                words
-                            }
-                        };
-                        BenchAnswer {
-                            image: bench::file_name(&item.path).into(),
-                            make: cell("make").into(),
-                            model: cell("model").into(),
-                            colour: cell("colour").into(),
-                            number: cell("number").into(),
-                            make_bad: bench::answer_mismatch(&answer, &want, "make"),
-                            model_bad: bench::answer_mismatch(&answer, &want, "model"),
-                            colour_bad: bench::answer_mismatch(&answer, &want, "colour"),
-                            number_bad: bench::answer_mismatch(&answer, &want, "number"),
-                        }
-                    })
-                    .collect();
-                BenchResult {
-                    provider_model: row.provider_model().into(),
-                    score: bench::score_text(row.score).into(),
-                    secs: bench::secs_text(row.avg_secs).into(),
-                    errors: row.errors as i32,
-                    expanded: page.expanded == Some(index),
-                    answers: ModelRc::new(VecModel::from(answers)),
-                }
-            })
-            .collect();
-        state.set_results(kept_by(
-            state.get_results(),
-            results,
-            |result| result.provider_model.clone(),
-            |old, new| new.answers = kept_list(old.answers, &new.answers),
-        ));
-
-        state.set_zoom_open(page.zoom.is_some());
-        if let Some(image) = page.zoom_image.clone() {
-            state.set_zoom_image(image);
-        }
         state.set_truth_json(
             if page.truth.is_empty() {
                 String::new()
@@ -434,285 +434,248 @@ impl BenchCtl {
         );
     }
 
-    /// Ask for the pictures of every card that has none yet.
-    fn request_thumbs(&self) {
-        let Some(engine) = &self.engine else {
-            return;
-        };
-        let ids: Vec<i64> = self
-            .page
-            .borrow()
-            .items
-            .iter()
-            .map(|item| item.image_id)
-            .collect();
-        for id in ids {
-            if self.images.borrow().contains_key(&id) {
-                continue;
-            }
-            if !self.asked.borrow_mut().insert(id) {
-                continue;
-            }
-            let Some(path) = engine.thumb_path(id) else {
-                continue;
-            };
-            self._thumbs.request(id, path, THUMB_PX, VISIBLE, 0);
-        }
-    }
-
-    /// Ask each Ollama server for its installed vision models
-    /// (`Benchmark.tsx:44-51`).
-    fn resolve_ollama(&self) {
-        let Some(exec) = &self.exec else {
-            return;
-        };
+    /// Push the scores and the answers under them.
+    fn sync_results(&self) {
         let Some(app) = self.app.upgrade() else {
             return;
         };
-        let services: Vec<(usize, String, String)> = self
-            .page
-            .borrow()
-            .services
+        let page = self.page.borrow();
+        let images = self.images.borrow();
+        let results: Vec<BenchResult> = page
+            .rows
             .iter()
             .enumerate()
-            .filter(|(_, service)| service.provider == "ollama")
-            .map(|(at, service)| (at, service.id.clone(), service.host.clone()))
+            .map(|(at, row)| {
+                let answers: Vec<BenchAnswer> = page
+                    .ran
+                    .iter()
+                    .enumerate()
+                    .map(|(photo, item)| {
+                        let want = page.ran_truth.get(&item.path);
+                        let line = bench::answer_line(row.answers.get(photo), &want);
+                        let [make, model, colour, number] = line.said.map(SharedString::from);
+                        let [make_wanted, model_wanted, colour_wanted, number_wanted] =
+                            line.wanted.map(SharedString::from);
+                        BenchAnswer {
+                            image_id: item.image_id as i32,
+                            name: bench::file_name(&item.path).into(),
+                            thumb: images.get(&item.image_id).cloned().unwrap_or_default(),
+                            failed: line.failed.into(),
+                            make,
+                            model,
+                            colour,
+                            number,
+                            make_wanted,
+                            model_wanted,
+                            colour_wanted,
+                            number_wanted,
+                        }
+                    })
+                    .collect();
+                BenchResult {
+                    title: row.title().into(),
+                    score: bench::score_text(row.score).into(),
+                    secs: bench::secs_text(row.avg_secs).into(),
+                    errors: row.errors as i32,
+                    expanded: page.expanded == Some(at),
+                    answers: ModelRc::new(VecModel::from(answers)),
+                }
+            })
             .collect();
-        for (at, _id, host) in services {
-            exec.call(
-                &app,
-                "ollama_models",
-                json!({ "host": host }),
-                move |_app, reply| {
-                    let Some(ctl) = installed() else {
-                        return;
-                    };
-                    let names = reply
-                        .ok()
-                        .map(|value| bench::vision_models(&value))
-                        .unwrap_or_default();
-                    if let Some(slot) = ctl.page.borrow_mut().models.get_mut(at) {
-                        *slot = names;
-                    }
-                    ctl.sync();
-                },
-            );
-        }
+        let state = app.global::<BenchmarkState>();
+        state.set_results(kept_by(
+            state.get_results(),
+            results,
+            |result| result.title.clone(),
+            |old, new| new.answers = kept_list(old.answers, &new.answers),
+        ));
+        state.set_results_for(bench::photos_words(page.ran.len()).into());
     }
 
-    fn start_timer(&self) {
-        self.timer.start(slint::TimerMode::Repeated, TICK, move || {
-            if let Some(ctl) = installed() {
-                ctl.tick();
+    /// Ask for the pictures of every card that has none yet.
+    fn request_pictures(&self) {
+        let page = self.page.borrow();
+        for item in &page.items {
+            if !self.images.borrow().contains_key(&item.image_id) {
+                self.picture(item, CARD_PX);
             }
-        });
+        }
     }
 
-    /// One tick: re-ask for thumbnails whose files have appeared, then the
-    /// running run's progress line.
+    fn picture(&self, item: &BenchItem, px: u32) {
+        if !item.thumb.is_empty() {
+            let path = PathBuf::from(&item.thumb);
+            self.thumbs.request(item.image_id, path, px, VISIBLE, 0);
+        }
+    }
+
+    fn landed(&self, id: i64, px: u32, image: slint::Image) {
+        if px == LARGE_PX {
+            if let (Some(app), true) = (self.app.upgrade(), self.page.borrow().zoom == Some(id)) {
+                app.global::<BenchmarkState>().set_zoom_image(image);
+            }
+            return;
+        }
+        self.missing.borrow_mut().remove(&id);
+        self.images.borrow_mut().insert(id, image);
+        self.sync();
+        self.sync_results();
+    }
+
+    fn not_there(&self, id: i64) {
+        let mut missing = self.missing.borrow_mut();
+        let tries = missing.entry(id).or_insert(0);
+        *tries += 1;
+        if *tries >= TRIES {
+            missing.remove(&id);
+        }
+        drop(missing);
+        self.watch();
+    }
+
+    /// Tick while there is something to wait for.
+    fn watch(&self) {
+        if !self.timer.running() {
+            self.timer.start(slint::TimerMode::Repeated, TICK, || {
+                if let Some(ctl) = installed() {
+                    ctl.tick();
+                }
+            });
+        }
+    }
+
     fn tick(&self) {
-        self.process_retries();
-        self.tick_progress();
-    }
-
-    /// A thumbnail file was not there (yet): ask again shortly, a bounded
-    /// number of times, as the grid does while the mock album paints.
-    fn thumb_failed(&self, id: i64) {
-        let tries = {
-            let mut tries = self.tries.borrow_mut();
-            let count = tries.entry(id).or_insert(0);
-            *count += 1;
-            *count
-        };
-        if tries < THUMB_TRIES {
-            self.retry_at
-                .borrow_mut()
-                .insert(id, Instant::now() + THUMB_RETRY);
-        } else {
-            self.tries.borrow_mut().remove(&id);
+        let waiting = !self.missing.borrow().is_empty();
+        if waiting {
+            self.request_pictures();
+        }
+        if self.page.borrow().running {
+            self.tick_progress();
+        } else if !waiting {
+            self.timer.stop();
         }
     }
 
-    /// Re-ask for the thumbnails whose retry time has come.
-    fn process_retries(&self) {
-        let now = Instant::now();
-        let due: Vec<i64> = self
-            .retry_at
-            .borrow()
-            .iter()
-            .filter(|(_, at)| **at <= now)
-            .map(|(id, _)| *id)
-            .collect();
-        if due.is_empty() {
-            return;
-        }
-        for id in &due {
-            self.retry_at.borrow_mut().remove(id);
-            self.asked.borrow_mut().remove(id);
-        }
-        self.request_thumbs();
-    }
-
-    /// The running run's progress line (`Benchmark.tsx:206-211`): the engine's
-    /// "Benchmarking models" task while it is running, `Starting…` before it.
+    /// The running run's progress line: the engine's "Benchmarking models" task
+    /// while it is running, `Starting…` before it.
     fn tick_progress(&self) {
-        let running = self.page.borrow().running;
-        if !running {
-            return;
-        }
         let Some(app) = self.app.upgrade() else {
             return;
         };
-        let status = app.global::<Status>();
-        let tasks = status.get_tasks();
-        let task = tasks.iter().find(|task| {
+        let task = app.global::<Status>().get_tasks().iter().find(|task| {
             task.label.as_str() == "Benchmarking models" && task.state.as_str() == "running"
         });
         let (done, total, detail) = task
             .map(|task| (task.done as i64, task.total as i64, task.detail.to_string()))
-            .unwrap_or((0, 0, String::new()));
-        let text = bench::progress_text(&detail);
+            .unwrap_or_default();
         {
             let mut page = self.page.borrow_mut();
             page.progress = bench::progress_fraction(done, total);
-            page.progress_text = text;
+            page.progress_text = bench::progress_text(&detail);
         }
-        let state = app.global::<BenchmarkState>();
-        state.set_progress(bench::progress_fraction(done, total));
-        state.set_progress_text(bench::progress_text(&detail).into());
+        self.sync();
     }
 
-    /// `bench_pick`: a new sample of sharp photos (`Benchmark.tsx:89-95`).
+    /// A new sample of sharp photos.
     fn pick(&self) {
-        self.note("bench_pick");
-        let Some(exec) = &self.exec else {
+        if self.page.borrow().picking {
             return;
-        };
-        let Some(app) = self.app.upgrade() else {
-            return;
-        };
-        self.page.borrow_mut().picking = true;
-        self.sync();
-        exec.call(&app, "bench_pick", json!({}), move |_app, reply| {
-            let Some(ctl) = installed() else {
-                return;
-            };
-            let picked = reply
-                .ok()
-                .map(|value| bench::items_from_json(&value))
-                .unwrap_or_default();
+        }
+        let asked = self.ask("bench_pick", json!({}), |ctl, app, reply| {
+            let picked = said(app, reply).map(|value| bench::items_from_json(&value));
             {
                 let mut page = ctl.page.borrow_mut();
                 page.picking = false;
-                // The browser mock answers null: a demo still shows its sample.
-                if picked.is_empty() && ctl.sample {
-                    page.items = sample_items();
-                } else if !picked.is_empty() {
-                    page.items = picked;
+                match picked {
+                    Some(picked) if !picked.is_empty() => page.items = picked,
+                    // The browser mock answers null: a demo still shows its sample.
+                    Some(_) if !ctl.sample.is_empty() => page.items = ctl.sample.clone(),
+                    Some(_) => crate::toast(app, &bench::no_photo_toast(), true),
+                    None => {}
                 }
-                page.expanded = None;
             }
             ctl.sync();
-            ctl.request_thumbs();
+            ctl.request_pictures();
         });
+        if asked {
+            self.page.borrow_mut().picking = true;
+            self.sync();
+        }
     }
 
-    /// `bench_pick` again, taking the first photo the page does not hold
-    /// (`Benchmark.tsx:99-105`).
+    /// Another photo in the place of one.
     fn repick(&self, index: usize) {
-        self.note("bench_pick");
-        let Some(exec) = &self.exec else {
+        let shown: Vec<i64> = {
+            let page = self.page.borrow();
+            page.items.iter().map(|item| item.image_id).collect()
+        };
+        let Some(old) = shown.get(index).copied() else {
             return;
         };
-        let Some(app) = self.app.upgrade() else {
-            return;
-        };
-        if self.page.borrow().items.get(index).is_none() {
-            return;
-        }
-        exec.call(&app, "bench_pick", json!({}), move |app, reply| {
-            let Some(ctl) = installed() else {
+        let args = json!({ "count": 1, "without": shown });
+        self.ask("bench_pick", args, move |ctl, app, reply| {
+            let Some(reply) = said(app, reply) else {
                 return;
             };
-            let mut candidates = reply
-                .ok()
-                .map(|value| bench::items_from_json(&value))
-                .unwrap_or_default();
-            if candidates.is_empty() && ctl.sample {
-                candidates = sample_items();
-            }
-            let fresh = bench::unused_pick(&candidates, &ctl.page.borrow().items);
-            match fresh {
-                Some(fresh) => {
-                    if let Some(slot) = ctl.page.borrow_mut().items.get_mut(index) {
-                        *slot = fresh;
-                    }
-                    ctl.sync();
-                    ctl.request_thumbs();
+            let mut fresh = bench::items_from_json(&reply);
+            fresh.extend(ctl.sample.clone());
+            fresh.retain(|item| !shown.contains(&item.image_id));
+            let Some(fresh) = fresh.into_iter().next() else {
+                crate::toast(app, &bench::no_other_photo_toast(), true);
+                return;
+            };
+            {
+                let mut page = ctl.page.borrow_mut();
+                let place = page.items.iter_mut().find(|item| item.image_id == old);
+                if let Some(place) = place {
+                    *place = fresh;
                 }
-                None => crate::toast(&app, &bench::no_other_photo_toast(), true),
             }
+            ctl.sync();
+            ctl.request_pictures();
         });
     }
 
-    /// `describe_image` for one card's blanks (`Benchmark.tsx:108-121`).
+    /// Fill one card's blanks with what the naming model reads.
     fn fill(&self, index: usize) {
-        self.note("describe_image");
-        let Some(exec) = &self.exec else {
-            return;
-        };
-        let Some(app) = self.app.upgrade() else {
-            return;
-        };
-        let Some(path) = self
-            .page
-            .borrow()
-            .items
-            .get(index)
-            .map(|item| item.path.clone())
-        else {
-            return;
-        };
-        self.page.borrow_mut().asking = Some(path.clone());
-        self.sync();
-        exec.call(
-            &app,
-            "describe_image",
-            json!({ "path": path }),
-            move |_app, reply| {
-                let Some(ctl) = installed() else {
-                    return;
-                };
-                {
-                    let mut page = ctl.page.borrow_mut();
-                    if page.asking.as_deref() == Some(path.as_str()) {
-                        page.asking = None;
-                    }
-                    if let Ok(value) = reply {
-                        let got = Truth::from_json(&value);
-                        let filled = bench::fill_blanks(&page.truth.get(&path), &got);
-                        page.truth.set(&path, filled);
-                    }
-                }
-                ctl.sync();
-            },
-        );
-    }
-
-    /// One truth field typed in (`Benchmark.tsx:122-127`).
-    fn truth_edited(&self, index: usize, field: &str, words: &str) {
         let path = {
             let page = self.page.borrow();
-            let Some(item) = page.items.get(index) else {
+            page.items.get(index).map(|item| item.path.clone())
+        };
+        let Some(path) = path else {
+            return;
+        };
+        let of = path.clone();
+        let asked = self.ask("describe_image", json!({ "path": path }), move |ctl, app, reply| {
+            {
+                let mut page = ctl.page.borrow_mut();
+                page.asking = None;
+                if let Some(value) = said(app, reply) {
+                    let got = Truth::from_json(&value);
+                    let filled = bench::fill_blanks(&page.truth.get(&of), &got);
+                    page.truth.set(&of, filled);
+                }
+            }
+            ctl.sync();
+        });
+        if asked {
+            self.page.borrow_mut().asking = Some(path);
+            self.sync();
+        }
+    }
+
+    /// One truth field typed in.
+    fn truth_edited(&self, index: usize, field: &str, words: &str) {
+        {
+            let mut page = self.page.borrow_mut();
+            let Some(path) = page.items.get(index).map(|item| item.path.clone()) else {
                 return;
             };
-            item.path.clone()
-        };
-        self.page.borrow_mut().truth.set_field(&path, field, words);
+            page.truth.set_field(&path, field, words);
+        }
         self.sync();
     }
 
-    /// A model checkbox (`Benchmark.tsx:129-133`).
     fn model_toggled(&self, service_id: &str, model: &str) {
         bench::toggle_model(
             &mut self.page.borrow_mut().selected,
@@ -721,149 +684,114 @@ impl BenchCtl {
         self.sync();
     }
 
-    /// `bench_run` (`Benchmark.tsx:138-153`).
     fn run(&self) {
-        self.note("bench_run");
-        let Some(exec) = &self.exec else {
-            return;
-        };
-        let Some(app) = self.app.upgrade() else {
-            return;
-        };
-        let (payload_items, payload_models) = {
+        let (items, truth, models) = {
             let page = self.page.borrow();
-            let has_truth = page.truth.has_truth(&page.items);
-            if !bench::can_run(
-                page.selected.len(),
-                page.items.len(),
-                has_truth,
-                page.running,
-            ) {
+            let items = page.truth.labelled(&page.items);
+            if !bench::can_run(page.selected.len(), items.len(), page.running) {
                 return;
             }
-            (
-                bench::run_items(&page.items, &page.truth),
-                bench::run_models(&page.selected),
-            )
+            (items, page.truth.clone(), bench::run_models(&page.selected))
         };
-        {
-            let mut page = self.page.borrow_mut();
-            page.running = true;
-            page.error.clear();
-            page.progress = 0.0;
-            page.progress_text = bench::progress_text("");
-        }
-        self.sync();
-        exec.call(
-            &app,
-            "bench_run",
-            json!({ "items": payload_items, "models": payload_models }),
-            move |app, reply| {
-                let Some(ctl) = installed() else {
-                    return;
-                };
-                {
-                    let mut page = ctl.page.borrow_mut();
-                    page.running = false;
-                    match reply {
-                        Ok(value) => {
-                            page.rows = bench::rows_from_json(&value);
-                            page.expanded = None;
-                            page.error.clear();
-                            crate::toast(&app, &bench::complete_toast(), false);
+        let args = json!({ "items": bench::run_items(&items, &truth), "models": models });
+        let asked = self.ask("bench_run", args, move |ctl, app, reply| {
+            {
+                let mut page = ctl.page.borrow_mut();
+                page.running = false;
+                match reply {
+                    Ok(value) => {
+                        page.rows = bench::rows_from_json(&value);
+                        // The browser mock answers null.
+                        if page.rows.is_empty() && !ctl.sample.is_empty() {
+                            page.rows = sample_rows(&items);
                         }
-                        Err(error) => page.error = format!("{error}"),
+                        page.ran = items;
+                        page.ran_truth = truth;
+                        page.expanded = None;
                     }
+                    Err(error) => page.error = engine_text_str(&error.to_string()),
                 }
-                ctl.sync();
-            },
-        );
+            }
+            ctl.sync();
+            ctl.sync_results();
+            if app.global::<AppState>().get_page() != "benchmark" {
+                let open = t("Open", None, None);
+                crate::toast_offer(app, &bench::complete_toast(), &open, |app| {
+                    app.global::<Shell>().invoke_set_page("benchmark".into());
+                });
+            }
+        });
+        if asked {
+            {
+                let mut page = self.page.borrow_mut();
+                page.running = true;
+                page.error.clear();
+                page.progress = 0.0;
+                page.progress_text = bench::progress_text("");
+            }
+            self.sync();
+            self.watch();
+        }
     }
 
-    /// A results row's click (`Benchmark.tsx:229`).
+    /// Show a model's answers, or put them away.
     fn expand(&self, index: usize) {
         {
             let mut page = self.page.borrow_mut();
-            page.expanded = if page.expanded == Some(index) {
-                None
-            } else {
-                Some(index)
-            };
+            page.expanded = (page.expanded != Some(index)).then_some(index);
         }
-        self.sync();
+        self.sync_results();
     }
 
-    /// A thumbnail's click: the preview by image id (`Benchmark.tsx:175,271-283`).
-    fn zoom(&self, index: usize) {
-        let Some(id) = self
-            .page
-            .borrow()
-            .items
-            .get(index)
-            .map(|item| item.image_id)
-        else {
+    /// Show a photo large.
+    fn zoom(&self, id: i64) {
+        let Some(app) = self.app.upgrade() else {
             return;
         };
-        let thumb = self.images.borrow().get(&id).cloned().unwrap_or_default();
-        let epoch = self.zoom_epoch.get() + 1;
-        self.zoom_epoch.set(epoch);
-        {
-            let mut page = self.page.borrow_mut();
-            page.zoom = Some(index);
-            page.zoom_image = Some(thumb);
-        }
-        self.sync();
-        let weak = self.app.clone();
-        let open = move |image: slint::Image| {
-            // The preview service already delivers on the event loop.
-            if let Some(ctl) = installed() {
-                // A picture from a zoom that has since closed or moved is
-                // dropped, as the preview service's one open is.
-                if ctl.zoom_epoch.get() != epoch {
-                    return;
-                }
-                if let Some(app) = weak.upgrade() {
-                    let state = app.global::<BenchmarkState>();
-                    if state.get_zoom_open() {
-                        state.set_zoom_image(image);
-                    }
-                }
-            }
+        let item = {
+            let page = self.page.borrow();
+            let mut known = page.items.iter().chain(&page.ran);
+            known.find(|item| item.image_id == id).cloned()
         };
-        // The thumbnail is already on the zoom, so a failed preview
-        // leaves that showing and the next zoom asks again.
-        if let Some(image) = self.preview.open(id, open.clone(), open.clone(), || {}) {
-            open(image);
-        }
+        let Some(item) = item else {
+            return;
+        };
+        self.page.borrow_mut().zoom = Some(id);
+        // The card's picture, until the large one is there.
+        let small = self.images.borrow().get(&id).cloned().unwrap_or_default();
+        let state = app.global::<BenchmarkState>();
+        state.set_zoom_image(small);
+        state.set_zoom_open(true);
+        self.picture(&item, LARGE_PX);
     }
 
     fn close_zoom(&self) {
-        self.zoom_epoch.set(self.zoom_epoch.get() + 1);
-        {
-            let mut page = self.page.borrow_mut();
-            page.zoom = None;
-            page.zoom_image = None;
-        }
-        self.sync();
-    }
-
-    fn note(&self, command: &str) {
+        self.page.borrow_mut().zoom = None;
         if let Some(app) = self.app.upgrade() {
-            app.global::<BenchmarkState>()
-                .set_last_command(command.to_string().into());
+            let state = app.global::<BenchmarkState>();
+            state.set_zoom_open(false);
+            state.set_zoom_image(slint::Image::default());
         }
     }
-
-    // ── wiring ─────────────────────────────────────────────────────
 
     fn wire(ctl: &Rc<BenchCtl>) {
         let app = ctl.app.upgrade().expect("the window is open");
         let state = app.global::<BenchmarkState>();
+        let place = |index: i32| index.max(0) as usize;
 
         {
-            let ctl = ctl.clone();
+            let app = ctl.app.clone();
             state.on_back(move || {
-                if let Some(app) = ctl.app.upgrade() {
+                if let Some(app) = app.upgrade() {
+                    app.global::<Shell>().invoke_set_page("settings".into());
+                }
+            });
+        }
+        {
+            let app = ctl.app.clone();
+            state.on_open_services(move || {
+                if let Some(app) = app.upgrade() {
+                    app.global::<SettingsState>().invoke_pick("photo-reading".into());
                     app.global::<Shell>().invoke_set_page("settings".into());
                 }
             });
@@ -874,16 +802,16 @@ impl BenchCtl {
         }
         {
             let ctl = ctl.clone();
-            state.on_repick(move |index| ctl.repick(index.max(0) as usize));
+            state.on_repick(move |index| ctl.repick(place(index)));
         }
         {
             let ctl = ctl.clone();
-            state.on_fill(move |index| ctl.fill(index.max(0) as usize));
+            state.on_fill(move |index| ctl.fill(place(index)));
         }
         {
             let ctl = ctl.clone();
             state.on_truth_edited(move |index, field, words| {
-                ctl.truth_edited(index.max(0) as usize, field.as_str(), words.as_str());
+                ctl.truth_edited(place(index), field.as_str(), words.as_str());
             });
         }
         {
@@ -898,11 +826,11 @@ impl BenchCtl {
         }
         {
             let ctl = ctl.clone();
-            state.on_expand(move |index| ctl.expand(index.max(0) as usize));
+            state.on_expand(move |index| ctl.expand(place(index)));
         }
         {
             let ctl = ctl.clone();
-            state.on_zoom(move |index| ctl.zoom(index.max(0) as usize));
+            state.on_zoom(move |id| ctl.zoom(id.into()));
         }
         {
             let ctl = ctl.clone();
@@ -911,23 +839,38 @@ impl BenchCtl {
     }
 }
 
+/// With one model there is nothing to choose.
+fn tick_the_only_model(page: &mut Page) {
+    let mut all = page
+        .groups
+        .iter()
+        .flat_map(|group| group.models.iter().map(move |model| (&group.service.id, model)));
+    if let (true, Some((id, model)), None) = (page.selected.is_empty(), all.next(), all.next()) {
+        page.selected = vec![ModelSpec::new(id, model)];
+    }
+}
+
 /// `--mock`'s four invented picks, one more than the page shows so a repick
-/// finds a fresh photo. The frame ids are the mock album's own, so the
-/// thumbnail service has files to decode.
-fn sample_items() -> Vec<BenchItem> {
+/// finds a fresh photo. The frame ids are the mock album's own, so there are
+/// files to decode.
+fn sample_items(engine: Option<&dyn EngineApi>) -> Vec<BenchItem> {
     (1000..1004)
-    .map(|id| BenchItem {
-        image_id: id,
-        path: format!(
-            "/home/photographer/Pictures/2026/10/{}/{}{}.CR3",
-            crate::bridge::mock::FIXTURE_ALBUM_CHALLENGE,
-            crate::bridge::mock::FIXTURE_FRAME_PREFIX,
-            4200 + (id - 1000)
-        ),
-        thumb: String::new(),
-        sharp: true,
-    })
-    .collect()
+        .map(|id| BenchItem {
+            image_id: id,
+            path: format!(
+                "/home/photographer/Pictures/2026/10/{}/{}{}.CR3",
+                crate::bridge::mock::FIXTURE_ALBUM_CHALLENGE,
+                crate::bridge::mock::FIXTURE_FRAME_PREFIX,
+                4200 + (id - 1000)
+            ),
+            // Its first car is detection 5000 and up.
+            thumb: engine
+                .and_then(|engine| engine.crop_path(id + 4000))
+                .map(|path| path.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            sharp: true,
+        })
+        .collect()
 }
 
 /// The truth the mock cards start with, matching the sample album's cars.
@@ -952,46 +895,36 @@ fn sample_truth(items: &[BenchItem]) -> TruthStore {
     store
 }
 
-/// A finished run for the demo snapshot: two models, one wrong field and one
-/// image the second model could not read.
+/// A finished run for the demo: the first model has one field wrong, the second
+/// could not read one photo.
 fn sample_rows(items: &[BenchItem]) -> Vec<ResultRow> {
     let truth = sample_truth(items);
-    let answers = |wrong_model: &str| -> Vec<Answer> {
-        items
-            .iter()
-            .enumerate()
-            .map(|(at, item)| {
-                let mut answer = truth.get(&item.path);
-                if at == 1 {
-                    answer.model = wrong_model.to_string();
-                }
-                Answer::Fields(answer)
-            })
-            .collect()
+    let right: Vec<Answer> = items
+        .iter()
+        .map(|item| Answer::Fields(truth.get(&item.path)))
+        .collect();
+    let mut wrong = right.clone();
+    if let Some(Answer::Fields(fields)) = wrong.get_mut(1) {
+        fields.model = "Camaro".into();
+    }
+    let mut failed = right;
+    if let Some(answer) = failed.get_mut(2) {
+        *answer = Answer::Error("the model timed out".into());
+    }
+    let row = |service: &str, model: &str, score, avg_secs, errors, answers| ResultRow {
+        service_id: format!("vlm-{service}"),
+        provider: service.into(),
+        model: model.into(),
+        score,
+        sharp_score: score,
+        blurry_score: 0.0,
+        avg_secs,
+        errors,
+        answers,
     };
     vec![
-        ResultRow {
-            service_id: "vlm-opencode".into(),
-            provider: "opencode".into(),
-            model: "glm-5.3-flash".into(),
-            score: 0.75,
-            sharp_score: 0.82,
-            blurry_score: 0.31,
-            avg_secs: 2.4,
-            errors: 1,
-            answers: answers("Camaro"),
-        },
-        ResultRow {
-            service_id: "vlm-ollama".into(),
-            provider: "ollama".into(),
-            model: "qwen2.5vl:7b".into(),
-            score: 0.58,
-            sharp_score: 0.64,
-            blurry_score: 0.22,
-            avg_secs: 3.1,
-            errors: 0,
-            answers: answers("Camaro ZL1"),
-        },
+        row("opencode", "glm-5.3-flash", 11.0 / 12.0, 2.4, 0, wrong),
+        row("ollama", "qwen2.5vl:7b", 2.0 / 3.0, 3.1, 1, failed),
     ]
 }
 
@@ -999,9 +932,8 @@ fn sample_rows(items: &[BenchItem]) -> Vec<ResultRow> {
 mod tests {
     use super::*;
     use crate::testing::window;
-    use crate::AppState;
     use slint::platform::{PointerEventButton, WindowEvent};
-    use slint::{LogicalPosition, LogicalSize, Model};
+    use slint::{LogicalPosition, LogicalSize};
 
     /// The page, shown, with the demo's three picks or nothing.
     fn page(sample: bool) -> App {
@@ -1049,24 +981,23 @@ mod tests {
         settle(app);
     }
 
-    /// Every control the page draws is named for a screen reader: the bar's
-    /// back, the pick and the card's two overlay buttons, the truth fields,
-    /// the model checkbox, the run and the results row.
+    /// Every control the page draws is named for a screen reader.
     #[test]
     fn every_control_on_the_page_is_named() {
         let app = page(true);
         for label in [
-            "← Back to settings",
-            "Repick",
-            "Repick this photo",
-            "Fill blanks from the current model",
-            "make",
-            "model",
-            "colour",
-            "number",
+            "Back to Settings",
+            "Pick other photos",
+            "IMG_4200.CR3",
+            "Another photo",
+            "Fill in",
+            "Make",
+            "Model",
+            "Colour",
+            "Race number",
             "glm-5.3-flash",
             "Run benchmark",
-            "opencode/glm-5.3-flash 75%",
+            "glm-5.3-flash · OpenCode 92%",
         ] {
             assert!(at(&app, label).is_some(), "no control named {label}");
         }
@@ -1078,9 +1009,8 @@ mod tests {
     fn the_page_opens_on_the_mock_sample() {
         let app = page(true);
         let state = app.global::<BenchmarkState>();
-        assert!(state.get_has_items());
         assert_eq!(state.get_items().row_count(), 3);
-        assert_eq!(state.get_pick_label(), "Repick");
+        assert_eq!(state.get_pick_label(), "Pick other photos");
         assert!(state.get_run_enabled());
         assert_eq!(state.get_run_label(), "Run benchmark");
 
@@ -1096,19 +1026,20 @@ mod tests {
         // engine here the group is still empty).
         assert_eq!(state.get_groups().row_count(), 2);
         let group = state.get_groups().row_data(0).unwrap();
-        assert_eq!(group.title.as_str(), "opencode · glm-5.3-flash");
+        assert_eq!(group.title.as_str(), "OpenCode");
         assert_eq!(group.models.row_count(), 1);
         assert!(group.models.row_data(0).unwrap().checked);
         let local = state.get_groups().row_data(1).unwrap();
-        assert_eq!(local.title.as_str(), "ollama · 127.0.0.1:11434");
+        assert_eq!(local.title.as_str(), "Local Ollama · 127.0.0.1:11434");
+        assert_eq!(local.words, "Asking the server…");
         assert_eq!(local.models.row_count(), 0);
 
         assert_eq!(state.get_results().row_count(), 2);
         let row = state.get_results().row_data(0).unwrap();
-        assert_eq!(row.provider_model.as_str(), "opencode/glm-5.3-flash");
-        assert_eq!(row.score.as_str(), "75%");
+        assert_eq!(row.title.as_str(), "glm-5.3-flash · OpenCode");
+        assert_eq!(row.score.as_str(), "92%");
         assert_eq!(row.secs.as_str(), "2.4");
-        assert_eq!(row.errors, 1);
+        assert_eq!(row.errors, 0);
         assert!(!row.expanded);
         assert!(state.get_truth_json().as_str().contains("Mustang GT"));
     }
@@ -1128,6 +1059,7 @@ mod tests {
             }
         }
         assert!(!state.get_run_enabled());
+        assert_eq!(state.get_run_needs(), "Say what is on at least one photo.");
 
         state.invoke_truth_edited(0, "make".into(), "Ford".into());
         assert!(state.get_run_enabled());
@@ -1181,7 +1113,7 @@ mod tests {
         let app = page(true);
         let state = app.global::<BenchmarkState>();
         state.invoke_truth_edited(0, "make".into(), "".into());
-        click_label(&app, "make");
+        click_label(&app, "Make");
         for letter in "Alfa Romeo".chars() {
             let text = slint::SharedString::from(letter);
             app.window().dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
@@ -1191,39 +1123,53 @@ mod tests {
         assert_eq!(state.get_items().row_data(0).unwrap().make, "Alfa Romeo");
     }
 
-    /// `Benchmark.tsx:229,237-255`: a row click opens the per-image answers,
-    /// and the wrong model is marked while the rest is not.
+    /// A press on a model opens its answers: a wrong one stands over the right
+    /// one, and a photo without an answer says why. They are about the photos of
+    /// the run and what was said of them then, whatever the page shows by now.
     #[test]
-    fn a_result_row_expands_to_its_answers() {
+    fn a_result_row_opens_its_answers() {
         let app = page(true);
         let state = app.global::<BenchmarkState>();
         assert!(!state.get_results().row_data(0).unwrap().expanded);
-        state.invoke_expand(0);
+        click_label(&app, "glm-5.3-flash · OpenCode 92%");
         let row = state.get_results().row_data(0).unwrap();
         assert!(row.expanded);
         assert_eq!(row.answers.row_count(), 3);
+        assert_eq!(row.answers.row_data(0).unwrap().make, "Ford");
         let second = row.answers.row_data(1).unwrap();
-        assert_eq!(second.image.as_str(), "IMG_4201.CR3");
-        assert_eq!(second.model.as_str(), "Camaro");
-        assert!(second.model_bad);
-        assert!(!second.make_bad);
-        assert_eq!(row.answers.row_data(0).unwrap().make.as_str(), "Ford");
+        assert_eq!(second.name, "IMG_4201.CR3");
+        assert_eq!(second.model, "Camaro");
+        assert_eq!(second.model_wanted, "Camaro ZL1");
+        assert_eq!(second.make_wanted, "");
 
-        state.invoke_expand(0);
-        assert!(!state.get_results().row_data(0).unwrap().expanded);
+        state.invoke_truth_edited(1, "model".into(), "Corvette".into());
+        installed().unwrap().page.borrow_mut().items.remove(1);
+        state.invoke_expand(1);
+        let row = state.get_results().row_data(1).unwrap();
+        assert!(row.expanded && !state.get_results().row_data(0).unwrap().expanded);
+        assert_eq!(row.answers.row_count(), 3);
+        assert_eq!(row.answers.row_data(1).unwrap().model, "Camaro ZL1");
+        assert_eq!(row.answers.row_data(1).unwrap().model_wanted, "");
+        assert_eq!(row.answers.row_data(2).unwrap().failed, "the model timed out");
+
+        state.invoke_expand(1);
+        assert!(!state.get_results().row_data(1).unwrap().expanded);
     }
 
-    /// `Benchmark.tsx:271-283`: a thumbnail opens the overlay and Esc or a
-    /// second click closes it.
     #[test]
-    fn a_thumbnail_opens_the_zoom_and_escape_closes_it() {
+    fn a_photo_is_shown_large_until_escape() {
         let app = page(true);
         let state = app.global::<BenchmarkState>();
-        assert!(!state.get_zoom_open());
-        state.invoke_zoom(0);
+        state.invoke_zoom(1000);
         assert!(state.get_zoom_open());
-        state.invoke_close_zoom();
+        settle(&app);
+        slint::platform::update_timers_and_animations();
+        let text = slint::SharedString::from(slint::platform::Key::Escape);
+        app.window().dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+        app.window().dispatch_event(WindowEvent::KeyReleased { text });
         assert!(!state.get_zoom_open());
+        state.invoke_zoom(77);
+        assert!(!state.get_zoom_open(), "a photo the page does not know");
     }
 
     /// `Benchmark.tsx:89-153`: the pick button, a card's repick, the fill and
@@ -1232,23 +1178,20 @@ mod tests {
     fn the_pick_and_fill_buttons_ask_the_bridge() {
         let app = page(true);
         let state = app.global::<BenchmarkState>();
-        click_label(&app, "Repick");
+        click_label(&app, "Pick other photos");
         assert_eq!(state.get_last_command(), "bench_pick");
-        click_label(&app, "Repick this photo");
+        click_label(&app, "Another photo");
         assert_eq!(state.get_last_command(), "bench_pick");
-        click_label(&app, "Fill blanks from the current model");
+        click_label(&app, "Fill in");
         assert_eq!(state.get_last_command(), "describe_image");
         click_label(&app, "Run benchmark");
         assert_eq!(state.get_last_command(), "bench_run");
     }
 
     fn fill_button(app: &App) -> i_slint_backend_testing::ElementHandle {
-        i_slint_backend_testing::ElementHandle::find_by_accessible_label(
-            app,
-            "Fill blanks from the current model",
-        )
-        .next()
-        .expect("a fill button")
+        i_slint_backend_testing::ElementHandle::find_by_accessible_label(app, "Fill in")
+            .next()
+            .expect("a fill button")
     }
 
     /// `Benchmark.tsx:179-181`: while one card asks the model, every fill
@@ -1263,18 +1206,29 @@ mod tests {
         assert_eq!(fill_button(&app).accessible_enabled(), Some(false));
     }
 
-    /// Without picks the page is the intro and its `Pick images` button:
-    /// the sample cards, model groups, run row and results are gone.
+    /// Without a service there is nothing to compare, and the page says where
+    /// they are. With one it begins with the photos.
     #[test]
-    fn an_empty_page_offers_only_the_intro() {
+    fn an_empty_page_says_what_comes_first() {
         let app = page(false);
         let state = app.global::<BenchmarkState>();
-        assert!(!state.get_has_items());
-        assert_eq!(state.get_pick_label(), "Pick images");
+        assert_eq!(state.get_items().row_count(), 0);
         assert!(!state.get_run_enabled());
-        assert_eq!(state.get_results().row_count(), 0);
-        assert!(at(&app, "Pick images").is_some());
         assert!(at(&app, "Run benchmark").is_none());
-        assert!(at(&app, "Repick this photo").is_none());
+        assert!(at(&app, "Open AI models").is_some());
+        assert!(at(&app, "Pick photos").is_none());
+
+        installed().unwrap().offer(vec![VlmService {
+            id: "cloud".into(),
+            provider: "gemini".into(),
+            model: "flash".into(),
+            host: String::new(),
+            enabled: true,
+        }]);
+        assert!(at(&app, "Open AI models").is_none());
+        // The only model there is.
+        assert!(state.get_groups().row_data(0).unwrap().models.row_data(0).unwrap().checked);
+        click_label(&app, "Pick photos");
+        assert_eq!(state.get_last_command(), "bench_pick");
     }
 }

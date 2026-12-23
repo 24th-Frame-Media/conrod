@@ -932,26 +932,47 @@ pub fn delete_image(conn: &Connection, image_id: i64) -> Result<bool> {
     Ok(conn.execute("DELETE FROM images WHERE id=?", [image_id])? != 0)
 }
 
-/// 10 sharp images (top of the per-album sharpness ranking) that have at
-/// least one vehicle detection and a measured sharpness, for the VLM bench
-/// picker. Each row is `(image_id, path, thumbnail, sharp)`; `sharp` is
-/// always true now, kept so `sharp_end`/UI callers don't need to change shape.
-// Random 10, so repicking gives a fresh sample.
-pub type BenchPick = (i64, String, Option<String>, bool);
+/// A photo to compare vision models on: the biggest car on it is what they are
+/// shown, and `close_up` the picture naming has left of it.
+pub struct BenchPick {
+    pub image: i64,
+    pub path: String,
+    pub car: i64,
+    pub close_up: Option<String>,
+}
 
+/// Sharp photos of a car, a fresh sample every time: first the ones where it is
+/// big, and of those the ones whose close-up need not be cut. There are more than
+/// are shown: a drive may be away.
+///
+/// Sharpness is ranked within each album: cameras and lenses score on different
+/// scales, so a global ranking hands one album every slot. An album's sharpest
+/// photos often share the highest score, and share its rank.
 pub fn bench_pick(conn: &Connection) -> Result<Vec<BenchPick>> {
-    // Sharpness is ranked within each album: cameras and lenses score on
-    // different scales, so a global ranking hands one album every slot.
-    const RANKED: &str = "SELECT i.id, i.path, COALESCE(i.thumb_path, i.preview_path) AS thumb,
-               PERCENT_RANK() OVER (PARTITION BY i.job_id ORDER BY i.sharpness) AS pr
-          FROM images i
-         WHERE i.sharpness IS NOT NULL
-           AND EXISTS (SELECT 1 FROM detections d WHERE d.image_id = i.id
-                       AND (d.region_type IS NULL OR d.region_type = 'vehicle'))";
-    let mut stmt = conn.prepare(&format!(
-        "SELECT id, path, thumb FROM ({RANKED}) WHERE pr >= 0.8 ORDER BY random() LIMIT 10"
-    ))?;
-    let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, true)))?;
+    let mut stmt = conn.prepare(
+        "WITH cars AS (
+            SELECT i.id AS image, i.path, i.job_id, d.id AS car, d.crop_path, d.sharpness,
+                   (d.x2 - d.x1) * (d.y2 - d.y1) / MAX(1.0, 1.0 * i.width * i.height) AS share,
+                   ROW_NUMBER() OVER (PARTITION BY i.id
+                                      ORDER BY (d.x2 - d.x1) * (d.y2 - d.y1) DESC) AS place
+              FROM images i JOIN detections d ON d.image_id = i.id
+             WHERE COALESCE(i.copy_of, 0) = 0 AND d.sharpness IS NOT NULL
+               AND (d.region_type IS NULL OR d.region_type = 'vehicle')
+        ), ranked AS (
+            SELECT *, CUME_DIST() OVER (PARTITION BY job_id ORDER BY sharpness) AS rank
+              FROM cars WHERE place = 1
+        )
+        SELECT image, path, car, crop_path FROM ranked WHERE rank >= 0.8
+         ORDER BY COALESCE(share, 0) < 0.06, crop_path IS NULL, random() LIMIT 40",
+    )?;
+    let rows = stmt.query_map([], |row| {
+        Ok(BenchPick {
+            image: row.get(0)?,
+            path: row.get(1)?,
+            car: row.get(2)?,
+            close_up: row.get(3)?,
+        })
+    })?;
     rows.collect()
 }
 

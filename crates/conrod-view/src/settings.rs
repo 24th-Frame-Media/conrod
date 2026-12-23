@@ -203,6 +203,8 @@ pub enum FieldKind {
     Text,
     Profile,
     Workflow,
+    /// No setting but a way to a page of its own, which the key names.
+    Page,
 }
 
 /// One choice of a segmented field.
@@ -220,6 +222,8 @@ pub struct Range {
     pub step: f64,
 }
 
+const PAGE: &str = "page:";
+
 /// One settings field. `album` marks a per-album override.
 pub struct Field {
     pub key: &'static str,
@@ -231,6 +235,18 @@ pub struct Field {
     pub options: &'static [FieldOption],
     /// A number field has one.
     pub range: Option<Range>,
+}
+
+impl Field {
+    /// Whether these settings have it: a page is there without one.
+    pub fn is_in(&self, settings: &Map<String, Value>) -> bool {
+        self.kind == FieldKind::Page || settings.contains_key(self.key)
+    }
+}
+
+/// The page a row opens, by its key.
+pub fn page_of(key: &str) -> Option<&str> {
+    key.strip_prefix(PAGE)
 }
 
 const fn field(
@@ -395,7 +411,7 @@ const PICK_LABEL_OPTIONS: [FieldOption; 6] = [
 
 /// Fields in page order. `kind` picks the control; `album` marks a per-album
 /// override.
-pub static FIELDS: [Field; 66] = [
+pub static FIELDS: [Field; 68] = [
     // ── culling ──
     album(options(
         Field {
@@ -555,6 +571,18 @@ pub static FIELDS: [Field; 66] = [
         FieldKind::Toggle,
         Some("Dust, tyre smoke, airborne, flames and contact, read by the vision model."),
     )),
+    field(
+        "page:known",
+        "Known vehicles",
+        FieldKind::Page,
+        Some("The plates and cars Conrod remembers. Correct them, add some, or merge two that are one."),
+    ),
+    field(
+        "page:benchmark",
+        "Model benchmark",
+        FieldKind::Page,
+        Some("Say what is on a few photos, and see which vision model gets the most right."),
+    ),
     field(
         "use_known_vehicles",
         "Use known vehicles",
@@ -839,7 +867,7 @@ const fn advanced(mut s: Section) -> Section {
 }
 
 /// Page order. `advanced` sections are folded until opened.
-pub static SECTIONS: [Section; 15] = [
+pub static SECTIONS: [Section; 16] = [
     section(
         "culling",
         "culling",
@@ -926,7 +954,14 @@ pub static SECTIONS: [Section; 15] = [
         "identification",
         "Known vehicles and names",
         "Fill in what Conrod could not read, without overwriting a fresh reading.",
-        &["use_known_vehicles", "normalise_names", "entry_list"],
+        &["use_known_vehicles", "page:known", "normalise_names", "entry_list"],
+    ),
+    section(
+        "compare-models",
+        "identification",
+        "Compare models",
+        "For choosing between the models of your services.",
+        &["page:benchmark"],
     ),
     advanced(section(
         "vision-limits",
@@ -1414,7 +1449,7 @@ mod tests {
         assert!(key_tab("vlm_services").is_some());
         assert_eq!(
             SECTIONS.len(),
-            15,
+            16,
             "includes the Workflow tab, colour-labels, greycard and Advanced folds"
         );
         assert_eq!(

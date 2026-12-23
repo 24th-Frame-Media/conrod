@@ -12,8 +12,9 @@ use std::collections::BTreeMap;
 
 use serde_json::{Map, Value};
 
+use crate::ai_card::{BUILTIN, SERVICE_TYPES};
 use crate::engine_text::engine_text_str;
-use crate::i18n::t;
+use crate::i18n::{t, tn};
 
 /// The four truth fields, in the card's and the table's order
 /// (`Benchmark.tsx:19`).
@@ -178,9 +179,10 @@ impl TruthStore {
         self.entries.is_empty()
     }
 
-    /// Whether any picked image has any truth (`Benchmark.tsx:134`).
-    pub fn has_truth(&self, items: &[BenchItem]) -> bool {
-        items.iter().any(|item| self.get(&item.path).is_filled())
+    /// The photos a run can score: those somebody said something about.
+    pub fn labelled(&self, items: &[BenchItem]) -> Vec<BenchItem> {
+        let filled = |item: &&BenchItem| self.get(&item.path).is_filled();
+        items.iter().filter(filled).cloned().collect()
     }
 }
 
@@ -234,15 +236,28 @@ pub fn enabled_services(settings: &Value) -> Vec<VlmService> {
         .collect()
 }
 
-/// A group's heading: `{provider} · {host without scheme}` for a server, or
-/// `{provider} · {model}` for a cloud model (`Benchmark.tsx:61`).
+/// Where a service runs, in the words of the AI models tab.
+fn service_name(provider: &str) -> String {
+    if provider == "builtin" {
+        return t(BUILTIN.name, None, None);
+    }
+    let known = SERVICE_TYPES.iter().find(|service| service.id == provider);
+    known.map_or(provider, |service| service.name).to_string()
+}
+
+/// A model's name; the built-in ones have one of their own.
+pub fn model_name(provider: &str, model: &str) -> String {
+    let own = BUILTIN.models.iter().find(|own| provider == "builtin" && own.id == model);
+    own.map_or(model, |own| own.name).to_string()
+}
+
+/// A group's heading: the service, and which server when it is one.
 pub fn group_title(service: &VlmService) -> String {
-    let place = if service.host.is_empty() {
-        service.model.as_str()
-    } else {
-        strip_scheme(&service.host)
-    };
-    format!("{} · {}", service.provider, place)
+    let name = service_name(&service.provider);
+    if service.host.is_empty() || service.provider == "builtin" {
+        return name;
+    }
+    format!("{name} · {}", strip_scheme(&service.host))
 }
 
 /// `host.replace(/^https?:\/\//, '')` (`Benchmark.tsx:61`).
@@ -252,25 +267,25 @@ pub fn strip_scheme(host: &str) -> &str {
         .unwrap_or(host)
 }
 
-/// The names of the server's vision models (`Benchmark.tsx:47`): an Ollama
-/// reply's installed models, vision only.
-pub fn vision_models(reply: &Value) -> Vec<String> {
-    reply
-        .get("models")
-        .and_then(Value::as_array)
-        .map(|models| {
-            models
-                .iter()
-                .filter(|model| {
-                    model
-                        .get("vision")
-                        .and_then(Value::as_bool)
-                        .unwrap_or(false)
-                })
-                .map(|model| text(model, "name"))
-                .collect()
-        })
-        .unwrap_or_default()
+/// A server's vision models, from its `ollama_models` reply, or why there are
+/// none to tick.
+pub fn server_models(reply: &Value) -> (Vec<String>, String) {
+    let models = reply.get("models").and_then(Value::as_array);
+    let sees = |model: &&Value| model.get("vision").and_then(Value::as_bool) == Some(true);
+    let names: Vec<String> = models
+        .into_iter()
+        .flatten()
+        .filter(sees)
+        .map(|model| text(model, "name"))
+        .collect();
+    let words = if !names.is_empty() {
+        String::new()
+    } else if reply.get("online").and_then(Value::as_bool) == Some(true) {
+        t("This server has no vision model.", None, None)
+    } else {
+        t("This server does not answer.", None, None)
+    };
+    (names, words)
 }
 
 /// The models a service group offers before the server is asked: a cloud
@@ -302,10 +317,10 @@ pub fn toggle_model(selected: &mut Vec<ModelSpec>, spec: ModelSpec) {
     }
 }
 
-/// Whether the run button takes a hand (`Benchmark.tsx:135`):
-/// `selected.length > 0 && hasTruth && items.length > 0 && !running`.
-pub fn can_run(selected: usize, items: usize, has_truth: bool, running: bool) -> bool {
-    selected > 0 && has_truth && items > 0 && !running
+/// Whether the run button takes a hand: a ticked model, a photo that says
+/// what is on it, and no run in flight.
+pub fn can_run(selected: usize, labelled: usize, running: bool) -> bool {
+    selected > 0 && labelled > 0 && !running
 }
 
 /// `Set the blanks from the model's answer, keeping what is already typed`
@@ -323,15 +338,6 @@ pub fn fill_blanks(current: &Truth, got: &Truth) -> Truth {
         filled.set(field, value);
     }
     filled
-}
-
-/// One row of `bench_pick`, with a repeat dropped: the repick's "first unused"
-/// find (`Benchmark.tsx:99-105`).
-pub fn unused_pick(candidates: &[BenchItem], items: &[BenchItem]) -> Option<BenchItem> {
-    candidates
-        .iter()
-        .find(|candidate| !items.iter().any(|item| item.image_id == candidate.image_id))
-        .cloned()
 }
 
 /// The file's name, React's `path.split(/[\\/]/).pop()`
@@ -356,11 +362,6 @@ impl Answer {
             _ => Answer::Error(String::new()),
         }
     }
-}
-
-/// React's `isAnswer` (`Benchmark.tsx:27-29`).
-pub fn is_answer(value: &Answer) -> bool {
-    matches!(value, Answer::Fields(_))
 }
 
 /// One model's run (`Benchmark.tsx:12-15`): `ResultRow`.
@@ -397,9 +398,10 @@ impl ResultRow {
         }
     }
 
-    /// `{provider}/{model}` (`Benchmark.tsx:231`).
-    pub fn provider_model(&self) -> String {
-        format!("{}/{}", self.provider, self.model)
+    /// The model and where it ran.
+    pub fn title(&self) -> String {
+        let model = model_name(&self.provider, &self.model);
+        format!("{model} · {}", service_name(&self.provider))
     }
 }
 
@@ -434,35 +436,59 @@ pub fn secs_text(secs: f64) -> String {
     }
 }
 
-/// One answer cell (`Benchmark.tsx:247-251`): the field's words, empty is
-/// the dash React draws, and an error rope repeats for every field.
-pub fn answer_text(answer: &Answer, field: &str) -> String {
-    match answer {
-        Answer::Fields(fields) => fields.get(field).to_string(),
-        Answer::Error(reason) => t(
-            "error: {reason}",
-            Some(&[("reason", engine_text_str(reason))]),
-            None,
-        ),
-    }
+/// What a model said of one photo, and beside each wrong answer what is right.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AnswerLine {
+    /// Why there is no answer at all.
+    pub failed: String,
+    /// In the order of [`FIELDS`].
+    pub said: [String; 4],
+    /// What the photo's owner said, where the model said something else.
+    pub wanted: [String; 4],
 }
 
-/// Whether the cell is wrong and should be red (`Benchmark.tsx:248-250`):
-/// only a field answer that has truth to compare against, and then only when
-/// the trimmed, lower-cased words differ.
-pub fn answer_mismatch(answer: &Answer, want: &Truth, field: &str) -> bool {
-    let Answer::Fields(got) = answer else {
-        return false;
+pub fn answer_line(answer: Option<&Answer>, want: &Truth) -> AnswerLine {
+    let got = match answer {
+        Some(Answer::Fields(got)) => got,
+        Some(Answer::Error(reason)) if !reason.is_empty() => {
+            let failed = engine_text_str(reason);
+            return AnswerLine { failed, ..AnswerLine::default() };
+        }
+        _ => {
+            let failed = t("No answer", None, None);
+            return AnswerLine { failed, ..AnswerLine::default() };
+        }
     };
-    let wanted = want.get(field).trim();
-    if wanted.is_empty() {
-        return false;
+    AnswerLine {
+        failed: String::new(),
+        said: FIELDS.map(|field| match got.get(field).trim() {
+            "" => "—".to_string(),
+            words => words.to_string(),
+        }),
+        wanted: FIELDS.map(|field| {
+            let wanted = want.get(field).trim();
+            let right = same(got.get(field), wanted, field);
+            if wanted.is_empty() || right { "" } else { wanted }.to_string()
+        }),
     }
-    got.get(field).trim().to_lowercase() != wanted.to_lowercase()
 }
 
-/// `bench_run`'s `items`: `{path, sharp, truth}` with the marked truth
-/// (`Benchmark.tsx:144-147`).
+/// Whether two answers count as the same, as the score has it: capitals do not
+/// matter, nor do the dashes and spaces of a make.
+fn same(one: &str, other: &str, field: &str) -> bool {
+    let plain = |words: &str| {
+        let words = words.trim().to_lowercase();
+        if field == "make" {
+            words.chars().filter(|c| c.is_alphanumeric()).collect()
+        } else {
+            words
+        }
+    };
+    plain(one) == plain(other)
+}
+
+/// `bench_run`'s `items`: `{path, sharp, truth}` with the marked truth. Only
+/// labelled photos: one nobody has said anything about would count as all right.
 pub fn run_items(items: &[BenchItem], truth: &TruthStore) -> Value {
     Value::Array(
         items
@@ -521,9 +547,9 @@ pub fn pick_label(items: usize, picking: bool) -> String {
     if picking {
         t("Picking…", None, None)
     } else if items > 0 {
-        t("Repick", None, None)
+        t("Pick other photos", None, None)
     } else {
-        t("Pick images", None, None)
+        t("Pick photos", None, None)
     }
 }
 
@@ -536,10 +562,26 @@ pub fn run_label(running: bool) -> String {
     }
 }
 
-/// The error toast when `bench_pick` found only photos already picked
-/// (`Benchmark.tsx:102`).
+/// What a run still needs before it can start: something to compare with, or a
+/// model to ask.
+pub fn run_needs(selected: usize, labelled: usize) -> String {
+    if labelled == 0 {
+        t("Say what is on at least one photo.", None, None)
+    } else if selected == 0 {
+        t("Tick a model.", None, None)
+    } else {
+        String::new()
+    }
+}
+
+/// The error toast when `bench_pick` found only photos already picked.
 pub fn no_other_photo_toast() -> String {
-    t("No other photo found, try again", None, None)
+    t("There is no other sharp photo to pick.", None, None)
+}
+
+/// When there is nothing to pick from at all.
+pub fn no_photo_toast() -> String {
+    t("There is no sharp photo to pick. Scan an album first.", None, None)
 }
 
 /// The toast a finished run shows (`Benchmark.tsx:149`).
@@ -547,16 +589,15 @@ pub fn complete_toast() -> String {
     t("Benchmark complete", None, None)
 }
 
-/// The empty group's words when a server has no vision model
-/// (`Benchmark.tsx:67`).
-pub fn no_vision_models() -> String {
-    t("No vision models found on this server", None, None)
+/// A server's group until the server has answered.
+pub fn asking_server() -> String {
+    t("Asking the server…", None, None)
 }
 
-/// The page's words when no vision provider is enabled
-/// (`Benchmark.tsx:192`).
-pub fn no_vision_providers() -> String {
-    t("No vision providers enabled above", None, None)
+/// How many photos the results are about.
+pub fn photos_words(photos: usize) -> String {
+    let n = photos.to_string();
+    tn("1 photo", "{n} photos", photos as f64, Some(&[("n", n)]), None)
 }
 
 /// A JSON string field, empty when absent.
@@ -649,24 +690,17 @@ mod tests {
     /// run needs a model, truth, a photo, and no run in flight.
     #[test]
     fn the_run_gate_needs_a_model_truth_and_a_photo() {
-        let items = [item(1, "/a/IMG_1.CR3")];
+        let items = [item(1, "/a/IMG_1.CR3"), item(2, "/a/IMG_2.CR3")];
         let mut store = TruthStore::default();
-        assert!(!store.has_truth(&items));
+        assert!(store.labelled(&items).is_empty());
 
         store.set_field("/a/IMG_1.CR3", "colour", "  red ");
-        assert!(store.has_truth(&items));
+        assert_eq!(store.labelled(&items), [item(1, "/a/IMG_1.CR3")]);
 
-        let selected = [ModelSpec::new("vlm", "qwen2.5vl:7b")];
-        assert!(can_run(
-            selected.len(),
-            items.len(),
-            store.has_truth(&items),
-            false
-        ));
-        assert!(!can_run(0, 1, true, false));
-        assert!(!can_run(1, 0, true, false));
-        assert!(!can_run(1, 1, false, false));
-        assert!(!can_run(1, 1, true, true));
+        assert!(can_run(1, 1, false));
+        assert!(!can_run(0, 1, false));
+        assert!(!can_run(1, 0, false));
+        assert!(!can_run(1, 1, true));
     }
 
     /// `Benchmark.tsx:129-133,66-68`: a model tick adds, the same tick
@@ -686,10 +720,10 @@ mod tests {
         assert_eq!(selected.len(), 2);
     }
 
-    /// `Benchmark.tsx:61`: a server group is named by provider and its host
-    /// without the scheme; a cloud group by its model.
+    /// Services and models go by the names the AI models tab gives them, a
+    /// server with its host.
     #[test]
-    fn a_group_names_provider_and_host_or_model() {
+    fn a_group_is_named_by_its_service_and_server() {
         let server = VlmService {
             id: "vlm-a".into(),
             provider: "ollama".into(),
@@ -697,25 +731,29 @@ mod tests {
             host: "http://localhost:11434".into(),
             enabled: true,
         };
-        assert_eq!(group_title(&server), "ollama · localhost:11434");
+        assert_eq!(group_title(&server), "Local Ollama · localhost:11434");
         let secure = VlmService {
             host: "https://gpu.lan:443".into(),
             ..server.clone()
         };
-        assert_eq!(group_title(&secure), "ollama · gpu.lan:443");
+        assert_eq!(group_title(&secure), "Local Ollama · gpu.lan:443");
         let cloud = VlmService {
             provider: "opencode".into(),
             model: "glm-5.3-flash".into(),
             host: String::new(),
             ..server
         };
-        assert_eq!(group_title(&cloud), "opencode · glm-5.3-flash");
+        assert_eq!(group_title(&cloud), "OpenCode");
+        let own = VlmService { provider: "builtin".into(), ..cloud };
+        assert_eq!(group_title(&own), "On this PC");
+        assert_eq!(model_name("builtin", "conrod-spotter-2b"), "Conrod Spotter");
+        assert_eq!(model_name("ollama", "qwen2.5vl:7b"), "qwen2.5vl:7b");
         assert_eq!(strip_scheme("http://x"), "x");
         assert_eq!(strip_scheme("x"), "x");
     }
 
-    /// `Benchmark.tsx:22-25,43,47`: only enabled services, and only the
-    /// vision models an Ollama reply lists.
+    /// Only the services that are switched on, and of a server only the models
+    /// that see. A server without one says why.
     #[test]
     fn the_service_groups_come_from_settings_and_vision_models_only() {
         let settings = json!({
@@ -731,25 +769,19 @@ mod tests {
         assert_eq!(initial_models(&services[0]), vec!["glm-5.3-flash"]);
         assert!(initial_models(&services[1]).is_empty());
 
-        let reply = json!({ "models": [
+        let reply = json!({ "online": true, "models": [
             { "name": "qwen2.5vl:7b", "vision": true },
             { "name": "llama3:8b", "vision": false },
             { "name": "qwen3-vl:8b", "vision": true },
         ]});
-        assert_eq!(vision_models(&reply), vec!["qwen2.5vl:7b", "qwen3-vl:8b"]);
-        assert!(vision_models(&Value::Null).is_empty());
+        let (names, words) = server_models(&reply);
+        assert_eq!(names, ["qwen2.5vl:7b", "qwen3-vl:8b"]);
+        assert_eq!(words, "");
+        let blind = json!({ "online": true, "models": [{ "name": "llama3:8b", "vision": false }] });
+        assert_eq!(server_models(&blind).1, "This server has no vision model.");
+        let away = json!({ "online": false, "error": "timed out", "models": [] });
+        assert_eq!(server_models(&away).1, "This server does not answer.");
         assert!(enabled_services(&Value::Null).is_empty());
-    }
-
-    /// `Benchmark.tsx:99-105`: repicking takes the first photo the page does
-    /// not already hold; a set with no fresh photo has none.
-    #[test]
-    fn a_repick_takes_the_first_photo_not_already_on_the_page() {
-        let items = [item(1, "/a"), item(2, "/b")];
-        let candidates = [item(2, "/b"), item(3, "/c"), item(4, "/d")];
-        assert_eq!(unused_pick(&candidates, &items), Some(item(3, "/c")));
-        assert_eq!(unused_pick(&[item(1, "/a")], &items), None);
-        assert_eq!(unused_pick(&[], &items), None);
     }
 
     /// `Benchmark.tsx:231-232`: a score is a whole percent, a time one
@@ -771,41 +803,32 @@ mod tests {
         assert_eq!(file_name("IMG_4200.CR3"), "IMG_4200.CR3");
     }
 
-    /// `Benchmark.tsx:27-29,247-252`: a field answer is compared trimmed and
-    /// case-folded against truth; an error is never a mismatch and repeats
-    /// the engine's words through `engineText`.
+    /// A wrong answer stands beside the right one. What nobody said anything
+    /// about is neither, and a photo without an answer says why.
     #[test]
-    fn answer_cells_compare_and_an_error_is_never_a_mismatch() {
+    fn a_wrong_answer_says_what_is_right() {
         let want = Truth {
-            make: "Ford".into(),
-            model: "Mustang GT".into(),
+            make: "Mercedes-Benz".into(),
+            model: "AMG GT3".into(),
             colour: String::new(),
             number: "17".into(),
         };
         let got = Answer::Fields(Truth {
-            make: " ford ".into(),
-            model: "Camaro".into(),
+            make: " mercedes benz ".into(),
+            model: "AMG GT4".into(),
             colour: "red".into(),
             number: String::new(),
         });
-        assert!(is_answer(&got));
-        assert!(!answer_mismatch(&got, &want, "make"));
-        assert!(answer_mismatch(&got, &want, "model"));
-        // No truth to compare: React leaves the cell unmarked.
-        assert!(!answer_mismatch(&got, &want, "colour"));
-        // The answer has no number: empty differs from "17".
-        assert!(answer_mismatch(&got, &want, "number"));
-        assert_eq!(answer_text(&got, "make"), " ford ");
-        assert_eq!(answer_text(&got, "colour"), "red");
-        assert_eq!(answer_text(&got, "number"), "");
+        let line = answer_line(Some(&got), &want);
+        assert_eq!(line.failed, "");
+        assert_eq!(line.said, ["mercedes benz", "AMG GT4", "red", "—"]);
+        assert_eq!(line.wanted, ["", "AMG GT3", "", "17"]);
 
         let error = Answer::Error("Could not reach the server".into());
-        assert!(!is_answer(&error));
-        assert!(!answer_mismatch(&error, &want, "make"));
-        assert_eq!(
-            answer_text(&error, "make"),
-            "error: Could not reach the server"
-        );
+        let line = answer_line(Some(&error), &want);
+        assert_eq!(line.failed, "Could not reach the server");
+        assert_eq!(line.wanted, ["", "", "", ""]);
+        assert_eq!(answer_line(None, &want).failed, "No answer");
     }
 
     /// `Benchmark.tsx:143-148`: the run payload carries every picked photo's
@@ -844,7 +867,7 @@ mod tests {
         let rows = rows_from_json(&reply);
         assert_eq!(rows.len(), 1);
         let row = &rows[0];
-        assert_eq!(row.provider_model(), "opencode/glm-5.3-flash");
+        assert_eq!(row.title(), "glm-5.3-flash · OpenCode");
         assert_eq!(row.score, 0.75);
         assert_eq!(row.sharp_score, 0.8);
         assert_eq!(row.blurry_score, 0.2);
@@ -858,9 +881,9 @@ mod tests {
     /// `Benchmark.tsx:169,205-209`: the button words and the progress line.
     #[test]
     fn the_button_words_and_progress_line_follow_the_task() {
-        assert_eq!(pick_label(0, false), "Pick images");
+        assert_eq!(pick_label(0, false), "Pick photos");
         assert_eq!(pick_label(0, true), "Picking…");
-        assert_eq!(pick_label(3, false), "Repick");
+        assert_eq!(pick_label(3, false), "Pick other photos");
         assert_eq!(run_label(false), "Run benchmark");
         assert_eq!(run_label(true), "Running…");
         assert_eq!(progress_text(""), "Starting…");
@@ -873,9 +896,11 @@ mod tests {
         assert!((progress_fraction(0, 0) - 0.0).abs() < f32::EPSILON);
         assert!((progress_fraction(9, 6) - 1.0).abs() < f32::EPSILON);
         assert!((progress_fraction(-2, 6) - 0.0).abs() < f32::EPSILON);
-        assert_eq!(no_other_photo_toast(), "No other photo found, try again");
+        assert_eq!(run_needs(1, 0), "Say what is on at least one photo.");
+        assert_eq!(run_needs(0, 1), "Tick a model.");
+        assert_eq!(run_needs(1, 1), "");
         assert_eq!(complete_toast(), "Benchmark complete");
-        assert_eq!(no_vision_models(), "No vision models found on this server");
-        assert_eq!(no_vision_providers(), "No vision providers enabled above");
+        assert_eq!(photos_words(1), "1 photo");
+        assert_eq!(photos_words(3), "3 photos");
     }
 }

@@ -572,6 +572,19 @@ pub struct BenchModel {
     pub model: String,
 }
 
+/// `bench_pick`: how many photos, and which are on the page already.
+#[derive(Debug, Deserialize)]
+pub struct BenchPickArgs {
+    #[serde(default = "ten")]
+    pub count: usize,
+    #[serde(default)]
+    pub without: Vec<i64>,
+}
+
+fn ten() -> usize {
+    10
+}
+
 #[derive(Debug, Deserialize)]
 pub struct BenchRunArgs {
     pub items: Vec<BenchItem>,
@@ -740,7 +753,7 @@ pub enum Command {
     OllamaModels(OllamaModelsArgs),
     WatchStatus {},
     SetWatch(WatchArgs),
-    BenchPick {},
+    BenchPick(BenchPickArgs),
     BenchRun(BenchRunArgs),
     /// Per-stage worker counts, their documented caps and whether a change
     /// applies live (none do: every pool is sized when the scan starts).

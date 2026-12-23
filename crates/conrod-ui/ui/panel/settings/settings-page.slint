@@ -38,7 +38,7 @@ export struct SettingsRowData {
     first: bool,
     has-changes: bool,
     album: bool,
-    /// "toggle", "number", "text", "segmented", "colour" or "profile".
+    /// "toggle", "number", "text", "segmented", "colour", "profile" or "page".
     kind: string,
     text: string,
     number: float,
@@ -129,6 +129,8 @@ export global SettingsState {
     callback discard();
     /// The dev banner's "Open data folder".
     callback open-data-folder();
+    /// A row that is a way to another page, by its key.
+    callback open-page(string);
 
     /// The page's own functions, for a test with no hands: set the search
     /// words, or open a section, exactly as typing and a click would.
@@ -307,6 +309,12 @@ component SettingRow inherits TabRow {
         dots: root.data.kind == "colour" ? [transparent, Theme.label-red, Theme.label-yellow,
             Theme.label-green, Theme.label-blue, Theme.label-purple] : [];
         selected(option) => { root.selected(root.data.key, option); }
+    }
+
+    if root.data.kind == "page": Button {
+        text: @tr("Open");
+        label: @tr("Open {}", root.data.label);
+        clicked => { SettingsState.open-page(root.data.key); }
     }
 
     if root.data.kind == "profile": Select {

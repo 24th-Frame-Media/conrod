@@ -255,6 +255,15 @@ pub fn install(
         });
     }
     {
+        let weak = app.as_weak();
+        state.on_open_page(move |key| {
+            let (Some(app), Some(page)) = (weak.upgrade(), catalog::page_of(&key)) else {
+                return;
+            };
+            app.global::<crate::Shell>().invoke_set_page(page.into());
+        });
+    }
+    {
         let ctl = ctl.clone();
         state.on_open_data_folder(move || {
             let path = ctl
@@ -332,6 +341,13 @@ pub fn shown(app: &App) {
 /// What is changed on this page and not saved yet stays changed.
 pub fn saved(app: &App, settings: &Value) {
     settled(app, settings, None);
+}
+
+/// The settings as they are saved.
+pub fn current() -> Option<Value> {
+    let ctl = LIVE.with(|live| live.borrow().upgrade())?;
+    let saved = ctl.lock().unwrap_or_else(|e| e.into_inner()).saved.clone();
+    Some(Value::Object(saved))
 }
 
 /// [`saved`], after this page's own save of `sent` too.
@@ -495,7 +511,10 @@ impl Controller {
         // The hit type is borrowed from the catalogue; keep the keys only.
         catalog::search_fields(&self.query)
             .into_iter()
-            .filter(|hit| self.draft.contains_key(hit.key) && ai_settings::offers(hit.key))
+            .filter(|hit| {
+                catalog::field_of(hit.key).is_some_and(|field| field.is_in(&self.draft))
+                    && ai_settings::offers(hit.key)
+            })
             .collect()
     }
 
@@ -528,7 +547,7 @@ impl Controller {
     fn card(&self, section: &catalog::Section, hint: Option<&str>) -> SettingsCardData {
         let fields = catalog::fields_of(section.id)
             .into_iter()
-            .filter(|field| self.draft.contains_key(field.key))
+            .filter(|field| field.is_in(&self.draft))
             .collect::<Vec<_>>();
         let changed = fields
             .iter()
@@ -567,6 +586,7 @@ impl Controller {
             catalog::FieldKind::Profile => "profile",
             catalog::FieldKind::Workflow => "text",
             catalog::FieldKind::Text => "text",
+            catalog::FieldKind::Page => "page",
         };
         let text = match key {
             "blur_strictness" => catalog::strictness_in(|key| self.draft.get(key))

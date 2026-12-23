@@ -886,9 +886,8 @@ fn run() -> Result<(), String> {
                         } else {
                             screens::known::install_deferred(&app, Some(engine.clone()), false);
                         }
-                        // The Benchmark page's controller: reachable from
-                        // Settings' Advanced fold as well as `--page
-                        // benchmark`, and ready for the shell's slot.
+                        // The Benchmark page's controller, for the way in from
+                        // Settings and for `--page benchmark`.
                         screens::benchmark::install_adopting(
                             &app,
                             Some(engine.clone()),
@@ -1475,6 +1474,9 @@ fn set_page(app: &App, shell: &Rc<RefCell<ShellState>>, page: Page) {
     }
     if page == Page::Known {
         screens::known::shown(app);
+    }
+    if page == Page::Benchmark {
+        screens::benchmark::shown();
     }
     // Review's body re-reads and republishes on landing, however the page
     // was reached; before adoption there is no handler and it is a no-op.

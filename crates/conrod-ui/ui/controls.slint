@@ -169,11 +169,13 @@ export component Button inherits Rectangle {
     /// Words at the pointer after a rest, for a button whose text does not
     /// already say everything (a primary "Import" that imports what?).
     in property <string> tip;
+    /// Its name to a screen reader, when its words need the ones beside it.
+    in property <string> label: root.text != "" ? root.text : root.tip;
     callback clicked();
     // To a screen reader a button named by its text, and whether it takes
     // a hand. A button with a picture alone is named by its tip.
     accessible-role: button;
-    accessible-label: root.text != "" ? root.text : root.tip;
+    accessible-label: root.label;
     accessible-enabled: root.enabled;
     accessible-action-default => {
         if (root.enabled) {
