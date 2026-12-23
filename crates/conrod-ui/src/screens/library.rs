@@ -1793,17 +1793,15 @@ mod tests {
     }
 
     fn click(app: &App, x: f32, y: f32) {
+        click_with(app, x, y, PointerEventButton::Left);
+    }
+
+    fn click_with(app: &App, x: f32, y: f32, button: PointerEventButton) {
         let position = LogicalPosition::new(x, y);
         for event in [
             WindowEvent::PointerMoved { position },
-            WindowEvent::PointerPressed {
-                position,
-                button: PointerEventButton::Left,
-            },
-            WindowEvent::PointerReleased {
-                position,
-                button: PointerEventButton::Left,
-            },
+            WindowEvent::PointerPressed { position, button },
+            WindowEvent::PointerReleased { position, button },
         ] {
             app.window().dispatch_event(event);
         }
@@ -2677,6 +2675,46 @@ mod tests {
         );
         assert!(app.global::<crate::Shell>().get_sheet_import());
         assert!(app.global::<crate::ImportState>().get_open());
+    }
+
+    #[test]
+    fn the_menu_hangs_from_its_button_or_opens_where_the_right_click_was() {
+        let app = page(None);
+        let (button, size) = at(&app, "Album options").unwrap();
+        click_label(&app, "Album options");
+        let (first, _) = at(&app, "Rename album").expect("the menu is up");
+        assert!(
+            first.y > button.y + size.height && first.y < button.y + 100.0,
+            "under its button: {button:?} {first:?}"
+        );
+        press(&app, Key::Escape);
+
+        // A right click on the picture, and one near the card's bottom.
+        let (card, size) = at(&app, "Hillclimb Sprint Day").unwrap();
+        for down in [60.0, size.height - 6.0] {
+            click_with(&app, card.x + 40.0, card.y + down, PointerEventButton::Right);
+            settle(&app);
+            let (first, _) = at(&app, "Rename album").expect("the menu is up");
+            assert!(first.x < card.x + 60.0, "at the pointer: {first:?}");
+            let (last, row) = at(&app, "Forget album").unwrap();
+            assert!(
+                last.y + row.height <= card.y + size.height,
+                "all of it inside the card: {last:?}"
+            );
+            assert_eq!(
+                app.global::<LibraryState>().get_last_action(),
+                "",
+                "the album did not open"
+            );
+            press(&app, Key::Escape);
+            settle(&app);
+        }
+
+        // Any press beside the menu takes it down.
+        click_label(&app, "Album options");
+        click_with(&app, card.x + 20.0, card.y + 200.0, PointerEventButton::Right);
+        settle(&app);
+        assert_eq!(app.global::<LibraryState>().get_menu_for(), -1);
     }
 
     #[test]

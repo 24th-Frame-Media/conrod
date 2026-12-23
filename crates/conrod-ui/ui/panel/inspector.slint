@@ -475,6 +475,7 @@ export component InspectorPanel inherits Rectangle {
                     accessible-action-default => { InspectorState.clear-clicked(); }
                     HorizontalLayout {
                         spacing: Theme.space-1;
+                        cross-axis-alignment: center;
                         clear-label := Text {
                             text: @tr("Clear");
                             color: clear-area.has-hover ? Theme.text : Theme.text-dim;
@@ -546,7 +547,6 @@ export component InspectorPanel inherits Rectangle {
                     background: transparent;
                     stack := VerticalLayout {
                         width: parent.width;
-                        padding-right: Theme.space-1;
                         padding-bottom: Theme.space-4;
                         spacing: Theme.space-4;
 
@@ -726,7 +726,7 @@ export component InspectorPanel inherits Rectangle {
                                 text: InspectorState.path;
                                 color: Theme.text-dim;
                                 font-size: Theme.font-xs;
-                                wrap: char-wrap;
+                                wrap: word-wrap;
                             }
                             TipArea {
                                 words: InspectorState.path;
@@ -737,7 +737,7 @@ export component InspectorPanel inherits Rectangle {
                             Button {
                                 horizontal-stretch: 0;
                                 text: @tr("Open in Greycard");
-                                kind: ButtonKind.ghost;
+                                kind: ButtonKind.secondary;
                                 tip: @tr("Open this photo in Greycard");
                                 clicked => { InspectorState.open-in-greycard(); }
                             }
@@ -802,7 +802,6 @@ export component InspectorPanel inherits Rectangle {
                     background: transparent;
                     burst-stack := VerticalLayout {
                         width: parent.width;
-                        padding-right: Theme.space-1;
                         padding-bottom: Theme.space-4;
                         spacing: Theme.space-3;
 

@@ -142,6 +142,10 @@ export global LibraryState {
 
     /// The card whose overflow menu is open, -1 for none: one menu at a time.
     in-out property <int> menu-for: -1;
+    /// Where a right click opened it, from the card's corner; -1px while it
+    /// hangs from the card's own button.
+    in-out property <length> menu-x: -1px;
+    in-out property <length> menu-y: -1px;
     /// The menu's rows, from `conrod_view::library::album_menu`.
     in-out property <string> menu-open-label: "Open review";
     in-out property <string> menu-rename-label: "Rename album";
@@ -306,6 +310,8 @@ component CardAction inherits Rectangle {
     in property <string> text;
     in property <string> hint;
     callback clicked();
+    /// A right click, where the pointer was.
+    callback menu-asked(length, length);
     height: 26px;
     preferred-height: 26px;
     accessible-role: button;
@@ -339,6 +345,9 @@ component CardAction inherits Rectangle {
             if (!ChromeKeys.to-wall()) { fs.focus(); }
             root.clicked();
         }
+        down(e) => {
+            if (e.button == PointerEventButton.right) { root.menu-asked(self.mouse-x, self.mouse-y); }
+        }
     }
 }
 
@@ -358,6 +367,11 @@ component AlbumCard inherits Rectangle {
     preferred-height: root.card-height;
     background: transparent;
     property <bool> menu-open: LibraryState.menu-for == root.card.id;
+    function open-menu(x: length, y: length) {
+        LibraryState.menu-x = x;
+        LibraryState.menu-y = y;
+        LibraryState.menu-for = root.card.id;
+    }
 
     // The wall's cursor (the page's scope has the keys): a ring off the card's
     // edge, clear of its picture and its words.
@@ -378,6 +392,11 @@ component AlbumCard inherits Rectangle {
         height: 100%;
         mouse-cursor: MouseCursor.pointer;
         clicked => { root.opened(root.card.id); }
+        pointer-event(e) => {
+            if (e.button == PointerEventButton.right && e.kind == PointerEventKind.down) {
+                root.open-menu(self.mouse-x, self.mouse-y);
+            }
+        }
     }
 
     shot := Rectangle {
@@ -504,7 +523,11 @@ component AlbumCard inherits Rectangle {
             // The page's own scope takes Escape (below): a scope in
             // this card would be dropped when CardWall redraws the
             // open card in its second pass.
-            LibraryState.menu-for = root.menu-open ? -1 : root.card.id;
+            if (root.menu-open) {
+                LibraryState.menu-for = -1;
+            } else {
+                root.open-menu(-1px, -1px);
+            }
         }
     }
 
@@ -530,6 +553,11 @@ component AlbumCard inherits Rectangle {
         words: root.card.root-path;
         mouse-cursor: MouseCursor.pointer;
         clicked => { root.opened(root.card.id); }
+        down(e) => {
+            if (e.button == PointerEventButton.right) {
+                root.open-menu(self.mouse-x, self.y + self.mouse-y);
+            }
+        }
     }
     Text {
         accessible-role: none;
@@ -550,6 +578,7 @@ component AlbumCard inherits Rectangle {
         clicked => {
             root.primary(root.card.id);
         }
+        menu-asked(x, y) => { root.open-menu(x, self.y + y); }
     }
     if root.card.hint != "": Text {
         accessible-role: none;
@@ -574,14 +603,18 @@ component AlbumCard inherits Rectangle {
         TouchArea {
             width: 100%;
             height: 100%;
-            clicked => { LibraryState.menu-for = -1; }
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.down) { LibraryState.menu-for = -1; }
+            }
         }
     }
     // The menu, right under the button or where the right click was, inside
     // the card so that the window's edge never cuts it.
     if root.menu-open: Rectangle {
-        x: max(0px, parent.width - self.width - 10px);
-        y: shot.height + 6px;
+        property <bool> hangs: LibraryState.menu-x < 0px;
+        x: max(0px, self.hangs ? parent.width - self.width - 10px
+            : min(LibraryState.menu-x, parent.width - self.width));
+        y: self.hangs ? 42px : max(0px, min(LibraryState.menu-y, parent.height - self.height));
         width: 168px;
         height: menu-column.preferred-height + 8px;
         background: Theme.surface;

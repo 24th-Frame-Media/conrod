@@ -246,7 +246,7 @@ component DetTab inherits Rectangle {
         padding-right: 2px;
         Text {
             text: root.text;
-            color: root.active ? Theme.text : root.count == 0 ? Theme.text-muted : Theme.text-dim;
+            color: root.active ? Theme.text : root.count == 0 ? Theme.text-dim : Theme.text-muted;
             font-size: Theme.font-xs;
             font-weight: Theme.weight-medium;
             vertical-alignment: center;
@@ -872,8 +872,7 @@ export component DetectionsPanel inherits Rectangle {
         width: 100%;
         height: 100%;
         spacing: Theme.space-2;
-        // The header: the title and total, then the subject tabs. Inset on
-        // the right as the list is, so its edge meets the cards' edge.
+        // The header: the title and total, then the subject tabs.
         VerticalLayout {
             spacing: Theme.space-2;
             HorizontalLayout {

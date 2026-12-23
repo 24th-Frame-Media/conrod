@@ -384,6 +384,24 @@ export global Shell {
     callback review-entered();
 }
 
+/// The state of an album or of the model updates, as a dot.
+component StateDot inherits Rectangle {
+    in property <string> state;
+    width: 6px;
+    height: 6px;
+    border-radius: 3px;
+    background: root.state == "update" || root.state == "running" || root.state == "paused"
+        || root.state == "done_errors"
+        ? Theme.accent
+        : root.state == "done"
+            ? Theme.ok-green
+            : root.state == "queued" || root.state == "stopped" || root.state == "indexed"
+                ? Theme.warn-yellow
+                : root.state == "error"
+                    ? Theme.warn-red
+                    : Theme.text-muted;
+}
+
 /// One sidebar row: a dot or an icon, a label, and a count or keycap at the
 /// right. React's `.side-row` (32 px, radius 6, 8 px gap).
 component SideRow inherits Rectangle {
@@ -426,25 +444,17 @@ component SideRow inherits Rectangle {
         // ("1,284", the keycap) never reached the row's right edge. The
         // default (stretch) lets the label's stretch take the slack instead.
         cross-axis-alignment: center;
-        if root.dot != "": Rectangle {
-            width: 6px;
-            height: 6px;
-            border-radius: 3px;
-            background: root.dot == "update" || root.dot == "running" || root.dot == "paused"
-                || root.dot == "done_errors"
-                ? Theme.accent
-                : root.dot == "done"
-                    ? Theme.ok-green
-                    : root.dot == "queued" || root.dot == "stopped" || root.dot == "indexed"
-                        ? Theme.warn-yellow
-                        : root.dot == "error"
-                            ? Theme.warn-red
-                            : Theme.text-muted;
-        }
-        if root.has-icon: Icon {
-            source: root.icon;
-            icon-size: 15px;
-            tint: root.active ? Theme.text : Theme.text-secondary;
+        // One column for the icon or the dot, kept by a row that has neither,
+        // so every label in the sidebar starts on the same line.
+        Rectangle {
+            width: 16px;
+            height: 16px;
+            if root.has-icon: Icon {
+                source: root.icon;
+                icon-size: 15px;
+                tint: root.active ? Theme.text : Theme.text-secondary;
+            }
+            if !root.has-icon && root.dot != "": StateDot { state: root.dot; }
         }
         Text {
             text: root.label;
@@ -454,6 +464,7 @@ component SideRow inherits Rectangle {
             overflow: elide;
             horizontal-stretch: 1;
         }
+        if root.has-icon && root.dot != "": StateDot { state: root.dot; }
         if root.note != "" && !root.keycap: note-words := Text {
             // Said once, by the row's description; the words are also drawn.
             accessible-role: none;
@@ -512,17 +523,21 @@ component SideFold inherits Rectangle {
     HorizontalLayout {
         padding-left: Theme.space-2;
         padding-right: Theme.space-2;
-        spacing: 6px;
+        spacing: Theme.space-2;
         // Not `alignment: start`: that packs the title, the count and the
         // (unused) slack at the left. The spacer sends the count to the
         // section header's right edge, as React's `SideSection` has it.
         cross-axis-alignment: center;
-        Icon {
-            source: @image-url("icons/chevron-down.svg");
-            icon-size: 12px;
-            tint: Theme.text-secondary;
-            transform-rotation: root.open ? 0deg : -90deg;
-            animate transform-rotation { duration: Theme.quick; }
+        Rectangle {
+            width: 16px;
+            height: 12px;
+            Icon {
+                source: @image-url("icons/chevron-down.svg");
+                icon-size: 12px;
+                tint: Theme.text-secondary;
+                transform-rotation: root.open ? 0deg : -90deg;
+                animate transform-rotation { duration: Theme.quick; }
+            }
         }
         Text {
             text: root.title;
@@ -1633,24 +1648,6 @@ export component App inherits Window {
         lifted: Shell.floating;
         title: @tr("Albums and filters");
 
-        // The screen's top slot is the screen's (Review's mode tabs,
-        // `ReviewSidebar.tsx:28-36`); the shell draws the album
-        // navigation around it.
-        if AppState.page == "review": Segmented {
-            width: 100%;
-            equal-width: true;
-            label: @tr("View");
-            options: ["grid", "loupe"];
-            labels: [@tr("Grid"), @tr("Loupe")];
-            tips: [@tr("Grid (G)"), @tr("Loupe (E)")];
-            // Through the shell's own switch (`set-review-view` in
-            // main.rs), so the layout mode and panes follow and
-            // G/E stay live; `ReviewTopState.view` alone (the old
-            // route) left the mode untouched and G dead.
-            current <=> Shell.review-view;
-            selected(option) => { Shell.set-review-view(option); }
-        }
-
         // React's `.side-scroll`: the album navigation and, on
         // Review, the filter sections below it share ONE scroll
         // region, so the leftover height is never split between
@@ -1733,12 +1730,24 @@ export component App inherits Window {
                         }
                     }
 
-                    // The screen's filter slot (Review's facets,
-                    // L41): plain content inside this same scroll,
-                    // directly under the navigation, so scrolling
-                    // the sidebar reaches every section.
-                    if AppState.page == "review": ReviewFilters {
-                        width: 100%;
+                    // What is Review's own, under the albums: opening one
+                    // leaves the list where the pointer is.
+                    if AppState.page == "review": VerticalLayout {
+                        padding-top: Theme.space-3;
+                        Segmented {
+                            width: 100%;
+                            equal-width: true;
+                            label: @tr("View");
+                            options: ["grid", "loupe"];
+                            labels: [@tr("Grid"), @tr("Loupe")];
+                            tips: [@tr("Grid (G)"), @tr("Loupe (E)")];
+                            // Through the shell's own switch
+                            // (`set-review-view` in main.rs), so the layout
+                            // mode and panes follow and G/E stay live.
+                            current <=> Shell.review-view;
+                            selected(option) => { Shell.set-review-view(option); }
+                        }
+                        ReviewFilters { }
                     }
                 }
             }
