@@ -41,6 +41,7 @@ use crate::color::monitor::MonitorProfile;
 use crate::color::ColorState;
 use crate::images::thumbs::{ThumbEvent, ThumbService, ThumbSettings, VISIBLE};
 use crate::images::Pending;
+use crate::models::{kept, same_things, write_rows};
 use crate::{App, LibraryCardRow, LibraryState};
 
 /// How often the controller looks for landed covers.
@@ -629,10 +630,19 @@ impl LibraryCtl {
         );
         let ready_rows = self.rows_for(&groups.ready, &ctx, scanning_elsewhere, &ready_label);
 
-        let attention_model = Rc::new(VecModel::from(attention_rows.clone()));
-        let ready_model = Rc::new(VecModel::from(ready_rows.clone()));
-        self.attention.replace(attention_model.clone());
-        self.ready.replace(ready_model.clone());
+        // The same albums keep their cards: a poll must not take the one that is
+        // pointed at, or its open menu, from under the pointer.
+        let kept_cards = |held: &RefCell<Rc<VecModel<LibraryCardRow>>>, rows: &[LibraryCardRow]| {
+            let shown = held.borrow().clone();
+            if same_things(&*shown, rows, |row| row.id) {
+                write_rows(&shown, rows.to_vec());
+            } else {
+                held.replace(Rc::new(VecModel::from(rows.to_vec())));
+            }
+            ModelRc::from(held.borrow().clone())
+        };
+        let attention_model = kept_cards(&self.attention, &attention_rows);
+        let ready_model = kept_cards(&self.ready, &ready_rows);
         {
             let mut positions = self.positions.borrow_mut();
             positions.clear();
@@ -668,12 +678,13 @@ impl LibraryCtl {
         self.empty_page.set(jobs.is_empty());
         state.set_attention_title(attention_label.into());
         state.set_attention_count(attention_rows.len() as i32);
-        state.set_attention(ModelRc::new(attention_model));
+        state.set_attention(attention_model);
         state.set_ready_title(ready_label.into());
         state.set_ready_count(ready_rows.len() as i32);
-        state.set_ready(ModelRc::new(ready_model));
+        state.set_ready(ready_model);
         state.set_no_match(!jobs.is_empty() && visible.is_empty());
-        state.set_sort_labels(model(
+        state.set_sort_labels(kept(
+            state.get_sort_labels(),
             sort_options
                 .iter()
                 .map(|(_, label)| label.clone().into())
@@ -681,7 +692,8 @@ impl LibraryCtl {
         ));
         state.set_sort_current(self.sort.get() as i32);
         state.set_status(status.clone().into());
-        state.set_status_rows(model(
+        state.set_status_rows(kept(
+            state.get_status_rows(),
             view::status_rows(&jobs, &status, &ctx)
                 .into_iter()
                 .map(|row| crate::StatusFilterRow {
@@ -1632,10 +1644,6 @@ pub fn attach(ctl: &Rc<LibraryCtl>, engine: Arc<dyn EngineApi>, adopt: Option<&A
     ctl.apply_overlay(ctl.overlay.borrow().as_deref());
 }
 
-fn model<T: Clone + 'static>(items: Vec<T>) -> ModelRc<T> {
-    ModelRc::new(VecModel::from(items))
-}
-
 fn photo_count(n: i64) -> String {
     i18n::tn(
         "1 photo",
@@ -2543,6 +2551,20 @@ mod tests {
             "no mock album appears when attach fails"
         );
         assert!(count(&app, "No albums yet") > 0, "the page stays on the real empty library");
+    }
+
+    #[test]
+    fn a_poll_writes_into_the_cards_that_are_there() {
+        let app = window();
+        app.global::<crate::AppState>().set_page("library".into());
+        let ctl = install(&app, None, None, true);
+        let state = app.global::<LibraryState>();
+        let shown = (state.get_attention(), state.get_ready());
+        ctl.publish();
+        assert!((state.get_attention(), state.get_ready()) == shown, "the same cards");
+        *ctl.search.borrow_mut() = "island".into();
+        ctl.publish();
+        assert!(state.get_ready() != shown.1, "other albums, other cards");
     }
 
     #[test]

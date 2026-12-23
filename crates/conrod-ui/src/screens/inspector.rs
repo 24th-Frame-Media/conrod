@@ -53,6 +53,7 @@ use crate::bridge::exec::Exec;
 use crate::bridge::EngineApi;
 use crate::images::thumbs::{ThumbEvent, ThumbService, ThumbSettings, MARGIN};
 use crate::images::Pending;
+use crate::models::kept;
 use crate::screens::detections_ctl;
 use crate::{
     App, DetectionsState, InspectorBurstFrame, InspectorRow, InspectorState, InspectorTag, Shell,
@@ -1042,7 +1043,7 @@ impl InspectorCtl {
             .filter(|fact| !fact.is_empty())
             .map(Into::into)
             .collect();
-        ui.set_shot_facts(slint::ModelRc::new(VecModel::from(shot_facts)));
+        ui.set_shot_facts(kept(ui.get_shot_facts(), shot_facts));
         ui.set_taken_line(shot.taken.clone().into());
         ui.set_status(
             if frame.status != "done" {
@@ -1097,7 +1098,7 @@ impl InspectorCtl {
             })
             .collect();
         ui.set_show_framing(!framing.is_empty());
-        ui.set_framing_tags(slint::ModelRc::new(VecModel::from(framing)));
+        ui.set_framing_tags(kept(ui.get_framing_tags(), framing));
 
         // Photo: moments, when the album judges them.
         let lanes = album_lanes(&state.job, &state.settings);
@@ -1157,7 +1158,7 @@ impl InspectorCtl {
         ui.set_show_moments(show_moments);
         ui.set_moments_none(none_found);
         ui.set_moments_unjudged(unjudged);
-        ui.set_moment_tags(slint::ModelRc::new(VecModel::from(moment_tags)));
+        ui.set_moment_tags(kept(ui.get_moment_tags(), moment_tags));
         ui.set_lift_note(lift.into());
 
         // Photo: classifier line, details, taste, path, error.
@@ -1170,7 +1171,7 @@ impl InspectorCtl {
                 tip: row.tip.into(),
             })
             .collect();
-        ui.set_detail_rows(slint::ModelRc::new(VecModel::from(rows)));
+        ui.set_detail_rows(kept(ui.get_detail_rows(), rows));
         let palette = album_palette(&state.job, &state.settings);
         let label_id = conrod_view::side_filters::rating_label_with_palette(
             &frame,

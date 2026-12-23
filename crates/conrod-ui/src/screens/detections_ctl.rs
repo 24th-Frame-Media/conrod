@@ -37,6 +37,7 @@ use crate::bridge::exec::Exec;
 use crate::bridge::EngineApi;
 use crate::images::crops::{CropEvent, CropService, CropSettings};
 use crate::images::Pending;
+use crate::models::{kept, kept_by, kept_list, same_things, write_rows};
 use crate::{
     App, DetectionRow, DetectionsState, EditFieldData, EvidenceRow, EvidenceValue, MetaItem,
     StageBox,
@@ -839,7 +840,14 @@ impl DetectionsCtl {
         // The best subject leads and background subjects trail; the rest
         // keep their order, so "#n" names stay where they were read.
         rows.sort_by_key(|row| (!row.best, row.bystander));
-        self.rows_model.set_vec(rows.clone());
+        // The same subjects keep their cards, so saving one field of the open
+        // one leaves the field the keys went on to. Other subjects get cards of
+        // their own: nothing typed for one may end up on another.
+        if same_things(&*self.rows_model, &rows, |row| row.id) {
+            write_rows(&self.rows_model, rows.clone());
+        } else {
+            self.rows_model.set_vec(rows.clone());
+        }
         *self.rows_data.borrow_mut() = rows;
 
         let state = app.global::<DetectionsState>();
@@ -1208,10 +1216,16 @@ impl DetectionsCtl {
                 )),
             })
             .collect();
-        state.set_suggestions(slint::ModelRc::new(VecModel::from(suggestions)));
+        state.set_suggestions(kept_by(
+            state.get_suggestions(),
+            suggestions,
+            |row| row.key.clone(),
+            |old, new| new.values = kept_list(old.values, &new.values),
+        ));
 
         state.set_sponsors(data.sponsors.as_str().into());
-        state.set_edit_fields(slint::ModelRc::new(VecModel::from(
+        state.set_edit_fields(kept(
+            state.get_edit_fields(),
             data.edit_fields
                 .iter()
                 .map(|field| EditFieldData {
@@ -1220,9 +1234,10 @@ impl DetectionsCtl {
                     value: field.value.as_str().into(),
                     suggested: field.suggested,
                 })
-                .collect::<Vec<_>>(),
-        )));
-        state.set_meta(slint::ModelRc::new(VecModel::from(
+                .collect(),
+        ));
+        state.set_meta(kept(
+            state.get_meta(),
             data.meta
                 .iter()
                 .map(|item| MetaItem {
@@ -1231,14 +1246,15 @@ impl DetectionsCtl {
                     alt: item.alt.as_str().into(),
                     suggested: item.suggested,
                 })
-                .collect::<Vec<_>>(),
-        )));
-        state.set_sponsor_tags(slint::ModelRc::new(VecModel::from(
+                .collect(),
+        ));
+        state.set_sponsor_tags(kept(
+            state.get_sponsor_tags(),
             data.sponsor_tags
                 .iter()
                 .map(|tag| slint::SharedString::from(tag.as_str()))
-                .collect::<Vec<_>>(),
-        )));
+                .collect(),
+        ));
     }
 
     // ── edits ───────────────────────────────────────────────────
@@ -1935,6 +1951,12 @@ mod tests {
             );
             std::thread::sleep(Duration::from_millis(10));
         }
+        // The next field has the keys still, now that the first one is saved.
+        type_text(&app, "xyz");
+        let model = i_slint_backend_testing::ElementHandle::find_by_accessible_label(&app, "Model")
+            .next()
+            .unwrap();
+        assert!(model.accessible_value().unwrap().contains("xyz"));
     }
 
     #[test]

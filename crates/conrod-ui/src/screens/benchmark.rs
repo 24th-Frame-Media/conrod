@@ -32,6 +32,7 @@ use crate::color::monitor::MonitorProfile;
 use crate::color::ColorState;
 use crate::images::preview::{PreviewService, PreviewSettings};
 use crate::images::thumbs::{ThumbEvent, ThumbService, ThumbSettings, VISIBLE};
+use crate::models::{kept_by, kept_list};
 use crate::{
     App, BenchAnswer, BenchGroup, BenchItemRow, BenchModel, BenchResult, BenchmarkState, Shell,
     Status,
@@ -306,7 +307,14 @@ impl BenchCtl {
             })
             .collect();
         let has_items = !items.is_empty();
-        state.set_items(ModelRc::new(VecModel::from(items)));
+        // Written in place: every typed letter comes back through here, and the
+        // field it was typed in has to stay.
+        state.set_items(kept_by(
+            state.get_items(),
+            items,
+            |item| (item.image_id, item.path.clone()),
+            |_, _| {},
+        ));
         state.set_has_items(has_items);
         state.set_picking(page.picking);
         state.set_pick_label(bench::pick_label(page.items.len(), page.picking).into());
@@ -336,7 +344,12 @@ impl BenchCtl {
                 }
             })
             .collect();
-        state.set_groups(ModelRc::new(VecModel::from(groups)));
+        state.set_groups(kept_by(
+            state.get_groups(),
+            groups,
+            |group| group.title.clone(),
+            |old, new| new.models = kept_list(old.models, &new.models),
+        ));
         state.set_no_providers(bench::no_vision_providers().into());
 
         let has_truth = page.truth.has_truth(&page.items);
@@ -400,7 +413,12 @@ impl BenchCtl {
                 }
             })
             .collect();
-        state.set_results(ModelRc::new(VecModel::from(results)));
+        state.set_results(kept_by(
+            state.get_results(),
+            results,
+            |result| result.provider_model.clone(),
+            |old, new| new.answers = kept_list(old.answers, &new.answers),
+        ));
 
         state.set_zoom_open(page.zoom.is_some());
         if let Some(image) = page.zoom_image.clone() {
@@ -1156,6 +1174,21 @@ mod tests {
         state.invoke_truth_edited(0, "make".into(), "  ".into());
         assert_eq!(state.get_items().row_data(0).unwrap().make.as_str(), "  ");
         assert!(state.get_truth_json().as_str().contains("C151"));
+    }
+
+    #[test]
+    fn a_word_is_typed_into_a_truth_field_in_one_go() {
+        let app = page(true);
+        let state = app.global::<BenchmarkState>();
+        state.invoke_truth_edited(0, "make".into(), "".into());
+        click_label(&app, "make");
+        for letter in "Alfa Romeo".chars() {
+            let text = slint::SharedString::from(letter);
+            app.window().dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+            app.window().dispatch_event(WindowEvent::KeyReleased { text });
+            settle(&app);
+        }
+        assert_eq!(state.get_items().row_data(0).unwrap().make, "Alfa Romeo");
     }
 
     /// `Benchmark.tsx:229,237-255`: a row click opens the per-image answers,

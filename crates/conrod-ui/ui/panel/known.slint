@@ -270,14 +270,17 @@ component HeadActions inherits HorizontalLayout {
 }
 
 /// A table cell that saves when it loses focus; Enter saves at once, Escape
-/// puts the old value back (`Known.tsx:16-50`). The words are in the cell, so
-/// the page never rebuilds the table under a pointer that is typing.
+/// puts the old value back (`Known.tsx:16-50`).
 component Cell inherits Rectangle {
     in property <string> value;
+    /// The column's name, for a screen reader.
+    in property <string> label;
     /// The plate cell's tint, so the registry's key reads apart from the data.
     in property <bool> plate: false;
     callback saved(string);
     property <string> text: root.value;
+    property <int> me;
+    init => { root.me = Keys.new-field(); }
     height: Theme.control-height;
     border-radius: Theme.radius-sm;
     background: root.plate ? Theme.raised : Theme.base;
@@ -285,8 +288,16 @@ component Cell inherits Rectangle {
     border-width: 1px;
     border-color: input.has-focus ? Theme.focus-ring : root.plate ? Theme.border : Theme.base;
     accessible-role: text-input;
-    accessible-label: @tr("value");
+    accessible-label: root.label;
     accessible-value: root.text;
+    function save() {
+        if (root.text != root.value) {
+            root.saved(root.text);
+            // What was taken is the value by now; what was not is let go.
+            root.text = root.value;
+        }
+    }
+    changed value => { if (!input.has-focus) { root.text = root.value; } }
     input := TextInput {
         accessible-role: none;
         x: 6px;
@@ -299,9 +310,7 @@ component Cell inherits Rectangle {
         color: Theme.text;
         vertical-alignment: center;
         edited => { root.text = self.text; }
-        accepted => {
-            if (root.text != root.value) { root.saved(root.text); }
-        }
+        accepted => { root.save(); }
         key-pressed(e) => {
             if (e.text == Key.Escape) {
                 root.text = root.value;
@@ -310,10 +319,8 @@ component Cell inherits Rectangle {
             return reject;
         }
         changed has-focus => {
-            Keys.typing = self.has-focus;
-            if (!self.has-focus && root.text != root.value) {
-                root.saved(root.text);
-            }
+            Keys.field-has(root.me, self.has-focus);
+            if (!self.has-focus) { root.save(); }
         }
     }
 }
@@ -491,42 +498,50 @@ component KnownTableRow inherits Rectangle {
         Cell {
             width: 105px;
             plate: true;
+            label: @tr("Plate {}", root.data.plate);
             value: root.data.plate;
             saved(words) => { root.committed("plate", words); }
         }
         Cell {
             width: 98px;
+            label: @tr("Make of {}", root.data.plate);
             value: root.data.make;
             saved(words) => { root.committed("make", words); }
         }
         Cell {
             width: 112px;
+            label: @tr("Model of {}", root.data.plate);
             value: root.data.model;
             saved(words) => { root.committed("model", words); }
         }
         Cell {
             width: 91px;
+            label: @tr("Colour of {}", root.data.plate);
             value: root.data.colour;
             saved(words) => { root.committed("colour", words); }
         }
         Cell {
             horizontal-stretch: 1;
             min-width: 112px;
+            label: @tr("Team of {}", root.data.plate);
             value: root.data.team;
             saved(words) => { root.committed("team", words); }
         }
         Cell {
             width: 84px;
+            label: @tr("Race number of {}", root.data.plate);
             value: root.data.race-number;
             saved(words) => { root.committed("race_number", words); }
         }
         Cell {
             width: 105px;
+            label: @tr("Driver of {}", root.data.plate);
             value: root.data.driver;
             saved(words) => { root.committed("driver", words); }
         }
         Cell {
             width: 77px;
+            label: @tr("Country of {}", root.data.plate);
             value: root.data.country;
             saved(words) => { root.committed("country", words); }
         }
@@ -609,7 +624,7 @@ component MergeChoice inherits Rectangle {
         }
         Text {
             text: root.words;
-            color: root.enabled ? (root.active ? Theme.text : Theme.text-secondary) : Theme.text-muted;
+            color: root.enabled ? (root.active ? Theme.text : Theme.text-secondary) : Theme.text-off;
             font-size: Theme.font-xs;
             font-weight: root.active ? Theme.weight-medium : Theme.weight-regular;
             vertical-alignment: center;

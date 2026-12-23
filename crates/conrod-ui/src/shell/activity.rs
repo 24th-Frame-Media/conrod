@@ -25,7 +25,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
-use slint::{ComponentHandle, Model, ModelRc, VecModel};
+use slint::{ComponentHandle, Model};
 
 use conrod_view::activity_error::{folder_of, job_id_of_task, split_write_failure, ActivityTask};
 use conrod_view::engine_text::engine_text_str;
@@ -37,6 +37,7 @@ use conrod_view::stage_state::{parked_stage_ids, stage_name};
 use conrod_view::types::{Job, ModelInfo, Task};
 
 use crate::bridge::exec::Exec;
+use crate::models::{kept, kept_by};
 use crate::{
     ActivityJobRow, ActivityModelRow, ActivityParkedRow, ActivityTaskRow, App, IdentifyState,
     ScanState, Shell, Status,
@@ -96,10 +97,6 @@ pub fn install(app: &App, exec: Rc<RefCell<Option<Exec>>>) -> Rc<Ctl> {
     });
     wire(&ctl);
     ctl
-}
-
-fn model<T: Clone + 'static>(items: Vec<T>) -> ModelRc<T> {
-    ModelRc::new(VecModel::from(items))
 }
 
 fn call(app: &App, ctl: &Ctl, action: &str, args: Value) {
@@ -399,7 +396,8 @@ impl Ctl {
         let parked = parked_rows(&jobs);
         let scan_paused = board.paused;
         shell.set_activity_scan_paused(scan_paused);
-        shell.set_activity_parked(model(
+        shell.set_activity_parked(kept(
+            shell.get_activity_parked(),
             parked
                 .iter()
                 .map(|stage| ActivityParkedRow {
@@ -448,7 +446,14 @@ impl Ctl {
                 });
             }
         }
-        shell.set_activity_running(model(running_rows));
+        // Written in place: a button that is pointed at or being pressed stays
+        // where it is while the counts go up.
+        shell.set_activity_running(kept_by(
+            shell.get_activity_running(),
+            running_rows,
+            |row| (row.id, row.cancel_key.clone()),
+            |_, _| {},
+        ));
 
         // Scans group rows: what runs and waits, then this session's
         // finished albums.
@@ -468,10 +473,11 @@ impl Ctl {
         let in_section = |name: &str| -> Vec<ActivityJobRow> {
             rows.iter().filter(|row| row.section == name).cloned().collect()
         };
-        shell.set_activity_now(model(in_section("now")));
-        shell.set_activity_queued(model(in_section("queued")));
-        shell.set_activity_recent(model(in_section("recent")));
-        shell.set_activity_jobs(model(rows));
+        let albums = |shown, rows| kept_by(shown, rows, |row: &ActivityJobRow| row.id, |_, _| {});
+        shell.set_activity_now(albums(shell.get_activity_now(), in_section("now")));
+        shell.set_activity_queued(albums(shell.get_activity_queued(), in_section("queued")));
+        shell.set_activity_recent(albums(shell.get_activity_recent(), in_section("recent")));
+        shell.set_activity_jobs(albums(shell.get_activity_jobs(), rows));
 
         // Finished history, newest first, with failed-write folders.
         let cleared = self.cleared_tasks.get();
@@ -481,8 +487,11 @@ impl Ctl {
             .filter(|task| task.id > cleared)
             .collect();
         finished.sort_by(|a, b| b.id.cmp(&a.id));
-        shell.set_activity_finished(model(
+        shell.set_activity_finished(kept_by(
+            shell.get_activity_finished(),
             finished.iter().map(|task| finished_row(task, &jobs)).collect(),
+            |row| row.id,
+            |_, _| {},
         ));
 
         let log = status.get_log();
@@ -496,9 +505,18 @@ impl Ctl {
 
         // Setup groups.
         let groups = model_groups(if models.is_empty() { None } else { Some(&models) });
-        shell.set_activity_models_local(model(model_rows(&groups.local)));
-        shell.set_activity_models_vision(model(model_rows(&groups.vision)));
-        shell.set_activity_models_optional(model(model_rows(&groups.optional)));
+        shell.set_activity_models_local(kept(
+            shell.get_activity_models_local(),
+            model_rows(&groups.local),
+        ));
+        shell.set_activity_models_vision(kept(
+            shell.get_activity_models_vision(),
+            model_rows(&groups.vision),
+        ));
+        shell.set_activity_models_optional(kept(
+            shell.get_activity_models_optional(),
+            model_rows(&groups.optional),
+        ));
         shell.set_activity_local_ready(groups.local.iter().filter(|m| m.ready).count() as i32);
         shell.set_activity_local_total(groups.local.len() as i32);
         shell.set_activity_vision_ready(groups.vision.iter().filter(|m| m.ready).count() as i32);
@@ -1102,6 +1120,11 @@ fn model_rows(models: &[ModelInfo]) -> Vec<ActivityModelRow> {
 mod tests {
     use super::*;
     use crate::testing::window;
+    use slint::{ModelRc, VecModel};
+
+    fn model<T: Clone + 'static>(items: Vec<T>) -> ModelRc<T> {
+        ModelRc::new(VecModel::from(items))
+    }
 
     #[test]
     fn the_panel_is_filled_from_status_with_real_controls() {

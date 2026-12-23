@@ -25,6 +25,7 @@ use conrod_view::known::{self as catalog, field_label, KnownVehicle, MergePlan};
 
 use crate::bridge::exec::Exec;
 use crate::bridge::EngineApi;
+use crate::models::kept_by;
 use crate::{App, KnownRow, KnownState, MergeField, Shell};
 
 /// The merge dialog's two cars and the record being built from them.
@@ -96,6 +97,7 @@ fn install_with(app: &App, engine: Option<Arc<dyn EngineApi>>, sample: bool, def
     if rows.is_empty() && sample && !deferred {
         rows = vehicles_from(&Value::Array(crate::bridge::mock::mock_known()));
     }
+    KnownCtl::sort(&mut rows);
     let ctl = Rc::new(KnownCtl {
         app: app.as_weak(),
         exec: engine.map(Exec::new),
@@ -153,7 +155,9 @@ impl KnownCtl {
                 zebra: index % 2 == 1,
             })
             .collect();
-        state.set_rows(model(rows));
+        // A row stays while the same cars stand in the same order: saving one
+        // cell must not take the next one from under the keys.
+        state.set_rows(kept_by(state.get_rows(), rows, |row| row.plate.clone(), |_, _| {}));
         state.set_total(total as i32);
         state.set_shown(shown.len() as i32);
         let (count, rest) = catalog::count_parts(shown.len(), total);
@@ -194,11 +198,15 @@ impl KnownCtl {
         state.set_draft_driver(page.draft.driver.clone().into());
         state.set_draft_country(page.draft.country.clone().into());
 
+        let opening = !state.get_merge_open();
         state.set_merge_open(page.merge.is_some());
         if let Some(draft) = &page.merge {
             state
                 .set_merge_subtitle(catalog::merge_subtitle(&draft.a.plate, &draft.b.plate).into());
-            state.set_merge_fields(model(merge_fields(draft)));
+            // The rows hold what is typed until the dialog closes.
+            if opening {
+                state.set_merge_fields(model(merge_fields(draft)));
+            }
             state.set_merge_confirm(
                 catalog::merge_button(&draft.merged.plate, page.submitting).into(),
             );
@@ -224,8 +232,7 @@ impl KnownCtl {
             .cloned()
     }
 
-    /// Sort the optimistic rows the way the engine orders them (`ORDER BY
-    /// plate`, and the mock's own sort), so a reload does not jump.
+    /// By plate, as the engine orders them: a row that is saved stays where it is.
     fn sort(rows: &mut [KnownVehicle]) {
         rows.sort_by(|left, right| left.plate.to_uppercase().cmp(&right.plate.to_uppercase()));
     }
@@ -261,7 +268,8 @@ impl KnownCtl {
         });
     }
 
-    fn adopt(&self, _app: &App, rows: Vec<KnownVehicle>) {
+    fn adopt(&self, _app: &App, mut rows: Vec<KnownVehicle>) {
+        Self::sort(&mut rows);
         {
             let mut page = self.page.borrow_mut();
             page.rows = rows;
@@ -936,7 +944,9 @@ mod tests {
             "Merge",
             "Remove",
             "Select TSM17",
-            "value",
+            "Plate TSM17",
+            "Make of TSM17",
+            "Country of TSM17",
         ] {
             assert!(at(&app, label).is_some(), "no control named {label}");
         }
@@ -961,8 +971,8 @@ mod tests {
         }
     }
 
-    /// The page opens on the mock registry, six cars in the browser mock's
-    /// order, with the odd rows' banding.
+    /// The page opens on the mock registry, six cars by plate, with the odd
+    /// rows' banding.
     #[test]
     fn the_table_lists_the_registry() {
         let app = page(true);
@@ -974,8 +984,11 @@ mod tests {
         assert_eq!(state.get_count_title(), "6 known vehicles");
         assert_eq!(row(&app, "TSM17").make.as_str(), "Ford");
         assert_eq!(row(&app, "TSM17").team.as_str(), "Trackside Motorsport");
-        assert!(!row(&app, "TSM17").zebra);
-        assert!(row(&app, "APX88").zebra);
+        let plates: Vec<String> =
+            state.get_rows().iter().map(|row| row.plate.to_string()).collect();
+        assert_eq!(plates, ["APX88", "CLB5", "G23911", "NRT7", "PRV23", "TSM17"]);
+        assert!(!row(&app, "APX88").zebra);
+        assert!(row(&app, "TSM17").zebra);
     }
 
     /// `Known.tsx:344-351`: typing in the search narrows the rows, and the
@@ -1183,5 +1196,41 @@ mod tests {
         assert_eq!(state.get_last_command(), "export_known_file");
         click_label(&app, "Rebuild from albums");
         assert_eq!(state.get_last_command(), "seed_known");
+    }
+
+    #[test]
+    fn saving_one_cell_leaves_the_next_one_with_the_keys() {
+        let app = page(true);
+        click_label(&app, "Make of TSM17");
+        type_words(&app, "x");
+        click_label(&app, "Model of TSM17");
+        assert!(row(&app, "TSM17").make.contains('x'), "saved as the keys left it");
+        assert!(app.global::<crate::Keys>().get_typing(), "the next field has the keys");
+        type_words(&app, "yz");
+        click_label(&app, "Search vehicles");
+        assert!(row(&app, "TSM17").model.contains("yz"));
+    }
+
+    #[test]
+    fn a_plate_that_is_taken_opens_the_merge_and_the_cell_goes_back() {
+        use slint::platform::Key;
+        let app = page(true);
+        click_label(&app, "Plate TSM17");
+        let control = SharedString::from(Key::Control);
+        app.window().dispatch_event(WindowEvent::KeyPressed { text: control.clone() });
+        type_words(&app, "a");
+        app.window().dispatch_event(WindowEvent::KeyReleased { text: control });
+        type_words(&app, "APX88");
+        let enter = SharedString::from(Key::Return);
+        app.window().dispatch_event(WindowEvent::KeyPressed { text: enter });
+        settle(&app);
+        assert!(app.global::<KnownState>().get_merge_open());
+        app.global::<KnownState>().invoke_merge_cancelled();
+        settle(&app);
+        let cell =
+            i_slint_backend_testing::ElementHandle::find_by_accessible_label(&app, "Plate TSM17")
+                .next()
+                .unwrap();
+        assert_eq!(cell.accessible_value().as_deref(), Some("TSM17"));
     }
 }

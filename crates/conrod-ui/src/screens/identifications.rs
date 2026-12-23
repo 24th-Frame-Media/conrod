@@ -33,6 +33,7 @@ use crate::color::monitor::MonitorProfile;
 use crate::color::ColorState;
 use crate::images::thumbs::{ThumbEvent, ThumbService, ThumbSettings, VISIBLE};
 use crate::images::Pending;
+use crate::models::kept_by;
 use crate::screens::review_sheets;
 use crate::{App, IdentificationsState, IdentifiedRowView, Shell};
 
@@ -715,7 +716,7 @@ impl IdentificationsCtl {
             None => Vec::new(),
         };
         let has_rows = !rows.is_empty();
-        state.set_rows(review_sheets::model(rows));
+        state.set_rows(kept_by(state.get_rows(), rows, |row| row.id, |_, _| {}));
         state.set_empty_line(
             if has_rows {
                 "".to_string()

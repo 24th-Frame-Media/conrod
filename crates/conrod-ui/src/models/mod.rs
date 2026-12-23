@@ -38,6 +38,20 @@ pub fn kept<T: Clone + PartialEq + 'static>(shown: ModelRc<T>, rows: Vec<T>) -> 
     ModelRc::new(VecModel::from(rows))
 }
 
+/// Whether `rows` stand for the same things in the same order as the list does
+/// now, by their `name`.
+pub fn same_things<T, K: PartialEq>(
+    shown: &impl Model<Data = T>,
+    rows: &[T],
+    name: impl Fn(&T) -> K,
+) -> bool {
+    shown.row_count() == rows.len()
+        && rows
+            .iter()
+            .enumerate()
+            .all(|(at, row)| shown.row_data(at).is_some_and(|old| name(&old) == name(row)))
+}
+
 /// [`kept`] for rows that each stand for one thing, by its `name`. While they are
 /// the same things in the same order, each keeps its row; otherwise the list is a
 /// new one, so nothing that is open or typed passes from one thing to another.
@@ -52,9 +66,7 @@ where
     T: Clone + PartialEq + 'static,
     K: PartialEq,
 {
-    let same = shown.row_count() == rows.len()
-        && shown.iter().zip(&rows).all(|(old, new)| name(&old) == name(new));
-    if !same {
+    if !same_things(&shown, &rows, name) {
         return ModelRc::new(VecModel::from(rows));
     }
     for (old, new) in shown.iter().zip(&mut rows) {
