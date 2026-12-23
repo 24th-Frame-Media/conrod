@@ -109,6 +109,7 @@ pub mod gpu;
 pub mod greycard;
 pub mod housekeeping;
 pub mod identify_live;
+pub mod importing;
 pub mod library;
 pub mod lightroom;
 mod looks;
@@ -153,6 +154,13 @@ pub fn files(root: &Path) -> Vec<PathBuf> {
     files_with_recursion(root, true)
 }
 
+/// Whether the cull reads files of this name.
+pub(crate) fn is_photo(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
+}
+
 pub fn files_with_recursion(root: &Path, recursive: bool) -> Vec<PathBuf> {
     fn walk(
         dir: &Path,
@@ -181,11 +189,7 @@ pub fn files_with_recursion(root: &Path, recursive: bool) -> Vec<PathBuf> {
                 if recursive {
                     walk(&path, recursive, out, seen);
                 }
-            } else if path
-                .extension()
-                .and_then(|e| e.to_str())
-                .is_some_and(|e| EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
-            {
+            } else if is_photo(&path) {
                 out.push(path);
             }
         }

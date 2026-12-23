@@ -214,6 +214,10 @@ pub struct ScanArgs {
     /// keys to booleans); a missing key follows the shoot type.
     #[serde(default)]
     pub overrides: Option<Map<String, Value>>,
+    /// Photos of the folder that stay out of the album, each from the folder
+    /// down with `/` between, as `folder_photos` names them.
+    #[serde(default)]
+    pub leave_out: Vec<String>,
 }
 
 /// Identify an album. `scope` overrides the album's `identify_scope` for this
@@ -600,6 +604,8 @@ pub enum Command {
     Review(JobArgs),
     /// What an import of this folder would find. Starts nothing.
     FolderPhotos(FolderArgs),
+    /// Folders with photos beside the library's albums. Starts nothing.
+    ImportPlaces {},
     Scan(ScanArgs),
     Pause {},
     ResumeScan {},
