@@ -13,6 +13,7 @@ pub mod identifications;
 pub mod identify;
 pub mod identify_detail;
 pub mod import;
+mod import_wall;
 pub mod inspector;
 pub mod kit;
 pub mod known;

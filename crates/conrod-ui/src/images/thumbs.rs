@@ -23,14 +23,15 @@
 //! both rows.
 
 use std::collections::{HashMap, VecDeque};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::Duration;
 
+use crate::color::monitor::MonitorProfile;
 use crate::color::ColorState;
 
-use super::{default_threads, prepare, read, Key, Lru, Pending, Picture, BUDGET, MAX_TEXTURE};
+use super::{default_threads, prepare_file, Key, Lru, Pending, Picture, BUDGET, MAX_TEXTURE};
 
 /// How many priority queues: on screen, the margin, the prefetch.
 const PRIORITIES: usize = 3;
@@ -76,6 +77,10 @@ pub enum ThumbEvent {
     },
 }
 
+/// Makes the picture of a file: at most so many pixels on its long edge, in the
+/// monitor's colours, within the texture limit.
+pub type Make = fn(&Path, Option<u32>, &MonitorProfile, u32) -> Result<Picture, String>;
+
 /// How many decoders, how much memory, what texture limit.
 #[derive(Debug, Clone, Copy)]
 pub struct ThumbSettings {
@@ -85,6 +90,9 @@ pub struct ThumbSettings {
     pub budget: usize,
     /// The device's largest texture; a bigger picture is reduced.
     pub max_texture: u32,
+    /// How a file becomes a picture: read whole and decoded, unless it is a
+    /// kind of file that has its picture somewhere inside.
+    pub make: Make,
 }
 
 impl Default for ThumbSettings {
@@ -93,6 +101,7 @@ impl Default for ThumbSettings {
             threads: default_threads(),
             budget: BUDGET,
             max_texture: MAX_TEXTURE,
+            make: prepare_file,
         }
     }
 }
@@ -205,6 +214,7 @@ struct Inner {
     deliver: Box<dyn Fn(ThumbEvent) + Send + Sync>,
     colors: Arc<ColorState>,
     max_texture: u32,
+    make: Make,
 }
 
 impl Inner {
@@ -225,10 +235,9 @@ impl Inner {
         }) {
             std::thread::sleep(delay);
         }
-        let bytes = read(&job.path)?;
         let px = (job.key.px > 0).then_some(job.key.px);
         let target = self.colors.target();
-        prepare(&bytes, px, &target, self.max_texture).map(Arc::new)
+        (self.make)(&job.path, px, &target, self.max_texture).map(Arc::new)
     }
 }
 
@@ -256,6 +265,7 @@ impl ThumbService {
             deliver: Box::new(deliver),
             colors,
             max_texture: settings.max_texture,
+            make: settings.make,
         });
         let mut threads = Vec::with_capacity(settings.threads);
         for n in 0..settings.threads {
@@ -404,6 +414,7 @@ mod tests {
             threads,
             budget: 8 << 20,
             max_texture: 16384,
+            ..ThumbSettings::default()
         }
     }
 

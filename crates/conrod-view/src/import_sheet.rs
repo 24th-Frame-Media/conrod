@@ -11,7 +11,8 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::album::album_setting;
-use crate::i18n::{fmt_number, get_locale, list_format, t, tn};
+use crate::i18n::{fmt_number, get_locale, list_format, t};
+use crate::import_wall::FoundFolder;
 use crate::preset_policy::{is_on, Row, Summary};
 use crate::types::Job;
 
@@ -46,6 +47,12 @@ pub struct FolderFound {
     pub fresh: u64,
     /// The album the folder already is.
     pub album: Option<String>,
+    /// The chosen folder, as the engine opened it.
+    #[serde(default)]
+    pub root: String,
+    /// Its photos, folder by folder.
+    #[serde(default)]
+    pub folders: Vec<FoundFolder>,
 }
 
 /// The chosen folder, as far as it is known.
@@ -61,7 +68,7 @@ pub enum Folder {
 }
 
 impl Folder {
-    /// The photos an import would bring in, once they are counted.
+    /// The photos in it that the library does not have, once it was looked into.
     pub fn fresh(&self) -> Option<u64> {
         match self {
             Folder::Read(found) => Some(found.fresh),
@@ -74,60 +81,63 @@ impl Folder {
         *self == Folder::Unread || self.fresh() == Some(0)
     }
 
-    /// The line under the folder field; empty while there is nothing to say.
-    pub fn line(&self) -> String {
-        let photos = |n: u64| {
-            tn(
-                "{n} photo",
-                "{n} photos",
-                n as f64,
-                Some(&[("n", fmt_number(n as f64))]),
+    /// What the wall says while it has no photos to show: a line, and the
+    /// sentence under it. `None` once it has some.
+    pub fn no_wall(&self) -> Option<(String, String)> {
+        let said = |title: &str, text: &str| {
+            let words = |text: &str| match text {
+                "" => String::new(),
+                text => t(text, None, None),
+            };
+            Some((words(title), words(text)))
+        };
+        match self {
+            Folder::Unknown => said(
+                "Choose a folder to see its photos",
+                "Or drop one anywhere on the window. Photos stay where they are; Conrod never moves or changes them.",
+            ),
+            Folder::Counting => said("Looking for photos…", ""),
+            Folder::Unread => said(
+                "This folder cannot be opened",
+                "It may have been moved, or its drive is not connected.",
+            ),
+            Folder::Read(found) if found.photos == 0 => said(
+                "No photos in this folder",
+                "Conrod reads CR2, CR3 and JPEG files.",
+            ),
+            Folder::Read(_) => None,
+        }
+    }
+
+    /// Where the photos go when the folder already is an album: into it, as it
+    /// was set up. The choices of the sheet are for a new one.
+    pub fn joins(&self) -> Option<String> {
+        let Folder::Read(found) = self else {
+            return None;
+        };
+        let album = [("album", found.album.clone()?)];
+        Some(if found.fresh == 0 {
+            t(
+                "This folder is the album “{album}” already, with nothing new in it.",
+                Some(&album),
                 None,
             )
-        };
-        let found = match self {
-            Folder::Unknown => return String::new(),
-            Folder::Counting => return t("Counting photos…", None, None),
-            Folder::Unread => return t("This folder cannot be opened.", None, None),
-            Folder::Read(found) => found,
-        };
-        if found.photos == 0 {
-            return t("No CR2, CR3 or JPEG photos in this folder.", None, None);
-        }
-        let known = found.photos.saturating_sub(found.fresh);
-        match &found.album {
-            Some(album) if found.fresh == 0 => t(
-                "Already the album “{album}”, with nothing new in it.",
-                Some(&[("album", album.clone())]),
+        } else {
+            t(
+                "This folder is the album “{album}” already. Its new photos join it and are scanned the way it was set up.",
+                Some(&album),
                 None,
-            ),
-            Some(album) => t(
-                "Already the album “{album}”. {photos} will be added to it.",
-                Some(&[("album", album.clone()), ("photos", photos(found.fresh))]),
-                None,
-            ),
-            None if found.fresh == 0 => t(
-                "{photos}, all of them in your library already.",
-                Some(&[("photos", photos(found.photos))]),
-                None,
-            ),
-            None if known > 0 => t(
-                "{photos}. {known} of them are in your library already and are left out.",
-                Some(&[
-                    ("photos", photos(found.photos)),
-                    ("known", fmt_number(known as f64)),
-                ]),
-                None,
-            ),
-            None => photos(found.photos),
-        }
+            )
+        })
     }
 }
 
-/// Why the primary is unavailable, in plain words; `None` when it can be pressed.
+/// Why the primary is unavailable, in plain words; `None` when it can be
+/// pressed. `ticked` is how many photos an import would take, once that is known.
 pub fn import_blocked_reason(
     root: &str,
     folder: &Folder,
+    ticked: Option<usize>,
     busy: bool,
     gap_ok: bool,
 ) -> Option<String> {
@@ -142,6 +152,9 @@ pub fn import_blocked_reason(
     }
     if folder.nothing_to_import() {
         return Some(t("Nothing new to import.", None, None));
+    }
+    if ticked == Some(0) {
+        return Some(t("Select the photos to import.", None, None));
     }
     None
 }
@@ -380,30 +393,34 @@ mod tests {
 
     #[test]
     fn the_reason_names_exactly_what_is_missing_and_nothing_when_all_is_ready() {
+        let day = "D:\\Photos\\Bathurst";
+        let reason = |root: &str, folder: &Folder, ticked| {
+            import_blocked_reason(root, folder, ticked, false, true)
+        };
+        let choose = Some("Choose a folder to import.".to_string());
+        assert_eq!(reason("", &Folder::Unknown, None), choose);
+        assert_eq!(reason("   ", &Folder::Unknown, None), choose);
         assert_eq!(
-            import_blocked_reason("", &Folder::Unknown, false, true),
-            Some("Choose a folder to import.".to_string())
-        );
-        assert_eq!(
-            import_blocked_reason("   ", &Folder::Unknown, false, true),
-            Some("Choose a folder to import.".to_string())
-        );
-        assert_eq!(
-            import_blocked_reason("D:\\Photos\\Bathurst", &Folder::Counting, false, true),
+            reason(day, &Folder::Counting, None),
             None,
             "a slow drive holds nobody up"
         );
         assert_eq!(
-            import_blocked_reason("D:\\Photos\\Bathurst", &found(12, 0, None), false, true),
-            Some("Nothing new to import.".to_string())
+            reason(day, &found(12, 0, None), Some(0)).as_deref(),
+            Some("Nothing new to import.")
         );
         assert_eq!(
-            import_blocked_reason("D:\\Photos\\Bathurst", &found(12, 12, None), false, false),
-            Some("Burst gap goes from 0.1 to 60 s.".to_string())
+            reason(day, &found(12, 12, None), Some(0)).as_deref(),
+            Some("Select the photos to import.")
+        );
+        assert_eq!(reason(day, &found(12, 12, None), Some(3)), None);
+        assert_eq!(
+            import_blocked_reason(day, &found(12, 12, None), Some(12), false, false).as_deref(),
+            Some("Burst gap goes from 0.1 to 60 s.")
         );
         assert_eq!(
-            import_blocked_reason("", &Folder::Unknown, true, true),
-            Some("Starting the import…".to_string())
+            import_blocked_reason("", &Folder::Unknown, None, true, true).as_deref(),
+            Some("Starting the import…")
         );
     }
 
@@ -412,37 +429,43 @@ mod tests {
             photos,
             fresh,
             album: album.map(str::to_string),
+            ..FolderFound::default()
         })
     }
 
     #[test]
-    fn the_folder_says_what_an_import_of_it_would_bring() {
-        assert_eq!(Folder::Unknown.line(), "");
-        assert_eq!(found(1284, 1284, None).line(), "1,284 photos");
-        assert_eq!(found(1, 1, None).line(), "1 photo");
+    fn a_wall_without_photos_says_why() {
+        let title = |folder: Folder| folder.no_wall().map(|(title, _)| title);
         assert_eq!(
-            found(0, 0, None).line(),
-            "No CR2, CR3 or JPEG photos in this folder."
+            title(Folder::Unknown).as_deref(),
+            Some("Choose a folder to see its photos")
+        );
+        assert_eq!(title(Folder::Counting).as_deref(), Some("Looking for photos…"));
+        assert_eq!(
+            title(Folder::Unread).as_deref(),
+            Some("This folder cannot be opened")
         );
         assert_eq!(
-            found(40, 28, None).line(),
-            "40 photos. 12 of them are in your library already and are left out."
+            title(found(0, 0, None)).as_deref(),
+            Some("No photos in this folder")
         );
-        assert_eq!(
-            found(40, 0, None).line(),
-            "40 photos, all of them in your library already."
-        );
-        assert_eq!(
-            found(40, 1, Some("Bathurst")).line(),
-            "Already the album “Bathurst”. 1 photo will be added to it."
-        );
-        assert_eq!(
-            found(40, 0, Some("Bathurst")).line(),
-            "Already the album “Bathurst”, with nothing new in it."
-        );
+        assert_eq!(title(found(3, 0, None)), None, "known photos are shown");
         assert!(Folder::Unread.nothing_to_import());
         assert!(!Folder::Counting.nothing_to_import());
         assert_eq!(found(40, 28, None).fresh(), Some(28));
+    }
+
+    #[test]
+    fn a_folder_that_is_an_album_says_that_its_photos_join_it() {
+        assert_eq!(found(40, 40, None).joins(), None);
+        assert_eq!(
+            found(40, 1, Some("Bathurst")).joins().as_deref(),
+            Some("This folder is the album “Bathurst” already. Its new photos join it and are scanned the way it was set up.")
+        );
+        assert_eq!(
+            found(40, 0, Some("Bathurst")).joins().as_deref(),
+            Some("This folder is the album “Bathurst” already, with nothing new in it.")
+        );
     }
 
     #[test]

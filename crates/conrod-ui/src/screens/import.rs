@@ -1,13 +1,14 @@
 //! The Import sheet (`--page import`, `--sheet import`), split lanes L46a and
 //! L46b.
 //!
-//! The sheet's frame and its main fields: the honest write promise and its one
-//! tick, the folder and the album name that follows it, the shoot type and the
-//! collapsed sentence saying what it does (with its policy body behind
-//! Change/Hide), then the workflow, the scope identification reads and the
-//! strictness slider. L46b adds the Advanced fold under them: subfolders, burst
-//! gap, the shared stacking body and the entry list; the footer holds the reason
-//! the primary is unavailable and the two actions.
+//! The folder at the top; what is in it and which of its photos come along
+//! (`import_wall`); and how the album is made of them: the name that follows the
+//! folder, the shoot type and the collapsed sentence saying what it does (with
+//! its policy body behind Change/Hide), the workflow, the scope identification
+//! reads, the strictness slider, the honest write promise and its one tick, and
+//! the Advanced fold with the burst gap, the shared stacking body and the entry
+//! list. The footer holds the reason the primary is unavailable and the two
+//! actions.
 //!
 //! Every sentence comes from the ported conrod-view modules, exactly as
 //! `frontend/src/screens/Import.tsx` built it: `import_sheet` owns the button's
@@ -21,7 +22,7 @@
 //! sheet's draft.
 
 use std::cell::{Cell, RefCell};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -29,6 +30,7 @@ use std::time::Duration;
 use serde_json::{json, Map, Value};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
+use conrod_io::drive;
 use conrod_view::grouping_fields::{
     grouping_of, sensitivity_id, sensitivity_index, GroupingValues,
 };
@@ -38,6 +40,7 @@ use conrod_view::import_sheet::{
     import_action_label, import_blocked_reason, policy_sentence, write_promise, writes_on_import,
     Folder, WriteTargets,
 };
+use conrod_view::import_wall::{Place, Wall};
 use conrod_view::preset_policy::{
     apply_overrides, default_summary, is_on, next_overrides, note_list, Summary,
 };
@@ -53,8 +56,10 @@ use conrod_view::workflow::{
 
 use crate::bridge::exec::Exec;
 use crate::bridge::EngineApi;
+use crate::prefs::Prefs;
+use crate::screens::import_wall::ImportWall;
 use crate::screens::policy_card;
-use crate::{App, ImportState};
+use crate::{App, ImportState, ImportWallState};
 
 /// React's `DEFAULT_GAP`: the burst gap the engine gets when nothing is stored.
 const DEFAULT_GAP: f64 = 1.5;
@@ -141,8 +146,10 @@ impl Draft {
         }
     }
 
-    fn blocked(&self) -> Option<String> {
-        import_blocked_reason(&self.folder, &self.found, self.busy, self.gap_ok())
+    /// Why there is nothing to press yet. `ticked` is how many photos would come
+    /// along, once that is known.
+    fn blocked(&self, ticked: Option<usize>) -> Option<String> {
+        import_blocked_reason(&self.folder, &self.found, ticked, self.busy, self.gap_ok())
     }
 
     /// "This album joins the queue (2 already waiting) and starts when this
@@ -166,8 +173,8 @@ impl Draft {
 
     /// The two words the sheet joins into its one footer line: why the primary
     /// is unavailable, then what pressing it will do to the queue.
-    fn foot_note(&self) -> String {
-        let reason = self.blocked().unwrap_or_default();
+    fn foot_note(&self, ticked: Option<usize>) -> String {
+        let reason = self.blocked(ticked).unwrap_or_default();
         let note = self.queue_note();
         match (reason.is_empty(), note.is_empty()) {
             (true, true) => String::new(),
@@ -188,10 +195,33 @@ fn installed() -> Option<Rc<ImportCtl>> {
     INSTALLED.with(|slot| slot.borrow().clone())
 }
 
+/// Some of the wall's pictures are ready.
+pub(super) fn pictures_landed() {
+    if let Some(ctl) = installed() {
+        ctl.wall.drain();
+    }
+}
+
+/// Other photos would come along than before.
+pub(super) fn ticks_changed() {
+    if let Some(ctl) = installed() {
+        ctl.sync_foot();
+    }
+}
+
+/// A folder was picked in the list beside the wall.
+pub(super) fn choose(folder: &str) {
+    if let Some(ctl) = installed() {
+        ctl.edit_folder(folder);
+    }
+}
+
 /// What the sheet draws, and the engine when one is there to ask.
 struct ImportCtl {
     app: slint::Weak<App>,
     draft: RefCell<Draft>,
+    /// The photos of the folder.
+    wall: Rc<ImportWall>,
     exec: Option<Exec>,
     /// The window's own native pickers, called on this thread the moment
     /// their button is pressed — never queued on the command pool behind
@@ -210,7 +240,7 @@ struct ImportCtl {
 }
 
 pub fn install(app: &App, engine: Option<Arc<dyn EngineApi>>, sample: bool, state: Option<&str>) {
-    install_adopting(app, engine, sample, state, None);
+    install_adopting(app, engine, sample, state, None, None);
 }
 
 /// [`install`], reading the settings from the bootstrap the window already
@@ -222,13 +252,14 @@ pub fn install_adopting(
     sample: bool,
     state: Option<&str>,
     adopt: Option<&crate::bridge::adoption::Adoption>,
+    prefs: Option<Rc<RefCell<Prefs>>>,
 ) {
-    let ctl = ImportCtl::new(app, engine, adopt);
+    let ctl = ImportCtl::new(app, engine, adopt, prefs);
     if sample {
         ctl.seed_sample_folder();
     }
-    // `--state advanced` is the React baseline with the Advanced block open and
-    // the body scrolled to its end.
+    // `--state advanced` is the sheet with the Advanced block open and the
+    // settings scrolled to their end.
     if state == Some("advanced") {
         let mut draft = ctl.draft.borrow_mut();
         draft.advanced_open = true;
@@ -258,7 +289,7 @@ pub fn drop_folder(app: &App, folder: &str) {
             let state = app.global::<ImportState>();
             state.set_folder(folder.into());
             if state.get_album().is_empty() {
-                state.set_album(filename(folder).into());
+                state.set_album(folder_name(folder).into());
             }
         }
     }
@@ -290,6 +321,7 @@ impl ImportCtl {
         app: &App,
         engine: Option<Arc<dyn EngineApi>>,
         adopt: Option<&crate::bridge::adoption::Adoption>,
+        prefs: Option<Rc<RefCell<Prefs>>>,
     ) -> Rc<ImportCtl> {
         let boot = adopt.map(|adopt| adopt.bootstrap.clone()).or_else(|| {
             engine
@@ -357,6 +389,7 @@ impl ImportCtl {
         Rc::new(ImportCtl {
             app: app.as_weak(),
             draft: RefCell::new(draft),
+            wall: ImportWall::new(app, prefs),
             exec: engine.map(Exec::new),
             pick_folder: RefCell::new(Rc::new(crate::dialogs::pick_folder)),
             pick_entry_file: RefCell::new(Rc::new(|| {
@@ -374,7 +407,7 @@ impl ImportCtl {
     fn seed_sample_folder(&self) {
         let mut draft = self.draft.borrow_mut();
         draft.folder = sample_folder();
-        draft.album = filename(&draft.folder).to_string();
+        draft.album = folder_name(&draft.folder).to_string();
         draft.album_follows = true;
     }
 
@@ -452,10 +485,9 @@ impl ImportCtl {
         state.set_write_xmp(draft.write_xmp);
         state.set_write_promise(write_promise(Some(&draft.targets())).into());
 
-        // The Advanced block: the fold, its three fields, and the entry list
-        // only while the shoot type reads numbers.
+        // The Advanced block: the fold, its two fields, and the entry list only
+        // while the shoot type reads numbers.
         state.set_advanced(draft.advanced_open);
-        state.set_subfolders(draft.recursive);
         state.set_burst_gap(draft.burst_gap as f32);
         state.set_grouping_stacks(draft.grouping.stacks);
         state.set_grouping_sensitivity(sensitivity_index(Some(draft.grouping.sensitivity)));
@@ -466,11 +498,41 @@ impl ImportCtl {
         state.set_entries_available(is_on(&draft.summary, "numbers"));
         state.set_entries_label(draft.entries.clone().into());
 
-        state.set_folder_line(draft.found.line().into());
-        state.set_folder_bad(draft.found.nothing_to_import());
-        state.set_blocked_reason(draft.blocked().unwrap_or_default().into());
-        state.set_foot_note(draft.foot_note().into());
-        let photos = draft.found.fresh().map(|photos| photos as f64);
+        state.set_subfolders(draft.recursive);
+        // While the folder is read again the switch stays as it was.
+        if draft.found != Folder::Counting {
+            state.set_has_subfolders(!draft.recursive || self.wall.has_subfolders());
+        }
+        state.set_joins(draft.found.joins().unwrap_or_default().into());
+        let wall = app.global::<ImportWallState>();
+        let words = draft.found.no_wall();
+        let wall_state = match &draft.found {
+            _ if words.is_none() => "",
+            Folder::Unknown => "none",
+            Folder::Counting => "looking",
+            _ => "nothing",
+        };
+        wall.set_state(wall_state.into());
+        let (title, text) = words.unwrap_or_default();
+        wall.set_state_title(title.into());
+        wall.set_state_text(text.into());
+        drop(draft);
+        self.sync_foot();
+    }
+
+    /// The footer: how many photos come along, and why none can.
+    fn sync_foot(&self) {
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        let state = app.global::<ImportState>();
+        let draft = self.draft.borrow();
+        let ticked = self.wall.ticked();
+        state.set_blocked_reason(draft.blocked(ticked).unwrap_or_default().into());
+        state.set_foot_note(draft.foot_note(ticked).into());
+        let photos = ticked
+            .map(|photos| photos as f64)
+            .or(draft.found.fresh().map(|photos| photos as f64));
         state.set_action_label(import_action_label(photos, draft.scanning).into());
         state.set_busy(draft.busy);
     }
@@ -481,6 +543,16 @@ impl ImportCtl {
         let app = ctl.app.upgrade().expect("the window is open");
         let state = app.global::<ImportState>();
 
+        ctl.wall.wire();
+        {
+            let ctl = ctl.clone();
+            app.global::<ImportWallState>().on_shown(move |on| {
+                ctl.wall.set_shown(on);
+                if on {
+                    ctl.ask_places();
+                }
+            });
+        }
         {
             let ctl = ctl.clone();
             state.on_folder_edited(move |words| ctl.edit_folder(words.as_str()));
@@ -691,13 +763,13 @@ impl ImportCtl {
     fn edit_folder(&self, words: &str) {
         let mut draft = self.draft.borrow_mut();
         let following = draft.album_follows
-            && (draft.album.is_empty() || draft.album == filename(&draft.folder));
+            && (draft.album.is_empty() || draft.album == folder_name(&draft.folder));
         draft.folder = words.to_string();
         if following {
             draft.album = if draft.folder.is_empty() {
                 String::new()
             } else {
-                filename(&draft.folder).to_string()
+                folder_name(&draft.folder).to_string()
             };
         }
         drop(draft);
@@ -710,12 +782,11 @@ impl ImportCtl {
         let look = self.looks.get() + 1;
         self.looks.set(look);
         self.look_timer.stop();
-        let mut draft = self.draft.borrow_mut();
-        if self.exec.is_none() || draft.folder.trim().is_empty() {
-            draft.found = Folder::Unknown;
+        if self.exec.is_none() || self.draft.borrow().folder.trim().is_empty() {
+            self.set_found(Folder::Unknown, false);
             return;
         }
-        draft.found = Folder::Counting;
+        self.set_found(Folder::Counting, false);
         self.look_timer
             .start(slint::TimerMode::SingleShot, LOOK_AFTER, move || {
                 if let Some(ctl) = installed() {
@@ -728,14 +799,60 @@ impl ImportCtl {
         let (Some(exec), Some(app)) = (&self.exec, self.app.upgrade()) else {
             return;
         };
-        let args = {
+        let (folder, recursive) = {
             let draft = self.draft.borrow();
-            json!({ "root": draft.folder.trim(), "recursive": draft.recursive })
+            (draft.folder.trim().to_string(), draft.recursive)
         };
-        exec.call(&app, "folder_photos", args, move |_app, reply| {
+        let landed = move |found: Folder, slow: bool| {
             if let Some(ctl) = installed().filter(|ctl| ctl.looks.get() == look) {
-                ctl.draft.borrow_mut().found = folder_of(reply);
+                ctl.set_found(found, slow);
                 ctl.sync();
+            }
+        };
+        exec.run_or(
+            &app,
+            move |engine| {
+                let args = json!({ "root": folder, "recursive": recursive });
+                let found = folder_of(engine.call("folder_photos", args));
+                (found, drive::classify(Path::new(&folder)).gentle())
+            },
+            move |_app, (found, slow)| landed(found, slow),
+            move |_app| landed(Folder::Unread, false),
+        );
+    }
+
+    /// What is in the folder, as far as it is known: the wall shows its photos,
+    /// all of them ticked.
+    fn set_found(&self, mut found: Folder, slow: bool) {
+        let mut root = PathBuf::from(self.draft.borrow().folder.trim());
+        let mut photos = Wall::default();
+        if let Folder::Read(found) = &mut found {
+            if !found.root.is_empty() {
+                root = PathBuf::from(&found.root);
+            }
+            let name = folder_name(&self.draft.borrow().folder).to_string();
+            photos = match std::mem::take(&mut found.folders) {
+                folders if folders.is_empty() => photos,
+                folders => Wall::new(&name, folders),
+            };
+        }
+        self.draft.borrow_mut().found = found;
+        self.wall.show(photos, root, slow);
+    }
+
+    /// Ask for the folders beside the library's albums: where the rest of a
+    /// shoot usually is.
+    fn ask_places(&self) {
+        let (Some(exec), Some(app)) = (&self.exec, self.app.upgrade()) else {
+            return;
+        };
+        exec.call(&app, "import_places", json!({}), |_app, reply| {
+            let places = reply
+                .ok()
+                .and_then(|reply| reply.get("places").cloned())
+                .and_then(|places| serde_json::from_value::<Vec<Place>>(places).ok());
+            if let (Some(ctl), Some(places)) = (installed(), places) {
+                ctl.wall.set_places(places);
             }
         });
     }
@@ -853,12 +970,12 @@ impl ImportCtl {
     /// as `startScan` sent them; then the sheet closes.
     fn start(&self) {
         let mut draft = self.draft.borrow_mut();
-        if draft.blocked().is_some() {
+        if draft.blocked(self.wall.ticked()).is_some() {
             return;
         }
         draft.busy = true;
         let label = if draft.album.trim().is_empty() {
-            filename(&draft.folder).to_string()
+            folder_name(&draft.folder).to_string()
         } else {
             draft.album.trim().to_string()
         };
@@ -889,7 +1006,13 @@ impl ImportCtl {
         if draft.strictness_touched {
             args["blurStrictness"] = json!(draft.strictness());
         }
+        let left_out = self.wall.left_out();
+        if !left_out.is_empty() {
+            args["leaveOut"] = json!(left_out);
+        }
         drop(draft);
+        // The drive is the scan's from here on.
+        self.wall.rest();
         self.sync();
         let Some(app) = self.app.upgrade() else {
             return;
@@ -929,6 +1052,11 @@ impl ImportCtl {
             }
         }
     }
+}
+
+/// A folder's own name, however its path was typed.
+fn folder_name(path: &str) -> &str {
+    filename(path.trim().trim_end_matches(['/', '\\']))
 }
 
 fn folder_of(reply: anyhow::Result<Value>) -> Folder {
@@ -1114,10 +1242,11 @@ mod tests {
     fn import_button(app: &App) -> i_slint_backend_testing::ElementHandle {
         use i_slint_backend_testing::{AccessibleRole, ElementRoot};
         use std::ops::ControlFlow;
+        let words = app.global::<ImportState>().get_action_label();
         let mut found = None;
         app.root_element().visit_descendants(|element| {
             if element.accessible_role() == Some(AccessibleRole::Button)
-                && element.accessible_label().as_deref() == Some("Import photos")
+                && element.accessible_label().as_ref() == Some(&words)
             {
                 found = Some(element.clone());
                 return ControlFlow::Break(());
@@ -1275,56 +1404,315 @@ mod tests {
         assert!(state.get_write_xmp());
     }
 
-    /// The sheet over an engine, with a folder in it that was looked into.
-    fn looked_into(photos: u64, fresh: u64) -> (App, Rc<ImportCtl>) {
-        let (app, _stub) = page_engine(None);
-        let ctl = installed().unwrap();
-        ctl.edit_folder("/photos/2026/12/Bathurst 108");
-        assert_eq!(app.global::<ImportState>().get_folder_line(), "Counting photos…");
-        ctl.draft.borrow_mut().found =
-            folder_of(Ok(json!({ "photos": photos, "fresh": fresh, "album": null })));
+    const DAY: &str = "/photos/2026/12/Bathurst 108";
+
+    /// What the engine says of a folder. A photo whose name ends in `*` is in
+    /// the library already.
+    fn reply(root: &str, folders: &[(&str, &[&str])], album: Option<&str>) -> Value {
+        let names = || folders.iter().flat_map(|(_, names)| names.iter());
+        let photo = |name: &&str| {
+            json!({ "name": name.trim_end_matches('*'), "known": name.ends_with('*') })
+        };
+        let folders: Vec<Value> = folders
+            .iter()
+            .map(|(path, names)| {
+                json!({ "path": path, "photos": names.iter().map(photo).collect::<Vec<_>>() })
+            })
+            .collect();
+        json!({
+            "root": root,
+            "photos": names().count(),
+            "fresh": names().filter(|name| !name.ends_with('*')).count(),
+            "album": album,
+            "folders": folders,
+        })
+    }
+
+    fn land(app: &App, ctl: &ImportCtl, reply: anyhow::Result<Value>) {
+        ctl.set_found(folder_of(reply), false);
         ctl.sync();
-        settle(&app);
-        (app, ctl)
+        settle(app);
+    }
+
+    /// The sheet over an engine, with a folder in it that was looked into.
+    fn looked_into(folders: &[(&str, &[&str])]) -> (App, Rc<ImportCtl>, Arc<Stub>) {
+        let (app, stub) = page_engine(None);
+        let ctl = installed().unwrap();
+        ctl.wall.set_shown(true);
+        ctl.edit_folder(DAY);
+        land(&app, &ctl, Ok(reply(DAY, folders, None)));
+        (app, ctl, stub)
+    }
+
+    const THREE: &[(&str, &[&str])] = &[("", &["1.CR3", "2.CR3", "3.CR3"])];
+    const DEEP: &[(&str, &[&str])] = &[
+        ("", &["1.CR3", "2.CR3"]),
+        ("card b/100EOS", &["3.CR3", "4.CR3", "5.CR3"]),
+    ];
+
+    /// The names of the photos on the wall, those with a tick first.
+    fn on_the_wall(app: &App) -> (Vec<String>, Vec<String>) {
+        let tiles = app.global::<ImportWallState>().get_tiles();
+        let mut tiles: Vec<_> = tiles.iter().filter(|tile| tile.row >= 0).collect();
+        tiles.sort_by_key(|tile| tile.row);
+        let names = |ticked: bool| {
+            let some = tiles.iter().filter(|tile| tile.ticked == ticked);
+            some.map(|tile| tile.name.to_string()).collect()
+        };
+        (names(true), names(false))
     }
 
     #[test]
-    fn the_sheet_says_how_many_photos_are_in_the_folder_before_the_import() {
-        let (app, ctl) = looked_into(412, 412);
+    fn the_sheet_says_what_is_in_the_folder_before_the_import() {
+        let (app, ctl, _) = looked_into(THREE);
         let state = app.global::<ImportState>();
-        assert_eq!(state.get_folder_line(), "412 photos");
-        assert_eq!(state.get_action_label(), "Import 412 photos");
+        let wall = app.global::<ImportWallState>();
+        assert_eq!(wall.get_state(), "");
+        assert_eq!(wall.get_line(), "3 photos");
+        assert_eq!(on_the_wall(&app).0, ["1.CR3", "2.CR3", "3.CR3"]);
+        assert_eq!(state.get_action_label(), "Import 3 photos");
 
-        // A folder that is in the library already has nothing to import.
-        ctl.draft.borrow_mut().found = folder_of(Ok(json!({ "photos": 412, "fresh": 0 })));
-        ctl.sync();
-        assert!(state.get_folder_bad());
-        assert_eq!(state.get_blocked_reason(), "Nothing new to import.");
-        ctl.draft.borrow_mut().found = folder_of(Err(anyhow::anyhow!("gone")));
-        ctl.sync();
-        assert_eq!(state.get_folder_line(), "This folder cannot be opened.");
-
-        // Another folder is another question.
-        ctl.edit_folder("");
-        assert_eq!(state.get_folder_line(), "");
+        // Another folder is another question, and it takes a moment.
+        ctl.edit_folder("/photos/2026/12/Elsewhere");
+        settle(&app);
+        assert_eq!(wall.get_state(), "looking");
+        assert_eq!(wall.get_state_title(), "Looking for photos…");
+        assert_eq!(on_the_wall(&app).0.len(), 0, "the last folder's are gone");
         assert_eq!(state.get_action_label(), "Import photos");
+        assert_eq!(state.get_blocked_reason(), "", "a slow drive holds nobody up");
+
+        land(&app, &ctl, Err(anyhow::anyhow!("gone")));
+        assert_eq!(wall.get_state(), "nothing");
+        assert_eq!(wall.get_state_title(), "This folder cannot be opened");
+        assert_eq!(state.get_blocked_reason(), "Nothing new to import.");
+        land(&app, &ctl, Ok(reply(DAY, &[], None)));
+        assert_eq!(wall.get_state_title(), "No photos in this folder");
+
+        ctl.edit_folder("");
+        assert_eq!(wall.get_state(), "none");
+        assert_eq!(wall.get_state_title(), "Choose a folder to see its photos");
+        assert_eq!(state.get_blocked_reason(), "Choose a folder to import.");
+    }
+
+    #[test]
+    fn a_photo_without_its_tick_stays_out_of_the_import() {
+        let (app, _ctl, stub) = looked_into(DEEP);
+        let state = app.global::<ImportState>();
+        let wall = app.global::<ImportWallState>();
+        click_label(&app, "2.CR3");
+        assert_eq!(on_the_wall(&app).1, ["2.CR3"]);
+        assert_eq!(wall.get_line(), "4 of 5 selected");
+        assert_eq!(state.get_action_label(), "Import 4 photos");
+        // The keys go on from the photo that was pressed: right, right, Space.
+        key(&app, Key::RightArrow);
+        key(&app, Key::RightArrow);
+        type_words(&app, " ");
+        assert_eq!(on_the_wall(&app).1, ["2.CR3", "4.CR3"]);
+
+        // With some of them ticked it ticks the rest, then it takes them all off.
+        click_label(&app, "Select all");
+        assert_eq!(state.get_action_label(), "Import 5 photos");
+        click_label(&app, "Select all");
+        assert_eq!(state.get_blocked_reason(), "Select the photos to import.");
+        assert_eq!(import_button(&app).accessible_enabled(), Some(false));
+        click_label(&app, "Select all");
+
+        click_label(&app, "1.CR3");
+        click_label(&app, "5.CR3");
+        click_element(&app, &import_button(&app));
+        let calls = wait_for(&stub, "scan");
+        let (_, args) = calls.iter().find(|(name, _)| name == "scan").unwrap();
+        assert_eq!(args["leaveOut"], json!(["1.CR3", "card b/100EOS/5.CR3"]));
+    }
+
+    #[test]
+    fn the_folders_inside_it_can_be_looked_at_and_left_out_one_by_one() {
+        let (app, _ctl, _) = looked_into(DEEP);
+        let state = app.global::<ImportState>();
+        let rows = || -> Vec<String> {
+            let rows = app.global::<ImportWallState>().get_folders();
+            rows.iter().map(|row| format!("{} {}", row.name, row.photos)).collect()
+        };
+        assert_eq!(rows(), ["Bathurst 108 5", "card b/100EOS 3"]);
+        click_label(&app, "card b/100EOS");
+        assert_eq!(on_the_wall(&app).0, ["3.CR3", "4.CR3", "5.CR3"]);
+        click_label(&app, "Import card b/100EOS");
+        assert_eq!(on_the_wall(&app).1.len(), 3);
+        assert_eq!(state.get_action_label(), "Import 2 photos");
+        // The list is one stop for the keys.
+        key(&app, Key::UpArrow);
+        key(&app, Key::Return);
+        assert_eq!(on_the_wall(&app).0, ["1.CR3", "2.CR3"], "the whole folder again");
+        assert_eq!(on_the_wall(&app).1.len(), 3);
+    }
+
+    #[test]
+    fn a_folder_beside_an_album_is_a_click_away() {
+        let (app, ctl, _) = looked_into(THREE);
+        let place = |name: &str| Place {
+            path: format!("/photos/2026/12/{name}"),
+            name: name.into(),
+            within: "/photos/2026/12".into(),
+        };
+        ctl.wall.set_places(vec![place("Bathurst 108"), place("Bathurst 109")]);
+        settle(&app);
+        let rows = || -> Vec<String> {
+            let rows = app.global::<ImportWallState>().get_folders();
+            rows.iter().map(|row| row.name.to_string()).collect()
+        };
+        assert_eq!(rows(), ["2026/12", "Bathurst 108", "Bathurst 109"]);
+        assert_eq!(
+            app.global::<ImportWallState>().get_folders().row_data(1).unwrap().photos,
+            "3",
+            "the chosen one opens where it stands"
+        );
+        click_label(&app, "Bathurst 109");
+        let state = app.global::<ImportState>();
+        assert_eq!(state.get_folder(), "/photos/2026/12/Bathurst 109");
+        assert_eq!(state.get_album(), "Bathurst 109");
+        assert_eq!(rows(), ["2026/12", "Bathurst 108", "Bathurst 109"], "nothing moves");
+        let row = app.global::<ImportWallState>().get_folders().row_data(2).unwrap();
+        assert!(row.current && !row.boxed, "it is being looked into");
+    }
+
+    #[test]
+    fn a_folder_that_is_an_album_takes_only_its_new_photos() {
+        let (app, ctl, _) = looked_into(THREE);
+        let state = app.global::<ImportState>();
+        assert!(at(&app, "Album name").is_some());
+        let some = [("", &["1.CR3*", "2.CR3", "3.CR3*"][..])];
+        land(&app, &ctl, Ok(reply(DAY, &some, Some("Bathurst"))));
+        assert!(state.get_joins().starts_with("This folder is the album “Bathurst” already."));
+        assert!(at(&app, "Album name").is_none(), "its settings are its own");
+        assert_eq!(on_the_wall(&app).0, ["2.CR3"], "the new ones are shown first");
+        assert_eq!(state.get_action_label(), "Import 1 photo");
+        app.global::<ImportWallState>().invoke_filter_picked("all".into());
+        settle(&app);
+        assert_eq!(on_the_wall(&app).1, ["1.CR3", "3.CR3"]);
+        click_label(&app, "1.CR3");
+        assert_eq!(on_the_wall(&app).0, ["2.CR3"], "it cannot come along twice");
+
+        let all = [("", &["1.CR3*"][..])];
+        land(&app, &ctl, Ok(reply(DAY, &all, Some("Bathurst"))));
+        assert_eq!(on_the_wall(&app).1, ["1.CR3"]);
+        assert_eq!(state.get_blocked_reason(), "Nothing new to import.");
+    }
+
+    #[test]
+    fn the_photos_are_seen_small_on_the_wall_and_large_on_their_own() {
+        let _serial = crate::images::test_serial();
+        let dir = std::env::temp_dir().join(format!("conrod-import-wall-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, width) in [("1.jpg", 1800), ("2.jpg", 600)] {
+            image::RgbImage::from_pixel(width, 400, image::Rgb([40, 180, 90]))
+                .save_with_format(dir.join(name), image::ImageFormat::Jpeg)
+                .unwrap();
+        }
+        std::fs::write(dir.join("3.jpg"), b"not a picture").unwrap();
+        let (app, ctl, _) = looked_into(THREE);
+        let folder = dir.to_string_lossy().into_owned();
+        ctl.edit_folder(&folder);
+        let names = [("", &["1.jpg", "2.jpg", "3.jpg"][..])];
+        land(&app, &ctl, Ok(reply(&folder, &names, None)));
+        let wall = app.global::<ImportWallState>();
+        let tile = |row: usize| wall.get_tiles().row_data(row).unwrap();
+        let wait = |done: &dyn Fn() -> bool| {
+            let limit = Instant::now() + Duration::from_secs(20);
+            while !done() {
+                assert!(Instant::now() < limit, "the pictures never came");
+                ctl.wall.drain();
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        wait(&|| tile(0).landed && tile(1).landed && tile(2).failed);
+        assert!(tile(0).picture.size().width < 1000, "no larger than its tile needs");
+
+        // Enter shows the photo the keys are on; the arrows go on from there.
+        click_label(&app, "Look at 1.jpg");
+        key(&app, Key::Return);
+        assert_eq!((wall.get_look(), wall.get_look_place().as_str()), (0, "1 / 3"));
+        wait(&|| wall.get_look_picture().size().width == 1620);
+        key(&app, Key::RightArrow);
+        assert_eq!(wall.get_look_name(), "2.jpg");
+        wait(&|| wall.get_look_picture().size().width == 600);
+        type_words(&app, " ");
+        assert_eq!(on_the_wall(&app).1, ["2.jpg"]);
+        key(&app, Key::Escape);
+        assert_eq!(wall.get_look(), -1);
+        assert!(app.global::<ImportState>().get_open(), "only the photo went away");
+        assert_eq!(wall.get_cursor(), 1);
+        assert!(tile(0).landed);
+        key(&app, Key::Escape);
+        assert!(!app.global::<ImportState>().get_open());
+
+        // The sheet is down: it holds no pictures and reads none.
+        ctl.wall.set_shown(false);
+        assert_eq!(wall.get_tiles().row_count(), 0);
+        ctl.wall.set_shown(true);
+        assert_eq!(on_the_wall(&app).1, ["2.jpg"], "the ticks are kept");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_narrow_window_keeps_every_part_of_the_sheet() {
+        let (app, _ctl, _) = looked_into(DEEP);
+        assert!(at(&app, "Import card b/100EOS").is_some(), "the folders have a column");
+        app.window().set_size(LogicalSize::new(900.0, 620.0));
+        settle(&app);
+        assert!(at(&app, "Import card b/100EOS").is_none());
+        for label in [
+            "Folder", "Browse…", "Include subfolders", "Select all", "1.CR3",
+            "Album name", "Shoot type", "Cancel",
+        ] {
+            let (place, size) = at(&app, label).unwrap_or_else(|| panic!("no {label}"));
+            let (right, foot) = (place.x + size.width, place.y + size.height);
+            assert!(
+                place.x >= 0.0 && right <= 900.0 && place.y >= 40.0 && foot <= 620.0,
+                "{label} at {place:?}, {size:?}"
+            );
+        }
+        // The folders are a menu there.
+        app.global::<ImportWallState>().invoke_folder_named(1);
+        settle(&app);
+        assert_eq!(on_the_wall(&app).0, ["3.CR3", "4.CR3", "5.CR3"]);
+    }
+
+    #[test]
+    fn folders_inside_are_asked_about_only_where_there_are_any() {
+        let (app, ctl, _) = looked_into(THREE);
+        let state = app.global::<ImportState>();
+        assert!(at(&app, "Include subfolders").is_none());
+        land(&app, &ctl, Ok(reply(DAY, DEEP, None)));
+        click_label(&app, "Include subfolders");
+        assert!(!state.get_subfolders());
+        assert!(at(&app, "Include subfolders").is_some(), "it stays while the folder is read");
+        land(&app, &ctl, Ok(reply(DAY, THREE, None)));
+        assert!(at(&app, "Include subfolders").is_some(), "it can be turned on again");
     }
 
     #[test]
     fn a_refused_import_is_back_on_screen_and_a_started_one_leaves_an_empty_sheet() {
-        let (app, ctl) = looked_into(412, 412);
+        let (app, ctl, _) = looked_into(THREE);
         let state = app.global::<ImportState>();
         ctl.start();
         assert!(!state.get_open(), "the sheet goes with the press");
         ctl.started(&app, Err(anyhow::anyhow!("Could not open folder")));
         assert!(state.get_open());
-        assert_eq!(state.get_folder(), "/photos/2026/12/Bathurst 108");
+        assert_eq!(state.get_folder(), DAY);
         assert_eq!(state.get_blocked_reason(), "", "it can be tried again");
 
         ctl.start();
         ctl.started(&app, Ok(json!({ "jobId": 3 })));
         assert_eq!(state.get_folder(), "");
         assert_eq!(state.get_album(), "");
+    }
+
+    #[test]
+    fn a_folder_is_named_by_its_last_part_however_it_was_typed() {
+        assert_eq!(folder_name("/photos/Bathurst 108/"), "Bathurst 108");
+        assert_eq!(folder_name("D:\\Photos\\Friday\\"), "Friday");
+        assert_eq!(folder_name(" /photos/day "), "day");
+        assert_eq!(folder_name("/"), "");
     }
 
     #[test]
@@ -1456,12 +1844,11 @@ mod tests {
         let state = app.global::<ImportState>();
         assert!(!state.get_advanced());
         assert!(at(&app, "Advanced").is_some(), "the fold's summary");
-        assert!(at(&app, "Include subfolders").is_none());
+        assert!(at(&app, "Burst gap").is_none());
 
         click_label(&app, "Advanced");
         assert!(state.get_advanced());
         for label in [
-            "Include subfolders",
             "Burst gap",
             "Group photos into bursts",
             "Sensitivity",
@@ -1482,10 +1869,6 @@ mod tests {
         let state = app.global::<ImportState>();
         state.invoke_advanced_toggled(true);
         settle(&app);
-
-        assert!(state.get_subfolders());
-        click_label(&app, "Include subfolders");
-        assert!(!state.get_subfolders());
 
         assert_eq!(state.get_burst_gap(), 1.5);
         state.invoke_burst_gap_changed(2.0);
@@ -1514,7 +1897,7 @@ mod tests {
         // window, so the whole body is on it: the stacked fields made the
         // sheet taller than the test window, and Stack photos fell below.
         tall(&app);
-        for label in ["Include subfolders", "Burst gap", "Group photos into bursts"] {
+        for label in ["Burst gap", "Group photos into bursts"] {
             assert!(at(&app, label).is_some(), "no control named {label}");
         }
     }
@@ -1574,25 +1957,25 @@ mod tests {
             Some(PathBuf::from("/photos/2026/12/Bathurst 108")),
             None,
         );
-        let before = stub.calls.lock().unwrap().len();
+        // What the sheet asks of its own accord as it comes up.
+        let asked = || -> Vec<String> {
+            let calls = stub.calls.lock().unwrap();
+            let names = calls.iter().map(|(name, _)| name.clone());
+            names.filter(|name| !["bootstrap", "import_places"].contains(&name.as_str())).collect()
+        };
 
         click_label(&app, "Browse…");
         // The press itself only raises the busy words: the dialog opens
         // one turn later, and nothing has reached the engine.
         assert!(state.get_picking_folder());
-        assert_eq!(stub.calls.lock().unwrap().len(), before);
+        assert!(asked().is_empty());
 
         i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(10));
         settle(&app);
         assert!(!state.get_picking_folder(), "the busy words clear");
         assert_eq!(state.get_folder(), "/photos/2026/12/Bathurst 108");
         assert_eq!(state.get_album(), "Bathurst 108");
-        assert_eq!(
-            stub.calls.lock().unwrap().len(),
-            before,
-            "Browse never touches the command pool: {:?}",
-            stub.calls.lock().unwrap()
-        );
+        assert!(asked().is_empty(), "Browse never touches the command pool: {:?}", asked());
     }
 
     #[test]

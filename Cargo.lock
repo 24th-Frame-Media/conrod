@@ -1156,6 +1156,7 @@ dependencies = [
  "cargo-packager-updater",
  "conrod-core",
  "conrod-engine",
+ "conrod-io",
  "conrod-view",
  "conrod-vision",
  "crossbeam-channel",

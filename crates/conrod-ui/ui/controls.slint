@@ -4020,6 +4020,9 @@ export component Sheet inherits Rectangle {
     in property <bool> inline: false;
     in property <string> title;
     in property <length> sheet-width: 520px;
+    /// For a sheet that is laid out in the room it has instead of being as tall
+    /// as its words: how tall it may get.
+    in property <length> sheet-height: 0px;
     in property <string> confirm-text;
     in property <string> cancel-text;
     /// Whether the header carries the close cross. A sheet with a Cancel
@@ -4148,7 +4151,8 @@ export component Sheet inherits Rectangle {
             : root.top + max(Theme.space-5, root.seat < 0px ? (root.room - self.height) / 2
                 : min(root.seat, root.room - self.height - Theme.space-5));
         width: root.inline ? root.width - 2 * Theme.space-1 : min(root.sheet-width, root.width - 2 * Theme.space-5);
-        height: root.inline ? min(outer.preferred-height, root.height - 2 * Theme.space-1) : min(outer.preferred-height, root.height - root.top - 2 * Theme.space-5);
+        height: root.inline ? min(outer.preferred-height, root.height - 2 * Theme.space-1)
+            : min(root.sheet-height > 0px ? root.sheet-height : outer.preferred-height, root.height - root.top - 2 * Theme.space-5);
         background: Theme.sheet;
         border-radius: Theme.radius-lg;
         border-width: 1px;
@@ -4233,6 +4237,7 @@ export component Sheet inherits Rectangle {
                 content-height: body.preferred-height;
                 content-width: self.visible-width;
                 body := VerticalLayout {
+                    y: 0px;
                     width: body-scroll.visible-width;
                     // At least its own length: a body longer than the
                     // viewport scrolls instead of squeezing its rows (a card

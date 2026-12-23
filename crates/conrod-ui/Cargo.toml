@@ -46,6 +46,7 @@ template = "../../packaging/windows/installer.nsi"
 [dependencies]
 conrod-core = { path = "../conrod-core" }
 conrod-engine = { path = "../conrod-engine" }
+conrod-io = { path = "../conrod-io" }
 conrod-vision = { path = "../conrod-vision" }
 conrod-view = { path = "../conrod-view" }
 anyhow = "1"

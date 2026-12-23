@@ -15,7 +15,7 @@
 //! touches the real engine or the database.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -2686,7 +2686,27 @@ impl EngineApi for Mock {
             "import_known_file" => json!({ "written": 1 }),
             "export_known_file" => Value::Null,
             "export_known" => json!("plate,make,model\nABC123,Ford,Falcon\n"),
-            "folder_photos" => json!({ "photos": 1284, "fresh": 1284, "album": null }),
+            // The pictures the mock paints stand in for the photos of a folder.
+            "folder_photos" => {
+                let some = inner.db.frames.iter().take(180);
+                let ids: Vec<i64> = some.filter_map(|frame| frame["id"].as_i64()).collect();
+                let folder = ids.first().map(|id| PathBuf::from(self.images.thumb(*id)));
+                let root = folder.as_deref().and_then(Path::parent).unwrap_or(Path::new("/"));
+                let photos: Vec<Value> = ids
+                    .iter()
+                    .map(|id| json!({ "name": format!("thumb-{id}.jpg"), "known": false }))
+                    .collect();
+                json!({
+                    "root": root.to_string_lossy(), "photos": ids.len(), "fresh": ids.len(),
+                    "album": null, "folders": [{ "path": "", "photos": photos }],
+                })
+            }
+            "import_places" => json!({ "places": [
+                { "path": "/home/photographer/Pictures/2026/12/Friday practice",
+                  "name": "Friday practice", "within": "/home/photographer/Pictures/2026/12" },
+                { "path": "/home/photographer/Pictures/2026/12/Sydney Dragway",
+                  "name": "Sydney Dragway", "within": "/home/photographer/Pictures/2026/12" },
+            ] }),
             "import_entries" => json!({ "count": 12 }),
             // The Import sheet's entry list goes through the same real dialog;
             // the mock answers with the engine's count, as the browser mock did.

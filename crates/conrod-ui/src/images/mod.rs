@@ -331,6 +331,35 @@ pub fn prepare_fit(
     }
 }
 
+/// A picture of a photo that is not in the library yet, out of the file itself:
+/// upright, at most `px` on the long edge.
+pub fn prepare_look(
+    path: &Path,
+    px: Option<u32>,
+    target: &MonitorProfile,
+    max_texture: u32,
+) -> Result<Picture, String> {
+    let look = conrod_io::raw::look(path)?;
+    let most = px.unwrap_or(max_texture) as usize;
+    let rgb = conrod_vision::imageops::Rgb::decode_jpeg_fit(&look.jpeg, most)?
+        .orient(look.orientation);
+    if rgb.width == 0 || rgb.height == 0 {
+        return Err(format!("{}: empty image", path.display()));
+    }
+    let (width, height) = (rgb.width as u32, rgb.height as u32);
+    Ok(finish(&look.jpeg, width, height, rgb.data, target, max_texture))
+}
+
+/// [`prepare`] for a file, read whole.
+pub fn prepare_file(
+    path: &Path,
+    px: Option<u32>,
+    target: &MonitorProfile,
+    max_texture: u32,
+) -> Result<Picture, String> {
+    prepare(&read(path)?, px, target, max_texture)
+}
+
 /// The pixels decoded from `bytes`, in the monitor's colours and within its
 /// largest texture.
 fn finish(

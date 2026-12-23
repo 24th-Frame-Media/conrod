@@ -905,6 +905,9 @@ fn run() -> Result<(), String> {
                             import_demo,
                             import_state.as_deref(),
                             adopt_reads.as_ref(),
+                            Some(std::rc::Rc::new(std::cell::RefCell::new(
+                                prefs::Prefs::in_root(&review_root),
+                            ))),
                         );
                         // The Shoot settings sheet, raised from Review's Shoot
                         // menu; its demo page (`--page shoot-settings`,

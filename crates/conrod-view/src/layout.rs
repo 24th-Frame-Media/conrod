@@ -398,8 +398,10 @@ pub const CELL_STEPS: [f64; 5] = [200.0, 240.0, 280.0, 340.0, 420.0];
 pub const BURST_CELL_STEPS: [f64; 5] = [120.0, 150.0, 200.0, 280.0, 400.0];
 pub const DEFAULT_CELL_ALBUMS: f64 = 280.0;
 pub const DEFAULT_CELL_BURSTS: f64 = 150.0;
+/// The Import sheet's wall, on Review's steps: photos to know a shoot by.
+pub const DEFAULT_CELL_IMPORT: f64 = 200.0;
 
-/// The slider's steps for one grid ("albums" or "bursts").
+/// The slider's steps for one grid ("albums", "bursts" or "import").
 pub fn cell_steps(kind: &str) -> &'static [f64; 5] {
     if kind == "albums" {
         &CELL_STEPS
@@ -408,12 +410,12 @@ pub fn cell_steps(kind: &str) -> &'static [f64; 5] {
     }
 }
 
-/// The default width of one grid ("albums" or "bursts").
+/// The default width of one grid ("albums", "bursts" or "import").
 pub fn default_cell(kind: &str) -> f64 {
-    if kind == "albums" {
-        DEFAULT_CELL_ALBUMS
-    } else {
-        DEFAULT_CELL_BURSTS
+    match kind {
+        "albums" => DEFAULT_CELL_ALBUMS,
+        "import" => DEFAULT_CELL_IMPORT,
+        _ => DEFAULT_CELL_BURSTS,
     }
 }
 
@@ -650,6 +652,7 @@ mod tests {
         assert_eq!(BURST_CELL_STEPS, [120.0, 150.0, 200.0, 280.0, 400.0]);
         assert_eq!(default_cell("albums"), 280.0);
         assert_eq!(default_cell("bursts"), 150.0);
+        assert_eq!(default_cell("import"), 200.0);
         assert_eq!(step_cell("albums", 340.0, 1.0), 420.0);
         assert_eq!(step_cell("albums", 420.0, 1.0), 420.0);
         assert_eq!(step_cell("albums", 200.0, -1.0), 200.0);
