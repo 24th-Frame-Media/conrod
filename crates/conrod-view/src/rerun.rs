@@ -113,6 +113,13 @@ pub fn any_rerun_running(operations: Option<&[String]>) -> bool {
         .any(|key| key.starts_with(&prefix))
 }
 
+/// Whether the album's cars are being put in groups again.
+pub fn grouping_cars(operations: &[String], job_id: i64) -> bool {
+    operations
+        .iter()
+        .any(|key| *key == format!("Grouping vehicles:{job_id}"))
+}
+
 /// The toast once a rerun finishes. The engine writes a plain count summary for
 /// every stage but identify; identify gets a short done line.
 pub fn rerun_done_text(stage: &str, detail: Option<&str>) -> String {
@@ -125,10 +132,10 @@ pub fn rerun_done_text(stage: &str, detail: Option<&str>) -> String {
 }
 
 /// The toast when a rerun starts (the work runs in the background).
-pub fn rerun_started_text(stage: &str) -> String {
+pub fn rerun_started_text(stage: &str, vehicles: bool) -> String {
     t(
         "{label} started. Progress in Activity.",
-        Some(&[("label", rerun_label(Some(stage), true))]),
+        Some(&[("label", rerun_label(Some(stage), vehicles))]),
         None,
     )
 }
@@ -208,6 +215,14 @@ mod tests {
     }
 
     #[test]
+    fn grouping_the_cars_is_told_apart_by_album() {
+        let ops = ["Grouping vehicles:5".to_string()];
+        assert!(grouping_cars(&ops, 5));
+        assert!(!grouping_cars(&ops, 55));
+        assert!(!grouping_cars(&[], 5));
+    }
+
+    #[test]
     fn only_one_rerun_at_a_time_any_rerun_anywhere_blocks_the_next() {
         assert!(any_rerun_running(Some(&["Rerunning detect:9".to_string()])));
         assert!(!any_rerun_running(Some(&[
@@ -248,7 +263,7 @@ mod tests {
     #[test]
     fn the_started_toast_names_the_stage_and_points_at_activity() {
         assert_eq!(
-            rerun_started_text("moments"),
+            rerun_started_text("moments", true),
             "Judge moments again started. Progress in Activity."
         );
     }

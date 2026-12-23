@@ -16,9 +16,9 @@
 // the useReview loop (optimistic marks, the save queue, undo). This tree only
 // lays them out and reports the presses; it decides nothing alone.
 
-import { ScrollBars, Theme } from "../theme.slint";
+import { Theme } from "../theme.slint";
 import {
-    Button, ButtonKind, EmptyState, Icon, Keycap, Loading, LoadingSize, Section, Skeleton, Slider,
+    Button, ButtonKind, EmptyState, Icon, Keycap, Loading, LoadingSize, Section, Skeleton, Slider, TipArea,
 } from "../controls.slint";
 import { ChromeKeys } from "../globals.slint";
 import { PhotoGrid } from "photo-grid.slint";
@@ -30,6 +30,7 @@ export struct FilterChip {
     id: string,
     label: string,
     count: int,
+    count-text: string,
     on: bool,
     hint: string,
     /// "" for a plain row, a colour id for the label dot.
@@ -45,6 +46,7 @@ export struct FacetRow {
     who: string,
     note: string,
     count: int,
+    count-text: string,
     on: bool,
     unsure: bool,
 }
@@ -157,7 +159,7 @@ component FilterChipRow inherits Rectangle {
     callback clicked();
     height: 28px;
     border-radius: Theme.radius-sm;
-    background: root.chip.on ? Theme.surface : (ta.has-hover ? Theme.hover : transparent);
+    background: root.chip.on ? Theme.raised : (ta.has-hover ? Theme.hover : transparent);
     border-width: root.square ? 1px : 0px;
     border-color: root.chip.on ? Theme.accent.with-alpha(0.60) : Theme.border;
     accessible-role: button;
@@ -171,25 +173,31 @@ component FilterChipRow inherits Rectangle {
         // The square star chips are a third of the pane wide: their words
         // ("1+", a star, the count) need the tighter padding React's
         // `.side-chip` takes, or the label elides to nothing.
-        padding-left: root.square ? 4px : 6px;
-        padding-right: root.square ? 4px : 6px;
-        spacing: root.square ? 2px : Theme.space-1;
-        alignment: root.square ? center : start;
+        padding-left: root.square ? 4px : Theme.space-2;
+        padding-right: root.square ? 4px : Theme.space-2;
+        spacing: root.square ? 2px : Theme.space-2;
+        alignment: root.square ? center : stretch;
         cross-axis-alignment: center;
-        if root.chip.dot != "": Rectangle {
-            width: 8px;
+        // The column of the icons and dots, kept by every row.
+        if !root.square: Rectangle {
+            width: 16px;
             height: 8px;
-            border-radius: 4px;
-            background: root.chip.dot == "blue" ? Theme.label-blue
-                : root.chip.dot == "red" ? Theme.label-red
-                : root.chip.dot == "yellow" ? Theme.label-yellow
-                : root.chip.dot == "green" ? Theme.label-green
-                : Theme.label-purple;
+            if root.chip.dot != "": Rectangle {
+                width: 8px;
+                height: 8px;
+                border-radius: 4px;
+                background: root.chip.dot == "blue" ? Theme.label-blue
+                    : root.chip.dot == "red" ? Theme.label-red
+                    : root.chip.dot == "yellow" ? Theme.label-yellow
+                    : root.chip.dot == "green" ? Theme.label-green
+                    : Theme.label-purple;
+            }
         }
         Text {
             accessible-role: none;
             text: root.chip.label;
-            color: root.chip.on ? Theme.text : Theme.text-secondary;
+            color: root.chip.on ? Theme.text
+                : root.chip.count == 0 ? Theme.text-muted : Theme.text-secondary;
             font-size: root.square ? Theme.font-xs : Theme.font-sm;
             vertical-alignment: center;
             overflow: root.square ? clip : elide;
@@ -204,13 +212,14 @@ component FilterChipRow inherits Rectangle {
         }
         Text {
             accessible-role: none;
-            text: root.chip.count + "";
+            text: root.chip.count-text;
             color: Theme.text-muted;
             font-size: Theme.font-xs;
             vertical-alignment: center;
         }
     }
-    ta := TouchArea {
+    ta := TipArea {
+        words: root.chip.hint;
         enabled: root.enabled;
         mouse-cursor: MouseCursor.pointer;
         clicked => { ChromeKeys.to-wall(); root.clicked(); }
@@ -222,9 +231,9 @@ component FilterChipRow inherits Rectangle {
 component FacetValueRow inherits Rectangle {
     in property <FacetRow> entry;
     callback clicked();
-    height: 30px;
+    height: 28px;
     border-radius: Theme.radius-sm;
-    background: root.entry.on ? Theme.surface : (ta.has-hover ? Theme.hover : transparent);
+    background: root.entry.on ? Theme.raised : (ta.has-hover ? Theme.hover : transparent);
     accessible-role: button;
     accessible-label: root.entry.label;
     accessible-description: root.entry.note;
@@ -235,8 +244,11 @@ component FacetValueRow inherits Rectangle {
         padding-left: Theme.space-2;
         padding-right: Theme.space-2;
         spacing: Theme.space-2;
-        alignment: start;
         cross-axis-alignment: center;
+        Rectangle {
+            width: 16px;
+            height: 1px;
+        }
         Text {
             accessible-role: none;
             text: root.entry.label;
@@ -245,6 +257,7 @@ component FacetValueRow inherits Rectangle {
             font-weight: Theme.weight-medium;
             vertical-alignment: center;
             overflow: elide;
+            horizontal-stretch: root.entry.who == "" ? 1 : 0;
             min-width: 0px;
         }
         if root.entry.who != "": Text {
@@ -266,13 +279,14 @@ component FacetValueRow inherits Rectangle {
         }
         Text {
             accessible-role: none;
-            text: root.entry.count + "";
+            text: root.entry.count-text;
             color: Theme.text-muted;
             font-size: Theme.font-xs;
             vertical-alignment: center;
         }
     }
-    ta := TouchArea {
+    ta := TipArea {
+        words: root.entry.note;
         mouse-cursor: MouseCursor.pointer;
         clicked => { ChromeKeys.to-wall(); root.clicked(); }
     }
@@ -287,27 +301,24 @@ component FacetValueRow inherits Rectangle {
 export component ReviewFilters inherits Rectangle {
     background: transparent;
     height: ReviewBodyState.plate ? 8 * Theme.control-height : col.preferred-height;
-    /// The content's width: `app.slint`'s `side-scroll` already subtracts
-    /// the scroll gutter, so subtracting `ScrollBars.band` again here left
-    /// the filter boxes narrower than the album rows above them.
-    property <length> inner-w: root.width;
     if ReviewBodyState.plate: VerticalLayout {
         x: 0px;
         y: 0px;
-        width: root.inner-w;
+        width: root.width;
         padding: Theme.space-3;
         spacing: Theme.space-3;
         for n in 6: Skeleton {
             height: 12px;
-            width: root.inner-w * (n == 0 ? 0.5 : n == 3 ? 0.4 : 1.0) - 2 * Theme.space-3;
+            width: root.width * (n == 0 ? 0.5 : n == 3 ? 0.4 : 1.0) - 2 * Theme.space-3;
         }
     }
     col := VerticalLayout {
         visible: !ReviewBodyState.plate;
         x: 0px;
         y: 0px;
-        width: root.inner-w;
-        spacing: Theme.space-1;
+        width: root.width;
+        spacing: Theme.space-2;
+        padding-top: Theme.space-2;
         padding-bottom: Theme.space-4;
 
         Section {
@@ -330,11 +341,8 @@ export component ReviewFilters inherits Rectangle {
                 for chip in ReviewBodyState.star-options: FilterChipRow {
                     square: true;
                     chip: chip;
-                    // Three chips a row inside the pane's inner width,
-                    // less the section body's own side padding (12 px in
-                    // `Section`) and the two 2 px gaps: a fixed 72 px trio
-                    // put the third chip under the scroll band.
-                    width: max(52px, (root.inner-w - 16px) / 3);
+                    // Three chips a row, less the two gaps between them.
+                    width: max(52px, (root.width - 4px) / 3 - 0.1px);
                     clicked => { ReviewBodyState.filter-picked("stars", chip.id); }
                 }
             }
@@ -352,16 +360,20 @@ export component ReviewFilters inherits Rectangle {
 
         for group in ReviewBodyState.facet-sections: Section {
             title: group.title;
-            note: group.rows.length + "";
+            note: group.rows.length > 0 ? group.rows.length + "" : "";
             action: group.clear ? @tr("Clear") : "";
             collapsed: group.collapsed;
             body-spacing: 1px;
             action-clicked => { ReviewBodyState.facet-cleared(group.kind); }
-            if group.rows.length == 0: Text {
-                text: group.empty;
-                color: Theme.text-muted;
-                font-size: Theme.font-xs;
-                wrap: word-wrap;
+            if group.rows.length == 0: HorizontalLayout {
+                padding-left: 32px;
+                padding-right: Theme.space-2;
+                Text {
+                    text: group.empty;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-xs;
+                    wrap: word-wrap;
+                }
             }
             for entry in group.rows: FacetValueRow {
                 entry: entry;

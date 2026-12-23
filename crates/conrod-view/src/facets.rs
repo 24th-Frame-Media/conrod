@@ -7,21 +7,15 @@ use std::borrow::Borrow;
 use std::collections::HashMap;
 use std::hash::BuildHasher;
 
-use conrod_core::profile::{Lanes, Overrides, ShootPreset};
+use conrod_core::profile::Lanes;
 
 /// Every facet kind, in the order the sidebar lists them.
 pub const FACET_KINDS: [&str; 7] = [
     "number", "plate", "make", "team", "person", "subject", "moment",
 ];
 
-/// The summary rows a facet tab reads, resolved the way the engine resolves them.
-fn lanes(preset: &str, overrides: &Overrides) -> Lanes {
-    Lanes::resolve(ShootPreset::parse(preset), overrides)
-}
-
 /// Tabs a shoot may show, in order. An empty list means the sidebar has nothing to offer.
-pub fn facets_for(preset: &str, overrides: &Overrides) -> Vec<&'static str> {
-    let lanes = lanes(preset, overrides);
+pub fn facets_for(lanes: &Lanes) -> Vec<&'static str> {
     let wanted = [
         ("number", lanes.numbers),
         ("plate", lanes.plates),
@@ -53,12 +47,8 @@ where
 }
 
 /// `facets_for`, minus the tabs with no entries in this album.
-pub fn tabs_with_data(
-    preset: &str,
-    facets: &impl FacetSource,
-    overrides: &Overrides,
-) -> Vec<&'static str> {
-    facets_for(preset, overrides)
+pub fn tabs_with_data(lanes: &Lanes, facets: &impl FacetSource) -> Vec<&'static str> {
+    facets_for(lanes)
         .into_iter()
         .filter(|kind| facets.count(kind) > 0)
         .collect()
@@ -77,19 +67,21 @@ pub fn valid_tab<'a>(wanted: Option<&str>, tabs: &[&'a str]) -> Option<&'a str> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use conrod_core::profile::{Overrides, ShootPreset};
     use serde_json::json;
 
-    fn overrides(value: serde_json::Value) -> Overrides {
-        Overrides::from_map(value.as_object().unwrap())
+    fn lanes(id: &str, switches: serde_json::Value) -> Lanes {
+        let own = Overrides::from_map(switches.as_object().unwrap());
+        Lanes::resolve(ShootPreset::parse(id), &own)
     }
 
-    fn none() -> Overrides {
-        Overrides::default()
+    fn plain(id: &str) -> Lanes {
+        lanes(id, json!({}))
     }
 
     /// The people-and-vehicle tabs; moments have their own test below.
     fn people_facets(id: &str, switches: serde_json::Value) -> Vec<&'static str> {
-        facets_for(id, &overrides(switches))
+        facets_for(&lanes(id, switches))
             .into_iter()
             .filter(|kind| *kind != "moment")
             .collect()
@@ -210,15 +202,15 @@ mod tests {
         facets.insert("person", vec!["1"]);
         facets.insert("subject", vec!["horse"]);
         assert_eq!(
-            tabs_with_data("motorsport-burnouts", &facets, &none()),
+            tabs_with_data(&plain("motorsport-burnouts"), &facets),
             ["plate", "person"]
         );
         assert_eq!(
-            tabs_with_data("sport-rodeo", &facets, &none()),
+            tabs_with_data(&plain("sport-rodeo"), &facets),
             ["person", "subject"]
         );
-        assert!(tabs_with_data("portrait", &HashMap::<&str, Vec<&str>>::new(), &none()).is_empty());
-        assert!(tabs_with_data("landscape", &facets, &none()).is_empty());
+        assert!(tabs_with_data(&plain("portrait"), &HashMap::<&str, Vec<&str>>::new()).is_empty());
+        assert!(tabs_with_data(&plain("landscape"), &facets).is_empty());
     }
 
     #[test]
@@ -245,17 +237,16 @@ mod tests {
             "astro",
             "mix",
         ] {
-            assert!(facets_for(id, &none()).contains(&"moment"), "{id}");
+            assert!(facets_for(&plain(id)).contains(&"moment"), "{id}");
         }
         for id in ["property-listing", "property-report", "auto-dealer"] {
-            assert!(!facets_for(id, &none()).contains(&"moment"), "{id}");
+            assert!(!facets_for(&plain(id)).contains(&"moment"), "{id}");
         }
         assert!(
-            !facets_for("wedding", &overrides(json!({"moments_detect": false})))
-                .contains(&"moment")
+            !facets_for(&lanes("wedding", json!({"moments_detect": false}))).contains(&"moment")
         );
         assert_eq!(
-            facets_for("wedding", &none()).last().copied(),
+            facets_for(&plain("wedding")).last().copied(),
             Some("moment")
         );
     }

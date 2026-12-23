@@ -1602,7 +1602,7 @@ fn refresh_albums(app: &App, state: &mut ShellState, force: bool) {
     let _span = ui_trace::TraceSpan::new("refresh-albums", app);
     drain_albums(app, state);
     let now = Instant::now();
-    if !force {
+    if !force && !job_board::due() {
         if let Some(at) = state.albums_at {
             if now.duration_since(at) < Duration::from_millis(1500) {
                 return;
@@ -1613,6 +1613,7 @@ fn refresh_albums(app: &App, state: &mut ShellState, force: bool) {
         return;
     };
     if force {
+        job_board::read_started();
         // Invalidate any in-flight worker reply before reading fresh, so it
         // can never overwrite these rows when drained.
         state.albums_gen = state.albums_gen.wrapping_add(1);
@@ -1626,6 +1627,7 @@ fn refresh_albums(app: &App, state: &mut ShellState, force: bool) {
     if state.albums_inflight {
         return;
     }
+    job_board::read_started();
     dispatch_albums(state, engine, now);
 }
 

@@ -29,7 +29,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use conrod_core::moments::vocabulary as moments_vocabulary;
-use conrod_core::profile::{Lanes, ShootPreset};
+use conrod_core::profile::ShootPreset;
+use conrod_view::album::{album_lanes, album_palette, album_preset, album_setting};
 use conrod_view::composition::composition_labels;
 use conrod_view::decisions::{apply_decision, low_star_badge, stack_decision, KeepId, MarkValues};
 use conrod_view::i18n::{t, tn};
@@ -38,11 +39,10 @@ use conrod_view::inspector::{
     position_line, review_kind, shot_lines, star_source, ReviewKind,
 };
 use conrod_view::moments::{describe, lift_note, moments_of};
-use conrod_view::preset_policy;
 use conrod_view::review::{self, frame_excluded, frame_rejected, ReviewFrameFacts};
 use conrod_view::stacks::{self, Stack};
 use conrod_view::subjects::VEHICLES;
-use conrod_view::types::{Detection, Frame, Review};
+use conrod_view::types::{Detection, Frame, Job, Review};
 use conrod_view::wizard::WIZARD_GROUPS;
 use serde_json::{json, Value};
 use slint::{ComponentHandle, Image, Model, VecModel};
@@ -73,45 +73,12 @@ const THUMB_PX: f32 = 108.0;
 /// Maximum number of decoded burst thumbnail images retained in memory.
 const MAX_IMAGES: usize = 256;
 
-// ---- the album's own values (as `review_top` reads them) -------------------
-
-fn album_own(job: &Value, key: &str) -> Option<Value> {
-    job.get("settings_json")
-        .and_then(Value::as_str)
-        .and_then(|text| serde_json::from_str::<Value>(text).ok())
-        .and_then(|value| value.get(key).cloned())
-}
-
-/// React's `albumSetting`: the album's own value, else the global one.
-fn album_value(job: &Value, settings: &Value, key: &str) -> Option<Value> {
-    album_own(job, key).or_else(|| settings.get(key).cloned())
-}
-
-fn resolve_label_palette(
-    job: &Value,
-    settings: &Value,
-) -> conrod_view::side_filters::LabelPalette<'static> {
-    let resolve = |key: &str, default: &'static str| -> String {
-        album_value(job, settings, key)
-            .and_then(|value| value.as_str().map(str::to_string))
-            .unwrap_or_else(|| default.to_string())
-    };
-    let pick = resolve("pick_label", "Blue");
-    let high = resolve("high_star_label", "Green");
-    let mid = resolve("mid_star_label", "Yellow");
-    let low = resolve("low_star_label", "Red");
-    conrod_view::side_filters::LabelPalette::from_options(
-        Some(pick.as_str()),
-        Some(high.as_str()),
-        Some(mid.as_str()),
-        Some(low.as_str()),
-    )
-}
-
-fn preset_of(job: &Value, settings: &Value) -> String {
-    album_value(job, settings, "scan_profile")
-        .and_then(|value| value.as_str().map(str::to_string))
-        .unwrap_or_else(|| "motorsport".to_string())
+/// An album's row, or its id alone when no list has it.
+fn row_or_bare(row: Option<&Job>, job_id: i64) -> Job {
+    row.cloned().unwrap_or_else(|| Job {
+        id: job_id,
+        ..Job::default()
+    })
 }
 
 /// The preset's parent group (`profileParent`, `types.ts:513-515`).
@@ -124,20 +91,11 @@ fn parent_of(preset: &str) -> &'static str {
     "mix"
 }
 
-/// The album's resolved lanes, from the shoot type and its own overrides.
-fn lanes_of(job: &Value, settings: &Value) -> Lanes {
-    let preset = preset_of(job, settings);
-    let summary = preset_policy::default_summary(Some(&preset));
-    let overrides = album_own(job, "overrides");
-    let user = settings.get("user_defaults").cloned();
-    preset_policy::lanes_of(&summary, overrides.as_ref(), user.as_ref())
-}
-
 /// The Subjects list kind for this album (`Review.tsx:730-734`).
-fn kind_of(job: &Value, settings: &Value) -> ReviewKind {
-    let lanes = lanes_of(job, settings);
+fn kind_of(job: &Job, settings: &Value) -> ReviewKind {
+    let lanes = album_lanes(job, settings);
     review_kind(
-        parent_of(&preset_of(job, settings)),
+        parent_of(&album_preset(job, settings)),
         lanes.vehicles,
         lanes.people,
     )
@@ -215,7 +173,7 @@ fn format_guess(result: anyhow::Result<Value>) -> String {
 // ---- the controller ---------------------------------------------------------
 
 struct State {
-    job: Value,
+    job: Job,
     settings: Value,
     review: Review,
     /// `poll::stamp_of` of `review` as the engine last sent it; `None` once
@@ -292,7 +250,7 @@ thread_local! {
 /// The one periodic payload read that ran off the window thread, with its
 /// pure facts, keepers and stacks.
 struct LoadedPayload {
-    row: Option<Value>,
+    row: Option<Job>,
     review: Review,
     facts: HashMap<i64, ReviewFrameFacts>,
     keepers: HashSet<i64>,
@@ -307,7 +265,7 @@ struct LoadedPayload {
 impl InspectorCtl {
     fn new(
         app: &App,
-        job: Value,
+        job: Job,
         settings: Value,
         review: Review,
         precomputed: Option<(HashMap<i64, ReviewFrameFacts>, HashSet<i64>)>,
@@ -450,7 +408,7 @@ impl InspectorCtl {
                 return Some(i64::from(shell));
             }
         }
-        self.state().job.get("id").and_then(Value::as_i64)
+        Some(self.state().job.id).filter(|id| *id > 0)
     }
 
     /// Whether the shell has opened an album this controller is not showing.
@@ -458,43 +416,19 @@ impl InspectorCtl {
         let Some(wanted) = self.selected_job() else {
             return false;
         };
-        self.state().job.get("id").and_then(Value::as_i64) != Some(wanted)
+        self.state().job.id != wanted
     }
 
-    /// The engine's current row for `job_id`: a same-album profile/status
-    /// update is metadata even when the review payload is unchanged. The
-    /// cached row is the fallback when the jobs read fails.
-    fn latest_job_row(&self, job_id: i64) -> Option<Value> {
+    /// The row of `job_id`: the job board's, the engine's where that has none
+    /// yet, else the one in hand.
+    fn job_row(&self, job_id: i64) -> Option<Job> {
         let engine = self.engine.clone()?;
-        Api::new(engine)
-            .jobs()
-            .ok()
-            .and_then(|jobs| jobs.as_array().cloned())
-            .and_then(|jobs| {
-                jobs.into_iter()
-                    .find(|job| job.get("id").and_then(Value::as_i64) == Some(job_id))
-            })
-            .or_else(|| self.job_row(job_id))
+        crate::job_board::row_of(&Api::new(engine), job_id).or_else(|| self.held_row(job_id))
     }
 
-    /// The engine's row for `job_id`, when the one in hand is another album's.
-    fn job_row(&self, job_id: i64) -> Option<Value> {
+    fn held_row(&self, job_id: i64) -> Option<Job> {
         let state = self.state();
-        if state.job.get("id").and_then(Value::as_i64) == Some(job_id) {
-            return Some(state.job.clone());
-        }
-        drop(state);
-        let engine = self.engine.clone()?;
-        Api::new(engine)
-            .jobs()
-            .ok()
-            .as_ref()
-            .and_then(Value::as_array)
-            .and_then(|jobs| {
-                jobs.iter()
-                    .find(|job| job.get("id").and_then(Value::as_i64) == Some(job_id))
-                    .cloned()
-            })
+        (state.job.id == job_id).then(|| state.job.clone())
     }
 
     /// Put the pane's loading plate up or down.
@@ -747,7 +681,7 @@ impl InspectorCtl {
         self.payload_token
             .set(self.payload_token.get().wrapping_add(1));
         self.set_loading(false);
-        let row = self.latest_job_row(job_id);
+        let row = self.job_row(job_id);
         let started = Instant::now();
         let Ok(review) = engine.review(job_id) else {
             return;
@@ -761,8 +695,7 @@ impl InspectorCtl {
         let keepers = stacks::keeper_ids(&review.frames, &facts);
         let all_stacks =
             stacks::build_stacks(&review.frames, &facts, &keepers, &review.frames, false);
-        let job = row.clone().unwrap_or_else(|| json!({ "id": job_id }));
-        let kind = kind_of(&job, &self.state.borrow().settings);
+        let kind = kind_of(&row_or_bare(row.as_ref(), job_id), &self.state.borrow().settings);
         crate::ui_trace::span("inspector-entry-read+derive", started, "review");
         self.apply_loaded(
             job_id,
@@ -810,12 +743,9 @@ impl InspectorCtl {
             self.refresh_payload();
             return;
         };
-        let (row, settings) = {
-            let state = self.state();
-            let row = (state.job.get("id").and_then(Value::as_i64) == Some(job_id))
-                .then(|| state.job.clone());
-            (row, state.settings.clone())
-        };
+        let on_board = crate::job_board::job_of(job_id);
+        let held = self.held_row(job_id);
+        let settings = self.state().settings.clone();
         let token = self.payload_token.get().wrapping_add(1);
         self.payload_token.set(token);
         self.reading_token.set(token);
@@ -830,15 +760,9 @@ impl InspectorCtl {
                 let review = engine.review(job_id).ok()?;
                 let stamp = crate::poll::stamp_of(&review);
                 let same = known == Some(stamp);
-                let row = Api::new(engine.clone())
-                    .jobs()
-                    .ok()
-                    .and_then(|jobs| jobs.as_array().cloned())
-                    .and_then(|jobs| {
-                        jobs.into_iter()
-                            .find(|job| job.get("id").and_then(Value::as_i64) == Some(job_id))
-                    })
-                    .or(row);
+                let row = on_board
+                    .or_else(|| crate::job_board::row_of(&Api::new(engine.clone()), job_id))
+                    .or(held);
                 // An unchanged payload is not derived or sent: only the job's
                 // own row and kind can differ.
                 let (review, facts, keepers, all_stacks) = if same {
@@ -855,8 +779,7 @@ impl InspectorCtl {
                     );
                     (review, facts, keepers, all_stacks)
                 };
-                let job = row.clone().unwrap_or_else(|| json!({ "id": job_id }));
-                let kind = kind_of(&job, &settings);
+                let kind = kind_of(&row_or_bare(row.as_ref(), job_id), &settings);
                 crate::ui_trace::span("inspector-read+derive", started, "review");
                 Some(LoadedPayload {
                     row,
@@ -961,10 +884,10 @@ impl InspectorCtl {
         if self.selected_job() != Some(job_id) {
             return;
         }
-        let job = loaded.row.unwrap_or_else(|| json!({ "id": job_id }));
+        let job = row_or_bare(loaded.row.as_ref(), job_id);
         let (reinstall, changed, job_id_changed) = {
             let mut state = self.state.borrow_mut();
-            let job_id_changed = state.job.get("id").and_then(Value::as_i64) != Some(job_id);
+            let job_id_changed = state.job.id != job_id;
             let kind_changed = loaded.kind != state.kind;
             let mut reinstall = job_id_changed || kind_changed;
             let mut changed = false;
@@ -1032,7 +955,7 @@ impl InspectorCtl {
             .find(|frame| frame.id == state.selected)
             .cloned()
         else {
-            let scanning = state.job.get("status").and_then(Value::as_str) == Some("scanning");
+            let scanning = state.job.status == "scanning";
             ui.set_has_frame(false);
             ui.set_empty_text(
                 if scanning {
@@ -1177,17 +1100,18 @@ impl InspectorCtl {
         ui.set_framing_tags(slint::ModelRc::new(VecModel::from(framing)));
 
         // Photo: moments, when the album judges them.
-        let lanes = lanes_of(&state.job, &state.settings);
+        let lanes = album_lanes(&state.job, &state.settings);
         let mut moment_tags: Vec<InspectorTag> = Vec::new();
         let mut none_found = false;
         let mut unjudged = false;
         let mut lift = String::new();
         let show_moments = lanes.moments_detect;
         if show_moments {
-            let preset = ShootPreset::parse(&preset_of(&state.job, &state.settings));
+            let preset = ShootPreset::parse(&album_preset(&state.job, &state.settings));
             let vocabulary = moments_vocabulary(preset);
-            let threshold = album_value(&state.job, &state.settings, "moments_threshold")
-                .and_then(|value| value.as_f64());
+            let threshold =
+                album_setting(Some(&state.job), "moments_threshold", Some(&state.settings))
+                    .and_then(|value| value.as_f64());
             let seen = moments_of(frame.moments.as_deref(), vocabulary, threshold);
             let judged = !seen.backend.is_empty();
             none_found = judged && seen.sure.is_empty() && seen.maybe.is_empty() && !seen.peak;
@@ -1247,7 +1171,7 @@ impl InspectorCtl {
             })
             .collect();
         ui.set_detail_rows(slint::ModelRc::new(VecModel::from(rows)));
-        let palette = resolve_label_palette(&state.job, &state.settings);
+        let palette = album_palette(&state.job, &state.settings);
         let label_id = conrod_view::side_filters::rating_label_with_palette(
             &frame,
             state.keepers.contains(&frame.id),
@@ -1669,6 +1593,13 @@ fn take_marks(own: &mut Frame, frame: &Frame) -> bool {
     !same
 }
 
+/// The library's settings were saved, which an album falls back on.
+pub(super) fn settings_saved(settings: &Value) {
+    if let Some(ctl) = LIVE.with(|live| live.borrow().as_ref().and_then(|weak| weak.upgrade())) {
+        ctl.state.borrow_mut().settings = settings.clone();
+    }
+}
+
 /// Review changed marks (a key, a pill, an undo) on these frames, each with its
 /// subjects: put them on the pane's own copies at once, so its stars, its
 /// buttons and its words agree with the cards instead of waiting for the next
@@ -1763,8 +1694,9 @@ pub fn install(
     // no longer holds starts empty and follows the next album switch.
     let open = app.global::<Shell>().get_job();
     let wanted = (open >= 0).then(|| i64::from(open));
-    let job = adoption::job_row(&jobs, wanted).unwrap_or(Value::Null);
-    let album = job.get("id").and_then(Value::as_i64).unwrap_or(-1);
+    let job = adoption::job_row(&jobs, wanted)
+        .and_then(|job| serde_json::from_value::<Job>(job).ok());
+    let album = job.as_ref().map_or(-1, |job| job.id);
     let settings = match adopt {
         Some(adopt) => adopt.settings(),
         None => Api::new(engine.clone())
@@ -1787,7 +1719,7 @@ pub fn install(
     };
     let ctl = install_over_parts(
         app,
-        job,
+        job.unwrap_or_default(),
         settings,
         review,
         Some((facts, keepers)),
@@ -1817,7 +1749,7 @@ pub fn install_over(
 ) -> Rc<InspectorCtl> {
     install_over_parts(
         app,
-        job,
+        serde_json::from_value(job).unwrap_or_default(),
         settings,
         review,
         None,
@@ -1831,7 +1763,7 @@ pub fn install_over(
 /// the window thread (adoption's shared snapshot).
 fn install_over_parts(
     app: &App,
-    job: Value,
+    job: Job,
     settings: Value,
     review: Review,
     precomputed: Option<(HashMap<i64, ReviewFrameFacts>, HashSet<i64>)>,
@@ -1861,6 +1793,14 @@ mod tests {
     use crate::testing;
     use conrod_view::types::Detection;
     use slint::Model;
+
+    fn done_row(id: i64) -> Job {
+        Job {
+            id,
+            status: "done".into(),
+            ..Job::default()
+        }
+    }
 
     fn det(id: i64, image: i64, cls: &str, number: Option<&str>) -> Detection {
         Detection {
@@ -2303,7 +2243,7 @@ mod tests {
         app.global::<Shell>().set_job(42);
         ctl.drain();
         assert_eq!(
-            ctl.state().job.get("id").and_then(Value::as_i64),
+            Some(ctl.state().job.id),
             Some(42),
             "metadata moves even when the payload is identical"
         );
@@ -2432,7 +2372,7 @@ mod tests {
             1,
             edit_seq,
             Some(LoadedPayload {
-                row: Some(job()),
+                row: Some(done_row(1)),
                 review: stale,
                 facts,
                 keepers,
@@ -2480,7 +2420,7 @@ mod tests {
             "the album move is read on the pool, not on the window's thread"
         );
         assert_eq!(
-            ctl.state().job.get("id").and_then(Value::as_i64),
+            Some(ctl.state().job.id),
             Some(1),
             "the old album stays up until the reply"
         );
@@ -2496,7 +2436,7 @@ mod tests {
             42,
             ctl.edit_seq.get(),
             Some(LoadedPayload {
-                row: Some(json!({ "id": 42, "status": "done" })),
+                row: Some(done_row(42)),
                 review: moved,
                 facts,
                 keepers,
@@ -2507,7 +2447,7 @@ mod tests {
             }),
         ));
         assert_eq!(
-            ctl.state().job.get("id").and_then(Value::as_i64),
+            Some(ctl.state().job.id),
             Some(42),
             "the pane follows the shell's album"
         );
@@ -2522,7 +2462,7 @@ mod tests {
         ctl.refresh_payload();
         assert_eq!(ctl.state().selected, 10);
         assert_eq!(
-            ctl.state().job.get("id").and_then(Value::as_i64),
+            Some(ctl.state().job.id),
             Some(42)
         );
         // Frame 10 has no detection of its own: its head falls back to the
@@ -2563,7 +2503,7 @@ mod tests {
             let all_stacks =
                 stacks::build_stacks(&moved.frames, &facts, &keepers, &moved.frames, false);
             Some(LoadedPayload {
-                row: Some(json!({ "id": id, "status": "done" })),
+                row: Some(done_row(id)),
                 review: moved,
                 facts,
                 keepers,
@@ -2633,7 +2573,7 @@ mod tests {
         let keepers = stacks::keeper_ids(&moved.frames, &facts);
         let all_stacks = stacks::build_stacks(&moved.frames, &facts, &keepers, &moved.frames, false);
         Some(LoadedPayload {
-            row: Some(json!({ "id": id, "status": "done" })),
+            row: Some(done_row(id)),
             review: moved,
             facts,
             keepers,
@@ -2662,7 +2602,7 @@ mod tests {
         let _ = frames;
         ctl.read_payload_async(true);
         let same = LoadedPayload {
-            row: Some(json!({ "id": 42, "status": "done" })),
+            row: Some(done_row(42)),
             review: Review::default(),
             facts: Default::default(),
             keepers: Default::default(),

@@ -3,8 +3,10 @@
 //! Port of `frontend/src/lib/album.mjs`. Pure: the stored JSON text is handed
 //! in, never read from a browser store.
 
+use conrod_core::profile::{Lanes, Overrides, ShootPreset};
 use serde_json::Value;
 
+use crate::side_filters::LabelPalette;
 use crate::types::Job;
 
 pub const GROUPINGS: [&str; 4] = ["bursts", "vehicles", "dupes", "flat"];
@@ -98,10 +100,70 @@ pub fn album_setting(job: Option<&Job>, key: &str, globals: Option<&Value>) -> O
     own.or_else(|| globals.and_then(|globals| globals.get(key)).cloned())
 }
 
+fn album_word(job: &Job, key: &str, globals: &Value) -> Option<String> {
+    album_setting(Some(job), key, Some(globals)).and_then(|value| value.as_str().map(str::to_string))
+}
+
+/// The shoot type an album is scanned as.
+pub fn album_preset(job: &Job, globals: &Value) -> String {
+    album_word(job, "scan_profile", globals).unwrap_or_else(|| "motorsport".to_string())
+}
+
+/// What an album looks for and reads, as the engine resolves it: its shoot type,
+/// the photographer's defaults it was given for that type, and its own switches
+/// over both.
+pub fn album_lanes(job: &Job, globals: &Value) -> Lanes {
+    let switches = |key: &str| {
+        album_setting(Some(job), key, None)
+            .as_ref()
+            .and_then(Value::as_object)
+            .map(Overrides::from_map)
+            .unwrap_or_default()
+    };
+    Lanes::resolve_with(
+        ShootPreset::parse(&album_preset(job, globals)),
+        &switches("overrides"),
+        &switches("user_defaults"),
+    )
+}
+
+/// The colour labels an album's photos get.
+pub fn album_palette(job: &Job, globals: &Value) -> LabelPalette<'static> {
+    let label = |key: &str, usual: &str| {
+        album_word(job, key, globals).unwrap_or_else(|| usual.to_string())
+    };
+    LabelPalette::from_options(
+        Some(&label("pick_label", "Blue")),
+        Some(&label("high_star_label", "Green")),
+        Some(&label("mid_star_label", "Yellow")),
+        Some(&label("low_star_label", "Red")),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn an_albums_lanes_are_its_type_its_given_defaults_and_its_own_switches() {
+        let job = |own: Value| Job {
+            settings_json: Some(own.to_string()),
+            ..Job::default()
+        };
+        let globals = json!({ "scan_profile": "motorsport", "user_defaults": {} });
+        let plain = album_lanes(&job(json!({})), &globals);
+        assert!(plain.numbers && !plain.animals, "the library's shoot type");
+        let given = json!({ "user_defaults": { "animals": true, "numbers": false } });
+        let lanes = album_lanes(&job(given.clone()), &globals);
+        assert!(lanes.animals && !lanes.numbers);
+        let mut own = given;
+        own["overrides"] = json!({ "animals": false });
+        let lanes = album_lanes(&job(own), &globals);
+        assert!(!lanes.animals && !lanes.numbers);
+        let wedding = job(json!({ "scan_profile": "wedding" }));
+        assert!(!album_lanes(&wedding, &globals).numbers);
+    }
 
     #[test]
     fn stored_view_prefs_are_repaired_unknown_values_fall_back_legacy_view_ids_map_to_a_current_one(

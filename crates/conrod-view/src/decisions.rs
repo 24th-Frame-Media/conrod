@@ -71,24 +71,6 @@ pub fn stack_decision(frames: &[Frame], keep_id: KeepId) -> Vec<StackChange> {
         .collect()
 }
 
-/// How many stacks have no undecided frame at all; a single-frame stack counts like any other.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ReviewedStacks {
-    pub reviewed: i64,
-    pub total: i64,
-}
-
-pub fn reviewed_stacks<T>(stacks: &[Vec<T>], is_undecided: impl Fn(&T) -> bool) -> ReviewedStacks {
-    let reviewed = stacks
-        .iter()
-        .filter(|frames| !frames.iter().any(|frame| is_undecided(frame)))
-        .count() as i64;
-    ReviewedStacks {
-        reviewed,
-        total: stacks.len() as i64,
-    }
-}
-
 /// "No 4-star pick" while the stack's best live frame is below four stars.
 pub fn low_star_badge(stars: Option<i64>) -> Option<String> {
     if stars.unwrap_or(0) >= 4 {
@@ -167,10 +149,6 @@ mod tests {
             rejected,
             ..Frame::default()
         }
-    }
-
-    fn is_undecided(frame: &Frame) -> bool {
-        frame.picked == 0 && frame.rejected == 0
     }
 
     #[test]
@@ -253,31 +231,6 @@ mod tests {
                     values: MarkValues::decided(false, true)
                 },
             ]
-        );
-    }
-
-    #[test]
-    fn reviewed_stacks_count_a_mixed_stack_as_open_and_a_lone_decided_frame_as_done() {
-        let stacks = vec![
-            vec![f(1, 1, 0), f(2, 0, 1)],
-            vec![f(3, 0, 0), f(4, 0, 1)],
-            vec![f(5, 0, 1)],
-            vec![f(6, 0, 0)],
-            vec![],
-        ];
-        assert_eq!(
-            reviewed_stacks(&stacks, is_undecided),
-            ReviewedStacks {
-                reviewed: 3,
-                total: 5
-            }
-        );
-        assert_eq!(
-            reviewed_stacks::<Frame>(&[], is_undecided),
-            ReviewedStacks {
-                reviewed: 0,
-                total: 0
-            }
         );
     }
 

@@ -1,65 +1,45 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The Review toolbar and stepper (`--page review`), split lane L40a.
+//! Review's top bar: the album's name and how far it is, the status menu, the
+//! search, the group and the order, the main button and the Shoot menu.
 //!
-//! `ui/panel/review-top.slint` draws what this fills: the view switch, the
-//! album title and its sub line, the pipeline stepper and its menu, the
-//! search, the group and order pickers, the thumbnail size, the primary split
-//! and the Shoot menu (`Review.tsx:1059-1132`, items at `:866-1054`).
-//!
-//! Every word is computed here through the ported conrod-view modules:
-//! `workflow` for the steps and the workflow picker, `identify` for the three
-//! counts and the action labels, `rerun` for a stage rerun, `apply` for the
-//! note, `preset_policy`/`wizard` for the shoot type and its lanes,
-//! `subjects` for the album's own noun, `stacks` and `decisions` for the burst
-//! counts, and `facets` for whether the album browses by vehicle. The Slint
-//! tree only lays those strings out.
-//!
-//! Boundaries: the decide strip and the filter sections under the bar are
-//! L40b (their region stays empty), the grid body is L41's, the sheets are
-//! L44's. A menu that asks for a sheet calls `crate::open_sheet`.
-//!
-//! Two React surfaces are drawn here because their owner has not landed:
-//! React's `window.confirm`/`window.prompt` for the album resets and the
-//! rename (L60 owns a native confirm/prompt sheet), and the two remembered
-//! flags (`conrod.autoAdvance`, `conrod.crossStacks`), whose store is main's.
-//! Both are listed under Open in the lane's report.
+//! `ui/panel/review-top.slint` draws what this fills. The bar holds no photos.
+//! The Review body owns them and hands over what it counted on them after every
+//! change ([`counted`], a [`Tally`]); the job board says when the album's row or
+//! the work on it is another ([`board_changed`]).
 
-use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 
+use conrod_view::album::{album_lanes, album_preset, album_setting};
+use conrod_view::album_tally::Tally;
 use conrod_view::apply::{apply_line, ApplyLineInput};
-use conrod_view::decisions::reviewed_stacks;
+use conrod_view::engine_text::engine_text_str;
 use conrod_view::i18n::{fmt_number, t, tn};
-use conrod_view::identify::{
-    everything_count, has_readings, identify_action_label, identify_scope_of, keeper_count,
-};
-use conrod_view::preset_policy;
+use conrod_view::identify::identify_scope_of;
 use conrod_view::rerun::{
-    any_rerun_running, rerun_hint, rerun_label, rerun_started_text, running_rerun, RERUN_STAGES,
+    any_rerun_running, grouping_cars, rerun_hint, rerun_label, rerun_started_text, running_rerun,
+    RERUN_STAGES,
 };
-use conrod_view::review::{self, ReviewFrameFacts};
-use conrod_view::review_types::ReviewDetection;
-use conrod_view::stacks;
 use conrod_view::subjects::{subject_words, SubjectWords};
-use conrod_view::types::{Review, ReviewFrame};
+use conrod_view::types::Job;
 use conrod_view::wizard::WIZARD_GROUPS;
 use conrod_view::workflow::{
-    pipeline_steps, workflow_includes_cull, workflow_includes_identify, workflow_label,
-    workflow_mode_of, PipelineState, WORKFLOW_OPTIONS,
+    pipeline_steps, workflow_includes_cull, workflow_includes_identify, workflow_mode_of,
+    PipelineState,
 };
 use serde_json::{json, Value};
-use slint::{ComponentHandle, Model, ModelRc, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use crate::bridge::api::Api;
+use crate::bridge::exec::Exec;
+use crate::models::write_rows;
 use crate::prefs::Prefs;
 use crate::EngineApi;
 use crate::{App, ReviewBodyState, ReviewMenuRow, ReviewStepSeg, ReviewTopState, Shell, Status};
 
-/// What the primary split button does when its main half is pressed. React
-/// picks one of the five by the album's state (`Review.tsx:838-864`).
+/// What the main button does: the next thing this album needs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Primary {
     Cull,
@@ -70,18 +50,17 @@ enum Primary {
 
 /// The album and the bar's own choices, shared by the Slint callbacks.
 struct State {
-    job: Value,
+    /// The album's row, as the job board last had it.
+    job: Job,
     settings: Value,
-    review: Review,
-    /// The detections by frame, the shape `identify`'s counts read.
-    dets: HashMap<i64, Vec<ReviewDetection>>,
-    facts: HashMap<i64, ReviewFrameFacts>,
-    keepers: HashSet<i64>,
+    /// What is on its photos, as the body last counted it.
+    tally: Tally,
+    /// The engine's background work (`Status.operations`).
+    operations: Vec<String>,
     grouping: String,
     sort: String,
     search: String,
     cell: usize,
-    /// React's `useLocalFlag` pair (`Review.tsx:215-216`).
     auto_advance: bool,
     cross_stacks: bool,
     /// The reset waiting for its confirmation; "" for none.
@@ -89,25 +68,47 @@ struct State {
     last_action: String,
 }
 
+/// The lists the bar shows, written in place: a menu that is open while the
+/// album changes under it keeps its rows.
+#[derive(Default)]
+struct Rows {
+    steps: Rc<VecModel<ReviewStepSeg>>,
+    group_ids: Rc<VecModel<SharedString>>,
+    group_labels: Rc<VecModel<SharedString>>,
+    order_ids: Rc<VecModel<SharedString>>,
+    order_labels: Rc<VecModel<SharedString>>,
+    step_items: Rc<VecModel<ReviewMenuRow>>,
+    action_items: Rc<VecModel<ReviewMenuRow>>,
+    manage_items: Rc<VecModel<ReviewMenuRow>>,
+    view_items: Rc<VecModel<ReviewMenuRow>>,
+}
+
 /// The Review bar's controller.
 pub struct ReviewCtl {
     app: slint::Weak<App>,
-    engine: Arc<dyn EngineApi>,
     api: Api,
+    /// Runs the bar's commands off the window's thread. A test has none: its
+    /// window has no loop to bring a reply.
+    exec: Option<Exec>,
+    /// A command is out: the main button waits for it.
+    asking: Cell<bool>,
     /// The album on show: follows the Review body's switch (one shared
     /// `Shell.job` path for the page), not only the job read at install.
-    album: std::cell::Cell<i64>,
+    album: Cell<i64>,
     state: RefCell<State>,
-    /// The prefs file, for the burst cell size (`conrod.cell.bursts`): the
-    /// slider reads it at install and writes it on every step, so the size
-    /// survives a restart and stays in step with Settings and `+`/`-`.
+    rows: Rows,
+    /// The prefs file: the burst cell size (`conrod.cell.bursts`) and the two
+    /// switches of the Shoot menu survive a restart in it.
     prefs: Option<Rc<RefCell<Prefs>>>,
 }
 
+/// The two switches under "While you review", on until turned off.
+const AUTO_ADVANCE: &str = "conrod.autoAdvance";
+const CROSS_STACKS: &str = "conrod.crossStacks";
+
 thread_local! {
-    /// The installed bar, so the Review body can hand an album switch (and
-    /// the payload it already read) over without a second callback owner or
-    /// another engine query.
+    /// The installed bar, for the Review body's count, the job board and the
+    /// replies of its own commands.
     static LIVE: RefCell<Option<std::rc::Weak<ReviewCtl>>> =
         const { RefCell::new(None) };
 }
@@ -125,20 +126,26 @@ fn stored_cell(prefs: &Option<Rc<RefCell<Prefs>>>) -> usize {
     })
 }
 
-// ---- the album's own values ----------------------------------------------
-
-fn album_own(state: &State, key: &str) -> Option<Value> {
-    state
-        .job
-        .get("settings_json")
-        .and_then(Value::as_str)
-        .and_then(|text| serde_json::from_str::<Value>(text).ok())
-        .and_then(|value| value.get(key).cloned())
+fn stored_switch(prefs: &Option<Rc<RefCell<Prefs>>>, key: &str) -> bool {
+    prefs
+        .as_ref()
+        .is_none_or(|prefs| prefs.borrow().get(key) != Some("0"))
 }
 
-/// React's `albumSetting`: the album's own value, else the global one.
+/// The engine's background work, as the window has it.
+fn operations_of(app: &App) -> Vec<String> {
+    app.global::<Status>()
+        .get_operations()
+        .iter()
+        .map(|key| key.to_string())
+        .collect()
+}
+
+// ---- the album's own values ----------------------------------------------
+
+/// The album's own value, else the library's.
 fn album_value(state: &State, key: &str) -> Option<Value> {
-    album_own(state, key).or_else(|| state.settings.get(key).cloned())
+    album_setting(Some(&state.job), key, Some(&state.settings))
 }
 
 fn album_str(state: &State, key: &str) -> Option<String> {
@@ -149,42 +156,16 @@ fn album_flag(state: &State, key: &str) -> Option<bool> {
     album_value(state, key).and_then(|value| value.as_bool())
 }
 
-fn job_str(state: &State, key: &str) -> String {
-    state
-        .job
-        .get(key)
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_string()
-}
-
-fn job_count(state: &State, key: &str) -> i64 {
-    state.job.get(key).and_then(Value::as_i64).unwrap_or(0)
-}
-
 fn count(n: i64) -> String {
     fmt_number(n as f64)
 }
 
 fn preset_of(state: &State) -> String {
-    album_str(state, "scan_profile")
-        .or_else(|| {
-            state
-                .settings
-                .get("scan_profile")
-                .and_then(Value::as_str)
-                .map(str::to_string)
-        })
-        .unwrap_or_else(|| "motorsport".to_string())
+    album_preset(&state.job, &state.settings)
 }
 
-/// The album's resolved lanes, from the shoot type and its own overrides.
 fn lanes_of(state: &State) -> conrod_core::profile::Lanes {
-    let preset = preset_of(state);
-    let summary = preset_policy::default_summary(Some(&preset));
-    let overrides = album_own(state, "overrides");
-    let user = state.settings.get("user_defaults").cloned();
-    preset_policy::lanes_of(&summary, overrides.as_ref(), user.as_ref())
+    album_lanes(&state.job, &state.settings)
 }
 
 /// React's `profileLabel` (`types.ts:517-525`): a group's own title, or
@@ -222,16 +203,12 @@ fn vehicle_browse(state: &State) -> bool {
     lanes.numbers || lanes.plates || lanes.make_model
 }
 
-fn status_of(state: &State) -> String {
-    job_str(state, "status")
-}
-
 fn scanning(state: &State) -> bool {
-    status_of(state) == "scanning"
+    state.job.status == "scanning"
 }
 
 fn identifying(state: &State) -> bool {
-    status_of(state) == "identifying"
+    state.job.status == "identifying"
 }
 
 fn busy(state: &State) -> bool {
@@ -248,54 +225,18 @@ fn scope_of(state: &State) -> &'static str {
     identify_scope_of(value.as_deref())
 }
 
-fn has_read(state: &State) -> bool {
-    has_readings(&state.review.frames, Some(&state.dets))
-}
-
-fn keeper_eligible(state: &State) -> i64 {
-    keeper_count(&state.review.frames, Some(&state.dets), &state.keepers)
-}
-
-fn everything_eligible(state: &State) -> i64 {
-    everything_count(&state.review.frames, Some(&state.dets))
-}
-
+/// The subjects Identify would read next, on the album's own scope.
 fn scope_eligible(state: &State) -> i64 {
     if scope_of(state) == "everything" {
-        everything_eligible(state)
+        state.tally.unread
     } else {
-        keeper_eligible(state)
+        state.tally.unread_on_keepers
     }
 }
 
-/// Frames the scan has not measured yet (`Review.tsx:709`).
-fn pending(state: &State) -> i64 {
-    state
-        .review
-        .frames
-        .iter()
-        .filter(|frame| {
-            frame.status != "error"
-                && frame.status != "done"
-                && !state
-                    .facts
-                    .get(&frame.id)
-                    .map(|fact| fact.cull.is_some())
-                    .unwrap_or(false)
-        })
-        .count() as i64
-}
-
+/// Every photo has been through the scan, the ones it could not read included.
 fn scanned(state: &State) -> bool {
-    job_count(state, "total") > 0
-        && job_count(state, "done") >= job_count(state, "total")
-        && !scanning(state)
-}
-
-/// React's `decisionOf` (`stacks.mjs:9-14`). `conrod-view` has no per-frame
-/// port of it yet; the four lines live here until it does.
-fn undecided(frame: &ReviewFrame, facts: &HashMap<i64, ReviewFrameFacts>) -> bool {
-    conrod_view::stacks::decision_of(frame, facts.get(&frame.id)) == "undecided"
+    state.job.total > 0 && state.tally.pending == 0 && !scanning(state)
 }
 
 // ---- the primary action ---------------------------------------------------
@@ -306,14 +247,13 @@ fn primary_of(state: &State) -> (Primary, String, String, bool) {
     let workflow = workflow_of(state);
     let scope = scope_of(state);
     let eligible = scope_eligible(state);
-    let read = has_read(state);
     let subject = subject_of(state);
-    if !busy(state) && pending(state) > 0 && workflow_includes_cull(Some(workflow)) {
+    if !busy(state) && state.tally.pending > 0 && workflow_includes_cull(Some(workflow)) {
         return (
             Primary::Cull,
             t(
-                "Suggest culls ({count})",
-                Some(&[("count", count(pending(state)))]),
+                "Suggest keepers ({count})",
+                Some(&[("count", count(state.tally.pending))]),
                 None,
             ),
             t(
@@ -333,7 +273,7 @@ fn primary_of(state: &State) -> (Primary, String, String, bool) {
         );
     }
     if !busy(state) && eligible > 0 && workflow_includes_identify(Some(workflow)) {
-        let tip = if read {
+        let tip = if state.tally.read {
             tn(
                 "{n} subject found since this album was identified; read only those",
                 "{n} subjects found since this album was identified; read only those",
@@ -365,12 +305,7 @@ fn primary_of(state: &State) -> (Primary, String, String, bool) {
             true,
         );
     }
-    let unreviewed = state
-        .review
-        .detections
-        .iter()
-        .any(|detection| detection.reviewed == 0);
-    if !identifying(state) && workflow_includes_identify(Some(workflow)) && unreviewed {
+    if workflow_includes_identify(Some(workflow)) && state.tally.unaccepted > 0 {
         return (
             Primary::Accept,
             t("Accept all", None, None),
@@ -444,26 +379,12 @@ fn choice(
     row(kind, label, hint, "", checked, true, false, id)
 }
 
-/// The words under a workflow choice in the stepper's menu: one line each, so
-/// they fit the menu. The pickers elsewhere keep the longer sentences.
-fn workflow_menu_hint(id: &str) -> String {
-    t(
-        match id {
-            "both" => "Cull soft frames, then read the keepers",
-            "cull" => "Cull soft frames; nothing is read",
-            _ => "Read every subject; no automatic culls",
-        },
-        None,
-        None,
-    )
-}
-
 /// The status line over the stepper's menu: what the marks have done to the
 /// files.
 fn step_status(state: &State) -> String {
     apply_line(&ApplyLineInput {
         auto_apply: album_flag(state, "auto_apply"),
-        status: Some(status_of(state)),
+        status: Some(state.job.status.clone()),
         pick_label: album_str(state, "pick_label"),
     })
 }
@@ -474,13 +395,9 @@ fn step_status(state: &State) -> String {
 fn stage_off(state: &State, stage: &str) -> bool {
     state
         .job
-        .get("identify_off")
-        .and_then(Value::as_array)
-        .is_some_and(|off| {
-            off.iter().filter_map(Value::as_str).any(|key| {
-                key == stage || key.strip_prefix("identify:") == Some(stage)
-            })
-        })
+        .identify_off
+        .iter()
+        .any(|key| key == stage || key.strip_prefix("identify:") == Some(stage))
 }
 
 /// A rule between two groups of rows, never leading the menu.
@@ -490,13 +407,10 @@ fn rule(rows: &mut Vec<ReviewMenuRow>) {
     }
 }
 
-/// The stepper's menu (`Review.tsx:950-973`). `operations` is the shell's
-/// live operation list: a running stage rerun blocks the next one
-/// (`rerunBusy` in React).
-fn step_items(state: &State, operations: &[String]) -> Vec<ReviewMenuRow> {
-    let workflow = workflow_of(state);
-    let read = has_read(state);
-    let new_to_read = keeper_eligible(state);
+/// The status menu: what is new, then what can be run again. A step that runs
+/// again anywhere blocks the next one.
+fn step_items(state: &State) -> Vec<ReviewMenuRow> {
+    let new_to_read = state.tally.unread_on_keepers;
     let stale = album_flag(state, "native_identify_stale").unwrap_or(false);
     let subject = subject_of(state);
     let mut rows = Vec::new();
@@ -510,7 +424,7 @@ fn step_items(state: &State, operations: &[String]) -> Vec<ReviewMenuRow> {
             false,
         ));
     }
-    if read && !identifying(state) && (new_to_read > 0 || stale) {
+    if state.tally.read && !identifying(state) && (new_to_read > 0 || stale) {
         let mut words = Vec::new();
         if new_to_read > 0 {
             words.push(t(
@@ -557,18 +471,22 @@ fn step_items(state: &State, operations: &[String]) -> Vec<ReviewMenuRow> {
             false,
         ));
     }
-    rule(&mut rows);
-    rows.push(header(t("Workflow", None, None)));
-    for option in WORKFLOW_OPTIONS {
-        rows.push(choice(
-            "radio",
-            &format!("workflow_{}", option.id),
-            t(option.label, None, None),
-            workflow_menu_hint(option.id),
-            workflow == option.id,
+    if scanned(state) {
+        rule(&mut rows);
+        rows.push(item(
+            "rescan",
+            t("Scan again", None, None),
+            t(
+                "Measures and rates every photo again. Your stars, picks and edits stay.",
+                None,
+                None,
+            ),
+            "",
+            !stopped(state),
+            false,
         ));
     }
-    let rerun = rerun_items(state, operations);
+    let rerun = rerun_items(state);
     if !rerun.is_empty() {
         rule(&mut rows);
         rows.push(header(t("Run one step again", None, None)));
@@ -577,23 +495,27 @@ fn step_items(state: &State, operations: &[String]) -> Vec<ReviewMenuRow> {
     rows
 }
 
-/// The stages this album has actually run (`Review.tsx:770-790`).
-fn rerun_items(state: &State, operations: &[String]) -> Vec<ReviewMenuRow> {
+/// Whether nothing can be run again now: this album is at work, or a step of
+/// any album runs again.
+fn stopped(state: &State) -> bool {
+    busy(state)
+        || any_rerun_running(Some(&state.operations))
+        || grouping_cars(&state.operations, state.job.id)
+}
+
+/// The steps this album has been through.
+fn rerun_items(state: &State) -> Vec<ReviewMenuRow> {
     let workflow = workflow_of(state);
-    let preset = preset_of(state);
-    let summary = preset_policy::default_summary(Some(&preset));
-    let moments = preset_policy::is_on(&summary, "moments_detect");
+    let moments = lanes_of(state).moments_detect;
     let vehicles = vehicle_browse(state);
-    let has_detections = !state.review.detections.is_empty();
     let scan_done = scanned(state);
-    // React's `rerunBusy`: this album's work, or any stage rerun anywhere.
-    let stopped = busy(state) || any_rerun_running(Some(operations));
+    let stopped = stopped(state);
     let subject = subject_of(state);
     let mut rows = Vec::new();
     for stage in RERUN_STAGES {
         let offered = match stage {
             "detect" | "rate" | "pick" => scan_done,
-            "identify" => workflow_includes_identify(Some(workflow)) && has_detections,
+            "identify" => workflow_includes_identify(Some(workflow)) && state.tally.subjects,
             "moments" => moments,
             _ => false,
         };
@@ -620,15 +542,11 @@ fn rerun_items(state: &State, operations: &[String]) -> Vec<ReviewMenuRow> {
             false,
         ));
     }
-    if !rows.is_empty() {
+    if vehicles && !rows.is_empty() {
         rows.push(divider());
         rows.push(item(
             "group",
-            t(
-                "Regroup {subjects}",
-                Some(&[("subjects", t(subject_words(None).many, None, None))]),
-                None,
-            ),
+            regroup_label(state),
             t(
                 "Group the same {subjects} across bursts",
                 Some(&[("subjects", t(subject.many, None, None))]),
@@ -642,19 +560,27 @@ fn rerun_items(state: &State, operations: &[String]) -> Vec<ReviewMenuRow> {
     rows
 }
 
-/// The primary split's menu (`Review.tsx:866-927`).
+fn regroup_label(state: &State) -> String {
+    t(
+        "Regroup {subjects}",
+        Some(&[("subjects", t(subject_of(state).many, None, None))]),
+        None,
+    )
+}
+
+/// The menu beside the main button.
 fn action_items(state: &State) -> Vec<ReviewMenuRow> {
     let workflow = workflow_of(state);
-    let keepers = keeper_eligible(state);
-    let everything = everything_eligible(state);
+    let keepers = state.tally.unread_on_keepers;
+    let everything = state.tally.unread;
     let eligible = scope_eligible(state);
-    let read = has_read(state);
+    let badge = |n: i64| if n > 0 { count(n) } else { String::new() };
     let subject = subject_of(state);
     let stopped = busy(state);
     let working = identifying(state);
     let mut rows = Vec::new();
     if workflow_includes_cull(Some(workflow)) {
-        let n = pending(state);
+        let n = state.tally.pending;
         rows.push(item(
             "cull",
             t("Suggest keepers", None, None),
@@ -663,7 +589,7 @@ fn action_items(state: &State) -> Vec<ReviewMenuRow> {
                 None,
                 None,
             ),
-            if n > 0 { count(n) } else { String::new() },
+            badge(n),
             !stopped && n > 0,
             false,
         ));
@@ -671,33 +597,25 @@ fn action_items(state: &State) -> Vec<ReviewMenuRow> {
     if workflow_includes_identify(Some(workflow)) {
         rows.push(item(
             "identify_keepers",
-            identify_action_label(Some("keepers"), keepers as f64),
+            t("Identify keepers", None, None),
             t(
                 "Read plates, numbers and the {subject} on your keeper, or the suggested one",
                 Some(&[("subject", t(subject.one, None, None))]),
                 None,
             ),
-            if keepers > 0 {
-                count(keepers)
-            } else {
-                String::new()
-            },
+            badge(keepers),
             !stopped && !working && keepers > 0,
             false,
         ));
         rows.push(item(
             "identify_everything",
-            identify_action_label(Some("everything"), everything as f64),
+            t("Identify everything", None, None),
             t(
                 "Read every subject, rejects included; bystanders skipped",
                 None,
                 None,
             ),
-            if everything > 0 {
-                count(everything)
-            } else {
-                String::new()
-            },
+            badge(everything),
             !stopped && !working && everything > 0,
             false,
         ));
@@ -709,23 +627,10 @@ fn action_items(state: &State) -> Vec<ReviewMenuRow> {
                 None,
                 None,
             ),
-            if eligible > 0 {
-                count(eligible)
-            } else {
-                String::new()
-            },
-            !stopped && !working && read && eligible > 0,
+            badge(eligible),
+            !stopped && !working && state.tally.read && eligible > 0,
             false,
         ));
-        let readable = state.review.detections.iter().any(|detection| {
-            detection.number.is_some()
-                || detection.plate.is_some()
-                || detection
-                    .attributes
-                    .as_deref()
-                    .map(|text| !text.is_empty() && text != "{}")
-                    .unwrap_or(false)
-        });
         rows.push(item(
             "identified",
             t("Identifications…", None, None),
@@ -735,14 +640,9 @@ fn action_items(state: &State) -> Vec<ReviewMenuRow> {
                 None,
             ),
             "",
-            readable,
+            state.tally.readings,
             false,
         ));
-        let unreviewed = state
-            .review
-            .detections
-            .iter()
-            .any(|detection| detection.reviewed == 0);
         rows.push(item(
             "accept_all",
             t("Accept all identifications", None, None),
@@ -751,8 +651,8 @@ fn action_items(state: &State) -> Vec<ReviewMenuRow> {
                 None,
                 None,
             ),
-            "",
-            unreviewed,
+            badge(state.tally.unaccepted),
+            state.tally.unaccepted > 0,
             false,
         ));
     }
@@ -882,8 +782,8 @@ fn manage_items(state: &State) -> Vec<ReviewMenuRow> {
 }
 
 fn group_choices(state: &State) -> Vec<(&'static str, String)> {
-    let mut choices = vec![("bursts", t("Burst stacks", None, None))];
-    if stacks::has_dupes(&state.review.frames) {
+    let mut choices = vec![("bursts", t("Bursts", None, None))];
+    if state.tally.dupes {
         choices.push(("dupes", t("Duplicates", None, None)));
     }
     choices.push(("flat", t("Individual photos", None, None)));
@@ -897,15 +797,12 @@ fn order_choices(state: &State) -> Vec<(&'static str, String)> {
         ("worst", t("Lowest rated first", None, None)),
         ("pick", t("Keepers first", None, None)),
     ];
-    let read = |of: fn(&ReviewFrameFacts) -> &Vec<String>| {
-        state.facts.values().any(|fact| !of(fact).is_empty())
-    };
-    if read(|fact| &fact.numbers) {
+    if state.tally.numbers {
         choices.push(("car", t("By race number", None, None)));
-    } else if read(|fact| &fact.plates) {
+    } else if state.tally.plates {
         choices.push(("car", t("By number plate", None, None)));
     }
-    if state.review.taste_head {
+    if state.tally.taste {
         choices.push(("taste", t("Your taste", None, None)));
     }
     choices
@@ -955,66 +852,85 @@ fn view_items(state: &State) -> Vec<ReviewMenuRow> {
 
 /// What the engine said to an Identify press. Every stage off starts nothing
 /// and says why (`skipped`); the photographer is told rather than left to
-/// wonder why the button did nothing. Errors are told as they are.
-fn identify_said(app: &App, reply: anyhow::Result<Value>) {
-    match reply {
-        Ok(value) if value.get("skipped").and_then(Value::as_bool) == Some(true) => {
-            let reason = value
-                .get("reason")
-                .and_then(Value::as_str)
-                .unwrap_or("Every identify stage is off, so there is nothing to run.");
-            crate::toast(app, &conrod_view::engine_text::engine_text_str(reason), true);
-        }
-        Ok(_) => {}
-        Err(error) => crate::toast(app, &error.to_string(), true),
+/// wonder why the button did nothing.
+fn identify_said(app: &App, reply: &Value) {
+    if reply.get("skipped").and_then(Value::as_bool) == Some(true) {
+        let reason = reply
+            .get("reason")
+            .and_then(Value::as_str)
+            .unwrap_or("Every identify stage is off, so there is nothing to run.");
+        crate::toast(app, &engine_text_str(reason), true);
     }
 }
 
 impl ReviewCtl {
+    fn new(
+        app: &App,
+        engine: Arc<dyn EngineApi>,
+        exec: Option<Exec>,
+        album: i64,
+        job: Job,
+        settings: Value,
+        prefs: Option<Rc<RefCell<Prefs>>>,
+    ) -> Rc<ReviewCtl> {
+        let ctl = Rc::new(ReviewCtl {
+            app: app.as_weak(),
+            api: Api::new(engine),
+            exec,
+            asking: Cell::new(false),
+            album: Cell::new(album),
+            state: RefCell::new(State {
+                job,
+                settings,
+                tally: Tally::default(),
+                operations: Vec::new(),
+                grouping: "bursts".into(),
+                sort: "frame".into(),
+                search: String::new(),
+                cell: stored_cell(&prefs),
+                auto_advance: stored_switch(&prefs, AUTO_ADVANCE),
+                cross_stacks: stored_switch(&prefs, CROSS_STACKS),
+                reset: String::new(),
+                last_action: String::new(),
+            }),
+            rows: Rows::default(),
+            prefs,
+        });
+        let ui = app.global::<ReviewTopState>();
+        let rows = &ctl.rows;
+        ui.set_steps(ModelRc::from(rows.steps.clone()));
+        ui.set_group_options(ModelRc::from(rows.group_ids.clone()));
+        ui.set_group_labels(ModelRc::from(rows.group_labels.clone()));
+        ui.set_order_options(ModelRc::from(rows.order_ids.clone()));
+        ui.set_order_labels(ModelRc::from(rows.order_labels.clone()));
+        ui.set_step_items(ModelRc::from(rows.step_items.clone()));
+        ui.set_action_items(ModelRc::from(rows.action_items.clone()));
+        ui.set_manage_items(ModelRc::from(rows.manage_items.clone()));
+        ui.set_view_items(ModelRc::from(rows.view_items.clone()));
+        let body = app.global::<ReviewBodyState>();
+        body.set_auto_advance(ctl.state().auto_advance);
+        body.set_cross_stacks(ctl.state().cross_stacks);
+        wire(&ctl);
+        ctl.push();
+        LIVE.with(|live| *live.borrow_mut() = Some(Rc::downgrade(&ctl)));
+        ctl
+    }
+
     fn state(&self) -> std::cell::RefMut<'_, State> {
         self.state.borrow_mut()
     }
 
-    fn publish<T: Clone + 'static>(items: Vec<T>) -> ModelRc<T> {
-        ModelRc::new(VecModel::from(items))
-    }
-
-    /// Read the album's payload and the derived facts. L41 owns the refresh
-    /// loop; this reads once when the page opens.
-    fn analyse(&self, engine: &Arc<dyn EngineApi>) {
-        let payload = engine.review(self.album.get()).unwrap_or_default();
-        self.analyse_payload(payload);
-    }
-
-    /// The derived facts of a payload already in hand (the Review body hands
-    /// its switch over this way, so the bar reads nothing twice).
-    fn analyse_payload(&self, payload: Review) {
-        let mut dets: HashMap<i64, Vec<ReviewDetection>> = HashMap::new();
-        for detection in &payload.detections {
-            dets.entry(detection.image_id)
-                .or_default()
-                .push(detection.clone());
-        }
-        let facts = review::build_facts(&payload);
-        let keepers = stacks::keeper_ids(&payload.frames, &facts);
-        let mut state = self.state();
-        state.review = payload;
-        state.dets = dets;
-        state.facts = facts;
-        state.keepers = keepers;
-    }
-
     /// Follow the Review body to another album: its job row (or none when
     /// the jobs list does not know the album, so no previous album's
-    /// overrides linger) and the payload the body just read. Returns the group
-    /// and the order the wall keeps: the ones in use, where this album has them
-    /// too. A search was for something in the last one.
-    fn follow(&self, album: i64, job: Option<Value>, payload: Review) -> (String, String) {
+    /// overrides linger) and what is on its photos. Returns the group and the
+    /// order the wall keeps: the ones in use, where this album has them too. A
+    /// search was for something in the last one.
+    fn follow(&self, album: i64, job: Option<Job>, tally: Tally) -> (String, String) {
         self.album.set(album);
-        self.state().job = job.unwrap_or(Value::Null);
-        self.analyse_payload(payload);
         let kept = {
             let mut state = self.state();
+            state.job = job.unwrap_or_default();
+            state.tally = tally;
             let kept = wall_choices(&state);
             (state.grouping, state.sort) = kept.clone();
             state.search.clear();
@@ -1024,17 +940,93 @@ impl ReviewCtl {
         kept
     }
 
-    /// Re-read the album's row in the jobs list (a rename, a settings save).
-    /// An album missing from the list keeps no previous row.
-    fn refresh_job(&self) {
-        let Ok(jobs) = self.api.jobs() else { return };
-        let id = self.album.get();
-        let job = jobs.as_array().and_then(|jobs| {
-            jobs.iter()
-                .find(|job| job.get("id").and_then(Value::as_i64) == Some(id))
-                .cloned()
-        });
-        self.state().job = job.unwrap_or(Value::Null);
+    /// Take the album's row and the engine's work as the job board has them.
+    fn look(&self, app: &App) {
+        let row = crate::job_board::job_of(self.album.get());
+        let operations = operations_of(app);
+        let moved = {
+            let mut state = self.state();
+            let row = row.filter(|row| *row != state.job);
+            let moved = row.is_some() || operations != state.operations;
+            if let Some(row) = row {
+                state.job = row;
+            }
+            moved
+        };
+        if moved {
+            self.push();
+        }
+    }
+
+    /// Send `work` to the engine and hand its answer to `done`, back on the
+    /// window's thread; an error is told as it is. The main button waits
+    /// meanwhile, and what changed shows without waiting for the next beat.
+    fn ask<T: Send + 'static>(
+        &self,
+        app: &App,
+        action: &str,
+        work: impl FnOnce(&Api) -> anyhow::Result<T> + Send + 'static,
+        done: impl FnOnce(&App, &ReviewCtl, T) + Send + 'static,
+    ) {
+        self.set_last(app, action);
+        let land = move |app: &App, ctl: &ReviewCtl, reply: anyhow::Result<T>| {
+            ctl.asking.set(false);
+            crate::job_board::read_soon();
+            match reply {
+                Ok(value) => done(app, ctl, value),
+                Err(error) => crate::toast(app, &engine_text_str(&error.to_string()), true),
+            }
+            ctl.push();
+        };
+        let Some(exec) = &self.exec else {
+            return land(app, self, work(&self.api));
+        };
+        self.asking.set(true);
+        self.push();
+        exec.run_or(
+            app,
+            move |engine| work(&Api::new(engine)),
+            move |app, reply| {
+                if let Some(ctl) = live() {
+                    land(app, &ctl, reply);
+                }
+            },
+            |app| {
+                if let Some(ctl) = live() {
+                    ctl.asking.set(false);
+                    ctl.push();
+                }
+                crate::toast(app, &t("That did not work. Try it again.", None, None), true);
+            },
+        );
+    }
+
+    /// Read the subjects of `scope` nobody has read yet.
+    fn identify(&self, app: &App, action: &str, scope: &'static str) {
+        let album = self.album.get();
+        self.ask(
+            app,
+            action,
+            move |api| api.identify(album, Some(json!(scope)), true),
+            |app, _, reply| identify_said(app, &reply),
+        );
+    }
+
+    /// Keep a choice for the next start.
+    fn remember(&self, change: impl FnOnce(&mut Prefs)) {
+        let Some(prefs) = &self.prefs else { return };
+        let mut prefs = prefs.borrow_mut();
+        change(&mut prefs);
+        if let Err(error) = prefs.flush() {
+            eprintln!("Conrod: saving a choice of Review's bar: {error}");
+        }
+    }
+
+    /// Search, group or sort the wall another way; the body does it.
+    fn rescope(&self, app: &App, change: impl FnOnce(&mut State)) {
+        change(&mut self.state());
+        self.push();
+        self.notify_filters(app);
     }
 
     fn set_last(&self, app: &App, action: &str) {
@@ -1049,12 +1041,20 @@ impl ReviewCtl {
     /// Tell the Review body (L41) that a toolbar consumer changed: the search,
     /// the grouping, the order or the cell size.
     fn notify_filters(&self, app: &App) {
-        let state = self.state();
+        let (search, grouping, sort, cell) = {
+            let state = self.state();
+            (
+                state.search.clone(),
+                state.grouping.clone(),
+                state.sort.clone(),
+                state.cell as i32,
+            )
+        };
         app.global::<ReviewTopState>().invoke_filters_changed(
-            state.search.clone().into(),
-            state.grouping.clone().into(),
-            state.sort.clone().into(),
-            state.cell as i32,
+            search.into(),
+            grouping.into(),
+            sort.into(),
+            cell,
         );
     }
 
@@ -1063,38 +1063,32 @@ impl ReviewCtl {
         let Some(app) = self.app.upgrade() else {
             return;
         };
-        let state = self.state();
+        self.state().operations = operations_of(&app);
+        let state = self.state.borrow();
         let ui = app.global::<ReviewTopState>();
-        // The shell's live operation list: a stage rerun shows in the pill and
-        // blocks the next one, as React's `runningRerun`/`anyRerunRunning` do.
-        let operations: Vec<String> = app
-            .global::<Status>()
-            .get_operations()
-            .iter()
-            .map(|key| key.to_string())
-            .collect();
-        let running = running_rerun(Some(&operations), self.album.get());
-        let label = job_str(&state, "label");
-        let label = if label.is_empty() {
+        // A step that runs again stands in the pill for all of them.
+        let running = running_rerun(Some(&state.operations), self.album.get())
+            .map(|stage| rerun_label(Some(stage), vehicle_browse(&state)))
+            .or_else(|| {
+                grouping_cars(&state.operations, self.album.get()).then(|| regroup_label(&state))
+            });
+        let label = if state.job.label.is_empty() {
             t("Album", None, None)
         } else {
-            label
+            state.job.label.clone()
         };
-        let root = job_str(&state, "root");
         let profile = profile_label(&preset_of(&state));
         let subject = subject_of(&state);
         let workflow = workflow_of(&state);
         let working = identifying(&state);
-        let scanning_now = scanning(&state);
-        let read = has_read(&state);
         let eligible = scope_eligible(&state);
         let steps = pipeline_steps(
             Some(workflow),
             Some(PipelineState {
                 scanned: scanned(&state),
-                identified: eligible == 0 && !state.review.detections.is_empty(),
+                identified: eligible == 0 && state.tally.subjects,
                 identifying: working,
-                scanning: scanning_now,
+                scanning: scanning(&state),
             }),
         );
         let segments: Vec<ReviewStepSeg> = steps
@@ -1110,7 +1104,7 @@ impl ReviewCtl {
                 },
             })
             .collect();
-        let new_to_read = if read && !working && eligible > 0 {
+        let new_to_read = if state.tally.read && !working && eligible > 0 {
             tn(
                 "{n} new {subject} to read",
                 "{n} new {subjects} to read",
@@ -1125,31 +1119,6 @@ impl ReviewCtl {
         } else {
             String::new()
         };
-        let apply = apply_line(&ApplyLineInput {
-            auto_apply: album_flag(&state, "auto_apply"),
-            status: Some(status_of(&state)),
-            pick_label: album_str(&state, "pick_label"),
-        });
-        // React's burst counter: `reviewedStacks` over the whole album's
-        // stacks (`Review.tsx:389-390`).
-        let album_frames: Vec<ReviewFrame> = state
-            .review
-            .frames
-            .iter()
-            .filter(|frame| frame.status == "done")
-            .cloned()
-            .collect();
-        let groups: Vec<Vec<ReviewFrame>> = stacks::build_stacks(
-            &album_frames,
-            &state.facts,
-            &state.keepers,
-            &state.review.frames,
-            false,
-        )
-        .iter()
-        .map(|stack| stack.frames.clone())
-        .collect();
-        let reviewed = reviewed_stacks(&groups, |frame| undecided(frame, &state.facts));
         let groups_now = group_choices(&state);
         let orders_now = order_choices(&state);
         let (grouping_now, order_now) = wall_choices(&state);
@@ -1157,7 +1126,7 @@ impl ReviewCtl {
         let (kind, primary, tip, enabled) = primary_of(&state);
 
         ui.set_album(label.into());
-        ui.set_album_tip(root.into());
+        ui.set_album_tip(state.job.root.as_str().into());
         ui.set_shoot_type(profile.clone().into());
         ui.set_shoot_tip(
             t(
@@ -1172,8 +1141,8 @@ impl ReviewCtl {
                 t(
                     " · Bursts reviewed: {reviewed} of {total}",
                     Some(&[
-                        ("reviewed", count(reviewed.reviewed)),
-                        ("total", count(reviewed.total)),
+                        ("reviewed", count(state.tally.bursts_done)),
+                        ("total", count(state.tally.bursts)),
                     ]),
                     None,
                 )
@@ -1182,49 +1151,30 @@ impl ReviewCtl {
             })
             .into(),
         );
-        ui.set_steps(Self::publish(segments));
+        write_rows(&self.rows.steps, segments);
         ui.set_running(running.is_some());
-        ui.set_running_label(
-            running
-                .map(|stage| rerun_label(Some(stage), vehicle_browse(&state)))
-                .unwrap_or_default()
-                .into(),
-        );
+        ui.set_running_label(running.unwrap_or_default().into());
         ui.set_new_to_read(new_to_read.into());
-        ui.set_apply_line(apply.into());
+        ui.set_apply_line(step_status(&state).into());
         ui.set_search(state.search.clone().into());
         ui.set_group(state.grouping.clone().into());
         ui.set_order(state.sort.clone().into());
-        ui.set_group_options(Self::publish(
-            groups_now
-                .iter()
-                .map(|(id, _)| slint::SharedString::from(*id))
-                .collect(),
-        ));
-        ui.set_group_labels(Self::publish(
-            groups_now
-                .iter()
-                .map(|(_, label)| slint::SharedString::from(label.as_str()))
-                .collect(),
-        ));
+        let ids = |choices: &[(&'static str, String)]| {
+            choices.iter().map(|(id, _)| SharedString::from(*id)).collect()
+        };
+        let labels = |choices: &[(&'static str, String)]| {
+            choices.iter().map(|(_, label)| label.into()).collect()
+        };
+        write_rows(&self.rows.group_ids, ids(&groups_now));
+        write_rows(&self.rows.group_labels, labels(&groups_now));
         ui.set_group_index(
             groups_now
                 .iter()
                 .position(|(id, _)| *id == grouping_now)
                 .unwrap_or(0) as i32,
         );
-        ui.set_order_options(Self::publish(
-            orders_now
-                .iter()
-                .map(|(id, _)| slint::SharedString::from(*id))
-                .collect(),
-        ));
-        ui.set_order_labels(Self::publish(
-            orders_now
-                .iter()
-                .map(|(_, label)| slint::SharedString::from(label.as_str()))
-                .collect(),
-        ));
+        write_rows(&self.rows.order_ids, ids(&orders_now));
+        write_rows(&self.rows.order_labels, labels(&orders_now));
         ui.set_order_index(
             orders_now
                 .iter()
@@ -1234,13 +1184,13 @@ impl ReviewCtl {
         ui.set_cell(state.cell as f32);
         ui.set_primary(primary.into());
         ui.set_primary_tip(tip.into());
-        ui.set_primary_enabled(enabled);
+        ui.set_primary_enabled(enabled && !self.asking.get());
         ui.set_primary_export(kind == Primary::Export);
-        ui.set_step_items(Self::publish(step_items(&state, &operations)));
         ui.set_step_status(step_status(&state).into());
-        ui.set_action_items(Self::publish(action_items(&state)));
-        ui.set_manage_items(Self::publish(manage_items(&state)));
-        ui.set_view_items(Self::publish(view_items(&state)));
+        write_rows(&self.rows.step_items, step_items(&state));
+        write_rows(&self.rows.action_items, action_items(&state));
+        write_rows(&self.rows.manage_items, manage_items(&state));
+        write_rows(&self.rows.view_items, view_items(&state));
         ui.set_last_action(state.last_action.clone().into());
     }
 
@@ -1352,95 +1302,87 @@ impl ReviewCtl {
             "watch_identify" => {
                 app.global::<Shell>().invoke_set_page("identify".into());
             }
+            "rescan" => self.ask(
+                app,
+                id,
+                move |api| api.rescan(album),
+                move |app, _, _| crate::job_board::rescan_started(app, album),
+            ),
             "identify_new" => {
-                self.set_last(app, "identify_new");
-                let scope = self.state();
-                let scope = scope_of(&scope);
-                identify_said(app, self.api.identify(album, Some(json!(scope)), true));
+                let scope = scope_of(&self.state());
+                self.identify(app, id, scope);
             }
-            "skip_new" => {
-                self.set_last(app, "skip_new");
-                if let Err(error) = self.api.skip_identify(album) {
-                    crate::toast(app, &error.to_string(), true);
-                }
-            }
-            "skip_identify" => {
-                self.set_last(app, "skip_identify");
-                match self.api.skip_identify(album) {
-                    Ok(value) => {
-                        let skipped = value.get("skipped").and_then(Value::as_i64).unwrap_or(0);
+            "skip_new" => self.ask(
+                app,
+                id,
+                move |api| api.skip_identify(album),
+                |_, _, _| super::review::read_again(),
+            ),
+            "skip_identify" => self.ask(
+                app,
+                id,
+                move |api| api.skip_identify(album),
+                |app, _, reply| {
+                    super::review::read_again();
+                    let skipped = reply.get("skipped").and_then(Value::as_i64).unwrap_or(0);
+                    crate::toast(
+                        app,
+                        &tn(
+                            "Skipped. {n} subject accepted as it stands.",
+                            "Skipped. {n} subjects accepted as they stand.",
+                            skipped as f64,
+                            Some(&[("n", count(skipped))]),
+                            None,
+                        ),
+                        false,
+                    );
+                },
+            ),
+            // The photos nobody has measured yet: a scan, with its own page.
+            "cull" => self.ask(
+                app,
+                id,
+                move |api| api.scan(json!({ "jobId": album })),
+                move |app, _, _| crate::job_board::rescan_started(app, album),
+            ),
+            "identify_keepers" => self.identify(app, id, "keepers"),
+            "identify_everything" => self.identify(app, id, "everything"),
+            "identified" => crate::open_sheet(app, "identifications"),
+            "accept_all" => {
+                let ids = super::review::unaccepted(album);
+                let accepted = ids.len() as i64;
+                self.ask(
+                    app,
+                    id,
+                    move |api| {
+                        if !ids.is_empty() {
+                            api.accept_identifications(&ids)?;
+                        }
+                        api.seed_known(album)
+                    },
+                    move |app, _, _| {
+                        super::review::read_again();
                         crate::toast(
                             app,
-                            &t(
-                                "Skipped. {count} subjects accepted as they stand.",
-                                Some(&[("count", count(skipped))]),
+                            &tn(
+                                "{n} subject accepted. Write XMP when you’re ready.",
+                                "{n} subjects accepted. Write XMP when you’re ready.",
+                                accepted as f64,
+                                Some(&[("n", count(accepted))]),
                                 None,
                             ),
                             false,
                         );
-                    }
-                    Err(error) => crate::toast(app, &error.to_string(), true),
-                }
-            }
-            "cull" => {
-                self.set_last(app, "cull");
-                if let Err(error) = self.api.scan(json!({ "jobId": album })) {
-                    crate::toast(app, &error.to_string(), true);
-                }
-            }
-            "identify_keepers" | "identify_everything" => {
-                self.set_last(app, id);
-                let scope = if id == "identify_everything" {
-                    "everything"
-                } else {
-                    "keepers"
-                };
-                identify_said(app, self.api.identify(album, Some(json!(scope)), true));
-            }
-            "identified" => crate::open_sheet(app, "identifications"),
-            "accept_all" => {
-                self.set_last(app, "accept_all");
-                let ids: Vec<i64> = {
-                    let state = self.state();
-                    state
-                        .review
-                        .detections
-                        .iter()
-                        .filter(|detection| {
-                            detection.reviewed == 0
-                                && state.review.frames.iter().any(|frame| {
-                                    frame.id == detection.image_id
-                                        && !review::subject_excluded(frame, detection)
-                                })
-                        })
-                        .map(|detection| detection.id)
-                        .collect()
-                };
-                if !ids.is_empty() {
-                    if let Err(error) = self.api.accept_identifications(&ids) {
-                        crate::toast(app, &error.to_string(), true);
-                        return;
-                    }
-                }
-                if let Err(error) = self.api.seed_known(album) {
-                    crate::toast(app, &error.to_string(), true);
-                    return;
-                }
-                crate::toast(
-                    app,
-                    &t(
-                        "{count} subjects accepted. Write XMP when you’re ready.",
-                        Some(&[("count", count(ids.len() as i64))]),
-                        None,
-                    ),
-                    false,
+                    },
                 );
             }
             "write" => crate::open_sheet(app, "export"),
-            "dry_run" => {
-                self.set_last(app, "dry_run");
-                match self.api.write(album, true) {
-                    Ok(_) => crate::toast(
+            "dry_run" => self.ask(
+                app,
+                id,
+                move |api| api.write(album, true),
+                |app, _, _| {
+                    crate::toast(
                         app,
                         &t(
                             "Checking what would be written. The activity menu lists it and no file is touched.",
@@ -1448,36 +1390,31 @@ impl ReviewCtl {
                             None,
                         ),
                         false,
-                    ),
-                    Err(error) => crate::toast(app, &error.to_string(), true),
-                }
-            }
+                    )
+                },
+            ),
             "shoot_settings" => crate::open_sheet(app, "shoot-settings"),
             "stats" => crate::open_sheet(app, "shoot-stats"),
             "lightroom_import" => crate::open_sheet(app, "lightroom-import"),
-            "group" => {
-                self.set_last(app, "group");
-                match self.api.regroup(album) {
-                    Ok(_) => {
-                        let subject = {
-                            let state = self.state();
-                            t(subject_of(&state).title, None, None)
-                        };
-                        crate::toast(
-                            app,
-                            &t(
-                                "{subjects} re-grouped.",
-                                Some(&[("subjects", subject)]),
-                                None,
-                            ),
-                            false,
-                        );
-                    }
-                    Err(error) => crate::toast(app, &error.to_string(), true),
-                }
-            }
+            "group" => self.ask(
+                app,
+                id,
+                move |api| api.group(album),
+                |app, ctl, _| {
+                    let label = regroup_label(&ctl.state());
+                    crate::toast(
+                        app,
+                        &t(
+                            "{label} started. Progress in Activity.",
+                            Some(&[("label", label)]),
+                            None,
+                        ),
+                        false,
+                    );
+                },
+            ),
             "rename" => {
-                let label = job_str(&self.state(), "label");
+                let label = self.state().job.label.clone();
                 let ui = app.global::<ReviewTopState>();
                 ui.set_rename_draft(label.into());
                 ui.set_renaming(true);
@@ -1488,19 +1425,24 @@ impl ReviewCtl {
             "rename-go" => {
                 let ui = app.global::<ReviewTopState>();
                 let draft = ui.get_rename_draft().to_string();
-                let current = job_str(&self.state(), "label");
+                let current = self.state().job.label.clone();
                 ui.set_renaming(false);
                 let next = draft.trim().to_string();
-                if !next.is_empty() && next != current {
-                    match self.api.rename_job(album, &next) {
-                        Ok(_) => {
-                            self.refresh_job();
-                            self.push();
-                            crate::toast(app, &t("Album renamed.", None, None), false);
-                        }
-                        Err(error) => crate::toast(app, &error.to_string(), true),
-                    }
+                if next.is_empty() || next == current {
+                    return;
                 }
+                let name = next.clone();
+                self.ask(
+                    app,
+                    id,
+                    move |api| api.rename_job(album, &next),
+                    move |app, ctl, _| {
+                        crate::job_board::patch_label(album, &name);
+                        crate::job_board::publish(app);
+                        ctl.state().job.label = name;
+                        crate::toast(app, &t("Album renamed.", None, None), false);
+                    },
+                );
             }
             "reset_ratings" | "reset_identifications" | "reset_detections" | "reset_album" => {
                 let (title, action, body, gate) = match id {
@@ -1553,105 +1495,78 @@ impl ReviewCtl {
                 ui.set_confirm_kind("".into());
                 ui.set_confirm_gate("".into());
                 self.state().reset.clear();
-                let result: Option<(anyhow::Result<Value>, String)> = match reset.as_str() {
-                    "reset_ratings" => Some((
-                        self.api.reset_ratings(album),
-                        t("All ratings and rejections cleared.", None, None),
-                    )),
-                    "reset_identifications" => Some((
-                        self.api.reset_identifications(album),
-                        subject_removed_done,
-                    )),
-                    "reset_detections" => Some((
-                        self.api.reset_detections(album),
-                        t("Detections and cached crops reset.", None, None),
-                    )),
-                    "reset_album" => Some((
-                        self.api.reset_album(album),
-                        t("Album reset to its imported state.", None, None),
-                    )),
-                    _ => None,
+                let done = match reset.as_str() {
+                    "reset_ratings" => t("All ratings and rejections cleared.", None, None),
+                    "reset_identifications" => subject_removed_done,
+                    "reset_detections" => t("Detections and cached crops reset.", None, None),
+                    "reset_album" => t("Album reset to its imported state.", None, None),
+                    _ => return,
                 };
-                if let Some((reply, done)) = result {
-                    match reply {
-                        Ok(_) => {
-                            self.set_last(app, &reset);
-                            ui.set_open_menu("".into());
-                            ui.set_menu_cursor(-1);
-                            if reset == "reset_album" {
-                                crate::screens::review::album_reset(app, album);
-                                self.analyse_payload(Review::default());
-                                self.refresh_job();
-                                self.push();
-                                app.global::<Shell>().invoke_open_scan(album as i32);
-                            } else {
-                                self.analyse(&self.engine);
-                                self.refresh_job();
-                                self.push();
-                                crate::screens::review::invalidate_for_reload(app, album);
-                                app.global::<Shell>().invoke_review_entered();
-                            }
-                            crate::toast(app, &done, false);
+                ui.set_open_menu("".into());
+                ui.set_menu_cursor(-1);
+                let action = reset.clone();
+                self.ask(
+                    app,
+                    &action,
+                    {
+                        let reset = reset.clone();
+                        move |api| match reset.as_str() {
+                            "reset_ratings" => api.reset_ratings(album),
+                            "reset_identifications" => api.reset_identifications(album),
+                            "reset_detections" => api.reset_detections(album),
+                            _ => api.reset_album(album),
                         }
-                        Err(error) => crate::toast(app, &error.to_string(), true),
-                    }
+                    },
+                    move |app, ctl, _| {
+                        if reset == "reset_album" {
+                            super::review::album_reset(app, album);
+                            ctl.state().tally = Tally::default();
+                            app.global::<Shell>().invoke_open_scan(album as i32);
+                        } else {
+                            super::review::invalidate_for_reload(app, album);
+                            app.global::<Shell>().invoke_review_entered();
+                        }
+                        crate::toast(app, &done, false);
+                    },
+                );
+            }
+            _ => {
+                if let Some(group) = id.strip_prefix("group_") {
+                    self.rescope(app, |state| state.grouping = group.to_string());
+                } else if let Some(order) = id.strip_prefix("order_") {
+                    self.rescope(app, |state| state.sort = order.to_string());
+                } else if let Some(stage) = id.strip_prefix("rerun_") {
+                    let (stage, vehicles) = (stage.to_string(), vehicle_browse(&self.state()));
+                    let started = rerun_started_text(&stage, vehicles);
+                    self.ask(
+                        app,
+                        id,
+                        move |api| api.rerun_stage(album, &stage, false, None),
+                        move |app, _, _| crate::toast(app, &started, false),
+                    );
                 }
             }
-            _ => {}
         }
     }
 
     /// A checkbox or radio row was flipped.
     fn toggle(&self, app: &App, id: &str, on: bool) {
-        if let Some(mode) = id.strip_prefix("workflow_") {
-            self.pick_workflow(app, mode);
-        } else if let Some(group) = id.strip_prefix("group_") {
-            self.state().grouping = group.to_string();
-            self.push();
-            self.notify_filters(app);
-        } else if let Some(order) = id.strip_prefix("order_") {
-            self.state().sort = order.to_string();
-            self.push();
-            self.notify_filters(app);
-        } else {
-            match id {
-                "toggle_auto_advance" => {
-                    self.state().auto_advance = on;
-                    self.push();
-                    app.global::<ReviewBodyState>().set_auto_advance(on);
-                }
-                "toggle_cross_stacks" => {
-                    self.state().cross_stacks = on;
-                    self.push();
-                    app.global::<ReviewBodyState>().set_cross_stacks(on);
-                }
-                _ => self.pick(app, id),
+        let body = app.global::<ReviewBodyState>();
+        let key = match id {
+            "toggle_auto_advance" => {
+                self.state().auto_advance = on;
+                body.set_auto_advance(on);
+                AUTO_ADVANCE
             }
-        }
-    }
-
-    /// React's `pickWorkflow` (`Review.tsx:824-830`).
-    fn pick_workflow(&self, app: &App, mode: &str) {
-        match self
-            .api
-            .update_job_settings(self.album.get(), json!({ "workflow_mode": mode }))
-        {
-            Ok(_) => {
-                self.set_last(app, &format!("workflow_{mode}"));
-                self.refresh_job();
-                self.push();
-                crate::toast(
-                    app,
-                    &t(
-                        "Workflow: {mode}.",
-                        Some(&[("mode", workflow_label(Some(mode)))]),
-                        None,
-                    ),
-                    false,
-                );
+            "toggle_cross_stacks" => {
+                self.state().cross_stacks = on;
+                body.set_cross_stacks(on);
+                CROSS_STACKS
             }
-            Err(error) => crate::toast(app, &error.to_string(), true),
-        }
+            _ => return self.pick(app, id),
+        };
+        self.remember(|prefs| prefs.set(key, if on { "1" } else { "0" }));
+        self.push();
     }
 }
 
@@ -1669,10 +1584,9 @@ pub fn install(
     install_adopting(app, engine, prefs, None);
 }
 
-/// [`install`], taking the album rows, the settings and the first album's
-/// payload from the read the window already holds (`adopt`): on a real
-/// library those are seconds of queries that would otherwise run again on the
-/// window's thread.
+/// [`install`], taking the album rows and the settings from the read the
+/// window already holds (`adopt`): on a real library those are seconds of
+/// queries that would otherwise run again on the window's thread.
 pub fn install_adopting(
     app: &App,
     engine: Option<Arc<dyn EngineApi>>,
@@ -1691,8 +1605,8 @@ pub fn install_adopting(
                 .and_then(|jobs| jobs.as_array().cloned())
         })
         .unwrap_or_default();
-    let job = crate::screens::review_sheets::selected_job(app, &jobs).unwrap_or(Value::Null);
-    let album = job.get("id").and_then(Value::as_i64).unwrap_or(-1);
+    let job = crate::screens::review_sheets::selected_job(app, &jobs)
+        .and_then(|job| serde_json::from_value::<Job>(job).ok());
     let settings = adopt
         .map(|adopt| adopt.settings())
         .or_else(|| {
@@ -1701,50 +1615,49 @@ pub fn install_adopting(
                 .and_then(|value| value.get("settings").cloned())
         })
         .unwrap_or(Value::Null);
-    let cell = stored_cell(&prefs);
-    let ctl = Rc::new(ReviewCtl {
-        app: app.as_weak(),
-        engine: engine.clone(),
-        api,
-        album: std::cell::Cell::new(album),
-        prefs,
-        state: RefCell::new(State {
-            job,
-            settings,
-            review: Review::default(),
-            dets: HashMap::new(),
-            facts: HashMap::new(),
-            keepers: HashSet::new(),
-            grouping: "bursts".into(),
-            sort: "frame".into(),
-            search: String::new(),
-            cell,
-            auto_advance: true,
-            cross_stacks: true,
-            reset: String::new(),
-            last_action: String::new(),
-        }),
-    });
+    let album = job.as_ref().map_or(-1, |job| job.id);
     if album >= 0 {
         app.global::<Shell>().set_job(album as i32);
-        match adopt {
-            Some(adopt) => ctl.analyse_payload(adopt.review_for(album, &engine)),
-            None => ctl.analyse(&engine),
-        }
     }
-    wire(&ctl);
-    ctl.push();
-    LIVE.with(|live| {
-        *live.borrow_mut() = Some(Rc::downgrade(&ctl));
-    });
+    let exec = Some(Exec::new(engine.clone()));
+    ReviewCtl::new(app, engine, exec, album, job.unwrap_or_default(), settings, prefs);
 }
 
-/// The Review body moved to another album: hand the bar that album's row and
-/// the payload the body already read, so the title, shoot type, crumb and
-/// menus follow the same `Shell.job` switch without a second `review-entered`
-/// owner or another engine query. Returns the group and the order for its wall.
-pub fn album_changed(album: i64, job: Option<Value>, payload: Review) -> Option<(String, String)> {
-    Some(live()?.follow(album, job, payload))
+/// The Review body moved to another album: its row and what is on its photos,
+/// so the title, shoot type, crumb and menus follow the same `Shell.job` switch.
+/// Returns the group and the order for its wall.
+pub(super) fn album_changed(
+    album: i64,
+    job: Option<Job>,
+    tally: Tally,
+) -> Option<(String, String)> {
+    Some(live()?.follow(album, job, tally))
+}
+
+/// What the Review body now counts on the album's photos.
+pub(super) fn counted(album: i64, tally: Tally) {
+    let Some(ctl) = live().filter(|ctl| ctl.album.get() == album) else {
+        return;
+    };
+    if ctl.state().tally != tally {
+        ctl.state().tally = tally;
+        ctl.push();
+    }
+}
+
+/// The job board was written: the album's row or the work on it may be another.
+pub fn board_changed(app: &App) {
+    if let Some(ctl) = live() {
+        ctl.look(app);
+    }
+}
+
+/// The library's settings were saved, which an album falls back on.
+pub(super) fn settings_saved(settings: &Value) {
+    if let Some(ctl) = live() {
+        ctl.state().settings = settings.clone();
+        ctl.push();
+    }
 }
 
 fn wire(ctl: &Rc<ReviewCtl>) {
@@ -1766,10 +1679,8 @@ fn wire(ctl: &Rc<ReviewCtl>) {
         let ctl = ctl.clone();
         let weak = ctl.app.clone();
         ui.on_grouping_picked(move |id| {
-            ctl.state().grouping = id.to_string();
-            ctl.push();
             if let Some(app) = weak.upgrade() {
-                ctl.notify_filters(&app);
+                ctl.rescope(&app, |state| state.grouping = id.to_string());
             }
         });
     }
@@ -1777,10 +1688,8 @@ fn wire(ctl: &Rc<ReviewCtl>) {
         let ctl = ctl.clone();
         let weak = ctl.app.clone();
         ui.on_sort_picked(move |id| {
-            ctl.state().sort = id.to_string();
-            ctl.push();
             if let Some(app) = weak.upgrade() {
-                ctl.notify_filters(&app);
+                ctl.rescope(&app, |state| state.sort = id.to_string());
             }
         });
     }
@@ -1792,17 +1701,11 @@ fn wire(ctl: &Rc<ReviewCtl>) {
             ctl.state().cell = at;
             // Persist the step (`conrod.cell.bursts`), as Settings and the
             // `+`/`-` keys do, so the slider opens where it was left.
-            if let Some(prefs) = &ctl.prefs {
-                let width = conrod_view::layout::BURST_CELL_STEPS
-                    .get(at)
-                    .copied()
-                    .unwrap_or(conrod_view::layout::DEFAULT_CELL_BURSTS);
-                let mut prefs = prefs.borrow_mut();
-                prefs.set_cell("bursts", width);
-                if let Err(error) = prefs.flush() {
-                    eprintln!("Conrod: saving the burst thumbnail size: {error}");
-                }
-            }
+            let width = conrod_view::layout::BURST_CELL_STEPS
+                .get(at)
+                .copied()
+                .unwrap_or(conrod_view::layout::DEFAULT_CELL_BURSTS);
+            ctl.remember(|prefs| prefs.set_cell("bursts", width));
             if let Some(app) = weak.upgrade() {
                 ctl.notify_filters(&app);
             }
@@ -1822,21 +1725,16 @@ fn wire(ctl: &Rc<ReviewCtl>) {
         let weak = ctl.app.clone();
         ui.on_primary_clicked(move || {
             let Some(app) = weak.upgrade() else { return };
+            if ctl.asking.get() {
+                return;
+            }
             let (kind, scope) = {
                 let state = ctl.state();
                 (primary_of(&state).0, scope_of(&state))
             };
             match kind {
-                Primary::Cull => {
-                    ctl.set_last(&app, "cull");
-                    if let Err(error) = ctl.api.scan(json!({ "jobId": ctl.album.get() })) {
-                        crate::toast(&app, &error.to_string(), true);
-                    }
-                }
-                Primary::Identify => {
-                    ctl.set_last(&app, "identify");
-                    identify_said(&app, ctl.api.identify(ctl.album.get(), Some(json!(scope)), true));
-                }
+                Primary::Cull => ctl.pick(&app, "cull"),
+                Primary::Identify => ctl.identify(&app, "identify", scope),
                 Primary::Accept => ctl.pick(&app, "accept_all"),
                 Primary::Export => crate::open_sheet(&app, "export"),
             }
@@ -1846,29 +1744,7 @@ fn wire(ctl: &Rc<ReviewCtl>) {
         let ctl = ctl.clone();
         let weak = ctl.app.clone();
         ui.on_menu_picked(move |id| {
-            let Some(app) = weak.upgrade() else { return };
-            let id = id.to_string();
-            if let Some(mode) = id.strip_prefix("workflow_") {
-                let mode = mode.to_string();
-                ctl.pick_workflow(&app, &mode);
-            } else if let Some(group) = id.strip_prefix("group_") {
-                ctl.state().grouping = group.to_string();
-                ctl.push();
-                ctl.notify_filters(&app);
-            } else if let Some(order) = id.strip_prefix("order_") {
-                ctl.state().sort = order.to_string();
-                ctl.push();
-                ctl.notify_filters(&app);
-            } else if let Some(stage) = id.strip_prefix("rerun_") {
-                let stage = stage.to_string();
-                ctl.set_last(&app, &id);
-                match ctl.api.rerun_stage(ctl.album.get(), &stage, false, None) {
-                    Ok(_) => crate::toast(&app, &rerun_started_text(&stage), false),
-                    // A stage the album switched off is refused with its
-                    // reason, not announced as started.
-                    Err(error) => crate::toast(&app, &error.to_string(), true),
-                }
-            } else {
+            if let Some(app) = weak.upgrade() {
                 ctl.pick(&app, &id);
             }
         });
@@ -1925,7 +1801,8 @@ fn wire(ctl: &Rc<ReviewCtl>) {
     }
 }
 
-/// Install the bar over a given engine, album row and settings, for a test.
+/// Install the bar over a given engine, album row and settings, for a test:
+/// its commands run in place, and with no body it counts the photos itself.
 #[cfg(test)]
 pub fn install_for_test(
     app: &App,
@@ -1934,38 +1811,19 @@ pub fn install_for_test(
     settings: Value,
     prefs: Option<Rc<RefCell<Prefs>>>,
 ) -> Rc<ReviewCtl> {
-    let album = job.get("id").and_then(Value::as_i64).unwrap_or(1);
-    let cell = stored_cell(&prefs);
-    let ctl = Rc::new(ReviewCtl {
-        app: app.as_weak(),
-        engine: engine.clone(),
-        api: Api::new(engine.clone()),
-        album: std::cell::Cell::new(album),
-        prefs,
-        state: RefCell::new(State {
-            job,
-            settings,
-            review: Review::default(),
-            dets: HashMap::new(),
-            facts: HashMap::new(),
-            keepers: HashSet::new(),
-            grouping: "bursts".into(),
-            sort: "frame".into(),
-            search: String::new(),
-            cell,
-            auto_advance: true,
-            cross_stacks: true,
-            reset: String::new(),
-            last_action: String::new(),
-        }),
-    });
-    ctl.analyse(&engine);
-    wire(&ctl);
-    ctl.push();
-    LIVE.with(|live| {
-        *live.borrow_mut() = Some(Rc::downgrade(&ctl));
-    });
+    let job: Job = serde_json::from_value(job).expect("an album's row");
+    let album = job.id;
+    let tally = tally_of(&engine.review(album).unwrap_or_default());
+    let ctl = ReviewCtl::new(app, engine, None, album, job, settings, prefs);
+    counted(album, tally);
     ctl
+}
+
+#[cfg(test)]
+fn tally_of(review: &conrod_view::types::Review) -> Tally {
+    let facts = conrod_view::review::build_facts(review);
+    let keepers = conrod_view::stacks::keeper_ids(&review.frames, &facts);
+    Tally::of(review, &facts, &keepers)
 }
 
 #[cfg(test)]
@@ -1974,7 +1832,7 @@ mod tests {
     use std::path::PathBuf;
     use std::sync::Mutex;
 
-    use conrod_view::review_types::ReviewPayload;
+    use conrod_view::types::{Review, ReviewDetection, ReviewFrame, ReviewPayload};
     use slint::platform::{Key, PointerEventButton, WindowEvent};
     use slint::{LogicalPosition, LogicalSize, Model, ModelRc, SharedString, VecModel};
 
@@ -2223,7 +2081,7 @@ mod tests {
     }
 
     #[test]
-    fn an_unmeasured_album_offers_to_suggest_culls_and_an_unaccepted_read_offers_accept_all() {
+    fn an_unmeasured_album_offers_to_suggest_keepers_and_an_unaccepted_read_offers_accept_all() {
         let (app, _engine, _ctl) = bar(culling_album());
         assert_eq!(
             app.global::<ReviewTopState>().get_primary(),
@@ -2235,8 +2093,11 @@ mod tests {
     }
 
     #[test]
-    fn the_stepper_menu_carries_the_apply_note_and_saves_a_workflow_choice() {
-        let (app, engine, ctl) = bar(read_album());
+    fn the_stepper_menu_carries_the_apply_note_and_scans_the_album_again() {
+        let (app, engine, _ctl) = bar(read_album());
+        let opened = Rc::new(std::cell::Cell::new(0));
+        let seen = opened.clone();
+        app.global::<Shell>().on_open_scan(move |job| seen.set(job));
         click_label(&app, "Processing pipeline");
         let ui = app.global::<ReviewTopState>();
         assert_eq!(ui.get_open_menu(), "steps");
@@ -2254,17 +2115,13 @@ mod tests {
             "the status line is not drawn again among the rows"
         );
         assert_eq!(
-            rows.row_data(0).unwrap().kind.as_str(),
-            "header",
+            rows.row_data(0).unwrap().id.as_str(),
+            "rescan",
             "no rule leads the menu"
         );
-        click_label(&app, "Cull only");
-        assert!(engine
-            .actions()
-            .iter()
-            .any(|action| action == "update_job_settings"));
-        let state = ctl.state();
-        assert_eq!(workflow_of(&state), "cull");
+        click_label(&app, "Scan again");
+        assert!(engine.actions().iter().any(|action| action == "rescan"));
+        assert_eq!(opened.get(), 1, "its progress is its page");
     }
 
     /// The first row whose id starts with `id`.
@@ -2281,30 +2138,18 @@ mod tests {
         let (app, _engine, ctl) = bar(read_album());
         ctl.push();
         assert!(row_of(&app, "rerun_identify").enabled);
-        ctl.state().job["identify_off"] =
-            json!(["identify:ocr", "identify:decision", "identify:vision"]);
+        ctl.state().job.identify_off = vec![
+            "identify:ocr".into(),
+            "identify:decision".into(),
+            "identify:vision".into(),
+        ];
         ctl.push();
         let identify = row_of(&app, "rerun_identify");
         assert!(!identify.enabled, "every reader is off");
         assert_eq!(identify.hint, "OCR, Decision and Vision are off");
-        ctl.state().job["identify_off"] = json!(["decision"]);
+        ctl.state().job.identify_off = vec!["decision".into()];
         ctl.push();
         assert!(row_of(&app, "rerun_identify").enabled, "one reader is still on");
-    }
-
-    #[test]
-    fn the_workflow_choices_each_say_themselves_in_one_short_line() {
-        let (app, _engine, _ctl) = bar(read_album());
-        click_label(&app, "Processing pipeline");
-        for id in ["workflow_both", "workflow_cull", "workflow_identify"] {
-            let row = row_of(&app, id);
-            assert_eq!(row.kind, "radio");
-            assert!(
-                !row.hint.is_empty() && row.hint.chars().count() <= 44,
-                "{id}: {:?} fits a line of the menu",
-                row.hint
-            );
-        }
     }
 
     #[test]
@@ -2313,7 +2158,7 @@ mod tests {
         for theme in ["charcoal", "light"] {
             let (app, _engine, ctl) = bar(read_album());
             app.global::<crate::Theme>().set_name(theme.into());
-            ctl.state().job["identify_off"] = json!(["identify:decision"]);
+            ctl.state().job.identify_off = vec!["identify:decision".into()];
             ctl.push();
             for size in [(1024.0, 700.0), (1024.0, 480.0), (1440.0, 920.0)] {
                 app.window().set_size(LogicalSize::new(size.0, size.1));
@@ -2465,6 +2310,70 @@ mod tests {
     }
 
     #[test]
+    fn the_bar_follows_its_album_and_the_work_on_it() {
+        let (app, _engine, _ctl) = bar(read_album());
+        let ui = app.global::<ReviewTopState>();
+        assert_eq!(ui.get_reviewed(), " · Bursts reviewed: 0 of 1");
+        let show = |status: &str, own: Value| {
+            crate::job_board::set_rows(vec![Job {
+                id: 1,
+                label: "Wakefield".into(),
+                status: status.into(),
+                total: 2,
+                done: 2,
+                settings_json: Some(own.to_string()),
+                ..Job::default()
+            }]);
+            crate::job_board::publish(&app);
+        };
+        show("identifying", settings());
+        assert_eq!(ui.get_album(), "Wakefield");
+        assert_eq!(ui.get_primary(), "Identifying…");
+        assert!(!ui.get_primary_enabled());
+        // Its settings are saved: another shoot type, and nothing to identify.
+        show("done", json!({ "workflow_mode": "cull", "scan_profile": "wildlife" }));
+        assert_eq!(ui.get_primary(), "Export");
+        assert!(ui.get_primary_enabled());
+        assert_eq!(ui.get_steps().row_count(), 2);
+        assert_eq!(ui.get_shoot_type(), profile_label("wildlife"));
+        // The photos change under it.
+        counted(
+            1,
+            Tally {
+                bursts: 3,
+                bursts_done: 2,
+                ..Tally::default()
+            },
+        );
+        assert_eq!(ui.get_reviewed(), " · Bursts reviewed: 2 of 3");
+        counted(2, Tally::default());
+        assert_eq!(ui.get_reviewed(), " · Bursts reviewed: 2 of 3", "another album's");
+    }
+
+    #[test]
+    fn regrouping_the_cars_is_about_the_cars_and_shows_while_it_runs() {
+        let (app, engine, ctl) = bar(read_album());
+        ctl.pick(&app, "group");
+        assert_eq!(engine.actions().last().map(String::as_str), Some("group"));
+        app.global::<Status>()
+            .set_operations(ModelRc::new(VecModel::from(vec![SharedString::from(
+                "Grouping vehicles:1",
+            )])));
+        ctl.look(&app);
+        let ui = app.global::<ReviewTopState>();
+        assert_eq!(ui.get_running_label(), "Regroup vehicles");
+        assert!(!row_of(&app, "group").enabled);
+        assert!(!row_of(&app, "rescan").enabled);
+    }
+
+    #[test]
+    fn the_first_click_beside_the_main_button_opens_its_menu() {
+        let (app, _engine, _ctl) = bar(read_album());
+        click_label(&app, "More actions");
+        assert_eq!(app.global::<ReviewTopState>().get_open_menu(), "actions");
+    }
+
+    #[test]
     fn the_album_reset_buttons_stay_inside_the_confirmation_plate() {
         let (app, _engine, _ctl) = bar(read_album());
         click_label(&app, "Shoot");
@@ -2612,12 +2521,39 @@ mod tests {
         ctl.push();
         assert_eq!((ui.get_group_index(), ui.get_order_index()), (1, 4));
 
-        let kept = ctl.follow(2, None, read_album());
+        let kept = ctl.follow(2, None, tally_of(&read_album()));
         assert_eq!(kept, ("bursts".into(), "car".into()), "no duplicates here, but numbers");
         assert_eq!((ui.get_group_index(), ui.get_order_index()), (0, 4));
         assert_eq!(ui.get_search(), "");
-        let kept = ctl.follow(3, None, culling_album());
+        let kept = ctl.follow(3, None, tally_of(&culling_album()));
         assert_eq!(kept, ("bursts".into(), "frame".into()), "no numbers either");
+    }
+
+    #[test]
+    fn the_switches_of_the_shoot_menu_survive_a_restart() {
+        let file = std::env::temp_dir().join(format!("conrod-switches-{}.json", std::process::id()));
+        let _ = std::fs::remove_file(&file);
+        let start = || {
+            let app = window();
+            let ctl = install_for_test(
+                &app,
+                Recorder::new(album("done", 2, 2), read_album()),
+                album("done", 2, 2),
+                settings(),
+                Some(Rc::new(RefCell::new(Prefs::load(&file)))),
+            );
+            (app, ctl)
+        };
+        let (app, ctl) = start();
+        ctl.toggle(&app, "toggle_auto_advance", false);
+        let (app, ctl) = start();
+        let body = app.global::<ReviewBodyState>();
+        assert!(!body.get_auto_advance());
+        assert!(body.get_cross_stacks(), "on until turned off");
+        ctl.toggle(&app, "toggle_auto_advance", true);
+        let (app, _ctl) = start();
+        assert!(app.global::<ReviewBodyState>().get_auto_advance());
+        let _ = std::fs::remove_file(&file);
     }
 
     #[test]

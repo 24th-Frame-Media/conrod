@@ -44,7 +44,7 @@ use crate::images::Pending;
 use crate::models::card_meta;
 use crate::models::rows::{self, Row};
 use conrod_view::card;
-use crate::{App, FilmFrame, StackCardData, StacksState};
+use crate::{App, FilmFrame, ReviewBodyState, StackCardData, StacksState};
 
 /// The card grid's own numbers, React's `StackGrid.tsx:17`.
 const PAD: f32 = 16.0;
@@ -1522,8 +1522,9 @@ impl StacksCtl {
 
     /// Left and right. Between cards: the one before or after, on along the
     /// rows. Inside a burst: the frame before or after in shooting order, and
-    /// past either end the next burst opens in its turn. A held key stops at
-    /// the burst's end, so it never runs off into the next.
+    /// past either end the next burst opens in its turn, unless that is switched
+    /// off. A held key stops at the burst's end, so it never runs off into the
+    /// next.
     pub fn step(&self, delta: i32, held: bool) {
         self.column.set(None);
         let Some(index) = self.here() else {
@@ -1541,9 +1542,14 @@ impl StacksCtl {
         } else {
             Direction::Back
         };
+        let on = !held
+            && self
+                .app
+                .upgrade()
+                .is_some_and(|app| app.global::<ReviewBodyState>().get_cross_stacks());
         let id = {
             let nav = self.nav.borrow();
-            match navigation::step_in_stack(&nav, index, self.selected.get(), direction, !held) {
+            match navigation::step_in_stack(&nav, index, self.selected.get(), direction, on) {
                 Some(StepTarget::Frame { id, .. }) => Some(id),
                 Some(StepTarget::Stack { stack_index }) => {
                     navigation::edge_frame_id(&nav[stack_index], direction)
@@ -2531,6 +2537,18 @@ mod tests {
         assert_eq!((at(&ctl), ctl.selected.get()), ((3, false), 10), "a lone frame has no drawer");
         press(&app, Key::LeftArrow);
         assert_eq!((at(&ctl), ctl.selected.get()), ((2, true), 9), "the burst beside it opens again");
+    }
+
+    #[test]
+    fn the_arrows_stay_in_the_burst_when_the_next_one_is_switched_off() {
+        let (app, ctl) = two_by_two();
+        app.global::<ReviewBodyState>().set_cross_stacks(false);
+        press(&app, Key::Return);
+        press(&app, Key::LeftArrow);
+        assert_eq!((at(&ctl), ctl.selected.get()), ((0, true), 1));
+        press(&app, Key::End);
+        press(&app, Key::RightArrow);
+        assert_eq!((at(&ctl), ctl.selected.get()), ((0, true), 4));
     }
 
     #[test]

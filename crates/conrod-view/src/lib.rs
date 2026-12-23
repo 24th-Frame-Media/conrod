@@ -15,6 +15,7 @@ pub use conrod_engine::review_types;
 
 pub mod ai_card;
 pub mod album;
+pub mod album_tally;
 pub mod apply;
 pub mod benchmark;
 pub mod bulk;

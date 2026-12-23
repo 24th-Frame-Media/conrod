@@ -18,6 +18,7 @@ use conrod_view::job_state::{
 use conrod_view::types::{Job, Task};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
+use crate::bridge::api::Api;
 use crate::{AlbumRow, App, Shell, Status};
 
 thread_local! {
@@ -25,6 +26,23 @@ thread_local! {
     static FED: Cell<bool> = const { Cell::new(false) };
     static ALBUMS: RefCell<Option<Rc<VecModel<AlbumRow>>>> = const { RefCell::new(None) };
     static STARTING: RefCell<Vec<(i64, Instant)>> = const { RefCell::new(Vec::new()) };
+    static DUE: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Something here changed an album's row: the next heartbeat reads the rows
+/// again without waiting for its turn.
+pub fn read_soon() {
+    DUE.with(|due| due.set(true));
+}
+
+/// Whether that read is still owed.
+pub fn due() -> bool {
+    DUE.with(Cell::get)
+}
+
+/// A read of the rows begins now, after every change made so far.
+pub fn read_started() {
+    DUE.with(|due| due.set(false));
 }
 
 /// How long a start the engine accepted counts before its slot shows it.
@@ -175,6 +193,16 @@ pub fn job_of(id: i64) -> Option<Job> {
     ROWS.with(|rows| rows.borrow().iter().find(|job| job.id == id).cloned())
 }
 
+/// One album's row: the last one read, or read now where that has none.
+pub fn row_of(api: &Api, id: i64) -> Option<Job> {
+    job_of(id).or_else(|| {
+        serde_json::from_value::<Vec<Job>>(api.jobs().ok()?)
+            .ok()?
+            .into_iter()
+            .find(|job| job.id == id)
+    })
+}
+
 /// One album's state, if the last read lists it.
 pub fn state_of(app: &App, id: i64) -> Option<JobState> {
     let ctx = context(app);
@@ -211,12 +239,15 @@ fn album_rows(jobs: &[Job], states: &[JobState]) -> Vec<AlbumRow> {
     rows.into_iter().map(|(_, row)| row).collect()
 }
 
-/// Write the sidebar's albums from the rows and the engine's live view. Only
-/// the rows that changed are touched, so the 250 ms heartbeat can call this.
+/// Write the sidebar's albums from the rows and the engine's live view, and
+/// tell Review, whose album is one of them. Only what changed is touched, so the
+/// 250 ms heartbeat can call this.
 pub fn publish(app: &App) {
     if !fed() {
         return;
     }
+    crate::screens::review::board_changed();
+    crate::screens::review_top::board_changed(app);
     let states = states(app);
     let jobs = rows();
     let fresh = album_rows(&jobs, &states);

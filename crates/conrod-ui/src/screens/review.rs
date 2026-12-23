@@ -35,16 +35,18 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
+use conrod_view::album::{album_lanes, album_palette};
+use conrod_view::album_tally::{self, Tally};
 use conrod_view::bulk;
 use conrod_view::cull_queue::CullQueue;
 use conrod_view::decisions::{self, KeepId};
 use conrod_view::facets;
-use conrod_view::i18n::{t, tn};
+use conrod_view::i18n::{fmt_number, t, tn};
 use conrod_view::review::{self, Facet, FacetItem, Filters, ReviewFrameFacts, Sort, View};
 use conrod_view::selection;
 use conrod_view::side_filters;
 use conrod_view::stacks::{self, Stack};
-use conrod_view::types::{Frame, Review};
+use conrod_view::types::{Frame, Job, Review};
 use conrod_view::undo::{
     self, at_limit, capture, record_batch, BatchOptions, MarkValues, Touched, UndoChange,
     UndoEntry, UNDO_LIMIT,
@@ -56,6 +58,7 @@ use crate::bridge::adoption::{self, Adoption};
 use crate::bridge::api::Api;
 use crate::bridge::EngineApi;
 use crate::models::rows::{self, Row};
+use crate::models::write_rows;
 use crate::screens::{grid_ctl, loupe_ctl, stacks_ctl};
 use crate::{
     App, FacetRow, FacetSection, FilterChip, GridState, InspectorState, ReviewBodyState,
@@ -65,6 +68,10 @@ use crate::{
 /// How often the album is re-read while the page is open, as React's engine
 /// poll does (4 s once the album is the active one).
 const REFRESH: std::time::Duration = std::time::Duration::from_secs(4);
+
+/// How long after a change the toolbar's numbers follow: the count walks the
+/// whole album, and a held key marks many photos a second.
+const COUNT_AFTER: std::time::Duration = std::time::Duration::from_millis(120);
 
 // ---- values ---------------------------------------------------------------
 
@@ -269,30 +276,6 @@ struct Model {
     label_palette: side_filters::LabelPalette<'static>,
 }
 
-fn resolve_label_palette(job: &Value, settings: &Value) -> side_filters::LabelPalette<'static> {
-    let own = job
-        .get("settings_json")
-        .and_then(Value::as_str)
-        .and_then(|text| serde_json::from_str::<Value>(text).ok());
-    let resolve = |key: &str, default: &'static str| -> String {
-        own.as_ref()
-            .and_then(|value| value.get(key).and_then(Value::as_str))
-            .or_else(|| settings.get(key).and_then(Value::as_str))
-            .unwrap_or(default)
-            .to_string()
-    };
-    let pick = resolve("pick_label", "Blue");
-    let high = resolve("high_star_label", "Green");
-    let mid = resolve("mid_star_label", "Yellow");
-    let low = resolve("low_star_label", "Red");
-    side_filters::LabelPalette::from_options(
-        Some(pick.as_str()),
-        Some(high.as_str()),
-        Some(mid.as_str()),
-        Some(low.as_str()),
-    )
-}
-
 impl Model {
     fn new(album: i64, review: Review, grouping: &str, sort: &str) -> Model {
         Self::new_with_palette(
@@ -366,6 +349,10 @@ impl Model {
         model
     }
 
+    fn tally(&self) -> Tally {
+        Tally::of(&self.review, &self.facts, &self.keepers)
+    }
+
     /// Everything derived from the payload, as React's `useMemo`s do.
     fn rebuild(&mut self) {
         let facts = review::build_facts(&self.review);
@@ -382,6 +369,10 @@ impl Model {
         self.cars = Rc::new(review::cars_of_bursts(&self.review.frames, &self.facts));
         self.has_dupes = stacks::has_dupes(&self.review.frames);
         self.facets = review::build_facets(&self.review.frames, &self.facts);
+        self.rebuild_rows();
+    }
+
+    fn rebuild_rows(&mut self) {
         self.rows = rows::from_review_with_facts_and_palette(
             &self.review,
             &self.facts,
@@ -426,14 +417,7 @@ impl Model {
         self.version += 1;
         self.keepers = stacks::keeper_ids(&self.review.frames, &self.facts);
         self.facets = review::build_facets(&self.review.frames, &self.facts);
-        self.rows = rows::from_review_with_facts_and_palette(
-            &self.review,
-            &self.facts,
-            self.label_palette,
-        )
-        .into_iter()
-        .map(|row| (row.id, row))
-        .collect();
+        self.rebuild_rows();
     }
 
     fn apply_loaded(
@@ -820,13 +804,11 @@ const PHOTO_HINTS: &[(&str, &str)] = &[
 ];
 
 /// Key, word, key, word: how the foot bar takes them.
-fn hint_parts(hints: &[(&str, &str)]) -> ModelRc<SharedString> {
-    ModelRc::new(VecModel::from(
-        hints
-            .iter()
-            .flat_map(|(key, word)| [SharedString::from(*key), t(word, None, None).into()])
-            .collect::<Vec<_>>(),
-    ))
+fn hint_parts(hints: &[(&str, &str)]) -> Vec<SharedString> {
+    hints
+        .iter()
+        .flat_map(|(key, word)| [SharedString::from(*key), t(word, None, None).into()])
+        .collect()
 }
 
 /// What the cursor keys move through.
@@ -887,8 +869,12 @@ pub struct ReviewCtl {
     grid: RefCell<Option<Rc<grid_ctl::GridCtl>>>,
     stacks: RefCell<Option<Rc<stacks_ctl::StacksCtl>>>,
     /// The album's job row and the engine's settings, for the shoot type.
-    job: RefCell<Value>,
-    settings: Value,
+    job: RefCell<Job>,
+    settings: RefCell<Value>,
+    /// The album and the version of it the toolbar's numbers are for, and the
+    /// wait before they follow a change.
+    counted: std::cell::Cell<(i64, u64)>,
+    count_timer: slint::Timer,
     timer: slint::Timer,
     poll_wait: std::cell::Cell<Option<Instant>>,
     /// The frame the inspector was last told about: `publish` fires the
@@ -905,6 +891,37 @@ pub struct ReviewCtl {
     /// The rows of the last delivered feed, kept so a selection-only sync
     /// can hand compare its new burst without rebuilding every row.
     viewer_cache: RefCell<Option<Vec<loupe_ctl::FrameRow>>>,
+    side: SideRows,
+}
+
+/// The rows of the sidebar's filters and of the foot bar, kept from one publish
+/// to the next: a section the photographer unfolded stays so through a mark, and
+/// only a row that changed is drawn again.
+#[derive(Default)]
+struct SideRows {
+    /// The album the facet sections are of.
+    album: std::cell::Cell<i64>,
+    show: Rc<VecModel<FilterChip>>,
+    stars: Rc<VecModel<FilterChip>>,
+    labels: Rc<VecModel<FilterChip>>,
+    facets: Rc<VecModel<FacetSection>>,
+    values: RefCell<HashMap<String, Rc<VecModel<FacetRow>>>>,
+    hints: Rc<VecModel<SharedString>>,
+    drawer_hints: Rc<VecModel<SharedString>>,
+}
+
+impl SideRows {
+    /// The values of one kind, written into the list that kind already has.
+    fn values(&self, kind: &str, rows: Vec<FacetRow>) -> ModelRc<FacetRow> {
+        let list = self
+            .values
+            .borrow_mut()
+            .entry(kind.to_string())
+            .or_default()
+            .clone();
+        write_rows(&list, rows);
+        ModelRc::from(list)
+    }
 }
 
 thread_local! {
@@ -1118,22 +1135,8 @@ impl ReviewCtl {
         // An error still moves the pane off the old album's payload (a stale
         // read must not stand in for the new one); the next poll fills it.
         let review = self.engine.review(wanted).unwrap_or_default();
-        let job = self.job_row_of(wanted);
-        self.switch_album(wanted, review, job, None);
+        self.switch_album(wanted, review, None);
         true
-    }
-
-    fn job_row_of(&self, id: i64) -> Option<Value> {
-        self.api
-            .jobs()
-            .ok()
-            .as_ref()
-            .and_then(Value::as_array)
-            .and_then(|jobs| {
-                jobs.iter()
-                    .find(|job| job.get("id").and_then(Value::as_i64) == Some(id))
-                    .cloned()
-            })
     }
 
     /// Land the shell's other album: `derived` carries the facts and keepers
@@ -1142,7 +1145,6 @@ impl ReviewCtl {
         &self,
         wanted: i64,
         review: Review,
-        job: Option<Value>,
         derived: Option<(HashMap<i64, ReviewFrameFacts>, HashSet<i64>)>,
     ) {
         // Any applied payload invalidates a periodic read still out.
@@ -1152,24 +1154,12 @@ impl ReviewCtl {
         self.check_line(wanted);
         // An album the list does not know clears the old row: no previous
         // album's shoot type or overrides may stand in for it.
-        *self.job.borrow_mut() = job.clone().unwrap_or(Value::Null);
-        let label_palette = resolve_label_palette(&self.job.borrow(), &self.settings);
-        // The bar shares this switch: job row and payload in hand, no second
-        // `review-entered` owner and no second payload read.
-        let kept = crate::screens::review_top::album_changed(wanted, job, review.clone());
+        let job = crate::job_board::row_of(&self.api, wanted);
+        *self.job.borrow_mut() = job.clone().unwrap_or_default();
         {
             let mut model = self.model.borrow_mut();
             model.album = wanted;
-            model.label_palette = label_palette;
-            // The filters were for the last album's photos: this one opens whole.
-            let sort = match kept {
-                Some((group, order)) => {
-                    model.grouping = group;
-                    Sort::parse(&order)
-                }
-                None => model.filters.sort,
-            };
-            model.filters = Filters { sort, ..Filters::default() };
+            model.label_palette = album_palette(&self.job.borrow(), &self.settings.borrow());
             model.loading = false;
             model.review = review;
             model.stamp = None;
@@ -1185,6 +1175,19 @@ impl ReviewCtl {
                 Some((facts, keepers)) => model.rebuild_with(facts, keepers),
                 None => model.rebuild(),
             }
+            self.counted.set((wanted, model.version));
+            // The bar shares this switch, and keeps the group and the order this
+            // album has too. The filters were for the last album's photos: this
+            // one opens whole.
+            let kept = super::review_top::album_changed(wanted, job, model.tally());
+            let sort = match kept {
+                Some((group, order)) => {
+                    model.grouping = group;
+                    Sort::parse(&order)
+                }
+                None => model.filters.sort,
+            };
+            model.filters = Filters { sort, ..Filters::default() };
             model.fixup_selection();
             let shown = model.visible();
             model.prune(&shown);
@@ -1472,30 +1475,16 @@ impl ReviewCtl {
                         keepers,
                     })
                 });
-                let job = if want_job {
-                    Api::new(engine)
-                        .jobs()
-                        .ok()
-                        .as_ref()
-                        .and_then(Value::as_array)
-                        .and_then(|jobs| {
-                            jobs.iter()
-                                .find(|job| job.get("id").and_then(Value::as_i64) == Some(album))
-                                .cloned()
-                        })
-                } else {
-                    None
-                };
                 crate::ui_trace::span("review-read+derive", started, "review");
-                (loaded, job)
+                loaded
             },
-            move |_app, (loaded, job): (Option<Loaded>, Option<Value>)| {
+            move |_app, loaded: Option<Loaded>| {
                 let Some(ctl) = LIVE.with(|live| live.borrow().as_ref().and_then(|weak| weak.upgrade()))
                 else {
                     return;
                 };
                 if want_job {
-                    let _ = ctl.apply_switch_reply(instance, token, album, loaded, job);
+                    let _ = ctl.apply_switch_reply(instance, token, album, loaded);
                 } else {
                     let _ = ctl.apply_async_reply(instance, token, album, edit_seq, loaded);
                 }
@@ -1528,7 +1517,7 @@ impl ReviewCtl {
     /// The engine panicked on a read: it ends as a read that failed.
     fn read_failed(&self, instance: u64, token: u64, album: i64, edit_seq: u64, switch: bool) {
         if switch {
-            let _ = self.apply_switch_reply(instance, token, album, None, None);
+            let _ = self.apply_switch_reply(instance, token, album, None);
         } else {
             let _ = self.apply_async_reply(instance, token, album, edit_seq, None);
         }
@@ -1543,7 +1532,6 @@ impl ReviewCtl {
         token: u64,
         album: i64,
         loaded: Option<Loaded>,
-        job: Option<Value>,
     ) -> bool {
         if self.instance != instance {
             return false;
@@ -1569,10 +1557,9 @@ impl ReviewCtl {
             Some(loaded) => self.switch_album(
                 album,
                 loaded.review,
-                job,
                 Some((loaded.facts, loaded.keepers)),
             ),
-            None => self.switch_album(album, Review::default(), job, None),
+            None => self.switch_album(album, Review::default(), None),
         }
         true
     }
@@ -2892,8 +2879,11 @@ impl ReviewCtl {
             .into(),
         );
 
-        body.set_hint_parts(hint_parts(if stacked { CARD_HINTS } else { PHOTO_HINTS }));
-        body.set_drawer_hint_parts(hint_parts(BURST_HINTS));
+        let hints = if stacked { CARD_HINTS } else { PHOTO_HINTS };
+        write_rows(&self.side.hints, hint_parts(hints));
+        write_rows(&self.side.drawer_hints, hint_parts(BURST_HINTS));
+        body.set_hint_parts(ModelRc::from(self.side.hints.clone()));
+        body.set_drawer_hint_parts(ModelRc::from(self.side.drawer_hints.clone()));
 
         // The loupe and the compare panes walk the same frames as the grid.
         // The rows are built now, while the model is in hand; they are
@@ -2939,43 +2929,44 @@ impl ReviewCtl {
                 id: option.id.into(),
                 label: t(option.label, None, None).into(),
                 count: count as i32,
+                count_text: fmt_number(count as f64).into(),
                 on: model.filters.view.id() == option.id,
                 hint: t(option.hint, None, None).into(),
-                // React marks the keepers row with a blue dot
-                // (`ReviewSidebar.tsx:40`, `.side-row.keepers`).
-                dot: if option.id == "keepers" {
-                    "blue".into()
-                } else {
-                    "".into()
-                },
+                dot: "".into(),
                 star: false,
             });
         }
-        body.set_show_options(ModelRc::new(VecModel::from(show_chips)));
+        write_rows(&self.side.show, show_chips);
+        body.set_show_options(ModelRc::from(self.side.show.clone()));
         let stars: Vec<FilterChip> = side_filters::STAR_STEPS
             .iter()
-            .map(|n| FilterChip {
-                id: n.to_string().into(),
-                label: t(&side_filters::star_label(*n), None, None).into(),
-                count: model.visible_count_with(|f| f.min_stars = *n) as i32,
-                on: model.filters.min_stars == *n,
-                hint: if *n == 5 {
-                    t("Five stars", None, None)
-                } else if *n == 0 {
-                    t("Any rating", None, None)
-                } else {
-                    t(
-                        "{stars} stars or more",
-                        Some(&[("stars", n.to_string())]),
-                        None,
-                    )
+            .map(|n| {
+                let count = model.visible_count_with(|f| f.min_stars = *n);
+                FilterChip {
+                    id: n.to_string().into(),
+                    label: t(&side_filters::star_label(*n), None, None).into(),
+                    count: count as i32,
+                    count_text: fmt_number(count as f64).into(),
+                    on: model.filters.min_stars == *n,
+                    hint: if *n == 5 {
+                        t("Five stars", None, None)
+                    } else if *n == 0 {
+                        t("Any rating", None, None)
+                    } else {
+                        t(
+                            "{stars} stars or more",
+                            Some(&[("stars", n.to_string())]),
+                            None,
+                        )
+                    }
+                    .into(),
+                    dot: "".into(),
+                    star: *n > 0,
                 }
-                .into(),
-                dot: "".into(),
-                star: *n > 0,
             })
             .collect();
-        body.set_star_options(ModelRc::new(VecModel::from(stars)));
+        write_rows(&self.side.stars, stars);
+        body.set_star_options(ModelRc::from(self.side.stars.clone()));
         let label_counts = model.label_counts();
         let labels: Vec<FilterChip> = side_filters::LABELS
             .iter()
@@ -2986,6 +2977,7 @@ impl ReviewCtl {
                     id: (*label).into(),
                     label: t(&side_filters::label_name(label), None, None).into(),
                     count,
+                    count_text: fmt_number(count as f64).into(),
                     on: model.filters.label.as_deref() == Some(*label),
                     hint: if count == 0 {
                         t(
@@ -3002,23 +2994,27 @@ impl ReviewCtl {
                 }
             })
             .collect();
-        body.set_label_options(ModelRc::new(VecModel::from(labels)));
+        write_rows(&self.side.labels, labels);
+        body.set_label_options(ModelRc::from(self.side.labels.clone()));
         crate::ui_trace::span("sidebar-counts", counts_started, "review");
 
         // The facets: one section per kind this shoot reads and the album has.
-        let preset = self.shoot_preset();
-        let overrides = self.album_overrides();
-        let allowed = facets::facets_for(&preset, &overrides);
+        let lanes = album_lanes(&self.job.borrow(), &self.settings.borrow());
+        let allowed = facets::facets_for(&lanes);
         let mut source: HashMap<&str, Vec<()>> = HashMap::new();
         for kind in facets::FACET_KINDS {
             source.insert(kind, vec![(); facet_items(&model.facets, kind).len()]);
         }
-        let kinds = facets::tabs_with_data(&preset, &source, &overrides);
+        let kinds = facets::tabs_with_data(&lanes, &source);
         let active = model
             .filters
             .facet
             .as_ref()
             .filter(|facet| allowed.contains(&facet.kind.as_str()));
+        if self.side.album.replace(self.album.get()) != self.album.get() {
+            self.side.facets.set_vec(Vec::new());
+            self.side.values.borrow_mut().clear();
+        }
         let mut sections = Vec::new();
         for (at, kind) in kinds.iter().enumerate() {
             let here = active.filter(|facet| facet.kind == *kind);
@@ -3046,6 +3042,7 @@ impl ReviewCtl {
                     .into(),
                     note: item.note.clone().unwrap_or_default().into(),
                     count: item.count as i32,
+                    count_text: fmt_number(item.count as f64).into(),
                     on: here.is_some_and(|facet| facet.value == item.value),
                     unsure: item.unsure,
                 })
@@ -3056,12 +3053,14 @@ impl ReviewCtl {
                 empty: t(facet_empty(kind), None, None).into(),
                 clear: here.is_some(),
                 collapsed: !(kinds.len() < 3 || at == 0),
-                rows: ModelRc::new(VecModel::from(rows)),
+                rows: self.side.values(kind, rows),
             });
         }
-        body.set_facet_sections(ModelRc::new(VecModel::from(sections)));
+        write_rows(&self.side.facets, sections);
+        body.set_facet_sections(ModelRc::from(self.side.facets.clone()));
 
         drop(model);
+        self.recount();
         if let Some((signature, rows, id)) = feed {
             let loupe_fed = loupe_ctl::feed(&app, &rows, id, stacked);
             if loupe_fed {
@@ -3082,40 +3081,65 @@ impl ReviewCtl {
         }
     }
 
-    /// The album's shoot preset, as the toolbar resolves it.
-    fn shoot_preset(&self) -> String {
-        let own = self
-            .job
-            .borrow()
-            .get("settings_json")
-            .and_then(Value::as_str)
-            .and_then(|text| serde_json::from_str::<Value>(text).ok())
-            .and_then(|value| {
-                value
-                    .get("scan_profile")
-                    .and_then(Value::as_str)
-                    .map(str::to_string)
+    /// Have the toolbar's numbers follow the album, soon.
+    fn recount(&self) {
+        let now = {
+            let model = self.model.borrow();
+            (model.album, model.version)
+        };
+        if self.counted.get() == now || self.count_timer.running() {
+            return;
+        }
+        self.count_timer
+            .start(slint::TimerMode::SingleShot, COUNT_AFTER, || {
+                if let Some(ctl) = live() {
+                    ctl.count();
+                }
             });
-        own.or_else(|| {
-            self.settings
-                .get("scan_profile")
-                .and_then(Value::as_str)
-                .map(str::to_string)
-        })
-        .unwrap_or_else(|| "motorsport".to_string())
     }
 
-    /// The album's own feature overrides, from its settings JSON.
-    fn album_overrides(&self) -> conrod_core::profile::Overrides {
-        let map = self
-            .job
-            .borrow()
-            .get("settings_json")
-            .and_then(Value::as_str)
-            .and_then(|text| serde_json::from_str::<Value>(text).ok())
-            .and_then(|value| value.get("overrides").and_then(Value::as_object).cloned())
-            .unwrap_or_default();
-        conrod_core::profile::Overrides::from_map(&map)
+    fn count(&self) {
+        let (album, tally) = {
+            let model = self.model.borrow();
+            self.counted.set((model.album, model.version));
+            (model.album, model.tally())
+        };
+        super::review_top::counted(album, tally);
+    }
+
+    /// Take the album's row as the job board has it.
+    fn look(&self) {
+        let Some(row) = crate::job_board::job_of(self.album.get()) else {
+            return;
+        };
+        let same = {
+            let job = self.job.borrow();
+            job.settings_json == row.settings_json && job.scan_profile == row.scan_profile
+        };
+        *self.job.borrow_mut() = row;
+        if !same {
+            self.restyle();
+        }
+    }
+
+    /// The album's shoot type decides which filters the sidebar has, and its
+    /// colours the label of a photo.
+    fn restyle(&self) {
+        let palette = album_palette(&self.job.borrow(), &self.settings.borrow());
+        let repaint = {
+            let mut model = self.model.borrow_mut();
+            let moved = model.label_palette != palette;
+            if moved {
+                model.label_palette = palette;
+                model.version += 1;
+                model.rebuild_rows();
+            }
+            moved
+        };
+        if repaint {
+            self.sync_grid();
+        }
+        self.publish();
     }
 }
 
@@ -3179,8 +3203,10 @@ pub fn install(
     // shell has not named one.
     let open = app.global::<Shell>().get_job();
     let wanted = (open >= 0).then(|| i64::from(open));
-    let job = adoption::job_row(&jobs, wanted).unwrap_or(Value::Null);
-    let album = job.get("id").and_then(Value::as_i64).unwrap_or(-1);
+    let job = adoption::job_row(&jobs, wanted)
+        .and_then(|job| serde_json::from_value::<Job>(job).ok());
+    let album = job.as_ref().map_or(-1, |job| job.id);
+    let job = job.unwrap_or_default();
     // An empty library still needs the review-entered handler for its first import.
     let settings = match adopt {
         Some(adopt) => adopt.settings(),
@@ -3202,7 +3228,7 @@ pub fn install(
             (review, facts, keepers)
         }
     };
-    let palette = resolve_label_palette(&job, &settings);
+    let palette = album_palette(&job, &settings);
     let grouping = if state == Some("flat") {
         "flat"
     } else {
@@ -3229,13 +3255,16 @@ pub fn install(
         grid: RefCell::new(None),
         stacks: RefCell::new(None),
         job: RefCell::new(job),
-        settings,
+        settings: RefCell::new(settings),
+        counted: std::cell::Cell::new((-1, 0)),
+        count_timer: slint::Timer::default(),
         timer: slint::Timer::default(),
         poll_wait: std::cell::Cell::new(None),
         inspector_sent: std::cell::Cell::new(None),
         viewer_sig: std::cell::Cell::new(None),
         viewer_sel: std::cell::Cell::new(None),
         viewer_cache: RefCell::new(None),
+        side: SideRows::default(),
     });
     if album >= 0 {
         ctl.api.filling(album).ok();
@@ -3248,6 +3277,7 @@ pub fn install(
     LIVE.with(|live| {
         *live.borrow_mut() = Some(Rc::downgrade(&ctl));
     });
+    ctl.count();
     ctl.check_line(ctl.album.get());
 }
 
@@ -3275,9 +3305,6 @@ pub(super) fn cached_thumb(id: i64) -> Option<slint::Image> {
     stack.or_else(|| ctl.grid.borrow().as_ref().and_then(|g| g.cached_thumb(id)))
 }
 
-/// The loupe's filmstrip walked to a frame: make it Review's current frame,
-/// so the decide strip, P/X and the inspector follow the viewer — and
-/// both grids' cursors follow it too, through `go_to`'s quiet sync.
 /// The album's reject line moved (from its settings sheet): read it again and
 /// look at the note.
 pub fn album_line_changed(_app: &App, album: i64) {
@@ -3289,6 +3316,39 @@ pub fn album_line_changed(_app: &App, album: i64) {
         ctl.refresh_async_forced();
     }
     ctl.check_line(album);
+}
+
+/// Something changed the album under the page: show it now, not at the next
+/// beat.
+pub(super) fn read_again() {
+    if let Some(ctl) = live() {
+        ctl.refresh_async_forced();
+    }
+}
+
+/// The subjects of `album` nobody has accepted yet.
+pub(super) fn unaccepted(album: i64) -> Vec<i64> {
+    live()
+        .filter(|ctl| ctl.album.get() == album)
+        .map(|ctl| album_tally::unaccepted(&ctl.model.borrow().review))
+        .unwrap_or_default()
+}
+
+/// The job board was written: the album's own settings may be others.
+pub fn board_changed() {
+    if let Some(ctl) = live() {
+        ctl.look();
+    }
+}
+
+/// The library's settings were saved, which an album falls back on.
+pub fn settings_saved(settings: &Value) {
+    super::review_top::settings_saved(settings);
+    super::inspector::settings_saved(settings);
+    if let Some(ctl) = live() {
+        *ctl.settings.borrow_mut() = settings.clone();
+        ctl.restyle();
+    }
 }
 
 /// The album was reset back to its imported state: drop every cached frame,
@@ -3366,6 +3426,9 @@ fn line_progress(app: &App, album: i64, progress: crate::screens::reject_line::P
     }
 }
 
+/// The loupe's filmstrip walked to a frame: make it Review's current frame,
+/// so the decide strip, P/X and the inspector follow the viewer — and
+/// both grids' cursors follow it too, through `go_to`'s quiet sync.
 pub fn viewer_selected(_app: &App, id: i64) {
     let Some(ctl) = live() else { return };
     {
@@ -3780,14 +3843,17 @@ fn install_for_test_with(
         model: RefCell::new(Model::new(album, review, "bursts", "frame")),
         grid: RefCell::new(None),
         stacks: RefCell::new(None),
-        job: RefCell::new(Value::Null),
-        settings: Value::Null,
+        job: RefCell::new(Job::default()),
+        settings: RefCell::new(Value::Null),
+        counted: std::cell::Cell::new((-1, 0)),
+        count_timer: slint::Timer::default(),
         timer: slint::Timer::default(),
         poll_wait: std::cell::Cell::new(None),
         inspector_sent: std::cell::Cell::new(None),
         viewer_sig: std::cell::Cell::new(None),
         viewer_sel: std::cell::Cell::new(None),
         viewer_cache: RefCell::new(None),
+        side: SideRows::default(),
     });
     mount(&ctl, engine, None);
     wire(&ctl);
@@ -4217,18 +4283,18 @@ mod tests {
             keepers: keepers.clone(),
         };
         assert!(
-            !ctl.apply_switch_reply(ctl.instance, token.wrapping_sub(1), 2, Some(loaded(&payload)), None),
+            !ctl.apply_switch_reply(ctl.instance, token.wrapping_sub(1), 2, Some(loaded(&payload))),
             "an older read cannot switch the pane"
         );
         assert_eq!(ctl.album.get(), 1);
         // The shell moved on while the read was out: the reply is stale.
         app.global::<Shell>().set_job(3);
         ctl.payload_token.set(token);
-        assert!(!ctl.apply_switch_reply(ctl.instance, token, 2, Some(loaded(&payload)), None));
+        assert!(!ctl.apply_switch_reply(ctl.instance, token, 2, Some(loaded(&payload))));
         assert_eq!(ctl.album.get(), 1);
         app.global::<Shell>().set_job(2);
         ctl.payload_token.set(token);
-        assert!(ctl.apply_switch_reply(ctl.instance, token, 2, Some(loaded(&payload)), None));
+        assert!(ctl.apply_switch_reply(ctl.instance, token, 2, Some(loaded(&payload))));
         assert_eq!(ctl.album.get(), 2);
         assert!(!ctl.payload_inflight.get());
         assert_eq!(ctl.switching.get(), None);
@@ -4267,9 +4333,9 @@ mod tests {
         assert!(ctl.model.borrow().loading, "the switch is out");
         assert!(body.get_loading(), "and the body says so");
         let token = ctl.payload_token.get();
-        assert!(!ctl.apply_switch_reply(ctl.instance, token.wrapping_sub(1), 2, Some(loaded()), None));
+        assert!(!ctl.apply_switch_reply(ctl.instance, token.wrapping_sub(1), 2, Some(loaded())));
         assert!(body.get_loading(), "an overtaken reply leaves it to the newer read");
-        assert!(ctl.apply_switch_reply(ctl.instance, token, 2, None, None));
+        assert!(ctl.apply_switch_reply(ctl.instance, token, 2, None));
         assert!(!ctl.model.borrow().loading, "an error ends the wait");
         assert!(!body.get_loading());
 
@@ -4277,13 +4343,13 @@ mod tests {
         ctl.enter_async();
         assert!(body.get_loading());
         app.global::<Shell>().set_job(4);
-        assert!(!ctl.apply_switch_reply(ctl.instance, ctl.payload_token.get(), 3, Some(loaded()), None));
+        assert!(!ctl.apply_switch_reply(ctl.instance, ctl.payload_token.get(), 3, Some(loaded())));
         assert!(!body.get_loading(), "a reply for an album the shell left ends the wait");
 
         app.global::<Shell>().set_job(5);
         ctl.enter_async();
         assert!(body.get_loading());
-        assert!(ctl.apply_switch_reply(ctl.instance, ctl.payload_token.get(), 5, Some(loaded()), None));
+        assert!(ctl.apply_switch_reply(ctl.instance, ctl.payload_token.get(), 5, Some(loaded())));
         assert!(!body.get_loading(), "the payload landing ends the wait");
     }
 
@@ -4341,7 +4407,7 @@ mod tests {
         let first = ctl.payload_token.get();
         app.global::<Shell>().set_job(3);
         ctl.enter_async();
-        assert!(!ctl.apply_switch_reply(ctl.instance, first, 2, None, None));
+        assert!(!ctl.apply_switch_reply(ctl.instance, first, 2, None));
         assert!(ctl.payload_inflight.get(), "an overtaken switch keeps the newer one out");
         assert_eq!(ctl.switching.get(), Some(3));
     }
@@ -5066,6 +5132,23 @@ mod tests {
     }
 
     #[test]
+    fn a_filter_section_keeps_its_fold_through_a_mark() {
+        let (app, ctl) = page(Recorder::new(review()));
+        let numbers = || {
+            settle(&app);
+            i_slint_backend_testing::ElementHandle::find_by_accessible_label(&app, "Numbers")
+                .next()
+                .expect("the album has race numbers")
+        };
+        let before = numbers().accessible_expanded();
+        numbers().invoke_accessible_default_action();
+        let after = numbers().accessible_expanded();
+        assert_ne!(before, after, "a press folds it or opens it");
+        ctl.hotkey("keep", 0);
+        assert_eq!(numbers().accessible_expanded(), after);
+    }
+
+    #[test]
     fn the_keep_key_picks_the_frame_optimistically_and_stores_it_once() {
         let engine = Recorder::new(review());
         let (app, ctl) = page(engine.clone());
@@ -5216,8 +5299,52 @@ mod tests {
             model.filters.min_stars = 2;
         });
         assert_eq!(ctl.model.borrow().visible().len(), 1);
-        ctl.switch_album(2, review(), None, None);
+        ctl.switch_album(2, review(), None);
         assert_eq!(ctl.model.borrow().visible().len(), 7);
+    }
+
+    #[test]
+    fn the_toolbar_follows_the_marks_and_the_album() {
+        let mut album = review();
+        for suggested in [0, 3, 6] {
+            album.frames[suggested].burst_pick = Some(1);
+        }
+        let mut other = album.clone();
+        other.frames.truncate(3);
+        other.detections.truncate(3);
+        let engine = Recorder::new(album);
+        let (app, ctl) = page(engine.clone());
+        let _bar = crate::screens::review_top::install_for_test(
+            &app,
+            engine.clone(),
+            json!({ "id": 1, "label": "One", "status": "done", "total": 7, "done": 7 }),
+            json!({}),
+            None,
+        );
+        let top = app.global::<ReviewTopState>();
+        let wait = || i_slint_backend_testing::mock_elapsed_time(COUNT_AFTER * 2);
+        wait();
+        assert_eq!(top.get_reviewed(), " · Bursts reviewed: 0 of 3");
+        assert!(top.get_primary().starts_with("Identify "), "{}", top.get_primary());
+
+        ctl.press(7, "keep");
+        assert_eq!(top.get_reviewed(), " · Bursts reviewed: 0 of 3", "a held key is not counted");
+        wait();
+        assert_eq!(top.get_reviewed(), " · Bursts reviewed: 1 of 3");
+
+        // Identify has read them all and they were accepted.
+        for detection in &mut engine.review.lock().unwrap().detections {
+            detection.read_at = Some(1.0);
+            detection.reviewed = 1;
+        }
+        ctl.refresh();
+        wait();
+        assert_eq!(top.get_primary(), "Export");
+
+        // Another album brings its own numbers with it.
+        ctl.switch_album(2, other, None);
+        assert_eq!(top.get_reviewed(), " · Bursts reviewed: 0 of 1");
+        assert!(top.get_primary().starts_with("Identify "), "{}", top.get_primary());
     }
 
     /// The album with its first burst set aside by the engine: a subject it
