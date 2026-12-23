@@ -24,7 +24,7 @@ export struct HealthRow {
 export global MaintenanceState {
     /// The cache line under "Cache and storage": what is stored, or the
     /// sentence that says what the numbers will be.
-    in-out property <string> cache-hint: @tr("See how much space thumbnails, previews and temporary files use.");
+    in-out property <string> cache-hint;
     in-out property <bool> can-clear-unused: true;
     in-out property <bool> can-clear-previews: true;
     in-out property <[HealthRow]> health;
@@ -40,7 +40,6 @@ export global MaintenanceState {
 
     callback check-setup();
     callback install-missing();
-    callback refresh-cache();
     /// "orphaned" or "previews".
     callback ask-clear(string);
     callback ask-reset();
@@ -54,7 +53,6 @@ export global MaintenanceState {
 component MaintenanceSetup inherits VerticalLayout {
     TabRow {
         first: true;
-        control-room: 300px;
         label: @tr("Setup");
         hint: @tr("Check that everything Conrod needs is installed.");
         Button {
@@ -120,15 +118,8 @@ component MaintenanceCache inherits VerticalLayout {
     in property <bool> first: false;
     TabRow {
         first: root.first;
-        control-room: 420px;
         label: @tr("Cache and storage");
         hint: MaintenanceState.cache-hint;
-        Button {
-            text: @tr("Refresh usage");
-            kind: ButtonKind.ghost;
-            enabled: !MaintenanceState.working;
-            clicked => { MaintenanceState.refresh-cache(); }
-        }
         Button {
             text: @tr("Clear unused cache");
             kind: ButtonKind.ghost;
@@ -150,7 +141,6 @@ component MaintenanceReset inherits VerticalLayout {
     TabRow {
         first: root.first;
         danger: true;
-        control-room: 200px;
         label: @tr("Reset library data");
         hint: @tr("Removes scanned albums, detections and ratings. Your original RAW and JPEG files are never modified or deleted.");
         Button {

@@ -2,10 +2,11 @@
 
 // The plain building blocks the Settings tab bodies share (L51b): a card with a
 // section head, and a labelled row whose control sits at the right, or under
-// the words when the page is narrow (React's 1200 px media query). The look is
-// the kit's own tokens; nothing here restyles a kit control.
+// the words when the card is narrow. The look is the kit's own tokens; nothing
+// here restyles a kit control.
 
 import { Theme } from "../../theme.slint";
+import { TipArea } from "../../controls.slint";
 
 /// Catalogue cards and the custom tabs share the same heading and rule.
 export component FormHeading inherits VerticalLayout {
@@ -71,8 +72,8 @@ export component TabCard inherits Rectangle {
 }
 
 /// One labelled row of a card: the words and help at the left, the controls
-/// the parent puts inside at the right. A narrow page wraps the controls under
-/// the words, as React's media query stacks the row.
+/// the parent puts inside at the right, as wide as they are. With less than a
+/// readable line left for the words, the controls go under them.
 export component TabRow inherits Rectangle {
     in property <string> label;
     in property <string> hint;
@@ -80,72 +81,88 @@ export component TabRow inherits Rectangle {
     in property <bool> first: false;
     /// A row whose action is destructive: its label is red.
     in property <bool> danger: false;
-    /// Room the control column asks for before the row wraps.
-    in property <length> control-room: 280px;
-    background: transparent;
-    preferred-height: body.preferred-height;
-    min-height: body.preferred-height;
-    max-height: body.preferred-height;
+    /// Its value is not saved yet.
+    in property <bool> unsaved: false;
+    /// A word on a plate after the label, and what it means.
+    in property <string> badge;
+    in property <string> badge-tip;
+    property <length> gap: Theme.space-4;
+    property <length> under: Theme.space-2;
+    property <length> edge: 12px;
+    property <bool> stacked: controls.preferred-width > 0px
+        && root.width < controls.preferred-width + root.gap + 240px;
+    property <bool> beside: controls.preferred-width > 0px && !root.stacked;
+    preferred-height: 2 * root.edge + (root.stacked
+        ? copy.preferred-height + root.under + controls.preferred-height
+        : max(copy.preferred-height, controls.preferred-height));
+    min-height: self.preferred-height;
+    max-height: self.preferred-height;
+    background: root.unsaved ? Theme.accent.mix(transparent, 0.04) : transparent;
     if !root.first: Rectangle {
         y: 0;
         width: 100%;
         height: 1px;
         background: Theme.border;
     }
-    // Reserve a common control column, widening it for multi-action rows.
-    property <length> slot: root.control-room == 0px ? 0px : max(280px, root.control-room);
-    property <bool> stacked: root.slot > 0px && root.width < root.slot + 320px;
-    property <length> copy-width: root.stacked || root.slot == 0px
-        ? root.width : root.width - root.slot - Theme.space-4;
-    body := FlexboxLayout {
-        padding-top: 12px;
-        padding-bottom: 12px;
-        spacing: root.slot == 0px ? 0px : root.stacked ? Theme.space-2 : Theme.space-4;
-        flex-wrap: wrap;
-        alignment: space-between;
-        cross-axis-alignment: center;
-        copy := Rectangle {
-            width: root.copy-width;
-            background: transparent;
-            VerticalLayout {
-                spacing: 4px;
-                Text {
-                    text: root.label;
-                    color: root.danger ? Theme.warn-red : Theme.text;
-                    font-size: Theme.font-sm;
-                    wrap: word-wrap;
-                }
-                if root.hint != "": Text {
-                    text: root.hint;
-                    color: Theme.text-secondary;
+    if root.unsaved: Rectangle {
+        x: 0px;
+        y: 0px;
+        width: Theme.space-5;
+        height: 2px;
+        background: Theme.accent;
+    }
+    copy := VerticalLayout {
+        x: 0px;
+        y: root.stacked ? root.edge : (root.height - self.height) / 2;
+        width: root.beside ? root.width - controls.width - root.gap : root.width;
+        height: self.preferred-height;
+        spacing: 4px;
+        HorizontalLayout {
+            spacing: Theme.space-2;
+            alignment: start;
+            cross-axis-alignment: center;
+            Text {
+                text: root.label;
+                color: root.danger ? Theme.warn-red : Theme.text;
+                font-size: Theme.font-sm;
+                wrap: word-wrap;
+            }
+            if root.badge != "": Rectangle {
+                height: 18px;
+                width: badge-words.preferred-width + 2 * Theme.space-2;
+                border-radius: Theme.radius-sm;
+                background: Theme.raised;
+                badge-words := Text {
+                    accessible-role: none;
+                    x: Theme.space-2;
+                    width: parent.width - 2 * Theme.space-2;
+                    height: 100%;
+                    text: root.badge;
+                    color: Theme.text-muted;
                     font-size: Theme.font-xs;
-                    wrap: word-wrap;
-                    // Measured at its real cap, so a two-line hint takes
-                    // two lines of row height (L70final settings M2). The
-                    // cap follows the row down (min, L74) so a narrow
-                    // window wraps the hint inside the row instead of
-                    // spilling it past the card's edge.
-                    width: min(520px, root.copy-width);
-                    height: self.preferred-height;
+                    vertical-alignment: center;
                 }
+                TipArea { words: root.badge-tip; }
             }
         }
-        controls := Rectangle {
-            horizontal-stretch: 0;
-            // Stacked controls use the full row, including at minimum width.
-            width: root.stacked ? root.width : root.slot;
-            background: transparent;
-            // Wrap the controls themselves (L74): several buttons that
-            // fit one line at full width stack at the minimum window
-            // instead of running past the edge.
-            FlexboxLayout {
-                flex-wrap: wrap;
-                alignment: root.stacked ? start : end;
-                cross-axis-alignment: center;
-                spacing: Theme.space-2;
-                @children
-            }
+        if root.hint != "": Text {
+            text: root.hint;
+            color: Theme.text-secondary;
+            font-size: Theme.font-xs;
+            wrap: word-wrap;
+            // A line of small words ends where it still reads.
+            width: min(520px, copy.width);
+            height: self.preferred-height;
         }
+    }
+    controls := HorizontalLayout {
+        x: root.stacked ? 0px : root.width - self.width;
+        y: root.stacked ? root.height - root.edge - self.height : (root.height - self.height) / 2;
+        width: min(root.width, self.preferred-width);
+        height: self.preferred-height;
+        spacing: Theme.space-2;
+        cross-axis-alignment: center;
+        @children
     }
 }
 
@@ -166,16 +183,6 @@ export component PillOptions inherits Rectangle {
     accessible-value: root.spoken;
     out property <bool> focused: fs.has-focus;
     forward-focus: fs;
-    // The pills wrap inside the room they are given (L74b): at their
-    // preferred width this is one 28 px line, and a narrower slot puts
-    // the later pills on a second line instead of past the card's edge.
-    // The preferred width is stated (the one-line width, so a parent
-    // sizing by it gets one line); the height is the row's own at the
-    // width given, taken from the layout solver — binding it to the
-    // row's preferred height closed a cycle through the wrapping row.
-    preferred-width: row.preferred-width;
-    min-width: 0px;
-    background: transparent;
     // The current option's place among the first eight, -1 for none.
     pure function is-at(k: int) -> bool {
         return k < root.options.length && root.options[k] == root.current;
@@ -222,10 +229,8 @@ export component PillOptions inherits Rectangle {
             return reject;
         }
     }
-    row := FlexboxLayout {
-        flex-wrap: wrap;
+    HorizontalLayout {
         spacing: Theme.space-2;
-        alignment: start;
         for option[i] in root.options: pill := Rectangle {
             property <bool> chosen: option == root.current;
             height: Theme.control-height;

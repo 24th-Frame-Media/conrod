@@ -9,11 +9,11 @@
 import { Theme } from "../../theme.slint";
 import { AppState, Keys } from "../../globals.slint";
 import { AiSettingsCardView } from "ai.slint";
-import { FormHeading } from "tab-rows.slint";
+import { FormHeading, TabRow } from "tab-rows.slint";
 import { MaintenanceState } from "maintenance.slint";
 import { AboutState, AboutTab, LanguageCard } from "about.slint";
 import { AdvancedState, AdvancedTab, DisplayCard } from "advanced.slint";
-import { GreycardStatusCard, LightroomPluginCard } from "../lightroom.slint";
+import { LightroomPluginCard, LightroomState } from "../lightroom.slint";
 import {
     Button, ButtonKind, ConfirmSheet, Icon, IconButton, Segmented, Select,
     Switch, TextField, NumberField, ScrollPane, TipArea,
@@ -38,7 +38,7 @@ export struct SettingsRowData {
     first: bool,
     has-changes: bool,
     album: bool,
-    /// "toggle", "number", "text", "segmented" or "profile".
+    /// "toggle", "number", "text", "segmented", "colour" or "profile".
     kind: string,
     text: string,
     number: float,
@@ -92,8 +92,8 @@ export global SettingsState {
     in-out property <bool> searching: false;
     /// The content head: the section's name, or "Settings" while searching.
     in-out property <string> heading: @tr("General");
-    in-out property <bool> show-lede: true;
-    in-out property <string> lede: @tr("Appearance, language, and app defaults.");
+    /// A line under the name, where there is something to say.
+    in-out property <string> lede;
     /// The search results' own header, and the hint when nothing matches.
     in-out property <string> search-title: "";
     in-out property <bool> search-empty: false;
@@ -257,194 +257,75 @@ component SettingsNav inherits Rectangle {
 
 // ── setting rows ────────────────────────────────────────────────────
 
-/// A row's label, its badges and its help.
-component RowLabel inherits VerticalLayout {
+/// One setting: its words, and the control its kind picks.
+component SettingRow inherits TabRow {
     in property <SettingsRowData> data;
-    /// The row's own width, passed by SettingRow (its width comes from
-    /// the card's slot, not from this label, so the hint's cap below can
-    /// follow it down without a binding loop).
-    in property <length> row-width: 1440px;
-    spacing: 4px;
-    HorizontalLayout {
-        spacing: Theme.space-2;
-        alignment: start;
-        cross-axis-alignment: center;
-        Text {
-            text: root.data.label;
-            color: Theme.text;
-            font-size: Theme.font-sm;
-            wrap: word-wrap;
-        }
-        if root.data.album: Rectangle {
-            horizontal-stretch: 0;
-            height: 18px;
-            width: album-text.preferred-width + 2 * Theme.space-2;
-            border-radius: Theme.radius-sm;
-            background: Theme.raised;
-            album-text := Text {
-                accessible-role: none;
-                x: Theme.space-2;
-                width: parent.width - 2 * Theme.space-2;
-                height: 100%;
-                text: @tr("per album");
-                color: Theme.text-muted;
-                font-size: Theme.font-xs;
-                vertical-alignment: center;
-            }
-            TipArea {
-                words: @tr("Each album can override this");
-            }
-        }
-    }
-    if root.data.hint != "": Text {
-        text: root.data.hint;
-        color: Theme.text-secondary;
-        font-size: Theme.font-xs;
-        wrap: word-wrap;
-        // Measure wrapped help at the copy column's actual width.
-        width: min(520px, root.row-width);
-        height: self.preferred-height;
-    }
-}
-component RowControl inherits Rectangle {
-    in property <SettingsRowData> data;
-    in property <bool> wide;
-    in property <length> room: 280px;
-    callback edited(string);
-    callback numbered(float);
-    callback toggled();
-    callback selected(string);
-    height: Theme.control-height;
-    preferred-width: ctrl-row.preferred-width;
-    ctrl-row := HorizontalLayout {
-        alignment: root.wide ? start : end;
-        spacing: Theme.space-2;
-
-        if root.data.kind == "toggle": Switch {
-            label: root.data.label;
-            checked: root.data.checked;
-            follows: true;
-            toggled => { root.toggled(); }
-        }
-
-        if root.data.kind == "number": NumberField {
-            width: 128px;
-            value: root.data.number;
-            minimum: root.data.least;
-            maximum: root.data.most;
-            step: root.data.step;
-            big-step: 10 * root.data.step;
-            decimals: root.data.decimals;
-            suffix: root.data.unit;
-            label: root.data.label;
-            changed(value) => { root.numbered(value); }
-        }
-
-        if root.data.kind == "text": TextField {
-            width: root.room;
-            given: root.data.text;
-            label: root.data.label;
-            edited(words) => { root.edited(words); }
-        }
-
-        if root.data.kind == "segmented": Segmented {
-            options: root.data.options;
-            labels: root.data.labels;
-            current: root.data.text;
-            label: root.data.label;
-            selected(option) => { root.selected(option); }
-        }
-
-        if root.data.kind == "profile": Select {
-            width: root.room;
-            options: root.data.options;
-            labels: root.data.labels;
-            current: root.data.index;
-            label: root.data.label;
-            picked(index) => { root.selected(root.data.options[index]); }
-        }
-    }
-}
-
-/// One labelled setting: the words and help on the left, one control on the
-/// right. Below 1200 px the row stacks, as React's own media query does.
-component SettingRow inherits Rectangle {
-    in property <SettingsRowData> data;
-    /// The window's width, as React's 1200 px media query reads it: the
-    /// stage alone is narrower than the window by the sidebar, and stacking
-    /// on the stage's width stacked every row at the default window.
-    in property <length> window-width: 1440px;
     callback edited(string, string);
     callback numbered(string, float);
     callback toggled(string, bool);
     callback selected(string, string);
-    property <bool> stacked: root.window-width < 1200px || root.width < (root.data.kind == "segmented" ? 680px : 600px);
-    preferred-height: body.preferred-height;
-    min-height: body.preferred-height;
-    max-height: body.preferred-height;
-    background: root.data.has-changes ? Theme.accent.mix(transparent, 0.04) : transparent;
-    if !root.data.first: Rectangle {
-        accessible-role: none;
-        y: 0px;
-        width: parent.width;
-        height: 1px;
-        background: Theme.border;
+    label: root.data.label;
+    hint: root.data.hint;
+    first: root.data.first;
+    unsaved: root.data.has-changes;
+    badge: root.data.album ? @tr("per album") : "";
+    badge-tip: @tr("Each album can override this");
+
+    if root.data.kind == "toggle": Switch {
+        label: root.data.label;
+        checked: root.data.checked;
+        follows: true;
+        toggled => { root.toggled(root.data.key, !root.data.checked); }
     }
-    if root.data.has-changes: Rectangle {
-        accessible-role: none;
-        x: 0px;
-        y: 0px;
-        width: Theme.space-5;
-        height: 2px;
-        background: Theme.accent;
+
+    if root.data.kind == "number": NumberField {
+        width: 128px;
+        value: root.data.number;
+        minimum: root.data.least;
+        maximum: root.data.most;
+        step: root.data.step;
+        big-step: 10 * root.data.step;
+        decimals: root.data.decimals;
+        suffix: root.data.unit;
+        label: root.data.label;
+        changed(value) => { root.numbered(root.data.key, value); }
     }
-    body := VerticalLayout {
-        height: self.preferred-height;
-        padding-top: 12px;
-        padding-bottom: 12px;
-        spacing: 8px;
-        if !root.stacked: HorizontalLayout {
-            spacing: Theme.space-4;
-            cross-axis-alignment: center;
-            RowLabel {
-                width: max(0px, root.width - ctrl.width - Theme.space-4);
-                data: root.data;
-                row-width: max(0px, root.width - ctrl.width - Theme.space-4);
-            }
-            ctrl := RowControl {
-                horizontal-stretch: 0;
-                width: max(280px, self.preferred-width);
-                data: root.data;
-                wide: false;
-                room: 280px;
-                edited(words) => { root.edited(root.data.key, words); }
-                numbered(value) => { root.numbered(root.data.key, value); }
-                toggled => { root.toggled(root.data.key, !root.data.checked); }
-                selected(option) => { root.selected(root.data.key, option); }
-            }
-        }
-        if root.stacked: VerticalLayout {
-            spacing: 8px;
-            RowLabel { data: root.data; row-width: root.width; }
-            RowControl {
-                data: root.data;
-                wide: true;
-                room: parent.width;
-                edited(words) => { root.edited(root.data.key, words); }
-                numbered(value) => { root.numbered(root.data.key, value); }
-                toggled => { root.toggled(root.data.key, !root.data.checked); }
-                selected(option) => { root.selected(root.data.key, option); }
-            }
-        }
+
+    if root.data.kind == "text": TextField {
+        width: 280px;
+        given: root.data.text;
+        label: root.data.label;
+        edited(words) => { root.edited(root.data.key, words); }
+    }
+
+    if root.data.kind == "segmented" || root.data.kind == "colour": Segmented {
+        options: root.data.options;
+        labels: root.data.labels;
+        current: root.data.text;
+        label: root.data.label;
+        // The colour labels, as the setting lists them.
+        dots: root.data.kind == "colour" ? [transparent, Theme.label-red, Theme.label-yellow,
+            Theme.label-green, Theme.label-blue, Theme.label-purple] : [];
+        selected(option) => { root.selected(root.data.key, option); }
+    }
+
+    if root.data.kind == "profile": Select {
+        width: 280px;
+        options: root.data.options;
+        labels: root.data.labels;
+        current: root.data.index;
+        label: root.data.label;
+        picked(index) => { root.selected(root.data.key, root.data.options[index]); }
     }
 }
-
 
 // ── cards ──────────────────────────────────────────────────────────
 
 component SettingsCard inherits Rectangle {
     in property <SettingsCardData> data;
-    in property <length> window-width: 1440px;
+    /// A last row with no control: how things stand on this computer.
+    in property <string> foot-label;
+    in property <string> foot;
     callback folded(string);
     callback edited(string, string);
     callback numbered(string, float);
@@ -550,12 +431,15 @@ component SettingsCard inherits Rectangle {
                 x: root.data.advanced ? Theme.space-5 : 0px;
                 width: root.data.advanced ? parent.width - 2 * Theme.space-5 : parent.width;
                 data: row;
-                window-width: root.window-width;
                 edited(key, words) => { root.edited(key, words); }
                 numbered(key, value) => { root.numbered(key, value); }
                 toggled(key, on) => { root.toggled(key, on); }
                 selected(key, option) => { root.selected(key, option); }
             }
+        }
+        if root.foot != "": TabRow {
+            label: root.foot-label;
+            hint: root.foot;
         }
     }
 }
@@ -567,6 +451,12 @@ component BoundCard inherits SettingsCard {
     numbered(key, value) => { SettingsState.numbered(key, value); }
     toggled(key, on) => { SettingsState.toggled(key, on); }
     selected(key, option) => { SettingsState.selected(key, option); }
+}
+
+/// Greycard's card says what of it this computer has.
+component GreycardCard inherits BoundCard {
+    foot-label: @tr("On this computer");
+    foot: LightroomState.greycard-line;
 }
 
 // ── save bar and dev banner ─────────────────────────────────────────
@@ -696,8 +586,8 @@ component DevBanner inherits Rectangle {
 // ── the page ───────────────────────────────────────────────────────
 
 export component SettingsPage inherits Rectangle {
-    /// The window's width (the shell passes `Shell.window-width`): the rows
-    /// stack under it, as React's media query stacks them.
+    /// The window's width (the shell passes `Shell.window-width`): a narrow
+    /// one gets a narrow section list.
     in property <length> window-width: 1440px;
     width: 100%;
     height: 100%;
@@ -785,7 +675,7 @@ export component SettingsPage inherits Rectangle {
                                 font-size: 20px;
                                 font-weight: Theme.weight-medium;
                             }
-                            if SettingsState.show-lede: Text {
+                            if SettingsState.lede != "": Text {
                                 width: column.width;
                                 height: self.preferred-height;
                                 wrap: word-wrap;
@@ -838,7 +728,6 @@ export component SettingsPage inherits Rectangle {
                             LanguageCard { }
                             for card in SettingsState.cards: BoundCard {
                                 data: card;
-                                window-width: root.window-width;
                             }
                         }
                         if SettingsState.active == "general" && !SettingsState.searching && root.cols >= 2: HorizontalLayout {
@@ -857,25 +746,21 @@ export component SettingsPage inherits Rectangle {
                                 LanguageCard { }
                                 for card in SettingsState.cards: BoundCard {
                                     data: card;
-                                    window-width: root.window-width;
                                 }
                             }
                         }
 
-                        // External pairs Lightroom metadata + plug-in on the left
-                        // and Greycard sync + status on the right.
+                        // External pairs Lightroom's cards on the left with
+                        // Greycard's on the right.
                         if SettingsState.active == "lightroom" && !SettingsState.searching && root.cols < 2: VerticalLayout {
                             spacing: Theme.space-4;
                             if SettingsState.cards.length > 0: BoundCard {
                                 data: SettingsState.cards[0];
-                                window-width: root.window-width;
                             }
                             LightroomPluginCard { }
-                            if SettingsState.cards.length > 1: BoundCard {
+                            if SettingsState.cards.length > 1: GreycardCard {
                                 data: SettingsState.cards[1];
-                                window-width: root.window-width;
                             }
-                            GreycardStatusCard { }
                         }
                         if SettingsState.active == "lightroom" && !SettingsState.searching && root.cols >= 2: HorizontalLayout {
                             spacing: root.gutter;
@@ -886,7 +771,6 @@ export component SettingsPage inherits Rectangle {
                                 alignment: start;
                                 if SettingsState.cards.length > 0: BoundCard {
                                     data: SettingsState.cards[0];
-                                    window-width: root.window-width;
                                 }
                                 LightroomPluginCard { }
                             }
@@ -894,11 +778,9 @@ export component SettingsPage inherits Rectangle {
                                 width: root.col-w;
                                 spacing: Theme.space-4;
                                 alignment: start;
-                                if SettingsState.cards.length > 1: BoundCard {
+                                if SettingsState.cards.length > 1: GreycardCard {
                                     data: SettingsState.cards[1];
-                                    window-width: root.window-width;
                                 }
-                                GreycardStatusCard { }
                             }
                         }
 
@@ -911,7 +793,6 @@ export component SettingsPage inherits Rectangle {
                             spacing: Theme.space-4;
                             for card in SettingsState.cards: BoundCard {
                                 data: card;
-                                window-width: root.window-width;
                             }
                         }
                         if root.generic-cards && root.cols >= 2: HorizontalLayout {
@@ -923,7 +804,6 @@ export component SettingsPage inherits Rectangle {
                                 alignment: start;
                                 for card in slot.cards: BoundCard {
                                     data: card;
-                                    window-width: root.window-width;
                                 }
                             }
                         }

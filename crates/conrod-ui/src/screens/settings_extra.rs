@@ -1,5 +1,5 @@
 //! The three non-generic Settings tab bodies (L51b): Maintenance, About
-//! Conrod, and Advanced (the Display section, the identify workflow and the
+//! Conrod, and Advanced (the Display section, the reading order and the
 //! developer model overrides).
 //!
 //! `settings.rs` keeps the page's frame and its draft map; this module keeps
@@ -16,8 +16,11 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
 
+use conrod_view::format::plural;
 use conrod_view::i18n::{fmt_number, t, AUTO, LOCALES, STORAGE_KEY};
+use conrod_view::scan_page::step_purpose;
 use conrod_view::settings::{self as catalog, move_identify_stage, normalize_identify_order};
+use conrod_view::stage_state::stage_name;
 use conrod_view::updates::updates_view;
 use serde_json::{json, Map, Value};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
@@ -27,52 +30,18 @@ use crate::models::kept;
 use crate::prefs::Prefs;
 use crate::{
     AboutState, AdvancedState, App, DevFieldRow, HealthRow, MaintenanceState, OverrideRow,
-    PresetRow, SettingsState, StageRow,
+    SettingsState, StageRow,
 };
 
 /// The pref that says the developer override rows are shown.
 const DEVELOPER_KEY: &str = "conrod-show-developer-options";
 
-/// One identify stage: its key, its words, its badge and its one-line reason.
-const STAGES: [(&str, &str, &str, &str); 3] = [
-    (
-        "ocr",
-        "OCR",
-        "CPU",
-        "Reads numbers, plates, and any visible text locally on CPU.",
-    ),
-    (
-        "decision",
-        "Decider",
-        "GPU / Cloud",
-        "Judges action moments, suggests shoot type, and picks each burst peak.",
-    ),
-    (
-        "vision",
-        "Vision",
-        "GPU / LAN / Cloud",
-        "Reads make, model, colour, team, and action tags with the vision model.",
-    ),
-];
-
-/// The three one-click orders. React keeps them beside the component; the
-/// stage list itself is the draft's, never hardcoded here.
-const PRESETS: [(&str, &str, [&str; 3]); 3] = [
-    (
-        "default",
-        "OCR → Decider → Vision",
-        ["ocr", "decision", "vision"],
-    ),
-    (
-        "vision-first",
-        "Vision → OCR → Decider",
-        ["vision", "ocr", "decision"],
-    ),
-    (
-        "decider-first",
-        "Decider → Vision → OCR",
-        ["decision", "vision", "ocr"],
-    ),
+/// The reading steps, each with the scan step it is: the Scan page and this
+/// one call them the same.
+const STAGES: [(&str, &str); 3] = [
+    ("ocr", "identify:ocr"),
+    ("decision", "identify:decision"),
+    ("vision", "identify:vision"),
 ];
 
 /// The keys of each developer group, in page order.
@@ -164,7 +133,6 @@ pub fn install(app: &App, exec: Rc<RefCell<Option<Exec>>>, prefs: Rc<RefCell<Pre
         advanced.set_manage_previews(manage);
         crate::color::set_manage_previews(manage);
         advanced.set_developer_shown(prefs.get(DEVELOPER_KEY) == Some("1"));
-        advanced.set_parallel_note(conrod_view::i18n::t(catalog::PARALLEL_NOTE, None, None).into());
     }
     sync(app, &Map::new(), &Map::new());
 
@@ -209,13 +177,6 @@ fn wire_maintenance(app: &App, ctl: &Rc<RefCell<Extra>>) {
                     health(app);
                 });
             });
-        });
-    }
-    {
-        let weak = app.as_weak();
-        state.on_refresh_cache(move || {
-            let Some(app) = weak.upgrade() else { return };
-            refresh_cache(&app);
         });
     }
     {
@@ -270,8 +231,14 @@ fn health(app: &App) {
             let Ok(Value::Array(rows)) = result else {
                 return;
             };
+            // What nobody can have yet is not something this computer lacks.
+            let missing = |row: &&Value| {
+                row.get("available") == Some(&Value::Bool(false))
+                    && row.get("ready") != Some(&Value::Bool(true))
+            };
             let rows: Vec<HealthRow> = rows
                 .iter()
+                .filter(|row| !missing(row))
                 .map(|row| {
                     let ready = row.get("ready").and_then(Value::as_bool).unwrap_or(false);
                     let detail = row
@@ -303,9 +270,35 @@ fn health(app: &App) {
     });
 }
 
-/// Refresh cache usage when the Advanced tab (which hosts Maintenance) opens.
-pub fn load_maintenance(app: &App) {
-    refresh_cache(app);
+/// A tab came up: what it says about the library is read again, since albums
+/// and saved previews come and go between two looks at it.
+pub fn shown(app: &App, tab: &str, saved: &Map<String, Value>) {
+    match tab {
+        "advanced" => refresh_cache(app),
+        "about" => {
+            let saved = saved.clone();
+            with_exec(|exec| {
+                exec.call(app, "jobs", json!({}), move |app, result| {
+                    if let Ok(Value::Array(jobs)) = result {
+                        fill_library(app, &jobs, &saved);
+                    }
+                });
+            });
+            count_known(app);
+        }
+        _ => {}
+    }
+}
+
+fn count_known(app: &App) {
+    with_exec(|exec| {
+        exec.call(app, "known", json!({}), |app, result| {
+            if let Ok(Value::Array(rows)) = result {
+                app.global::<AboutState>()
+                    .set_known_count(rows.len() as i32);
+            }
+        });
+    });
 }
 
 fn refresh_cache(app: &App) {
@@ -331,37 +324,50 @@ fn fill_cache(app: &App, info: &Value) {
     state.set_can_clear_previews(files("previews") > 0);
 }
 
-/// React's cache line: the total first, then each store it knows about.
-/// A store the engine did not send is left out rather than shown as zero.
+/// The space the saved pictures take, and what they are.
 fn cache_hint(info: &Value) -> String {
     let Some(total) = info.get("total") else {
-        return one("See how much space thumbnails, previews and temporary files use.");
+        return String::new();
     };
     let count = |entry: &Value, key: &str| entry.get(key).and_then(Value::as_i64).unwrap_or(0);
-    let mb = |bytes: i64| format!("{:.1}", bytes as f64 / (1024.0 * 1024.0));
-    let mut line = t(
-        "{files} cached files · {size} MB",
+    let files = count(total, "files");
+    if files == 0 {
+        return one("Nothing is stored.");
+    }
+    let line = t(
+        "{size} in {files}",
         Some(&[
-            ("files", fmt_number(count(total, "files") as f64)),
-            ("size", mb(count(total, "bytes"))),
+            ("size", megabytes(count(total, "bytes"))),
+            ("files", plural(files, "file", "files")),
         ]),
         None,
     );
-    for (key, word) in [
+    let parts: Vec<String> = [
         ("thumbs", "thumbnails"),
         ("previews", "previews"),
         ("crops", "crops"),
         ("orphaned", "unused"),
-    ] {
-        if let Some(entry) = info.get(key) {
-            line.push_str(&format!(
-                " · {} {}",
-                fmt_number(count(entry, "files") as f64),
-                one(word)
-            ));
-        }
+    ]
+    .into_iter()
+    .filter_map(|(key, word)| {
+        let files = count(info.get(key)?, "files");
+        (files > 0).then(|| format!("{} {}", fmt_number(files as f64), one(word)))
+    })
+    .collect();
+    if parts.is_empty() {
+        format!("{line}.")
+    } else {
+        format!("{line}: {}.", parts.join(", "))
     }
-    line
+}
+
+fn megabytes(bytes: i64) -> String {
+    let mb = bytes as f64 / (1024.0 * 1024.0);
+    if mb < 1024.0 {
+        format!("{mb:.1} MB")
+    } else {
+        format!("{:.1} GB", mb / 1024.0)
+    }
 }
 
 fn ask(app: &App, ctl: &Rc<RefCell<Extra>>, what: &str) {
@@ -416,7 +422,7 @@ fn clear_cache(app: &App, what: &str) {
                                     ("files", fmt_number(removed as f64)),
                                     (
                                         "size",
-                                        format!("{:.1} MB", freed as f64 / (1024.0 * 1024.0)),
+                                        megabytes(freed),
                                     ),
                                 ]),
                                 None,
@@ -586,18 +592,13 @@ fn fill_library(app: &App, jobs: &[Value], settings: &Map<String, Value>) {
     state.set_photo_count(fmt_number(photos as f64).into());
     let overrides: Vec<OverrideRow> = catalog::album_override_counts(Some(jobs), settings)
         .into_iter()
+        .filter(|(_, _, count)| *count > 0)
         .map(|(_, label, count)| OverrideRow {
-            label: label.into(),
-            value: if count > 0 {
-                conrod_view::format::plural(count, "album", "albums")
-            } else {
-                one("defaults")
-            }
-            .into(),
-            muted: count == 0,
+            label: one(label).into(),
+            value: conrod_view::format::plural(count, "album", "albums").into(),
         })
         .collect();
-    state.set_overrides(model(overrides));
+    state.set_overrides(kept(state.get_overrides(), overrides));
 }
 
 /// Read what the engine knows when it opens: the install kind (Flatpak or
@@ -626,19 +627,8 @@ pub fn load(app: &App, bootstrap: &Value, draft: &Map<String, Value>, saved: &Ma
         .unwrap_or_default();
     fill_library(app, &jobs, &settings);
 
-    with_exec(|exec| {
-        exec.call(app, "known", json!({}), |app, result| {
-            if let Ok(Value::Array(rows)) = result {
-                app.global::<AboutState>()
-                    .set_known_count(rows.len() as i32);
-            }
-        });
-        exec.call(app, "cache_info", json!({}), |app, result| {
-            if let Ok(info) = result {
-                fill_cache(app, &info);
-            }
-        });
-    });
+    count_known(app);
+    refresh_cache(app);
     if app.global::<AdvancedState>().get_developer_shown() {
         load_developer(app);
     }
@@ -692,15 +682,13 @@ fn wire_advanced(app: &App, ctl: &Rc<RefCell<Extra>>) {
     }
     {
         let weak = app.as_weak();
-        state.on_preset_picked(move |id| {
+        state.on_order_reset(move || {
             let Some(app) = weak.upgrade() else { return };
-            let Some((_, _, order)) = PRESETS.iter().find(|(preset, _, _)| id.as_str() == *preset)
-            else {
-                return;
-            };
-            let order: Vec<SharedString> = order.iter().map(|stage| (*stage).into()).collect();
-            app.global::<SettingsState>()
-                .invoke_ordered("identify_order".into(), model(order));
+            let order = normalize_identify_order(None);
+            app.global::<SettingsState>().invoke_ordered(
+                "identify_order".into(),
+                model(order.into_iter().map(SharedString::from).collect()),
+            );
         });
     }
     {
@@ -830,12 +818,13 @@ fn load_developer(app: &App) {
     });
 }
 
-fn stage_meta(id: &str) -> (&'static str, &'static str, &'static str) {
-    STAGES
+/// What the scan calls a reading step, and what it does.
+fn stage_words(id: &str) -> (String, String) {
+    let step = STAGES
         .iter()
-        .find(|(key, _, _, _)| *key == id)
-        .map(|(_, label, badge, hint)| (*label, *badge, *hint))
-        .unwrap_or(("", "", ""))
+        .find(|(key, _)| *key == id)
+        .map_or("", |(_, step)| *step);
+    (stage_name(Some(step)), step_purpose(step))
 }
 
 /// The settings key each stage row's run switch owns. OCR and the Decider
@@ -870,29 +859,10 @@ fn ocr_reader_on(draft: &Map<String, Value>) -> bool {
         .any(|key| draft.get(*key).and_then(Value::as_bool).unwrap_or(true))
 }
 
-/// "OCR", "OCR and Decider", "OCR, Decider and Vision".
-fn join_stage_names(names: &[&str]) -> String {
-    match names {
-        [] => String::new(),
-        [one] => (*one).to_string(),
-        [first, last] => format!("{first} and {last}"),
-        _ => {
-            let (last, rest) = names.split_last().expect("a non-empty list");
-            format!("{} and {last}", rest.join(", "))
-        }
-    }
-}
-
-fn same_order(order: &[String], wanted: &[&str; 3]) -> bool {
-    order.len() == wanted.len() && order.iter().map(String::as_str).eq(wanted.iter().copied())
-}
-
-/// Redraw the workflow block and the developer fields from the draft: called
-/// after every change the page pushes, so the stage list, the presets' ticks,
-/// the preview and the dirty dot are the draft's own.
+/// Redraw the reading order and the developer fields from the draft: called
+/// after every change the page pushes.
 pub fn sync(app: &App, draft: &Map<String, Value>, saved: &Map<String, Value>) {
     let order = normalize_identify_order(draft.get("identify_order"));
-    let saved_order = normalize_identify_order(saved.get("identify_order"));
     let parallel = draft
         .get("identify_parallel")
         .and_then(Value::as_bool)
@@ -907,175 +877,42 @@ pub fn sync(app: &App, draft: &Map<String, Value>, saved: &Map<String, Value>) {
     .unwrap_or(false);
 
     let state = app.global::<AdvancedState>();
-    state.set_parallel(parallel);
-    // The stage switches are the same settings the Shoot sheet and the Photo
-    // helpers own, so a change made anywhere marks the order block dirty too.
-    let stage_flags_changed = order.iter().any(|id| {
-        let key = stage_key(id);
-        if key.is_empty() {
-            return false;
-        }
-        let now = draft.get(key).and_then(Value::as_bool).unwrap_or(true);
-        let was = saved.get(key).and_then(Value::as_bool).unwrap_or(true);
-        now != was
-    });
-    state.set_order_dirty(order != saved_order || stage_flags_changed);
     state.set_ocr_readers_off(!ocr_reader_on(draft));
-
-    let on: Vec<bool> = order.iter().map(|id| stage_runs(draft, id)).collect();
-    let enabled: Vec<&String> = order
-        .iter()
-        .zip(&on)
-        .filter_map(|(id, on)| on.then_some(id))
-        .collect();
     let stages: Vec<StageRow> = order
         .iter()
         .enumerate()
         .map(|(index, id)| {
-            let (label, badge, hint) = stage_meta(id);
+            let (label, hint) = stage_words(id);
             StageRow {
                 id: id.as_str().into(),
-                label: one(label).into(),
-                badge: badge.into(),
-                hint: one(hint).into(),
+                label: label.into(),
+                hint: hint.into(),
                 position: index as i32,
-                enabled: on[index],
-                a11y: t("Run {stage}", Some(&[("stage", one(label))]), None).into(),
+                enabled: stage_runs(draft, id),
             }
         })
         .collect();
-    state.set_stages(kept(state.get_stages(), stages));
-
-    let presets: Vec<PresetRow> = PRESETS
-        .iter()
-        .map(|(id, label, wanted)| PresetRow {
-            id: (*id).into(),
-            label: one(label).into(),
-            active: same_order(&order, wanted),
-        })
-        .collect();
-    state.set_preset_options(kept(
-        state.get_preset_options(),
-        PRESETS
-            .iter()
-            .map(|(id, _, _)| SharedString::from(*id))
-            .collect(),
-    ));
-    state.set_preset_labels(kept(
-        state.get_preset_labels(),
-        PRESETS
-            .iter()
-            .map(|(_, label, _)| SharedString::from(one(label)))
-            .collect(),
-    ));
-    state.set_preset_current(
-        PRESETS
-            .iter()
-            .find(|(_, _, wanted)| same_order(&order, wanted))
-            .map(|(id, _, _)| SharedString::from(*id))
-            .unwrap_or_default(),
-    );
-    state.set_presets(kept(state.get_presets(), presets));
-
-    state.set_order_hint(
-        one(if parallel {
-            if serial {
-                "Sets the handoff order between your local GPU stages and the flowchart layout."
-            } else {
-                "Sets the flowchart layout and the fallback order when parallel mode is turned off."
-            }
+    let nothing = stages.iter().all(|stage| !stage.enabled);
+    state.set_nothing_note(
+        if nothing {
+            one("With no step ticked, photos get their stars and nothing is read from them.")
         } else {
-            "Stages run one after another in this exact order."
+            String::new()
+        }
+        .into(),
+    );
+    state.set_stages(kept(state.get_stages(), stages));
+    state.set_ordered(!parallel || serial);
+    state.set_usual_order(order == normalize_identify_order(None));
+    state.set_parallel(parallel);
+    state.set_parallel_hint(
+        one(if serial {
+            "Your graphics card holds one model at a time: OCR runs beside them, and the two models still take turns."
+        } else {
+            "Quicker when your computer can hold every model at once. Results can differ a little."
         })
         .into(),
     );
-
-    let (kind, pills): (&str, Vec<SharedString>) = if parallel {
-        if serial {
-            // The GPU handoff names only the stages that run: OCR keeps its
-            // CPU pass, then the enabled local model stages take turns.
-            let mut pills: Vec<SharedString> = Vec::new();
-            if stage_runs(draft, "ocr") {
-                pills.push(format!("{} (CPU)", one("OCR")).into());
-            }
-            let gpu: Vec<&str> = enabled
-                .iter()
-                .filter(|key| key.as_str() == "decision" || key.as_str() == "vision")
-                .map(|key| stage_meta(key).0)
-                .collect();
-            if !gpu.is_empty() {
-                pills.push(format!("{} (GPU)", gpu.join(" → ")).into());
-            }
-            ("Hybrid parallel", pills)
-        } else {
-            (
-                "Parallel",
-                enabled
-                    .iter()
-                    .map(|key| SharedString::from(one(stage_meta(key).0)))
-                    .collect(),
-            )
-        }
-    } else {
-        (
-            "Sequential",
-            enabled
-                .iter()
-                .enumerate()
-                .map(|(index, key)| {
-                    SharedString::from(format!("{:02} · {}", index + 1, one(stage_meta(key).0)))
-                })
-                .collect(),
-        )
-    };
-    state.set_preview_kind(one(kind).into());
-    state.set_preview_pills(kept(state.get_preview_pills(), pills));
-
-    // Only the stages that run are numbered; the rest are named in one plain
-    // sentence under the preview, so a switched-off stage is never a phantom
-    // place in the order.
-    let off: Vec<&str> = order
-        .iter()
-        .zip(&on)
-        .filter_map(|(id, on)| (!on).then_some(stage_meta(id).0))
-        .collect();
-    let off_note = if off.is_empty() {
-        String::new()
-    } else if off.len() == order.len() {
-        one("Every stage is off. Identify has nothing to run.")
-    } else if off.len() == 1 {
-        t(
-            "{stage} is off.",
-            Some(&[("stage", off[0].to_string())]),
-            None,
-        )
-    } else {
-        t(
-            "{stages} are off.",
-            Some(&[("stages", join_stage_names(&off))]),
-            None,
-        )
-    };
-    state.set_preview_off_note(off_note.into());
-
-    let (warn, note) = if serial {
-        (
-            true,
-            "This graphics card fits one local model at a time. With parallel on, CPU OCR runs alongside Decider and Vision while the two local GPU models take turns in your order below.",
-        )
-    } else if parallel {
-        (
-            false,
-            "Full parallel active: OCR, Decider, and Vision will run at the same time on the next Identify run.",
-        )
-    } else {
-        (
-            false,
-            "Your setup can run OCR, Decider, and Vision simultaneously (e.g., CPU OCR + local GPU Decider + LAN/cloud Vision or ample VRAM).",
-        )
-    };
-    state.set_hardware_warn(warn);
-    state.set_hardware_note(one(note).into());
 
     let rows = dev_rows(&VLM_KEYS, draft, saved);
     state.set_vlm_rows(kept(state.get_vlm_rows(), rows));
@@ -1296,40 +1133,19 @@ mod tests {
             "orphaned": { "files": 0, "bytes": 0 },
         });
         let line = cache_hint(&full);
-        assert!(line.starts_with("2,356 cached files · 12.0 MB"), "{line}");
-        assert!(line.contains("2,000 thumbnails"), "{line}");
-        assert!(line.contains("300 previews"), "{line}");
-        assert!(line.contains("56 crops"), "{line}");
-        assert!(line.contains("0 unused"), "{line}");
+        assert_eq!(line, "12.0 MB in 2,356 files: 2,000 thumbnails, 300 previews, 56 crops.");
         // The mock sends the total alone: no invented thumbnails line.
         let total = json!({ "total": { "files": 64, "bytes": 3_200_000 } });
-        assert_eq!(cache_hint(&total), "64 cached files · 3.1 MB");
-        assert_eq!(
-            cache_hint(&json!({})),
-            "See how much space thumbnails, previews and temporary files use."
-        );
+        assert_eq!(cache_hint(&total), "3.1 MB in 64 files.");
+        assert_eq!(cache_hint(&json!({ "total": { "files": 0, "bytes": 0 } })), "Nothing is stored.");
+        assert_eq!(cache_hint(&json!({})), "", "not read yet");
     }
 
     #[test]
-    fn the_stage_order_normalises_and_the_presets_compare_by_value() {
-        let draft = map(json!({ "identify_order": ["vision", "ocr", "decision"] }));
-        assert_eq!(
-            normalize_identify_order(draft.get("identify_order")),
-            ["vision", "ocr", "decision"]
-        );
-        assert!(same_order(
-            &normalize_identify_order(draft.get("identify_order")),
-            &["vision", "ocr", "decision"]
-        ));
-        assert!(!same_order(
-            &normalize_identify_order(draft.get("identify_order")),
-            &["ocr", "decision", "vision"]
-        ));
-        // A bogus order is completed to the default stages.
-        assert_eq!(
-            normalize_identify_order(Some(&json!(["nonsense", "decision"]))),
-            ["decision", "ocr", "vision"]
-        );
+    fn a_stored_order_with_nonsense_in_it_is_made_whole() {
+        let order = |value: Value| normalize_identify_order(Some(&value));
+        assert_eq!(order(json!(["vision", "ocr", "decision"])), ["vision", "ocr", "decision"]);
+        assert_eq!(order(json!(["nonsense", "decision"])), ["decision", "ocr", "vision"]);
     }
 
     #[test]
@@ -1342,11 +1158,12 @@ mod tests {
             .map(|stage| stage.id.to_string())
             .collect();
         assert_eq!(stages, ["ocr", "decision", "vision"]);
-        assert_eq!(advanced.get_preview_kind(), "Sequential");
-        assert_eq!(advanced.get_stages().row_count(), 3);
-        let presets = advanced.get_presets();
-        assert!(presets.row_data(0).unwrap().active, "the default preset");
-        assert!(!presets.row_data(1).unwrap().active);
+        assert!(advanced.get_ordered() && advanced.get_usual_order());
+        // The steps have the names the Scan page has for them.
+        let names: Vec<String> =
+            advanced.get_stages().iter().map(|stage| stage.label.to_string()).collect();
+        assert_eq!(names, ["OCR", "Spotting moments", "Vision"]);
+        assert!(advanced.get_stages().iter().all(|stage| !stage.hint.is_empty()));
         assert_eq!(advanced.get_vlm_rows().row_count(), 4);
         assert_eq!(advanced.get_decider_rows().row_count(), 3);
     }
@@ -1459,92 +1276,55 @@ mod tests {
         assert!(!state.get_confirm_open());
     }
 
-    #[test]
-    fn a_stage_move_reorders_the_draft_and_the_preview() {
-        let app = page("advanced", "stages");
-        let advanced = app.global::<AdvancedState>();
-        assert_eq!(advanced.get_preview_kind(), "Sequential");
-        advanced.invoke_stage_moved("vision".into(), -1);
-        let stages: Vec<String> = app
-            .global::<AdvancedState>()
+    fn stage_ids(app: &crate::App) -> Vec<String> {
+        app.global::<AdvancedState>()
             .get_stages()
             .iter()
             .map(|stage| stage.id.to_string())
-            .collect();
-        assert_eq!(stages, ["ocr", "vision", "decision"]);
-        assert!(app.global::<SettingsState>().get_dirty());
-        let preview: Vec<String> = app
-            .global::<AdvancedState>()
-            .get_preview_pills()
-            .iter()
-            .map(|pill| pill.to_string())
-            .collect();
-        assert_eq!(preview, ["01 · OCR", "02 · Vision", "03 · Decider"]);
+            .collect()
     }
 
     #[test]
-    fn a_stage_ticked_off_writes_its_setting_renumbers_the_summary_and_makes_its_moves_inert() {
-        let app = page("advanced", "stage-off");
-        let advanced = app.global::<AdvancedState>();
-        let order = || -> Vec<String> {
-            app.global::<AdvancedState>()
-                .get_stages()
-                .iter()
-                .map(|stage| stage.id.to_string())
-                .collect()
-        };
-        assert_eq!(order(), vec!["ocr", "decision", "vision"]);
-        assert_eq!(
-            advanced.get_preview_pills().row_count(),
-            3,
-            "all three stages are numbered with everything on"
-        );
-        assert_eq!(advanced.get_preview_off_note(), "");
-        // The checkbox exists under its plain spoken name.
-        assert!(
-            at_control(&app, "Run OCR").is_some(),
-            "the OCR row carries a Run OCR checkbox"
-        );
+    fn the_steps_move_and_go_back_to_the_usual_order() {
+        let app = page("advanced", "stages");
+        click_on(&app, "Move Vision earlier");
+        assert_eq!(stage_ids(&app), ["ocr", "vision", "decision"]);
+        assert!(app.global::<SettingsState>().get_dirty());
+        assert!(!app.global::<AdvancedState>().get_usual_order());
+        click_on(&app, "Usual order");
+        assert_eq!(stage_ids(&app), ["ocr", "decision", "vision"]);
+        assert!(!app.global::<SettingsState>().get_dirty(), "back where it was");
+    }
 
-        // Unticking OCR turns the stage off in the same setting the Shoot
-        // sheet and the Photo helpers own.
-        advanced.invoke_stage_toggled("ocr".into(), false);
-        settle(&app);
+    #[test]
+    fn at_the_same_time_there_is_no_order_to_choose() {
+        let app = page("advanced", "same-time");
+        assert!(at_control(&app, "Move Vision earlier").is_some());
+        click_on(&app, "Run the steps at the same time");
+        assert!(app.global::<AdvancedState>().get_parallel());
+        for label in ["Move Vision earlier", "Usual order"] {
+            assert!(at_control(&app, label).is_none(), "{label} means nothing now");
+        }
+        assert!(at_control(&app, "Vision").is_some(), "a step can still be left out");
+    }
+
+    #[test]
+    fn a_step_ticked_off_writes_its_setting_and_keeps_its_place() {
+        let app = page("advanced", "stage-off");
+        click_on(&app, "OCR");
         let advanced = app.global::<AdvancedState>();
         assert!(!advanced.get_stages().row_data(0).unwrap().enabled);
         assert!(
             app.global::<SettingsState>().get_dirty(),
-            "the switch is an unsaved draft change"
+            "the tick is an unsaved draft change"
         );
-        let pills: Vec<String> = advanced
-            .get_preview_pills()
-            .iter()
-            .map(|pill| pill.to_string())
-            .collect();
-        assert_eq!(pills, vec!["01 · Decider", "02 · Vision"]);
-        assert_eq!(advanced.get_preview_off_note(), "OCR is off.");
-
-        // A dimmed row's arrows do nothing: the stored order is kept for the
-        // day the stage comes back.
-        let before = order();
+        assert_eq!(advanced.get_nothing_note(), "", "two of them still run");
+        // Its arrows do nothing: the place is kept for when it comes back.
         click_on(&app, "Move OCR later");
-        assert_eq!(order(), before, "an off row cannot be moved");
-
-        // Turning it back on restores its place and the full numbering.
-        app.global::<AdvancedState>()
-            .invoke_stage_toggled("ocr".into(), true);
-        settle(&app);
-        let advanced = app.global::<AdvancedState>();
-        assert!(advanced.get_stages().row_data(0).unwrap().enabled);
-        assert_eq!(
-            advanced
-                .get_preview_pills()
-                .iter()
-                .map(|pill| pill.to_string())
-                .collect::<Vec<_>>(),
-            ["01 · OCR", "02 · Decider", "03 · Vision"]
-        );
-        assert_eq!(advanced.get_preview_off_note(), "");
+        assert_eq!(stage_ids(&app), ["ocr", "decision", "vision"]);
+        click_on(&app, "OCR");
+        assert!(app.global::<AdvancedState>().get_stages().row_data(0).unwrap().enabled);
+        assert!(!app.global::<SettingsState>().get_dirty());
     }
 
     #[test]
@@ -1628,7 +1408,7 @@ mod tests {
     }
 
     #[test]
-    fn every_stage_off_says_identify_has_nothing_to_run() {
+    fn with_every_step_off_the_card_says_what_an_album_still_gets() {
         testing::backend();
         let app = testing::window();
         let draft = map(json!({
@@ -1638,19 +1418,14 @@ mod tests {
             "use_vlm": false,
         }));
         sync(&app, &draft, &map(json!({})));
-        let advanced = app.global::<AdvancedState>();
-        assert_eq!(advanced.get_preview_pills().row_count(), 0);
-        assert_eq!(
-            advanced.get_preview_off_note(),
-            "Every stage is off. Identify has nothing to run."
-        );
-        // A saved map and a draft with all off agree: nothing is dirty.
-        sync(&app, &draft, &draft);
-        assert!(!app.global::<AdvancedState>().get_order_dirty());
+        assert!(app
+            .global::<AdvancedState>()
+            .get_nothing_note()
+            .contains("nothing is read"));
     }
 
     #[test]
-    fn the_bootstrap_fills_the_about_counts_the_flatpak_view_and_the_serial_note() {
+    fn the_bootstrap_fills_the_about_counts_the_flatpak_view_and_the_reading_order() {
         let app = page("about", "bootstrap");
         let bootstrap = json!({
             "install_kind": "flatpak",
@@ -1674,27 +1449,15 @@ mod tests {
         assert_eq!(about.get_album_count(), "2");
         assert_eq!(about.get_photo_count(), "120");
         let overrides = about.get_overrides();
-        assert_eq!(overrides.row_count(), 7);
-        assert_eq!(overrides.row_data(0).unwrap().value, "defaults");
-        assert!(overrides.row_data(0).unwrap().muted);
-        assert_eq!(overrides.row_data(1).unwrap().value, "1 album");
-        assert!(!overrides.row_data(1).unwrap().muted);
-        // The serial card warns; the parallel draft is shown and dirty.
+        assert_eq!(overrides.row_count(), 1, "only what some album has its own value for");
+        assert_eq!(overrides.row_data(0).unwrap().label, "Blur strictness");
+        assert_eq!(overrides.row_data(0).unwrap().value, "1 album");
+        // On a card that holds one model the two still take turns with the
+        // switch on, so their order stays in reach.
         let advanced = app.global::<AdvancedState>();
-        assert!(advanced.get_hardware_warn());
-        assert!(advanced
-            .get_hardware_note()
-            .contains("one local model at a time"));
         assert!(advanced.get_parallel());
-        assert!(advanced.get_order_dirty());
-        assert_eq!(advanced.get_preview_kind(), "Hybrid parallel");
-        assert_eq!(
-            advanced
-                .get_preview_pills()
-                .iter()
-                .map(|pill| pill.to_string())
-                .collect::<Vec<_>>(),
-            ["OCR (CPU)", "Vision → Decider (GPU)"]
-        );
+        assert!(advanced.get_ordered());
+        assert!(advanced.get_parallel_hint().contains("one model at a time"));
+        assert!(!advanced.get_usual_order());
     }
 }

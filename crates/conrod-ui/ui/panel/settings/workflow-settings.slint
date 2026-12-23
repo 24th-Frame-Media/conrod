@@ -1,492 +1,149 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// React's `WorkflowSettings.tsx`, used only by Settings → Advanced: run OCR,
-// Decider and Vision at the same time, and choose the order they run in.
-// L51b built this block inline in `advanced.slint`; L52b extracted it here
-// (the INDEX had left it owned by L44a, which never built it). The data still
+// Settings → Advanced: the steps that read a photo after it has its stars,
+// which of them run, in which order, and whether at the same time. The data
 // lives on `AdvancedState` in `advanced.slint` and is filled by
-// `src/screens/settings_extra.rs`; this component only lays it out and asks
-// through its callbacks, so the Settings draft and its save bar stay the
-// single owner of the values.
+// `src/screens/settings_extra.rs`; this only lays it out and asks through its
+// callbacks, so the page's draft stays the one owner of the values.
 
 import { Theme } from "../../theme.slint";
 import { Button, ButtonKind, Checkbox, Switch } from "../../controls.slint";
-import { PillOptions, TabCard, TabRow } from "tab-rows.slint";
+import { TabCard, TabRow } from "tab-rows.slint";
 
-/// One stage of the reading order, with its place.
+/// One step of the reading order, with its place.
 export struct StageRow {
     id: string,
     label: string,
-    badge: string,
     hint: string,
     position: int,
-    /// The stage runs for this album. Off, the row is dimmed, its moves are
-    /// inert, and its tag says Off.
+    /// Off, the step is left out and keeps its place for when it comes back.
     enabled: bool,
-    /// The words a screen reader announces for the row's checkbox:
-    /// "Run OCR".
-    a11y: string,
 }
 
-/// One stage-order preset.
-export struct PresetRow {
-    id: string,
-    label: string,
-    active: bool,
-}
-
-/// A full-width row inside a card, with the card's own side margins.
-/// The padding lives inside the layout (L74b): with the old `y` offset the
-/// row's measured height and the height its words were drawn at disagreed,
-/// so wrapped words sat low against the bottom padding.
-component Padding inherits Rectangle {
-    background: transparent;
-    preferred-height: pad.preferred-height;
-    min-height: self.preferred-height;
-    max-height: self.preferred-height;
-    pad := VerticalLayout {
-        padding-top: Theme.space-2;
-        padding-bottom: Theme.space-2;
-        width: 100%;
-        @children
-    }
-}
-
-/// One stage of the order: its run switch, number, name, badge, hint and the
-/// two moves.
+/// One step: its tick with its name, what it does, and the two moves.
 component StageLine inherits Rectangle {
     in property <StageRow> stage;
     in property <int> count;
+    /// The steps take turns, so their order means something.
+    in property <bool> ordered: true;
     callback moved(int);
-    /// The run switch: the page writes the stage's own setting.
     callback toggled(bool);
-    background: transparent;
-    // A stage that is off reads quiet as a whole, never like a live row.
-    opacity: stage.enabled ? 1.0 : 0.55;
-    // Padding inside the layout, symmetric top and bottom (L74b): the old
-    // `y` offset left wrapped hints hugging the bottom border.
     preferred-height: line.preferred-height;
     min-height: self.preferred-height;
     max-height: self.preferred-height;
-    border-radius: Theme.radius-md;
-    border-width: 1px;
-    border-color: Theme.border;
-    line := HorizontalLayout {
+    if root.stage.position > 0: Rectangle {
+        y: 0px;
         width: 100%;
-        padding-left: Theme.space-3;
-        padding-right: Theme.space-3;
-        padding-top: Theme.space-2;
-        padding-bottom: Theme.space-2;
+        height: 1px;
+        background: Theme.border;
+    }
+    line := HorizontalLayout {
+        padding-top: 10px;
+        padding-bottom: 10px;
         spacing: Theme.space-3;
         cross-axis-alignment: center;
-        // The run switch sits at the row's left: unticking it turns this
-        // stage off completely, and the row dims.
-        Checkbox {
-            width: 16px;
-            checked: stage.enabled;
-            follows: true;
-            a11y-label: stage.a11y;
-            toggled => { root.toggled(!stage.enabled); }
-        }
-        // The place number in its own plate, as React's `.stage-num`.
-        Rectangle {
-            width: 26px;
-            height: 26px;
-            border-radius: Theme.radius-sm;
-            border-width: 1px;
-            border-color: Theme.border-strong;
-            background: transparent;
-            Text {
-                accessible-role: none;
-                x: 0;
-                width: parent.width;
-                height: 100%;
-                text: stage.position < 9 ? "0" + (stage.position + 1) : "" + (stage.position + 1);
-                color: Theme.text-muted;
-                font-size: Theme.font-xs;
-                font-family: Theme.font-mono;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-            }
-        }
         VerticalLayout {
             horizontal-stretch: 1;
-            spacing: 2px;
-            // Label and badge wrap (L74b): at a narrow width the badge
-            // takes its own line under the label instead of squeezing
-            // the label to an elision.
-            FlexboxLayout {
-                flex-wrap: wrap;
-                spacing: Theme.space-2;
-                alignment: start;
+            min-width: 0px;
+            Checkbox {
+                label: root.stage.label;
+                checked: root.stage.enabled;
+                follows: true;
+                toggled => { root.toggled(!root.stage.enabled); }
+            }
+            HorizontalLayout {
+                padding-left: 16px + Theme.space-2;
                 Text {
-                    text: stage.label;
-                    color: Theme.text;
-                    font-size: Theme.font-sm;
-                    font-weight: Theme.weight-medium;
-                    vertical-alignment: center;
-                    overflow: elide;
-                }
-                Rectangle {
-                    horizontal-stretch: 0;
-                    height: 18px;
-                    width: badge-text.preferred-width + 2 * Theme.space-2;
-                    border-radius: Theme.radius-sm;
-                    background: Theme.raised;
-                    badge-text := Text {
-                        x: Theme.space-2;
-                        width: parent.width - 2 * Theme.space-2;
-                        height: 100%;
-                        text: stage.badge;
-                        color: Theme.text-muted;
-                        font-size: Theme.font-xs;
-                        font-family: Theme.font-mono;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                    }
-                }
-                // The off tag: this row will not run, whatever the order says.
-                if !stage.enabled: Rectangle {
-                    horizontal-stretch: 0;
-                    height: 18px;
-                    width: off-text.preferred-width + 2 * Theme.space-2;
-                    border-radius: Theme.radius-sm;
-                    border-width: 1px;
-                    border-color: Theme.border-strong;
-                    background: transparent;
-                    off-text := Text {
-                        x: Theme.space-2;
-                        width: parent.width - 2 * Theme.space-2;
-                        height: 100%;
-                        text: @tr("Off");
-                        color: Theme.text-secondary;
-                        font-size: Theme.font-xs;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                    }
+                    text: root.stage.hint;
+                    color: root.stage.enabled ? Theme.text-secondary : Theme.text-dim;
+                    font-size: Theme.font-xs;
+                    wrap: word-wrap;
                 }
             }
-            Text {
-                text: stage.hint;
-                color: Theme.text-muted;
-                font-size: Theme.font-xs;
-                wrap: word-wrap;
-                // Measured at its real width (L74): the row's width minus
-                // the switch, the plate, the two move buttons, the layout
-                // padding and the gaps between the five items. At a guessed
-                // width the hint's preferred height was a line short when it
-                // wrapped, and its last line landed on the row's bottom border.
-                width: max(0px, root.width - 6 * Theme.space-3 - 98px);
-                height: self.preferred-height;
+        }
+        if root.ordered: HorizontalLayout {
+            horizontal-stretch: 0;
+            Button {
+                width: Theme.control-height;
+                icon: @image-url("../../icons/arrow-up.svg");
+                kind: ButtonKind.ghost;
+                tip: @tr("Move {} earlier", root.stage.label);
+                enabled: root.stage.enabled && root.stage.position > 0;
+                clicked => { root.moved(-1); }
             }
-        }
-        Button {
-            width: 28px;
-            icon: @image-url("../../icons/arrow-up.svg");
-            kind: ButtonKind.secondary;
-            tip: @tr("Move {} earlier", stage.label);
-            enabled: stage.enabled && stage.position > 0;
-            clicked => { moved(-1); }
-        }
-        Button {
-            width: 28px;
-            icon: @image-url("../../icons/arrow-down.svg");
-            kind: ButtonKind.secondary;
-            tip: @tr("Move {} later", stage.label);
-            enabled: stage.enabled && stage.position < root.count - 1;
-            clicked => { moved(1); }
+            Button {
+                width: Theme.control-height;
+                icon: @image-url("../../icons/arrow-down.svg");
+                kind: ButtonKind.ghost;
+                tip: @tr("Move {} later", root.stage.label);
+                enabled: root.stage.enabled && root.stage.position < root.count - 1;
+                clicked => { root.moved(1); }
+            }
         }
     }
 }
 
-/// The identify workflow block: the parallel switch, the hardware note, the
-/// stage order with its presets and moves, and the pipeline preview.
-export component WorkflowSettings inherits VerticalLayout {
-    in property <bool> parallel: false;
-    /// Why parallel can change results, shown under the switch.
-    in property <string> parallel-note: "";
-    /// What this computer can do, from the graphics card the engine found.
-    in property <string> hardware-note: "";
-    in property <bool> hardware-warn: false;
+/// The reading order: the steps, then whether they run at the same time.
+export component WorkflowSettings inherits TabCard {
     in property <[StageRow]> stages;
-    in property <[PresetRow]> presets;
-    /// The presets as the segmented control reads them: their ids, their
-    /// words, and the active one's id ("" when the order is a custom one).
-    in property <[string]> preset-options;
-    in property <[string]> preset-labels;
-    in property <string> preset-current: "";
-    in property <string> order-hint: "";
-    in property <bool> order-dirty: false;
-    /// "Sequential", "Parallel" or "Hybrid parallel", and the pill words.
-    in property <string> preview-kind: "";
-    in property <[string]> preview-pills: [];
-    /// The stages left out of the preview, in one plain sentence ("OCR is
-    /// off."), empty when every stage runs.
-    in property <string> preview-off-note: "";
+    /// The steps take turns (always, or on a card that holds one model).
+    in property <bool> ordered: true;
+    in property <bool> usual-order: true;
+    in property <bool> parallel: false;
+    /// What running them at once means on this computer.
+    in property <string> parallel-hint;
+    /// What the album gets with every step off, empty while one is on.
+    in property <string> nothing-note;
 
     callback parallel-toggled(bool);
-    callback preset-picked(string);
-    /// A stage moved earlier (-1) or later (1).
+    /// A step moved earlier (-1) or later (1).
     callback stage-moved(string, int);
-    /// A stage's run switch: off means it is skipped completely.
+    /// A step's tick: off leaves it out.
     callback stage-toggled(string, bool);
+    callback order-reset();
 
-    /// Room for the heading and the preset pills side by side (L74b): the
-    /// pills take a little over half the card's inner width, so this is
-    /// the pills plus a readable heading column. Below it the pills take
-    /// the line under the heading instead of spilling past the card's
-    /// right edge, as a stacked row does in `TabRow`.
-    property <bool> header-wide: root.width - 2 * Theme.space-5 >= 800px;
+    title: @tr("Reading order");
+    hint: @tr("What reads your photos once they have their stars. Untick a step to leave it out.");
 
-    spacing: 0px;
-
-    TabCard {
-        title: @tr("Identify workflow");
-        hint: @tr("Choose the order OCR, Decider, and Vision run in, or allow them to run at the same time to cut total wait time.");
-
-        TabRow {
-            first: true;
-            control-room: 60px;
-            label: @tr("Run OCR, Decider and Vision at the same time");
-            hint: @tr("Runs CPU OCR, the decision model, and the vision model concurrently when your hardware allows it.");
-            Switch {
-                label: @tr("Run OCR, Decider and Vision at the same time");
-                checked: root.parallel;
-                follows: true;
-                toggled => { root.parallel-toggled(!root.parallel); }
-            }
+    VerticalLayout {
+        for stage in root.stages: StageLine {
+            stage: stage;
+            count: root.stages.length;
+            ordered: root.ordered;
+            moved(delta) => { root.stage-moved(stage.id, delta); }
+            toggled(on) => { root.stage-toggled(stage.id, on); }
         }
-        if root.parallel-note != "": Padding {
+        if root.nothing-note != "": HorizontalLayout {
+            padding-bottom: Theme.space-3;
             Text {
-                text: root.parallel-note;
-                color: Theme.text-muted;
+                text: root.nothing-note;
+                color: Theme.warn-yellow;
                 font-size: Theme.font-xs;
                 wrap: word-wrap;
-                // Measured at the card's real inner width (L74), so a
-                // two-line note takes two lines of height.
-                width: max(0px, root.width - 2 * Theme.space-5);
-                height: self.preferred-height;
             }
         }
-        if root.hardware-note != "": Padding {
-            // React's tinted note box: a wash and a border in the tone's
-            // colour, the words inside.
-            Rectangle {
-                border-radius: Theme.radius-md;
-                border-width: 1px;
-                border-color: root.hardware-warn
-                    ? Theme.warn-yellow.mix(transparent, 0.45)
-                    : Theme.ok-green.mix(transparent, 0.45);
-                background: root.hardware-warn
-                    ? Theme.warn-yellow.mix(Theme.surface, 0.08)
-                    : Theme.ok-green.mix(Theme.surface, 0.08);
-                // Padding inside the layout, symmetric on every side
-                // (L74b): the old `y` offset plus a height measured at the
-                // unwrapped width left the sentence on the bottom border
-                // whenever it wrapped, and the stage order under it clipped.
-                preferred-height: note-row.preferred-height;
-                min-height: self.preferred-height;
-                max-height: self.preferred-height;
-                note-row := HorizontalLayout {
-                    width: 100%;
-                    padding-left: Theme.space-4;
-                    padding-right: Theme.space-4;
-                    padding-top: Theme.space-3;
-                    padding-bottom: Theme.space-3;
-                    spacing: Theme.space-2;
-                    cross-axis-alignment: center;
-                    Rectangle {
-                        width: 7px;
-                        height: 7px;
-                        border-radius: 4px;
-                        background: root.hardware-warn ? Theme.warn-yellow : Theme.ok-green;
-                    }
-                    Text {
-                        text: root.hardware-note;
-                        color: root.hardware-warn ? Theme.warn-yellow : Theme.text-secondary;
-                        font-size: Theme.font-xs;
-                        wrap: word-wrap;
-                        // Measured at its real width (L74): the card's
-                        // width minus the card padding, this box's own
-                        // padding, the dot and the gap after it.
-                        width: max(0px, root.width - 2 * Theme.space-5 - 2 * Theme.space-4 - 7px - Theme.space-2);
-                        height: self.preferred-height;
-                    }
-                }
+        // Here while the order means something, quiet while it is the usual
+        // one: it never moves the rows it stands under.
+        if root.ordered: HorizontalLayout {
+            padding-bottom: Theme.space-2;
+            alignment: end;
+            Button {
+                text: @tr("Usual order");
+                tip: @tr("Put the steps back in the order they start with");
+                kind: ButtonKind.ghost;
+                enabled: !root.usual-order;
+                clicked => { root.order-reset(); }
             }
         }
-
-        // The stage order: presets, the three stages with their moves, and
-        // what the pipeline will do.
-        Rectangle {
-            background: transparent;
-            // Symmetric top and bottom padding inside the layout (L74b),
-            // for the same reason as the note box above it.
-            preferred-height: order-block.preferred-height;
-            min-height: self.preferred-height;
-            max-height: self.preferred-height;
-            Rectangle {
-                y: 0;
-                width: 100%;
-                height: 1px;
-                background: Theme.border;
-            }
-            order-block := VerticalLayout {
-                padding-top: Theme.space-3;
-                padding-bottom: Theme.space-3;
-                width: 100%;
-                spacing: Theme.space-3;
-                // Wide: heading and pills on one line, the pills centred
-                // against the heading block (L74b). The hint is measured
-                // at a width inside the heading column's share of the
-                // line (the pills take the rest), so its height is the
-                // height it is drawn at. Reading the pills' preferred
-                // width here instead would close a binding cycle through
-                // the wrapping row.
-                if root.header-wide: HorizontalLayout {
-                    spacing: Theme.space-2;
-                    cross-axis-alignment: center;
-                    VerticalLayout {
-                        horizontal-stretch: 1;
-                        min-width: 0px;
-                        spacing: 2px;
-                        Text {
-                            text: @tr("Stage order");
-                            color: Theme.text;
-                            font-size: Theme.font-sm;
-                        }
-                        Text {
-                            text: root.order-hint;
-                            color: Theme.text-muted;
-                            font-size: Theme.font-xs;
-                            wrap: word-wrap;
-                            width: min(360px, max(180px, (root.width - 2 * Theme.space-5) * 36 / 100));
-                            height: self.preferred-height;
-                        }
-                    }
-                    PillOptions {
-                        options: root.preset-options;
-                        labels: root.preset-labels;
-                        current: root.preset-current;
-                        label: @tr("Stage order");
-                        selected(id) => { root.preset-picked(id); }
-                    }
-                }
-                // Narrow: the pills take the line under the heading and
-                // wrap inside it (L74b), instead of running past the
-                // card's right edge at their preferred width.
-                if !root.header-wide: VerticalLayout {
-                    spacing: Theme.space-2;
-                    VerticalLayout {
-                        spacing: 2px;
-                        Text {
-                            text: @tr("Stage order");
-                            color: Theme.text;
-                            font-size: Theme.font-sm;
-                        }
-                        Text {
-                            text: root.order-hint;
-                            color: Theme.text-muted;
-                            font-size: Theme.font-xs;
-                            wrap: word-wrap;
-                            width: min(640px, max(0px, root.width - 2 * Theme.space-5));
-                            height: self.preferred-height;
-                        }
-                    }
-                    // No `alignment: start` here (L74b): it packs the pills at
-                    // their preferred one-line width and ignores the stretch,
-                    // so a narrow card pushed them past its right edge. The
-                    // default (stretch) gives the row the card's width and
-                    // `PillOptions` wraps inside it.
-                    HorizontalLayout {
-                        PillOptions {
-                            horizontal-stretch: 1;
-                            options: root.preset-options;
-                            labels: root.preset-labels;
-                            current: root.preset-current;
-                            label: @tr("Stage order");
-                            selected(id) => { root.preset-picked(id); }
-                        }
-                    }
-                }
-                for stage in root.stages: StageLine {
-                    stage: stage;
-                    count: root.stages.length;
-                    moved(delta) => { root.stage-moved(stage.id, delta); }
-                    toggled(on) => { root.stage-toggled(stage.id, on); }
-                }
-                // The pipeline preview in its own bordered plate, the stages
-                // joined by arrows: React's dashed box (Slint draws a solid
-                // border).
-                Rectangle {
-                    border-radius: Theme.radius-md;
-                    border-width: 1px;
-                    border-color: Theme.border;
-                    background: transparent;
-                    // Padding inside the wrapping row (L74b): at a narrow
-                    // width the kind and its pills wrap to a second line
-                    // inside the plate instead of spilling past its right
-                    // edge, and the plate grows by that line.
-                    preferred-height: preview-row.preferred-height;
-                    min-height: self.preferred-height;
-                    max-height: self.preferred-height;
-                    preview-row := FlexboxLayout {
-                        width: 100%;
-                        padding-left: Theme.space-3;
-                        padding-right: Theme.space-3;
-                        padding-top: Theme.space-2;
-                        padding-bottom: Theme.space-2;
-                        spacing: Theme.space-2;
-                        flex-wrap: wrap;
-                        Text {
-                            text: root.preview-kind;
-                            color: Theme.text-muted;
-                            font-size: Theme.font-xs;
-                            font-family: Theme.font-mono;
-                            vertical-alignment: center;
-                        }
-                        for pill[i] in root.preview-pills: HorizontalLayout {
-                            spacing: Theme.space-2;
-                            cross-axis-alignment: center;
-                            if i > 0: Text {
-                                accessible-role: none;
-                                text: "→";
-                                color: Theme.text-muted;
-                                font-size: Theme.font-xs;
-                                vertical-alignment: center;
-                            }
-                            Rectangle {
-                                height: 22px;
-                                width: pill-text.preferred-width + 2 * Theme.space-2;
-                                border-radius: Theme.radius-sm;
-                                background: Theme.raised;
-                                border-width: 1px;
-                                border-color: Theme.border;
-                                pill-text := Text {
-                                    x: Theme.space-2;
-                                    width: parent.width - 2 * Theme.space-2;
-                                    height: 100%;
-                                    text: pill;
-                                    color: Theme.text-secondary;
-                                    font-size: Theme.font-xs;
-                                    horizontal-alignment: center;
-                                    vertical-alignment: center;
-                                }
-                            }
-                        }
-                    }
-                }
-                // A stage left out of the preview says so in one plain line:
-                // the chips above only number the stages that run.
-                if root.preview-off-note != "": Text {
-                    text: root.preview-off-note;
-                    color: Theme.text-muted;
-                    font-size: Theme.font-xs;
-                    wrap: word-wrap;
-                    width: max(0px, root.width - 2 * Theme.space-5);
-                    height: self.preferred-height;
-                }
-            }
+    }
+    TabRow {
+        label: @tr("Run the steps at the same time");
+        hint: root.parallel-hint;
+        Switch {
+            label: @tr("Run the steps at the same time");
+            checked: root.parallel;
+            follows: true;
+            toggled => { root.parallel-toggled(!root.parallel); }
         }
     }
 }

@@ -1469,6 +1469,9 @@ fn set_page(app: &App, shell: &Rc<RefCell<ShellState>>, page: Page) {
     if page == Page::Scan {
         screens::scan::refresh(app);
     }
+    if page == Page::Settings {
+        screens::settings::shown(app);
+    }
     // Review's body re-reads and republishes on landing, however the page
     // was reached; before adoption there is no handler and it is a no-op.
     // Drop the shell borrow before invoking the callback in case a handler

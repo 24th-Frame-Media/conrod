@@ -16,12 +16,11 @@ import {
 } from "../../controls.slint";
 import { TabCard, TabRow, TabValue } from "tab-rows.slint";
 
-/// One album-override line: the setting's name and how many albums differ.
+/// A setting some albums have a value of their own for.
 export struct OverrideRow {
     label: string,
-    /// "3 albums" or "defaults".
+    /// "3 albums".
     value: string,
-    muted: bool,
 }
 
 /// The About tab's data and actions.
@@ -57,28 +56,20 @@ export global AboutState {
     callback notes-toggled();
 }
 
-/// A state pill: the update badge and the cache-free words React shows.
+/// What the last check for updates found: one to take, or nothing newer.
 component Badge inherits Rectangle {
     in property <string> text;
-    /// "checking", "ready", "current" or "error".
-    in property <string> tone: "checking";
-    visible: root.text != "";
+    in property <bool> ready;
     height: 20px;
     width: badge-text.preferred-width + 2 * Theme.space-2;
     border-radius: 10px;
-    background: root.tone == "ready" ? Theme.accent.mix(transparent, 0.16)
-        : root.tone == "current" ? Theme.ok-green.mix(transparent, 0.14)
-        : root.tone == "error" ? Theme.warn-red.mix(transparent, 0.14)
-        : Theme.raised;
+    background: root.ready ? Theme.accent.mix(transparent, 0.16) : Theme.ok-green.mix(transparent, 0.14);
     badge-text := Text {
         x: Theme.space-2;
         width: parent.width - 2 * Theme.space-2;
         height: 100%;
         text: root.text;
-        color: root.tone == "ready" ? Theme.accent
-            : root.tone == "current" ? Theme.ok-green
-            : root.tone == "error" ? Theme.warn-red
-            : Theme.text-muted;
+        color: root.ready ? Theme.accent : Theme.ok-green;
         font-size: Theme.font-xs;
         horizontal-alignment: center;
         vertical-alignment: center;
@@ -94,13 +85,13 @@ component AboutCard1 inherits TabCard {
 
     TabRow {
         first: true;
-        control-room: 280px;
         label: AboutState.version != ""
             ? @tr("Conrod v{}", AboutState.version)
             : @tr("Conrod");
-        hint: AboutState.flatpak
-            ? ""
-            : @tr("Checks the GitHub release for a signed update and installs it for you.");
+        // A check that did not reach an answer is said, never swallowed.
+        hint: AboutState.flatpak ? ""
+            : UpdateState.error != "" ? @tr("Could not check for updates: {}", UpdateState.error)
+            : @tr("New versions come from Conrod's page on GitHub.");
         if AboutState.flatpak: Text {
             text: @tr("flatpak update");
             color: Theme.text-secondary;
@@ -108,16 +99,9 @@ component AboutCard1 inherits TabCard {
             font-family: Theme.font-mono;
             vertical-alignment: center;
         }
-        if !AboutState.flatpak: Badge {
-            text: UpdateState.checking ? @tr("Checking…")
-                : UpdateState.available ? @tr("Update available")
-                : UpdateState.up-to-date ? @tr("Up to date")
-                : UpdateState.error != "" ? @tr("Could not check")
-                : "";
-            tone: UpdateState.checking ? "checking"
-                : UpdateState.available ? "ready"
-                : UpdateState.up-to-date ? "current"
-                : UpdateState.error != "" ? "error" : "checking";
+        if !AboutState.flatpak && !UpdateState.checking && (UpdateState.available || UpdateState.up-to-date): Badge {
+            text: UpdateState.available ? @tr("Update available") : @tr("Up to date");
+            ready: UpdateState.available;
         }
         if !AboutState.flatpak: Button {
             text: UpdateState.checking ? @tr("Checking…") : @tr("Check for updates");
@@ -129,7 +113,6 @@ component AboutCard1 inherits TabCard {
 
     // A found release: install it, with the download's progress in words.
     if !AboutState.flatpak && UpdateState.available: TabRow {
-        control-room: 220px;
         label: @tr("Version {} is ready", UpdateState.version);
         hint: UpdateState.downloading && UpdateState.total > 0
             ? @tr("Downloading {}%…", UpdateState.downloaded * 100 / UpdateState.total)
@@ -183,15 +166,7 @@ component AboutCard1 inherits TabCard {
         }
     }
 
-    // A check that did not reach an answer is shown, never swallowed.
-    if !AboutState.flatpak && UpdateState.error != "": TabRow {
-        control-room: 0px;
-        label: @tr("Update check");
-        hint: @tr("Could not check for updates: {}", UpdateState.error);
-    }
-
     TabRow {
-        control-room: 220px;
         label: @tr("Release notes");
         hint: @tr("What changed in each version.");
         Button {
@@ -209,7 +184,6 @@ component AboutCard1 inherits TabCard {
     // A portable zip has no installer to run: the updater offers the
     // download link instead.
     if !AboutState.flatpak && UpdateState.portable && UpdateState.download-url != "": TabRow {
-        control-room: 200px;
         label: @tr("Portable copy");
         hint: @tr("This copy is the portable zip: download the new version and replace the files yourself.");
         Button {
@@ -219,11 +193,6 @@ component AboutCard1 inherits TabCard {
         }
     }
 
-    // No channel or daily-check rows (L70final settings S3): React's
-    // App updates card ends at Release notes, and neither pref's
-    // words appear in the React history. The updater keeps its
-    // defaults in `UpdateState`; this card draws only what React
-    // draws.
 }
 
 export component LanguageCard inherits TabCard {
@@ -231,7 +200,6 @@ export component LanguageCard inherits TabCard {
     hint: @tr("Conrod’s own words. The change applies at once; your photos are not touched.");
     TabRow {
         first: true;
-        control-room: 280px;
         label: @tr("Language");
         hint: @tr("Automatic follows the language this computer is set to.");
         Select {
@@ -250,7 +218,6 @@ component AboutCard3 inherits TabCard {
     hint: @tr("Tell Conrod what you shoot and it tunes what it looks for, reads and how picky it is.");
     TabRow {
         first: true;
-        control-room: 180px;
         label: @tr("Shoot types and defaults");
         hint: @tr("Albums keep their own choices.");
         Button {
@@ -266,19 +233,16 @@ component AboutCard4 inherits TabCard {
     hint: @tr("Albums and photos Conrod has already imported.");
     TabRow {
         first: true;
-        control-room: 180px;
         label: @tr("Albums");
-        TabValue { text: AboutState.album-count; horizontal-stretch: 1; horizontal-alignment: right; }
+        TabValue { text: AboutState.album-count; }
     }
     TabRow {
-        control-room: 180px;
         label: @tr("Photos");
-        TabValue { text: AboutState.photo-count; horizontal-stretch: 1; horizontal-alignment: right; }
+        TabValue { text: AboutState.photo-count; }
     }
     TabRow {
-        control-room: 260px;
         label: @tr("Known vehicles");
-        hint: @tr("Names Conrod has read before, so it can fill blanks next time.");
+        hint: @tr("Cars Conrod has met before, to fill blanks with next time.");
         TabValue {
             text: AboutState.known-count < 0 ? @tr("None") : "" + AboutState.known-count;
             muted: AboutState.known-count <= 0;
@@ -290,7 +254,6 @@ component AboutCard4 inherits TabCard {
         }
     }
     TabRow {
-        control-room: 220px;
         label: @tr("Library location");
         hint: AboutState.library-path;
         Button {
@@ -302,18 +265,12 @@ component AboutCard4 inherits TabCard {
 }
 
 component AboutCard5 inherits TabCard {
-    title: @tr("Album overrides");
-    hint: @tr("Albums whose own value differs from these defaults.");
+    title: @tr("Albums with their own settings");
+    hint: @tr("How many albums differ from what is set on these pages. An album's own values are under Shoot settings in Review.");
     for row[i] in AboutState.overrides: TabRow {
         first: i == 0;
-        control-room: 160px;
         label: row.label;
-        TabValue {
-            text: row.value;
-            muted: row.muted;
-            horizontal-stretch: 1;
-            horizontal-alignment: right;
-        }
+        TabValue { text: row.value; }
     }
 }
 
@@ -331,7 +288,7 @@ export component AboutTab inherits VerticalLayout {
         AboutCard1 { }
         AboutCard3 { }
         AboutCard4 { }
-        AboutCard5 { }
+        if AboutState.overrides.length > 0: AboutCard5 { }
     }
     if root.cols >= 2: HorizontalLayout {
         spacing: root.gutter;
@@ -348,7 +305,7 @@ export component AboutTab inherits VerticalLayout {
             spacing: Theme.space-4;
             alignment: start;
             AboutCard4 { }
-            AboutCard5 { }
+            if AboutState.overrides.length > 0: AboutCard5 { }
         }
     }
 }

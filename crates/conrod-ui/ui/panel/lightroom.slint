@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// The Settings page's Lightroom tab body (L53b): the optional Conrod Bridge
-// plug-in card. React's `LightroomBridge.tsx`; the status words are
-// `conrod_view::lightroom_plugin`'s, and `src/screens/lightroom.rs` asks the
-// bridge and answers the buttons. The tab's plain rows (auto-apply, pick
-// colour) stay the Settings page's own cards, as React renders them with
-// `SettingsSection`.
+// Settings → External: the optional Conrod Bridge plug-in card, and what of
+// Greycard is here. The status words are `conrod_view::lightroom_plugin`'s, and
+// `src/screens/lightroom.rs` asks the bridge and answers the buttons. The tab's
+// plain rows stay the Settings page's own cards.
 
 import { Theme } from "../theme.slint";
 import { Button, ButtonKind } from "../controls.slint";
@@ -22,9 +20,8 @@ export global LightroomState {
     in-out property <bool> bundled: true;
     in-out property <bool> busy: false;
 
-    /// Greycard CLI and UI availability, populated from `greycard_status`.
-    in-out property <string> greycard-status: @tr("Checking…");
-    in-out property <string> greycard-detail: "";
+    /// What of Greycard is on this computer, for the foot of its card.
+    in-out property <string> greycard-line: @tr("Checking…");
 
     callback install-asked();
     /// Remove asks through the shell's confirm sheet (`dialogs.rs`), as
@@ -34,14 +31,14 @@ export global LightroomState {
 
 /// The Lightroom Classic plug-in card.
 export component LightroomPluginCard inherits TabCard {
-    title: @tr("Lightroom Plug-in");
-    hint: @tr("Optional. Adds live flags and labels inside Lightroom Classic without re-reading metadata. Conrod reads and writes the files fine without it; restart Lightroom after installing so it loads.");
+    title: @tr("Lightroom plug-in");
+    hint: @tr("Optional. Flags and labels show in Lightroom Classic at once, without reading the metadata again. Restart Lightroom after installing it.");
 
     TabRow {
         first: true;
-        control-room: 180px;
         label: @tr("Lightroom Classic plug-in");
-        hint: LightroomState.status-line;
+        hint: LightroomState.bundle-line == "" ? LightroomState.status-line
+            : LightroomState.status-line + "\n" + LightroomState.bundle-line;
         Button {
             text: LightroomState.busy ? @tr("Working…")
                 : LightroomState.installed ? @tr("Remove plug-in")
@@ -57,46 +54,4 @@ export component LightroomPluginCard inherits TabCard {
             }
         }
     }
-
-    // The bundle note sits under the row, as React's `.lightroom-plugin-note`.
-    if LightroomState.bundle-line != "": VerticalLayout {
-        padding-top: Theme.space-2;
-        Text {
-            text: LightroomState.bundle-line;
-            color: Theme.text-muted;
-            font-size: Theme.font-xs;
-            wrap: word-wrap;
-        }
-    }
-}
-
-/// The Greycard status card.
-export component GreycardStatusCard inherits TabCard {
-    title: @tr("Greycard status");
-    hint: @tr("Optional. Indexes written XMP sidecars into your Greycard library and opens photos directly in Greycard.");
-
-    TabRow {
-        first: true;
-        control-room: 0px;
-        label: @tr("Greycard on this machine");
-        hint: LightroomState.greycard-status;
-    }
-
-    if LightroomState.greycard-detail != "": VerticalLayout {
-        padding-top: Theme.space-2;
-        Text {
-            text: LightroomState.greycard-detail;
-            color: Theme.text-muted;
-            font-size: Theme.font-xs;
-            wrap: word-wrap;
-        }
-    }
-}
-
-/// The Lightroom tab's plug-in and Greycard status cards.
-export component LightroomTab inherits VerticalLayout {
-    spacing: Theme.space-4;
-
-    LightroomPluginCard { }
-    GreycardStatusCard { }
 }

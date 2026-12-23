@@ -108,11 +108,11 @@ fn refresh(app: &App) {
                     fill(app, status.as_ref());
                 }
                 Err(error) => {
-                    // React keeps `status` null on a failed read: the error is
-                    // the row's line and Install stays usable.
+                    // The error is the row's line. Install stays usable, where
+                    // there can be a Lightroom to put the plug-in in.
                     let state = app.global::<LightroomState>();
                     state.set_installed(false);
-                    state.set_bundled(true);
+                    state.set_bundled(cfg!(any(target_os = "windows", target_os = "macos")));
                     state.set_status_line(lightroom_error(&error.to_string()).into());
                     state.set_bundle_line("".into());
                 }
@@ -121,68 +121,54 @@ fn refresh(app: &App) {
         exec.call(app, "greycard_status", json!({}), |app, result| {
             match result {
                 Ok(value) => fill_greycard(app, Some(&value)),
-                Err(error) => {
-                    let state = app.global::<LightroomState>();
-                    state.set_greycard_status(words("Could not check Greycard status").into());
-                    state.set_greycard_detail(error.to_string().into());
-                }
+                Err(error) => app.global::<LightroomState>().set_greycard_line(
+                    t(
+                        "Could not look for Greycard: {error}",
+                        Some(&[("error", error.to_string())]),
+                        None,
+                    )
+                    .into(),
+                ),
             }
         });
     });
 }
 
-/// Format Greycard availability onto the External tab's Greycard status card.
-fn fill_greycard(app: &App, value: Option<&Value>) {
-    let state = app.global::<LightroomState>();
+/// What of Greycard is on this computer, as the foot of its card says it.
+fn greycard_words(value: Option<&Value>) -> String {
     let Some(value) = value else {
-        state.set_greycard_status(words("Checking…").into());
-        state.set_greycard_detail("".into());
-        return;
+        return words("Checking…");
     };
-    let cli_found = value
-        .get("cli_found")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    let cli_version = value
+    let found = |key: &str| value.get(key).and_then(Value::as_bool).unwrap_or(false);
+    let version = value
         .get("cli_version")
         .and_then(Value::as_str)
         .unwrap_or("")
         .trim();
-    let ui_found = value
-        .get("ui_found")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-
-    let (status, detail) = if cli_found {
-        let ver = cli_version
-            .strip_prefix("greycard ")
-            .unwrap_or(cli_version)
-            .trim();
-        let status = if ver.is_empty() {
-            words("Greycard CLI installed")
-        } else {
-            t(
-                "Greycard CLI installed ({version})",
-                Some(&[("version", ver.to_string())]),
-                None,
-            )
-        };
-        let detail = if ui_found {
-            words("greycard-ui available")
-        } else {
-            words("greycard-ui not found on PATH")
-        };
-        (status, detail)
-    } else if ui_found {
-        (
-            words("greycard-ui available"),
-            words("greycard CLI not found on PATH"),
-        )
+    let version = version.strip_prefix("greycard ").unwrap_or(version).trim();
+    let installed = if version.is_empty() {
+        words("Greycard is installed.")
     } else {
-        (words("Greycard not found on PATH"), String::new())
+        t(
+            "Greycard {version} is installed.",
+            Some(&[("version", version.to_string())]),
+            None,
+        )
     };
-    state.set_greycard_status(status.into());
-    state.set_greycard_detail(detail.into());
+    let missing = match (found("cli_found"), found("ui_found")) {
+        (true, true) => return installed,
+        (true, false) => "Its window (greycard-ui) was not found, so photos cannot open in it.",
+        (false, true) => {
+            "Its command (greycard) was not found, so its library cannot be kept up to date."
+        }
+        (false, false) => return words("Greycard is not installed."),
+    };
+    format!("{installed} {}", words(missing))
+}
+
+fn fill_greycard(app: &App, value: Option<&Value>) {
+    app.global::<LightroomState>()
+        .set_greycard_line(greycard_words(value).into());
 }
 
 /// Put a status (or none, while checking) on the card's row and note.
@@ -278,6 +264,7 @@ mod tests {
                 "lightroom_bridge": false,
                 "auto_apply": true,
                 "pick_label": "Blue",
+                "greycard_sync": true,
             })),
             Rc::new(RefCell::new(None)),
             Rc::new(RefCell::new(prefs)),
@@ -422,30 +409,22 @@ mod tests {
     }
 
     #[test]
-    fn greycard_status_formats_cli_and_ui_availability() {
+    fn the_greycard_card_says_what_of_it_is_here() {
         let app = page("lightroom", "greycard", 920.0);
-        let state = app.global::<LightroomState>();
-
-        fill_greycard(
-            &app,
-            Some(&json!({
-                "cli_found": true,
-                "cli_version": "greycard 0.13.1",
-                "ui_found": true,
-            })),
-        );
-        assert_eq!(state.get_greycard_status(), "Greycard CLI installed (0.13.1)");
-        assert_eq!(state.get_greycard_detail(), "greycard-ui available");
-
-        fill_greycard(
-            &app,
-            Some(&json!({
-                "cli_found": false,
-                "cli_version": "",
-                "ui_found": false,
-            })),
-        );
-        assert_eq!(state.get_greycard_status(), "Greycard not found on PATH");
-        assert_eq!(state.get_greycard_detail(), "");
+        let line = |cli: bool, version: &str, ui: bool| {
+            fill_greycard(
+                &app,
+                Some(&json!({ "cli_found": cli, "cli_version": version, "ui_found": ui })),
+            );
+            app.global::<LightroomState>().get_greycard_line().to_string()
+        };
+        assert_eq!(line(true, "greycard 0.13.1", true), "Greycard 0.13.1 is installed.");
+        assert!(line(true, "", false).starts_with("Greycard is installed. Its window"));
+        assert!(line(false, "", true).contains("Its command (greycard) was not found"));
+        assert_eq!(line(false, "", false), "Greycard is not installed.");
+        // It stands in the card with the switch it is about.
+        assert!(at_control(&app, "Keep the Greycard library up to date").is_some());
+        fill_greycard(&app, None);
+        assert_eq!(app.global::<LightroomState>().get_greycard_line(), "Checking…");
     }
 }

@@ -20,7 +20,7 @@ use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use crate::bridge::exec::Exec;
 use crate::models::{kept, kept_by, kept_list};
 use crate::prefs::Prefs;
-use crate::screens::{lightroom, settings_extra};
+use crate::screens::{ai_settings, lightroom, settings_extra};
 use crate::{
     App, AppState, SettingsCardCol, SettingsCardData, SettingsNavRow, SettingsRowData,
     SettingsState,
@@ -105,16 +105,12 @@ pub fn install(
         let weak = app.as_weak();
         state.on_pick(move |id| {
             if let Some(app) = weak.upgrade() {
-                let mut ctl = ctl.lock().unwrap_or_else(|e| e.into_inner());
-                ctl.pick(&id);
-                ctl.push(&app);
-                let active = ctl.active.clone();
-                drop(ctl);
-                if active == "lightroom" {
-                    lightroom::load(&app);
-                } else if active == "advanced" {
-                    settings_extra::load_maintenance(&app);
+                {
+                    let mut ctl = ctl.lock().unwrap_or_else(|e| e.into_inner());
+                    ctl.pick(&id);
+                    ctl.push(&app);
                 }
+                shown(&app);
             }
         });
     }
@@ -123,9 +119,12 @@ pub fn install(
         let weak = app.as_weak();
         state.on_nav_key(move |key| {
             if let Some(app) = weak.upgrade() {
-                let mut ctl = ctl.lock().unwrap_or_else(|e| e.into_inner());
-                ctl.nav_key(&key);
-                ctl.push(&app);
+                {
+                    let mut ctl = ctl.lock().unwrap_or_else(|e| e.into_inner());
+                    ctl.nav_key(&key);
+                    ctl.push(&app);
+                }
+                shown(&app);
             }
         });
     }
@@ -185,7 +184,7 @@ pub fn install(
                 }
                 // The AI models card keeps its own copy of the draft: a stage
                 // switch made here shows on its Photo helpers at once.
-                crate::screens::ai_settings::mirror_value(&app, &key, Value::Bool(on));
+                ai_settings::mirror_value(&app, &key, Value::Bool(on));
             }
         });
     }
@@ -251,7 +250,7 @@ pub fn install(
                 ctl.draft = ctl.saved.clone();
                 let saved = Value::Object(ctl.saved.clone());
                 ctl.push(&app);
-                crate::screens::ai_settings::adopt_settings(&app, &saved);
+                ai_settings::adopt_settings(&app, &saved);
             }
         });
     }
@@ -286,7 +285,7 @@ pub fn install(
         });
     }
     {
-        // The Advanced tab's stage moves and presets hand a whole order back:
+        // The Advanced tab's moves hand a whole order back:
         // it is the same draft field a text row would edit.
         let ctl = ctl.clone();
         let weak = app.as_weak();
@@ -311,6 +310,23 @@ pub fn install(
     SettingsScreen { ctl }
 }
 
+/// The page came up, or another of its tabs did: what that tab says about the
+/// library and the programs beside Conrod is read again.
+pub fn shown(app: &App) {
+    let Some(ctl) = LIVE.with(|live| live.borrow().upgrade()) else {
+        return;
+    };
+    let (active, saved) = {
+        let ctl = ctl.lock().unwrap_or_else(|e| e.into_inner());
+        (ctl.active.clone(), ctl.saved.clone())
+    };
+    if active == "lightroom" {
+        lightroom::load(app);
+    } else {
+        settings_extra::shown(app, &active, &saved);
+    }
+}
+
 /// The engine saved the library's settings for another part of the window: the
 /// setup, or a count of workers. Every part that keeps a copy takes the new ones.
 /// What is changed on this page and not saved yet stays changed.
@@ -326,7 +342,7 @@ fn settled(app: &App, settings: &Value, sent: Option<&Map<String, Value>>) {
         ctl.push(app);
         let draft = Value::Object(ctl.draft.clone());
         drop(ctl);
-        crate::screens::ai_settings::adopt_settings(app, &draft);
+        ai_settings::adopt_settings(app, &draft);
     }
     crate::screens::review::settings_saved(settings);
 }
@@ -348,7 +364,7 @@ impl SettingsScreen {
                 let mut ctl = ctl.lock().unwrap_or_else(|e| e.into_inner());
                 ctl.adopt(settings);
                 ctl.push(app);
-                crate::screens::ai_settings::adopt_settings(app, settings);
+                ai_settings::adopt_settings(app, settings);
                 // The update card's install kind and library numbers, the known
                 // count and the cache reading come from the same answer; the
                 // follow-up calls find the command pool through the controller.
@@ -479,7 +495,7 @@ impl Controller {
         // The hit type is borrowed from the catalogue; keep the keys only.
         catalog::search_fields(&self.query)
             .into_iter()
-            .filter(|hit| self.draft.contains_key(hit.key))
+            .filter(|hit| self.draft.contains_key(hit.key) && ai_settings::offers(hit.key))
             .collect()
     }
 
@@ -547,6 +563,7 @@ impl Controller {
             catalog::FieldKind::Toggle => "toggle",
             catalog::FieldKind::Number => "number",
             catalog::FieldKind::Segmented => "segmented",
+            catalog::FieldKind::Colour => "colour",
             catalog::FieldKind::Profile => "profile",
             catalog::FieldKind::Workflow => "text",
             catalog::FieldKind::Text => "text",
@@ -630,7 +647,6 @@ impl Controller {
             let hits = self.search_hits();
             let query = self.query.trim();
             state.set_heading("Settings".into());
-            state.set_show_lede(false);
             state.set_lede("".into());
             state.set_search_empty(hits.is_empty());
             state.set_search_title(
@@ -647,12 +663,11 @@ impl Controller {
         } else {
             let nav = catalog::resolve_nav(&self.active);
             state.set_heading(nav.label.into());
-            let (show_lede, lede) = match nav.id {
-                "general" => (true, "Appearance, language, and app defaults."),
-                "about" | "advanced" | "photo-reading" => (false, ""),
-                _ => (true, "Defaults for new imports. Albums keep their own choices."),
+            // Only culling is something an album has its own of.
+            let lede = match nav.id {
+                "culling" => "Defaults for new imports. Albums keep their own choices.",
+                _ => "",
             };
-            state.set_show_lede(show_lede);
             state.set_lede(lede.into());
             state.set_search_empty(false);
             state.set_search_title("".into());
@@ -1168,7 +1183,7 @@ mod tests {
         assert!(!state.get_dirty());
         assert_eq!(burst_gap(&app), Some((2.5, false)));
 
-        for field in ["Burst gap", "Auto-pick minimum (stars)"] {
+        for field in ["Burst gap", "Suggest picks from"] {
             click_on(&app, field);
             settle(&app);
             type_text(&app, "4");
@@ -1188,7 +1203,7 @@ mod tests {
             let mut rows = cards.iter().flat_map(|card| card.rows.iter().collect::<Vec<_>>());
             rows.find(|row| row.key == key).unwrap().number
         };
-        click_on(&app, "Auto-pick minimum (stars)");
+        click_on(&app, "Suggest picks from");
         settle(&app);
         type_text(&app, "9");
         assert_eq!(number("auto_pick_min_stars"), 5.0);
@@ -1302,7 +1317,7 @@ mod tests {
         assert!(state.get_search_title().contains("matching “burst”"));
         let cards = state.get_cards();
         assert_eq!(cards.row_count(), 1);
-        assert_eq!(cards.row_data(0).unwrap().title, "Culling");
+        assert_eq!(cards.row_data(0).unwrap().title, "Keep or reject");
         assert!(at(&app, "Burst gap").is_some());
 
         state.invoke_find_a_setting("zzzz".into());
@@ -1332,7 +1347,7 @@ mod tests {
         state.invoke_pick_section("culling".into());
         assert_eq!(
             titles(&app),
-            ["Culling", "Colour labels", "Detection tuning"]
+            ["Keep or reject", "Colour labels", "Detection tuning"]
         );
         state.invoke_pick_section("files".into());
         assert_eq!(
@@ -1401,33 +1416,21 @@ mod tests {
     /// start a new album, and no lede at all on About, Maintenance, Advanced or
     /// the AI models card.
     #[test]
-    fn the_lede_belongs_to_the_catalogue_tabs_only() {
+    fn only_the_tab_whose_values_an_album_has_its_own_of_says_so() {
         let app = page();
         let state = app.global::<SettingsState>();
-        state.invoke_pick_section("general".into());
-        settle(&app);
-        assert!(state.get_show_lede(), "general keeps its lede");
-        assert_eq!(state.get_lede(), "Appearance, language, and app defaults.");
-        for tab in ["culling", "files", "lightroom"] {
+        for tab in ["general", "files", "lightroom", "advanced", "photo-reading", "about"] {
             state.invoke_pick_section(tab.into());
             settle(&app);
-            assert!(state.get_show_lede(), "{tab} keeps the lede");
-            assert_eq!(
-                state.get_lede(),
-                "Defaults for new imports. Albums keep their own choices."
-            );
+            assert_eq!(state.get_lede(), "", "{tab} draws no lede");
         }
-        for tab in ["advanced", "photo-reading", "about"] {
-            state.invoke_pick_section(tab.into());
-            settle(&app);
-            assert!(!state.get_show_lede(), "{tab} draws no lede");
-        }
-        // A search has its own header and no lede either.
         state.invoke_pick_section("culling".into());
         settle(&app);
+        assert_eq!(state.get_lede(), "Defaults for new imports. Albums keep their own choices.");
+        // A search has its own header and no lede either.
         state.invoke_find_a_setting("burst".into());
         settle(&app);
-        assert!(!state.get_show_lede(), "a search draws no lede");
+        assert_eq!(state.get_lede(), "", "a search draws no lede");
     }
 
     #[test]

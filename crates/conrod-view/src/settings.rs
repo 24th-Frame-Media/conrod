@@ -148,10 +148,6 @@ pub fn nav_of_section(section_id: &str, section_tab: &str) -> &'static str {
 /// Default order of the three Identify stages: OCR, then Decision, then Vision.
 pub const DEFAULT_IDENTIFY_ORDER: [&str; 3] = ["ocr", "decision", "vision"];
 
-/// One line shown wherever parallel identify is offered.
-pub const PARALLEL_NOTE: &str =
-    "Reading all at once can change results. One after another is the default.";
-
 /// Normalise a configured Identify stage order into a valid 3-stage permutation
 /// of `["ocr", "decision", "vision"]`.
 pub fn normalize_identify_order(order: Option<&Value>) -> Vec<String> {
@@ -200,6 +196,8 @@ pub fn move_identify_stage(order: Option<&Value>, stage: &str, delta: i64) -> Ve
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FieldKind {
     Segmented,
+    /// A segmented choice of one of Lightroom's colour labels.
+    Colour,
     Number,
     Toggle,
     Text,
@@ -406,7 +404,7 @@ pub static FIELDS: [Field; 66] = [
             kind: FieldKind::Segmented,
             album: false,
             unit: None,
-            hint: Some("How much softness to accept before a photo is rated soft or rejected. Each shoot type has its own level; pick one here to use it for all of them."),
+            hint: Some("How much softness a photo may have. Each shoot type has its own level; pick one here to use it for all of them."),
             options: &[],
             range: None,
         },
@@ -430,29 +428,29 @@ pub static FIELDS: [Field; 66] = [
         (0.0, 1.0, 0.01),
         Some("A subject scoring below this is treated as blurred."),
     ),
-    number(
+    unit(number(
         "auto_reject_below_stars",
-        "Auto-reject below (stars)",
+        "Reject below",
         (0.0, 5.0, 1.0),
-        Some("A subject earning fewer stars than this is rejected. 0 never rejects on its own."),
-    ),
-    number(
+        Some("A subject with fewer stars than this is rejected. 0 rejects none."),
+    ), "stars"),
+    unit(number(
         "auto_pick_min_stars",
-        "Auto-pick minimum (stars)",
+        "Suggest picks from",
         (0.0, 5.0, 1.0),
-        Some("Only auto-pick a burst winner at or above this star rating (0 = any)."),
-    ),
+        Some("A burst's best photo is only suggested as the pick with this many stars. 0 allows any."),
+    ), "stars"),
     field(
         "cull_blurred",
         "Reject blurred photos",
         FieldKind::Toggle,
-        Some("Marked as rejected. No file is deleted."),
+        Some("Photos with nothing in focus."),
     ),
     field(
         "cull_exposure",
         "Reject blown or crushed photos",
         FieldKind::Toggle,
-        Some("Photos blown out or crushed to black beyond what a raw file can recover are marked as rejected. No file is deleted. Night, stage and high-key shoots are exempt."),
+        Some("Too bright or too dark for even a raw file to recover. Night, stage and high-key shoots are exempt."),
     ),
     album(field(
         "scan_profile",
@@ -693,15 +691,15 @@ pub static FIELDS: [Field; 66] = [
     // ── workflow ──
     field(
         "identify_parallel",
-        "Run OCR, Decider and Vision at the same time",
+        "Run the steps at the same time",
         FieldKind::Toggle,
-        Some("Runs CPU OCR, the decision model and the vision model concurrently when your hardware allows it. On a single GPU that fits only one local model at a time, CPU OCR still runs in parallel while Decider and Vision take turns. Parallel can change results and is slower to verify."),
+        Some("OCR, Spotting moments and Vision work side by side. Quicker when your computer can hold every model at once. Results can differ a little."),
     ),
     field(
         "identify_order",
-        "Identify stage order",
+        "Reading order",
         FieldKind::Workflow,
-        Some("Order in which OCR, Decider and Vision run sequentially (and the GPU handoff order when a card runs local models serially)."),
+        Some("Which of OCR, Spotting moments and Vision goes first."),
     ),
     // ── metadata ──
     field(
@@ -750,41 +748,41 @@ pub static FIELDS: [Field; 66] = [
         "auto_apply",
         "Apply stars and picks automatically",
         FieldKind::Toggle,
-        Some("When an album finishes, write its stars and its suggested picks to the files. With this on, the same write also happens during the scan, not only on export. A pick flag cannot live in an XMP file, so the pick is written as a colour label (Blue by default) that Lightroom reads on Metadata, Read Metadata from File, or when the photos are imported."),
+        Some("Stars and suggested picks go into the files as soon as an album is scanned, not only on export. A file holds no pick flag, so a pick becomes a colour label: blue, unless you choose another under Culling. Photos already in Lightroom show it after Metadata, Read Metadata from Files."),
     ),
     options(
         field(
             "pick_label",
-            "Keeper / pick colour",
-            FieldKind::Segmented,
-            Some("Colour label for keepers, yours and suggested. None leaves the colour label alone."),
+            "Keepers",
+            FieldKind::Colour,
+            Some("Yours and the suggested ones."),
         ),
         &PICK_LABEL_OPTIONS,
     ),
     options(
         field(
             "high_star_label",
-            "4–5 stars colour",
-            FieldKind::Segmented,
-            Some("Colour label for 4–5 star photos. None leaves the colour label alone."),
+            "4–5 stars",
+            FieldKind::Colour,
+            None,
         ),
         &PICK_LABEL_OPTIONS,
     ),
     options(
         field(
             "mid_star_label",
-            "3 stars colour",
-            FieldKind::Segmented,
-            Some("Colour label for 3 star photos. None leaves the colour label alone."),
+            "3 stars",
+            FieldKind::Colour,
+            None,
         ),
         &PICK_LABEL_OPTIONS,
     ),
     options(
         field(
             "low_star_label",
-            "1–2 stars / rejected colour",
-            FieldKind::Segmented,
-            Some("Colour label for 1–2 star and rejected photos. None leaves the colour label alone."),
+            "1–2 stars and rejected",
+            FieldKind::Colour,
+            None,
         ),
         &PICK_LABEL_OPTIONS,
     ),
@@ -797,9 +795,9 @@ pub static FIELDS: [Field; 66] = [
     ),
     field(
         "greycard_sync",
-        "Sync to Greycard library",
+        "Keep the Greycard library up to date",
         FieldKind::Toggle,
-        Some("Run greycard library index on the album folder after writing XMP sidecars."),
+        Some("When Conrod has written to an album's files, Greycard reads that folder again."),
     ),
 ];
 
@@ -845,8 +843,8 @@ pub static SECTIONS: [Section; 15] = [
     section(
         "culling",
         "culling",
-        "Culling",
-        "How soft a photo may be before it is rated soft or rejected.",
+        "Keep or reject",
+        "Rejected photos are only marked. No file is ever deleted.",
         &[
             "blur_strictness",
             "burst_gap",
@@ -860,7 +858,7 @@ pub static SECTIONS: [Section; 15] = [
         "colour-labels",
         "culling",
         "Colour labels",
-        "Lightroom and XMP colour label written for each rating band. None leaves the colour label alone.",
+        "The label each photo gets, here and in Lightroom. None leaves its label alone.",
         &[
             "pick_label",
             "high_star_label",
@@ -984,14 +982,14 @@ pub static SECTIONS: [Section; 15] = [
         "lightroom",
         "lightroom",
         "Lightroom plug-in",
-        "Optional. Adds live flags and labels inside Lightroom Classic without re-reading metadata. Conrod reads and writes the files fine without it.",
+        "Optional. Flags and labels show in Lightroom Classic at once, without reading the metadata again.",
         &["lightroom_bridge"],
     ),
     section(
         "greycard",
         "lightroom",
         "Greycard",
-        "Index your album folder in Greycard after writing XMP sidecars.",
+        "Optional. Photos can be opened in Greycard, and its library follows what Conrod writes.",
         &["greycard_sync"],
     ),
 ];
@@ -1646,7 +1644,7 @@ mod tests {
             .iter()
             .any(|m| m.tab == "identification" && m.section == "ai-models"));
         assert!(search_fields("zzzz").is_empty());
-        assert_eq!(search_fields("burst")[0].section_title, "Culling");
+        assert_eq!(search_fields("burst")[0].section_title, "Keep or reject");
     }
 
     #[test]

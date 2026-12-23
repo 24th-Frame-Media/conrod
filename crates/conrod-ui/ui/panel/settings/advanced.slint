@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// The Settings page's Advanced tab (L51b): the new Display section first
-// (theme, colour-managed previews, thumbnail sizes), then React's
-// `WorkflowSettings` (parallel reading, stage order, preview) and
-// `DeveloperModels` (the deliberate developer toggle and model overrides).
+// The Settings page's Advanced tab: the reading order, the upkeep of the
+// library, and the deliberate developer toggle with its model overrides. The
+// Display card is here too, for the General tab.
 //
 // Everything is decided in `src/screens/settings_extra.rs`; the settings
 // draft itself stays the page controller's, so an edit here dirties the save
@@ -14,9 +13,9 @@ import { Chrome } from "../titlebar.slint";
 import {
     Button, ButtonKind, Select, Switch, TextField,
 } from "../../controls.slint";
-import { PillOptions, TabCard, TabRow, TabValue } from "tab-rows.slint";
+import { PillOptions, TabCard, TabRow } from "tab-rows.slint";
 import { MaintenanceTab } from "maintenance.slint";
-import { PresetRow, StageRow, WorkflowSettings } from "workflow-settings.slint";
+import { StageRow, WorkflowSettings } from "workflow-settings.slint";
 
 /// One developer override field: a path or a name, in the settings draft.
 export struct DevFieldRow {
@@ -33,31 +32,18 @@ export global AdvancedState {
     /// Colours are managed by default; the switch turns the conversion off.
     in-out property <bool> manage-previews: true;
 
-    // ── Identify workflow ─────────────────────────────────────────
-    in-out property <bool> parallel: false;
-    /// Why parallel can change results, shown under the switch.
-    in-out property <string> parallel-note: "";
-    /// What this computer can do, from the graphics card the engine found.
-    in-out property <string> hardware-note: "";
-    in-out property <bool> hardware-warn: false;
+    // ── Reading order ─────────────────────────────────────────────
     in-out property <[StageRow]> stages;
-    in-out property <[PresetRow]> presets;
-    /// The presets as the segmented control reads them: ids, words, and the
-    /// active one's id ("" for a custom order).
-    in-out property <[string]> preset-options;
-    in-out property <[string]> preset-labels;
-    in-out property <string> preset-current: "";
-    in-out property <string> order-hint: "";
-    in-out property <bool> order-dirty: false;
-    /// "Sequential", "Parallel" or "Hybrid parallel", and the pill words.
-    in-out property <string> preview-kind: "";
-    in-out property <[string]> preview-pills: [];
-    /// Every OCR reader (plates, numbers, text) is off, so the OCR stage has
+    /// The steps take turns, so their order means something.
+    in-out property <bool> ordered: true;
+    in-out property <bool> usual-order: true;
+    in-out property <bool> parallel: false;
+    in-out property <string> parallel-hint: "";
+    in-out property <string> nothing-note: "";
+    /// Every OCR reader (plates, numbers, text) is off, so the OCR step has
     /// nothing to read and ticking it also turns the plate and number
     /// readers on.
     in-out property <bool> ocr-readers-off: false;
-    /// The stages left out of the preview, in one plain sentence.
-    in-out property <string> preview-off-note: "";
 
     // ── Developer ────────────────────────────────────────────────
     in-out property <bool> developer-shown: false;
@@ -75,11 +61,11 @@ export global AdvancedState {
     callback previews-toggled(bool);
     // Workflow
     callback parallel-toggled(bool);
-    callback preset-picked(string);
-    /// A stage moved earlier (-1) or later (1).
+    /// A step moved earlier (-1) or later (1).
     callback stage-moved(string, int);
-    /// A stage's run switch: off means it is skipped completely.
+    /// A step's tick: off leaves it out.
     callback stage-toggled(string, bool);
+    callback order-reset();
     // Developer
     callback developer-toggled(bool);
     callback field-edited(string, string);
@@ -157,15 +143,9 @@ export component DisplayCard inherits TabCard {
     hint: @tr("How Conrod looks on this computer.");
     TabRow {
         first: true;
-        control-room: 280px;
         label: @tr("Theme");
-        hint: @tr("Charcoal is the dark workspace, Grey the mid one, Light for a bright room. The title bar's moon toggles Charcoal and Light.");
+        hint: @tr("The button in the title bar switches between Charcoal and Light.");
         PillOptions {
-            // The row's control room (280 px above), stated as the
-            // width too (L74b): a wrapping flex row's preferred width
-            // measured short in this slot and put "Light" on a second
-            // line. The three theme words fit one line in 280 px.
-            width: 280px;
             options: ["charcoal", "grey", "light"];
             labels: [@tr("Charcoal"), @tr("Grey"), @tr("Light")];
             current: Theme.name;
@@ -174,11 +154,9 @@ export component DisplayCard inherits TabCard {
         }
     }
     TabRow {
-        control-room: 340px;
         label: @tr("Window buttons");
         hint: @tr("The style of the minimise, maximise and close buttons. Automatic follows your system.");
         PillOptions {
-            width: 340px;
             options: ["auto", "windows", "kde", "mac"];
             labels: [@tr("Automatic"), "Windows", "KDE", "macOS"];
             current: Chrome.controls-choice;
@@ -187,7 +165,6 @@ export component DisplayCard inherits TabCard {
         }
     }
     TabRow {
-        control-room: 120px;
         label: @tr("Colour-manage previews");
         hint: @tr("Show photos in your monitor's own colours. Turn it off only if previews look wrong.");
         Switch {
@@ -200,34 +177,25 @@ export component DisplayCard inherits TabCard {
 }
 
 component BoundWorkflowSettings inherits WorkflowSettings {
-    parallel: AdvancedState.parallel;
-    parallel-note: AdvancedState.parallel-note;
-    hardware-note: AdvancedState.hardware-note;
-    hardware-warn: AdvancedState.hardware-warn;
     stages: AdvancedState.stages;
-    presets: AdvancedState.presets;
-    preset-options: AdvancedState.preset-options;
-    preset-labels: AdvancedState.preset-labels;
-    preset-current: AdvancedState.preset-current;
-    order-hint: AdvancedState.order-hint;
-    order-dirty: AdvancedState.order-dirty;
-    preview-kind: AdvancedState.preview-kind;
-    preview-pills: AdvancedState.preview-pills;
-    preview-off-note: AdvancedState.preview-off-note;
+    ordered: AdvancedState.ordered;
+    usual-order: AdvancedState.usual-order;
+    parallel: AdvancedState.parallel;
+    parallel-hint: AdvancedState.parallel-hint;
+    nothing-note: AdvancedState.nothing-note;
     parallel-toggled(on) => { AdvancedState.parallel-toggled(on); }
-    preset-picked(id) => { AdvancedState.preset-picked(id); }
     stage-moved(id, delta) => { AdvancedState.stage-moved(id, delta); }
     stage-toggled(id, on) => { AdvancedState.stage-toggled(id, on); }
+    order-reset => { AdvancedState.order-reset(); }
 }
 
 component DeveloperCard inherits TabCard {
     title: @tr("Developer");
-    hint: @tr("Override the models Conrod ships with. Only for testing a new GGUF or prompt.");
+    hint: @tr("Try another model file or prompt in place of the built-in ones.");
     TabRow {
         first: true;
-        control-room: 60px;
         label: @tr("Show developer options");
-        hint: @tr("Changes the built-in model and prompt. Can break output parsing; leave off unless you mean it.");
+        hint: @tr("With a file that does not fit, photos go unread.");
         Switch {
             label: @tr("Show developer options");
             checked: AdvancedState.developer-shown;
@@ -323,7 +291,7 @@ component DeveloperCard inherits TabCard {
     }
     if AdvancedState.developer-shown: Padding {
         Text {
-            text: @tr("Overriding a model can break output parsing. An empty field uses the default; a path that cannot be read is ignored with a warning and falls back.");
+            text: @tr("An empty field uses the built-in one. So does a file that cannot be read, and it says so here.");
             color: Theme.text-muted;
             font-size: Theme.font-xs;
             wrap: word-wrap;
