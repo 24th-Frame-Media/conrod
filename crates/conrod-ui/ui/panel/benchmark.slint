@@ -272,11 +272,6 @@ component TruthField inherits TextField {
     in property <string> field-key;
     in property <string> field-name;
     in property <int> card;
-    in property <string> value;
-    text: root.value;
-    // A typed field keeps its own text, but a fill or a repick can also change
-    // the model under it: follow the model whenever it moves.
-    changed value => { if root.text != root.value { root.text = root.value; } }
     placeholder-text: root.field-name;
     label: root.field-name;
     edited(words) => { BenchmarkState.truth-edited(root.card, root.field-key, words); }
@@ -333,10 +328,10 @@ component SampleCard inherits VerticalLayout {
             }
         }
     }
-    TruthField { field-key: "make"; field-name: @tr("make"); card: root.card; value: root.data.make; }
-    TruthField { field-key: "model"; field-name: @tr("model"); card: root.card; value: root.data.model; }
-    TruthField { field-key: "colour"; field-name: @tr("colour"); card: root.card; value: root.data.colour; }
-    TruthField { field-key: "number"; field-name: @tr("number"); card: root.card; value: root.data.number; }
+    TruthField { field-key: "make"; field-name: @tr("make"); card: root.card; given: root.data.make; }
+    TruthField { field-key: "model"; field-name: @tr("model"); card: root.card; given: root.data.model; }
+    TruthField { field-key: "colour"; field-name: @tr("colour"); card: root.card; given: root.data.colour; }
+    TruthField { field-key: "number"; field-name: @tr("number"); card: root.card; given: root.data.number; }
 }
 
 /// The models card (`Benchmark.tsx:193-201`): the `Models` heading, one group
@@ -373,6 +368,7 @@ component ModelsCard inherits Rectangle {
                     width: self.preferred-w;
                     label: model.model;
                     checked: model.checked;
+                    follows: true;
                     toggled => { BenchmarkState.model-toggled(model.service-id, model.model); }
                 }
             }

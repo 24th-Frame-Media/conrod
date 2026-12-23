@@ -523,6 +523,8 @@ export component Loupe inherits Rectangle {
     // the hand, + and - steps, F cycles the boxes, G the grid. The rest (the
     // arrows, Home and End, the marks) is the window's.
     keys := FocusScope {
+        // The stage's own press hands them over.
+        focus-on-click: false;
         key-pressed(e) => {
             // A compare pane has no keys of its own: the window's hotkey
             // table (`hotkeys::action`, scope compare) has them.

@@ -178,9 +178,9 @@ export component Button inherits Rectangle {
     min-width: root.text == "" && root.icon.width > 0 ? Theme.control-height : 0px;
     height: Theme.control-height;
     border-radius: Theme.radius-sm;
-    border-width: !root.enabled ? 1px : fs.has-focus ? 2px : root.kind == ButtonKind.primary ? 0px : 1px;
+    border-width: !root.enabled ? 1px : (fs.has-focus && Keys.rings) ? 2px : root.kind == ButtonKind.primary ? 0px : 1px;
     border-color: !root.enabled ? Theme.border
-        : fs.has-focus ? Theme.focus-ring
+        : fs.has-focus && Keys.rings ? Theme.focus-ring
         : root.kind == ButtonKind.danger ? Theme.warn-red
         : root.kind == ButtonKind.ghost ? transparent
         : Theme.border-strong;
@@ -204,7 +204,7 @@ export component Button inherits Rectangle {
     property <color> words-color: !root.enabled ? Theme.text-muted
         : root.kind == ButtonKind.primary ? Theme.on-accent
         : root.kind == ButtonKind.danger ? Theme.warn-red
-        : root.kind == ButtonKind.ghost ? (ta.has-hover || fs.has-focus ? Theme.text : Theme.text-secondary)
+        : root.kind == ButtonKind.ghost ? (ta.has-hover || (fs.has-focus && Keys.rings) ? Theme.text : Theme.text-secondary)
         : Theme.text;
     HorizontalLayout {
         alignment: center;
@@ -278,7 +278,7 @@ export component IconButton inherits Rectangle {
     width: Theme.control-height;
     height: Theme.control-height;
     border-radius: Theme.radius-sm;
-    border-width: fs.has-focus ? 2px : 0px;
+    border-width: fs.has-focus && Keys.rings ? 2px : 0px;
     border-color: Theme.focus-ring;
     background: !root.enabled ? transparent
         : root.active ? Theme.selection
@@ -345,9 +345,9 @@ export component SplitButton inherits Rectangle {
     forward-focus: fs;
     height: Theme.control-height;
     border-radius: Theme.radius-sm;
-    border-width: !root.enabled ? 1px : fs.has-focus ? 2px : root.kind == ButtonKind.primary ? 0px : 1px;
+    border-width: !root.enabled ? 1px : (fs.has-focus && Keys.rings) ? 2px : root.kind == ButtonKind.primary ? 0px : 1px;
     border-color: !root.enabled ? Theme.border
-        : fs.has-focus ? Theme.focus-ring
+        : fs.has-focus && Keys.rings ? Theme.focus-ring
         : root.kind == ButtonKind.danger ? Theme.warn-red
         : root.kind == ButtonKind.ghost ? transparent
         : Theme.border-strong;
@@ -435,6 +435,7 @@ export component SplitButton inherits Rectangle {
     }
     fs := FocusScope {
         enabled: root.enabled;
+        focus-on-click: false;
         key-pressed(e) => {
             if (e.text == " " || e.text == Key.Return) {
                 if (root.enabled) {
@@ -496,11 +497,11 @@ export component Switch inherits Rectangle {
             root.toggled();
         }
     };
-    property <bool> active: root.enabled && (ta.has-hover || ta.pressed || fs.has-focus);
+    property <bool> active: root.enabled && (ta.has-hover || ta.pressed || (fs.has-focus && Keys.rings));
     background: !root.enabled ? Theme.border
         : root.shown ? (root.active ? Theme.accent-hover : Theme.fill)
         : (root.active ? Theme.hover : Theme.border-strong);
-    border-width: fs.has-focus ? 2px : 0px;
+    border-width: fs.has-focus && Keys.rings ? 2px : 0px;
     border-color: Theme.focus-ring;
     animate background { duration: Theme.quick; }
     Rectangle {
@@ -585,7 +586,7 @@ export component Toggle inherits Rectangle {
     // when the row has the room. Same in Checkbox and Radio below.
     min-width: 28px + Theme.space-2;
     preferred-width: root.preferred-w;
-    property <bool> active: root.enabled && (ta.has-hover || ta.pressed || fs.has-focus);
+    property <bool> active: root.enabled && (ta.has-hover || ta.pressed || (fs.has-focus && Keys.rings));
     lbl := Text {
         accessible-role: none;
         x: 0;
@@ -606,7 +607,7 @@ export component Toggle inherits Rectangle {
         background: !root.enabled ? Theme.border
             : root.checked ? (root.active ? Theme.accent-hover : Theme.fill)
             : (root.active ? Theme.hover : Theme.border-strong);
-        border-width: fs.has-focus ? 2px : 0px;
+        border-width: fs.has-focus && Keys.rings ? 2px : 0px;
         border-color: Theme.focus-ring;
         animate background { duration: Theme.quick; }
         Rectangle {
@@ -667,19 +668,20 @@ export component Checkbox inherits Rectangle {
     /// A part of a group is on: drawn as a dash, and a click ticks all.
     in property <bool> indeterminate: false;
     in property <bool> enabled: true;
+    /// The owner keeps `checked`, as `Switch.follows`.
+    in property <bool> follows: false;
     callback toggled();
+    function flip() {
+        if (!root.follows) { root.checked = !root.checked; }
+        root.toggled();
+    }
     accessible-role: checkbox;
     accessible-label: root.a11y-label == "" ? root.label : root.a11y-label;
     accessible-checkable: true;
     accessible-checked: root.checked;
     accessible-enabled: root.enabled;
     accessible-description: root.indeterminate ? @tr("Partially selected") : "";
-    accessible-action-default => {
-        if (root.enabled) {
-            root.checked = !root.checked;
-            root.toggled();
-        }
-    };
+    accessible-action-default => { if (root.enabled) { root.flip(); } };
     out property <bool> focused: fs.has-focus;
     forward-focus: fs;
     height: 20px;
@@ -698,8 +700,8 @@ export component Checkbox inherits Rectangle {
             ? (root.checked || root.indeterminate ? Theme.border-strong : Theme.base)
             : root.checked || root.indeterminate ? Theme.accent
             : ta.has-hover ? Theme.hover : Theme.base;
-        border-width: fs.has-focus ? 2px : 1px;
-        border-color: fs.has-focus ? Theme.focus-ring
+        border-width: fs.has-focus && Keys.rings ? 2px : 1px;
+        border-color: fs.has-focus && Keys.rings ? Theme.focus-ring
             : root.checked || root.indeterminate ? Theme.accent : Theme.border-strong;
         animate background { duration: Theme.quick; }
         if root.checked && !root.indeterminate: Icon {
@@ -736,10 +738,7 @@ export component Checkbox inherits Rectangle {
         enabled: root.enabled;
         key-pressed(e) => {
             if (e.text == " " || e.text == Key.Return) {
-                if (root.enabled) {
-                    root.checked = !root.checked;
-                    root.toggled();
-                }
+                if (root.enabled) { root.flip(); }
                 return accept;
             }
             return ChromeKeys.pass(e);
@@ -750,11 +749,15 @@ export component Checkbox inherits Rectangle {
         mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
         clicked => {
             root.take-keys();
-            root.checked = !root.checked;
-            root.toggled();
+            root.flip();
         }
     }
 }
+
+// A control that picks a value (the ones below) tells its owner first and
+// writes the value itself only when the owner left it as it was. Writing it
+// cuts a one-way binding, and a control cut loose shows its own last click for
+// good, whatever the owner's state comes to.
 
 /// One choice of a radio group: a ring and a name. The host keeps the group
 /// mutually exclusive; a key or a click sets this one.
@@ -763,17 +766,16 @@ export component Radio inherits Rectangle {
     in-out property <bool> checked: false;
     in property <bool> enabled: true;
     callback toggled();
+    function choose() {
+        root.toggled();
+        if (!root.checked) { root.checked = true; }
+    }
     accessible-role: radio-button;
     accessible-label: root.label;
     accessible-checkable: true;
     accessible-checked: root.checked;
     accessible-enabled: root.enabled;
-    accessible-action-default => {
-        if (root.enabled) {
-            root.checked = true;
-            root.toggled();
-        }
-    };
+    accessible-action-default => { if (root.enabled) { root.choose(); } };
     out property <bool> focused: fs.has-focus;
     forward-focus: fs;
     height: 20px;
@@ -787,8 +789,8 @@ export component Radio inherits Rectangle {
         height: 16px;
         border-radius: 8px;
         background: ta.has-hover && root.enabled ? Theme.hover : Theme.base;
-        border-width: fs.has-focus ? 2px : 1px;
-        border-color: fs.has-focus ? Theme.focus-ring
+        border-width: fs.has-focus && Keys.rings ? 2px : 1px;
+        border-color: fs.has-focus && Keys.rings ? Theme.focus-ring
             : !root.enabled ? Theme.text-muted
             : root.checked ? Theme.accent : Theme.border-strong;
         if root.checked: Rectangle {
@@ -818,10 +820,7 @@ export component Radio inherits Rectangle {
         enabled: root.enabled;
         key-pressed(e) => {
             if (e.text == " " || e.text == Key.Return) {
-                if (root.enabled) {
-                    root.checked = true;
-                    root.toggled();
-                }
+                if (root.enabled) { root.choose(); }
                 return accept;
             }
             return ChromeKeys.pass(e);
@@ -832,8 +831,7 @@ export component Radio inherits Rectangle {
         mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
         clicked => {
             root.take-keys();
-            root.checked = true;
-            root.toggled();
+            root.choose();
         }
     }
 }
@@ -868,8 +866,8 @@ export component Segmented inherits Rectangle {
     height: Theme.control-height;
     border-radius: Theme.radius-md;
     background: Theme.base;
-    border-width: fs.has-focus ? 2px : 1px;
-    border-color: fs.has-focus ? Theme.focus-ring : Theme.border;
+    border-width: fs.has-focus && Keys.rings ? 2px : 1px;
+    border-color: fs.has-focus && Keys.rings ? Theme.focus-ring : Theme.border;
     opacity: root.enabled ? 1 : 0.45;
     // The current option's place among the first eight, -1 for none: Slint
     // has no loop to look with, and no row has more than five.
@@ -890,8 +888,9 @@ export component Segmented inherits Rectangle {
         : root.at < root.labels.length ? root.labels[root.at] : root.current;
     function pick(i: int) {
         let option = root.options[i];
-        if (root.picks) { root.current = option; }
+        let was = root.current;
         root.selected(option);
+        if (root.picks && option != was && root.current == was) { root.current = option; }
     }
     function take-keys() {
         if (!ChromeKeys.to-wall()) { fs.focus(); }
@@ -1234,7 +1233,7 @@ export component Stars inherits Rectangle {
     out property <bool> focused: fs.has-focus;
     forward-focus: fs;
     border-radius: Theme.radius-sm;
-    border-width: fs.has-focus ? 2px : 0px;
+    border-width: fs.has-focus && Keys.rings ? 2px : 0px;
     border-color: Theme.focus-ring;
     property <int> preview: 0;
     property <int> shown: root.preview > 0 ? root.preview : root.value;
@@ -1299,8 +1298,9 @@ export component Stars inherits Rectangle {
             root.preview = 0;
             if (root.enabled) {
                 let n = min(5, floor(self.mouse-x / 18px) + 1);
-                root.value = n;
+                let was = root.value;
                 root.picked(n);
+                if (n != was && root.value == was) { root.value = n; }
             }
         }
     }
@@ -1372,7 +1372,7 @@ export component DecisionPill inherits Rectangle {
                 return ChromeKeys.pass(e);
             }
         }
-        if keep-fs.has-focus: Rectangle {
+        if keep-fs.has-focus && Keys.rings: Rectangle {
             x: 1px;
             y: 1px;
             width: parent.width - 2px;
@@ -1439,7 +1439,7 @@ export component DecisionPill inherits Rectangle {
                 return ChromeKeys.pass(e);
             }
         }
-        if cull-fs.has-focus: Rectangle {
+        if cull-fs.has-focus && Keys.rings: Rectangle {
             x: 1px;
             y: 1px;
             width: parent.width - 2px;
@@ -1644,6 +1644,9 @@ export component Slider inherits Rectangle {
     in property <float> big-step: 0.1;
     in-out property <float> value: 0;
     in property <bool> enabled: true;
+    /// The owner keeps `value`, as `Switch.follows`: a slider with stops goes
+    /// from one to the next.
+    in property <bool> follows: false;
     in property <bool> logarithmic: false;
     /// Whether nought sits in the middle of the track (an exposure, a
     /// shift): the fill then runs from the middle to the handle, either
@@ -1675,22 +1678,24 @@ export component Slider inherits Rectangle {
     property <float> origin: root.bipolar ? root.fraction-of(0) : 0;
     property <float> lit-from: min(root.origin, root.fraction);
     property <float> lit-to: max(root.origin, root.fraction);
-    property <bool> active: root.enabled && (ta.has-hover || ta.pressed || fs.has-focus);
+    property <bool> active: root.enabled && (ta.has-hover || ta.pressed || (fs.has-focus && Keys.rings));
+    function set(to: float) {
+        if (!root.follows) { root.value = to; }
+        root.changed(to);
+    }
     function set-fraction(f: float) {
-        root.value = root.logarithmic
+        root.set(root.logarithmic
             ? clamp(root.minimum * pow(root.maximum / root.minimum, clamp(f, 0, 1)), root.minimum, root.maximum)
-            : clamp(root.minimum + clamp(f, 0, 1) * (root.maximum - root.minimum), root.minimum, root.maximum);
-        root.changed(root.value);
+            : clamp(root.minimum + clamp(f, 0, 1) * (root.maximum - root.minimum), root.minimum, root.maximum));
     }
     function set-from(x: length) {
         root.set-fraction((x - root.track-left) / root.track-width);
     }
     function bump(by: float) {
         if (!root.enabled) { return; }
-        root.value = root.logarithmic
+        root.set(root.logarithmic
             ? clamp(root.value * pow(2, by), root.minimum, root.maximum)
-            : clamp(root.value + by, root.minimum, root.maximum);
-        root.changed(root.value);
+            : clamp(root.value + by, root.minimum, root.maximum));
     }
     label-words := Text {
         accessible-role: none;
@@ -1734,7 +1739,7 @@ export component Slider inherits Rectangle {
         height: self.size;
         border-radius: self.width / 2;
         background: !root.enabled ? Theme.text-muted : ta.pressed ? Theme.text-strong : Theme.text;
-        border-width: fs.has-focus ? 2px : 0px;
+        border-width: fs.has-focus && Keys.rings ? 2px : 0px;
         border-color: Theme.focus-ring;
     }
     value-words := Text {
@@ -1764,8 +1769,8 @@ export component Slider inherits Rectangle {
                 root.bump(-(e.modifiers.shift ? root.big-step : root.step));
                 return accept;
             }
-            if (e.text == Key.Home) { root.value = root.minimum; root.changed(root.value); return accept; }
-            if (e.text == Key.End) { root.value = root.maximum; root.changed(root.value); return accept; }
+            if (e.text == Key.Home) { root.set(root.minimum); return accept; }
+            if (e.text == Key.End) { root.set(root.maximum); return accept; }
             return ChromeKeys.pass(e);
         }
     }
@@ -1788,10 +1793,7 @@ export component Slider inherits Rectangle {
             if (self.pressed && ta.on-track) { root.set-from(self.mouse-x); }
         }
         double-clicked => {
-            if (root.enabled) {
-                root.value = root.default;
-                root.changed(root.value);
-            }
+            if (root.enabled) { root.set(root.default); }
         }
         scroll-event(e) => {
             if (!root.enabled) { return reject; }
@@ -1820,12 +1822,12 @@ component RangeHandle inherits Rectangle {
     callback step(int);
     callback done();
     out property <bool> focused: fs.has-focus;
-    property <length> size: root.active || fs.has-focus ? 16px : 14px;
+    property <length> size: root.active || (fs.has-focus && Keys.rings) ? 16px : 14px;
     width: self.size;
     height: self.size;
     border-radius: self.width / 2;
     background: root.pressed ? Theme.text-strong : Theme.text;
-    border-width: fs.has-focus ? 2px : 0px;
+    border-width: fs.has-focus && Keys.rings ? 2px : 0px;
     border-color: Theme.focus-ring;
     accessible-role: slider;
     accessible-label: root.label;
@@ -2046,7 +2048,6 @@ export component StrictnessSlider inherits Rectangle {
     min-width: 120px;
     out property <bool> focused: fs.has-focus;
     property <int> last: max(1, root.labels.length - 1);
-    property <int> count: max(1, root.labels.length);
     /// Half a stop's dot: the track starts and ends this far in, so an end
     /// dot sits flush with the control's own edge and lines up with the
     /// combo above it in a sheet's column.
@@ -2054,21 +2055,21 @@ export component StrictnessSlider inherits Rectangle {
     pure function x-of(i: int) -> length {
         return root.inset + (root.width - 2 * root.inset) * clamp(i, 0, root.last) / root.last;
     }
-    /// A name's box: the first one runs right from the first dot, the last
-    /// ends at the last dot, and a middle one centres on its own dot (which
-    /// is the box's centre), so both ends are clamped the same way and a
-    /// narrow sheet still spells "Lenient" out.
+    /// A name's box, one stop wide: the first one runs right from the first
+    /// dot, the last ends at the last dot, and a middle one centres on its own.
+    property <length> stop-width: (root.width - 2 * root.inset) / root.last;
     pure function label-x(i: int) -> length {
         return i == 0 ? root.x-of(0)
-            : i == root.last ? root.x-of(root.last) - root.width / root.count
-            : i * root.width / root.count;
+            : i == root.last ? root.x-of(root.last) - root.stop-width
+            : root.x-of(i) - root.stop-width / 2;
     }
     function pick(i: int) {
         if (!root.enabled) { return; }
         let to = clamp(i, 0, root.last);
-        if (to != root.level) {
-            root.level = to;
+        let was = root.level;
+        if (to != was) {
             root.selected(to);
+            if (root.level == was) { root.level = to; }
         }
     }
     track := Rectangle {
@@ -2106,13 +2107,13 @@ export component StrictnessSlider inherits Rectangle {
         height: 14px;
         border-radius: 7px;
         background: root.enabled ? Theme.text : Theme.text-muted;
-        border-width: fs.has-focus ? 2px : 0px;
+        border-width: fs.has-focus && Keys.rings ? 2px : 0px;
         border-color: Theme.focus-ring;
     }
     for i in root.labels.length: Text {
         x: root.label-x(i);
         y: 18px;
-        width: root.width / root.count;
+        width: root.stop-width;
         height: 18px;
         text: root.labels[i];
         color: i == root.level ? (root.enabled ? Theme.text : Theme.text-muted) : Theme.text-muted;
@@ -2162,6 +2163,11 @@ export component StrictnessSlider inherits Rectangle {
 /// the field back as it was.
 export component TextField inherits Rectangle {
     in-out property <string> text;
+    /// The words of an owner that may put others in the field later. Typing
+    /// cuts a plain binding of `text`; these still arrive.
+    in property <string> given;
+    init => { if (root.given != "") { root.text = root.given; } }
+    changed given => { if (root.text != root.given) { root.text = root.given; } }
     in property <string> placeholder-text;
     /// Its name to a screen reader; the hint unless one says more.
     in property <string> label: root.placeholder-text;
@@ -2326,9 +2332,10 @@ export component ValueField inherits Rectangle {
     }
 }
 
-/// A number in a box: the number, its unit, and a click that edits it. Up and
-/// Down nudge by `step`, Shift by `big-step`; Enter reads the typed number,
-/// clamped to the range, Escape leaves the value alone.
+/// A number in a box: the number, its unit, and a click that edits it. A typed
+/// number counts as it is typed, held to the range, so a Save pressed straight
+/// after it has it. Up and Down nudge by `step`, Shift by `big-step`; Enter ends
+/// the edit, and Escape or an emptied box puts back the number it began with.
 export component NumberField inherits Rectangle {
     in-out property <float> value: 0;
     in property <float> minimum: -1000000000;
@@ -2344,28 +2351,32 @@ export component NumberField inherits Rectangle {
     callback changed(float);
     out property <bool> editing: false;
     property <string> draft;
+    property <float> before;
     property <string> number: root.value.to-fixed(root.decimals);
     property <string> shown: root.number + (root.suffix == "" ? "" : " " + root.suffix);
     function edit() {
         if (root.enabled && !root.editing) {
+            root.before = root.value;
             root.draft = root.value.to-fixed(root.decimals);
             root.editing = true;
         }
     }
     function take(typed: string) {
-        if (!typed.is-float()) { return; }
-        let at = clamp(typed.to-float(), root.minimum, root.maximum);
-        if (at != root.value) {
-            root.value = at;
-            root.changed(at);
+        if (typed.is-float()) {
+            root.set(clamp(typed.to-float(), root.minimum, root.maximum));
+        } else if (typed == "") {
+            root.set(root.before);
         }
     }
     function nudge(by: float) {
         if (!root.enabled) { return; }
-        let at = clamp(root.value + by, root.minimum, root.maximum);
-        if (at != root.value) {
-            root.value = at;
+        root.set(clamp(root.value + by, root.minimum, root.maximum));
+    }
+    function set(at: float) {
+        let was = root.value;
+        if (at != was) {
             root.changed(at);
+            if (root.value == was) { root.value = at; }
         }
     }
     height: Theme.control-height;
@@ -2401,8 +2412,8 @@ export component NumberField inherits Rectangle {
     }
     if !root.editing: Text {
         accessible-role: none;
-        x: Theme.space-1;
-        width: max(0px, parent.width - 2 * Theme.space-1
+        x: Theme.space-2;
+        width: max(0px, parent.width - 2 * Theme.space-2
             - (root.suffix == "" ? 0px : unit_words.preferred-width + Theme.space-1));
         height: 100%;
         text: root.number;
@@ -2414,8 +2425,8 @@ export component NumberField inherits Rectangle {
     }
     if root.editing: TextInput {
         accessible-role: none;
-        x: Theme.space-1;
-        width: max(0px, parent.width - 2 * Theme.space-1);
+        x: Theme.space-2;
+        width: max(0px, parent.width - 2 * Theme.space-2);
         height: 100%;
         text <=> root.draft;
         single-line: true;
@@ -2424,23 +2435,22 @@ export component NumberField inherits Rectangle {
         horizontal-alignment: root.alignment;
         vertical-alignment: center;
         init => { self.focus(); self.select-all(); Keys.typing = true; }
+        edited => { root.take(self.text); }
         accepted => {
             // As in ValueField: the edit destroys this field, so `typing`
             // is cleared here rather than by a focus change on it.
             Keys.typing = false;
-            root.take(self.text);
             root.editing = false;
         }
         key-pressed(e) => {
             if (e.text == Key.Escape) {
                 Keys.typing = false;
-                root.draft = root.value.to-fixed(root.decimals);
+                root.set(root.before);
                 root.editing = false;
                 return accept;
             }
             let plain = !e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta;
             if (plain && (e.text == Key.UpArrow || e.text == Key.DownArrow)) {
-                root.take(self.text);
                 root.nudge((e.text == Key.UpArrow ? 1 : -1) * (e.modifiers.shift ? root.big-step : root.step));
                 root.draft = root.value.to-fixed(root.decimals);
                 self.select-all();
@@ -2500,8 +2510,8 @@ export component Select inherits Rectangle {
     property <bool> editing-other: false;
     height: Theme.control-height;
     border-radius: Theme.radius-sm;
-    border-width: fs.has-focus ? 2px : 1px;
-    border-color: !root.enabled ? Theme.border : fs.has-focus ? Theme.focus-ring : Theme.border-strong;
+    border-width: fs.has-focus && Keys.rings ? 2px : 1px;
+    border-color: !root.enabled ? Theme.border : (fs.has-focus && Keys.rings) ? Theme.focus-ring : Theme.border-strong;
     background: !root.enabled ? Theme.surface : ta.has-hover ? Theme.hover : Theme.base;
     accessible-role: combobox;
     accessible-label: root.label;
@@ -2590,9 +2600,10 @@ export component Select inherits Rectangle {
                 checkable: true;
                 checked: i == root.current;
                 activated => {
-                    root.current = i;
-                    root.other-text = "";
+                    let was = root.current;
                     root.picked(i);
+                    if (i != was && root.current == was) { root.current = i; }
+                    if (root.other-text != "") { root.other-text = ""; }
                     root.refocus = true;
                 }
             }
@@ -2884,9 +2895,10 @@ export component Tabs inherits Rectangle {
     function pick(i: int) {
         if (!root.enabled || root.tabs.length == 0) { return; }
         let to = clamp(i, 0, root.last);
-        if (to != root.current) {
-            root.current = to;
+        let was = root.current;
+        if (to != was) {
             root.selected(to);
+            if (root.current == was) { root.current = to; }
         }
     }
     HorizontalLayout {
@@ -2924,7 +2936,7 @@ export component Tabs inherits Rectangle {
                 height: 2px;
                 background: root.enabled ? Theme.accent : Theme.text-muted;
             }
-            if fs.has-focus && on: Rectangle {
+            if fs.has-focus && Keys.rings && on: Rectangle {
                 x: 1px;
                 y: 1px;
                 width: max(0px, parent.width - 2px);
@@ -2949,6 +2961,7 @@ export component Tabs inherits Rectangle {
     }
     fs := FocusScope {
         enabled: root.enabled;
+        focus-on-click: false;
         key-pressed(e) => {
             let plain = !e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta;
             if (plain && (e.text == Key.RightArrow || e.text == Key.DownArrow)) {
@@ -2995,9 +3008,9 @@ export component MenuButton inherits Rectangle {
     property <bool> cut: root.items.length > root.cap;
     height: Theme.control-height;
     border-radius: Theme.radius-sm;
-    border-width: !root.enabled ? 1px : fs.has-focus ? 2px : root.kind == ButtonKind.primary ? 0px : 1px;
+    border-width: !root.enabled ? 1px : (fs.has-focus && Keys.rings) ? 2px : root.kind == ButtonKind.primary ? 0px : 1px;
     border-color: !root.enabled ? Theme.border
-        : fs.has-focus ? Theme.focus-ring
+        : fs.has-focus && Keys.rings ? Theme.focus-ring
         : root.kind == ButtonKind.danger ? Theme.warn-red
         : root.kind == ButtonKind.ghost ? transparent
         : Theme.border-strong;
@@ -3193,10 +3206,62 @@ export component ToastHost inherits Rectangle {
 
 // ── Sections ───────────────────────────────────────────────────────
 
-/// A pane section: a header of chevron, an optional icon, an uppercase title,
-/// an optional hint and note, and an action at the right, over the body. A
-/// click on the header folds the body away and back; the host keeps `collapsed`
-/// (prefs) and hears each fold through `folded`.
+/// A sidebar section: a row with a chevron, a title, an optional hint and
+/// note, and an action at the right, over the body. A click on the row folds
+/// the body away and back; the host keeps `collapsed` (prefs) and hears each
+/// fold through `folded`. The chevron stands in the 16 px column in which the
+/// rows under it keep their icon or dot, so every label starts on one line.
+/// One line that folds what is under it: the chevron, its words, a pointer,
+/// and the keyboard's own press. The words start where a checkbox's do.
+export component FoldLine inherits Rectangle {
+    in property <string> words;
+    in property <bool> open: false;
+    callback clicked();
+    height: 24px;
+    min-width: said.x + said.preferred-width;
+    accessible-role: button;
+    accessible-label: root.words;
+    accessible-expandable: true;
+    accessible-expanded: root.open;
+    accessible-action-default => { root.clicked(); }
+    property <bool> hot: ta.has-hover || (fs.has-focus && Keys.rings);
+    Icon {
+        x: 2px;
+        y: (parent.height - self.height) / 2;
+        source: @image-url("icons/chevron-down.svg");
+        icon-size: 12px;
+        tint: root.hot ? Theme.text : Theme.text-secondary;
+        transform-rotation: root.open ? 0deg : -90deg;
+    }
+    said := Text {
+        accessible-role: none;
+        x: 16px + Theme.space-2;
+        width: max(0px, parent.width - self.x);
+        height: 100%;
+        text: root.words;
+        color: root.hot ? Theme.text : Theme.text-secondary;
+        font-size: Theme.font-sm;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    fs := FocusScope {
+        key-pressed(e) => {
+            if (e.text == " " || e.text == Key.Return) {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            fs.focus();
+            root.clicked();
+        }
+    }
+}
+
 export component Section inherits VerticalLayout {
     in property <string> title;
     in property <image> icon;
@@ -3218,17 +3283,15 @@ export component Section inherits VerticalLayout {
     callback folded(bool);
     spacing: 0px;
     property <duration> fold-time: root.animated ? 120ms : 0ms;
-    property <bool> lit: row.has-hover;
     function fold() {
         if (!root.enabled) { return; }
         root.collapsed = !root.collapsed;
         root.folded(root.collapsed);
     }
     Rectangle {
-        height: Theme.control-height + Theme.space-1;
+        height: 28px;
         border-radius: Theme.radius-sm;
-        background: root.lit ? Theme.hover : transparent;
-        animate background { duration: Theme.quick; }
+        background: row.has-hover ? Theme.hover : transparent;
         row := TouchArea {
             accessible-role: button;
             accessible-label: root.title;
@@ -3243,29 +3306,33 @@ export component Section inherits VerticalLayout {
         HorizontalLayout {
             spacing: Theme.space-2;
             padding-left: Theme.space-2;
-            padding-right: Theme.space-1;
+            padding-right: Theme.space-2;
             // One row, one crossing line: the fold, the title, the note and
             // the action all sit on the header's centre, so a count and a
             // command share a baseline with the title.
             cross-axis-alignment: center;
-            Icon {
-                source: @image-url("icons/chevron-down.svg");
-                tint: Theme.text;
-                transform-rotation: root.collapsed ? -90deg : 0deg;
-                animate transform-rotation { duration: root.fold-time; easing: ease-out; }
+            Rectangle {
+                width: 16px;
+                height: 12px;
+                Icon {
+                    source: @image-url("icons/chevron-down.svg");
+                    icon-size: 12px;
+                    tint: Theme.text-secondary;
+                    transform-rotation: root.collapsed ? -90deg : 0deg;
+                    animate transform-rotation { duration: root.fold-time; easing: ease-out; }
+                }
             }
             if root.icon.width > 0: Icon {
                 source: root.icon;
                 tint: Theme.text;
             }
-            title-words := Text {
+            Text {
                 // Said by the fold, which it names.
                 accessible-role: none;
                 text: root.title;
                 color: Theme.text;
-                font-size: Theme.font-xs;
-                font-weight: Theme.weight-semibold;
-                letter-spacing: 0.8px;
+                font-size: Theme.font-sm;
+                font-weight: Theme.weight-medium;
                 vertical-alignment: center;
                 overflow: elide;
             }
@@ -3282,12 +3349,6 @@ export component Section inherits VerticalLayout {
                 horizontal-stretch: 1;
                 height: 1px;
                 background: transparent;
-            }
-            if root.note != "": Text {
-                text: root.note;
-                color: Theme.text-muted;
-                font-size: Theme.font-xs;
-                vertical-alignment: center;
             }
             if root.action != "": Rectangle {
                 width: action-text.preferred-width + 2 * Theme.space-1;
@@ -3313,31 +3374,27 @@ export component Section inherits VerticalLayout {
                     clicked => { root.action-clicked(); }
                 }
             }
+            if root.note != "": Text {
+                text: root.note;
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                vertical-alignment: center;
+            }
         }
     }
-    fold-box := Rectangle {
+    Rectangle {
         width: 100%;
         clip: true;
-        property <bool> shut: root.collapsed;
-        property <length> full: self.shut ? 0px : body.preferred-height;
-        preferred-height: max(1px, self.full);
-        min-height: max(1px, self.full);
-        max-height: max(1px, self.full);
-        // The body sits in a raised box, as greycard's sections do; folded
-        // all the way it is the 1 px rule under the header.
-        property <bool> line-only: root.collapsed && self.height <= 1px;
-        background: self.line-only ? Theme.border : Theme.raised;
-        border-color: Theme.border;
-        border-width: self.line-only ? 0px : 1px;
+        property <length> full: root.collapsed ? 0px : body.preferred-height;
+        preferred-height: self.full;
+        min-height: self.full;
+        max-height: self.full;
         body := VerticalLayout {
             // Closed all the way, the body is put aside so its controls take
             // no keys in the focus walk.
             x: root.collapsed ? -100000px : 0px;
             width: 100%;
             height: self.preferred-height;
-            padding: Theme.space-2;
-            padding-left: Theme.space-2 - 2px;
-            padding-right: Theme.space-2 - 2px;
             spacing: root.body-spacing;
             @children
         }
@@ -3513,6 +3570,9 @@ export component ScrollPane {
     /// content never reflows when the bar comes or goes. The pane's
     /// `visible-width` is what is left of it.
     in property <length> gutter: 0px;
+    /// How far the bar stands out past the pane's right edge, into the margin
+    /// its host keeps there. What scrolls can then be as wide as what does not.
+    in property <length> overhang: 0px;
     in property <length> bar-track-inset: 2px;
     in property <length> bar-thumb-inset: 4px;
     in property <length> bar-most: 1000px;
@@ -3537,6 +3597,8 @@ export component ScrollPane {
     }
     flick := Flickable {
         mouse-drag-pan-enabled: false;
+        x: 0px;
+        y: 0px;
         width: max(0px, parent.width - root.gutter);
         height: parent.height;
         flicked => { root.user-scrolls += 1; }
@@ -3551,19 +3613,19 @@ export component ScrollPane {
     if root.edge-fade && root.max-y > 1px && flick.content-y > 1px - root.max-y: Rectangle {
         x: 0px;
         y: parent.height - self.height;
-        width: parent.width - root.band-width;
+        width: parent.width - max(0px, root.band-width - root.overhang);
         height: root.fade-height;
         background: @linear-gradient(180deg, root.fade-color.with-alpha(0), root.fade-color);
     }
     if root.edge-fade && root.max-y > 1px && flick.content-y < -1px: Rectangle {
         x: 0px;
         y: 0px;
-        width: parent.width - root.band-width;
+        width: parent.width - max(0px, root.band-width - root.overhang);
         height: root.fade-height;
         background: @linear-gradient(180deg, root.fade-color, root.fade-color.with-alpha(0));
     }
     ScrollBand {
-        x: parent.width - self.width;
+        x: parent.width - self.width + root.overhang;
         width: root.band-width;
         track-inset: root.bar-track-inset;
         thumb-inset: root.bar-thumb-inset;
@@ -3855,6 +3917,87 @@ export component SheetRow inherits Rectangle {
     }
 }
 
+/// One field of a sheet: its name, the control over the sheet's full width,
+/// and under it what the choice on it means.
+export component SheetField inherits VerticalLayout {
+    in property <string> label;
+    in property <string> hint;
+    spacing: Theme.space-1;
+    Text {
+        accessible-role: none;
+        text: root.label;
+        color: Theme.text;
+        font-size: Theme.font-sm;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    @children
+    if root.hint != "": Text {
+        accessible-role: none;
+        text: root.hint;
+        color: Theme.text-muted;
+        font-size: Theme.font-xs;
+        wrap: word-wrap;
+        height: self.preferred-height;
+    }
+}
+
+/// A switch of a form with its sentence under it, at the words' own edge.
+/// The owner keeps `checked`.
+export component CheckLine inherits VerticalLayout {
+    in property <string> label;
+    in property <string> hint;
+    in property <bool> checked;
+    in property <bool> enabled: true;
+    callback toggled(bool);
+    spacing: 2px;
+    Checkbox {
+        label: root.label;
+        checked: root.checked;
+        follows: true;
+        enabled: root.enabled;
+        toggled => { root.toggled(!root.checked); }
+    }
+    if root.hint != "": HorizontalLayout {
+        padding-left: 16px + Theme.space-2;
+        Text {
+            accessible-role: none;
+            text: root.hint;
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            wrap: word-wrap;
+            height: self.preferred-height;
+        }
+    }
+}
+
+/// A small control of a form at the right of its name and sentence.
+export component SettingLine inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> hint;
+    spacing: Theme.space-4;
+    cross-axis-alignment: center;
+    VerticalLayout {
+        horizontal-stretch: 1;
+        spacing: 2px;
+        Text {
+            accessible-role: none;
+            text: root.label;
+            color: Theme.text;
+            font-size: Theme.font-sm;
+        }
+        Text {
+            accessible-role: none;
+            text: root.hint;
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            wrap: word-wrap;
+            height: self.preferred-height;
+        }
+    }
+    @children
+}
+
 /// A sheet: a dim backdrop over everything, a plate in the sheet tone (radius
 /// 10) with a title and a close button, the body the caller writes as
 /// children, and a footer of Cancel and the primary action at the right.
@@ -3935,6 +4078,7 @@ export component Sheet inherits Rectangle {
     // back to the page (`ChromeKeys.give-back`); without that, every page
     // hotkey is dead until something is clicked.
     changed visible => {
+        root.seat = -1px;
         if (root.visible && root.open && !root.inline) {
             root.retake-keys();
         } else if (!root.visible && root.was-up) {
@@ -3948,6 +4092,20 @@ export component Sheet inherits Rectangle {
     /// A sheet already laid below the strip (a page's own dialog) has nothing
     /// left to clear.
     property <length> top: root.inline ? 0px : max(0px, Theme.titlebar-height - root.absolute-position.y);
+    /// What the sheet shows is still on its way.
+    in property <bool> filling: false;
+    // The plate comes up in the middle and keeps its top edge from then on, so
+    // a part that folds out grows downwards and what was pressed stays under
+    // the pointer. It gives way only to stay clear of the window's foot.
+    property <length> room: root.height - root.top;
+    property <length> seat: -1px;
+    changed room => { root.seat = -1px; }
+    changed filling => { root.seat = -1px; }
+    Timer {
+        interval: 200ms;
+        running: root.visible && root.open && !root.inline && !root.filling && root.seat < 0px;
+        triggered => { root.seat = max(0px, panel.y - root.top); }
+    }
     if !root.inline: Rectangle {
         y: root.top;
         width: 100%;
@@ -3982,7 +4140,9 @@ export component Sheet inherits Rectangle {
         accessible-role: groupbox;
         accessible-label: root.title;
         x: root.inline ? Theme.space-1 : (root.width - self.width) / 2;
-        y: root.inline ? Theme.space-1 : root.top + max(Theme.space-5, (root.height - root.top - self.height) / 2);
+        y: root.inline ? Theme.space-1
+            : root.top + max(Theme.space-5, root.seat < 0px ? (root.room - self.height) / 2
+                : min(root.seat, root.room - self.height - Theme.space-5));
         width: root.inline ? root.width - 2 * Theme.space-1 : min(root.sheet-width, root.width - 2 * Theme.space-5);
         height: root.inline ? min(outer.preferred-height, root.height - 2 * Theme.space-1) : min(outer.preferred-height, root.height - root.top - 2 * Theme.space-5);
         background: Theme.sheet;
@@ -4074,8 +4234,10 @@ export component Sheet inherits Rectangle {
                     // viewport scrolls instead of squeezing its rows (a card
                     // sized to its words lost its last line to the squeeze).
                     height: max(self.preferred-height, body-scroll.visible-height);
+                    // The bar stands in the right margin, so what scrolls is
+                    // as wide as the footer under it.
                     padding-left: Theme.space-5;
-                    padding-right: Theme.space-5 + Theme.scrollbar-band;
+                    padding-right: Theme.space-5;
                     padding-bottom: Theme.space-2;
                     spacing: Theme.space-2;
                     @children

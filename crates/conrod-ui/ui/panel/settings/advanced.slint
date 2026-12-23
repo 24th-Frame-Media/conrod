@@ -144,7 +144,7 @@ component DevField inherits Rectangle {
         }
         TextField {
             width: 320px;
-            text: data.text;
+            given: data.text;
             label: data.label;
             edited(words) => { edited(data.key, words); }
         }

@@ -317,7 +317,7 @@ component CardAction inherits Rectangle {
         width: 100%;
         height: 100%;
         text: root.text + " ›";
-        color: ta.has-hover || fs.has-focus ? Theme.text : Theme.text-secondary;
+        color: ta.has-hover || (fs.has-focus && Keys.rings) ? Theme.text : Theme.text-secondary;
         font-size: Theme.font-sm;
         font-weight: Theme.weight-medium;
         vertical-alignment: center;
@@ -804,6 +804,7 @@ component ScreenBar inherits Rectangle {
                     maximum: 4;
                     step: 1;
                     value: LibraryState.cell-index;
+                    follows: true;
                     changed(value) => { LibraryState.cell-changed(value); }
                 }
             }

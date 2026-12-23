@@ -25,12 +25,12 @@
 // press or Escape closes it, as `MenuDropdown.tsx:82-99` does. The native
 // `${package}` port of `anchoredMenu.mjs` is still a G1 follow-up.
 
-import { Theme, ScrollBars } from "../theme.slint";
+import { Theme } from "../theme.slint";
 import {
     Button, ButtonKind, Icon, IconButton, ScrollPane, Select, Skeleton, Slider, Spinner,
     SplitButton, Stars, TextField, TipArea,
 } from "../controls.slint";
-import { ChromeKeys } from "../globals.slint";
+import { ChromeKeys, Keys } from "../globals.slint";
 import { ReviewBodyState } from "review-body.slint";
 
 /// One segment of the pipeline stepper: the stage's word and what it is at
@@ -569,9 +569,8 @@ component MenuList inherits ScrollPane {
     out property <length> wanted: list.preferred-height;
     callback picked(string);
     callback toggled(string, bool);
-    // The bar's track is clear of the rows' plates, and a cut edge fades into
-    // the menu's own plate.
-    gutter: max(0px, ScrollBars.band + Theme.space-2 - Theme.space-1);
+    // The bar stands in the plate's own padding, and a cut edge fades into it.
+    overhang: Theme.space-1;
     edge-fade: true;
     fade-color: Theme.raised;
     fade-height: 20px;
@@ -671,8 +670,8 @@ component HoldConfirmButton inherits Rectangle {
     min-width: max(156px, label.preferred-width + 2 * Theme.space-3);
     preferred-width: max(156px, label.preferred-width + 2 * Theme.space-3);
     border-radius: Theme.radius-sm;
-    border-width: fs.has-focus ? 2px : 1px;
-    border-color: fs.has-focus ? Theme.focus-ring : Theme.warn-red;
+    border-width: fs.has-focus && Keys.rings ? 2px : 1px;
+    border-color: fs.has-focus && Keys.rings ? Theme.focus-ring : Theme.warn-red;
     background: ta.has-hover ? Theme.warn-red.with-alpha(0.12) : transparent;
     clip: true;
 
@@ -1312,7 +1311,7 @@ export component ReviewTop inherits Rectangle {
             y: Theme.space-3;
             width: parent.width - 2 * Theme.space-3;
             height: max(0px, confirm-actions.y - self.y - Theme.space-2);
-            gutter: Theme.space-2;
+            overhang: Theme.space-3;
             content-width: self.visible-width;
             content-height: confirm-copy-height;
             confirm-title := Text {

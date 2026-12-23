@@ -19,7 +19,7 @@
 // Subjects list never scrolls the Keeper button away. At the sizes the
 // snapshots take the two read the same.
 
-import { Theme } from "../theme.slint";
+import { ScrollBars, Theme } from "../theme.slint";
 import {
     Button, ButtonKind, Icon, Keycap, Loading, LoadingSize, Pill, PillKind, ScrollPane, Stars, TipArea,
 } from "../controls.slint";
@@ -312,6 +312,8 @@ export component InspectorPanel inherits Rectangle {
     background: transparent;
     accessible-role: groupbox;
     accessible-label: @tr("Selected photograph");
+    /// From the scrolled tabs' right edge to the pane's own.
+    property <length> overhang: Theme.space-2 + ScrollBars.margin;
 
     VerticalLayout {
         padding: Theme.space-2;
@@ -535,7 +537,7 @@ export component InspectorPanel inherits Rectangle {
             // Photo: framing, moments, the classifier line, then Details.
             if InspectorState.tab == "photo": body := ScrollPane {
                 vertical-stretch: 1;
-                gutter: self.band-width + Theme.space-2;
+                overhang: root.overhang;
                 Rectangle {
                     x: 0px;
                     y: 0px;
@@ -765,6 +767,7 @@ export component InspectorPanel inherits Rectangle {
                 DetectionsPanel {
                     vertical-stretch: 1;
                     width: 100%;
+                    overhang: root.overhang;
                     empty-message: InspectorState.empty-message;
                 }
                 // Anchored at the pane's foot: the answer over the button.
@@ -790,7 +793,7 @@ export component InspectorPanel inherits Rectangle {
             // Burst: the head line, the stack actions, and the frames.
             if InspectorState.tab == "burst": burst-body := ScrollPane {
                 vertical-stretch: 1;
-                gutter: self.band-width + Theme.space-2;
+                overhang: root.overhang;
                 Rectangle {
                     x: 0px;
                     y: 0px;

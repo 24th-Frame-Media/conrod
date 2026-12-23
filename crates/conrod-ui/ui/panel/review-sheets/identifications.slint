@@ -12,6 +12,7 @@
 // Thumbnails decode through the shared thumbnail service. The tree only
 // lays those strings out.
 
+import { Keys } from "../../globals.slint";
 import { Theme } from "../../theme.slint";
 import { Button, ButtonKind, Checkbox, Icon, Loading, LoadingSize, Sheet } from "../../controls.slint";
 
@@ -102,8 +103,8 @@ component PickBox inherits Rectangle {
         background: !root.enabled
             ? (root.checked ? Theme.border-strong : Theme.raised)
             : root.checked ? Theme.accent : Theme.raised;
-        border-width: fs.has-focus ? 2px : 1px;
-        border-color: fs.has-focus ? Theme.focus-ring
+        border-width: fs.has-focus && Keys.rings ? 2px : 1px;
+        border-color: fs.has-focus && Keys.rings ? Theme.focus-ring
             : root.checked ? Theme.accent : Theme.border-strong;
         if root.checked: Icon {
             x: (parent.width - self.width) / 2;
@@ -292,6 +293,7 @@ export component IdentificationsSheet inherits Rectangle {
             Checkbox {
                 label: @tr("Needs a look");
                 checked: IdentificationsState.only-new;
+                follows: true;
                 toggled => { IdentificationsState.needs-look-toggled(); }
             }
             Button {

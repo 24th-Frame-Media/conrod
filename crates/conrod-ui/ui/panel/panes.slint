@@ -8,9 +8,9 @@
 // carries the arrow that puts the pane away and brings it back. The host holds
 // the numbers (`Shell` in `app.slint`); nothing here keeps a size of its own.
 
-import { Theme } from "../theme.slint";
+import { ScrollBars, Theme } from "../theme.slint";
 import { DragEdge, Icon } from "../controls.slint";
-import { ChromeKeys } from "../globals.slint";
+import { ChromeKeys, Keys } from "../globals.slint";
 
 /// The gap between a side pane and the stage. Shown, it is a 6 px hot zone
 /// with a small arrow plate on it; put away, it narrows to the arrow alone,
@@ -68,9 +68,9 @@ export component PaneEdge inherits Rectangle {
         x: (root.width - self.width) / 2;
         y: (root.height - self.height) / 2;
         border-radius: Theme.radius-sm;
-        background: area.has-hover || area.pressed || plate-fs.has-focus ? Theme.hover : Theme.base;
-        border-width: plate-fs.has-focus ? 2px : 1px;
-        border-color: plate-fs.has-focus ? Theme.focus-ring : Theme.border;
+        background: area.has-hover || area.pressed || (plate-fs.has-focus && Keys.rings) ? Theme.hover : Theme.base;
+        border-width: plate-fs.has-focus && Keys.rings ? 2px : 1px;
+        border-color: plate-fs.has-focus && Keys.rings ? Theme.focus-ring : Theme.border;
         forward-focus: plate-fs;
         accessible-role: button;
         accessible-label: root.hidden
@@ -131,6 +131,7 @@ export component SidePane inherits Rectangle {
     }
     VerticalLayout {
         padding: Theme.space-2;
+        padding-right: ScrollBars.margin;
         padding-bottom: Theme.space-4;
         spacing: 2px;
         @children

@@ -18,6 +18,9 @@ export global AppState {
 /// focus; `src/hotkeys.rs` is the only reader.
 export global Keys {
     in-out property <bool> typing: false;
+    /// The keys drive the window: the control that has them draws its focus
+    /// ring. It goes with the first press of the mouse (`shell/rings.rs`).
+    in-out property <bool> rings: false;
 }
 
 /// How the controls and the page share the keyboard; `src/main.rs` answers.

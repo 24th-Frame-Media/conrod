@@ -16,8 +16,8 @@
 // `docs/notes/664`), the toasts and the layout prefs. The title bar's crumbs
 // are fed from `src/navigation.rs`; hotkeys are the hotkey lane's.
 
-import { AppState, ChromeKeys, Startup, Status, UpdateState } from "globals.slint";
-import { Theme, MenuFit } from "theme.slint";
+import { AppState, ChromeKeys, Keys, Startup, Status, UpdateState } from "globals.slint";
+import { MenuFit, ScrollBars, Theme } from "theme.slint";
 import {
     Button, ButtonKind, Icon, Keycap, ScrollPane, Segmented, ToastNote, ToastHost, Sheet, ConfirmSheet, EmptyState, TipLayer, Tips,
 } from "controls.slint";
@@ -400,8 +400,8 @@ component SideRow inherits Rectangle {
     callback clicked();
     height: 32px;
     border-radius: Theme.radius-md;
-    background: root.active ? Theme.raised : (area.has-hover || fs.has-focus ? Theme.hover : transparent);
-    border-width: fs.has-focus ? 2px : 0px;
+    background: root.active ? Theme.raised : (area.has-hover || (fs.has-focus && Keys.rings) ? Theme.hover : transparent);
+    border-width: fs.has-focus && Keys.rings ? 2px : 0px;
     border-color: Theme.focus-ring;
     forward-focus: fs;
     fs := FocusScope {
@@ -491,8 +491,8 @@ component SideFold inherits Rectangle {
     callback toggled();
     height: 28px;
     border-radius: Theme.radius-sm;
-    background: area.has-hover || fs.has-focus ? Theme.hover : transparent;
-    border-width: fs.has-focus ? 2px : 0px;
+    background: area.has-hover || (fs.has-focus && Keys.rings) ? Theme.hover : transparent;
+    border-width: fs.has-focus && Keys.rings ? 2px : 0px;
     border-color: Theme.focus-ring;
     forward-focus: fs;
     fs := FocusScope {
@@ -958,7 +958,7 @@ component ActivityDropdown inherits Rectangle {
         scroll := ScrollPane {
             vertical-stretch: 1;
             min-height: 0px;
-            gutter: self.band-width + Theme.space-1;
+            overhang: Theme.space-2;
             edge-fade: true;
             fade-color: Theme.raised;
             content-height: body.preferred-height;
@@ -1660,9 +1660,7 @@ export component App inherits Window {
         // Shortcuts) stays pinned (`.side-foot`), so every
         // destination stays reachable at any window height.
         side-scroll := ScrollPane {
-            // The bar sits at the sidebar's outer edge; the boxes end
-            // a gap before its track.
-            gutter: self.band-width + Theme.space-2;
+            overhang: ScrollBars.margin;
             edge-fade: true;
             fade-color: Theme.base;
             vertical-stretch: 1;

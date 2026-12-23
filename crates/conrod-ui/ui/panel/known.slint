@@ -330,8 +330,8 @@ component RowCheck inherits Rectangle {
     border-radius: 3px;
     // Unchecked reads as React's grey square, not a hole in the row.
     background: root.checked ? Theme.accent : Theme.raised;
-    border-width: fs.has-focus ? 2px : 1px;
-    border-color: fs.has-focus ? Theme.focus-ring
+    border-width: fs.has-focus && Keys.rings ? 2px : 1px;
+    border-color: fs.has-focus && Keys.rings ? Theme.focus-ring
         : root.checked ? Theme.accent : Theme.border-strong;
     accessible-role: checkbox;
     accessible-label: root.label;

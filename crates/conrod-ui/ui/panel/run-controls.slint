@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import { Keys } from "../globals.slint";
 import { Theme } from "../theme.slint";
 import { Icon, ProgressBar } from "../controls.slint";
 
@@ -41,8 +42,8 @@ export component DetailsHeader inherits Rectangle {
     callback toggled();
     height: 44px;
     border-radius: Theme.radius-md;
-    border-width: fs.has-focus ? 2px : 1px;
-    border-color: fs.has-focus ? Theme.focus-ring : Theme.border;
+    border-width: fs.has-focus && Keys.rings ? 2px : 1px;
+    border-color: fs.has-focus && Keys.rings ? Theme.focus-ring : Theme.border;
     background: area.has-hover ? Theme.hover : Theme.surface;
     accessible-role: button;
     accessible-label: @tr("Details");

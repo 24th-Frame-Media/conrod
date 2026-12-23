@@ -249,6 +249,101 @@ fn no_fixture_literal_is_baked_into_the_ui_or_its_controllers() {
     );
 }
 
+/// A control writes its own value on a press, which cuts a plain binding: from
+/// then on it shows that press, whatever the state it stands for says. A
+/// checkbox, a switch and a slider bound that way have to say that their owner
+/// keeps the value (`follows`), and a text field takes its words as `given`.
+#[test]
+fn a_control_keeps_showing_the_state_it_is_bound_to() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("ui");
+    let mut files = Vec::new();
+    collect_files(&root, "slint", &mut files);
+    let kinds = [
+        ("Checkbox", "checked:"),
+        ("Switch", "checked:"),
+        ("Toggle", "checked:"),
+        ("Slider", "value:"),
+        ("TextField", "text:"),
+    ];
+    let mut hits = Vec::new();
+    for path in files {
+        // The kit itself, and its gallery of still controls.
+        if path.ends_with("ui/controls.slint") || path.ends_with("panel/kit.slint") {
+            continue;
+        }
+        let src = std::fs::read_to_string(&path).unwrap_or_default();
+        let lines: Vec<&str> = src.lines().collect();
+        for (at, line) in lines.iter().enumerate() {
+            let opens = |kind: &str| {
+                line.strip_suffix(&format!("{kind} {{"))
+                    .is_some_and(|before| before.is_empty() || before.ends_with([' ', '=']))
+            };
+            let Some((kind, bound)) = kinds.iter().find(|(kind, _)| opens(kind)) else {
+                continue;
+            };
+            let indent = line.len() - line.trim_start().len();
+            let body: Vec<&str> = lines[at + 1..]
+                .iter()
+                .take_while(|line| line.trim() != "}" || line.len() - 1 > indent)
+                .filter(|line| line.len() - line.trim_start().len() == indent + 4)
+                .map(|line| line.trim())
+                .collect();
+            // Settings makes its rows again whenever the values come from
+            // elsewhere, and keeps them as they are while one is edited.
+            let remade = body.iter().any(|line| line.contains("root.data.checked"));
+            let kept = body.iter().any(|line| line.starts_with("follows: true"));
+            if body.iter().any(|line| line.starts_with(bound)) && !kept && !remade {
+                hits.push(format!("{}:{}: {kind}", path.display(), at + 1));
+            }
+        }
+    }
+    assert!(hits.is_empty(), "bound one way:\n{}", hits.join("\n"));
+}
+
+/// A focus scope with no size of its own fills its parent, and a press on one
+/// that has not got the keys only gets it the keys: whatever stands under it is
+/// not told. So a scope that comes after what can be clicked leaves presses
+/// alone (`focus-on-click: false`), and the control hands it the keys itself.
+#[test]
+fn a_click_is_not_spent_on_the_keys() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("ui");
+    let mut files = Vec::new();
+    collect_files(&root, "slint", &mut files);
+    let indent_of = |line: &str| line.len() - line.trim_start().len();
+    let mut hits = Vec::new();
+    for path in files {
+        let src = std::fs::read_to_string(&path).unwrap_or_default();
+        let lines: Vec<&str> = src.lines().collect();
+        for (at, line) in lines.iter().enumerate() {
+            if !line.ends_with("FocusScope {") {
+                continue;
+            }
+            let indent = indent_of(line);
+            let lets_go = lines[at + 1..]
+                .iter()
+                .take_while(|line| line.trim() != "}" || indent_of(line) > indent)
+                .filter(|line| indent_of(line) == indent + 4)
+                .any(|line| {
+                    ["focus-on-click: false;", "width: 0px;", "width: 0;"].contains(&line.trim())
+                });
+            let under: Vec<&str> = lines[..at]
+                .iter()
+                .rev()
+                .take_while(|line| line.trim().is_empty() || indent_of(line) >= indent)
+                .map(|line| line.trim())
+                .collect();
+            let area = under.iter().any(|line| line.ends_with("TouchArea {") || line.ends_with("TipArea {"));
+            let acts = under.iter().any(|line| {
+                ["clicked =>", "pointer-event(", "moved =>"].iter().any(|act| line.starts_with(act))
+            });
+            if area && acts && !lets_go {
+                hits.push(format!("{}:{}", path.display(), at + 1));
+            }
+        }
+    }
+    assert!(hits.is_empty(), "takes the first click:\n{}", hits.join("\n"));
+}
+
 #[test]
 fn the_window_builds_and_the_splash_is_found_by_its_accessible_label() {
     let app = window();

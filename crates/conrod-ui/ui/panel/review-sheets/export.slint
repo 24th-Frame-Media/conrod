@@ -202,6 +202,7 @@ export component ExportSheet inherits Rectangle {
                 Checkbox {
                     label: @tr("Dry run");
                     checked: ExportState.dry-run;
+                    follows: true;
                     toggled => { ExportState.dry-run-toggled(); }
                 }
             }

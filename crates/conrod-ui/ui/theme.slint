@@ -70,6 +70,9 @@ export global ScrollBars {
     /// The band the bar takes its presses in: the widened thumb, 4 px
     /// in from the outer edge, and as much again inside it.
     out property <length> band: lit + 8px;
+    /// The margin a pane keeps at its right edge, so that its bar stands
+    /// beside what it scrolls and not over it.
+    out property <length> margin: max(8px, lit + 4px);
 }
 
 /// The panels' and sheets' label column: the room a row's label has

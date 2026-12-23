@@ -13,6 +13,7 @@
 // `AiSettingsCardView` (Settings → AI models, where the page already
 // scrolls, so the card must not nest a second scroll pane).
 
+import { Keys } from "../../globals.slint";
 import { Theme } from "../../theme.slint";
 import {
     Button, ButtonKind, Icon, NumberField, Pill, PillKind, ProgressBar, Radio, ScrollPane, Segmented,
@@ -638,6 +639,7 @@ component UpdatesBlock inherits VerticalLayout {
             Switch {
                 label: @tr("Check for model updates once a day");
                 checked: AiState.updates-auto;
+                follows: true;
                 toggled => { AiState.auto-toggled(!AiState.updates-auto); }
             }
             Text {
@@ -1020,7 +1022,7 @@ component PickRow inherits VerticalLayout {
             }
             if root.mode == "free": TextField {
                 width: parent.width - 92px - Theme.space-2;
-                text: root.free-text;
+                given: root.free-text;
                 placeholder-text: @tr("Type the model id");
                 label: root.pick-label;
                 enabled: root.enabled;
@@ -1139,6 +1141,7 @@ component ServiceCard inherits Rectangle {
             Switch {
                 label: root.card.enable-label;
                 checked: root.card.enabled;
+                follows: true;
                 toggled => { AiState.service-enabled(root.card.key, !root.card.enabled); }
             }
             VerticalLayout {
@@ -1203,7 +1206,7 @@ component AddTile inherits Rectangle {
     accessible-action-default => { AiState.dialog-open-add(); }
     forward-focus: tile-keys;
     DashedBox {
-        stroke: tile-keys.has-focus ? Theme.focus-ring : tile-area.has-hover ? Theme.text-muted : Theme.border-strong;
+        stroke: tile-keys.has-focus && Keys.rings ? Theme.focus-ring : tile-area.has-hover ? Theme.text-muted : Theme.border-strong;
     }
     tile-keys := FocusScope {
         focus-on-click: false;
@@ -1965,7 +1968,7 @@ export component ServiceSheet inherits Rectangle {
                         font-weight: Theme.weight-medium;
                     }
                     TextField {
-                        text: AiState.dialog-card.field-text;
+                        given: AiState.dialog-card.field-text;
                         placeholder-text: AiState.dialog-card.field-placeholder;
                         label: AiState.dialog-card.field-label;
                         secret: AiState.dialog-card.kind != "host";
@@ -2057,6 +2060,7 @@ export component ServiceSheet inherits Rectangle {
                     Switch {
                         label: AiState.dialog-card.thinking-label;
                         checked: AiState.dialog-card.reasoning;
+                        follows: true;
                         toggled => { AiState.service-thinking(AiState.dialog-card.key, !AiState.dialog-card.reasoning); }
                     }
                     VerticalLayout {

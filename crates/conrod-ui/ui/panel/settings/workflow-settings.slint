@@ -84,6 +84,7 @@ component StageLine inherits Rectangle {
         Checkbox {
             width: 16px;
             checked: stage.enabled;
+            follows: true;
             a11y-label: stage.a11y;
             toggled => { root.toggled(!stage.enabled); }
         }

@@ -17,7 +17,7 @@
 
 import { Theme } from "../theme.slint";
 import { Icon, TipArea } from "../controls.slint";
-import { ChromeKeys } from "../globals.slint";
+import { ChromeKeys, Keys } from "../globals.slint";
 
 /// One breadcrumb: its words, whether the host makes it a link, and whether it
 /// is a machine value (a frame name, a path) set smaller in the strip.
@@ -80,15 +80,15 @@ component WindowButton inherits Rectangle {
             : root.closes && area.pressed ? (root.kde ? #b53a46 : #a52619)
             : root.closes && area.has-hover ? (root.kde ? #da4453 : #c42b1c)
             : area.pressed ? Theme.pressed
-            : area.has-hover || fs.has-focus ? Theme.hover : transparent;
-        border-width: root.mac && !fs.has-focus ? 0.5px : fs.has-focus ? 2px : 0px;
-        border-color: fs.has-focus ? Theme.focus-ring : #00000040;
+            : area.has-hover || (fs.has-focus && Keys.rings) ? Theme.hover : transparent;
+        border-width: root.mac && !(fs.has-focus && Keys.rings) ? 0.5px : (fs.has-focus && Keys.rings) ? 2px : 0px;
+        border-color: fs.has-focus && Keys.rings ? Theme.focus-ring : #00000040;
         animate background { duration: Theme.quick; }
     }
     Icon {
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
-        visible: !root.mac || root.marks || fs.has-focus;
+        visible: !root.mac || root.marks || (fs.has-focus && Keys.rings);
         icon-size: root.mac ? 8px : 16px;
         source: root.glyph;
         tint: root.mac ? #000000a0
@@ -292,9 +292,9 @@ export component TitleBar inherits Rectangle {
                         width: parent.width;
                         height: 24px;
                         border-radius: Theme.radius-sm;
-                        border-width: crumb-fs.has-focus ? 2px : 0px;
+                        border-width: crumb-fs.has-focus && Keys.rings ? 2px : 0px;
                         border-color: Theme.focus-ring;
-                        background: crumb-area.has-hover || crumb-fs.has-focus
+                        background: crumb-area.has-hover || (crumb-fs.has-focus && Keys.rings)
                             ? Theme.hover : transparent;
                         animate background { duration: Theme.quick; }
                     }
@@ -362,8 +362,8 @@ export component TitleBar inherits Rectangle {
         clip: true;
         background: status-area.pressed ? Theme.pressed
             : status-area.has-hover || root.status-open ? Theme.raised : transparent;
-        border-width: status-fs.has-focus ? 2px : 1px;
-        border-color: status-fs.has-focus ? Theme.focus-ring
+        border-width: status-fs.has-focus && Keys.rings ? 2px : 1px;
+        border-color: status-fs.has-focus && Keys.rings ? Theme.focus-ring
             : status-area.has-hover || root.status-open ? Theme.border : transparent;
         animate background { duration: Theme.quick; }
         forward-focus: status-fs;
@@ -437,10 +437,7 @@ export component TitleBar inherits Rectangle {
         width: 30px;
         height: 30px;
         border-radius: Theme.radius-sm;
-        // The theme toggle accepts Enter after a click. Keep that keyboard
-        // target without painting the pointer click as a Tab stop.
-        property <bool> pointer-focus: false;
-        property <bool> show-ring: theme-fs.has-focus && !self.pointer-focus;
+        property <bool> show-ring: theme-fs.has-focus && Keys.rings;
         background: theme-area.pressed ? Theme.pressed
             : theme-area.has-hover || self.show-ring ? Theme.raised : transparent;
         border-width: self.show-ring ? 2px : 1px;
@@ -450,10 +447,8 @@ export component TitleBar inherits Rectangle {
         forward-focus: theme-fs;
         theme-fs := FocusScope {
             focus-on-click: false;
-            focus-gained(reason) => { theme-button.pointer-focus = false; }
             key-pressed(e) => {
                 if (e.text == " " || e.text == Key.Return) {
-                    theme-button.pointer-focus = false;
                     root.theme-toggled();
                     return accept;
                 }
@@ -476,10 +471,7 @@ export component TitleBar inherits Rectangle {
             words: Theme.light ? @tr("Switch to the dark theme") : @tr("Switch to the light theme");
             mouse-cursor: pointer;
             clicked => {
-                if (!ChromeKeys.to-wall()) {
-                    theme-fs.focus();
-                    theme-button.pointer-focus = true;
-                }
+                if (!ChromeKeys.to-wall()) { theme-fs.focus(); }
                 root.theme-toggled();
             }
         }

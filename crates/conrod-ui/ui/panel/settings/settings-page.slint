@@ -7,7 +7,7 @@
 // answers every action; the defaults here keep the page whole before it runs.
 
 import { Theme } from "../../theme.slint";
-import { AppState } from "../../globals.slint";
+import { AppState, Keys } from "../../globals.slint";
 import { AiSettingsCardView } from "ai.slint";
 import { FormHeading } from "tab-rows.slint";
 import { MaintenanceState } from "maintenance.slint";
@@ -242,7 +242,7 @@ component SettingsNav inherits Rectangle {
                 spacing: 2px;
                 for entry in SettingsState.nav: NavTab {
                     data: entry;
-                    keyboard-focus: list-fs.has-focus;
+                    keyboard-focus: list-fs.has-focus && Keys.rings;
                     picked(id) => { SettingsState.pick(id); }
                     focused => { list-fs.focus(); }
                 }
@@ -323,21 +323,17 @@ component RowControl inherits Rectangle {
         }
 
         if root.data.kind == "number": NumberField {
-            // Wide enough that the unit stands apart from the number
-            // (L70final settings N1), as React's separated small "s":
-            // the kit pins the unit at the field's right edge, so two
-            // leading spaces in its words open the gap it keeps.
             width: 128px;
             value: root.data.number;
             decimals: root.data.decimals;
-            suffix: root.data.unit == "" ? "" : "  " + root.data.unit;
+            suffix: root.data.unit;
             label: root.data.label;
             changed(value) => { root.numbered(value); }
         }
 
         if root.data.kind == "text": TextField {
             width: root.room;
-            text: root.data.text;
+            given: root.data.text;
             label: root.data.label;
             edited(words) => { root.edited(words); }
         }
@@ -476,7 +472,7 @@ component SettingsCard inherits Rectangle {
             width: 100%;
             height: summary.preferred-height;
             border-radius: Theme.radius-lg;
-            border-width: fold-keys.has-focus ? 2px : 0px;
+            border-width: fold-keys.has-focus && Keys.rings ? 2px : 0px;
             border-color: Theme.focus-ring;
             background: fold-ta.has-hover ? Theme.hover : transparent;
             fold-keys := FocusScope {

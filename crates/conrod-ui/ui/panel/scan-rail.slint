@@ -10,7 +10,7 @@
 
 import { Theme } from "../theme.slint";
 import { Button, ButtonKind, Icon, IconButton, ProgressBar, ScrollPane } from "../controls.slint";
-import { ChromeKeys } from "../globals.slint";
+import { ChromeKeys, Keys } from "../globals.slint";
 
 export struct ScanStep {
     id: string,
@@ -141,7 +141,7 @@ component StepRow inherits Rectangle {
     property <length> line-room: root.step.line != "" ? 17px : 0px;
     height: 34px + root.line-room + (root.step.share >= 0 ? 8px : 0px);
     border-radius: Theme.radius-sm;
-    border-width: fs.has-focus ? 2px : 0px;
+    border-width: fs.has-focus && Keys.rings ? 2px : 0px;
     border-color: Theme.focus-ring;
     background: area.pressed ? Theme.pressed : area.has-hover ? Theme.hover : root.open ? Theme.raised : transparent;
     forward-focus: fs;

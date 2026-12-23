@@ -47,6 +47,8 @@ mod taskbar;
 #[cfg(test)]
 mod testing;
 mod ui_trace;
+#[path = "shell/rings.rs"]
+mod rings;
 #[path = "shell/tips.rs"]
 mod tips;
 #[path = "shell/tray.rs"]
@@ -198,6 +200,7 @@ fn run() -> Result<(), String> {
     dialogs::install(&app);
     drop::install(&app);
     tips::install(&app);
+    rings::install(&app);
     // A sheet is a page here, so `--sheet import` and `--page import` both open
     // the Import sheet over the window; the shell will raise it over any page.
     let page = if cli.sheet.as_deref() == Some("import") {

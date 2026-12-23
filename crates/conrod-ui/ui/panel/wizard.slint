@@ -541,6 +541,7 @@ export component WizardSheet inherits Rectangle {
                                         Checkbox {
                                             label: read.label;
                                             checked: read.checked && !read.dead;
+                                            follows: true;
                                             enabled: !read.dead;
                                             toggled => { WizardState.toggle-read(read.key); }
                                         }
@@ -621,6 +622,7 @@ export component WizardSheet inherits Rectangle {
                                         Checkbox {
                                             label: @tr("Let moments help choose keepers");
                                             checked: WizardState.moments;
+                                            follows: true;
                                             toggled => { WizardState.toggle-moments(!WizardState.moments); }
                                         }
                                         Text {
@@ -734,6 +736,7 @@ export component WizardSheet inherits Rectangle {
                                         Checkbox {
                                             label: WizardState.vision-title;
                                             checked: WizardState.vision;
+                                            follows: true;
                                             toggled => { WizardState.toggle-vision(!WizardState.vision); }
                                         }
                                         Text {
@@ -764,6 +767,7 @@ export component WizardSheet inherits Rectangle {
                                         Checkbox {
                                             label: WizardState.decider-title;
                                             checked: WizardState.decider;
+                                            follows: true;
                                             toggled => { WizardState.toggle-decider(!WizardState.decider); }
                                         }
                                         Text {

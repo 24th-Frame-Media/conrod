@@ -16,7 +16,7 @@
 // `DetectionsPage` at the foot is the standalone QA page (`--page
 // detections`) the snapshots are taken on.
 
-import { ScrollBars, Theme } from "../theme.slint";
+import { Theme } from "../theme.slint";
 import { Keys } from "../globals.slint";
 import {
     Button, ButtonKind, Icon, ScrollPane, TipArea,
@@ -866,6 +866,8 @@ component DetectionCard inherits Rectangle {
 export component DetectionsPanel inherits Rectangle {
     /// The Inspector's message for an empty list, when it has one.
     in property <string> empty-message: "";
+    /// The margin right of the panel, where the list's bar stands.
+    in property <length> overhang: 0px;
     VerticalLayout {
         width: 100%;
         height: 100%;
@@ -874,7 +876,6 @@ export component DetectionsPanel inherits Rectangle {
         // the right as the list is, so its edge meets the cards' edge.
         VerticalLayout {
             spacing: Theme.space-2;
-            padding-right: ScrollBars.band + Theme.space-1;
             HorizontalLayout {
                 cross-axis-alignment: center;
                 Text {
@@ -956,12 +957,9 @@ export component DetectionsPanel inherits Rectangle {
         // virtualisation, docs/plans/screens/L43-detections.md §7).
         wrap := ScrollPane {
             vertical-stretch: 1;
+            overhang: root.overhang;
             list := VerticalLayout {
-                // The bar is drawn over the pane's right edge: the cards stop
-                // short of it, so no reading sits under it and nothing
-                // scrolls sideways.
-                width: max(0px, wrap.visible-width - ScrollBars.band);
-                padding-right: Theme.space-1;
+                width: wrap.visible-width;
                 spacing: 2px;
                 if DetectionsState.rows.length == 0: Rectangle {
                     border-radius: Theme.radius-md;
@@ -1083,6 +1081,7 @@ export component DetectionsPage inherits Rectangle {
             DetectionsPanel {
                 vertical-stretch: 1;
                 width: 100%;
+                overhang: Theme.space-4;
             }
         }
     }
