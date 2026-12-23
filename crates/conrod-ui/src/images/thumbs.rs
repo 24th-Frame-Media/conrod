@@ -108,6 +108,8 @@ struct Job {
 /// The three queues, the in-flight map, and the generation floor.
 struct Queues {
     jobs: [VecDeque<Job>; PRIORITIES],
+    /// What is queued or in a decoder's hands, with the last generation that
+    /// asked for it.
     inflight: HashMap<Key, u64>,
     floor: u64,
 }
@@ -145,10 +147,11 @@ impl Queues {
                 return false;
             }
         }
-        if let Some(&active_gen) = self.inflight.get(&key) {
-            if active_gen >= self.floor && generation <= active_gen {
-                return false;
-            }
+        // A decoder has it in hand: what it makes is still wanted, and lands
+        // when it is made, not behind everything that waits.
+        if let Some(asked) = self.inflight.get_mut(&key) {
+            *asked = generation.max(*asked);
+            return false;
         }
         self.inflight.insert(key, generation);
         self.jobs[new_prio].push_back(Job {
@@ -184,13 +187,11 @@ impl Queues {
         }
     }
 
-    /// Clear `key` from `inflight` if it still belongs to `generation`, and
-    /// report whether `generation` is now under the floor.
-    fn finish_inflight(&mut self, key: Key, generation: u64) -> bool {
-        if self.inflight.get(&key) == Some(&generation) {
-            self.inflight.remove(&key);
-        }
-        generation < self.floor
+    /// A decoder is done with `key`: the generation that still wants it.
+    fn finish(&mut self, key: Key) -> Option<u64> {
+        self.inflight
+            .remove(&key)
+            .filter(|asked| *asked >= self.floor)
     }
 }
 
@@ -341,39 +342,34 @@ fn work(inner: Arc<Inner>) {
             }
         };
         let key = job.key;
-        if !inner.is_stale(job.generation) {
-            match inner.decode(&job) {
-                Ok(picture) => {
-                    lock(&inner.lru).put(key, picture.clone());
-                    let stale = lock(&inner.queues).finish_inflight(key, job.generation);
-                    // The floor may have moved while the decode ran.
-                    if !stale {
-                        (inner.deliver)(ThumbEvent::Ready {
-                            id: key.id,
-                            px: key.px,
-                            generation: job.generation,
-                            picture,
-                            cached: false,
-                            pending: job.pending,
-                        });
-                    }
-                }
-                Err(error) => {
-                    let stale = lock(&inner.queues).finish_inflight(key, job.generation);
-                    if !stale {
-                        (inner.deliver)(ThumbEvent::Failed {
-                            id: key.id,
-                            px: key.px,
-                            generation: job.generation,
-                            error,
-                            pending: job.pending,
-                        });
-                    }
-                }
-            }
-        } else {
-            lock(&inner.queues).finish_inflight(key, job.generation);
+        // One that landed just as it was asked for again may be here.
+        let made = lock(&inner.lru).get(key);
+        let made = made.map_or_else(|| inner.decode(&job), Ok);
+        if let Ok(picture) = &made {
+            lock(&inner.lru).put(key, picture.clone());
         }
+        // The wall may have moved on while the decode ran.
+        let Some(generation) = lock(&inner.queues).finish(key) else {
+            continue;
+        };
+        let (id, px, pending) = (key.id, key.px, job.pending);
+        (inner.deliver)(match made {
+            Ok(picture) => ThumbEvent::Ready {
+                id,
+                px,
+                generation,
+                picture,
+                cached: false,
+                pending,
+            },
+            Err(error) => ThumbEvent::Failed {
+                id,
+                px,
+                generation,
+                error,
+                pending,
+            },
+        });
     }
 }
 
@@ -637,6 +633,27 @@ mod tests {
             ThumbEvent::Ready { .. } => panic!("a missing file decoded"),
         }
         drop(service);
+    }
+
+    #[test]
+    fn one_asked_for_again_while_it_is_made_lands_when_it_is_made() {
+        let _serial = test_serial();
+        let mut queues = Queues::new();
+        let (one, two) = (Key::new(1, 160), Key::new(2, 160));
+        assert!(queues.request(one, "1.jpg".into(), VISIBLE, 1));
+        assert!(queues.request(two, "2.jpg".into(), VISIBLE, 1));
+        assert_eq!(queues.pop().map(|job| job.key), Some(one));
+        // The wall moves a little, and wants both still.
+        assert!(!queues.request(one, "1.jpg".into(), VISIBLE, 2));
+        assert!(!queues.request(two, "2.jpg".into(), VISIBLE, 2));
+        queues.cancel_below(2);
+        assert_eq!(queues.finish(one), Some(2), "it does not wait behind the other");
+        assert_eq!(queues.pop().map(|job| job.key), Some(two));
+        // It moves on, and wants neither.
+        queues.cancel_below(3);
+        assert_eq!(queues.finish(two), None);
+        assert!(queues.pop().is_none());
+        assert!(queues.request(two, "2.jpg".into(), VISIBLE, 3), "it can come back");
     }
 
     #[test]
