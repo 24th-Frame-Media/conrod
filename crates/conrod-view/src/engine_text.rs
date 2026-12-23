@@ -11,8 +11,9 @@
 //!      "Skipped {path}", a count, or "bad.cr3: unsupported RAW";
 //!   3. unchanged text. Unknown never becomes blank.
 //!
-//! English is the source: for locale `en` every branch returns the English it
-//! was given, so the wording does not move.
+//! English is the source. For locale `en` a phrase comes back as it was given,
+//! but for the few patterns that say in the interface's words what the engine
+//! says in its own ("frames" are photos, "passes" are bursts).
 //!
 //! Port of `frontend/src/lib/engineText.mjs`.
 
@@ -46,7 +47,6 @@ const EXACT: &[&str] = &[
     "Resetting album",
     "Resetting library",
     "Clearing cache",
-    "Clearing automatic culls",
     "Sending verdicts to Lightroom",
     "Showing finished bursts",
     "Scoring taste",
@@ -69,10 +69,6 @@ const EXACT: &[&str] = &[
     // Fixed task details and errors.
     "Grouping similar vehicles",
     "Sorting vehicles into cars",
-    "Finding re-shot frames",
-    "Every frame already has a subject",
-    "No scanned frames to look at again",
-    "Waiting for the cull lane",
     "No subjects need identification",
     "No keepers need identification",
     "No type suggestion: the decision model gave no opinion",
@@ -330,6 +326,22 @@ const RULES: &[Rule] = &[
             ],
         ))
     }),
+    // Phrases the interface has its own words for.
+    (r"^Clearing automatic culls$", |_| {
+        Some(t("Taking back Conrod's rejects", None, None))
+    }),
+    (r"^Waiting for the cull lane$", |_| {
+        Some(t("Waiting for the scan", None, None))
+    }),
+    (r"^Finding re-shot frames$", |_| {
+        Some(t("Finding photos taken twice", None, None))
+    }),
+    (r"^Every frame already has a subject$", |_| {
+        Some(t("Every photo already has a subject", None, None))
+    }),
+    (r"^No scanned frames to look at again$", |_| {
+        Some(t("No photos to look at again", None, None))
+    }),
     // Counts in a fixed sentence.
     (r"^Removed ([0-9]+) files$", |c| {
         Some(tv("Removed {n} files", &[("n", same(&c[1]))]))
@@ -342,7 +354,7 @@ const RULES: &[Rule] = &[
     }),
     (r"^Looking at ([0-9]+) frames again for subjects$", |c| {
         Some(tv(
-            "Looking at {n} frames again for subjects",
+            "Looking at {n} photos again for subjects",
             &[("n", same(&c[1]))],
         ))
     }),
@@ -368,7 +380,7 @@ const RULES: &[Rule] = &[
         r"^Measuring ([0-9]+) frames inside the focus area \(off every detected subject\)$",
         |c| {
             Some(tv(
-                "Measuring {n} frames inside the focus area (off every detected subject)",
+                "Measuring {n} photos where the camera focused, beside every subject",
                 &[("n", same(&c[1]))],
             ))
         },
@@ -399,7 +411,7 @@ const RULES: &[Rule] = &[
         r"^([0-9]+) frames without a subject · a one-off 0.25 confidence and 2% box for this pass only$",
         |c| {
             Some(tv(
-            "{n} frames without a subject · a one-off 0.25 confidence and 2% box for this pass only",
+            "{n} photos without a subject, looked at again more closely",
             &[("n", same(&c[1]))],
         ))
         },
@@ -408,7 +420,7 @@ const RULES: &[Rule] = &[
         r"^Asked the ([0-9]+) sampled frames about this shoot$",
         |c| {
             Some(tv(
-                "Asked the {n} sampled frames about this shoot",
+                "Asked about this shoot with {n} of its photos",
                 &[("n", same(&c[1]))],
             ))
         },
@@ -423,7 +435,7 @@ const RULES: &[Rule] = &[
         r"^([0-9]+) cars from ([0-9]+) vehicles \(([0-9]+) looked at for the first time\), ([0-9]+) frames re-shot elsewhere$",
         |c| {
             Some(tv(
-            "{groups} cars from {vehicles} vehicles ({looked} looked at for the first time), {dupes} frames re-shot elsewhere",
+            "{vehicles} vehicles sorted into {groups} cars ({looked} looked at for the first time), {dupes} photos taken twice",
             &[
                 ("groups", c[1].to_string()),
                 ("vehicles", c[2].to_string()),
@@ -468,7 +480,7 @@ const RULES: &[Rule] = &[
         r"^Judged ([0-9]+) frames · ([0-9]+) moments found · ([0-9]+) keepers$",
         |c| {
             Some(tv(
-                "Judged {judged} frames · {found} moments found · {keepers} keepers",
+                "Judged {judged} photos · {found} moments found · {keepers} keepers",
                 &[
                     ("judged", c[1].to_string()),
                     ("found", c[2].to_string()),
@@ -481,7 +493,7 @@ const RULES: &[Rule] = &[
         r"^Picked ([0-9]+) keepers from ([0-9]+) frames across ([0-9]+) passes$",
         |c| {
             Some(tv(
-                "Picked {keepers} keepers from {frames} frames across {passes} passes",
+                "Picked {keepers} keepers from {frames} photos in {passes} bursts",
                 &[
                     ("keepers", c[1].to_string()),
                     ("frames", c[2].to_string()),
@@ -494,7 +506,7 @@ const RULES: &[Rule] = &[
         r"^([0-9]+) keepers from ([0-9]+) frames across ([0-9]+) passes$",
         |c| {
             Some(tv(
-                "{keepers} keepers from {frames} frames across {passes} passes",
+                "{keepers} keepers from {frames} photos in {passes} bursts",
                 &[
                     ("keepers", c[1].to_string()),
                     ("frames", c[2].to_string()),
@@ -520,7 +532,7 @@ const RULES: &[Rule] = &[
         r"^([0-9]+) scored · ([0-9]+) already had one · ([0-9]+) unreadable · ([0-9]+) ms/frame$",
         |c| {
             Some(tv(
-            "{scored} scored · {skipped} already had one · {unreadable} unreadable · {ms} ms/frame",
+            "{scored} scored · {skipped} already had one · {unreadable} unreadable · {ms} ms a photo",
             &[
                 ("scored", c[1].to_string()),
                 ("skipped", c[2].to_string()),
@@ -532,13 +544,13 @@ const RULES: &[Rule] = &[
     ),
     (r"^([0-9]+) frames scored, ([0-9]+) ms/frame$", |c| {
         Some(tv(
-            "{scored} frames scored, {ms} ms/frame",
+            "{scored} photos scored, {ms} ms a photo",
             &[("scored", c[1].to_string()), ("ms", c[2].to_string())],
         ))
     }),
     (r"^([0-9]+) scored · ([0-9]+) ms/frame$", |c| {
         Some(tv(
-            "{scored} scored · {ms} ms/frame",
+            "{scored} scored · {ms} ms a photo",
             &[("scored", c[1].to_string()), ("ms", c[2].to_string())],
         ))
     }),
@@ -559,7 +571,7 @@ const RULES: &[Rule] = &[
         r"^([0-9]+) measured · ([0-9]+) skipped · ([0-9]+) failed · ([0-9]+) ms/frame$",
         |c| {
             Some(tv(
-                "{measured} measured · {skipped} skipped · {failed} failed · {ms} ms/frame",
+                "{measured} measured · {skipped} skipped · {failed} failed · {ms} ms a photo",
                 &[
                     ("measured", c[1].to_string()),
                     ("skipped", c[2].to_string()),
@@ -841,12 +853,33 @@ mod tests {
             "Importing 3 of 10",
             "Removed 4 files",
             "Reading 120 photos",
-            "Looking at 40 frames again for subjects",
             "Comparing bursts 2/7",
             "Reading focus points: 30/42 RAW, 18 with a focus point",
         ];
         for line in lines {
             assert_eq!(engine_text_str(line), line, "{line}");
+        }
+    }
+
+    #[test]
+    fn the_engines_frames_and_passes_are_photos_and_bursts_on_screen() {
+        reset();
+        for (engine, screen) in [
+            (
+                "Looking at 40 frames again for subjects",
+                "Looking at 40 photos again for subjects",
+            ),
+            (
+                "Every frame already has a subject",
+                "Every photo already has a subject",
+            ),
+            (
+                "Picked 12 keepers from 300 frames across 41 passes",
+                "Picked 12 keepers from 300 photos in 41 bursts",
+            ),
+            ("300 frames scored, 12 ms/frame", "300 photos scored, 12 ms a photo"),
+        ] {
+            assert_eq!(engine_text_str(engine), screen);
         }
     }
 

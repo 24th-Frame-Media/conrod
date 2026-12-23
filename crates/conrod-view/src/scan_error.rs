@@ -175,7 +175,7 @@ pub fn classify_scan_error(raw: &str, root: &str, label: &str) -> ScanErrorWords
             None,
         ),
         ScanErrorKind::ModelFailed => t(
-            "Conrod could not load what it needs to read frames. Check the downloads in Library, Setup, then press Resume. Nothing already measured is lost.",
+            "Conrod could not load what it needs to read photos. Check the downloads in Library, Setup, then press Resume. Nothing already measured is lost.",
             None,
             None,
         ),

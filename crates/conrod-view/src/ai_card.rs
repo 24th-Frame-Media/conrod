@@ -43,7 +43,7 @@ pub static HELPERS: [Helper; 6] = [
     Helper {
         id: "sharpness",
         title: "Checks sharpness",
-        desc: "Flags soft photos and helps choose the sharpest frame in a burst.",
+        desc: "Flags soft photos and helps choose the sharpest one in a burst.",
         keys: &["use_quality_score"],
         capability: None,
     },
@@ -71,7 +71,7 @@ pub static HELPERS: [Helper; 6] = [
     Helper {
         id: "moments",
         title: "Spots moments",
-        desc: "Finds things like tyre smoke, a kiss or the peak of a jump, to help choose between sharp frames.",
+        desc: "Finds things like tyre smoke, a kiss or the peak of a jump, to help choose between sharp photos.",
         keys: &[],
         capability: Some("decision"),
     },

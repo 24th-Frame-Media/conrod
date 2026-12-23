@@ -40,11 +40,11 @@ fn labels(stage: &str) -> Option<Labels> {
 
 fn hint(stage: &str) -> Option<&'static str> {
     Some(match stage {
-        "detect" => tx("Look for subjects in every frame again; your reads, stars and marks stay"),
+        "detect" => tx("Look for subjects in every photo again; your reads, stars and marks stay"),
         "rate" => tx("Re-measure sharpness from the pixels; a hand star is never lowered"),
         "identify" => tx("Read numbers, plates and details on the new subjects only"),
-        "moments" => tx("Ask the judge about each keeper frame again, then choose the keepers"),
-        "pick" => tx("Choose the best frame of each burst again; a hand pick always wins"),
+        "moments" => tx("Look at each keeper for a moment again, then choose the keepers"),
+        "pick" => tx("Choose the best photo of each burst again; a hand pick always wins"),
         _ => return None,
     })
 }
@@ -225,14 +225,14 @@ mod tests {
                 "moments",
                 Some("Judged 214 frames · 3 moments found · 12 keepers")
             ),
-            "Judged 214 frames · 3 moments found · 12 keepers"
+            "Judged 214 photos · 3 moments found · 12 keepers"
         );
         assert_eq!(
             rerun_done_text(
                 "pick",
                 Some("Picked 40 keepers from 214 frames across 60 passes")
             ),
-            "Picked 40 keepers from 214 frames across 60 passes"
+            "Picked 40 keepers from 214 photos in 60 bursts"
         );
         assert_eq!(
             rerun_done_text("identify", Some("Picking keepers")),

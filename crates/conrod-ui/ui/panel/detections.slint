@@ -814,7 +814,7 @@ component DetectionCard inherits Rectangle {
                         }
                         if root.data.bystander: Badge {
                             text: @tr("Background");
-                            tip: @tr("Another subject in the frame; the camera did not focus on it, so it is never rated, picked or read.");
+                            tip: @tr("Another subject in the photo; the camera did not focus on it, so it is never rated, picked or read.");
                             clicked => { DetectionsState.select(root.data.id); }
                         }
                         if root.data.cull != "": Badge {
@@ -972,7 +972,7 @@ export component DetectionsPanel inherits Rectangle {
                         padding: Theme.space-5;
                         Text {
                             text: root.empty-message != "" ? root.empty-message
-                                : DetectionsState.total == 0 ? @tr("No detections in this frame")
+                                : DetectionsState.total == 0 ? @tr("Nothing found in this photo")
                                 : @tr("No detections in this category");
                             color: Theme.text-muted;
                             font-size: Theme.font-xs;

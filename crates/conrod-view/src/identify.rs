@@ -1,5 +1,5 @@
-//! Which subjects identification reads (the suggested keeper of each burst, or
-//! everything) and the counts behind its labels.
+//! Which subjects identification reads: the suggested keeper of each burst, or
+//! everything. `album_tally` counts them.
 //!
 //! Port of `frontend/src/lib/identify.mjs`.
 //!
@@ -34,7 +34,7 @@ pub const IDENTIFY_SCOPE_OPTIONS: [IdentifyScopeOption; 2] = [
     IdentifyScopeOption {
         id: "everything",
         label: "Everything",
-        hint: "Every subject, including frames you have not kept.",
+        hint: "Every subject, including photos you have not kept.",
     },
 ];
 
@@ -264,7 +264,7 @@ mod tests {
         );
         assert_eq!(
             IDENTIFY_SCOPE_OPTIONS[1].hint,
-            "Every subject, including frames you have not kept."
+            "Every subject, including photos you have not kept."
         );
         assert_eq!(identify_scope_label(Some("everything")), "Everything");
         assert_eq!(

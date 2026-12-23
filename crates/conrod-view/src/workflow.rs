@@ -22,17 +22,17 @@ pub const WORKFLOW_OPTIONS: [WorkflowOption; 3] = [
     WorkflowOption {
         id: "both",
         label: "Identify + cull",
-        hint: "Rate and reject soft frames, then read numbers, plates and vehicle data on the keepers.",
+        hint: "Rate the photos and reject soft ones, then read numbers, plates and vehicle data on the keepers.",
     },
     WorkflowOption {
         id: "cull",
         label: "Cull only",
-        hint: "Rate and reject soft frames. Nothing is identified.",
+        hint: "Rate the photos and reject soft ones. Nothing is identified.",
     },
     WorkflowOption {
         id: "identify",
         label: "Identify only",
-        hint: "Keep every photo and identify all subjects. No automatic culls.",
+        hint: "Keep every photo and identify all subjects. Nothing is rejected for you.",
     },
 ];
 
@@ -64,7 +64,7 @@ pub fn workflow_hint(value: Option<&str>, vehicles: bool) -> String {
     let mode = workflow_mode_of(value);
     if mode == "both" && !vehicles {
         return t(
-            "Rate and reject soft frames, then read the names, numbers and details Conrod can see on the keepers.",
+            "Rate the photos and reject soft ones, then read the names, numbers and details Conrod can see on the keepers.",
             None,
             None,
         );

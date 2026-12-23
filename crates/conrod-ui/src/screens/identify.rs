@@ -1596,7 +1596,7 @@ fn apply(
     };
     let sentence = if phase == "done" {
         let done_step = if judged_frames > 0 {
-            translate("All frames judged")
+            translate("All photos judged")
         } else {
             t(
                 "All {subjects} named",
@@ -1753,8 +1753,8 @@ fn apply(
                 };
                 if judged_frames > 0 {
                     conrod_view::i18n::tn(
-                        "1 frame judged in {time}",
-                        "{n} frames judged in {time}",
+                        "1 photo judged in {time}",
+                        "{n} photos judged in {time}",
                         judged_frames as f64,
                         Some(&[
                             ("n", conrod_view::i18n::fmt_number(judged_frames as f64)),
@@ -1782,8 +1782,8 @@ fn apply(
                             &[("percent", judged_pct.to_string())]
                         ),
                         conrod_view::i18n::tn(
-                            "1 frame judged",
-                            "{n} frames judged",
+                            "1 photo judged",
+                            "{n} photos judged",
                             judged_frames as f64,
                             Some(&[("n", conrod_view::i18n::fmt_number(judged_frames as f64))]),
                             None,

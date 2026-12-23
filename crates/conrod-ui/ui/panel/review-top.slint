@@ -1083,7 +1083,7 @@ export component ReviewTop inherits Rectangle {
                 y: (parent.height - self.height) / 2;
                 width: self.preferred-width;
                 words: @tr("Shoot");
-                tip: @tr("Shoot settings, culling options, resets and statistics");
+                tip: @tr("Settings, statistics and resets of this album");
                 live: ReviewTopState.open-menu == "manage";
                 clicked => {
                     root.open-id("manage", ReviewTopState.open-menu != "manage");

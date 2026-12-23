@@ -38,7 +38,7 @@ pub fn apply_line(input: &ApplyLineInput) -> String {
     match input.status.as_deref() {
         Some("done") => t("{what} applied to the files", Some(&[("what", what)]), None),
         Some("done_errors") => t(
-            "{what} are applied when the frames that failed are read",
+            "{what} are applied when the photos that failed are read",
             Some(&[("what", what)]),
             None,
         ),
@@ -80,7 +80,7 @@ mod tests {
                 status: Some("done_errors".to_string()),
                 pick_label: Some("Purple".to_string()),
             }),
-            "Stars and Purple picks are applied when the frames that failed are read"
+            "Stars and Purple picks are applied when the photos that failed are read"
         );
         assert_eq!(
             apply_line(&ApplyLineInput {

@@ -123,7 +123,7 @@ pub fn frame_flaw(frame: &Frame) -> Option<String> {
 /// One plain sentence for a frame's own fault.
 pub fn flaw_words(flaw: &str) -> Option<String> {
     match flaw {
-        "blurred" => Some(t("Nothing in this frame is in focus.", None, None)),
+        "blurred" => Some(t("Nothing in this photo is in focus.", None, None)),
         "overexposed" => Some(t(
             "Blown out: the highlights are clipped beyond recovery.",
             None,
@@ -654,7 +654,7 @@ pub fn cull_words(reason: &str, name: &str, detection: &Detection, frame: &Frame
     let name = capitalised(name);
     if r.contains("edge") || r.contains("cut off") {
         return t(
-            "{name} is cut off at the frame edge.",
+            "{name} is cut off at the edge of the photo.",
             Some(&[("name", name)]),
             None,
         );
@@ -670,7 +670,7 @@ pub fn cull_words(reason: &str, name: &str, detection: &Detection, frame: &Frame
 /// kept or set aside.
 pub fn why_note(frame: &Frame, dets: &[Detection], burst_size: usize) -> Option<String> {
     if frame.rejected != 0 {
-        return Some(t("You rejected this frame.", None, None));
+        return Some(t("You rejected this photo.", None, None));
     }
     if let Some(flaw) = frame_flaw(frame) {
         return flaw_words(&flaw);
@@ -712,11 +712,11 @@ pub fn why_note(frame: &Frame, dets: &[Detection], burst_size: usize) -> Option<
         }
         return Some(match main {
             Some(main) => t(
-                "No sharp photo in this frame: {name}.",
+                "No sharp subject in this photo: {name}.",
                 Some(&[("name", subject_name(main))]),
                 None,
             ),
-            None => t("Nothing in this frame is sharp enough.", None, None),
+            None => t("Nothing in this photo is sharp enough.", None, None),
         });
     }
     let Some(main) = main else {
@@ -1001,7 +1001,7 @@ fn facts_for(frame: &Frame, dets: &[Detection], burst_size: usize) -> ReviewFram
             Some(if frame.rejected != 0 {
                 "Rejected · not used to learn your taste".to_string()
             } else {
-                "Culled · not used to learn your taste".to_string()
+                "Rejected · not used to learn your taste".to_string()
             })
         } else {
             None
@@ -1930,7 +1930,7 @@ mod tests {
         };
         assert_eq!(
             why_note(&rejected, &[], 1).as_deref(),
-            Some("You rejected this frame.")
+            Some("You rejected this photo.")
         );
 
         let kept = Frame {
@@ -2776,7 +2776,7 @@ mod tests {
         assert!(frame_excluded(&blurred, &[]));
         assert_eq!(
             flaw_words("blurred").as_deref(),
-            Some("Nothing in this frame is in focus.")
+            Some("Nothing in this photo is in focus.")
         );
         assert_eq!(
             frame_flaw(&Frame {

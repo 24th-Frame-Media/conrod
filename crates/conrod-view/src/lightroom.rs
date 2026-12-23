@@ -44,30 +44,30 @@ pub fn percent_label(percent: Option<f64>) -> Option<String> {
     Some(format!("{}%", whole.clamp(0.0, 100.0).round() as i64))
 }
 
-/// "58 frames for Lightroom · package bathurst-1000-1763600000, waiting for the plugin".
+/// "58 photos for Lightroom · package bathurst-1000-1763600000, waiting for the plugin".
 pub fn lightroom_export_line(result: Option<&LightroomExport>) -> String {
     let photos_ = result.map(|r| r.photos as f64);
     match text(result.map(|r| r.package.as_str())) {
         None => t(
-            "{frames} frames for Lightroom, waiting for the plugin",
+            "{frames} photos for Lightroom, waiting for the plugin",
             Some(&[("frames", count(photos_))]),
             None,
         ),
         Some(package) => t(
-            "{frames} frames for Lightroom · package {package}, waiting for the plugin",
+            "{frames} photos for Lightroom · package {package}, waiting for the plugin",
             Some(&[("frames", count(photos_)), ("package", package)]),
             None,
         ),
     }
 }
 
-/// The import's counts: "58 matched · 6 unmatched · 11 frames with no catalog entry".
+/// The import's counts: "58 matched · 6 unmatched · 11 photos with no catalog entry".
 pub fn lightroom_import_line(result: Option<&LightroomImport>) -> String {
     let missing = num(result.map(|r| r.missing as f64)).unwrap_or(0.0);
     let frames = format!(
         "{} {} with no catalog entry",
         count(Some(missing)),
-        if missing == 1.0 { "frame" } else { "frames" }
+        if missing == 1.0 { "photo" } else { "photos" }
     );
     t(
         "{matched} matched · {unmatched} unmatched · {frames}",
@@ -333,15 +333,15 @@ mod tests {
     fn the_export_result_says_how_many_frames_went_and_which_package_waits() {
         assert_eq!(
             lightroom_export_line(Some(&export("bathurst-1000-1763600000", 64))),
-            "64 frames for Lightroom · package bathurst-1000-1763600000, waiting for the plugin"
+            "64 photos for Lightroom · package bathurst-1000-1763600000, waiting for the plugin"
         );
         assert_eq!(
             lightroom_export_line(Some(&export("", 1))),
-            "1 frames for Lightroom, waiting for the plugin"
+            "1 photos for Lightroom, waiting for the plugin"
         );
         assert_eq!(
             lightroom_export_line(None),
-            "0 frames for Lightroom, waiting for the plugin"
+            "0 photos for Lightroom, waiting for the plugin"
         );
     }
 
@@ -350,11 +350,11 @@ mod tests {
         let result = import(58, 6, 11, Some(72.0));
         assert_eq!(
             lightroom_import_line(Some(&result)),
-            "58 matched · 6 unmatched · 11 frames with no catalog entry"
+            "58 matched · 6 unmatched · 11 photos with no catalog entry"
         );
         assert_eq!(
             lightroom_import_line(Some(&import(58, 6, 1, Some(72.0)))),
-            "58 matched · 6 unmatched · 1 frame with no catalog entry"
+            "58 matched · 6 unmatched · 1 photo with no catalog entry"
         );
         assert_eq!(
             lightroom_import_percent(Some(&result)).as_deref(),
@@ -366,7 +366,7 @@ mod tests {
         );
         assert_eq!(
             lightroom_import_line(None),
-            "0 matched · 0 unmatched · 0 frames with no catalog entry"
+            "0 matched · 0 unmatched · 0 photos with no catalog entry"
         );
     }
 

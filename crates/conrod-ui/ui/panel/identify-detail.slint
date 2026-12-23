@@ -1232,9 +1232,9 @@ export component DeciderLaneCard inherits Rectangle {
         HorizontalLayout {
             width: 100%;
             spacing: Theme.space-2;
-            DeciderCounter { label: @tr("Frames"); value: IdentifyDetailState.decider-frames; horizontal-stretch: 1; }
+            DeciderCounter { label: @tr("Photos"); value: IdentifyDetailState.decider-frames; horizontal-stretch: 1; }
             DeciderCounter { label: @tr("Failed"); value: IdentifyDetailState.decider-failed; bad: IdentifyDetailState.decider-failed-bad; horizontal-stretch: 1; }
-            DeciderCounter { label: @tr("Per frame"); value: IdentifyDetailState.decider-per-frame; horizontal-stretch: 1; }
+            DeciderCounter { label: @tr("Per photo"); value: IdentifyDetailState.decider-per-frame; horizontal-stretch: 1; }
             DeciderCounter { label: @tr("GPU slots"); value: IdentifyDetailState.decider-gpu; horizontal-stretch: 1; }
         }
 
@@ -1282,7 +1282,7 @@ export component DeciderLaneCard inherits Rectangle {
                 }
                 if IdentifyDetailState.decider-last-failed: Text {
                     width: 100%;
-                    text: @tr("The last frame failed; the scan went on without it.");
+                    text: @tr("The last photo failed; the scan went on without it.");
                     color: Theme.warn-red;
                     font-size: Theme.font-xs;
                     wrap: word-wrap;

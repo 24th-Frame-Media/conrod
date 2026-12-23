@@ -154,7 +154,7 @@ pub fn decider_node(
         "Moments".to_string()
     };
     let frames = if answered > 0 || busy {
-        format!("{} frames", crate::i18n::fmt_number(answered as f64))
+        format!("{} photos", crate::i18n::fmt_number(answered as f64))
     } else {
         String::new()
     };
@@ -425,7 +425,7 @@ mod tests {
             (busy.off, busy.state, busy.sub.as_str()),
             (false, "active", "Moments")
         );
-        assert!(busy.meta.contains("12 frames"));
+        assert!(busy.meta.contains("12 photos"));
         assert!(busy.meta.contains("1 failed"));
         assert!(!busy.meta.contains("int8") && !busy.meta.contains("int4"));
         assert!(busy.meta.contains("340 ms"));
@@ -439,7 +439,7 @@ mod tests {
             None,
         );
         assert_eq!((finished.state, finished.sub.as_str()), ("done", "Moments"));
-        assert!(finished.meta.contains("40 frames"));
+        assert!(finished.meta.contains("40 photos"));
         assert!(finished.meta.contains("1.3 s"));
         assert_eq!(busy.filter, Some("decider"));
     }
@@ -726,8 +726,8 @@ mod tests {
         assert_eq!(node.label, "Decider");
         assert_eq!(node.sub, "Is a wheel off the ground?");
         assert_eq!(node.state, "active");
-        assert!(node.meta.contains("12 frames"));
-        assert!(node.meta.contains("340 ms/frame"));
+        assert!(node.meta.contains("12 photos"));
+        assert!(node.meta.contains("340 ms/photo"));
         assert_eq!(
             nodes.iter().map(|n| n.number.clone()).collect::<Vec<_>>(),
             ["01", "02", "03", "04", "05", "06", "07"]
@@ -765,7 +765,7 @@ mod tests {
             None,
         );
         assert_eq!(answered[3].state, "done");
-        assert!(answered[3].meta.contains("30 frames"));
+        assert!(answered[3].meta.contains("30 photos"));
         assert!(answered[3].meta.contains("yes 91%"));
         // Off: the node is dimmed and says why, never empty.
         let off = identify_nodes(

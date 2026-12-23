@@ -4593,7 +4593,7 @@ mod tests {
             effective.user_defaults.get("people").is_none(),
             "the unknown type's switch is not copied into the album"
         );
-        // The profile's blur level applies where the sheet chose none.
+        // The level chosen for all shoot types applies where the sheet chose none.
         assert_eq!(effective.effective_blur(), "strict");
 
         // The profile changes; the existing album does not.
@@ -4605,7 +4605,7 @@ mod tests {
             .unwrap();
         let effective = crate::operations::settings(&desktop, job).unwrap();
         assert!(effective.lanes().animals, "{:?}", effective.user_defaults);
-        // A new album follows the new profile; a sheet choice beats the profile's blur.
+        // A new album follows the new profile; a sheet choice beats the general level.
         let job2 = scan(&second, json!({"blurStrictness": "lenient"}));
         let effective = crate::operations::settings(&desktop, job2).unwrap();
         assert!(!effective.lanes().animals);

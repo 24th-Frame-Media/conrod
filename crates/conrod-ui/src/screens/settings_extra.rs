@@ -387,7 +387,7 @@ fn ask(app: &App, ctl: &Rc<RefCell<Extra>>, what: &str) {
     );
     state.set_confirm_text(
         if all {
-            one("All albums, keeper stacks and review markers will be removed. Known vehicles, learned focus models and original photo files will remain untouched.")
+            one("All albums go, with their bursts, keepers and marks. Known vehicles, learned focus models and your photo files stay.")
         } else {
             one("Cached previews and temporary files will be purged. High-resolution previews are re-created whenever you inspect photos.")
         }

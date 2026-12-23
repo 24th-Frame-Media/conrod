@@ -576,16 +576,16 @@ export component InspectorPanel inherits Rectangle {
                             }
                             if InspectorState.moments-none: Text {
                                 horizontal-stretch: 1;
-                                text: @tr("None in this frame");
+                                text: @tr("None in this photo");
                                 color: Theme.text-dim;
                                 font-size: Theme.font-xs;
                                 horizontal-alignment: right;
                                 vertical-alignment: center;
-                                accessible-label: @tr("Moments were judged; none were found in this frame.");
+                                accessible-label: @tr("Moments were judged; none were found in this photo.");
                             }
                         }
                         if InspectorState.moments-unjudged: Text {
-                            text: @tr("Moments have not been judged for this frame.");
+                            text: @tr("Moments have not been judged for this photo.");
                             color: Theme.text-muted;
                             font-size: Theme.font-xs;
                             wrap: word-wrap;
@@ -713,7 +713,7 @@ export component InspectorPanel inherits Rectangle {
                                 wrap: word-wrap;
                             }
                             TipArea {
-                                words: @tr("Learned taste: ranks this frame against its burst. A sort signal, not a keeper.");
+                                words: @tr("Learned taste: ranks this photo against its burst. It only sorts; it never picks the keeper.");
                             }
                         }
                         if InspectorState.path != "": path-box := Rectangle {
@@ -832,15 +832,15 @@ export component InspectorPanel inherits Rectangle {
                         alignment: start;
                         spacing: Theme.space-2;
                         Button {
-                            text: @tr("Keep this, cull the rest");
+                            text: @tr("Keep this, reject the rest");
                             kind: ButtonKind.ghost;
-                            tip: @tr("Keep this photo and cull the rest of the burst (B)");
+                            tip: @tr("Keep this photo and reject the rest of the burst (B)");
                             clicked => { InspectorState.burst-keep-clicked(); }
                         }
                         Button {
-                            text: @tr("Cull burst");
+                            text: @tr("Reject burst");
                             kind: ButtonKind.danger;
-                            tip: @tr("Cull the whole burst (Shift+B)");
+                            tip: @tr("Reject the whole burst (Shift+B)");
                             clicked => { InspectorState.burst-cull-clicked(); }
                         }
                     }

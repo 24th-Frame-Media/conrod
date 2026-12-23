@@ -94,8 +94,8 @@ struct Draft {
 }
 
 impl Draft {
-    /// The summary with this draft's own policy switches applied, the way the
-    /// engine resolves them (React's `usePresetPolicy` without user defaults).
+    /// The summary with the photographer's defaults for the shoot type and this
+    /// draft's own policy switches applied, the way the engine resolves them.
     fn recompute(&mut self) {
         self.summary = apply_overrides(
             &default_summary(Some(&self.shoot)),
@@ -1175,8 +1175,8 @@ mod tests {
             "Album name",
             "Shoot type",
             "Workflow",
-            "Read",
-            "Strictness",
+            "Identify",
+            "Blur strictness",
             "Write ratings and picks to XMP as it scans",
             "Browse…",
             "Cancel",
@@ -1254,17 +1254,17 @@ mod tests {
         assert_eq!(state.get_workflow(), 0);
         assert_eq!(
             state.get_workflow_hint(),
-            "Rate and reject soft frames, then read numbers, plates and vehicle data on the keepers."
+            "Rate the photos and reject soft ones, then read numbers, plates and vehicle data on the keepers."
         );
         state.invoke_workflow_picked(1);
         assert_eq!(
             state.get_workflow_hint(),
-            "Rate and reject soft frames. Nothing is identified."
+            "Rate the photos and reject soft ones. Nothing is identified."
         );
         state.invoke_workflow_picked(2);
         assert_eq!(
             state.get_workflow_hint(),
-            "Keep every photo and identify all subjects. No automatic culls."
+            "Keep every photo and identify all subjects. Nothing is rejected for you."
         );
 
         assert_eq!(state.get_read(), 0);
@@ -1275,7 +1275,7 @@ mod tests {
         state.invoke_read_picked(1);
         assert_eq!(
             state.get_read_hint(),
-            "Every subject, including frames you have not kept."
+            "Every subject, including photos you have not kept."
         );
     }
 
@@ -1283,17 +1283,17 @@ mod tests {
     fn the_strictness_slider_prints_the_reason_for_the_stop_that_is_on() {
         let app = page(true, None);
         let state = app.global::<ImportState>();
-        // The mock's settings say moderate, the usual choice.
+        // Nobody chose a level: the slider stands where the scan will.
         assert_eq!(state.get_strictness(), 2);
         assert_eq!(
             state.get_strictness_hint(),
-            "Suits long lenses and heat haze. The usual choice."
+            "Suits long lenses and heat haze. The usual choice. Set by the shoot type."
         );
         assert_eq!(state.get_strictness_labels().row_count(), 4);
         state.invoke_strictness_picked(0);
         assert_eq!(
             state.get_strictness_hint(),
-            "Stars need visibly crisp edges. For track and race work."
+            "Only clearly blurred photos count as soft."
         );
     }
 
@@ -1443,7 +1443,7 @@ mod tests {
         for label in [
             "Include subfolders",
             "Burst gap",
-            "Stack photos",
+            "Group photos into bursts",
             "Sensitivity",
             "Pause",
             "Keep pans together",
@@ -1472,7 +1472,7 @@ mod tests {
         assert_eq!(state.get_burst_gap(), 2.0);
 
         assert!(state.get_grouping_stacks());
-        click_label(&app, "Stack photos");
+        click_label(&app, "Group photos into bursts");
         assert!(!state.get_grouping_stacks());
         state.invoke_grouping_stacks_toggled(true);
         state.invoke_grouping_sensitivity_picked(3);
@@ -1494,7 +1494,7 @@ mod tests {
         // window, so the whole body is on it: the stacked fields made the
         // sheet taller than the test window, and Stack photos fell below.
         tall(&app);
-        for label in ["Include subfolders", "Burst gap", "Stack photos"] {
+        for label in ["Include subfolders", "Burst gap", "Group photos into bursts"] {
             assert!(at(&app, label).is_some(), "no control named {label}");
         }
     }
@@ -1505,7 +1505,7 @@ mod tests {
         tall(&app);
         let state = app.global::<ImportState>();
         assert!(!state.get_policy_open());
-        assert!(state.get_policy_line().contains("read race numbers"));
+        assert!(state.get_policy_line().contains("race numbers"));
 
         click_label(&app, "Change");
         assert!(state.get_policy_open());

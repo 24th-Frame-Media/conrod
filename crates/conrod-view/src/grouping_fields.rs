@@ -1,10 +1,10 @@
 //! The stacking choices: how a shoot's frames become bursts and stacks.
 //!
 //! Port of the non-visual half of `frontend/src/components/GroupingFields.tsx`:
-//! the five choices, their defaults, the sensitivity words and hints, the pause
-//! bounds, and the six keys the album's settings take. The same answers feed the
-//! Shoot settings sheet (L44a) and the Import sheet's advanced block (L46b), so
-//! one sheet cannot drift from the other.
+//! the five choices, their defaults, the pause bounds, and the six keys the
+//! album's settings take. The same answers feed the Shoot settings sheet (L44a)
+//! and the Import sheet's advanced block (L46b), so one sheet cannot drift from
+//! the other. The words are on the control (`shoot-settings-grouping.slint`).
 
 use serde_json::{Map, Value};
 

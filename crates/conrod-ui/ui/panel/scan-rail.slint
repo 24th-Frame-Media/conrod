@@ -421,7 +421,7 @@ export component ScanRail inherits Rectangle {
     drop-shadow-blur: root.lifted ? 24px : 0px;
     drop-shadow-color: root.lifted ? #00000090 : transparent;
     accessible-role: groupbox;
-    accessible-label: @tr("Steps");
+    accessible-label: @tr("Steps of the scan");
     if root.lifted: TouchArea {
         scroll-event(e) => { return accept; }
     }

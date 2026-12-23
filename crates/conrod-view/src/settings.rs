@@ -369,7 +369,7 @@ pub static FIELDS: [Field; 66] = [
             kind: FieldKind::Segmented,
             album: false,
             unit: None,
-            hint: Some("How much softness to accept before a photo is rated soft or culled. Moderate suits long-lens and heat-haze shots; strict flags any softness."),
+            hint: Some("How much softness to accept before a photo is rated soft or rejected. Each shoot type has its own level; pick one here to use it for all of them."),
             options: &[],
         },
         &BLUR_OPTIONS,
@@ -406,15 +406,15 @@ pub static FIELDS: [Field; 66] = [
     ),
     field(
         "cull_blurred",
-        "Cull blurred frames",
+        "Reject blurred photos",
         FieldKind::Toggle,
-        Some("Marked as culled. Nothing is deleted."),
+        Some("Marked as rejected. No file is deleted."),
     ),
     field(
         "cull_exposure",
-        "Cull blown or crushed frames",
+        "Reject blown or crushed photos",
         FieldKind::Toggle,
-        Some("Photos blown out or crushed to black beyond what a raw file can recover are marked as culled. Nothing is deleted. Night, stage and high-key shoots are exempt."),
+        Some("Photos blown out or crushed to black beyond what a raw file can recover are marked as rejected. No file is deleted. Night, stage and high-key shoots are exempt."),
     ),
     album(field(
         "scan_profile",
@@ -559,7 +559,7 @@ pub static FIELDS: [Field; 66] = [
         "moments_vlm_fallback",
         "Use the vision model if no moment service answers",
         FieldKind::Toggle,
-        Some("When every moment service fails, let the vision model judge the frame. Its readings stay unverified."),
+        Some("When every moment service fails, let the vision model judge the photo. Its readings stay unverified."),
     ),
     field(
         "use_vlm",
@@ -719,7 +719,7 @@ pub static FIELDS: [Field; 66] = [
             "pick_label",
             "Keeper / pick colour",
             FieldKind::Segmented,
-            Some("Colour label for kept and suggested-pick frames. None leaves the colour label alone."),
+            Some("Colour label for keepers, yours and suggested. None leaves the colour label alone."),
         ),
         &PICK_LABEL_OPTIONS,
     ),
@@ -728,7 +728,7 @@ pub static FIELDS: [Field; 66] = [
             "high_star_label",
             "4–5 stars colour",
             FieldKind::Segmented,
-            Some("Colour label for 4–5 star frames. None leaves the colour label alone."),
+            Some("Colour label for 4–5 star photos. None leaves the colour label alone."),
         ),
         &PICK_LABEL_OPTIONS,
     ),
@@ -737,7 +737,7 @@ pub static FIELDS: [Field; 66] = [
             "mid_star_label",
             "3 stars colour",
             FieldKind::Segmented,
-            Some("Colour label for 3 star frames. None leaves the colour label alone."),
+            Some("Colour label for 3 star photos. None leaves the colour label alone."),
         ),
         &PICK_LABEL_OPTIONS,
     ),
@@ -746,7 +746,7 @@ pub static FIELDS: [Field; 66] = [
             "low_star_label",
             "1–2 stars / rejected colour",
             FieldKind::Segmented,
-            Some("Colour label for 1–2 star and rejected frames. None leaves the colour label alone."),
+            Some("Colour label for 1–2 star and rejected photos. None leaves the colour label alone."),
         ),
         &PICK_LABEL_OPTIONS,
     ),
@@ -808,7 +808,7 @@ pub static SECTIONS: [Section; 15] = [
         "culling",
         "culling",
         "Culling",
-        "How soft a frame may be before it is rated soft or culled.",
+        "How soft a photo may be before it is rated soft or rejected.",
         &[
             "blur_strictness",
             "burst_gap",
@@ -882,7 +882,7 @@ pub static SECTIONS: [Section; 15] = [
         "moments-tuning",
         "identification",
         "Moment confidence",
-        "How sure a moment must be before it is shown as sure or can make a frame a stronger pick.",
+        "How sure a moment must be before it is shown as sure or can make a photo a stronger pick.",
         &["moments_threshold"],
     )),
     section(
@@ -1205,7 +1205,7 @@ pub const STRICTNESS_HINTS: [(&str, &str); 4] = [
         "moderate",
         "Suits long lenses and heat haze. The usual choice.",
     ),
-    ("lenient", "Only clearly blurred frames count as soft."),
+    ("lenient", "Only clearly blurred photos count as soft."),
 ];
 
 /// The four stops a slider offers, in order: the strictest first.
@@ -1396,7 +1396,7 @@ mod tests {
         );
         assert_eq!(
             strictness_hint(Some("lenient")),
-            "Only clearly blurred frames count as soft."
+            "Only clearly blurred photos count as soft."
         );
         assert_eq!(
             strictness_hint(None),
@@ -1532,7 +1532,7 @@ mod tests {
     #[test]
     fn dirty_state_is_per_key_per_tab_and_compares_lists_deeply() {
         let saved = map(json!({
-            "blur_strictness": "moderate", "burst_gap": 1.5, "include_cars": true,
+            "blur_strictness": "lenient", "burst_gap": 1.5, "include_cars": true,
             "vlm_services": [{ "id": "a" }],
         }));
         assert!(dirty_keys(&saved, &saved).is_empty());

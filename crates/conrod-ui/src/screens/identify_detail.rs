@@ -616,7 +616,7 @@ fn fill_decider(app: &App, decider: Option<&DeciderLive>, paused: bool) {
         } else if live.state == "loading" {
             translate("Loading the model onto the GPU…")
         } else {
-            translate("Waiting for a frame…")
+            translate("Waiting for a photo…")
         })
         .into(),
     );
@@ -632,11 +632,11 @@ fn fill_decider(app: &App, decider: Option<&DeciderLive>, paused: bool) {
     state.set_decider_row_rate(
         (match live.avg_ms {
             Some(ms) if ms > 0.0 => t(
-                "{time} / frame",
+                "{time} / photo",
                 Some(&[("time", ms_words(Some(ms)))]),
                 None,
             ),
-            _ => translate("no frame yet"),
+            _ => translate("no photo yet"),
         })
         .into(),
     );
@@ -644,8 +644,8 @@ fn fill_decider(app: &App, decider: Option<&DeciderLive>, paused: bool) {
         Some(last) => match last.says.first() {
             Some(said) => format!("{}: {} {}", said.text, said.label, percent(said.p)),
             None => tn(
-                "{n} frame judged",
-                "{n} frames judged",
+                "{n} photo judged",
+                "{n} photos judged",
                 live.done as f64,
                 Some(&[("n", fmt_number(live.done as f64))]),
                 None,
@@ -730,7 +730,7 @@ fn fill_decider(app: &App, decider: Option<&DeciderLive>, paused: bool) {
         } else if busy {
             translate("Deciding…")
         } else {
-            translate("Waiting for the first frame…")
+            translate("Waiting for the first photo…")
         })
         .into(),
     );

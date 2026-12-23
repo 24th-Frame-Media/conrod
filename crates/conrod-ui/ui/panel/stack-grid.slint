@@ -296,7 +296,7 @@ component StackExpanded inherits Rectangle {
             notes: StacksState.strip-notes;
             selected: StacksState.strip-selected;
             item-width: StacksState.strip-item-width;
-            label: @tr("Burst frames, in shooting order");
+            label: @tr("Photos of this burst, in shooting order");
             frame-selected(i) => { root.pressed(); StacksState.frame-selected(i); }
             frame-opened(i) => { StacksState.frame-opened(i); }
             frame-decided(i, keep) => { root.pressed(); StacksState.strip-decided(i, keep); }
@@ -307,7 +307,7 @@ component StackExpanded inherits Rectangle {
             height: Theme.scrollbar-band;
             width: 100%;
             fades: false;
-            label: @tr("Burst frames scroll");
+            label: @tr("Burst scroll");
             scroll: strip.scroll-at;
             max: strip.content-width - root.room;
             scroll-to(to) => { strip.scroll-to(to); }
@@ -466,7 +466,7 @@ export component StackGrid inherits Rectangle {
         x: parent.width - self.width;
         width: Theme.scrollbar-band;
         height: parent.height;
-        label: @tr("Stack grid scroll");
+        label: @tr("Burst wall scroll");
         scroll: StacksState.scroll;
         max: StacksState.max-scroll;
         awake <=> StacksState.bar-awake;

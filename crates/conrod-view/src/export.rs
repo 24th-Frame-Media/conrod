@@ -54,7 +54,7 @@ pub fn export_line(summary: &ExportSummary) -> String {
 /// What the writer actually does with each kind of frame, in one line.
 pub fn export_rule() -> String {
     t(
-        "Keepers get their stars and a Pick. Rejected frames are marked Reject. Undecided frames keep their measured stars and colour label.",
+        "Keepers get their stars and a Pick. Rejected photos are marked Reject. Undecided photos keep their measured stars and colour label.",
         None,
         None,
     )
@@ -128,7 +128,7 @@ mod tests {
     #[test]
     fn the_sheet_says_what_happens_to_undecided_frames() {
         __reset_for_tests();
-        assert!(export_rule().contains("Undecided frames keep their measured stars"));
+        assert!(export_rule().contains("Undecided photos keep their measured stars"));
         assert!(!export_rule().contains("skipped"));
     }
 }

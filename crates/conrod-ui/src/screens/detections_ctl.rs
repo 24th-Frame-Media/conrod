@@ -1943,7 +1943,7 @@ mod tests {
         app.global::<AppState>().set_page("detections".into());
         install_review(&app, Review::default(), None, None, None);
         settle(&app);
-        assert!(at(&app, "No detections in this frame").is_some());
+        assert!(at(&app, "Nothing found in this photo").is_some());
     }
 
     #[test]

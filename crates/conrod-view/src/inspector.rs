@@ -293,9 +293,9 @@ pub fn detail_rows(frame: Option<&Frame>, all_frames: &[Frame]) -> Vec<DetailRow
             .max(1),
     };
     let burst = if burst_size < 2 {
-        t("Single frame", None, None)
+        t("Single photo", None, None)
     } else {
-        t("{n} frames", Some(&[("n", burst_size.to_string())]), None)
+        t("{n} photos", Some(&[("n", burst_size.to_string())]), None)
     };
     rows.push(DetailRow {
         label: tx("Burst").to_string(),
@@ -619,15 +619,15 @@ mod tests {
         assert_eq!(rows[0].value, "6000 × 4000");
         assert_eq!(rows[1].value, "0.500");
         // A burst key no other frame shares is a single frame.
-        assert_eq!(rows[2].value, "Single frame");
+        assert_eq!(rows[2].value, "Single photo");
         assert!(rows.iter().any(|row| row.label == "File size"));
         assert!(!rows.iter().any(|row| row.label == "Camera"));
         let rows = detail_rows(Some(&frame), &[frame.clone(), frame.clone()]);
-        assert_eq!(rows[2].value, "2 frames");
+        assert_eq!(rows[2].value, "2 photos");
         let bare = detail_rows(Some(&Frame::default()), &[]);
         assert_eq!(bare[0].value, "—");
         assert_eq!(bare[1].value, "—");
-        assert_eq!(bare[2].value, "Single frame");
+        assert_eq!(bare[2].value, "Single photo");
         assert!(detail_rows(None, &[]).is_empty());
     }
 }

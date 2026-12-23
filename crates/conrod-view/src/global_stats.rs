@@ -72,7 +72,7 @@ pub fn global_tiles(stats: Option<&GlobalStats>) -> Vec<crate::shot_stats::Stats
     }
     tiles.push(StatsTile {
         key: "frames".to_string(),
-        label: tx("Frames").to_string(),
+        label: tx("Photos").to_string(),
         value: fmt_number(frames as f64),
         sub: (!frame_sub.is_empty()).then(|| frame_sub.join(" · ")),
     });
@@ -112,7 +112,7 @@ pub fn global_tiles(stats: Option<&GlobalStats>) -> Vec<crate::shot_stats::Stats
     if let Some(keepers) = stats.keepers {
         let mut sub = Vec::new();
         if let Some(kept) = keeper_rate(Some(stats)) {
-            sub.push(format!("{kept}% of frames kept"));
+            sub.push(format!("{kept}% of photos kept"));
         }
         if let Some(rejected) = stats.rejected.filter(|rejected| *rejected > 0) {
             sub.push(format!("{} rejected", fmt_number(rejected as f64)));
@@ -398,7 +398,7 @@ mod tests {
                 .iter()
                 .map(|tile| tile.label.as_str())
                 .collect::<Vec<_>>(),
-            ["Frames", "Time shooting", "Hit rate", "Keepers"]
+            ["Photos", "Time shooting", "Hit rate", "Keepers"]
         );
         assert_eq!(tiles[0].value, "23,456");
         assert_eq!(tiles[0].sub.as_deref(), Some("3 albums · 120 hidden"));
@@ -421,7 +421,7 @@ mod tests {
         assert_eq!(tiles[3].value, "1,022");
         assert_eq!(
             tiles[3].sub.as_deref(),
-            Some("4% of frames kept · 3 rejected")
+            Some("4% of photos kept · 3 rejected")
         );
     }
 
@@ -501,7 +501,7 @@ mod tests {
             }))[3]
                 .sub
                 .as_deref(),
-            Some("4% of frames kept")
+            Some("4% of photos kept")
         );
     }
 

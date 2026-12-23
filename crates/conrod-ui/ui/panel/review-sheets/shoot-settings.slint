@@ -11,8 +11,8 @@
 // blur stops, and `grouping_fields` for the stacking body. The tree only lays
 // those strings out; it decides nothing on its own.
 //
-// The stacking controls live in `shoot-settings-grouping.slint` (L44 owns them;
-// L46's import sheet imports the same component).
+// `src/screens/shoot_settings.rs` keeps the draft and says every sentence; the
+// tree only lays them out.
 
 import { Theme } from "../../theme.slint";
 import {
@@ -54,7 +54,7 @@ export struct PolicyGroupView {
 export global ShootSettingsState {
     in-out property <bool> open: false;
 
-    /// The lede: "Customize processing for “<album>”".
+    /// The lede: which album the sheet is about.
     in-out property <string> lede: "";
 
     /// The shoot type: ids, the words shown, and the chosen index.
@@ -116,7 +116,7 @@ export global ShootSettingsState {
 
     /// The footer: whether a save is in flight, and why the last one failed.
     in-out property <bool> saving: false;
-    in-out property <string> save-label: @tr("Save Shoot Settings");
+    in-out property <string> save-label: @tr("Save");
     in-out property <string> save-error: "";
 
     /// The last command the sheet sent the engine, for a test and the dev slot.

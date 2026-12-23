@@ -2735,7 +2735,7 @@ mod tests {
         let check_last = || {
             settle();
             assert_eq!(state.get_strip_selected(), 3);
-            let strip = ElementHandle::find_by_accessible_label(&app, "Burst frames, in shooting order")
+            let strip = ElementHandle::find_by_accessible_label(&app, "Photos of this burst, in shooting order")
                 .next()
                 .expect("open strip");
             let frame = ElementHandle::find_by_accessible_label(&app, "Frame 4")
@@ -2831,7 +2831,7 @@ mod tests {
                 assert_eq!(state.get_selected_id(), selected);
                 let strip = ElementHandle::find_by_accessible_label(
                     &app,
-                    "Burst frames, in shooting order",
+                    "Photos of this burst, in shooting order",
                 )
                 .next()
                 .expect("open burst");

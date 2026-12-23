@@ -47,7 +47,7 @@ pub static VEHICLE_FIELDS: SubjectFields = SubjectFields {
     removed_done: "All vehicle identifications removed.",
     action: "Dust, tyre smoke, spray, airborne, flames, sparks, contact and wheel lift, only when clearly visible.",
     group: "Group vehicles by visual likeness",
-    link: "Link identical vehicles across passes and burst stacks.",
+    link: "Link identical vehicles across passes and bursts.",
 };
 
 /// Every other shoot: plain words that claim no make, plate or tyre smoke.
@@ -64,7 +64,7 @@ pub static GENERIC_FIELDS: SubjectFields = SubjectFields {
     removed_done: "All identifications removed.",
     action: "Visible action and atmosphere, such as dust or spray, only when clearly visible.",
     group: "Group subjects by visual likeness",
-    link: "Link the same subject across passes and burst stacks.",
+    link: "Link the same subject across passes and bursts.",
 };
 
 pub static VEHICLES: SubjectWords = SubjectWords {

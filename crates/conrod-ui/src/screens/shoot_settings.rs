@@ -10,14 +10,14 @@
 //! strictness changed, stopping at the first failure and saying exactly what
 //! did and did not save.
 //!
-//! Every sentence and every decision comes from the ported conrod-view modules:
+//! Every sentence and every decision comes from the conrod-view modules:
 //! `wizard` for the shoot-type list (the presets the backend still offers),
-//! `preset_policy` for the summary, the row rules and the notes, `vision` and
-//! `subjects` for the album's own words, `identify` for the scope hints,
-//! `moments` for the confidence, `settings` for the blur stops,
-//! `grouping_fields` for the stacking choices, and `shoot_save` for the save's
-//! order and its failure sentence. This module keeps the draft the sheet edits
-//! and turns it into the commands React sent.
+//! `preset_policy` for the summary, the row rules and the notes, `import_sheet`
+//! for the sentence about them, `vision` and `subjects` for the album's own
+//! words, `identify` for the scope hints, `moments` for the confidence,
+//! `settings` for the blur stops, `grouping_fields` for the stacking choices,
+//! and `shoot_save` for the save's order and its failure sentence. This module
+//! keeps the draft the sheet edits and turns it into the engine's commands.
 
 use std::cell::RefCell;
 use std::collections::BTreeSet;
@@ -91,9 +91,9 @@ struct Draft {
 }
 
 impl Draft {
-    /// The photographer's defaults the policy asks about: an album's own copy
-    /// counts only while the shoot type is the one it opened with, exactly as
-    /// React's `user={profile === initialProfile ? userDefaults : undefined}`.
+    /// The photographer's defaults the policy asks about: the album's own copy
+    /// for the shoot type it has, and what Settings says for another one, which
+    /// is what the engine gives the album with it.
     fn user(&self) -> Value {
         if self.profile == self.initial.profile {
             Value::Object(self.initial.user_defaults.clone())
@@ -214,7 +214,7 @@ impl ShootCtl {
 
         state.set_lede(
             t(
-                "Customize processing for “{album}”",
+                "What Conrod does with “{album}”",
                 Some(&[("album", draft.album.clone())]),
                 None,
             )
@@ -324,7 +324,7 @@ impl ShootCtl {
         let label = if draft.saving {
             t("Saving…", None, None)
         } else {
-            t("Save Shoot Settings", None, None)
+            t("Save", None, None)
         };
         state.set_save_label(label.into());
         state.set_save_error(draft.error.clone().into());
@@ -711,7 +711,7 @@ impl ShootCtl {
         steps
     }
 
-    /// `Save Shoot Settings`: run the plan off the window's thread, then show
+    /// Save: run the plan off the window's thread, then show
     /// the outcome there. The sheet stays open with every edit intact when a
     /// step fails.
     fn save(ctl: &Rc<ShootCtl>) {
@@ -1149,7 +1149,7 @@ mod tests {
             "Anchor on the focus area",
             "Cancel",
             "Close",
-            "Save Shoot Settings",
+            "Save",
         ] {
             assert!(at(&app, label).is_some(), "no control named {label}");
         }
@@ -1287,7 +1287,7 @@ mod tests {
         state.invoke_scope_picked(1);
         assert_eq!(
             state.get_scope_hint(),
-            "Every subject, including frames you have not kept."
+            "Every subject, including photos you have not kept."
         );
     }
 
@@ -1318,7 +1318,7 @@ mod tests {
         let app = page(true);
         let state = app.global::<ShootSettingsState>();
         assert!(state.get_grouping_stacks());
-        click_label(&app, "Stack photos");
+        click_label(&app, "Group photos into bursts");
         assert!(!state.get_grouping_stacks());
         let boxed =
             i_slint_backend_testing::ElementHandle::find_by_accessible_label(&app, "Stack photos")
@@ -1440,7 +1440,7 @@ mod tests {
         let state = app.global::<ShootSettingsState>();
         assert_eq!(
             state.get_save_error(),
-            "Regroup stacks could not be saved: the library is open in another window. Already saved: Shoot settings."
+            "Regroup bursts could not be saved: the library is open in another window. Already saved: Shoot settings."
         );
         assert!(!state.get_saving());
         assert!(

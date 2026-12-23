@@ -284,18 +284,18 @@ fn the_burst_strip_omits_empty_headings_and_reserves_a_bar_only_for_overflow() {
     // its first row is the toolbar, then the strip after a single 8 px gap.
     let actions = find("Keep only this").expect("stack actions");
     assert!((actions.absolute_position().y - 52.0).abs() < 0.5);
-    let strip = find("Burst frames, in shooting order").expect("burst strip");
+    let strip = find("Photos of this burst, in shooting order").expect("burst strip");
     assert!((strip.absolute_position().y - 88.0).abs() < 0.5);
-    assert!(find("Burst frames scroll").is_none(), "both frames fit");
+    assert!(find("Burst scroll").is_none(), "both frames fit");
 
     stacks.set_strip_item_width(190.0);
     fill(6);
-    assert!(find("Burst frames scroll").is_none(), "six narrow cards fit");
+    assert!(find("Burst scroll").is_none(), "six narrow cards fit");
     stacks.set_strip_item_width(300.0);
     stacks.set_expanded_height(340.0);
     fill(6);
-    let strip = find("Burst frames, in shooting order").expect("overflowing strip");
-    let bar = find("Burst frames scroll").expect("horizontal bar at rest");
+    let strip = find("Photos of this burst, in shooting order").expect("overflowing strip");
+    let bar = find("Burst scroll").expect("horizontal bar at rest");
     assert!(bar.absolute_position().y >= strip.absolute_position().y + strip.size().height);
     assert!((bar.size().width - strip.size().width).abs() < 0.5);
     assert!(bar.size().height > 0.0);

@@ -1161,7 +1161,7 @@ impl InspectorCtl {
 
         // Photo: framing chips.
         let framing_tip = t(
-            "Composition: measured framing, balance, background and leading lines. Nothing is culled.",
+            "Composition: measured framing, balance, background and leading lines. Nothing is rejected for it.",
             None,
             None,
         );
@@ -1308,8 +1308,8 @@ impl InspectorCtl {
                 .filter(|other| state.keepers.contains(&other.id))
                 .count();
             let mut head = tn(
-                "1 frame",
-                "{n} frames",
+                "1 photo",
+                "{n} photos",
                 count as f64,
                 Some(&[("n", count.to_string())]),
                 None,
@@ -1950,7 +1950,7 @@ mod tests {
         assert_eq!(rows.row_data(0).unwrap().label.as_str(), "Size");
         assert_eq!(rows.row_data(0).unwrap().value.as_str(), "6000 × 4000");
         assert_eq!(rows.row_data(1).unwrap().value.as_str(), "0.500");
-        assert_eq!(rows.row_data(2).unwrap().value.as_str(), "5 frames");
+        assert_eq!(rows.row_data(2).unwrap().value.as_str(), "5 photos");
         assert_eq!(ui.get_classifier_line().as_str(), "");
     }
 
@@ -2015,7 +2015,7 @@ mod tests {
         }
         follow_marks([(&shown, dets.as_slice())]);
         assert!(ui.get_reject_on());
-        assert_eq!(ui.get_why().as_str(), "You rejected this frame.");
+        assert_eq!(ui.get_why().as_str(), "You rejected this photo.");
     }
 
     #[test]
@@ -2047,7 +2047,7 @@ mod tests {
         assert_eq!(ctl.frame(1).unwrap().rejected, 0);
 
         assert!(ui.get_burst_shown());
-        assert_eq!(ui.get_burst_head().as_str(), "5 frames · No keeper");
+        assert_eq!(ui.get_burst_head().as_str(), "5 photos · No keeper");
         assert!(ui.get_burst_actions_shown());
         let rows = ui.get_burst_frames();
         assert_eq!(rows.row_count(), 5);
@@ -2058,7 +2058,7 @@ mod tests {
         ui.invoke_burst_keep_clicked();
         assert_eq!(ctl.frame(1).unwrap().picked, 1);
         assert_eq!(ctl.frame(2).unwrap().rejected, 1);
-        assert_eq!(ui.get_burst_head().as_str(), "5 frames · 1 keeper");
+        assert_eq!(ui.get_burst_head().as_str(), "5 photos · 1 keeper");
 
         ui.invoke_burst_frame_picked(3);
         assert_eq!(ctl.state().selected, 3);

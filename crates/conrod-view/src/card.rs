@@ -203,8 +203,8 @@ pub fn reason_word(cull: &str) -> String {
     clause.to_string()
 }
 
-/// Why a burst has no keeper, for its second line: "every frame soft" when none
-/// is sharp enough, or "every frame <reason>" when the engine gave all the same
+/// Why a burst has no keeper, for its second line: "every photo soft" when none
+/// is sharp enough, or "every photo <reason>" when the engine gave all the same
 /// reason; empty when there is nothing to add.
 pub fn no_keeper_reason(reasons: &[Option<String>], soft: bool) -> String {
     let words: Vec<String> = reasons
@@ -222,7 +222,7 @@ pub fn no_keeper_reason(reasons: &[Option<String>], soft: bool) -> String {
     } else {
         return String::new();
     };
-    t("every frame {reason}", Some(&[("reason", reason)]), None)
+    t("every photo {reason}", Some(&[("reason", reason)]), None)
 }
 
 /// The clock time of a frame (UTC, "10:14:02"); `None` without an epoch.
@@ -350,7 +350,7 @@ mod tests {
     fn a_long_burst_shows_seven_dots_and_the_rest_as_plus_n() {
         let made = dots(&frames("...p........"), false);
         assert_eq!(made.dots.len(), DOT_WINDOW);
-        assert_eq!(made.more, 5, "12 frames, 7 drawn");
+        assert_eq!(made.more, 5, "12 photos, 7 drawn");
         assert_eq!(
             made.dots[3],
             Dot::Pick,
@@ -423,7 +423,7 @@ mod tests {
 
     #[test]
     fn a_reason_is_its_first_clause_cut_short_and_a_plain_cull_names_none() {
-        assert_eq!(reason_word("Culled · not used to learn your taste"), "");
+        assert_eq!(reason_word("Rejected · not used to learn your taste"), "");
         assert_eq!(reason_word("Manually rejected"), "");
         assert_eq!(reason_word("overexposed · rating 0.30"), "overexposed");
         assert_eq!(
@@ -437,15 +437,15 @@ mod tests {
         let blur = Some("Motion blur".to_string());
         assert_eq!(
             no_keeper_reason(&[blur.clone(), blur.clone()], false),
-            "every frame soft"
+            "every photo soft"
         );
-        assert_eq!(no_keeper_reason(&[None, None], true), "every frame soft");
+        assert_eq!(no_keeper_reason(&[None, None], true), "every photo soft");
         assert_eq!(
             no_keeper_reason(
                 &[Some("Overexposed".into()), Some("Overexposed".into())],
                 false
             ),
-            "every frame overexposed"
+            "every photo overexposed"
         );
         assert_eq!(no_keeper_reason(&[None, blur], false), "");
     }

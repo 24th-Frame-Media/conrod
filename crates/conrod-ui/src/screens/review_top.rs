@@ -300,8 +300,8 @@ fn undecided(frame: &ReviewFrame, facts: &HashMap<i64, ReviewFrameFacts>) -> boo
 
 // ---- the primary action ---------------------------------------------------
 
-/// The five states, in React's order (`Review.tsx:838-864`). The last field is
-/// whether the button may be pressed.
+/// The main button: what it does, its words, its tip, and whether it can be
+/// pressed.
 fn primary_of(state: &State) -> (Primary, String, String, bool) {
     let workflow = workflow_of(state);
     let scope = scope_of(state);
@@ -343,7 +343,7 @@ fn primary_of(state: &State) -> (Primary, String, String, bool) {
             )
         } else if scope == "everything" {
             t(
-                "Read {fields} on every subject, culled frames included",
+                "Read {fields} on every subject, rejects included",
                 Some(&[("fields", t(subject.fields.read_data, None, None))]),
                 None,
             )
@@ -541,7 +541,7 @@ fn step_items(state: &State, operations: &[String]) -> Vec<ReviewMenuRow> {
         if new_to_read > 0 {
             rows.push(item(
                 "identify_new",
-                t("Identify new only", None, None),
+                t("Read the new ones", None, None),
                 "",
                 "",
                 true,
@@ -551,7 +551,7 @@ fn step_items(state: &State, operations: &[String]) -> Vec<ReviewMenuRow> {
         rows.push(item(
             "skip_new",
             t("Skip", None, None),
-            t("Keep what is on disk as it stands", None, None),
+            t("Reads nothing; what was read so far stays as it is", None, None),
             "",
             true,
             false,
@@ -657,7 +657,7 @@ fn action_items(state: &State) -> Vec<ReviewMenuRow> {
         let n = pending(state);
         rows.push(item(
             "cull",
-            t("Suggest culls", None, None),
+            t("Suggest keepers", None, None),
             t(
                 "Check sharpness and keepers again for the photos not yet decided",
                 None,
@@ -689,7 +689,7 @@ fn action_items(state: &State) -> Vec<ReviewMenuRow> {
             "identify_everything",
             identify_action_label(Some("everything"), everything as f64),
             t(
-                "Read every subject, culled frames included; bystanders skipped",
+                "Read every subject, rejects included; bystanders skipped",
                 None,
                 None,
             ),
@@ -705,7 +705,7 @@ fn action_items(state: &State) -> Vec<ReviewMenuRow> {
             "skip_identify",
             t("Skip identify", None, None),
             t(
-                "Accept what is on disk as it stands and go to Review; nothing is read",
+                "Accepts what was found as it stands; nothing is read",
                 None,
                 None,
             ),
@@ -799,7 +799,7 @@ fn manage_items(state: &State) -> Vec<ReviewMenuRow> {
         item(
             "stats",
             t("Album statistics…", None, None),
-            t("Frames, gear, exposure and quality", None, None),
+            t("Photos, gear, exposure and quality", None, None),
             "",
             true,
             false,
@@ -817,13 +817,13 @@ fn manage_items(state: &State) -> Vec<ReviewMenuRow> {
             false,
         ),
         divider(),
-        header(t("Culling", None, None)),
+        header(t("While you review", None, None)),
         choice(
             "check",
             "toggle_auto_advance",
             t("Auto-advance after P and X", None, None),
             t(
-                "P goes to the next burst, X to the next undecided frame",
+                "P goes to the next burst, X to the next undecided photo",
                 None,
                 None,
             ),
@@ -832,9 +832,9 @@ fn manage_items(state: &State) -> Vec<ReviewMenuRow> {
         choice(
             "check",
             "toggle_cross_stacks",
-            t("Arrow keys continue into the next stack", None, None),
+            t("Arrow keys continue into the next burst", None, None),
             t(
-                "→ on a stack’s last frame opens the next stack; ← on its first goes back",
+                "→ on a burst’s last photo opens the next burst; ← on its first goes back",
                 None,
                 None,
             ),
@@ -1514,7 +1514,7 @@ impl ReviewCtl {
                         t("Remove all identifications?", None, None),
                         t("Remove identifications", None, None),
                         t(
-                            "This removes all {fields} detected or assigned in this album. Original photograph files and photo ratings remain untouched.",
+                            "This removes all {fields} read or typed in this album. Your photos and their stars are not touched.",
                             Some(&[("fields", subject_removed)]),
                             None,
                         ),
@@ -1529,7 +1529,7 @@ impl ReviewCtl {
                     _ => (
                         t("Reset this album?", None, None),
                         t("Hold to reset album", None, None),
-                        t("This puts this album back to the moment it was created. It deletes, here only: every measurement and cull verdict; every star, pick and reject; every identification (numbers, plates, names); the autofocus reads and the grouping. It keeps the album and its settings, ready to scan again. Your photos and XMP sidecars are never touched.", None, None),
+                        t("The album goes back to how it was before its first scan. Every measurement, star, pick, reject and identification in it is deleted, yours too. The album and its settings stay, ready to scan again. Your photos and their XMP files are not touched.", None, None),
                         "hold",
                     ),
                 };
@@ -2105,7 +2105,7 @@ mod tests {
     }
 
     /// An album whose two frames the scan has not measured: React offers
-    /// "Suggest culls (2)" and no reading at all.
+    /// "Suggest keepers (2)" and no reading at all.
     fn culling_album() -> Review {
         Review {
             frames: vec![frame(1, "pending"), frame(2, "pending")],
@@ -2227,7 +2227,7 @@ mod tests {
         let (app, _engine, _ctl) = bar(culling_album());
         assert_eq!(
             app.global::<ReviewTopState>().get_primary(),
-            "Suggest culls (2)"
+            "Suggest keepers (2)"
         );
 
         let (app, _engine, _ctl) = bar(read_album());

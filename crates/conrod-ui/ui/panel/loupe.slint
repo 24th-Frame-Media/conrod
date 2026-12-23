@@ -651,7 +651,7 @@ export component LoupePage inherits Rectangle {
         x: Theme.space-3;
         y: stage.y + stage.height / 2 - self.height / 2;
         icon: @image-url("../icons/chevron-left.svg");
-        label: @tr("Previous frame");
+        label: @tr("Previous photo");
         active: false;
         opacity: LoupeState.idle ? 0 : 1;
         animate opacity { duration: 150ms; }
@@ -661,7 +661,7 @@ export component LoupePage inherits Rectangle {
         x: parent.width - self.width - Theme.space-3;
         y: stage.y + stage.height / 2 - self.height / 2;
         icon: @image-url("../icons/chevron-right.svg");
-        label: @tr("Next frame");
+        label: @tr("Next photo");
         opacity: LoupeState.idle ? 0 : 1;
         animate opacity { duration: 150ms; }
         clicked => { LoupeState.step-frame(1); }

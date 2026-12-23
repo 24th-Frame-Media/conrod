@@ -459,7 +459,7 @@ mod tests {
         ctl.sync_send_label(&state);
         assert_eq!(state.get_send_label(), SharedString::from("Send again"));
         assert!(
-            state.get_sent_line().contains("frames for Lightroom"),
+            state.get_sent_line().contains("photos for Lightroom"),
             "{}",
             state.get_sent_line()
         );

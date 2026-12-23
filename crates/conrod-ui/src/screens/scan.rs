@@ -1035,7 +1035,7 @@ mod tests {
     #[test]
     fn a_notice_offers_what_its_state_needs() {
         for (state, title, acts) in [
-            ("queued", "Number 2 in line", vec!["Take it out of the line"]),
+            ("queued", "Number 2 in line", vec!["Remove from queue"]),
             ("stopped", "This scan was stopped", vec!["Resume", "Open Review"]),
             ("done", "Ready to review", vec!["Open Review"]),
             ("error", "The disk is full", vec!["Resume", "Open Review"]),
@@ -1058,7 +1058,7 @@ mod tests {
         app.global::<Shell>().set_job(3);
         look(&app);
         assert_eq!(app.global::<ScanState>().get_notice_title(), "Number 2 in line");
-        click(&app, "Take it out of the line");
+        click(&app, "Remove from queue");
         assert_eq!(engine.sent("unqueue"), json!({ "jobId": 3 }));
     }
 

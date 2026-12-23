@@ -477,7 +477,7 @@ pub fn notice(
                     None => t("Waiting its turn", None, None),
                 },
                 note: t("It starts when the scans before it are done.", None, None),
-                acts: vec![act("unqueue", "Take it out of the line", false)],
+                acts: vec![act("unqueue", "Remove from queue", false)],
             }
         }
         JobStatus::Stopped => {

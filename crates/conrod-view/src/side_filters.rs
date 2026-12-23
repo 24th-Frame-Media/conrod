@@ -18,8 +18,8 @@ pub struct ShowOption {
 /// The photo views, in the order the Show section lists them. `needsLook` is
 /// only offered where there are cars to read. Keepers, Undecided and Rejected
 /// are a partition of the album: a frame is in exactly one of them. Keepers
-/// includes the engine's suggested burst picks, as its label says, so Undecided
-/// does not count those again.
+/// includes the engine's suggested burst picks, so Undecided does not count
+/// those again.
 pub const SHOW_VIEWS: [ShowOption; 5] = [
     ShowOption {
         id: "all",
@@ -28,23 +28,23 @@ pub const SHOW_VIEWS: [ShowOption; 5] = [
     },
     ShowOption {
         id: "keepers",
-        label: "Keepers (incl. suggested)",
-        hint: "Photos you kept, plus the engine's suggested pick in each burst. Undecided does not count either.",
+        label: "Keepers",
+        hint: "Photos you kept, and Conrod's pick of each burst",
     },
     ShowOption {
         id: "undecided",
         label: "Undecided",
-        hint: "No keeper, suggested pick or rejection yet",
+        hint: "Not kept, picked or rejected yet",
     },
     ShowOption {
         id: "rejected",
         label: "Rejected",
-        hint: "Photos you rejected, or the engine culled",
+        hint: "Photos you or Conrod rejected",
     },
     ShowOption {
         id: "top3",
         label: "Top 3 per burst",
-        hint: "The three best-ranked frames of every burst",
+        hint: "The three best-ranked photos of every burst",
     },
 ];
 

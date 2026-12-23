@@ -225,8 +225,8 @@ export global ImportState {
     in-out property <string> shoot-hint: "";
     /// The collapsed "what this shoot type does" sentence, from the policy.
     in-out property <string> policy-line: "";
-    /// The policy body behind Change/Hide: its title, its headings, and the
-    /// sentence under them.
+    /// The policy body behind Change/Hide: its headings, and the sentence
+    /// under them.
     in-out property <bool> policy-open: false;
     in-out property <string> policy-title: "";
     in-out property <[PolicyGroupView]> policy-groups: [];
@@ -318,9 +318,9 @@ export global ImportState {
     callback stepped(int);
 }
 
-/// The Import sheet: an honest promise, the folder and its album name, the
-/// shoot type and what it does, then the workflow, what identification reads
-/// and how picky the culling is; the footer never scrolls away.
+/// The Import sheet: the folder and its album name, the shoot type and what it
+/// does, the workflow, what identification reads, how picky the culling is and
+/// what is written into the files; the footer never scrolls away.
 export component ImportSheet inherits Rectangle {
     width: 100%;
     height: 100%;
@@ -579,7 +579,7 @@ export component ImportSheet inherits Rectangle {
                 label: @tr("Read");
                 Select {
                     horizontal-stretch: 1;
-                    label: @tr("Read");
+                    label: @tr("Identify");
                     options: ImportState.read-labels;
                     labels: ImportState.read-labels;
                     current <=> ImportState.read;
@@ -618,8 +618,8 @@ export component ImportSheet inherits Rectangle {
             }
         }
 
-        // ── Advanced (L46b) ────────────────────────────────────────────
-        // React's `<details>`: closed until asked for, a hairline above it.
+        // ── Advanced ───────────────────────────────────────────────────
+        // Closed until asked for, a hairline above it.
         VerticalLayout {
             spacing: 0px;
             padding-top: Theme.space-3;

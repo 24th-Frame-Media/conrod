@@ -1024,7 +1024,7 @@ mod tests {
         let app = page();
         let state = app.global::<SettingsState>();
         assert!(!state.get_dirty());
-        click_on(&app, "Cull blurred frames");
+        click_on(&app, "Reject blurred photos");
         assert!(state.get_dirty());
         assert_eq!(state.get_changed_count(), 1);
         assert!(state.get_save_words().contains("1 unsaved change"));
@@ -1064,7 +1064,7 @@ mod tests {
     fn save_settles_the_bar_with_no_engine() {
         let app = page();
         let state = app.global::<SettingsState>();
-        click_on(&app, "Cull blurred frames");
+        click_on(&app, "Reject blurred photos");
         assert!(state.get_dirty());
         click_on(&app, "Save changes");
         assert!(!state.get_dirty());
@@ -1082,7 +1082,7 @@ mod tests {
         // because there is nothing to save.
         click_on(&app, "Save changes");
         assert!(!state.get_dirty());
-        click_on(&app, "Cull blurred frames");
+        click_on(&app, "Reject blurred photos");
         assert!(state.get_dirty());
         assert_eq!(button_enabled(&app, "Save changes"), Some(true));
         assert_eq!(button_enabled(&app, "Discard"), Some(true));

@@ -194,7 +194,7 @@ pub fn lift_note(
         String::new()
     } else {
         t(
-            "This makes the frame a stronger pick: {reasons}",
+            "This makes the photo a stronger pick: {reasons}",
             Some(&[("reasons", bits.join(", "))]),
             None,
         )
@@ -308,7 +308,7 @@ mod tests {
     fn the_lift_is_explained_and_only_with_ranking_on() {
         assert_eq!(
             lift_note(Some(stored()), wedding(), Some(0.85), true),
-            "This makes the frame a stronger pick: first kiss, peak of the burst"
+            "This makes the photo a stronger pick: first kiss, peak of the burst"
         );
         assert_eq!(lift_note(Some(stored()), wedding(), Some(0.85), false), "");
         assert_eq!(
@@ -328,7 +328,7 @@ mod tests {
                 Some(0.85),
                 true
             ),
-            "This makes the frame a stronger pick: tyre smoke"
+            "This makes the photo a stronger pick: tyre smoke"
         );
         // The strongest tag is the one named.
         assert_eq!(
@@ -338,7 +338,7 @@ mod tests {
                 Some(0.85),
                 true
             ),
-            "This makes the frame a stronger pick: first kiss"
+            "This makes the photo a stronger pick: first kiss"
         );
     }
 
@@ -358,7 +358,7 @@ mod tests {
         assert_eq!(
             lift_note(Some(car_frame), car_meet, Some(0.85), true),
             format!(
-                "This makes the frame a stronger pick: {}",
+                "This makes the photo a stronger pick: {}",
                 bike.label.to_lowercase()
             )
         );
@@ -371,7 +371,7 @@ mod tests {
         assert_eq!(
             lift_note(Some(mixed), car_meet, Some(0.85), true),
             format!(
-                "This makes the frame a stronger pick: {}",
+                "This makes the photo a stronger pick: {}",
                 engine.label.to_lowercase()
             )
         );

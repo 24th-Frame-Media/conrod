@@ -559,7 +559,7 @@ pub fn card_view(job: &Job, opts: &CardOptions) -> CardView {
                         "Stopped at {percent}% · {frames} left",
                         Some(&[
                             ("percent", percent.to_string()),
-                            ("frames", plural(left, "frame")),
+                            ("frames", plural(left, "photo")),
                         ]),
                         None,
                     )
@@ -629,7 +629,7 @@ pub fn card_view(job: &Job, opts: &CardOptions) -> CardView {
                 tone: "ready".to_string(),
             },
             Primary {
-                label: t("Suggest culls", None, None),
+                label: t("Suggest keepers", None, None),
                 action: "resume".to_string(),
                 hint: String::new(),
             },
@@ -716,7 +716,7 @@ pub fn error_banner(label: &str, kind: &str) -> String {
             None,
         ),
         "exiftool_missing" => t(
-            "ExifTool was not found, so focus points cannot be read. Cull will use the sharpest subject instead.",
+            "ExifTool was not found, so focus points cannot be read. Conrod goes by the sharpest subject instead.",
             None,
             None,
         ),
@@ -1124,7 +1124,7 @@ mod tests {
                 tone: "ready".into()
             }
         );
-        assert_eq!(idx.primary.label, "Suggest culls");
+        assert_eq!(idx.primary.label, "Suggest keepers");
         assert_eq!(idx.primary.action, "resume");
 
         let live = card_view(
@@ -1215,7 +1215,7 @@ mod tests {
         assert_eq!(
             s.chip,
             Chip {
-                text: "Stopped at 35% · 222 frames left".into(),
+                text: "Stopped at 35% · 222 photos left".into(),
                 tone: "warn".into()
             }
         );

@@ -212,7 +212,7 @@ static EVENT_CHOICES: [Choice; 11] = [
     Choice {
         id: "concert",
         title: "Concerts",
-        hint: "Stage light, dark frames are fine",
+        hint: "Stage light, dark photos are fine",
     },
     Choice {
         id: "sport-field",
@@ -290,7 +290,7 @@ static MIXED_CHOICES: [Choice; 9] = [
     Choice {
         id: "property-report",
         title: "Condition report",
-        hint: "Every detail, nothing culled for taste",
+        hint: "Every detail, nothing rejected for taste",
     },
 ];
 

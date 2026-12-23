@@ -195,7 +195,7 @@ pub fn vram_view(identify_vram: Option<&Value>) -> VramView {
         show_warning,
         warning,
         serial_explanation: t(
-            "Conrod finishes every frame with the first model before loading the second.",
+            "Conrod finishes every photo with the first model before loading the second.",
             None,
             None,
         ),

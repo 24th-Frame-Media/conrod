@@ -577,8 +577,8 @@ component AlbumCard inherits Rectangle {
             clicked => { LibraryState.menu-for = -1; }
         }
     }
-    // The menu, below the overflow, clear of the card body so the cover's clip
-    // never takes it.
+    // The menu, right under the button or where the right click was, inside
+    // the card so that the window's edge never cuts it.
     if root.menu-open: Rectangle {
         x: max(0px, parent.width - self.width - 10px);
         y: shot.height + 6px;

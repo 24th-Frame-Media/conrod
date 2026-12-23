@@ -114,7 +114,7 @@ pub fn confirm(target: i64, changed: usize, restore: bool) -> (String, String, S
     };
     let text = if changed == 0 {
         t(
-            "No photos change. This album will reject photos under {line}.",
+            "This album will reject photos under {line}.",
             Some(&[("line", stars(target))]),
             None,
         )
@@ -162,7 +162,7 @@ mod tests {
         assert_eq!(title, "This album uses another reject line");
         assert_eq!(
             text,
-            "It rejects photos under 2 stars. Your line is now 3 stars."
+            "It rejects photos under 2 stars. Settings now says 3 stars."
         );
         assert_eq!(button, "Use 3 stars");
         let (label, hint, enabled) = settings_row(&line);

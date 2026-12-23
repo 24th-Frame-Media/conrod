@@ -37,10 +37,10 @@ pub fn burst_window(count: i64, index: i64, before: i64, after: i64) -> BurstWin
 /// "Burst 1 · 5 frames · 1 keeper": the head line over the current burst.
 pub fn burst_head(burst: i64, frames: i64, keepers: i64) -> String {
     let n = if frames == 1 {
-        t("1 frame", None, None)
+        t("1 photo", None, None)
     } else {
         t(
-            "{n} frames",
+            "{n} photos",
             Some(&[("n", fmt_number(frames as f64))]),
             None,
         )
@@ -65,10 +65,10 @@ pub fn burst_head(burst: i64, frames: i64, keepers: i64) -> String {
 /// must not claim to be a single burst.
 pub fn album_head(frames: i64, keepers: i64) -> String {
     let n = if frames == 1 {
-        t("1 frame", None, None)
+        t("1 photo", None, None)
     } else {
         t(
-            "{n} frames",
+            "{n} photos",
             Some(&[("n", fmt_number(frames as f64))]),
             None,
         )
@@ -157,18 +157,18 @@ mod tests {
 
     #[test]
     fn the_head_line_counts_frames_and_keepers() {
-        assert_eq!(burst_head(1, 5, 1), "Burst 1 · 5 frames · 1 keeper");
-        assert_eq!(burst_head(2, 4, 0), "Burst 2 · 4 frames · No keeper");
-        assert_eq!(burst_head(3, 3, 2), "Burst 3 · 3 frames · 2 keepers");
-        assert_eq!(burst_head(4, 1, 1), "Burst 4 · 1 frame");
+        assert_eq!(burst_head(1, 5, 1), "Burst 1 · 5 photos · 1 keeper");
+        assert_eq!(burst_head(2, 4, 0), "Burst 2 · 4 photos · No keeper");
+        assert_eq!(burst_head(3, 3, 2), "Burst 3 · 3 photos · 2 keepers");
+        assert_eq!(burst_head(4, 1, 1), "Burst 4 · 1 photo");
     }
 
     #[test]
     fn the_album_head_counts_frames_without_claiming_a_burst() {
-        assert_eq!(album_head(31, 2), "31 frames · 2 keepers");
-        assert_eq!(album_head(4, 1), "4 frames · 1 keeper");
-        assert_eq!(album_head(3, 0), "3 frames · No keeper");
-        assert_eq!(album_head(1, 1), "1 frame · 1 keeper");
+        assert_eq!(album_head(31, 2), "31 photos · 2 keepers");
+        assert_eq!(album_head(4, 1), "4 photos · 1 keeper");
+        assert_eq!(album_head(3, 0), "3 photos · No keeper");
+        assert_eq!(album_head(1, 1), "1 photo · 1 keeper");
     }
 
     #[test]

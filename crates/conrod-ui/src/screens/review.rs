@@ -2810,7 +2810,7 @@ impl ReviewCtl {
             body.set_scan_title(title.into());
             body.set_scan_text(
                 t(
-                    "Review is showing the frames already measured. Verdicts on finished bursts can still change; more frames arrive as the scan runs.",
+                    "These are the photos measured so far. More arrive as the scan runs, and the stars and picks can still change.",
                     None,
                     None,
                 )
@@ -4659,7 +4659,7 @@ mod tests {
             "Select runs past the window's edge: {pos:?} {size:?}"
         );
         let (primary, _) = at(&app, "Export")
-            .or_else(|| at(&app, "Suggest culls"))
+            .or_else(|| at(&app, "Suggest keepers"))
             .or_else(|| at(&app, "Accept all"))
             .unwrap_or((pos, size));
         assert!(
@@ -4861,7 +4861,7 @@ mod tests {
         );
         assert_eq!(
             loupe.get_strip_head(),
-            "Burst 1 · 3 frames · No keeper",
+            "Burst 1 · 3 photos · No keeper",
             "the head describes the current burst, not the whole album"
         );
     }

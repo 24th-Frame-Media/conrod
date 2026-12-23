@@ -280,7 +280,7 @@ pub fn shoot_tiles(stats: Option<&ShootStats>) -> Vec<StatsTile> {
         let hidden = num(stats.copies_hidden.map(|hidden| hidden as f64));
         tiles.push(StatsTile {
             key: "frames".to_string(),
-            label: tx("Frames").to_string(),
+            label: tx("Photos").to_string(),
             value: count(Some(frames)).unwrap_or_default(),
             sub: hidden
                 .filter(|hidden| *hidden > 0.0)
@@ -832,7 +832,7 @@ mod tests {
                 .iter()
                 .map(|tile| tile.label.as_str())
                 .collect::<Vec<_>>(),
-            ["Frames", "Size", "Duration", "Keepers"]
+            ["Photos", "Size", "Duration", "Keepers"]
         );
         assert_eq!(tiles[0].value, "6,912");
         assert_eq!(tiles[0].sub.as_deref(), Some("2,437 hidden"));

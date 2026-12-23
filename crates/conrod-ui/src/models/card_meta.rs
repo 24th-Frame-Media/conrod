@@ -159,12 +159,12 @@ mod tests {
 
     #[test]
     fn a_burst_with_no_keeper_dims_rings_every_dot_and_gives_its_reason() {
-        let meta = burst(&common(), &frames("....."), true, "every frame soft", "tip".into());
+        let meta = burst(&common(), &frames("....."), true, "every photo soft", "tip".into());
         assert_eq!(meta.state.as_str(), "no-keeper");
         assert_eq!(meta.state_text.as_str(), "No keeper");
         assert!(meta.dim);
         assert!(meta.dots.iter().all(|dot| dot == 3), "every dot is a ring");
-        assert!(meta.line_rest.contains("every frame soft"));
+        assert!(meta.line_rest.contains("every photo soft"));
     }
 
     #[test]

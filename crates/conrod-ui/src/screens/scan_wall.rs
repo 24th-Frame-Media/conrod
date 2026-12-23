@@ -832,8 +832,8 @@ mod tests {
         let page = installed().unwrap();
         page.wall.state.borrow_mut().empty_since = Some(Instant::now() - EMPTY_AFTER);
         look(&app);
-        assert_eq!(wall.get_empty(), "What the scan finds shows up here.");
-        news(&app, vec![item(1, "photo", 5, json!({}))]);
+        assert_eq!(wall.get_empty(), "No number has been read yet.");
+        news(&app, vec![item(1, "number", 5, json!({}))]);
         assert_eq!(wall.get_empty(), "");
     }
 

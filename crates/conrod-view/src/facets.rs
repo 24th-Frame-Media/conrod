@@ -1,7 +1,7 @@
 //! Which facet tabs the Review sidebar offers for a shoot.
 //!
-//! Port of `frontend/src/lib/facets.mjs`. The tabs follow what the shoot's type
-//! reads in `conrod-core`'s policy table, with the album's own switches applied.
+//! Port of `frontend/src/lib/facets.mjs`. The tabs follow what the album reads
+//! (`album::album_lanes`).
 
 use std::borrow::Borrow;
 use std::collections::HashMap;

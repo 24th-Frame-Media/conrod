@@ -136,8 +136,8 @@ mod tests {
                 ran.borrow_mut().push("Plates".to_string());
                 Err("Error: regroup refused while a scan runs".into())
             }),
-            SaveStep::new("Regroup stacks", || {
-                ran.borrow_mut().push("Regroup stacks".to_string());
+            SaveStep::new("Regroup bursts", || {
+                ran.borrow_mut().push("Regroup bursts".to_string());
                 Ok(())
             }),
         ]);
@@ -151,11 +151,11 @@ mod tests {
                 message: "regroup refused while a scan runs".into(),
             })
         );
-        assert_eq!(outcome.not_run, ["Regroup stacks"]);
+        assert_eq!(outcome.not_run, ["Regroup bursts"]);
         let message = save_failure_message(Some(&outcome));
         assert!(message.contains("Plates could not be saved: regroup refused while a scan runs."));
         assert!(message.contains("Already saved: Shoot settings."));
-        assert!(message.contains("Not applied: Regroup stacks."));
+        assert!(message.contains("Not applied: Regroup bursts."));
     }
 
     #[test]

@@ -293,7 +293,7 @@ pub fn decider_step_node(
     // pulsing as if the model were still working through it.
     let stopped = run.map(|run| run.state == "stopped").unwrap_or(false);
     let frames_text = if frames > 0 {
-        t("{n} frames", Some(&[("n", frames.to_string())]), None)
+        t("{n} photos", Some(&[("n", frames.to_string())]), None)
     } else {
         String::new()
     };
@@ -316,7 +316,7 @@ pub fn decider_step_node(
     let per = live
         .avg_ms
         .filter(|ms| *ms > 0.0)
-        .map(|ms| format!("{}/frame", ms_words(Some(ms))))
+        .map(|ms| format!("{}/photo", ms_words(Some(ms))))
         .unwrap_or_default();
     let meta = if off {
         String::new()
@@ -1482,7 +1482,7 @@ mod tests {
         )
         .expect("node");
         assert_eq!(answered.state, "done");
-        assert!(answered.meta.contains("30 frames"));
+        assert!(answered.meta.contains("30 photos"));
         assert!(answered.meta.contains("yes 91%"));
     }
 }

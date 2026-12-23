@@ -867,13 +867,13 @@ impl Wizard {
         state.set_decider_hint(
             if facts.installed {
                 t(
-                    "Already on this computer. It judges which frames are the moment, and the shoot type.",
+                    "Already on this computer. It judges which photos show the moment, and the shoot type.",
                     None,
                     None,
                 )
             } else {
                 t(
-                    "Judges which frames are the moment, and the shoot type. One download that carries on after setup.",
+                    "Judges which photos show the moment, and the shoot type. One download that carries on after setup.",
                     None,
                     None,
                 )
@@ -1994,7 +1994,7 @@ mod tests {
         settle(&app);
         let state = app.global::<WizardState>();
         assert_eq!(state.get_strictness(), 3, "Lenient is the fourth stop");
-        assert!(at(&app, "Only clearly blurred frames count as soft.").is_some());
+        assert!(at(&app, "Only clearly blurred photos count as soft.").is_some());
     }
 
     /// The computer screen over the mock engine's own answers: the card, both

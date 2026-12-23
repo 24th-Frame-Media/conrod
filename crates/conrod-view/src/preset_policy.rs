@@ -200,7 +200,7 @@ pub fn note_list(summary: &Summary) -> Vec<String> {
     notes.push(if summary.pan_forgiven {
         "Panning blur is forgiven".to_string()
     } else {
-        "Soft backgrounds are not forgiven".to_string()
+        "Panning blur counts as blur".to_string()
     });
     let level = match summary.blur.as_str() {
         "critical" => "critical",
@@ -213,10 +213,10 @@ pub fn note_list(summary: &Summary) -> Vec<String> {
         notes.push("Horizon and verticals checked".to_string());
     }
     if summary.dark_ok {
-        notes.push("Dark frames are fine".to_string());
+        notes.push("Dark photos are fine".to_string());
     }
     if summary.high_key_ok {
-        notes.push("Bright, high-key frames are fine".to_string());
+        notes.push("Bright, high-key photos are fine".to_string());
     }
     if summary.deliver_most {
         notes.push("Keeps nearly everything".to_string());
@@ -497,12 +497,12 @@ mod tests {
         assert!(
             note_list(&summary("landscape")).contains(&"Horizon and verticals checked".to_string())
         );
-        assert!(note_list(&summary("concert")).contains(&"Dark frames are fine".to_string()));
+        assert!(note_list(&summary("concert")).contains(&"Dark photos are fine".to_string()));
         assert!(
             note_list(&summary("property-report")).contains(&"Keeps nearly everything".to_string())
         );
         assert!(note_list(&summary("portrait"))
-            .contains(&"Soft backgrounds are not forgiven".to_string()));
+            .contains(&"Panning blur counts as blur".to_string()));
     }
 
     #[test]

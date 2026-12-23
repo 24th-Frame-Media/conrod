@@ -590,19 +590,19 @@ mod tests {
         __set_catalog_for_tests(
             "en",
             catalog(&[(
-                "1 frame|{n} frames",
+                "1 photo|{n} photos",
                 CatalogValue::Plural(BTreeMap::from([("one".to_string(), "1 Bild".to_string())])),
             )]),
         );
         assert_eq!(
             tn(
-                "1 frame",
-                "{n} frames",
+                "1 photo",
+                "{n} photos",
                 2.0,
                 Some(&[("n", "2".to_string())]),
                 None
             ),
-            "2 frames"
+            "2 photos"
         );
         __reset_for_tests();
     }
