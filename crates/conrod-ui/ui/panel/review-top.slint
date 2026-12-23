@@ -420,7 +420,7 @@ component MenuRowBody inherits Rectangle {
         width: root.words-w;
         height: 17px;
         text: root.data.label;
-        color: !root.data.enabled ? Theme.text-muted
+        color: !root.data.enabled ? Theme.text-off
             : root.data.danger ? Theme.warn-red
             : Theme.text;
         font-size: Theme.font-sm;
@@ -436,7 +436,7 @@ component MenuRowBody inherits Rectangle {
         width: root.words-w;
         height: root.hint-h;
         text: root.data.hint;
-        color: root.data.enabled ? Theme.text-muted : Theme.text-dim;
+        color: root.data.enabled ? Theme.text-muted : Theme.text-off;
         font-size: Theme.font-xs;
         wrap: word-wrap;
         overflow: elide;

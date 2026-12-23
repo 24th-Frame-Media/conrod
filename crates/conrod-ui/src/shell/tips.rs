@@ -69,4 +69,35 @@ mod tests {
         pointer_at(&app, 40.0, 240.0);
         assert_eq!(tips.get_text(), "", "off the card, whether or not the card said so");
     }
+
+    #[test]
+    fn a_tip_pressed_away_stays_away_until_the_pointer_comes_back() {
+        use slint::platform::{PointerEventButton, WindowEvent};
+        let app = crate::testing::window();
+        app.window().set_size(slint::LogicalSize::new(1440.0, 920.0));
+        app.global::<crate::AppState>().set_page("settings".into());
+        let tab = i_slint_backend_testing::ElementHandle::find_by_accessible_label(&app, "Culling")
+            .next()
+            .expect("a section of the settings");
+        let (at, size) = (tab.absolute_position(), tab.size());
+        let over = slint::LogicalPosition::new(at.x + size.width / 2.0, at.y + size.height / 2.0);
+        let go = |position| app.window().dispatch_event(WindowEvent::PointerMoved { position });
+        let rest = || {
+            i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(900));
+            app.global::<Tips>().get_text().to_string()
+        };
+        go(over);
+        assert_eq!(rest(), "What counts as a keeper");
+        for event in [
+            WindowEvent::PointerPressed { position: over, button: PointerEventButton::Left },
+            WindowEvent::PointerReleased { position: over, button: PointerEventButton::Left },
+        ] {
+            app.window().dispatch_event(event);
+        }
+        assert_eq!(rest(), "", "its page is up now: the tip would lie over it");
+        go(slint::LogicalPosition::new(5.0, 5.0));
+        rest();
+        go(over);
+        assert_eq!(rest(), "What counts as a keeper", "back for another look");
+    }
 }

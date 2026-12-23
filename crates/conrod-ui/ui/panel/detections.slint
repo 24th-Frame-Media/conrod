@@ -293,6 +293,8 @@ component EditField inherits Rectangle {
     height: 24px;
     property <string> draft: root.data.value;
     property <string> saved-value: root.data.value;
+    property <int> me;
+    init => { root.me = Keys.new-field(); }
     // A row rebuilt with new words resets the field, as React's keyed input
     // remounts.
     changed data => {
@@ -341,7 +343,7 @@ component EditField inherits Rectangle {
                 vertical-alignment: center;
                 accepted => { root.commit(); blur.focus(); }
                 changed has-focus => {
-                    Keys.typing = self.has-focus;
+                    Keys.field-has(root.me, self.has-focus);
                     if (!self.has-focus) { root.commit(); }
                 }
             }

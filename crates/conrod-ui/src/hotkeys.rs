@@ -1438,6 +1438,23 @@ mod window_tests {
     }
 
     #[test]
+    fn going_from_one_field_to_the_next_leaves_the_keyboard_with_the_fields() {
+        let fix = fixture("field-to-field", Page::Kit, "");
+        let app = &fix.app;
+        for label in ["Name, keyword, or camera:R6", "Camera", "Sequence", "Name, keyword, or camera:R6"] {
+            let field = i_slint_backend_testing::ElementHandle::find_by_accessible_label(app, label)
+                .next()
+                .unwrap_or_else(|| panic!("the {label} field"));
+            let at = field.absolute_position();
+            let size = field.size();
+            click(app, at.x + size.width / 2.0, at.y + size.height / 2.0);
+            assert!(app.global::<Keys>().get_typing(), "{label} has the keyboard");
+        }
+        key(app, Key::F7);
+        assert!(!app.global::<Shell>().get_side_hidden(), "the field keeps the window's keys out");
+    }
+
+    #[test]
     fn ending_a_value_or_number_edit_hands_the_keyboard_back() {
         let fix = fixture("field-destroy-typing", Page::Kit, "");
         let app = &fix.app;

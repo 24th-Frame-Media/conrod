@@ -291,7 +291,7 @@ component AlbumMenuItem inherits Rectangle {
         width: parent.width - 2 * Theme.space-3;
         height: 100%;
         text: root.text;
-        color: !root.enabled ? Theme.text-muted
+        color: !root.enabled ? Theme.text-off
             : root.danger ? Theme.warn-red
             : Theme.text-secondary;
         font-size: Theme.font-sm;

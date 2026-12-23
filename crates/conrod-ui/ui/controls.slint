@@ -57,6 +57,9 @@ export global Tips {
 export component TipArea inherits TouchArea {
     in property <string> words;
     property <bool> tipped;
+    // Pressed since the pointer came in: what it says has been done, and
+    // a tip now would cover what the press brought up.
+    property <bool> pressed-here;
     function untip() {
         if (root.tipped) {
             root.tipped = false;
@@ -65,7 +68,7 @@ export component TipArea inherits TouchArea {
     }
     Timer {
         interval: Tips.rest;
-        running: root.has-hover && !root.tipped && root.words != "";
+        running: root.has-hover && !root.tipped && !root.pressed-here && root.words != "";
         triggered => {
             root.tipped = true;
             Tips.show(root.words, root.absolute-position.x, root.absolute-position.y, root.width, root.height);
@@ -78,12 +81,18 @@ export component TipArea inherits TouchArea {
     /// A press that ends with no release: the grab lost (the window left,
     /// another took the pointer).
     callback canceled();
-    changed has-hover => { if (!root.has-hover) { root.untip(); } }
+    changed has-hover => {
+        if (!root.has-hover) {
+            root.untip();
+            root.pressed-here = false;
+        }
+    }
     // Words taken away while up (the control gone quiet): the tip too.
     changed words => { if (root.words == "") { root.untip(); } }
     pointer-event(e) => {
         if (e.kind == PointerEventKind.down) {
             root.untip();
+            root.pressed-here = true;
             root.down(e);
         } else if (e.kind == PointerEventKind.up) {
             root.up(e);
@@ -197,12 +206,12 @@ export component Button inherits Rectangle {
         : (ta.pressed ? Theme.pressed : ta.has-hover ? Theme.hover : Theme.raised);
     animate background { duration: Theme.quick; }
     /// The picture's colour: the words' unless the button asks its own.
-    out property <color> icon-color: !root.enabled ? Theme.text-muted
+    out property <color> icon-color: !root.enabled ? Theme.text-off
         : root.kind == ButtonKind.primary ? Theme.on-accent
         : root.kind == ButtonKind.danger ? Theme.warn-red
         : root.kind == ButtonKind.ghost ? Theme.text-secondary
         : Theme.text;
-    property <color> words-color: !root.enabled ? Theme.text-muted
+    property <color> words-color: !root.enabled ? Theme.text-off
         : root.kind == ButtonKind.primary ? Theme.on-accent
         : root.kind == ButtonKind.danger ? Theme.warn-red
         : root.kind == ButtonKind.ghost ? (ta.has-hover || (fs.has-focus && Keys.rings) ? Theme.text : Theme.text-secondary)
@@ -286,7 +295,7 @@ export component IconButton inherits Rectangle {
         : ta.pressed ? Theme.pressed
         : ta.has-hover ? Theme.hover : transparent;
     animate background { duration: Theme.quick; }
-    property <color> tint: !root.enabled ? Theme.text-muted : root.active ? Theme.accent : Theme.text-secondary;
+    property <color> tint: !root.enabled ? Theme.text-off : root.active ? Theme.accent : Theme.text-secondary;
     Icon {
         x: (root.width - self.width) / 2;
         y: (root.height - self.height) / 2;
@@ -365,7 +374,7 @@ export component SplitButton inherits Rectangle {
         : (ta.pressed ? Theme.pressed : ta.has-hover ? Theme.hover : Theme.raised);
     animate background { duration: Theme.quick; }
     property <bool> primary-words: root.kind == ButtonKind.primary;
-    property <color> words-color: !root.enabled ? Theme.text-muted
+    property <color> words-color: !root.enabled ? Theme.text-off
         : root.primary-words ? Theme.on-accent
         : root.kind == ButtonKind.danger ? Theme.warn-red
         : root.kind == ButtonKind.ghost ? Theme.text-secondary : Theme.text;
@@ -857,6 +866,9 @@ export component Segmented inherits Rectangle {
     /// Whether the options are all the same width, or each just wide enough
     /// for its label.
     in property <bool> equal-width: false;
+    /// The colour an option stands for, before its words, by index; none for
+    /// a clear one.
+    in property <[color]> dots: [];
     /// The row's name to a screen reader: the words beside it, or a word of
     /// its own for a row with none.
     in property <string> label;
@@ -930,11 +942,13 @@ export component Segmented inherits Rectangle {
         spacing: 2px;
         for option[i] in root.options: seg := Rectangle {
             property <bool> on: option == root.current;
+            property <color> dot: i < root.dots.length ? root.dots[i] : transparent;
+            property <length> lead: dot == transparent ? 0px : 8px + Theme.space-1;
             border-radius: Theme.radius-sm;
             background: on ? Theme.raised : (t.has-hover && root.enabled ? Theme.hover : transparent);
             animate background { duration: Theme.quick; }
-            min-width: root.equal-width ? 0px : seg-label.preferred-width + 2 * Theme.space-2;
-            preferred-width: root.equal-width ? 0px : seg-label.preferred-width + 2 * Theme.space-2;
+            min-width: root.equal-width ? 0px : seg-label.preferred-width + lead + 2 * Theme.space-2;
+            preferred-width: root.equal-width ? 0px : seg-label.preferred-width + lead + 2 * Theme.space-2;
             horizontal-stretch: root.equal-width ? 1 : 0;
             accessible-role: radio-button;
             accessible-label: seg-label.text;
@@ -945,11 +959,19 @@ export component Segmented inherits Rectangle {
             accessible-action-default => {
                 if (root.enabled) { root.pick(i); }
             };
+            if dot != transparent: Rectangle {
+                x: Theme.space-2;
+                y: (parent.height - self.height) / 2;
+                width: 8px;
+                height: 8px;
+                border-radius: 4px;
+                background: seg.dot;
+            }
             seg-label := Text {
                 // Said once, by its radio button.
                 accessible-role: none;
-                x: Theme.space-2;
-                width: parent.width - 2 * Theme.space-2;
+                x: Theme.space-2 + seg.lead;
+                width: parent.width - seg.lead - 2 * Theme.space-2;
                 height: 100%;
                 text: i < root.labels.length ? root.labels[i] : option;
                 color: root.enabled ? (on ? Theme.text : Theme.text-secondary) : Theme.text-muted;
@@ -2168,7 +2190,11 @@ export component TextField inherits Rectangle {
     /// The words of an owner that may put others in the field later. Typing
     /// cuts a plain binding of `text`; these still arrive.
     in property <string> given;
-    init => { if (root.given != "") { root.text = root.given; } }
+    property <int> me;
+    init => {
+        root.me = Keys.new-field();
+        if (root.given != "") { root.text = root.given; }
+    }
     changed given => { if (root.text != root.given) { root.text = root.given; } }
     in property <string> placeholder-text;
     /// Its name to a screen reader; the hint unless one says more.
@@ -2224,7 +2250,7 @@ export component TextField inherits Rectangle {
             ChromeKeys.give-back();
             return accept;
         }
-        changed has-focus => { Keys.typing = field.has-focus; }
+        changed has-focus => { Keys.field-has(root.me, field.has-focus); }
     }
     if root.text == "" && root.placeholder-text != "" && !field.has-focus: Text {
         accessible-role: none;
@@ -2251,6 +2277,7 @@ export component ValueField inherits Rectangle {
     in property <TextHorizontalAlignment> alignment: right;
     in property <string> label;
     out property <bool> editing: false;
+    property <int> me;
     accessible-role: text-input;
     accessible-label: root.label;
     accessible-value: root.shown;
@@ -2305,7 +2332,12 @@ export component ValueField inherits Rectangle {
         font-size: Theme.font-sm;
         horizontal-alignment: root.alignment;
         vertical-alignment: center;
-        init => { self.focus(); self.select-all(); Keys.typing = true; }
+        init => {
+            root.me = Keys.new-field();
+            self.focus();
+            self.select-all();
+            Keys.field-has(root.me, true);
+        }
         accepted => {
             let typed = self.text;
             // The field is destroyed with the edit: clear `typing` here,
@@ -2325,7 +2357,7 @@ export component ValueField inherits Rectangle {
             return reject;
         }
         changed has-focus => {
-            Keys.typing = self.has-focus;
+            Keys.field-has(root.me, self.has-focus);
             if (!self.has-focus && root.editing) {
                 root.draft = root.shown;
                 root.editing = false;
@@ -2352,6 +2384,7 @@ export component NumberField inherits Rectangle {
     in property <TextHorizontalAlignment> alignment: right;
     callback changed(float);
     out property <bool> editing: false;
+    property <int> me;
     property <string> draft;
     property <float> before;
     property <string> number: root.value.to-fixed(root.decimals);
@@ -2436,7 +2469,12 @@ export component NumberField inherits Rectangle {
         font-size: Theme.font-sm;
         horizontal-alignment: root.alignment;
         vertical-alignment: center;
-        init => { self.focus(); self.select-all(); Keys.typing = true; }
+        init => {
+            root.me = Keys.new-field();
+            self.focus();
+            self.select-all();
+            Keys.field-has(root.me, true);
+        }
         edited => { root.take(self.text); }
         accepted => {
             // As in ValueField: the edit destroys this field, so `typing`
@@ -2461,7 +2499,7 @@ export component NumberField inherits Rectangle {
             return reject;
         }
         changed has-focus => {
-            Keys.typing = self.has-focus;
+            Keys.field-has(root.me, self.has-focus);
             if (!self.has-focus && root.editing) {
                 root.editing = false;
             }
@@ -2491,6 +2529,7 @@ export component Select inherits Rectangle {
     /// The user's own value, once typed and accepted.
     callback other(string);
     property <bool> refocus: false;
+    property <int> me;
     property <string> draft;
     // The options a menu may show beside its own rows, and whether it must be
     // cut: Slint's menus do not scroll.
@@ -2542,7 +2581,12 @@ export component Select inherits Rectangle {
         color: Theme.text;
         font-size: Theme.font-sm;
         vertical-alignment: center;
-        init => { self.focus(); self.select-all(); Keys.typing = true; }
+        init => {
+            root.me = Keys.new-field();
+            self.focus();
+            self.select-all();
+            Keys.field-has(root.me, true);
+        }
         accepted => {
             Keys.typing = false;
             root.editing-other = false;
@@ -2560,7 +2604,7 @@ export component Select inherits Rectangle {
             }
             return reject;
         }
-        changed has-focus => { Keys.typing = self.has-focus; }
+        changed has-focus => { Keys.field-has(root.me, self.has-focus); }
     }
     Icon {
         x: parent.width - Theme.icon - Theme.space-2;
@@ -2923,7 +2967,7 @@ export component Tabs inherits Rectangle {
                 width: max(0px, parent.width - 2 * Theme.space-3);
                 height: 100%;
                 text: i < root.labels.length ? root.labels[i] : tab;
-                color: root.enabled ? (on ? Theme.text : Theme.text-secondary) : Theme.text-muted;
+                color: root.enabled ? (on ? Theme.text : Theme.text-secondary) : Theme.text-off;
                 font-size: Theme.font-sm;
                 font-weight: on ? Theme.weight-medium : Theme.weight-regular;
                 horizontal-alignment: center;
@@ -3026,7 +3070,7 @@ export component MenuButton inherits Rectangle {
             ? (ta.pressed ? Theme.pressed : ta.has-hover ? Theme.hover : transparent)
         : (ta.pressed ? Theme.pressed : ta.has-hover ? Theme.hover : Theme.raised);
     animate background { duration: Theme.quick; }
-    property <color> words-color: !root.enabled ? Theme.text-muted
+    property <color> words-color: !root.enabled ? Theme.text-off
         : root.kind == ButtonKind.primary ? Theme.on-accent
         : root.kind == ButtonKind.danger ? Theme.warn-red
         : root.kind == ButtonKind.ghost ? Theme.text-secondary : Theme.text;

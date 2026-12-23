@@ -2034,6 +2034,7 @@ export component App inherits Window {
                     font-size: Theme.font-sm;
                     color: Theme.text;
                     accepted => { root.prompt-answered(root.prompt-value); }
+                    changed has-focus => { Keys.field-has(0, self.has-focus); }
                 }
             }
         }

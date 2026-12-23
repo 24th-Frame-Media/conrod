@@ -18,6 +18,22 @@ export global AppState {
 /// focus; `src/hotkeys.rs` is the only reader.
 export global Keys {
     in-out property <bool> typing: false;
+    // The field that has them, by the number it took at its birth: the next
+    // field hears that it got the keys before the last one hears it lost them.
+    property <int> field;
+    property <int> fields;
+    public function new-field() -> int {
+        root.fields += 1;
+        return root.fields;
+    }
+    public function field-has(field: int, keys: bool) {
+        if (keys) {
+            root.field = field;
+            root.typing = true;
+        } else if (root.field == field) {
+            root.typing = false;
+        }
+    }
     /// The keys drive the window: the control that has them draws its focus
     /// ring. It goes with the first press of the mouse (`shell/rings.rs`).
     in-out property <bool> rings: false;

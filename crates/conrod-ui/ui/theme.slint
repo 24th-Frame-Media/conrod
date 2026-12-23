@@ -198,6 +198,9 @@ export global Theme {
     // One step under `text-muted`, for the words of a chip that leads
     // nowhere: dimmed, but never faint (3:1 on its plate at the least).
     out property <color> text-dim: now.text-dim;
+    // The words and picture of a button that takes no hand now, well under
+    // those of one that does.
+    out property <color> text-off: now.text-dim.with-alpha(0.65);
     // A step past `text`: a slider's handle held down.
     out property <color> text-strong: now.text-strong;
 
