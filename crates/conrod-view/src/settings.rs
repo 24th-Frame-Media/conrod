@@ -214,6 +214,14 @@ pub struct FieldOption {
     pub name: &'static str,
 }
 
+/// What a number field takes, and how far an arrow key moves it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Range {
+    pub least: f64,
+    pub most: f64,
+    pub step: f64,
+}
+
 /// One settings field. `album` marks a per-album override.
 pub struct Field {
     pub key: &'static str,
@@ -223,6 +231,8 @@ pub struct Field {
     pub unit: Option<&'static str>,
     pub hint: Option<&'static str>,
     pub options: &'static [FieldOption],
+    /// A number field has one.
+    pub range: Option<Range>,
 }
 
 const fn field(
@@ -239,7 +249,20 @@ const fn field(
         unit: None,
         hint,
         options: &[],
+        range: None,
     }
+}
+
+/// A number from `least` to `most`, that an arrow key moves by `step`.
+const fn number(
+    key: &'static str,
+    label: &'static str,
+    (least, most, step): (f64, f64, f64),
+    hint: Option<&'static str>,
+) -> Field {
+    let mut f = field(key, label, FieldKind::Number, hint);
+    f.range = Some(Range { least, most, step });
+    f
 }
 
 const fn album(mut f: Field) -> Field {
@@ -385,37 +408,38 @@ pub static FIELDS: [Field; 66] = [
             unit: None,
             hint: Some("How much softness to accept before a photo is rated soft or rejected. Each shoot type has its own level; pick one here to use it for all of them."),
             options: &[],
+            range: None,
         },
         &BLUR_OPTIONS,
     )),
-    unit(album(field(
+    unit(album(number(
         "burst_gap",
         "Burst gap",
-        FieldKind::Number,
+        (0.1, 60.0, 0.1),
         Some("Photos taken closer together than this form one burst."),
     )), "s"),
-    field(
+    number(
         "sharp_at",
         "Sharp at",
-        FieldKind::Number,
+        (0.0, 1.0, 0.01),
         Some("A subject scoring at or above this counts as sharp."),
     ),
-    field(
+    number(
         "blurred_below",
         "Blurred below",
-        FieldKind::Number,
+        (0.0, 1.0, 0.01),
         Some("A subject scoring below this is treated as blurred."),
     ),
-    field(
+    number(
         "auto_reject_below_stars",
         "Auto-reject below (stars)",
-        FieldKind::Number,
+        (0.0, 5.0, 1.0),
         Some("A subject earning fewer stars than this is rejected. 0 never rejects on its own."),
     ),
-    field(
+    number(
         "auto_pick_min_stars",
         "Auto-pick minimum (stars)",
-        FieldKind::Number,
+        (0.0, 5.0, 1.0),
         Some("Only auto-pick a burst winner at or above this star rating (0 = any)."),
     ),
     field(
@@ -439,23 +463,23 @@ pub static FIELDS: [Field; 66] = [
     field("include_cars", "Cars", FieldKind::Toggle, None),
     field("include_bikes", "Bikes", FieldKind::Toggle, None),
     field("include_trucks", "Trucks", FieldKind::Toggle, None),
-    field(
+    number(
         "detect_conf",
         "Detection confidence",
-        FieldKind::Number,
+        (0.0, 1.0, 0.05),
         Some("Lower finds more vehicles, and more false ones."),
     ),
-    field(
+    number(
         "min_box_fraction",
         "Smallest subject",
-        FieldKind::Number,
-        Some("As a fraction of the frame. Smaller values find more distant subjects."),
+        (0.0, 1.0, 0.01),
+        Some("As a fraction of the photo. Smaller values find more distant subjects."),
     ),
-    field(
+    number(
         "max_vehicles_per_frame",
-        "Vehicles per frame",
-        FieldKind::Number,
-        Some("Ignore extra subjects beyond this in one frame."),
+        "Vehicles per photo",
+        (1.0, 100.0, 1.0),
+        Some("Ignore extra subjects beyond this in one photo."),
     ),
     // ── identification ──
     options(
@@ -467,11 +491,11 @@ pub static FIELDS: [Field; 66] = [
         ),
         &MOMENT_BACKEND_OPTIONS,
     ),
-    album(field(
+    album(number(
         "moments_threshold",
         "Moment confidence",
-        FieldKind::Number,
-        Some("A moment must be this likely (0.5 to 1) before it is shown as sure or can make a frame a stronger pick. Below it, down to 0.5, it shows as maybe and never changes which frame is kept."),
+        (0.5, 1.0, 0.05),
+        Some("A moment must be this likely (0.5 to 1) before it is shown as sure or can make a photo a stronger pick. Below it, down to 0.5, it shows as maybe and never changes which photo is kept."),
     )),
     options(
         field(
@@ -600,25 +624,25 @@ pub static FIELDS: [Field; 66] = [
         Some("Scores each subject for quality, only to break a tie between equally sharp photos. Needs its own small download."),
     ),
     unit(
-        field(
+        number(
             "vlm_timeout",
             "Timeout",
-            FieldKind::Number,
+            (1.0, 3600.0, 10.0),
             Some("Give up on one request after this long."),
         ),
         "s",
     ),
-    field(
+    number(
         "vlm_max_retries",
         "Retries",
-        FieldKind::Number,
+        (0.0, 20.0, 1.0),
         Some("How many times to retry a failed request."),
     ),
     unit(
-        field(
+        number(
             "vlm_input_edge",
             "Longest image edge",
-            FieldKind::Number,
+            (256.0, 8192.0, 64.0),
             Some("Photos are made smaller to fit this before they are sent."),
         ),
         "px",

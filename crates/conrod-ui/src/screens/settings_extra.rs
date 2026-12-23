@@ -23,6 +23,7 @@ use serde_json::{json, Map, Value};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use crate::bridge::exec::Exec;
+use crate::models::kept;
 use crate::prefs::Prefs;
 use crate::{
     AboutState, AdvancedState, App, DevFieldRow, HealthRow, MaintenanceState, OverrideRow,
@@ -943,7 +944,7 @@ pub fn sync(app: &App, draft: &Map<String, Value>, saved: &Map<String, Value>) {
             }
         })
         .collect();
-    state.set_stages(model(stages));
+    state.set_stages(kept(state.get_stages(), stages));
 
     let presets: Vec<PresetRow> = PRESETS
         .iter()
@@ -953,13 +954,15 @@ pub fn sync(app: &App, draft: &Map<String, Value>, saved: &Map<String, Value>) {
             active: same_order(&order, wanted),
         })
         .collect();
-    state.set_preset_options(model(
+    state.set_preset_options(kept(
+        state.get_preset_options(),
         PRESETS
             .iter()
             .map(|(id, _, _)| SharedString::from(*id))
             .collect(),
     ));
-    state.set_preset_labels(model(
+    state.set_preset_labels(kept(
+        state.get_preset_labels(),
         PRESETS
             .iter()
             .map(|(_, label, _)| SharedString::from(one(label)))
@@ -972,7 +975,7 @@ pub fn sync(app: &App, draft: &Map<String, Value>, saved: &Map<String, Value>) {
             .map(|(id, _, _)| SharedString::from(*id))
             .unwrap_or_default(),
     );
-    state.set_presets(model(presets));
+    state.set_presets(kept(state.get_presets(), presets));
 
     state.set_order_hint(
         one(if parallel {
@@ -1026,7 +1029,7 @@ pub fn sync(app: &App, draft: &Map<String, Value>, saved: &Map<String, Value>) {
         )
     };
     state.set_preview_kind(one(kind).into());
-    state.set_preview_pills(model(pills));
+    state.set_preview_pills(kept(state.get_preview_pills(), pills));
 
     // Only the stages that run are numbered; the rest are named in one plain
     // sentence under the preview, so a switched-off stage is never a phantom
@@ -1074,8 +1077,10 @@ pub fn sync(app: &App, draft: &Map<String, Value>, saved: &Map<String, Value>) {
     state.set_hardware_warn(warn);
     state.set_hardware_note(one(note).into());
 
-    state.set_vlm_rows(model(dev_rows(&VLM_KEYS, draft, saved)));
-    state.set_decider_rows(model(dev_rows(&DECIDER_KEYS, draft, saved)));
+    let rows = dev_rows(&VLM_KEYS, draft, saved);
+    state.set_vlm_rows(kept(state.get_vlm_rows(), rows));
+    let rows = dev_rows(&DECIDER_KEYS, draft, saved);
+    state.set_decider_rows(kept(state.get_decider_rows(), rows));
 }
 
 fn dev_rows(

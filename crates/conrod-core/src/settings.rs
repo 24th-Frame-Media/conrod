@@ -1084,6 +1084,15 @@ fn same_kind(a: &Value, b: &Value) -> bool {
     )
 }
 
+/// `value` for the place `slot` is in: a count written as `4.0` is 4. One that
+/// does not fit its field would cost every change it came with.
+fn as_written_there(slot: &Value, value: &Value) -> Value {
+    match value.as_f64() {
+        Some(number) if value.is_f64() && !slot.is_f64() => Value::from(number.round() as i64),
+        _ => value.clone(),
+    }
+}
+
 /// The JSON kind of a value, for an error that reads in a log.
 fn kind_of(value: &Value) -> &'static str {
     match value {
@@ -1379,7 +1388,7 @@ impl Settings {
         for (key, value) in updates {
             if let Some(slot) = current.get_mut(key) {
                 if same_kind(slot, value) {
-                    *slot = value.clone();
+                    *slot = as_written_there(slot, value);
                 }
             }
         }
@@ -1950,6 +1959,17 @@ mod tests {
         let mut odd = map(r#"{"vlm_services":[7,{"provider":"local"}]}"#);
         assert!(drop_builtin_vision_services(&mut odd));
         assert_eq!(odd["vlm_services"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_count_written_with_a_point_is_taken_and_costs_no_other_change() {
+        let patch = map(r#"{"auto_pick_min_stars": 4.0, "vlm_max_retries": 2.6,
+                            "burst_gap": 3, "sharp_at": 0.8}"#);
+        let settings = Settings::default().apply(&patch);
+        assert_eq!(settings.auto_pick_min_stars, 4);
+        assert_eq!(settings.vlm_max_retries, 3);
+        assert_eq!(settings.burst_gap, 3.0);
+        assert_eq!(settings.sharp_at, 0.8);
     }
 
     #[test]

@@ -42,8 +42,12 @@ export struct SettingsRowData {
     kind: string,
     text: string,
     number: float,
-    /// Digits after the point for a number.
+    /// Digits after the point for a number, what it may be, and how far an
+    /// arrow key moves it.
     decimals: int,
+    least: float,
+    most: float,
+    step: float,
     checked: bool,
     unit: string,
     options: [string],
@@ -108,10 +112,10 @@ export global SettingsState {
     /// The search box: these words.
     callback search-asked(string);
     callback clear-search();
-    /// A text or number field was typed in: the draft changes, the page stays.
+    /// A field was typed in, a switch pressed or a choice made: the draft
+    /// changes, and the page follows it in place.
     callback edited(string, string);
     callback numbered(string, float);
-    /// A toggle, segmented or profile pick: the page redraws.
     callback toggled(string, bool);
     callback selected(string, string);
     /// A whole list value (the identify stage order) was reordered.
@@ -319,12 +323,17 @@ component RowControl inherits Rectangle {
         if root.data.kind == "toggle": Switch {
             label: root.data.label;
             checked: root.data.checked;
+            follows: true;
             toggled => { root.toggled(); }
         }
 
         if root.data.kind == "number": NumberField {
             width: 128px;
             value: root.data.number;
+            minimum: root.data.least;
+            maximum: root.data.most;
+            step: root.data.step;
+            big-step: 10 * root.data.step;
             decimals: root.data.decimals;
             suffix: root.data.unit;
             label: root.data.label;

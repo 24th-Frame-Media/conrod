@@ -288,11 +288,8 @@ fn a_control_keeps_showing_the_state_it_is_bound_to() {
                 .filter(|line| line.len() - line.trim_start().len() == indent + 4)
                 .map(|line| line.trim())
                 .collect();
-            // Settings makes its rows again whenever the values come from
-            // elsewhere, and keeps them as they are while one is edited.
-            let remade = body.iter().any(|line| line.contains("root.data.checked"));
             let kept = body.iter().any(|line| line.starts_with("follows: true"));
-            if body.iter().any(|line| line.starts_with(bound)) && !kept && !remade {
+            if body.iter().any(|line| line.starts_with(bound)) && !kept {
                 hits.push(format!("{}:{}: {kind}", path.display(), at + 1));
             }
         }

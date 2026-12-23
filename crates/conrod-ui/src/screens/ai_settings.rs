@@ -52,11 +52,11 @@ use conrod_view::types::{
     Settings,
 };
 use serde_json::{json, Value};
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use crate::bridge::exec::Exec;
 use crate::bridge::EngineApi;
-use crate::models::kept;
+use crate::models::{kept, kept_by, kept_list};
 use crate::{
     AiHelperRow, AiPackRow, AiPcModel, AiSeatRow, AiState, AiSvcRow, AiUpdateRow, App,
 };
@@ -1857,13 +1857,15 @@ fn full_cards(session: &Session) -> Vec<Card> {
 /// The sharing bar, the service cards and the add menu, from the draft and
 /// the lists the engine answered with.
 fn fill_services(state: &AiState, session: &Session) {
-    state.set_sharing_options(model(
+    state.set_sharing_options(kept(
+        state.get_sharing_options(),
         SHARING
             .iter()
             .map(|option| option.id.to_string().into())
             .collect(),
     ));
-    state.set_sharing_labels(model(
+    state.set_sharing_labels(kept(
+        state.get_sharing_labels(),
         SHARING
             .iter()
             .map(|option| one(option.name).into())
@@ -2004,8 +2006,21 @@ fn fill_services(state: &AiState, session: &Session) {
             status_tone: status.1.into(),
         });
     }
+    // A card keeps what is open or typed in it while its own words change.
+    let cards = kept_by(
+        state.get_service_cards(),
+        rows,
+        |row| row.key.clone(),
+        |old, new| {
+            new.vision_options = kept_list(old.vision_options, &new.vision_options);
+            new.vision_labels = kept_list(old.vision_labels, &new.vision_labels);
+            new.decision_options = kept_list(old.decision_options, &new.decision_options);
+            new.decision_labels = kept_list(old.decision_labels, &new.decision_labels);
+        },
+    );
+    let rows: Vec<AiSvcRow> = cards.iter().collect();
+    state.set_service_cards(cards);
     fill_dialog(state, session, &draft_cards, &rows);
-    state.set_service_cards(model(rows));
 }
 
 /// How a service is doing, in a word, and its tone ("ok", "warn", "off").
@@ -2088,8 +2103,12 @@ fn fill_dialog(state: &AiState, session: &Session, cards: &[DraftCard], rows: &[
                 .position(|id| *id == row.service_type.as_str())
         })
         .map_or(-1, |at| at as i32);
-    state.set_dialog_types(model(types.iter().map(|id| (*id).into()).collect()));
-    state.set_dialog_type_labels(model(
+    state.set_dialog_types(kept(
+        state.get_dialog_types(),
+        types.iter().map(|id| (*id).into()).collect(),
+    ));
+    state.set_dialog_type_labels(kept(
+        state.get_dialog_type_labels(),
         types
             .iter()
             .map(|id| {
@@ -2288,10 +2307,12 @@ fn fill_builtin(state: &AiState, session: &Session) {
                 .find(|option| option.selected)
                 .is_none_or(|option| option.ready);
             state.set_has_size_choice(true);
-            state.set_size_options(model(
+            state.set_size_options(kept(
+                state.get_size_options(),
                 options.iter().map(|o| o.size.to_string().into()).collect(),
             ));
-            state.set_size_labels(model(
+            state.set_size_labels(kept(
+                state.get_size_labels(),
                 options
                     .iter()
                     .map(|o| conrod_view::model_size::size_name(Some(o.size)).into())
@@ -2459,13 +2480,15 @@ fn fill_packs(state: &AiState, session: &Session) {
         .iter()
         .position(|option| option.id == word)
         .unwrap_or(0);
-    state.set_reader_options(model(
+    state.set_reader_options(kept(
+        state.get_reader_options(),
         options
             .iter()
             .map(|option| option.id.clone().into())
             .collect(),
     ));
-    state.set_reader_labels(model(
+    state.set_reader_labels(kept(
+        state.get_reader_labels(),
         options
             .iter()
             .map(|option| option.name.clone().into())
@@ -2540,7 +2563,7 @@ fn fill_packs(state: &AiState, session: &Session) {
             }
         })
         .collect();
-    state.set_pack_rows(model(pack_rows));
+    state.set_pack_rows(kept_by(state.get_pack_rows(), pack_rows, |row| row.id.clone(), |_, _| {}));
 }
 
 fn fill_updates(state: &AiState, session: &Session) {
@@ -2594,7 +2617,7 @@ fn fill_updates(state: &AiState, session: &Session) {
             }
         })
         .collect();
-    state.set_update_rows(model(rows));
+    state.set_update_rows(kept_by(state.get_update_rows(), rows, |row| row.id.clone(), |_, _| {}));
     state.set_updates_checking(view.checking);
     state.set_updates_footer(
         updates_footer(
@@ -2671,7 +2694,7 @@ fn fill_summary(state: &AiState, session: &Session, cards: &[Card]) {
 }
 
 fn fill_helpers(state: &AiState, session: &Session, cards: &[Card]) {
-    let rows = HELPERS
+    let rows: Vec<AiHelperRow> = HELPERS
         .iter()
         .map(|helper| {
             let on = helper_on(&session.draft, helper.id);
@@ -2708,7 +2731,12 @@ fn fill_helpers(state: &AiState, session: &Session, cards: &[Card]) {
             }
         })
         .collect();
-    state.set_helpers(model(rows));
+    state.set_helpers(kept_by(
+        state.get_helpers(),
+        rows,
+        |row| row.id.clone(),
+        |old, new| new.model_all = kept_list(old.model_all, &new.model_all),
+    ));
 }
 
 /// The model line under a helper's title (shown with Advanced open):
