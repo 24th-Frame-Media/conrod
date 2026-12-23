@@ -8,35 +8,8 @@
 
 use serde_json::{Map, Value};
 
-use crate::i18n::t;
-
-/// The sensitivity choices, in the order the picker lists them: id, name, hint.
-pub const SENSITIVITIES: [(&str, &str, &str); 4] = [
-    (
-        "off",
-        "Off",
-        "One stack per burst: a burst of shooting is never cut. Stacking stays on, so this is not the same as Stack photos off.",
-    ),
-    (
-        "gentle",
-        "Gentle",
-        "Only a big change of subject starts a new stack: fewer, longer stacks.",
-    ),
-    (
-        "normal",
-        "Normal",
-        "The measured balance between a change of subject and a new stack.",
-    ),
-    (
-        "eager",
-        "Eager",
-        "The smallest change of subject starts a new stack: more, shorter stacks.",
-    ),
-];
-
-/// The sentence under the pause field.
-pub const PAUSE_HINT: &str =
-    "Frames further apart than this start a new stack, if the picture also changed. 0 never splits on a pause.";
+/// The sensitivity choices, in the order the picker lists them.
+pub const SENSITIVITIES: [&str; 4] = ["off", "gentle", "normal", "eager"];
 
 /// What the sheet has when nothing is stored: React's `GROUPING_DEFAULTS`.
 pub const DEFAULT_PAUSE: f64 = 0.8;
@@ -81,12 +54,8 @@ impl Default for GroupingValues {
 /// Whatever was stored (or nothing) becomes a stop the sheets can show.
 pub fn sensitivity_of(value: Option<&str>) -> &'static str {
     value
-        .and_then(|value| {
-            SENSITIVITIES
-                .iter()
-                .find(|(id, _, _)| *id == value)
-                .map(|(id, _, _)| *id)
-        })
+        .and_then(|value| SENSITIVITIES.iter().find(|id| **id == value))
+        .copied()
         .unwrap_or(DEFAULT_SENSITIVITY)
 }
 
@@ -95,36 +64,14 @@ pub fn sensitivity_index(value: Option<&str>) -> i32 {
     let stop = sensitivity_of(value);
     SENSITIVITIES
         .iter()
-        .position(|(id, _, _)| *id == stop)
+        .position(|id| *id == stop)
         .unwrap_or(2) as i32
 }
 
 /// The sensitivity at an index the picker was given, clamped to the four.
 pub fn sensitivity_id(index: i64) -> &'static str {
     let at = index.clamp(0, SENSITIVITIES.len() as i64 - 1) as usize;
-    SENSITIVITIES[at].0
-}
-
-/// The picker's words for a sensitivity.
-pub fn sensitivity_label(value: Option<&str>) -> String {
-    let stop = sensitivity_of(value);
-    let name = SENSITIVITIES
-        .iter()
-        .find(|(id, _, _)| *id == stop)
-        .map(|(_, name, _)| *name)
-        .unwrap_or(SENSITIVITIES[2].1);
-    t(name, None, None)
-}
-
-/// The sentence under the picker for the sensitivity that is on.
-pub fn sensitivity_hint(value: Option<&str>) -> String {
-    let stop = sensitivity_of(value);
-    let hint = SENSITIVITIES
-        .iter()
-        .find(|(id, _, _)| *id == stop)
-        .map(|(_, _, hint)| *hint)
-        .unwrap_or(SENSITIVITIES[2].2);
-    t(hint, None, None)
+    SENSITIVITIES[at]
 }
 
 /// A stored pause as seconds: never below zero, never past ten, and the usual
@@ -247,11 +194,9 @@ mod tests {
 
     #[test]
     fn the_sensitivity_picker_round_trips_its_four_stops() {
-        for (index, (id, name, hint)) in SENSITIVITIES.iter().enumerate() {
+        for (index, id) in SENSITIVITIES.iter().enumerate() {
             assert_eq!(sensitivity_index(Some(id)), index as i32);
             assert_eq!(sensitivity_id(index as i64), *id);
-            assert_eq!(sensitivity_label(Some(id)), *name);
-            assert_eq!(sensitivity_hint(Some(id)), *hint);
         }
         assert_eq!(sensitivity_id(-4), "off");
         assert_eq!(sensitivity_id(99), "eager");

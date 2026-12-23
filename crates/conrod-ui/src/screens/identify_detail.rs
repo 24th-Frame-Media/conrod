@@ -190,7 +190,12 @@ pub fn install(app: &App, exec: Rc<RefCell<Option<Exec>>>, fixture: bool) {
                         &app,
                         "save_settings",
                         json!({ key: value }),
-                        |_app, _reply| {},
+                        |app, reply| match reply {
+                            Ok(saved) => crate::screens::settings::saved(app, &saved),
+                            Err(error) => {
+                                crate::toast(app, &engine_text_str(&error.to_string()), true)
+                            }
+                        },
                     );
                 }
             }

@@ -40,6 +40,13 @@ pub fn note_starting(id: i64) {
     });
 }
 
+/// The engine took a rescan of this album. It is locked from now, so its
+/// progress is its page.
+pub fn rescan_started(app: &App, id: i64) {
+    note_starting(id);
+    app.global::<Shell>().invoke_open_scan(id as i32);
+}
+
 /// The start did not happen (the engine refused it).
 pub fn clear_starting(id: i64) {
     STARTING.with(|starting| starting.borrow_mut().retain(|(album, _)| *album != id));

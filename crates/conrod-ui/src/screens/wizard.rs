@@ -27,6 +27,10 @@ use conrod_view::model_size::{
     size_choice, size_download_bytes, size_download_ids, size_option, size_to_install,
     wizard_size_choice, wizard_size_options, WizardSizeOption,
 };
+use conrod_view::settings::{
+    choose_strictness, strictness_hint, strictness_id, strictness_in, strictness_index,
+    strictness_stops, DEFAULT_STRICTNESS,
+};
 use conrod_view::types::{
     DeciderStatus, GpuInfo, ModelInfo, ModelSizeOption, ModelSizes, Settings,
 };
@@ -44,17 +48,6 @@ use crate::{
     App, AppState, WizardAsk, WizardChip, WizardGroup, WizardOption, WizardRead, WizardSize,
     WizardState, WizardSummary,
 };
-
-/// The four blur levels, strictest first, exactly as `StrictnessSlider.tsx`.
-const STRICTNESS: [&str; 4] = ["critical", "strict", "moderate", "lenient"];
-
-/// How each level reads to the photographer.
-const STRICTNESS_HINTS: [&str; 4] = [
-    "Stars need visibly crisp edges. For track and race work.",
-    "Flags any softness. Best for sharp, short-lens work.",
-    "Suits long lenses and heat haze. The usual choice.",
-    "Only clearly blurred frames count as soft.",
-];
 
 thread_local! {
     /// The open wizard's answers. The command pool hands its replies back on
@@ -199,7 +192,8 @@ struct Wizard {
     people: Map<String, Value>,
     /// Only the readers the photographer changed; the rest follow the types.
     reads: Map<String, Value>,
-    blur: Option<String>,
+    /// One blur level for all shoot types, or each type's own.
+    blur: Option<&'static str>,
     moments_rank: bool,
     saving: bool,
     // What only the fourth screen asks the engine for, once.
@@ -244,7 +238,7 @@ impl Wizard {
         self.default_id = back.default_id;
         self.people = back.people;
         self.reads = back.reads;
-        self.blur = back.blur;
+        self.blur = strictness_in(|key| settings.get(key));
         self.moments_rank = back.moments_rank;
         self.size = size_choice(Some(&settings)).to_string();
         self.settings = settings;
@@ -278,7 +272,6 @@ impl Wizard {
             selected: picks,
             people: self.people.clone(),
             reads: self.reads.clone(),
-            blur: self.blur.as_deref(),
             moments_rank: self.moments_rank,
         };
         build_profile(&answers, self.settings.get("user_profile"))
@@ -547,7 +540,7 @@ impl Wizard {
         // The last screen's lines, and the footer's words that follow them.
         let profile = self.profile();
         let lines = if last {
-            summary_lines(Some(&Value::Object(profile.clone())))
+            summary_lines(Some(&Value::Object(profile.clone())), self.blur)
         } else {
             Vec::new()
         };
@@ -678,26 +671,15 @@ impl Wizard {
     }
 
     fn render_picky(&self, state: &WizardState) {
-        let level = self
-            .blur
-            .as_deref()
-            .and_then(|blur| STRICTNESS.iter().position(|word| *word == blur))
-            .unwrap_or(2);
         state.set_blur_same(self.blur.is_some());
-        state.set_strictness(level as i32);
+        state.set_strictness(strictness_index(self.blur));
         state.set_strictness_labels(list(
-            STRICTNESS
+            strictness_stops()
                 .iter()
-                .map(|id| {
-                    let name = conrod_view::settings::field_of("blur_strictness")
-                        .and_then(|field| field.options.iter().find(|option| option.id == *id))
-                        .map(|option| option.name)
-                        .unwrap_or(*id);
-                    SharedString::from(t(name, None, None))
-                })
+                .map(|stop| SharedString::from(t(stop.name, None, None)))
                 .collect(),
         ));
-        state.set_strictness_hint(t(STRICTNESS_HINTS[level], None, None).into());
+        state.set_strictness_hint(strictness_hint(self.blur).into());
         state.set_moments(self.moments_rank);
     }
 
@@ -1154,6 +1136,7 @@ fn save(app: &App, skip: bool, then_settings: bool) {
         let mut patch = Map::new();
         patch.insert("user_profile".into(), Value::Object(profile.clone()));
         if !skip {
+            choose_strictness(&mut patch, wizard.blur);
             if let Some(preset) = profile.get("default_preset").and_then(Value::as_str) {
                 patch.insert("scan_profile".into(), json!(preset));
             }
@@ -1214,7 +1197,8 @@ fn save(app: &App, skip: bool, then_settings: bool) {
         "save_settings",
         plan.patch.clone(),
         move |app, result| match result {
-            Ok(_) => {
+            Ok(saved) => {
+                crate::screens::settings::saved(app, &saved);
                 if plan.install_vision {
                     pool_call(
                         app,
@@ -1355,7 +1339,7 @@ fn wire(app: &App) {
             let Some(app) = weak.upgrade() else { return };
             update(&app, |wizard| {
                 wizard.blur = if same {
-                    wizard.blur.clone().or_else(|| Some("moderate".into()))
+                    wizard.blur.or(Some(DEFAULT_STRICTNESS))
                 } else {
                     None
                 };
@@ -1367,8 +1351,9 @@ fn wire(app: &App) {
         let weak = app.as_weak();
         state.on_set_strictness(move |level| {
             let Some(app) = weak.upgrade() else { return };
-            let level = level.clamp(0, STRICTNESS.len() as i32 - 1) as usize;
-            update(&app, |wizard| wizard.blur = Some(STRICTNESS[level].into()));
+            update(&app, |wizard| {
+                wizard.blur = Some(strictness_id(i64::from(level)))
+            });
         });
     }
 

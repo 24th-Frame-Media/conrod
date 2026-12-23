@@ -72,12 +72,6 @@ pub fn workflow_hint(value: Option<&str>, vehicles: bool) -> String {
     t(option_of(mode).hint, None, None)
 }
 
-/// The picker's words for a mode; an unknown value reads as the default.
-pub fn workflow_label(value: Option<&str>) -> String {
-    let mode = workflow_mode_of(value);
-    t(option_of(mode).label, None, None)
-}
-
 pub fn workflow_includes_cull(value: Option<&str>) -> bool {
     workflow_mode_of(value) != "identify"
 }
@@ -178,8 +172,6 @@ mod tests {
         assert_eq!(ids, ["both", "cull", "identify"]);
         let labels: Vec<&str> = WORKFLOW_OPTIONS.iter().map(|option| option.label).collect();
         assert_eq!(labels, ["Identify + cull", "Cull only", "Identify only"]);
-        assert_eq!(workflow_label(Some("cull")), "Cull only");
-        assert_eq!(workflow_label(Some("nonsense")), "Identify + cull");
     }
 
     #[test]

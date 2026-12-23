@@ -666,7 +666,6 @@ pub struct WizardAnswers<'a> {
     pub selected: Vec<&'a str>,
     pub people: Map<String, Value>,
     pub reads: Map<String, Value>,
-    pub blur: Option<&'a str>,
     pub moments_rank: bool,
 }
 
@@ -765,14 +764,6 @@ pub fn build_profile(answers: &WizardAnswers<'_>, existing: Option<&Value>) -> M
             profile.remove("default_preset");
         }
     }
-    match answers.blur {
-        Some(blur) if ["critical", "strict", "moderate", "lenient"].contains(&blur) => {
-            profile.insert("blur".into(), Value::String(blur.to_string()));
-        }
-        _ => {
-            profile.remove("blur");
-        }
-    }
     let mut all = object_of(prior.get("all"));
     if answers.moments_rank {
         all.remove("moments_rank");
@@ -799,7 +790,6 @@ pub struct WizardBack {
     pub default_id: Option<String>,
     pub people: Map<String, Value>,
     pub reads: Map<String, Value>,
-    pub blur: Option<String>,
     pub moments_rank: bool,
 }
 
@@ -849,14 +839,12 @@ pub fn answers_from_profile(profile: Option<&Value>) -> WizardBack {
         .filter(|preset| selected.iter().any(|id| id == preset))
         .map(str::to_string)
         .or_else(|| selected.first().cloned());
-    let blur = p.get("blur").and_then(Value::as_str).map(str::to_string);
     let moments_rank = flags(p.get("all")).get("moments_rank") != Some(&Value::Bool(false));
     WizardBack {
         selected,
         default_id,
         people,
         reads,
-        blur,
         moments_rank,
     }
 }
@@ -888,8 +876,8 @@ pub struct SummaryLine {
 }
 
 /// One plain line per shoot type for the last screen: what Conrod will look for
-/// and read there.
-pub fn summary_lines(profile: Option<&Value>) -> Vec<SummaryLine> {
+/// and read there. `blur` is the level all of them take, if one was chosen.
+pub fn summary_lines(profile: Option<&Value>, blur: Option<&str>) -> Vec<SummaryLine> {
     let wrapped = serde_json::json!({ "user_profile": profile.cloned().unwrap_or(Value::Null) });
     let p = profile_of(Some(&wrapped));
     let presets_offered = wizard_presets();
@@ -922,11 +910,7 @@ pub fn summary_lines(profile: Option<&Value>) -> Vec<SummaryLine> {
                 looks: names(&summary.detects),
                 reads: names(&summary.reads),
                 moments,
-                blur: p
-                    .get("blur")
-                    .and_then(Value::as_str)
-                    .map(str::to_string)
-                    .unwrap_or_else(|| summary.blur.clone()),
+                blur: blur.unwrap_or(&summary.blur).to_string(),
             }
         })
         .collect()
@@ -968,7 +952,6 @@ mod tests {
             selected: selected.to_vec(),
             people: Map::new(),
             reads: Map::new(),
-            blur: None,
             moments_rank: true,
         }
     }
@@ -1203,7 +1186,6 @@ mod tests {
             "done": true,
             "default_preset": "time-lapse",
             "shoots": ["time-lapse", "motorsport-track"],
-            "blur": "strict",
             "all": { "moments_rank": false, "evening": true },
             "presets": { "time-lapse": { "future_switch": true, "plates": false }, "motorsport-track": { "plates": false } },
             "exposure": { "bias": 1 },
@@ -1224,8 +1206,6 @@ mod tests {
         assert_eq!(merged["all"], json!({ "evening": true }));
         // Unknown root keys are not the wizard's to drop.
         assert_eq!(merged["exposure"], json!({ "bias": 1 }));
-        // The wizard owns the blur answer.
-        assert_eq!(merged.get("blur"), None);
         // The stored profile is only read, never edited in place.
         assert_eq!(
             stored["presets"]["motorsport-track"],
@@ -1254,7 +1234,7 @@ mod tests {
         assert_eq!(merged["done"], json!(true));
         // Carried types are not previewed on the last screen.
         assert_eq!(
-            summary_lines(Some(&json!({ "shoots": ["time-lapse", "wedding"] })))
+            summary_lines(Some(&json!({ "shoots": ["time-lapse", "wedding"] })), None)
                 .iter()
                 .map(|line| line.preset.as_str())
                 .collect::<Vec<_>>(),
@@ -1445,35 +1425,6 @@ mod tests {
     }
 
     #[test]
-    fn blur_follows_the_types_unless_a_level_is_chosen() {
-        assert_eq!(
-            build_profile(&answers(&["wedding"]), None).get("blur"),
-            None
-        );
-        assert_eq!(
-            build_profile(
-                &WizardAnswers {
-                    blur: Some("strict"),
-                    ..answers(&["wedding"])
-                },
-                None
-            )["blur"],
-            json!("strict")
-        );
-        assert_eq!(
-            build_profile(
-                &WizardAnswers {
-                    blur: Some("extreme"),
-                    ..answers(&["wedding"])
-                },
-                None
-            )
-            .get("blur"),
-            None
-        );
-    }
-
-    #[test]
     fn a_types_own_switch_wins_over_the_one_for_every_type() {
         let profile = json!({
             "all": { "people": false, "moments_rank": false },
@@ -1525,7 +1476,6 @@ mod tests {
             selected: chosen.to_vec(),
             people: map(json!({ "motorsport-track": "none" })),
             reads: map(json!({ "plates": false })),
-            blur: Some("strict"),
             moments_rank: false,
         };
         let profile = Value::Object(build_profile(&first, None));
@@ -1534,7 +1484,6 @@ mod tests {
         assert_eq!(back.default_id.as_deref(), Some("motorsport-track"));
         assert_eq!(back.people["motorsport-track"], json!("none"));
         assert_eq!(back.reads["plates"], json!(false));
-        assert_eq!(back.blur.as_deref(), Some("strict"));
         assert!(!back.moments_rank);
         let picked: Vec<&str> = back.selected.iter().map(String::as_str).collect();
         let reordered: Vec<String> = order_selected(&picked, back.default_id.as_deref());
@@ -1543,7 +1492,6 @@ mod tests {
                 selected: reordered.iter().map(String::as_str).collect(),
                 people: back.people.clone(),
                 reads: back.reads.clone(),
-                blur: back.blur.as_deref(),
                 moments_rank: back.moments_rank,
             },
             None,
@@ -1559,17 +1507,18 @@ mod tests {
             &WizardAnswers {
                 selected: vec!["motorsport-track", "wedding"],
                 people: map(json!({ "motorsport-track": "around" })),
-                blur: Some("strict"),
                 ..answers(&[])
             },
             None,
         ));
-        let lines = summary_lines(Some(&profile));
+        let lines = summary_lines(Some(&profile), Some("strict"));
         let track = &lines[0];
         assert_eq!(track.title, "Track days");
         assert!(track.looks.contains(&"people".to_string()));
         assert!(track.reads.contains(&"race numbers".to_string()));
         assert_eq!(track.blur, "strict");
+        let own = summary_lines(Some(&profile), None);
+        assert_eq!(own[0].blur, "critical", "each type's own level");
         let wedding = &lines[1];
         assert_eq!(wedding.title, "Weddings");
         assert!(wedding.reads.is_empty(), "{:?}", wedding.reads);
@@ -1581,9 +1530,9 @@ mod tests {
                 ..answers(&[])
             },
             None,
-        ))))[0];
+        ))), None)[0];
         assert!(off.moments.contains("never lets them choose keepers"));
-        assert!(summary_lines(None).is_empty());
+        assert!(summary_lines(None, None).is_empty());
         assert_eq!(
             list_words(&["a".into(), "b".into(), "c".into()]),
             "a, b and c"

@@ -1,220 +1,117 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// The stacking controls, built once so the Shoot settings sheet (L44a) and the
-// Import sheet's advanced block (L46b) draw the same five choices: whether
-// frames stack at all, how eagerly a change of subject starts a new stack, how
-// long a pause splits one, and the three linking switches.
+// How photos are put into bursts, for the Shoot settings sheet and the Import
+// sheet's Advanced block: whether they are at all, the two breaks that end a
+// burst, how big a change of subject does, and what is kept together anyway.
 //
-// Standalone on purpose: every value comes in as an `in` property and every
-// edit goes out as a callback, so a host binds it to its own draft and nothing
-// else. The words are React's `GroupingFields.tsx` exactly; the look is the
-// kit's `Checkbox`, `Select` and `NumberField` in the theme's tokens.
+// Every value comes in as an `in` property and every edit goes out as a
+// callback, so a sheet binds it to its own draft and nothing else.
 
 import { Theme } from "../../theme.slint";
-import {
-    Checkbox, NumberField, Select,
-} from "../../controls.slint";
+import { CheckLine, NumberField, Select, SettingLine } from "../../controls.slint";
 
-/// One line of small print under a control, indented to the checkbox's words.
-component SmallPrint inherits VerticalLayout {
-    in property <string> words;
-    in property <length> indent: 24px;
-    padding-left: root.indent;
-    Text {
-        accessible-role: none;
-        text: root.words;
-        color: Theme.text-muted;
-        font-size: Theme.font-xs;
-        wrap: word-wrap;
-        height: self.preferred-height;
-    }
-}
-
-/// The five grouping choices as a form: a title, Stack photos with its own
-/// note, then the sensitivity and pause rows and the three linking switches.
-///
-/// A whole form in flight passes `enabled: false`; a shoot that is not stacking
-/// passes `stacks: false` and the body goes quiet exactly as the switch does.
 export component GroupingFields inherits VerticalLayout {
     in property <bool> enabled: true;
     in property <bool> stacks: true;
-    in property <int> sensitivity: 2;
+    /// The break, in seconds, that ends a burst whatever the picture shows.
+    in property <float> gap: 1.5;
+    /// The shorter one that ends it when the picture has changed too.
     in property <float> pause: 0.8;
+    in property <int> sensitivity: 2;
     in property <bool> keep-pans: true;
     in property <bool> merge: true;
     in property <bool> focus-anchor: true;
-    /// Whether the note about the switch being off shows at all; the Import
-    /// sheet hides it, the album's sheet keeps React's note.
-    in property <bool> shows-note: true;
 
     callback stacks-toggled(bool);
-    callback sensitivity-picked(int);
+    callback gap-changed(float);
     callback pause-changed(float);
+    callback sensitivity-picked(int);
     callback keep-pans-toggled(bool);
     callback merge-toggled(bool);
     callback focus-anchor-toggled(bool);
 
-    /// The four stops, in the picker's order.
-    property <[string]> options: ["off", "gentle", "normal", "eager"];
-    property <[string]> labels: [
-        @tr("Off"), @tr("Gentle"), @tr("Normal"), @tr("Eager"),
-    ];
-
-    property <bool> body-live: root.enabled && root.stacks;
-    /// The sentence under the picker for the stop that is on.
-    property <string> sensitivity-hint:
-        root.sensitivity == 0 ? @tr("One stack per burst: a burst of shooting is never cut. Stacking stays on, so this is not the same as Stack photos off.")
-        : root.sensitivity == 1 ? @tr("Only a big change of subject starts a new stack: fewer, longer stacks.")
-        : root.sensitivity == 2 ? @tr("The measured balance between a change of subject and a new stack.")
-        : @tr("The smallest change of subject starts a new stack: more, shorter stacks.");
+    /// Nothing below the first switch counts while it is off.
+    property <bool> live: root.enabled && root.stacks;
 
     spacing: Theme.space-3;
-    padding-top: Theme.space-3;
     accessible-role: groupbox;
     accessible-label: @tr("Bursts");
 
-    // The section's own name, in the muted small print of a sheet's section.
-    Text {
-        accessible-role: none;
-        text: @tr("Stacking");
-        color: Theme.text-dim;
-        font-size: Theme.font-xs;
-        font-weight: Theme.weight-medium;
+    CheckLine {
+        label: @tr("Group photos into bursts");
+        hint: root.stacks ? @tr("Photos taken in one go share a card, with a suggested keeper.")
+            : @tr("Every photo will stand alone and no keepers will be suggested.");
+        checked: root.stacks;
+        enabled: root.enabled;
+        toggled(on) => { root.stacks-toggled(on); }
     }
-
-    // Stack photos: the one switch that turns the whole body off.
-    VerticalLayout {
-        spacing: 2px;
-        Checkbox {
-            label: @tr("Stack photos");
-            checked: root.stacks;
-            enabled: root.enabled;
-            toggled => { root.stacks-toggled(!root.stacks); }
-        }
-        SmallPrint {
-            words: @tr("Frames of one burst become one stack with a suggested keeper.");
-        }
-        if !root.stacks && root.shows-note: SmallPrint {
-            words: @tr("Every photo will stand alone and no keepers will be suggested.");
+    SettingLine {
+        label: @tr("Burst gap");
+        hint: @tr("A longer break between two photos starts a new burst.");
+        NumberField {
+            width: 76px;
+            label: @tr("Burst gap");
+            value: root.gap;
+            minimum: 0.1;
+            maximum: 60;
+            step: 0.1;
+            decimals: 1;
+            suffix: "s";
+            enabled: root.live;
+            changed(seconds) => { root.gap-changed(seconds); }
         }
     }
-
-    // The rest, quiet while the shoot is not stacking.
-    VerticalLayout {
-        spacing: Theme.space-3;
-
-        // Sensitivity: React's `.import-gap` -- the name stacked over its
-        // sentence at the left, the picker right-aligned at its own width.
-        // (The kit SheetRow put the picker mid-column at full stretch.)
-        HorizontalLayout {
-            spacing: Theme.space-4;
-            cross-axis-alignment: center;
-            VerticalLayout {
-                horizontal-stretch: 1;
-                spacing: 1px;
-                Text {
-                    accessible-role: none;
-                    text: @tr("Sensitivity");
-                    color: Theme.text;
-                    font-size: Theme.font-sm;
-                    font-weight: Theme.weight-medium;
-                }
-                Text {
-                    accessible-role: none;
-                    text: root.sensitivity-hint;
-                    color: Theme.text-muted;
-                    font-size: Theme.font-xs;
-                    wrap: word-wrap;
-                    height: self.preferred-height;
-                }
-            }
-            Select {
-                width: 132px;
-                label: @tr("Sensitivity");
-                options: root.options;
-                labels: root.labels;
-                current: root.sensitivity;
-                enabled: root.body-live;
-                picked(index) => { root.sensitivity-picked(index); }
-            }
+    SettingLine {
+        label: @tr("Pause");
+        hint: @tr("A break this long starts one too, if the picture has changed. 0 turns this off.");
+        NumberField {
+            width: 76px;
+            label: @tr("Pause");
+            value: root.pause;
+            minimum: 0;
+            maximum: 10;
+            step: 0.1;
+            decimals: 1;
+            suffix: "s";
+            enabled: root.live;
+            changed(seconds) => { root.pause-changed(seconds); }
         }
-
-        // Pause: the same row, seconds a gap may be before a new stack starts.
-        HorizontalLayout {
-            spacing: Theme.space-4;
-            cross-axis-alignment: center;
-            VerticalLayout {
-                horizontal-stretch: 1;
-                spacing: 1px;
-                Text {
-                    accessible-role: none;
-                    text: @tr("Pause");
-                    color: Theme.text;
-                    font-size: Theme.font-sm;
-                    font-weight: Theme.weight-medium;
-                }
-                Text {
-                    accessible-role: none;
-                    text: @tr("Frames further apart than this start a new stack, if the picture also changed. 0 never splits on a pause.");
-                    color: Theme.text-muted;
-                    font-size: Theme.font-xs;
-                    wrap: word-wrap;
-                    height: self.preferred-height;
-                }
-            }
-            NumberField {
-                width: 76px;
-                label: @tr("Pause");
-                value: root.pause;
-                minimum: 0;
-                maximum: 10;
-                step: 0.1;
-                decimals: 1;
-                suffix: "s";
-                enabled: root.body-live;
-                changed(seconds) => { root.pause-changed(seconds); }
-            }
+    }
+    SettingLine {
+        label: @tr("Sensitivity");
+        hint: root.sensitivity == 0 ? @tr("A change in the picture never starts a new burst.")
+            : root.sensitivity == 1 ? @tr("Only a big change of subject starts a new burst.")
+            : root.sensitivity == 2 ? @tr("A clear change of subject starts a new burst.")
+            : @tr("The smallest change of subject starts a new burst.");
+        Select {
+            width: 132px;
+            label: @tr("Sensitivity");
+            options: ["off", "gentle", "normal", "eager"];
+            labels: [@tr("Off"), @tr("Gentle"), @tr("Normal"), @tr("Eager")];
+            current: root.sensitivity;
+            enabled: root.live;
+            picked(index) => { root.sensitivity-picked(index); }
         }
-
-        // The three linking switches, each with its own sentence.
-        VerticalLayout {
-            spacing: Theme.space-2;
-            VerticalLayout {
-                spacing: 2px;
-                Checkbox {
-                    label: @tr("Keep pans together");
-                    checked: root.keep-pans;
-                    enabled: root.body-live;
-                    toggled => { root.keep-pans-toggled(!root.keep-pans); }
-                }
-                SmallPrint {
-                    words: @tr("A pan is one action however far the subject travels, so its frames stay one stack.");
-                }
-            }
-            VerticalLayout {
-                spacing: 2px;
-                Checkbox {
-                    label: @tr("Join look-alike bursts");
-                    checked: root.merge;
-                    enabled: root.body-live;
-                    toggled => { root.merge-toggled(!root.merge); }
-                }
-                SmallPrint {
-                    words: @tr("Stacks shots of the same subject taken a few seconds apart.");
-                }
-            }
-            VerticalLayout {
-                spacing: 2px;
-                Checkbox {
-                    label: @tr("Anchor on the focus area");
-                    checked: root.focus-anchor;
-                    enabled: root.body-live;
-                    toggled => { root.focus-anchor-toggled(!root.focus-anchor); }
-                }
-                SmallPrint {
-                    words: @tr("A frame the detector missed attaches to the subject the camera focused on.");
-                }
-            }
-        }
+    }
+    CheckLine {
+        label: @tr("Keep pans together");
+        hint: @tr("A pan is one action however far the subject travels, so its photos stay one burst.");
+        checked: root.keep-pans;
+        enabled: root.live;
+        toggled(on) => { root.keep-pans-toggled(on); }
+    }
+    CheckLine {
+        label: @tr("Join look-alike bursts");
+        hint: @tr("Puts photos of the same subject, taken a few seconds apart, in one burst.");
+        checked: root.merge;
+        enabled: root.live;
+        toggled(on) => { root.merge-toggled(on); }
+    }
+    CheckLine {
+        label: @tr("Anchor on the focus area");
+        hint: @tr("A photo nothing was found in goes with the subject the camera focused on.");
+        checked: root.focus-anchor;
+        enabled: root.live;
+        toggled(on) => { root.focus-anchor-toggled(on); }
     }
 }

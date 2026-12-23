@@ -1,14 +1,13 @@
 //! The Shoot settings sheet (`--page shoot-settings`, `--sheet shoot-settings`),
 //! split lane L44a.
 //!
-//! Everything React's `ShootSettingsModal.tsx:158-282` shows: the album's shoot
-//! type and what that type will do (the policy card), the blur strictness, what
-//! identification reads, how sure a moment must be, the two identify steps,
-//! action and grouping, and the stacking body. Saving is React's sequence from
-//! `Review.tsx:1166-1191`: one `update_job_settings`, a `set_feature` for each
-//! changed detector or reader, a `regroup`, and a `rescore` when the blur
-//! strictness changed, stopping at the first failure and saying exactly what
-//! did and did not save.
+//! What the Import sheet asked for this album, to be changed afterwards: its
+//! shoot type and what that type does (the policy card), the workflow, what
+//! identification reads and the blur strictness, then the finer points of
+//! reading and of the bursts. Saving writes what changed and nothing else: one
+//! `update_job_settings`, a `set_feature` for each changed detector or reader,
+//! a `regroup` and a `rescore` where the change needs one, stopping at the first
+//! failure and saying exactly what did and did not save.
 //!
 //! Every sentence and every decision comes from the conrod-view modules:
 //! `wizard` for the shoot-type list (the presets the backend still offers),
@@ -33,33 +32,53 @@ use conrod_view::grouping_fields::{
 };
 use conrod_view::i18n::t;
 use conrod_view::identify::{identify_scope_of, IDENTIFY_SCOPE_OPTIONS};
+use conrod_view::import_sheet::{newly_looked_for, policy_sentence};
 use conrod_view::moments::threshold_of;
 use conrod_view::preset_policy::{
-    apply_overrides, default_summary, is_on, lanes_of, needs_label, next_overrides, note_list,
-    overrides_of, seed_overrides, Row, Summary,
+    apply_overrides, default_summary, is_on, lanes_of, next_overrides, note_list, overrides_of,
+    seed_overrides, Summary,
 };
-use conrod_view::settings::{strictness_id, strictness_index, strictness_of, strictness_stops};
+use conrod_view::settings::{
+    chosen_strictness, strictness_hint, strictness_id, strictness_index, strictness_of,
+    strictness_stops,
+};
 use conrod_view::shoot_save::{
     feature_label, run_save_steps, save_failure_message, SaveOutcome, SaveStep,
 };
 use conrod_view::subjects::{subject_words, SubjectWords};
 use conrod_view::types::{Job, Settings};
 use conrod_view::vision::{album_vision_choice, album_vision_hint, next_album_vision};
-use conrod_view::wizard::{shoot_type_hint, shoot_type_options};
+use conrod_view::wizard::{profile_defaults, shoot_type_options};
+use conrod_view::workflow::{
+    workflow_hint, workflow_includes_identify, workflow_mode_of, WORKFLOW_OPTIONS,
+};
 
 use crate::bridge::exec::Exec;
 use crate::bridge::EngineApi;
-use crate::{App, PolicyGroupView, PolicyRowView, Shell, ShootSettingsState};
+use crate::screens::policy_card;
+use crate::{App, Shell, ShootSettingsState};
 
 /// The shoot type an album that has never chosen one is taken to be.
 const DEFAULT_PROFILE: &str = "motorsport";
+/// The burst gap of an album that has none of its own and no default either.
+const DEFAULT_GAP: f64 = 1.5;
+/// The command that measures the album's photos again.
+const RESCORE: &str = "rescore";
+/// The one that groups them into bursts again.
+const REGROUP: &str = "regroup";
+/// The settings whose change has the engine group the photos again by itself.
+const GROUPS_ITSELF: [&str; 2] = ["burst_gap", "scan_profile"];
 
 /// The settings the sheet opened with: what "changed" is measured against.
 struct Initial {
     profile: String,
-    /// The album's own blur strictness, or `None` while it follows the type.
-    blur: Option<&'static str>,
+    /// The strictness the album's stars were measured with.
+    strictness: &'static str,
+    /// The album's own settings, as a save would write them.
+    settings: Map<String, Value>,
     overrides: Map<String, Value>,
+    /// What the album has been looked at for.
+    summary: Summary,
     /// The album's copy of the photographer's defaults for this type.
     user_defaults: Map<String, Value>,
     identify_decision: Option<bool>,
@@ -77,10 +96,13 @@ struct Draft {
     ocr: bool,
     read_action: bool,
     group_vehicles: bool,
+    workflow: &'static str,
     scope: &'static str,
     moments: f64,
     /// The album's own strictness, or `None` while it follows the shoot type.
     blur: Option<&'static str>,
+    /// The break between two photos, in seconds, that ends a burst.
+    gap: f64,
     grouping: GroupingValues,
     /// What the policy card says, with the draft's switches applied.
     summary: Summary,
@@ -95,11 +117,11 @@ impl Draft {
     /// for the shoot type it has, and what Settings says for another one, which
     /// is what the engine gives the album with it.
     fn user(&self) -> Value {
-        if self.profile == self.initial.profile {
-            Value::Object(self.initial.user_defaults.clone())
+        Value::Object(if self.profile == self.initial.profile {
+            self.initial.user_defaults.clone()
         } else {
-            json!({})
-        }
+            profile_defaults(self.globals.get("user_profile"), &self.profile)
+        })
     }
 
     /// The summary with the draft's switches applied, the way the engine
@@ -132,6 +154,36 @@ impl Draft {
         strictness_of(Some(self.summary.blur.as_str()))
     }
 
+    /// The strictness a scan of this album uses.
+    fn strictness(&self) -> &'static str {
+        self.blur.unwrap_or(self.preset_blur())
+    }
+
+    /// Everything of the draft that is one of the album's own settings.
+    fn settings(&self) -> Map<String, Value> {
+        let mut out = grouping_patch(&self.grouping);
+        for (key, value) in [
+            ("scan_profile", json!(self.profile)),
+            // Null follows the Settings switch again.
+            ("use_vlm", json!(self.vision)),
+            ("read_action", json!(self.read_action)),
+            ("group_vehicles", json!(self.group_vehicles)),
+            ("workflow_mode", json!(self.workflow)),
+            ("identify_scope", json!(self.scope)),
+            ("moments_threshold", json!(self.moments)),
+            ("burst_gap", json!(self.gap)),
+            ("identify_ocr", json!(self.ocr)),
+            ("identify_decision", json!(identify_decision(self))),
+        ] {
+            out.insert(key.to_string(), value);
+        }
+        // Writing it makes it the album's own choice.
+        if let Some(blur) = self.blur {
+            out.insert("blur_strictness".to_string(), json!(blur));
+        }
+        out
+    }
+
     /// The resolved lanes, for the shoot's own words (vehicles, people, …).
     fn subject_words(&self) -> &'static SubjectWords {
         let lanes = lanes_of(
@@ -140,6 +192,103 @@ impl Draft {
             Some(&self.user()),
         );
         subject_words(Some(&lanes))
+    }
+
+    /// Whether anything is read in this album at all.
+    fn identifies(&self) -> bool {
+        workflow_includes_identify(Some(self.workflow))
+    }
+
+    /// What a save has to do, and nothing for a form that was only looked at:
+    /// the settings that changed, then each changed detector or reader, the
+    /// regroup, and a re-rate when the strictness is another one.
+    fn plan(&self) -> Vec<PlanStep> {
+        let before = &self.initial;
+        // A setting sent is a setting changed: the engine groups again for some
+        // and calls the album's readings out of date for others.
+        let mut patch = self.settings();
+        patch.retain(|key, value| before.settings.get(key) != Some(value));
+        let regroup = patch.keys().any(|key| key.starts_with("grouping_"))
+            && !GROUPS_ITSELF.iter().any(|key| patch.contains_key(*key));
+        let mut steps = Vec::new();
+        if !patch.is_empty() {
+            steps.push(PlanStep {
+                label: t("Shoot settings", None, None),
+                action: "update_job_settings",
+                args: json!({ "jobId": self.job_id, "patch": Value::Object(patch) }),
+            });
+        }
+
+        // Each changed detector or reader goes through `set_feature`: it
+        // re-rates subjects for a shoot that had none.
+        let mut keys: BTreeSet<String> = self.overrides.keys().cloned().collect();
+        keys.extend(before.overrides.keys().cloned());
+        for key in keys {
+            let wanted = self.overrides.get(&key).and_then(Value::as_bool);
+            if wanted == before.overrides.get(&key).and_then(Value::as_bool) {
+                continue;
+            }
+            steps.push(PlanStep {
+                label: feature_label(Some(&key)),
+                action: "set_feature",
+                args: json!({
+                    "jobId": self.job_id,
+                    "feature": key,
+                    "value": wanted.map(Value::Bool).unwrap_or(Value::Null),
+                }),
+            });
+        }
+
+        // A grouping choice only shows once the album is regrouped.
+        if regroup {
+            steps.push(PlanStep {
+                label: t("Regroup bursts", None, None),
+                action: REGROUP,
+                args: json!({ "jobId": self.job_id }),
+            });
+        }
+        // Stars are stored at the strictness they were measured with: a new one
+        // only shows once the album is re-scored.
+        if self.strictness() != before.strictness {
+            steps.push(PlanStep {
+                label: t("Re-rate sharpness", None, None),
+                action: RESCORE,
+                args: json!({ "jobId": self.job_id }),
+            });
+        }
+        steps
+    }
+
+    /// What a save sets going, said beside the button before it is pressed.
+    fn foot_note(&self) -> String {
+        let plan = self.plan();
+        let rates = plan.iter().any(|step| step.action == RESCORE);
+        let groups = plan.iter().any(|step| {
+            step.action == REGROUP
+                || GROUPS_ITSELF
+                    .iter()
+                    .any(|key| step.args["patch"].get(key).is_some())
+        });
+        match (groups, rates) {
+            (true, true) => t("Saving groups and rates the photos again.", None, None),
+            (true, false) => t("Saving groups the photos again.", None, None),
+            (false, true) => t("Saving rates the photos again.", None, None),
+            (false, false) => String::new(),
+        }
+    }
+
+    /// The scan looks for what the shoot type asked for then: anything it asks
+    /// for now on top of that takes another one.
+    fn needs_scan(&self) -> String {
+        let fresh = newly_looked_for(&self.initial.summary, &self.summary);
+        if fresh.is_empty() {
+            return fresh;
+        }
+        t(
+            "To find {what}, scan the album again afterwards.",
+            Some(&[("what", fresh)]),
+            None,
+        )
     }
 }
 
@@ -154,8 +303,6 @@ thread_local! {
     /// The one Shoot settings sheet a window has, for a command pool reply that
     /// lands on the loop with no `Rc` of its own to use.
     static INSTALLED: RefCell<Option<Rc<ShootCtl>>> = const { RefCell::new(None) };
-    /// Which policy folds the photographer has opened, by the heading's words.
-    static FOLDS: RefCell<BTreeSet<String>> = const { RefCell::new(BTreeSet::new()) };
 }
 
 fn installed() -> Option<Rc<ShootCtl>> {
@@ -174,24 +321,25 @@ struct ShootCtl {
     engine: Option<Arc<dyn EngineApi>>,
 }
 
+/// The sheet reads its album every time it is raised. `sample` is the demo
+/// page, which raises it at once over the mock's first album.
 pub fn install(app: &App, engine: Option<Arc<dyn EngineApi>>, sample: bool) {
-    let ctl = ShootCtl::new(app, engine);
+    let ctl = ShootCtl::new(app, engine, sample);
     INSTALLED.with(|slot| *slot.borrow_mut() = Some(ctl.clone()));
     ShootCtl::wire(&ctl);
     ctl.sync();
-    ctl.fetch_line(app);
     if sample {
-        // The demo page is the sheet the React baseline holds: the mock's first
-        // album, its own shoot type and nothing touched yet.
+        ctl.fetch_line(app);
         app.global::<Shell>().set_sheet("shoot-settings".into());
         app.global::<Shell>().set_sheet_shoot_settings(true);
     }
 }
 
 impl ShootCtl {
-    fn new(app: &App, engine: Option<Arc<dyn EngineApi>>) -> Rc<ShootCtl> {
+    fn new(app: &App, engine: Option<Arc<dyn EngineApi>>, read: bool) -> Rc<ShootCtl> {
         let boot = engine
             .as_ref()
+            .filter(|_| read)
             .and_then(|engine| engine.call("bootstrap", json!({})).ok());
         let draft = draft_of(app, boot.as_ref());
         Rc::new(ShootCtl {
@@ -240,56 +388,53 @@ impl ShootCtl {
         state.set_shoot_options(model(ids));
         state.set_shoot_labels(model(labels));
         state.set_shoot_current(at.unwrap_or(0));
-        state.set_shoot_hint(shoot_type_hint(&draft.profile).into());
 
-        // The policy card.
-        state.set_policy_title(
-            t(
-                "For {type}, Conrod will",
-                Some(&[("type", t(&draft.summary.label, None, None).to_lowercase())]),
-                None,
-            )
-            .into(),
-        );
-        state.set_policy_groups(model(policy_groups(&draft)));
+        // What that type does, and the switches behind the sentence.
+        let identifies = draft.identifies();
+        state.set_policy_line(policy_sentence(Some(&draft.summary), identifies).into());
+        state.set_policy_note(draft.needs_scan().into());
+        state.set_policy_groups(model(policy_card::groups(&draft.summary)));
         state.set_policy_notes(note_list(&draft.summary).join(" · ").into());
 
-        // Blur strictness: the shoot type's own stop carries the suffix until
-        // the album chooses one of its own.
-        let stops = strictness_stops();
-        let preset = draft.preset_blur();
-        let following = draft.blur.is_none();
-        state.set_blur_options(model(
-            stops
-                .iter()
-                .map(|stop| SharedString::from(stop.id))
-                .collect(),
-        ));
+        // Blur strictness, and where it comes from while the album has not
+        // chosen one of its own.
         state.set_blur_labels(model(
-            stops
+            strictness_stops()
                 .iter()
-                .map(|stop| {
-                    let mut name = t(stop.name, None, None);
-                    if following && stop.id == preset {
-                        name.push_str(&t(" (shoot type default)", None, None));
-                    }
-                    SharedString::from(name)
-                })
+                .map(|stop| SharedString::from(t(stop.name, None, None)))
                 .collect(),
         ));
-        state.set_blur_current(strictness_index(Some(draft.blur.unwrap_or(preset))));
+        state.set_blur_current(strictness_index(Some(draft.strictness())));
+        let mut reason = strictness_hint(Some(draft.strictness()));
+        if draft.blur.is_none() {
+            reason.push(' ');
+            reason.push_str(&t("Set by the shoot type.", None, None));
+        }
+        state.set_blur_hint(reason.into());
+
+        // What Conrod does with the album.
+        state.set_workflow_labels(model(
+            WORKFLOW_OPTIONS
+                .iter()
+                .map(|option| SharedString::from(t(option.label, None, None)))
+                .collect(),
+        ));
+        state.set_workflow_current(
+            WORKFLOW_OPTIONS
+                .iter()
+                .position(|option| option.id == draft.workflow)
+                .unwrap_or(0) as i32,
+        );
+        state.set_workflow_hint(
+            workflow_hint(Some(draft.workflow), is_on(&draft.summary, "vehicles")).into(),
+        );
+        state.set_identifies(identifies);
 
         // Identify scope.
         let scope_at = IDENTIFY_SCOPE_OPTIONS
             .iter()
             .position(|option| option.id == draft.scope)
             .unwrap_or(0);
-        state.set_scope_options(model(
-            IDENTIFY_SCOPE_OPTIONS
-                .iter()
-                .map(|option| SharedString::from(option.id))
-                .collect(),
-        ));
         state.set_scope_labels(model(
             IDENTIFY_SCOPE_OPTIONS
                 .iter()
@@ -311,7 +456,8 @@ impl ShootCtl {
         state.set_group_label(words.fields.group.into());
         state.set_group_hint(words.fields.link.into());
 
-        // The stacking body.
+        // The bursts.
+        state.set_burst_gap(draft.gap as f32);
         state.set_grouping_stacks(draft.grouping.stacks);
         state.set_grouping_sensitivity(sensitivity_index(Some(draft.grouping.sensitivity)));
         state.set_grouping_pause(draft.grouping.pause as f32);
@@ -320,6 +466,7 @@ impl ShootCtl {
         state.set_grouping_focus_anchor(draft.grouping.focus_anchor);
 
         // The footer.
+        state.set_foot_note(draft.foot_note().into());
         state.set_saving(draft.saving);
         let label = if draft.saving {
             t("Saving…", None, None)
@@ -332,18 +479,20 @@ impl ShootCtl {
         self.sync_line(&state);
     }
 
-    /// The reject line row: shown once the engine has told both lines.
+    /// The reject line row: there while the album is not on the line Settings
+    /// has, or can go back to the one it had.
     fn sync_line(&self, state: &ShootSettingsState) {
         let line = *self.line.borrow();
-        state.set_line_visible(line.is_some());
+        state.set_line_visible(
+            line.is_some_and(|line| line.differs || line.previous.is_some()),
+        );
         state.set_line_error(self.line_error.borrow().clone().into());
         let Some(line) = line else {
             return;
         };
-        let (label, hint, enabled) = conrod_view::reject_line::settings_row(&line);
-        state.set_line_label(label.into());
+        let (hint, label) = conrod_view::reject_line::settings_row(&line);
         state.set_line_hint(hint.into());
-        state.set_line_enabled(enabled);
+        state.set_line_label(label.unwrap_or_default().into());
         state.set_line_back(
             line.previous
                 .map(conrod_view::reject_line::back_label)
@@ -445,12 +594,7 @@ impl ShootCtl {
         }
         {
             state.on_policy_folded(move |title| {
-                FOLDS.with(|folds| {
-                    let mut folds = folds.borrow_mut();
-                    if !folds.remove(title.as_str()) {
-                        folds.insert(title.to_string());
-                    }
-                });
+                policy_card::fold(&title);
                 if let Some(ctl) = installed() {
                     ctl.sync();
                 }
@@ -460,6 +604,13 @@ impl ShootCtl {
             let ctl = ctl.clone();
             state.on_blur_picked(move |index| {
                 ctl.draft.borrow_mut().blur = Some(strictness_id(index as i64));
+                ctl.sync();
+            });
+        }
+        {
+            let ctl = ctl.clone();
+            state.on_workflow_picked(move |index| {
+                ctl.draft.borrow_mut().workflow = WORKFLOW_OPTIONS[index.clamp(0, 2) as usize].id;
                 ctl.sync();
             });
         }
@@ -508,6 +659,16 @@ impl ShootCtl {
             let ctl = ctl.clone();
             state.on_vehicles_toggled(move |on| {
                 ctl.draft.borrow_mut().group_vehicles = on;
+                ctl.sync();
+            });
+        }
+        {
+            let ctl = ctl.clone();
+            state.on_burst_gap_changed(move |seconds| {
+                // The field's `float` is single precision; the gap is kept to
+                // the tenth of a second the field steps by.
+                ctl.draft.borrow_mut().gap =
+                    (f64::from(seconds).clamp(0.1, 60.0) * 10.0).round() / 10.0;
                 ctl.sync();
             });
         }
@@ -622,93 +783,35 @@ impl ShootCtl {
         let Some(exec) = &self.exec else {
             return;
         };
+        // The last visit may have been another album's: its form stays out of
+        // sight until this one's is here.
+        app.global::<ShootSettingsState>().set_reading(true);
         exec.call(app, "bootstrap", json!({}), |app, reply| {
-            let Ok(boot) = reply else {
-                return;
-            };
             let Some(ctl) = installed() else {
                 return;
             };
-            // A freshly opened sheet starts from the album's saved settings;
-            // nothing of the previous visit is carried over.
-            *ctl.draft.borrow_mut() = draft_of(app, Some(&boot));
-            ctl.sync();
-            ctl.fetch_line(app);
+            match reply {
+                Ok(boot) => ctl.show(app, &boot),
+                Err(error) => {
+                    app.global::<Shell>().set_sheet_shoot_settings(false);
+                    app.global::<Shell>().set_sheet("".into());
+                    crate::toast(app, &error.to_string(), true);
+                }
+            }
         });
     }
 
-    /// The save React ran: the settings first, then each changed detector or
-    /// reader, the regroup, and a re-rate when the strictness changed.
+    /// The album as it is saved; nothing of the last visit is carried over.
+    fn show(&self, app: &App, boot: &Value) {
+        *self.draft.borrow_mut() = draft_of(app, Some(boot));
+        *self.line.borrow_mut() = None;
+        self.sync();
+        app.global::<ShootSettingsState>().set_reading(false);
+        self.fetch_line(app);
+    }
+
     fn plan(&self) -> Vec<PlanStep> {
-        let draft = self.draft.borrow();
-        let mut rest = Map::new();
-        rest.insert("scan_profile".to_string(), json!(draft.profile));
-        // `None` is React's `null`: follow the Settings switch again.
-        rest.insert("use_vlm".to_string(), json!(draft.vision));
-        rest.insert("read_action".to_string(), json!(draft.read_action));
-        rest.insert("group_vehicles".to_string(), json!(draft.group_vehicles));
-        rest.insert("identify_scope".to_string(), json!(draft.scope));
-        rest.insert("moments_threshold".to_string(), json!(draft.moments));
-        rest.insert("identify_ocr".to_string(), json!(draft.ocr));
-        rest.insert(
-            "identify_decision".to_string(),
-            json!(identify_decision(&draft)),
-        );
-        // Present only when the photographer changed it: saving it makes it the
-        // album's own choice.
-        if let Some(blur) = draft.blur {
-            if draft.initial.blur != Some(blur) {
-                rest.insert("blur_strictness".to_string(), json!(blur));
-            }
-        }
-        for (key, value) in grouping_patch(&draft.grouping) {
-            rest.insert(key, value);
-        }
-
-        let mut steps = vec![PlanStep {
-            label: t("Shoot settings", None, None),
-            action: "update_job_settings",
-            args: json!({ "jobId": draft.job_id, "patch": Value::Object(rest) }),
-        }];
-
-        // Each changed detector or reader goes through `set_feature`: it
-        // re-rates subjects for a shoot that had none.
-        let mut keys: BTreeSet<String> = draft.overrides.keys().cloned().collect();
-        keys.extend(draft.initial.overrides.keys().cloned());
-        for key in keys {
-            let wanted = draft.overrides.get(&key).and_then(Value::as_bool);
-            let before = draft.initial.overrides.get(&key).and_then(Value::as_bool);
-            if wanted == before {
-                continue;
-            }
-            steps.push(PlanStep {
-                label: feature_label(Some(&key)),
-                action: "set_feature",
-                args: json!({
-                    "jobId": draft.job_id,
-                    "feature": key,
-                    "value": wanted.map(Value::Bool).unwrap_or(Value::Null),
-                }),
-            });
-        }
-
-        // A grouping choice only shows once the album is regrouped; a preset or
-        // detection change is safe to regroup too.
-        steps.push(PlanStep {
-            label: t("Regroup stacks", None, None),
-            action: "regroup",
-            args: json!({ "jobId": draft.job_id }),
-        });
-        // Stars are stored at the strictness they were measured with: a new one
-        // only shows once the album is re-scored.
-        if draft.blur.is_some() && draft.blur != draft.initial.blur {
-            steps.push(PlanStep {
-                label: t("Re-rate sharpness", None, None),
-                action: "rescore",
-                args: json!({ "jobId": draft.job_id }),
-            });
-        }
-        steps
+        self.draft.borrow().plan()
     }
 
     /// Save: run the plan off the window's thread, then show
@@ -719,6 +822,11 @@ impl ShootCtl {
             return;
         }
         let plan = ctl.plan();
+        let engine = ctl.engine.clone().filter(|_| !plan.is_empty());
+        let Some(engine) = engine else {
+            ctl.finish_ok(false);
+            return;
+        };
         {
             let mut draft = ctl.draft.borrow_mut();
             draft.saving = true;
@@ -729,16 +837,13 @@ impl ShootCtl {
             }
         }
         ctl.sync();
-        let Some(engine) = ctl.engine.clone() else {
-            ctl.finish_ok();
-            return;
-        };
+        let again = plan.iter().any(|step| step.action == RESCORE);
         let weak = ctl.app.clone();
         std::thread::spawn(move || {
             let outcome = run_plan(&engine, plan);
             let _ = weak.upgrade_in_event_loop(move |_app| {
                 if let Some(ctl) = installed() {
-                    ctl.finish(outcome);
+                    ctl.finish(outcome, again);
                 }
             });
         });
@@ -751,24 +856,27 @@ impl ShootCtl {
             return;
         }
         let plan = self.plan();
+        let again = plan.iter().any(|step| step.action == RESCORE);
         {
             let mut draft = self.draft.borrow_mut();
             draft.saving = true;
             draft.error.clear();
         }
         match self.engine.clone() {
-            Some(engine) => self.finish(run_plan(&engine, plan)),
-            None => self.finish_ok(),
+            Some(engine) => self.finish(run_plan(&engine, plan), again),
+            None => self.finish_ok(false),
         }
     }
 
-    /// The save finished with nothing to say: close the sheet.
-    fn finish_ok(&self) {
-        {
+    /// The save finished with nothing to say: close the sheet. `again` is an
+    /// album whose photos are measured again from now, which has a page.
+    fn finish_ok(&self, again: bool) {
+        let album = {
             let mut draft = self.draft.borrow_mut();
             draft.saving = false;
             draft.error.clear();
-        }
+            draft.job_id
+        };
         let Some(app) = self.app.upgrade() else {
             return;
         };
@@ -777,13 +885,16 @@ impl ShootCtl {
         app.global::<Shell>().set_sheet_shoot_settings(false);
         app.global::<Shell>().set_sheet("".into());
         self.sync();
+        if again {
+            crate::job_board::rescan_started(&app, album);
+        }
     }
 
     /// The save ended: close on success, or stay open and say what happened.
-    fn finish(&self, outcome: SaveOutcome) {
+    fn finish(&self, outcome: SaveOutcome, again: bool) {
         let message = save_failure_message(Some(&outcome));
         if message.is_empty() {
-            self.finish_ok();
+            self.finish_ok(again);
             return;
         }
         let mut draft = self.draft.borrow_mut();
@@ -829,21 +940,21 @@ fn draft_of(app: &App, boot: Option<&Value>) -> Draft {
     let raw_overrides = setting("overrides");
     let overrides = seed_overrides(&profile, raw_overrides.as_ref(), identify_decision);
     let user_defaults = overrides_of(setting("user_defaults").as_ref());
-    // What the album's blur switch says: only an explicit choice counts.
-    let blur = if setting("blur_explicit").and_then(|value| value.as_bool()) == Some(true) {
-        setting("blur_strictness")
-            .and_then(|value| value.as_str().map(|id| strictness_of(Some(id))))
-    } else {
-        None
-    };
+    let blur = chosen_strictness(
+        setting("blur_strictness").as_ref().and_then(Value::as_str),
+        setting("blur_explicit").and_then(|value| value.as_bool()),
+    );
+    let workflow = setting("workflow_mode");
     let scope = setting("identify_scope");
     let mut draft = Draft {
         job_id,
         album,
         initial: Initial {
             profile: profile.clone(),
-            blur,
+            strictness: "",
+            settings: Map::new(),
             overrides: overrides.clone(),
+            summary: Summary::default(),
             user_defaults,
             identify_decision,
         },
@@ -859,9 +970,15 @@ fn draft_of(app: &App, boot: Option<&Value>) -> Draft {
         group_vehicles: setting("group_vehicles")
             .and_then(|v| v.as_bool())
             .unwrap_or(true),
+        workflow: workflow_mode_of(workflow.as_ref().and_then(Value::as_str)),
         scope: identify_scope_of(scope.as_ref().and_then(Value::as_str)),
         moments: threshold_of(setting("moments_threshold").and_then(|v| v.as_f64())),
         blur,
+        gap: job
+            .and_then(|job| job.burst_gap)
+            .or_else(|| setting("burst_gap").and_then(|value| value.as_f64()))
+            .filter(|gap| *gap > 0.0)
+            .unwrap_or(DEFAULT_GAP),
         grouping: grouping_of(Some(&merged_settings(job, &globals))),
         summary: Summary::default(),
         globals,
@@ -869,6 +986,9 @@ fn draft_of(app: &App, boot: Option<&Value>) -> Draft {
         error: String::new(),
     };
     draft.recompute();
+    draft.initial.strictness = draft.strictness();
+    draft.initial.settings = draft.settings();
+    draft.initial.summary = draft.summary.clone();
     draft
 }
 
@@ -906,118 +1026,6 @@ fn identify_decision(draft: &Draft) -> bool {
         .unwrap_or(true)
 }
 
-/// The policy card's three headings, with each row's own reason and tag, and
-/// the rows this shoot type cannot use folded away.
-fn policy_groups(draft: &Draft) -> Vec<PolicyGroupView> {
-    let summary = &draft.summary;
-    let folds = FOLDS.with(|folds| folds.borrow().clone());
-    let row_view = |row: &Row| PolicyRowView {
-        key: row.key.clone().into(),
-        label: t(&row.label, None, None).into(),
-        ticked: row.on,
-        blocked: row.blocked,
-        note: if row.blocked {
-            t(&needs_label(summary, row), None, None)
-        } else {
-            String::new()
-        }
-        .into(),
-        tag: if row.overridden && !row.blocked {
-            t(
-                if row.default {
-                    "off for this album"
-                } else {
-                    "on for this album"
-                },
-                None,
-                None,
-            )
-        } else {
-            String::new()
-        }
-        .into(),
-    };
-    let list = |title: &str, rows: Vec<&Row>| -> PolicyGroupView {
-        let mut usable = Vec::new();
-        let mut blocked = Vec::new();
-        for row in rows {
-            if row.blocked {
-                blocked.push(row_view(row));
-            } else {
-                usable.push(row_view(row));
-            }
-        }
-        // React's policy list is a two-column grid that fills row by row, so a
-        // pair of rows shares a line.
-        let mut left = Vec::new();
-        let mut right = Vec::new();
-        for (at, row) in usable.into_iter().enumerate() {
-            if at % 2 == 0 {
-                left.push(row);
-            } else {
-                right.push(row);
-            }
-        }
-        let words = t(title, None, None);
-        PolicyGroupView {
-            title: words.clone().into(),
-            left: model(left),
-            right: model(right),
-            more: if blocked.is_empty() {
-                SharedString::default()
-            } else {
-                t(
-                    "More ({count})",
-                    Some(&[("count", blocked.len().to_string())]),
-                    None,
-                )
-                .into()
-            },
-            open: folds.contains(words.as_str()),
-            blocked: model(blocked),
-            moments: SharedString::default(),
-        }
-    };
-
-    let mut groups = vec![
-        list("Look for", summary.detects.iter().collect()),
-        list("Read", summary.reads.iter().collect()),
-    ];
-    if !summary.moments.vocabulary.is_empty() {
-        // The moment judge's two switches are never folded: both are the
-        // photographer's, with a note when ranking waits for spotting.
-        let mut left = Vec::new();
-        let mut right = Vec::new();
-        for (at, row) in [&summary.moments.detect, &summary.moments.rank]
-            .into_iter()
-            .enumerate()
-        {
-            if at % 2 == 0 {
-                left.push(row_view(row));
-            } else {
-                right.push(row_view(row));
-            }
-        }
-        groups.push(PolicyGroupView {
-            title: t("Moments", None, None).into(),
-            left: model(left),
-            right: model(right),
-            blocked: model(Vec::<PolicyRowView>::new()),
-            more: SharedString::default(),
-            open: false,
-            moments: summary
-                .moments
-                .vocabulary
-                .iter()
-                .map(|moment| t(&moment.label, None, None))
-                .collect::<Vec<_>>()
-                .join(" · ")
-                .into(),
-        });
-    }
-    groups
-}
-
 /// A global Settings map with the album's own stored settings over it: what an
 /// album-scoped setting reads as.
 fn merged_settings(job: Option<&Job>, globals: &Value) -> Value {
@@ -1043,6 +1051,7 @@ fn model<T: Clone + 'static>(items: Vec<T>) -> ModelRc<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{PolicyGroupView, PolicyRowView};
 
     /// The mock engine, as the demo and the tests see it.
     fn mock() -> Arc<dyn EngineApi> {
@@ -1055,7 +1064,19 @@ mod tests {
             .set_size(slint::LogicalSize::new(1440.0, 2200.0));
         install(&app, Some(mock()), sample);
         settle(&app);
+        if sample {
+            answer(&app);
+        }
         app
+    }
+
+    /// The album a raised sheet asked for: no loop brings the reply here.
+    fn answer(app: &App) {
+        slint::platform::update_timers_and_animations();
+        let ctl = installed().expect("the sheet is installed");
+        let boot = ctl.engine.clone().unwrap().call("bootstrap", json!({})).unwrap();
+        ctl.show(app, &boot);
+        settle(app);
     }
 
     fn settle(app: &App) {
@@ -1125,23 +1146,41 @@ mod tests {
             .unwrap_or_else(|| panic!("{id} is not offered")) as i32
     }
 
+    /// The sheet with both of its folds open.
+    fn unfolded() -> App {
+        let app = page(true);
+        let state = app.global::<ShootSettingsState>();
+        state.set_reading_open(true);
+        state.set_bursts_open(true);
+        settle(&app);
+        app
+    }
+
+    /// What a box on the sheet shows, whatever its state says.
+    fn ticked(app: &App, label: &str) -> Option<bool> {
+        i_slint_backend_testing::ElementHandle::find_by_accessible_label(app, label)
+            .next()
+            .unwrap_or_else(|| panic!("no control named {label}"))
+            .accessible_checked()
+    }
+
     #[test]
     fn every_control_on_the_sheet_is_named() {
-        let app = page(true);
+        let app = unfolded();
         for label in [
-            "Type of shoot",
             "Shoot type",
+            "Workflow",
             "Blur strictness",
             "Identify",
-            "Moment confidence",
-            "Identify steps",
+            "Reading and moments",
             "Read plates, numbers and text (OCR)",
             "Read each subject with the vision model",
-            "Action and grouping",
             "Read action and atmosphere",
             "Group vehicles by visual likeness",
-            "Stacking",
-            "Stack photos",
+            "Moment confidence",
+            "Bursts",
+            "Group photos into bursts",
+            "Burst gap",
             "Sensitivity",
             "Pause",
             "Keep pans together",
@@ -1161,13 +1200,7 @@ mod tests {
         let state = app.global::<ShootSettingsState>();
         assert_eq!(
             state.get_lede(),
-            "Customize processing for “Challenge Bathurst”"
-        );
-        assert_eq!(state.get_shoot_hint(), "Numbers, pans and moments");
-        assert_eq!(
-            state.get_policy_title(),
-            "For motorsport, Conrod will",
-            "the type's own label, lower-cased"
+            "What Conrod does with “Challenge Bathurst”"
         );
         // The three headings are the page's, in its order.
         let groups = state.get_policy_groups();
@@ -1182,7 +1215,6 @@ mod tests {
         assert!(state
             .get_policy_notes()
             .contains("Panning blur is forgiven"));
-        assert!(state.get_policy_notes().contains("Blur check: critical"));
         // The moments vocabulary is the track's, not a wedding's.
         let moments = group(&app, "Moments").moments.to_string();
         assert!(moments.contains("Tyre smoke"), "{moments}");
@@ -1207,21 +1239,63 @@ mod tests {
         let state = app.global::<ShootSettingsState>();
         let meet = shoot_at(&app, "motorsport-meet");
         state.invoke_shoot_picked(meet);
-        assert_eq!(state.get_policy_title(), "For meet (cars), Conrod will");
-        assert_eq!(
-            state.get_shoot_hint(),
-            "Parked cars or bikes, owners and badges"
-        );
         // A meet reads plates and vehicle data, never race numbers.
         assert!(!row(&group(&app, "Read"), "numbers").ticked);
         assert!(state.get_action_hint().contains("tyre smoke"));
         assert_eq!(state.get_group_label(), "Group vehicles by visual likeness");
-        // The blur choices follow the new type's own default.
-        assert_eq!(
-            state.get_blur_labels().row_data(2).unwrap(),
-            "Moderate (shoot type default)"
-        );
+        // The strictness is the new type's own.
         assert_eq!(state.get_blur_current(), 2);
+        assert!(state.get_blur_hint().ends_with("Set by the shoot type."));
+    }
+
+    #[test]
+    fn what_no_scan_has_looked_for_yet_takes_another_one() {
+        let app = page(true);
+        let state = app.global::<ShootSettingsState>();
+        assert_eq!(state.get_policy_note(), "");
+        state.invoke_policy_toggled("animals".into(), true);
+        assert_eq!(
+            state.get_policy_note(),
+            "To find animals, scan the album again afterwards."
+        );
+        // Looking for less needs none.
+        state.invoke_policy_toggled("animals".into(), false);
+        state.invoke_policy_toggled("vehicles".into(), false);
+        assert_eq!(state.get_policy_note(), "");
+    }
+
+    #[test]
+    fn a_shoot_that_is_only_culled_has_nothing_to_say_about_reading() {
+        let app = unfolded();
+        let state = app.global::<ShootSettingsState>();
+        assert!(state.get_policy_line().contains("Reads "));
+        state.invoke_workflow_picked(1);
+        assert!(!state.get_identifies());
+        assert!(!state.get_policy_line().contains("Reads "));
+        assert!(at(&app, "Identify").is_none());
+        assert!(at(&app, "Reading and moments").is_none());
+        assert!(at(&app, "Bursts").is_some());
+    }
+
+    #[test]
+    fn a_control_shows_the_album_again_after_an_edit_nobody_saved() {
+        let app = unfolded();
+        let state = app.global::<ShootSettingsState>();
+        let boxes = [
+            "Read plates, numbers and text (OCR)",
+            "Read action and atmosphere",
+            "Keep pans together",
+        ];
+        for label in boxes {
+            assert_eq!(ticked(&app, label), Some(true), "{label}");
+            click_label(&app, label);
+            assert_eq!(ticked(&app, label), Some(false), "{label}");
+        }
+        assert!(!state.get_identify_ocr());
+        answer(&app);
+        for label in boxes {
+            assert_eq!(ticked(&app, label), Some(true), "{label} kept the click");
+        }
     }
 
     #[test]
@@ -1259,21 +1333,14 @@ mod tests {
     }
 
     #[test]
-    fn the_blur_stop_names_the_shoot_type_default_until_the_album_chooses() {
+    fn the_strictness_is_the_shoot_type_s_until_the_album_chooses() {
         let app = page(true);
         let state = app.global::<ShootSettingsState>();
-        assert_eq!(
-            state.get_blur_labels().row_data(0).unwrap(),
-            "Critical (shoot type default)"
-        );
+        assert_eq!(state.get_blur_current(), 0);
+        assert!(state.get_blur_hint().ends_with("Set by the shoot type."));
         state.invoke_blur_picked(2);
         assert_eq!(state.get_blur_current(), 2);
-        assert_eq!(state.get_blur_labels().row_data(2).unwrap(), "Moderate");
-        assert_eq!(
-            state.get_blur_labels().row_data(0).unwrap(),
-            "Critical",
-            "the suffix belongs to the follow-the-type state only"
-        );
+        assert_eq!(state.get_blur_hint(), strictness_hint(Some("moderate")));
     }
 
     #[test]
@@ -1315,16 +1382,12 @@ mod tests {
 
     #[test]
     fn the_stack_switch_turns_the_rest_of_the_body_quiet() {
-        let app = page(true);
+        let app = unfolded();
         let state = app.global::<ShootSettingsState>();
         assert!(state.get_grouping_stacks());
         click_label(&app, "Group photos into bursts");
         assert!(!state.get_grouping_stacks());
-        let boxed =
-            i_slint_backend_testing::ElementHandle::find_by_accessible_label(&app, "Stack photos")
-                .next()
-                .expect("the switch is drawn");
-        assert_eq!(boxed.accessible_checked(), Some(false));
+        assert_eq!(ticked(&app, "Group photos into bursts"), Some(false));
         // The sensitivity picker and the pause field stand down with it.
         let quiet: Vec<Option<bool>> =
             i_slint_backend_testing::ElementHandle::find_by_accessible_label(&app, "Sensitivity")
@@ -1340,6 +1403,8 @@ mod tests {
     fn the_stacking_choices_reach_the_draft() {
         let app = page(true);
         let state = app.global::<ShootSettingsState>();
+        state.invoke_burst_gap_changed(2.34);
+        assert!((state.get_burst_gap() - 2.3).abs() < 0.001, "to the tenth");
         state.invoke_grouping_sensitivity_picked(3);
         state.invoke_grouping_pause_changed(2.5);
         state.invoke_grouping_keep_pans_toggled(false);
@@ -1383,14 +1448,30 @@ mod tests {
             .as_str()
             .and_then(|text| serde_json::from_str(text).ok())
             .expect("the album's settings");
-        assert_eq!(saved["scan_profile"], json!("motorsport"));
         assert_eq!(saved["moments_threshold"], json!(0.9));
         assert_eq!(saved["identify_ocr"], json!(false));
-        assert_eq!(saved["identify_scope"], json!("keepers"));
         assert_eq!(saved["grouping_pause"], json!(2.5));
         assert_eq!(saved["grouping_sensitivity"], json!("gentle"));
         // The one changed reader went through `set_feature`.
         assert_eq!(saved["overrides"], json!({ "numbers": false }));
+    }
+
+    #[test]
+    fn the_workflow_is_chosen_here_and_saved_with_the_album() {
+        let app = page(true);
+        let ctl = installed().expect("the sheet is installed");
+        let state = app.global::<ShootSettingsState>();
+        let labels: Vec<String> = state
+            .get_workflow_labels()
+            .iter()
+            .map(|label| label.to_string())
+            .collect();
+        assert_eq!(labels.len(), 3);
+        assert!(at(&app, "Workflow").is_some(), "it has its own section");
+        state.invoke_workflow_picked(1);
+        assert_eq!(state.get_workflow_current(), 1);
+        assert_ne!(state.get_workflow_hint(), "");
+        assert_eq!(ctl.plan()[0].args["patch"]["workflow_mode"], "cull");
     }
 
     #[test]
@@ -1408,8 +1489,7 @@ mod tests {
         });
         ctl.sync();
         assert!(state.get_line_visible());
-        assert_eq!(state.get_line_label(), "Use the current reject line (3 stars)");
-        assert!(state.get_line_enabled());
+        assert_eq!(state.get_line_label(), "Use 3 stars");
         assert!(state.get_line_hint().contains("under 2 stars"));
         assert_eq!(state.get_line_back(), "", "nothing to go back to yet");
 
@@ -1420,8 +1500,17 @@ mod tests {
             previous: Some(2),
         });
         ctl.sync();
-        assert!(!state.get_line_enabled(), "already on the current line");
+        assert_eq!(state.get_line_label(), "", "already on that line");
         assert_eq!(state.get_line_back(), "Go back to 2 stars");
+
+        *ctl.line.borrow_mut() = Some(Line {
+            album: 3,
+            global: 3,
+            differs: false,
+            previous: None,
+        });
+        ctl.sync();
+        assert!(!state.get_line_visible(), "nothing to do about it");
     }
 
     #[test]
@@ -1436,8 +1525,9 @@ mod tests {
         install(&app, Some(engine), true);
         settle(&app);
         let ctl = installed().expect("the sheet is installed");
-        ctl.save_now();
         let state = app.global::<ShootSettingsState>();
+        state.invoke_grouping_pause_changed(2.5);
+        ctl.save_now();
         assert_eq!(
             state.get_save_error(),
             "Regroup bursts could not be saved: the library is open in another window. Already saved: Shoot settings."
@@ -1447,6 +1537,82 @@ mod tests {
             app.global::<Shell>().get_sheet_shoot_settings(),
             "still open"
         );
+    }
+
+    #[test]
+    fn a_window_s_sheet_reads_its_album_when_it_is_raised() {
+        let app = page(false);
+        let state = app.global::<ShootSettingsState>();
+        assert!(!app.global::<Shell>().get_sheet_shoot_settings());
+        app.global::<Shell>().set_job(1);
+        app.global::<Shell>().set_sheet_shoot_settings(true);
+        settle(&app);
+        slint::platform::update_timers_and_animations();
+        assert!(state.get_reading(), "the form waits for its album");
+        assert!(at(&app, "Save").is_some());
+        answer(&app);
+        assert!(!state.get_reading());
+        assert_eq!(state.get_lede(), "What Conrod does with “Challenge Bathurst”");
+        assert!(state.get_workflow_labels().row_count() == 3);
+    }
+
+    #[test]
+    fn a_form_that_was_only_looked_at_writes_nothing() {
+        let app = page(true);
+        let ctl = installed().expect("the sheet is installed");
+        assert!(ctl.plan().is_empty());
+        // There and back is no change either.
+        let state = app.global::<ShootSettingsState>();
+        state.invoke_ocr_toggled(false);
+        state.invoke_ocr_toggled(true);
+        assert!(ctl.plan().is_empty());
+        ctl.save_now();
+        assert!(!app.global::<Shell>().get_sheet_shoot_settings());
+    }
+
+    #[test]
+    fn a_save_does_what_the_changes_need_and_no_more() {
+        let app = page(true);
+        let ctl = installed().expect("the sheet is installed");
+        let state = app.global::<ShootSettingsState>();
+        let actions = || -> Vec<&'static str> { ctl.plan().iter().map(|step| step.action).collect() };
+        assert_eq!(state.get_foot_note(), "");
+        state.invoke_moments_changed(0.9);
+        assert_eq!(actions(), ["update_job_settings"]);
+        assert_eq!(ctl.plan()[0].args["patch"], json!({ "moments_threshold": 0.9 }));
+        assert_eq!(state.get_foot_note(), "");
+        state.invoke_grouping_merge_toggled(false);
+        assert_eq!(actions(), ["update_job_settings", "regroup"]);
+        assert_eq!(state.get_foot_note(), "Saving groups the photos again.");
+        // The level the shoot type has anyway changes no star.
+        state.invoke_blur_picked(0);
+        assert_eq!(actions(), ["update_job_settings", "regroup"]);
+        state.invoke_blur_picked(2);
+        assert_eq!(actions(), ["update_job_settings", "regroup", "rescore"]);
+        assert_eq!(
+            state.get_foot_note(),
+            "Saving groups and rates the photos again."
+        );
+        // The engine groups again by itself for a new gap.
+        state.invoke_burst_gap_changed(3.0);
+        assert_eq!(actions(), ["update_job_settings", "rescore"]);
+        assert_eq!(ctl.plan()[0].args["patch"]["burst_gap"], 3.0);
+        assert_eq!(
+            state.get_foot_note(),
+            "Saving groups and rates the photos again."
+        );
+    }
+
+    #[test]
+    fn another_shoot_type_measures_the_stars_at_its_own_strictness() {
+        let app = page(true);
+        let ctl = installed().expect("the sheet is installed");
+        let state = app.global::<ShootSettingsState>();
+        state.invoke_shoot_picked(shoot_at(&app, "motorsport-meet"));
+        let plan = ctl.plan();
+        assert_eq!(plan[0].args["patch"]["scan_profile"], "motorsport-meet");
+        assert!(plan[0].args["patch"].get("blur_strictness").is_none());
+        assert_eq!(plan.last().unwrap().action, "rescore");
     }
 
     #[test]

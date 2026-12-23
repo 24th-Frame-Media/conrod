@@ -1204,14 +1204,8 @@ impl LibraryCtl {
             },
             CommandReply::Rescan { id, result } => match result {
                 Ok(()) => {
-                    // The album is locked from now: its progress is its page.
-                    crate::job_board::note_starting(id);
-                    self.toast(
-                        i18n::t("Rescan started. Progress in Activity.", None, None),
-                        false,
-                    );
                     if let Some(app) = self.app.upgrade() {
-                        app.global::<crate::Shell>().invoke_open_scan(id as i32);
+                        crate::job_board::rescan_started(&app, id);
                     }
                 }
                 Err(error) => self.toast(format!("{error}"), true),

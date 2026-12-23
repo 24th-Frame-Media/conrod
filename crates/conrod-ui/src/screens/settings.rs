@@ -31,6 +31,11 @@ struct Preset {
     label: String,
 }
 
+thread_local! {
+    static LIVE: RefCell<std::sync::Weak<Mutex<Controller>>> =
+        const { RefCell::new(std::sync::Weak::new()) };
+}
+
 struct Controller {
     saved: Map<String, Value>,
     draft: Map<String, Value>,
@@ -90,6 +95,7 @@ pub fn install(
         },
     }));
     ctl.lock().unwrap_or_else(|e| e.into_inner()).push(app);
+    LIVE.with(|live| *live.borrow_mut() = Arc::downgrade(&ctl));
 
     let state = app.global::<SettingsState>();
 
@@ -190,7 +196,7 @@ pub fn install(
         state.on_selected(move |key, option| {
             if let Some(app) = weak.upgrade() {
                 let mut ctl = ctl.lock().unwrap_or_else(|e| e.into_inner());
-                ctl.set_value(&key, Value::String(option.to_string()));
+                ctl.choose(&key, &option);
                 ctl.push(&app);
             }
         });
@@ -214,34 +220,21 @@ pub fn install(
         let weak = app.as_weak();
         state.on_save(move || {
             let Some(app) = weak.upgrade() else { return };
-            let draft = {
+            let (sent, changes) = {
                 let ctl = ctl.lock().unwrap_or_else(|e| e.into_inner());
-                Value::Object(ctl.draft.clone())
+                let changes = catalog::changes(&ctl.draft, &ctl.saved);
+                (ctl.draft.clone(), Value::Object(changes))
             };
-            if exec.borrow().is_none() {
+            let exec = exec.borrow();
+            let Some(exec) = exec.as_ref() else {
                 // No engine in this run (the headless page): the draft is the
                 // saved map, so the bar still settles.
-                let mut ctl = ctl.lock().unwrap_or_else(|e| e.into_inner());
-                let saved = Value::Object(ctl.draft.clone());
-                ctl.accept_saved(&saved);
-                ctl.push(&app);
-                crate::screens::ai_settings::adopt_settings(&app, &saved);
-                return;
-            }
-            // With an engine, its reply is the saved settings: adopt it when
-            // it comes back.
-            let ctl = ctl.clone();
-            let exec_ref = exec.borrow();
-            let exec = exec_ref.as_ref().expect("the engine was just checked");
-            exec.call(&app, "save_settings", draft, move |app, result| {
+                let saved = Value::Object(sent.clone());
+                return settled(&app, &saved, Some(&sent));
+            };
+            exec.call(&app, "save_settings", changes, move |app, result| {
                 match result {
-                    Ok(value) => {
-                        let mut ctl = ctl.lock().unwrap_or_else(|e| e.into_inner());
-                        ctl.accept_saved(&value);
-                        let saved = Value::Object(ctl.saved.clone());
-                        ctl.push(app);
-                        crate::screens::ai_settings::adopt_settings(app, &saved);
-                    }
+                    Ok(saved) => settled(app, &saved, Some(&sent)),
                     Err(error) => {
                         eprintln!("Conrod: saving settings: {error}");
                         crate::toast(app, &format!("Could not save settings: {error}"), true);
@@ -319,6 +312,26 @@ pub fn install(
     SettingsScreen { ctl }
 }
 
+/// The engine saved the library's settings for another part of the window: the
+/// setup, or a count of workers. Every part that keeps a copy takes the new ones.
+/// What is changed on this page and not saved yet stays changed.
+pub fn saved(app: &App, settings: &Value) {
+    settled(app, settings, None);
+}
+
+/// [`saved`], after this page's own save of `sent` too.
+fn settled(app: &App, settings: &Value, sent: Option<&Map<String, Value>>) {
+    if let Some(ctl) = LIVE.with(|live| live.borrow().upgrade()) {
+        let mut ctl = ctl.lock().unwrap_or_else(|e| e.into_inner());
+        ctl.accept_saved(settings, sent);
+        ctl.push(app);
+        let draft = Value::Object(ctl.draft.clone());
+        drop(ctl);
+        crate::screens::ai_settings::adopt_settings(app, &draft);
+    }
+    crate::screens::review::settings_saved(settings);
+}
+
 impl SettingsScreen {
     /// Read the engine's settings once it is open and put them on the page.
     /// The mock's seed already matches, so a snapshot is stable either way.
@@ -382,6 +395,16 @@ impl Controller {
         }
     }
 
+    /// One of the choices of the row `key`.
+    fn choose(&mut self, key: &str, option: &str) {
+        if key == "blur_strictness" {
+            let level = (!option.is_empty()).then_some(option);
+            catalog::choose_strictness(&mut self.draft, level);
+        } else {
+            self.set_value(key, Value::String(option.to_string()));
+        }
+    }
+
     /// A typed string: numbers stay numbers, as React's `setValue` keeps them.
     fn set_text(&mut self, key: &str, words: &str) {
         let number =
@@ -405,18 +428,15 @@ impl Controller {
         }
     }
 
-    fn accept_saved(&mut self, value: &Value) {
-        let map = value
-            .get("settings")
-            .and_then(Value::as_object)
-            .cloned()
-            .or_else(|| value.as_object().cloned());
-        if let Some(map) = map {
-            if !map.is_empty() {
-                self.saved = map;
-            }
+    /// Take the settings the engine saved. An edit made since `sent` went out
+    /// stays, as does any edit when it was not this page that saved.
+    fn accept_saved(&mut self, value: &Value, sent: Option<&Map<String, Value>>) {
+        let edits = catalog::changes(&self.draft, sent.unwrap_or(&self.saved));
+        if let Some(map) = value.as_object().filter(|map| !map.is_empty()) {
+            self.saved = map.clone();
         }
         self.draft = self.saved.clone();
+        self.draft.extend(edits);
     }
 
     // ---- what the page shows -------------------------------------------
@@ -500,9 +520,7 @@ impl Controller {
             .collect::<Vec<_>>();
         let changed = fields
             .iter()
-            .filter(|field| {
-                !catalog::same_value(self.draft.get(field.key), self.saved.get(field.key))
-            })
+            .filter(|field| catalog::is_dirty(field.key, &self.draft, &self.saved))
             .count() as i32;
         let opened = !section.advanced || self.open.contains(section.id);
         SettingsCardData {
@@ -528,7 +546,7 @@ impl Controller {
             return SettingsRowData::default();
         };
         let value = self.draft.get(key).cloned().unwrap_or(Value::Null);
-        let changed = !catalog::same_value(self.draft.get(key), self.saved.get(key));
+        let changed = catalog::is_dirty(key, &self.draft, &self.saved);
         let kind = match field.kind {
             catalog::FieldKind::Toggle => "toggle",
             catalog::FieldKind::Number => "number",
@@ -537,7 +555,12 @@ impl Controller {
             catalog::FieldKind::Workflow => "text",
             catalog::FieldKind::Text => "text",
         };
-        let text = word(&value);
+        let text = match key {
+            "blur_strictness" => catalog::strictness_in(|key| self.draft.get(key))
+                .unwrap_or_default()
+                .to_string(),
+            _ => word(&value),
+        };
         let (options, labels, index): (Vec<SharedString>, Vec<SharedString>, i32) =
             if field.kind == catalog::FieldKind::Profile {
                 let presets = presets(&self.draft, &text);
@@ -1069,6 +1092,83 @@ mod tests {
         click_on(&app, "Save changes");
         assert!(!state.get_dirty());
         assert_eq!(state.get_save_words(), "All changes saved");
+    }
+
+    #[test]
+    fn a_save_from_another_page_keeps_the_edits_of_this_one() {
+        let app = page();
+        let state = app.global::<SettingsState>();
+        click_on(&app, "Reject blurred photos");
+        let mut other = sample();
+        other["burst_gap"] = json!(3.0);
+        saved(&app, &other);
+        assert_eq!(state.get_changed_count(), 1, "the edit is still to be saved");
+        assert_eq!(burst_gap(&app), Some((3.0, false)));
+        click_on(&app, "Discard");
+        assert_eq!(burst_gap(&app), Some((3.0, false)), "not the one before that save");
+    }
+
+    /// The number in the row, and whether it is marked as changed.
+    fn burst_gap(app: &crate::App) -> Option<(f32, bool)> {
+        let cards = app.global::<SettingsState>().get_cards();
+        let row = cards
+            .iter()
+            .flat_map(|card| card.rows.iter().collect::<Vec<_>>())
+            .find(|row| row.key == "burst_gap")?;
+        Some((row.number, row.has_changes))
+    }
+
+    fn type_text(app: &crate::App, words: &str) {
+        for letter in words.chars() {
+            let text = SharedString::from(letter.to_string());
+            for event in [
+                WindowEvent::KeyPressed { text: text.clone() },
+                WindowEvent::KeyReleased { text },
+            ] {
+                app.window().dispatch_event(event);
+            }
+        }
+    }
+
+    #[test]
+    fn a_typed_number_is_saved_without_enter_and_escape_puts_the_old_one_back() {
+        let app = page();
+        let state = app.global::<SettingsState>();
+        click_on(&app, "Burst gap");
+        settle(&app);
+        type_text(&app, "2.5");
+        assert_eq!(state.get_changed_count(), 1);
+        click_on(&app, "Save changes");
+        assert!(!state.get_dirty());
+        assert_eq!(burst_gap(&app), Some((2.5, false)));
+
+        click_on(&app, "Burst gap");
+        settle(&app);
+        type_text(&app, "9");
+        assert!(state.get_dirty());
+        press(&app, Key::Escape);
+        assert!(!state.get_dirty(), "Escape is no edit");
+    }
+
+    #[test]
+    fn the_blur_level_can_be_left_to_the_shoot_types() {
+        let app = page();
+        let state = app.global::<SettingsState>();
+        let level = |app: &crate::App| {
+            let cards = app.global::<SettingsState>().get_cards();
+            let card = cards.row_data(0).unwrap();
+            let row = card.rows.row_data(0).unwrap();
+            assert_eq!(row.key, "blur_strictness");
+            row.text
+        };
+        assert_eq!(level(&app), "", "nobody chose one");
+        click_on(&app, "Moderate");
+        assert_eq!(level(&app), "moderate");
+        assert_eq!(state.get_changed_count(), 1);
+        assert!(state.get_save_where().contains("Culling"));
+        click_on(&app, "By shoot type");
+        assert_eq!(level(&app), "");
+        assert!(!state.get_dirty());
     }
 
     #[test]

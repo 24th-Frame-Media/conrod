@@ -202,13 +202,6 @@ pub fn note_list(summary: &Summary) -> Vec<String> {
     } else {
         "Panning blur counts as blur".to_string()
     });
-    let level = match summary.blur.as_str() {
-        "critical" => "critical",
-        "strict" => "strict",
-        "lenient" => "lenient",
-        _ => "moderate",
-    };
-    notes.push(format!("Blur check: {level}"));
     if summary.level_check {
         notes.push("Horizon and verticals checked".to_string());
     }
@@ -492,7 +485,7 @@ mod tests {
     fn the_notes_say_what_is_not_a_switch_in_plain_words() {
         assert_eq!(
             note_list(&summary("motorsport-track")),
-            ["Panning blur is forgiven", "Blur check: critical"]
+            ["Panning blur is forgiven"]
         );
         assert!(
             note_list(&summary("landscape")).contains(&"Horizon and verticals checked".to_string())

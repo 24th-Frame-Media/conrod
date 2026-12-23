@@ -2686,6 +2686,7 @@ impl EngineApi for Mock {
             "import_known_file" => json!({ "written": 1 }),
             "export_known_file" => Value::Null,
             "export_known" => json!("plate,make,model\nABC123,Ford,Falcon\n"),
+            "folder_photos" => json!({ "photos": 1284, "fresh": 1284, "album": null }),
             "import_entries" => json!({ "count": 12 }),
             // The Import sheet's entry list goes through the same real dialog;
             // the mock answers with the engine's count, as the browser mock did.

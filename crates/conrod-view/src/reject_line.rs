@@ -57,42 +57,53 @@ fn photos(n: usize) -> String {
     )
 }
 
+/// The button that moves an album onto a line.
+fn use_label(n: i64) -> String {
+    t("Use {line}", Some(&[("line", stars(n))]), None)
+}
+
 /// Review's note: title, text and button.
 pub fn banner(line: &Line) -> (String, String, String) {
     (
         t("This album uses another reject line", None, None),
-        t(
-            "It rejects photos under {album}. Your line is now {global}.",
-            Some(&[("album", stars(line.album)), ("global", stars(line.global))]),
-            None,
-        ),
-        t(
-            "Use {global}",
-            Some(&[("global", stars(line.global))]),
-            None,
-        ),
+        format!("{} {}", rejects(line.album), library_line(line.global)),
+        use_label(line.global),
     )
 }
 
-/// The album settings row: label, hint and whether it can be pressed.
-pub fn settings_row(line: &Line) -> (String, String, bool) {
-    let label = t(
-        "Use the current reject line ({global})",
-        Some(&[("global", stars(line.global))]),
-        None,
-    );
+/// What an album does at a line of `n` stars.
+fn rejects(n: i64) -> String {
+    if n <= 0 {
+        return t("It rejects no photos for their stars.", None, None);
+    }
+    t("It rejects photos under {line}.", Some(&[("line", stars(n))]), None)
+}
+
+fn library_line(n: i64) -> String {
+    if n <= 0 {
+        return t("Settings now has no line.", None, None);
+    }
+    t("Settings now says {line}.", Some(&[("line", stars(n))]), None)
+}
+
+/// The row of the album's own settings: what it does now, and the button that
+/// puts it on the line Settings has, when it is on another one.
+pub fn settings_row(line: &Line) -> (String, Option<String>) {
     if line.differs {
         (
-            label,
-            t(
-                "This album rejects photos under {album}. Photos you rated or marked yourself stay as they are.",
-                Some(&[("album", stars(line.album))]),
-                None,
+            format!(
+                "{} {} {}",
+                rejects(line.album),
+                library_line(line.global),
+                t("Photos you rated or marked yourself stay as they are.", None, None),
             ),
-            true,
+            Some(use_label(line.global)),
         )
     } else {
-        (label, t("This album already uses it.", None, None), false)
+        (
+            format!("{} {}", rejects(line.album), t("That is the line in Settings.", None, None)),
+            None,
+        )
     }
 }
 
@@ -112,23 +123,28 @@ pub fn confirm(target: i64, changed: usize, restore: bool) -> (String, String, S
     } else {
         t("Use the current reject line?", None, None)
     };
-    let text = if changed == 0 {
+    let will = if target <= 0 {
+        t("This album will reject no photos for their stars.", None, None)
+    } else {
         t(
             "This album will reject photos under {line}.",
             Some(&[("line", stars(target))]),
             None,
         )
+    };
+    let text = if changed == 0 {
+        format!("{will} {}", t("No photo changes.", None, None))
     } else {
-        t(
-            "This album will reject photos under {line}. {photos} will change. Photos you rated or marked yourself stay as they are.",
-            Some(&[("line", stars(target)), ("photos", photos(changed))]),
-            None,
+        format!(
+            "{will} {} {}",
+            t("{photos} will change.", Some(&[("photos", photos(changed))]), None),
+            t("Photos you rated or marked yourself stay as they are.", None, None),
         )
     };
     let button = if restore {
         t("Go back", None, None)
     } else {
-        t("Use {line}", Some(&[("line", stars(target))]), None)
+        use_label(target)
     };
     (title, text, button)
 }
@@ -165,22 +181,27 @@ mod tests {
             "It rejects photos under 2 stars. Settings now says 3 stars."
         );
         assert_eq!(button, "Use 3 stars");
-        let (label, hint, enabled) = settings_row(&line);
-        assert_eq!(label, "Use the current reject line (3 stars)");
-        assert!(hint.contains("under 2 stars") && enabled);
-        let (_, hint, enabled) = settings_row(&Line {
+        let (hint, button) = settings_row(&line);
+        assert_eq!(button.as_deref(), Some("Use 3 stars"));
+        assert!(hint.starts_with("It rejects photos under 2 stars."), "{hint}");
+        let (hint, button) = settings_row(&Line {
+            album: 3,
             differs: false,
             ..line
         });
-        assert_eq!(hint, "This album already uses it.");
-        assert!(!enabled);
+        assert_eq!(hint, "It rejects photos under 3 stars. That is the line in Settings.");
+        assert_eq!(button, None);
 
         let (title, text, button) = confirm(3, 1, false);
         assert_eq!(title, "Use the current reject line?");
         assert!(text.contains("1 photo will change"), "{text}");
         assert_eq!(button, "Use 3 stars");
         assert!(confirm(3, 12, false).1.contains("12 photos will change"));
-        assert!(confirm(3, 0, false).1.starts_with("No photos change"));
+        assert!(confirm(3, 0, false).1.ends_with("No photo changes."));
+        // No line at all is not a number of stars.
+        let none = Line { global: 0, ..line };
+        assert!(banner(&none).1.ends_with("Settings now has no line."));
+        assert_eq!(confirm(0, 2, false).1.split('.').next(), Some("This album will reject no photos for their stars"));
         assert_eq!(confirm(2, 4, true).2, "Go back");
         assert_eq!(back_label(2), "Go back to 2 stars");
         assert_eq!(stars(1), "1 star");

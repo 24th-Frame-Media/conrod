@@ -17,12 +17,10 @@
 //! the backend still offers). This module keeps the draft the sheet edits and
 //! turns it into the `scan` command React sent.
 //!
-//! The policy card repeats the Shoot settings sheet's rows (L44a builds it
-//! inline in `shoot-settings.slint`, not as a reusable component), bound to this
-//! sheet's own draft.
+//! The policy card is the Shoot settings sheet's own (`policy_card`), over this
+//! sheet's draft.
 
-use std::cell::RefCell;
-use std::collections::BTreeSet;
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -38,28 +36,36 @@ use conrod_view::i18n::t;
 use conrod_view::identify::{identify_scope_of, IDENTIFY_SCOPE_OPTIONS};
 use conrod_view::import_sheet::{
     import_action_label, import_blocked_reason, policy_sentence, write_promise, writes_on_import,
-    WriteTargets,
+    Folder, WriteTargets,
 };
 use conrod_view::preset_policy::{
-    apply_overrides, default_summary, is_on, needs_label, next_overrides, note_list, Row, Summary,
+    apply_overrides, default_summary, is_on, next_overrides, note_list, Summary,
 };
 use conrod_view::review::filename;
 use conrod_view::settings::{
-    strictness_hint, strictness_id, strictness_index, strictness_stops, DEFAULT_STRICTNESS,
+    strictness_hint, strictness_id, strictness_in, strictness_index, strictness_of,
+    strictness_stops,
 };
-use conrod_view::wizard::{profile_of, shoot_type_hint, shoot_type_options};
-use conrod_view::workflow::{workflow_hint, workflow_mode_of, WORKFLOW_OPTIONS};
+use conrod_view::wizard::{profile_defaults, profile_of, shoot_type_options};
+use conrod_view::workflow::{
+    workflow_hint, workflow_includes_identify, workflow_mode_of, WORKFLOW_OPTIONS,
+};
 
 use crate::bridge::exec::Exec;
 use crate::bridge::EngineApi;
-use crate::{App, ImportState, PolicyGroupView, PolicyRowView};
+use crate::screens::policy_card;
+use crate::{App, ImportState};
 
 /// React's `DEFAULT_GAP`: the burst gap the engine gets when nothing is stored.
 const DEFAULT_GAP: f64 = 1.5;
+/// How long the folder has to stand still before it is looked into.
+const LOOK_AFTER: Duration = Duration::from_millis(250);
 
 /// The draft the sheet edits and the settings it started from.
 struct Draft {
     folder: String,
+    /// What is in it, once the engine has looked.
+    found: Folder,
     album: String,
     /// Whether the album name still follows the folder's own name.
     album_follows: bool,
@@ -67,7 +73,9 @@ struct Draft {
     shoot: String,
     workflow: &'static str,
     scope: &'static str,
-    strictness: &'static str,
+    /// The strictness the photographer chose: here, in setup or in Settings.
+    /// `None` leaves it to the shoot type, as the engine does.
+    strictness: Option<&'static str>,
     strictness_touched: bool,
     write_xmp: bool,
     burst_gap: f64,
@@ -97,11 +105,21 @@ impl Draft {
     /// The summary with the photographer's defaults for the shoot type and this
     /// draft's own policy switches applied, the way the engine resolves them.
     fn recompute(&mut self) {
+        let profile = Value::Object(profile_of(Some(&self.settings)));
         self.summary = apply_overrides(
             &default_summary(Some(&self.shoot)),
             Some(&Value::Object(self.overrides.clone())),
-            None,
+            Some(&Value::Object(profile_defaults(
+                Some(&profile),
+                &self.shoot,
+            ))),
         );
+    }
+
+    /// The strictness the scan will use.
+    fn strictness(&self) -> &'static str {
+        self.strictness
+            .unwrap_or_else(|| strictness_of(Some(&self.summary.blur)))
     }
 
     fn gap_ok(&self) -> bool {
@@ -124,7 +142,7 @@ impl Draft {
     }
 
     fn blocked(&self) -> Option<String> {
-        import_blocked_reason(&self.folder, self.busy, self.gap_ok())
+        import_blocked_reason(&self.folder, &self.found, self.busy, self.gap_ok())
     }
 
     /// "This album joins the queue (2 already waiting) and starts when this
@@ -164,8 +182,6 @@ thread_local! {
     /// The one Import sheet a window has, for a command pool reply that lands
     /// on the loop with no `Rc` of its own to use.
     static INSTALLED: RefCell<Option<Rc<ImportCtl>>> = const { RefCell::new(None) };
-    /// Which policy folds the photographer has opened, by the heading's words.
-    static FOLDS: RefCell<BTreeSet<String>> = const { RefCell::new(BTreeSet::new()) };
 }
 
 fn installed() -> Option<Rc<ImportCtl>> {
@@ -186,6 +202,11 @@ struct ImportCtl {
     /// Opens the picker one turn after the press, so the button's busy
     /// words ("Opening…") are painted before the dialog blocks the loop.
     pick_timer: RefCell<slint::Timer>,
+    /// Looks into the folder a moment after its last change, so a path that is
+    /// being typed is not asked about letter by letter.
+    look_timer: slint::Timer,
+    /// Which change of the folder an answer has to belong to.
+    looks: Cell<u64>,
 }
 
 pub fn install(app: &App, engine: Option<Arc<dyn EngineApi>>, sample: bool, state: Option<&str>) {
@@ -217,6 +238,7 @@ pub fn install_adopting(
     }
     INSTALLED.with(|slot| *slot.borrow_mut() = Some(ctl.clone()));
     ImportCtl::wire(&ctl);
+    ctl.look_into_folder();
     ctl.sync();
     // The demo page opens on its sheet; a real run's sheet stays down until
     // the shell raises it (Import photos, Ctrl+I, a folder drop) (L36a).
@@ -290,18 +312,7 @@ impl ImportCtl {
             .and_then(Value::as_array)
             .map(Vec::len)
             .unwrap_or(0);
-        // The photographer's own level from setup, when they chose one;
-        // otherwise the usual default (React's `profileOf(settings).blur`).
-        let profile_blur = profile_of(Some(&settings))
-            .get("blur")
-            .and_then(Value::as_str)
-            .map(str::to_owned);
-        let stored_strictness = profile_blur.or_else(|| {
-            settings
-                .get("blur_strictness")
-                .and_then(Value::as_str)
-                .map(str::to_owned)
-        });
+        let strictness = strictness_in(|key| settings.get(key));
         let stored_gap = settings
             .get("burst_gap")
             .and_then(Value::as_f64)
@@ -318,42 +329,42 @@ impl ImportCtl {
         let scope = scope_static(identify_scope_of(
             settings.get("identify_scope").and_then(Value::as_str),
         ));
-        let strictness = match stored_strictness.as_deref() {
-            Some(value) => strictness_id(strictness_index(Some(value)) as i64),
-            None => DEFAULT_STRICTNESS,
+        let mut draft = Draft {
+            folder: String::new(),
+            found: Folder::Unknown,
+            album: String::new(),
+            album_follows: true,
+            summary: default_summary(Some(&shoot)),
+            shoot,
+            workflow,
+            scope,
+            strictness,
+            strictness_touched: false,
+            write_xmp: writes_on_import(Some(&settings)),
+            burst_gap: stored_gap,
+            recursive: true,
+            grouping: grouping_of(Some(&settings)),
+            overrides: Map::new(),
+            advanced_open: false,
+            policy_open: false,
+            entries: String::new(),
+            settings,
+            scanning,
+            queue,
+            busy: false,
         };
-        let summary = default_summary(Some(&shoot));
+        draft.recompute();
         Rc::new(ImportCtl {
             app: app.as_weak(),
-            draft: RefCell::new(Draft {
-                folder: String::new(),
-                album: String::new(),
-                album_follows: true,
-                shoot,
-                workflow,
-                scope,
-                strictness,
-                strictness_touched: false,
-                write_xmp: writes_on_import(Some(&settings)),
-                burst_gap: stored_gap,
-                recursive: true,
-                grouping: grouping_of(Some(&settings)),
-                overrides: Map::new(),
-                advanced_open: false,
-                policy_open: false,
-                entries: String::new(),
-                settings,
-                scanning,
-                queue,
-                busy: false,
-                summary,
-            }),
+            draft: RefCell::new(draft),
             exec: engine.map(Exec::new),
             pick_folder: RefCell::new(Rc::new(crate::dialogs::pick_folder)),
             pick_entry_file: RefCell::new(Rc::new(|| {
                 crate::dialogs::pick_file("Import entry list", &[crate::dialogs::CSV_JSON])
             })),
             pick_timer: RefCell::new(slint::Timer::default()),
+            look_timer: slint::Timer::default(),
+            looks: Cell::new(0),
         })
     }
 
@@ -397,18 +408,10 @@ impl ImportCtl {
         state.set_shoot_options(model(ids));
         state.set_shoot_labels(model(labels));
         state.set_shoot_current(at.unwrap_or(0));
-        state.set_shoot_hint(shoot_type_hint(&draft.shoot).into());
-        state.set_policy_line(policy_sentence(Some(&draft.summary)).into());
+        let identifies = workflow_includes_identify(Some(draft.workflow));
+        state.set_policy_line(policy_sentence(Some(&draft.summary), identifies).into());
         state.set_policy_open(draft.policy_open);
-        state.set_policy_title(
-            t(
-                "For {type}, Conrod will",
-                Some(&[("type", t(&draft.summary.label, None, None).to_lowercase())]),
-                None,
-            )
-            .into(),
-        );
-        state.set_policy_groups(model(policy_groups(&draft)));
+        state.set_policy_groups(model(policy_card::groups(&draft.summary)));
         state.set_policy_notes(note_list(&draft.summary).join(" · ").into());
 
         state.set_workflow_labels(model(
@@ -438,8 +441,13 @@ impl ImportCtl {
                 .map(|stop| SharedString::from(t(stop.name, None, None)))
                 .collect(),
         ));
-        state.set_strictness(strictness_index(Some(draft.strictness)));
-        state.set_strictness_hint(strictness_hint(Some(draft.strictness)).into());
+        state.set_strictness(strictness_index(Some(draft.strictness())));
+        let mut reason = strictness_hint(Some(draft.strictness()));
+        if draft.strictness.is_none() {
+            reason.push(' ');
+            reason.push_str(&t("Set by the shoot type.", None, None));
+        }
+        state.set_strictness_hint(reason.into());
 
         state.set_write_xmp(draft.write_xmp);
         state.set_write_promise(write_promise(Some(&draft.targets())).into());
@@ -458,9 +466,12 @@ impl ImportCtl {
         state.set_entries_available(is_on(&draft.summary, "numbers"));
         state.set_entries_label(draft.entries.clone().into());
 
+        state.set_folder_line(draft.found.line().into());
+        state.set_folder_bad(draft.found.nothing_to_import());
         state.set_blocked_reason(draft.blocked().unwrap_or_default().into());
         state.set_foot_note(draft.foot_note().into());
-        state.set_action_label(import_action_label(None, draft.scanning).into());
+        let photos = draft.found.fresh().map(|photos| photos as f64);
+        state.set_action_label(import_action_label(photos, draft.scanning).into());
         state.set_busy(draft.busy);
     }
 
@@ -531,7 +542,7 @@ impl ImportCtl {
             let ctl = ctl.clone();
             state.on_strictness_picked(move |index| {
                 let mut draft = ctl.draft.borrow_mut();
-                draft.strictness = strictness_id(index as i64);
+                draft.strictness = Some(strictness_id(index as i64));
                 draft.strictness_touched = true;
                 drop(draft);
                 ctl.sync();
@@ -568,13 +579,7 @@ impl ImportCtl {
         {
             let ctl = ctl.clone();
             state.on_policy_folded(move |title| {
-                let words = title.to_string();
-                FOLDS.with(|folds| {
-                    let mut folds = folds.borrow_mut();
-                    if !folds.remove(&words) {
-                        folds.insert(words);
-                    }
-                });
+                policy_card::fold(&title);
                 ctl.sync();
             });
         }
@@ -589,6 +594,7 @@ impl ImportCtl {
             let ctl = ctl.clone();
             state.on_subfolders_toggled(move |on| {
                 ctl.draft.borrow_mut().recursive = on;
+                ctl.look_into_folder();
                 ctl.sync();
             });
         }
@@ -695,7 +701,43 @@ impl ImportCtl {
             };
         }
         drop(draft);
+        self.look_into_folder();
         self.sync();
+    }
+
+    /// Ask the engine what an import of the folder would find.
+    fn look_into_folder(&self) {
+        let look = self.looks.get() + 1;
+        self.looks.set(look);
+        self.look_timer.stop();
+        let mut draft = self.draft.borrow_mut();
+        if self.exec.is_none() || draft.folder.trim().is_empty() {
+            draft.found = Folder::Unknown;
+            return;
+        }
+        draft.found = Folder::Counting;
+        self.look_timer
+            .start(slint::TimerMode::SingleShot, LOOK_AFTER, move || {
+                if let Some(ctl) = installed() {
+                    ctl.ask_folder(look);
+                }
+            });
+    }
+
+    fn ask_folder(&self, look: u64) {
+        let (Some(exec), Some(app)) = (&self.exec, self.app.upgrade()) else {
+            return;
+        };
+        let args = {
+            let draft = self.draft.borrow();
+            json!({ "root": draft.folder.trim(), "recursive": draft.recursive })
+        };
+        exec.call(&app, "folder_photos", args, move |_app, reply| {
+            if let Some(ctl) = installed().filter(|ctl| ctl.looks.get() == look) {
+                ctl.draft.borrow_mut().found = folder_of(reply);
+                ctl.sync();
+            }
+        });
     }
 
     /// `Browse…`: the window's own folder dialog, opened at once on this
@@ -845,7 +887,7 @@ impl ImportCtl {
         });
         // The strictness travels only when the photographer chose one.
         if draft.strictness_touched {
-            args["blurStrictness"] = json!(draft.strictness);
+            args["blurStrictness"] = json!(draft.strictness());
         }
         drop(draft);
         self.sync();
@@ -855,24 +897,44 @@ impl ImportCtl {
         app.global::<ImportState>().set_last_command("scan".into());
         if let Some(exec) = &self.exec {
             exec.call(&app, "scan", args, |app, reply| {
-                let state = app.global::<ImportState>();
-                state.set_busy(false);
-                state.set_last_command("scan sent".into());
-                // The scan started: React lands on its Scan page (`App.tsx`
-                // `startScan`). The reply names the new album when it can.
-                let shell = app.global::<crate::Shell>();
-                match reply
-                    .as_ref()
-                    .ok()
-                    .and_then(|value| value.get("jobId"))
-                    .and_then(Value::as_i64)
-                {
-                    Some(job) => shell.invoke_open_scan(job as i32),
-                    None => shell.invoke_set_page("scan".into()),
+                app.global::<ImportState>().set_last_command("scan sent".into());
+                if let Some(ctl) = installed() {
+                    ctl.started(app, reply);
                 }
             });
         }
         lower(&app);
+    }
+
+    /// The engine's answer to the import: the album's progress opens and the
+    /// next import starts with an empty sheet. One that was refused is back on
+    /// screen as it was, with the reason.
+    fn started(&self, app: &App, reply: anyhow::Result<Value>) {
+        self.draft.borrow_mut().busy = false;
+        match reply {
+            Ok(value) => {
+                self.draft.borrow_mut().album_follows = true;
+                self.draft.borrow_mut().album.clear();
+                self.edit_folder("");
+                let shell = app.global::<crate::Shell>();
+                match value.get("jobId").and_then(Value::as_i64) {
+                    Some(job) => shell.invoke_open_scan(job as i32),
+                    None => shell.invoke_set_page("scan".into()),
+                }
+            }
+            Err(error) => {
+                self.sync();
+                raise(app);
+                crate::toast(app, &error.to_string(), true);
+            }
+        }
+    }
+}
+
+fn folder_of(reply: anyhow::Result<Value>) -> Folder {
+    match reply.map(serde_json::from_value) {
+        Ok(Ok(found)) => Folder::Read(found),
+        _ => Folder::Unread,
     }
 }
 
@@ -895,117 +957,6 @@ fn entry_count_words(reply: &Value) -> Option<String> {
 /// says what Conrod can actually see (React's `carShoot`).
 fn car_shoot(summary: &Summary) -> bool {
     is_on(summary, "vehicles")
-}
-
-/// The policy card's three headings, with each row's own reason and tag, and
-/// the rows this shoot type cannot use folded away. The same shape the Shoot
-/// settings sheet builds (L44a); this sheet has no album user defaults, so a
-/// tag only appears on a switch the photographer flipped here.
-fn policy_groups(draft: &Draft) -> Vec<PolicyGroupView> {
-    let summary = &draft.summary;
-    let folds = FOLDS.with(|folds| folds.borrow().clone());
-    let row_view = |row: &Row| PolicyRowView {
-        key: row.key.clone().into(),
-        label: t(&row.label, None, None).into(),
-        ticked: row.on,
-        blocked: row.blocked,
-        note: if row.blocked {
-            t(&needs_label(summary, row), None, None)
-        } else {
-            String::new()
-        }
-        .into(),
-        tag: if row.overridden && !row.blocked {
-            t(
-                if row.default {
-                    "off for this album"
-                } else {
-                    "on for this album"
-                },
-                None,
-                None,
-            )
-        } else {
-            String::new()
-        }
-        .into(),
-    };
-    let list = |title: &str, rows: Vec<&Row>| -> PolicyGroupView {
-        let mut usable = Vec::new();
-        let mut blocked = Vec::new();
-        for row in rows {
-            if row.blocked {
-                blocked.push(row_view(row));
-            } else {
-                usable.push(row_view(row));
-            }
-        }
-        // A two-column grid that fills row by row: a pair shares a line.
-        let mut left = Vec::new();
-        let mut right = Vec::new();
-        for (at, row) in usable.into_iter().enumerate() {
-            if at % 2 == 0 {
-                left.push(row);
-            } else {
-                right.push(row);
-            }
-        }
-        let words = t(title, None, None);
-        PolicyGroupView {
-            title: words.clone().into(),
-            left: model(left),
-            right: model(right),
-            more: if blocked.is_empty() {
-                SharedString::default()
-            } else {
-                t(
-                    "More ({count})",
-                    Some(&[("count", blocked.len().to_string())]),
-                    None,
-                )
-                .into()
-            },
-            open: folds.contains(words.as_str()),
-            blocked: model(blocked),
-            moments: SharedString::default(),
-        }
-    };
-
-    let mut groups = vec![
-        list("Look for", summary.detects.iter().collect()),
-        list("Read", summary.reads.iter().collect()),
-    ];
-    if !summary.moments.vocabulary.is_empty() {
-        let mut left = Vec::new();
-        let mut right = Vec::new();
-        for (at, row) in [&summary.moments.detect, &summary.moments.rank]
-            .into_iter()
-            .enumerate()
-        {
-            if at % 2 == 0 {
-                left.push(row_view(row));
-            } else {
-                right.push(row_view(row));
-            }
-        }
-        groups.push(PolicyGroupView {
-            title: t("Moments", None, None).into(),
-            left: model(left),
-            right: model(right),
-            blocked: model(Vec::<PolicyRowView>::new()),
-            more: SharedString::default(),
-            open: false,
-            moments: summary
-                .moments
-                .vocabulary
-                .iter()
-                .map(|moment| t(&moment.label, None, None))
-                .collect::<Vec<_>>()
-                .join(" · ")
-                .into(),
-        });
-    }
-    groups
 }
 
 fn index_of_workflow(mode: &str) -> i32 {
@@ -1109,6 +1060,15 @@ mod tests {
         ] {
             app.window().dispatch_event(event);
         }
+    }
+
+    fn pick_shoot(app: &App, id: &str) {
+        let state = app.global::<ImportState>();
+        let options = state.get_shoot_options();
+        let at = (0..options.row_count())
+            .find(|index| options.row_data(*index).as_deref() == Some(id))
+            .unwrap_or_else(|| panic!("{id} is not offered"));
+        state.invoke_shoot_picked(at as i32);
     }
 
     fn click_label(app: &App, label: &str) {
@@ -1221,7 +1181,7 @@ mod tests {
     }
 
     #[test]
-    fn the_shoot_type_rewrites_the_collapsed_sentence_and_its_hint() {
+    fn the_shoot_type_rewrites_the_line_under_it() {
         use slint::Model;
         let app = page(true, None);
         let state = app.global::<ImportState>();
@@ -1232,19 +1192,10 @@ mod tests {
             .expect("the meet preset is offered");
         assert_eq!(labels.row_data(at).unwrap(), "Vehicles · Meet (Cars)");
         state.invoke_shoot_picked(at as i32);
-        assert_eq!(
-            state.get_shoot_hint(),
-            "Parked cars or bikes, owners and badges"
-        );
         let sentence = state.get_policy_line();
-        assert!(
-            sentence.starts_with("For Meet (Cars), Conrod will "),
-            "{sentence}"
-        );
-        assert!(
-            !sentence.to_lowercase().contains("race number"),
-            "{sentence}"
-        );
+        assert!(sentence.starts_with("Looks for cars, bikes"), "{sentence}");
+        assert!(sentence.contains("number plates"), "{sentence}");
+        assert!(!sentence.contains("race numbers"), "{sentence}");
     }
 
     #[test]
@@ -1290,7 +1241,16 @@ mod tests {
             "Suits long lenses and heat haze. The usual choice. Set by the shoot type."
         );
         assert_eq!(state.get_strictness_labels().row_count(), 4);
-        state.invoke_strictness_picked(0);
+        pick_shoot(&app, "motorsport-track");
+        assert_eq!(state.get_strictness(), 0, "track days are critical");
+        assert_eq!(
+            state.get_strictness_hint(),
+            "Stars need visibly crisp edges. For track and race work. Set by the shoot type."
+        );
+        // A level chosen here stays, whatever the type.
+        state.invoke_strictness_picked(3);
+        pick_shoot(&app, "motorsport-meet");
+        assert_eq!(state.get_strictness(), 3);
         assert_eq!(
             state.get_strictness_hint(),
             "Only clearly blurred photos count as soft."
@@ -1313,6 +1273,66 @@ mod tests {
         );
         click_label(&app, "Write ratings and picks to XMP as it scans");
         assert!(state.get_write_xmp());
+    }
+
+    /// The sheet over an engine, with a folder in it that was looked into.
+    fn looked_into(photos: u64, fresh: u64) -> (App, Rc<ImportCtl>) {
+        let (app, _stub) = page_engine(None);
+        let ctl = installed().unwrap();
+        ctl.edit_folder("/photos/2026/12/Bathurst 108");
+        assert_eq!(app.global::<ImportState>().get_folder_line(), "Counting photos…");
+        ctl.draft.borrow_mut().found =
+            folder_of(Ok(json!({ "photos": photos, "fresh": fresh, "album": null })));
+        ctl.sync();
+        settle(&app);
+        (app, ctl)
+    }
+
+    #[test]
+    fn the_sheet_says_how_many_photos_are_in_the_folder_before_the_import() {
+        let (app, ctl) = looked_into(412, 412);
+        let state = app.global::<ImportState>();
+        assert_eq!(state.get_folder_line(), "412 photos");
+        assert_eq!(state.get_action_label(), "Import 412 photos");
+
+        // A folder that is in the library already has nothing to import.
+        ctl.draft.borrow_mut().found = folder_of(Ok(json!({ "photos": 412, "fresh": 0 })));
+        ctl.sync();
+        assert!(state.get_folder_bad());
+        assert_eq!(state.get_blocked_reason(), "Nothing new to import.");
+        ctl.draft.borrow_mut().found = folder_of(Err(anyhow::anyhow!("gone")));
+        ctl.sync();
+        assert_eq!(state.get_folder_line(), "This folder cannot be opened.");
+
+        // Another folder is another question.
+        ctl.edit_folder("");
+        assert_eq!(state.get_folder_line(), "");
+        assert_eq!(state.get_action_label(), "Import photos");
+    }
+
+    #[test]
+    fn a_refused_import_is_back_on_screen_and_a_started_one_leaves_an_empty_sheet() {
+        let (app, ctl) = looked_into(412, 412);
+        let state = app.global::<ImportState>();
+        ctl.start();
+        assert!(!state.get_open(), "the sheet goes with the press");
+        ctl.started(&app, Err(anyhow::anyhow!("Could not open folder")));
+        assert!(state.get_open());
+        assert_eq!(state.get_folder(), "/photos/2026/12/Bathurst 108");
+        assert_eq!(state.get_blocked_reason(), "", "it can be tried again");
+
+        ctl.start();
+        ctl.started(&app, Ok(json!({ "jobId": 3 })));
+        assert_eq!(state.get_folder(), "");
+        assert_eq!(state.get_album(), "");
+    }
+
+    #[test]
+    fn a_shoot_that_is_only_culled_is_not_asked_what_to_read() {
+        let app = page(true, None);
+        assert!(at(&app, "Identify").is_some());
+        app.global::<ImportState>().invoke_workflow_picked(1);
+        assert!(at(&app, "Identify").is_none());
     }
 
     #[test]
@@ -1510,7 +1530,6 @@ mod tests {
         click_label(&app, "Change");
         assert!(state.get_policy_open());
         assert!(state.get_policy_groups().row_count() > 0);
-        assert_eq!(state.get_policy_title(), "For mixed, Conrod will");
 
         // Race numbers on: the entry list is offered.
         assert!(state.get_entries_available());

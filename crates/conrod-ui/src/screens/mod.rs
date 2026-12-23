@@ -20,6 +20,7 @@ pub mod library;
 pub mod lightroom;
 pub mod lightroom_import;
 pub mod loupe_ctl;
+mod policy_card;
 pub mod reject_line;
 pub mod review;
 pub mod review_sheets;

@@ -7,11 +7,12 @@
 use std::sync::OnceLock;
 
 use regex::Regex;
+use serde::Deserialize;
 use serde_json::Value;
 
 use crate::album::album_setting;
-use crate::i18n::{fmt_number, get_locale, list_format, t};
-use crate::preset_policy::{Row, Summary};
+use crate::i18n::{fmt_number, get_locale, list_format, t, tn};
+use crate::preset_policy::{is_on, Row, Summary};
 use crate::types::Job;
 
 /// "Import 1 photo", "Import 1,284 photos", or plain "Import photos" before the
@@ -37,8 +38,99 @@ pub fn import_action_label(count: Option<f64>, scanning: bool) -> String {
     }
 }
 
+/// What the engine found in the chosen folder (`folder_photos`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct FolderFound {
+    pub photos: u64,
+    /// How many of them the library does not have yet.
+    pub fresh: u64,
+    /// The album the folder already is.
+    pub album: Option<String>,
+}
+
+/// The chosen folder, as far as it is known.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Folder {
+    /// None chosen, or nobody to ask.
+    #[default]
+    Unknown,
+    Counting,
+    /// It could not be opened.
+    Unread,
+    Read(FolderFound),
+}
+
+impl Folder {
+    /// The photos an import would bring in, once they are counted.
+    pub fn fresh(&self) -> Option<u64> {
+        match self {
+            Folder::Read(found) => Some(found.fresh),
+            _ => None,
+        }
+    }
+
+    /// Whether an import of it would come to nothing.
+    pub fn nothing_to_import(&self) -> bool {
+        *self == Folder::Unread || self.fresh() == Some(0)
+    }
+
+    /// The line under the folder field; empty while there is nothing to say.
+    pub fn line(&self) -> String {
+        let photos = |n: u64| {
+            tn(
+                "{n} photo",
+                "{n} photos",
+                n as f64,
+                Some(&[("n", fmt_number(n as f64))]),
+                None,
+            )
+        };
+        let found = match self {
+            Folder::Unknown => return String::new(),
+            Folder::Counting => return t("Counting photos…", None, None),
+            Folder::Unread => return t("This folder cannot be opened.", None, None),
+            Folder::Read(found) => found,
+        };
+        if found.photos == 0 {
+            return t("No CR2, CR3 or JPEG photos in this folder.", None, None);
+        }
+        let known = found.photos.saturating_sub(found.fresh);
+        match &found.album {
+            Some(album) if found.fresh == 0 => t(
+                "Already the album “{album}”, with nothing new in it.",
+                Some(&[("album", album.clone())]),
+                None,
+            ),
+            Some(album) => t(
+                "Already the album “{album}”. {photos} will be added to it.",
+                Some(&[("album", album.clone()), ("photos", photos(found.fresh))]),
+                None,
+            ),
+            None if found.fresh == 0 => t(
+                "{photos}, all of them in your library already.",
+                Some(&[("photos", photos(found.photos))]),
+                None,
+            ),
+            None if known > 0 => t(
+                "{photos}. {known} of them are in your library already and are left out.",
+                Some(&[
+                    ("photos", photos(found.photos)),
+                    ("known", fmt_number(known as f64)),
+                ]),
+                None,
+            ),
+            None => photos(found.photos),
+        }
+    }
+}
+
 /// Why the primary is unavailable, in plain words; `None` when it can be pressed.
-pub fn import_blocked_reason(root: &str, busy: bool, gap_ok: bool) -> Option<String> {
+pub fn import_blocked_reason(
+    root: &str,
+    folder: &Folder,
+    busy: bool,
+    gap_ok: bool,
+) -> Option<String> {
     if busy {
         return Some(t("Starting the import…", None, None));
     }
@@ -47,6 +139,9 @@ pub fn import_blocked_reason(root: &str, busy: bool, gap_ok: bool) -> Option<Str
     }
     if root.trim().is_empty() {
         return Some(t("Choose a folder to import.", None, None));
+    }
+    if folder.nothing_to_import() {
+        return Some(t("Nothing new to import.", None, None));
     }
     None
 }
@@ -78,50 +173,76 @@ fn plain(label: &str) -> String {
     }
 }
 
-/// One plain sentence for the collapsed checklist, built from the rows that are on.
-pub fn policy_sentence(summary: Option<&Summary>) -> String {
+/// Labels as one list, each said the way a sentence says it.
+fn list_of(labels: &[&str]) -> String {
+    let words: Vec<String> = labels.iter().map(|label| plain(label)).collect();
+    if get_locale() != "en" {
+        return list_format(&words);
+    }
+    // "cars and bikes" and "people" make "cars, bikes and people".
+    let words: Vec<String> = words
+        .iter()
+        .flat_map(|word| word.split(" and "))
+        .map(str::to_owned)
+        .collect();
+    list_format(&words)
+}
+
+/// Labels as a line of their own: one list, its first word with a capital.
+pub fn spoken_list(labels: &[&str]) -> String {
+    let list = list_of(labels);
+    let mut letters = list.chars();
+    match letters.next() {
+        Some(first) => first.to_uppercase().chain(letters).collect(),
+        None => list,
+    }
+}
+
+/// What the scan will do with this shoot type, from the switches that are on.
+/// A shoot that is only culled (`identifies` off) has nothing read in it.
+pub fn policy_sentence(summary: Option<&Summary>, identifies: bool) -> String {
     let Some(summary) = summary else {
         return String::new();
     };
-    let on = |rows: &[Row]| -> Vec<String> {
-        rows.iter()
+    let on = |rows: &[Row]| -> String {
+        let labels: Vec<&str> = rows
+            .iter()
             .filter(|row| row.on && !row.blocked)
-            .map(|row| plain(&row.label))
-            .collect()
+            .map(|row| row.label.as_str())
+            .collect();
+        list_of(&labels)
     };
     let looks = on(&summary.detects);
-    let reads = on(&summary.reads);
-    let mut parts: Vec<String> = Vec::new();
+    let reads = if identifies {
+        on(&summary.reads)
+    } else {
+        String::new()
+    };
+    let mut said: Vec<String> = Vec::new();
     if !looks.is_empty() {
-        parts.push(t(
-            "look for {items}",
-            Some(&[("items", list_format(&looks))]),
-            None,
-        ));
+        said.push(t("Looks for {items}.", Some(&[("items", looks)]), None));
     }
     if !reads.is_empty() {
-        parts.push(t(
-            "read {items}",
-            Some(&[("items", list_format(&reads))]),
-            None,
-        ));
+        said.push(t("Reads {items}.", Some(&[("items", reads)]), None));
     }
-    if summary.moments.detect.on {
-        parts.push(t("spot moments", None, None));
-    }
-    let type_word = t(&summary.label, None, None);
-    if parts.is_empty() {
-        return t(
-            "For {type}, Conrod will pick keepers.",
-            Some(&[("type", type_word)]),
-            None,
-        );
-    }
-    t(
-        "For {type}, Conrod will {what}, and pick keepers.",
-        Some(&[("type", type_word), ("what", list_format(&parts))]),
-        None,
-    )
+    said.push(if identifies && summary.moments.detect.on {
+        t("Spots moments and picks keepers.", None, None)
+    } else {
+        t("Picks keepers.", None, None)
+    });
+    said.join(" ")
+}
+
+/// What an album looks for now that it did not before, as a sentence says it
+/// ("people and animals"); empty when that is nothing.
+pub fn newly_looked_for(before: &Summary, now: &Summary) -> String {
+    let fresh: Vec<&str> = now
+        .detects
+        .iter()
+        .filter(|row| row.on && !is_on(before, &row.key))
+        .map(|row| row.label.as_str())
+        .collect();
+    list_of(&fresh)
 }
 
 /// What a scan will write into the files while it runs.
@@ -260,38 +381,95 @@ mod tests {
     #[test]
     fn the_reason_names_exactly_what_is_missing_and_nothing_when_all_is_ready() {
         assert_eq!(
-            import_blocked_reason("", false, true),
+            import_blocked_reason("", &Folder::Unknown, false, true),
             Some("Choose a folder to import.".to_string())
         );
         assert_eq!(
-            import_blocked_reason("   ", false, true),
+            import_blocked_reason("   ", &Folder::Unknown, false, true),
             Some("Choose a folder to import.".to_string())
         );
         assert_eq!(
-            import_blocked_reason("D:\\Photos\\Bathurst", false, true),
-            None
+            import_blocked_reason("D:\\Photos\\Bathurst", &Folder::Counting, false, true),
+            None,
+            "a slow drive holds nobody up"
         );
         assert_eq!(
-            import_blocked_reason("D:\\Photos\\Bathurst", false, false),
+            import_blocked_reason("D:\\Photos\\Bathurst", &found(12, 0, None), false, true),
+            Some("Nothing new to import.".to_string())
+        );
+        assert_eq!(
+            import_blocked_reason("D:\\Photos\\Bathurst", &found(12, 12, None), false, false),
             Some("Burst gap goes from 0.1 to 60 s.".to_string())
         );
         assert_eq!(
-            import_blocked_reason("", true, true),
+            import_blocked_reason("", &Folder::Unknown, true, true),
             Some("Starting the import…".to_string())
         );
     }
 
+    fn found(photos: u64, fresh: u64, album: Option<&str>) -> Folder {
+        Folder::Read(FolderFound {
+            photos,
+            fresh,
+            album: album.map(str::to_string),
+        })
+    }
+
     #[test]
-    fn the_collapsed_checklist_line_is_one_sentence_built_from_the_switches_that_are_on() {
-        let track = default_summary(Some("motorsport-track"));
-        let line = policy_sentence(Some(&track));
-        assert!(line.starts_with("For "), "{line}");
-        assert!(
-            line.contains("look for cars and bikes and people"),
-            "{line}"
+    fn the_folder_says_what_an_import_of_it_would_bring() {
+        assert_eq!(Folder::Unknown.line(), "");
+        assert_eq!(found(1284, 1284, None).line(), "1,284 photos");
+        assert_eq!(found(1, 1, None).line(), "1 photo");
+        assert_eq!(
+            found(0, 0, None).line(),
+            "No CR2, CR3 or JPEG photos in this folder."
         );
-        assert!(line.contains("read race numbers"), "{line}");
-        assert!(line.ends_with("and pick keepers."), "{line}");
+        assert_eq!(
+            found(40, 28, None).line(),
+            "40 photos. 12 of them are in your library already and are left out."
+        );
+        assert_eq!(
+            found(40, 0, None).line(),
+            "40 photos, all of them in your library already."
+        );
+        assert_eq!(
+            found(40, 1, Some("Bathurst")).line(),
+            "Already the album “Bathurst”. 1 photo will be added to it."
+        );
+        assert_eq!(
+            found(40, 0, Some("Bathurst")).line(),
+            "Already the album “Bathurst”, with nothing new in it."
+        );
+        assert!(Folder::Unread.nothing_to_import());
+        assert!(!Folder::Counting.nothing_to_import());
+        assert_eq!(found(40, 28, None).fresh(), Some(28));
+    }
+
+    #[test]
+    fn a_change_of_shoot_type_names_only_what_is_new_to_look_for() {
+        let track = default_summary(Some("motorsport-track"));
+        let wedding = default_summary(Some("wedding"));
+        assert_eq!(newly_looked_for(&track, &track), "");
+        assert_eq!(newly_looked_for(&track, &wedding), "");
+        assert_eq!(newly_looked_for(&wedding, &track), "cars and bikes");
+        let zoo = apply_overrides(&wedding, Some(&json!({ "animals": true })), None);
+        assert_eq!(newly_looked_for(&wedding, &zoo), "animals");
+    }
+
+    #[test]
+    fn the_shoot_types_line_is_built_from_the_switches_that_are_on() {
+        let track = default_summary(Some("motorsport-track"));
+        assert_eq!(
+            policy_sentence(Some(&track), true),
+            "Looks for cars, bikes and people. \
+             Reads race numbers, number plates, make, model, sponsors and livery. \
+             Spots moments and picks keepers."
+        );
+        // A shoot that is only culled has nothing read in it.
+        assert_eq!(
+            policy_sentence(Some(&track), false),
+            "Looks for cars, bikes and people. Picks keepers."
+        );
         // Turning the detectors off leaves nothing to look for or read.
         let bare = apply_overrides(
             &track,
@@ -303,14 +481,18 @@ mod tests {
             None,
         );
         assert_eq!(
-            policy_sentence(Some(&bare)),
-            "For Track days, Conrod will pick keepers."
+            policy_sentence(Some(&bare), true),
+            "Picks keepers."
         );
         let wedding = default_summary(Some("wedding"));
-        assert!(!policy_sentence(Some(&wedding))
+        assert!(!policy_sentence(Some(&wedding), true)
             .to_lowercase()
             .contains("race number"));
-        assert_eq!(policy_sentence(None), "");
+        assert_eq!(policy_sentence(None, true), "");
+        assert_eq!(
+            spoken_list(&["Tyre smoke", "Crash or spin", "Make & model"]),
+            "Tyre smoke, crash or spin, make and model"
+        );
     }
 
     #[test]

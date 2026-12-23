@@ -346,6 +346,11 @@ impl Api {
         self.call("export_known", json!({}))
     }
 
+    /// What an import of a folder would find.
+    pub fn folder_photos(&self, root: &str, recursive: bool) -> anyhow::Result<Value> {
+        self.call("folder_photos", json!({ "root": root, "recursive": recursive }))
+    }
+
     /// Load an entry list (CSV or JSON) for the album being imported.
     pub fn import_entries(&self, csv: &str) -> anyhow::Result<Value> {
         self.call("import_entries", json!({ "csv": csv }))
@@ -737,6 +742,7 @@ mod tests {
         "export_known",
         "import_known",
         "seed_known",
+        "folder_photos",
         "import_entries",
         "save_known",
         "delete_known",
@@ -845,6 +851,7 @@ mod tests {
         ("export_known", Api::export_known),
         ("import_known", |api| api.import_known("")),
         ("seed_known", |api| api.seed_known(1)),
+        ("folder_photos", |api| api.folder_photos("", true)),
         ("import_entries", |api| api.import_entries("")),
         ("save_known", |api| api.save_known(json!({}))),
         ("delete_known", |api| api.delete_known("")),

@@ -208,6 +208,7 @@ pub enum FieldKind {
 }
 
 /// One choice of a segmented field.
+#[derive(Clone, Copy)]
 pub struct FieldOption {
     pub id: &'static str,
     pub name: &'static str,
@@ -256,7 +257,8 @@ const fn options(mut f: Field, options: &'static [FieldOption]) -> Field {
     f
 }
 
-const BLUR_OPTIONS: [FieldOption; 4] = [
+/// The levels a photo can be judged at, the strictest first.
+const BLUR_LEVELS: [FieldOption; 4] = [
     FieldOption {
         id: "critical",
         name: "Critical",
@@ -273,6 +275,18 @@ const BLUR_OPTIONS: [FieldOption; 4] = [
         id: "lenient",
         name: "Lenient",
     },
+];
+
+/// What the Settings page offers: a level for all shoot types, or none.
+const BLUR_OPTIONS: [FieldOption; 5] = [
+    FieldOption {
+        id: "",
+        name: "By shoot type",
+    },
+    BLUR_LEVELS[0],
+    BLUR_LEVELS[1],
+    BLUR_LEVELS[2],
+    BLUR_LEVELS[3],
 ];
 
 const MOMENT_BACKEND_OPTIONS: [FieldOption; 2] = [
@@ -1044,13 +1058,39 @@ pub fn same_value(a: Option<&Value>, b: Option<&Value>) -> bool {
     }
 }
 
-/// Every key whose draft value differs from the saved one.
+/// The blur level, and whether it was chosen or is only the default: two stored
+/// values and one setting on the page.
+const BLUR: &str = "blur_strictness";
+const BLUR_CHOSEN: &str = "blur_explicit";
+
+/// Whether the setting `key` differs from the saved one.
+pub fn is_dirty(key: &str, draft: &Map<String, Value>, saved: &Map<String, Value>) -> bool {
+    match key {
+        BLUR => strictness_in(|key| draft.get(key)) != strictness_in(|key| saved.get(key)),
+        BLUR_CHOSEN => false,
+        key => !same_value(draft.get(key), saved.get(key)),
+    }
+}
+
+/// Every setting that differs from the saved one.
 pub fn dirty_keys(draft: &Map<String, Value>, saved: &Map<String, Value>) -> Vec<String> {
     let mut keys: BTreeSet<&String> = draft.keys().collect();
     keys.extend(saved.keys());
     keys.into_iter()
-        .filter(|key| !same_value(draft.get(*key), saved.get(*key)))
+        .filter(|key| is_dirty(key, draft, saved))
         .cloned()
+        .collect()
+}
+
+/// What a save sends: the settings that were changed here and no others, so it
+/// never puts back what another page saved in the meantime.
+pub fn changes(draft: &Map<String, Value>, saved: &Map<String, Value>) -> Map<String, Value> {
+    let mut keys = dirty_keys(draft, saved);
+    if keys.iter().any(|key| key == BLUR) {
+        keys.push(BLUR_CHOSEN.to_string());
+    }
+    keys.into_iter()
+        .filter_map(|key| draft.get(&key).cloned().map(|value| (key, value)))
         .collect()
 }
 
@@ -1210,9 +1250,30 @@ pub const STRICTNESS_HINTS: [(&str, &str); 4] = [
 
 /// The four stops a slider offers, in order: the strictest first.
 pub fn strictness_stops() -> &'static [FieldOption] {
-    field_of("blur_strictness")
-        .map(|field| field.options)
-        .unwrap_or(&BLUR_OPTIONS)
+    &BLUR_LEVELS
+}
+
+/// The level that was chosen, or `None` while the shoot type brings its own. A
+/// choice says so; a level that is not the old default was one before the
+/// settings said so.
+pub fn chosen_strictness(level: Option<&str>, chosen: Option<bool>) -> Option<&'static str> {
+    let level = strictness_of(Some(level?));
+    (chosen == Some(true) || level != DEFAULT_STRICTNESS).then_some(level)
+}
+
+/// The level all shoot types take, in the settings `get` reads from.
+pub fn strictness_in<'a>(get: impl Fn(&str) -> Option<&'a Value>) -> Option<&'static str> {
+    chosen_strictness(
+        get(BLUR).and_then(Value::as_str),
+        get(BLUR_CHOSEN).and_then(Value::as_bool),
+    )
+}
+
+/// Choose the level all shoot types take, or leave it to each of them.
+pub fn choose_strictness(settings: &mut Map<String, Value>, level: Option<&str>) {
+    let stored = level.unwrap_or(DEFAULT_STRICTNESS);
+    settings.insert(BLUR.into(), Value::from(stored));
+    settings.insert(BLUR_CHOSEN.into(), Value::Bool(level.is_some()));
 }
 
 /// Whatever was stored (or nothing) becomes a stop the sheet can show.
@@ -1367,15 +1428,50 @@ mod tests {
 
     #[test]
     fn blur_strictness_offers_critical_as_the_strictest_stop() {
+        let ids = |options: &[FieldOption]| options.iter().map(|o| o.id).collect::<Vec<_>>();
+        let levels = ["critical", "strict", "moderate", "lenient"];
+        assert_eq!(ids(strictness_stops()), levels);
+        let page = ids(field_of("blur_strictness").unwrap().options);
+        assert_eq!(page[0], "", "each shoot type's own");
+        assert_eq!(page[1..], levels);
+    }
+
+    #[test]
+    fn the_blur_level_is_one_setting_that_can_be_left_to_the_shoot_types() {
+        let level = |settings: &Map<String, Value>| strictness_in(|key| settings.get(key));
+        let saved = map(json!({ "blur_strictness": "moderate", "blur_explicit": false }));
+        assert_eq!(level(&saved), None);
+        // The default, chosen: only the mark beside it changes.
+        let mut draft = saved.clone();
+        choose_strictness(&mut draft, Some("moderate"));
+        assert_eq!(level(&draft), Some("moderate"));
+        assert_eq!(dirty_keys(&draft, &saved), ["blur_strictness"]);
+        assert_eq!(dirty_nav(&draft, &saved)["culling"], 1);
         assert_eq!(
-            field_of("blur_strictness")
-                .unwrap()
-                .options
-                .iter()
-                .map(|o| o.id)
-                .collect::<Vec<_>>(),
-            ["critical", "strict", "moderate", "lenient"]
+            changes(&draft, &saved),
+            map(json!({ "blur_strictness": "moderate", "blur_explicit": true }))
         );
+        choose_strictness(&mut draft, None);
+        assert!(changes(&draft, &saved).is_empty());
+        // A file from before the mark, whose level was a choice all the same.
+        let old = map(json!({ "blur_strictness": "strict", "blur_explicit": false }));
+        assert_eq!(level(&old), Some("strict"));
+        let mut draft = old.clone();
+        choose_strictness(&mut draft, Some("strict"));
+        assert!(changes(&draft, &old).is_empty());
+        choose_strictness(&mut draft, None);
+        assert_eq!(
+            changes(&draft, &old),
+            map(json!({ "blur_strictness": "moderate", "blur_explicit": false }))
+        );
+    }
+
+    #[test]
+    fn a_save_sends_what_was_changed_and_nothing_else() {
+        let saved = map(json!({ "burst_gap": 1.5, "workers": 4 }));
+        let mut draft = saved.clone();
+        draft.insert("burst_gap".into(), json!(2.0));
+        assert_eq!(changes(&draft, &saved), map(json!({ "burst_gap": 2.0 })));
     }
 
     #[test]

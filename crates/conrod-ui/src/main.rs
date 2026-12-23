@@ -906,13 +906,14 @@ fn run() -> Result<(), String> {
                             import_state.as_deref(),
                             adopt_reads.as_ref(),
                         );
-                        // The Shoot settings sheet's demo page (`--page
-                        // shoot-settings`, `--sheet shoot-settings`): the mock's
-                        // first album and its own shoot type, so the sheet
-                        // matches the React baseline.
-                        if shoot_settings_demo {
-                            screens::shoot_settings::install(&app, Some(engine), true);
-                        }
+                        // The Shoot settings sheet, raised from Review's Shoot
+                        // menu; its demo page (`--page shoot-settings`,
+                        // `--sheet shoot-settings`) opens on it.
+                        screens::shoot_settings::install(
+                            &app,
+                            Some(engine),
+                            shoot_settings_demo,
+                        );
                         adopted.set(true);
                         adopt_stop.stop();
                         // The album count decides the first-run wizard, as
