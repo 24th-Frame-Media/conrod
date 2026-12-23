@@ -38,8 +38,18 @@ const CULL_STAGES: [&str; 3] = ["read", "detect", "sharpness"];
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 struct Control {
+    /// The whole run is on hold, whatever the stages say. Not stored: a run
+    /// that starts, or starts again, runs.
+    held: bool,
     paused: BTreeSet<&'static str>,
     skipped: BTreeSet<&'static str>,
+}
+
+impl Control {
+    /// Whether a worker of `stage` stops at its next unit boundary.
+    fn holds(&self, stage: &str) -> bool {
+        self.held || self.paused.contains(stage)
+    }
 }
 
 /// The stage controls of one album, shared by the run and the commands.
@@ -86,8 +96,22 @@ impl StageControl {
         self.job
     }
 
+    /// Whether `stage` holds at its next unit boundary: paused by itself, or
+    /// with the whole run.
     pub fn is_paused(&self, stage: &str) -> bool {
-        lock(&self.inner).paused.contains(stage)
+        lock(&self.inner).holds(stage)
+    }
+
+    /// Hold the whole run at its workers' next unit boundaries, or let it go
+    /// on. A stage that was paused by itself stays paused.
+    pub fn hold(&self, held: bool) {
+        lock(&self.inner).held = held;
+        self.wake.notify_all();
+    }
+
+    /// Whether the whole run is on hold.
+    pub fn held(&self) -> bool {
+        lock(&self.inner).held
     }
 
     pub fn is_skipped(&self, stage: &str) -> bool {
@@ -135,7 +159,7 @@ impl StageControl {
     /// Whether a cull lane is paused: the scan itself has to hold.
     pub fn cull_paused(&self) -> bool {
         let inner = lock(&self.inner);
-        CULL_STAGES.iter().any(|stage| inner.paused.contains(stage))
+        CULL_STAGES.iter().any(|stage| inner.holds(stage))
     }
 
     /// Park until `stage` is resumed, or `stop` is set. The check happens only
@@ -143,7 +167,7 @@ impl StageControl {
     /// false when the run was stopped while parked.
     pub fn park(&self, stage: &str, stop: &AtomicBool) -> bool {
         let mut inner = lock(&self.inner);
-        while inner.paused.contains(stage)
+        while inner.holds(stage)
             && !inner.skipped.contains(stage)
             && !stop.load(Ordering::Relaxed)
         {
@@ -273,7 +297,7 @@ pub fn pause(d: &Arc<Desktop>, a: &StagePauseArgs) -> Result<Value> {
     if cull_stage(stage) {
         d.set_scan_paused(control.cull_paused());
     }
-    if let Some(progress) = d.progress().filter(|p| p.job() == a.job_id) {
+    if let Some(progress) = d.run_progress(a.job_id) {
         if paused {
             progress.pause_stage(stage);
         } else {
@@ -310,7 +334,7 @@ pub fn skip(d: &Arc<Desktop>, a: &StageSkipArgs) -> Result<Value> {
             crate::decider::service().unload();
         }
     }
-    if let Some(progress) = d.progress().filter(|p| p.job() == a.job_id) {
+    if let Some(progress) = d.run_progress(a.job_id) {
         if !skip {
             progress.reset_stage(stage);
         } else {

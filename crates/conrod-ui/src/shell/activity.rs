@@ -7,7 +7,7 @@
 //! list with its own controls, the finished history and the event log) and
 //! Setup (model readiness groups).
 //!
-//! Everything is fed from the engine's `Status`/`ScanLive` globals, the
+//! Everything is fed from the engine's `Status` global and `scan_live`, the
 //! `jobs` list and a `models_status` read, through the ported conrod-view
 //! logic (`health_status`, `dropdown_rows`/`job_chip`, `model_groups`,
 //! `parked_stage_ids`, the write-failure split). Every button sends its real
@@ -29,19 +29,17 @@ use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
 use conrod_view::activity_error::{folder_of, job_id_of_task, split_write_failure, ActivityTask};
 use conrod_view::engine_text::engine_text_str;
-use conrod_view::format::eta_text;
 use conrod_view::health::{health_status, is_file_write_failure, is_per_file_failure, model_groups, model_word, work_label, HealthStatus};
 use conrod_view::i18n::{fmt_number, t, tn};
-use conrod_view::progress_words::{left_words, step_name, StepMode};
-use conrod_view::job_state::{primary, Activity, JobContext, JobState, JobStatus};
-use conrod_view::scan::eta_label;
+use conrod_view::job_state::{derive, primary, Activity, JobContext, JobState, JobStatus};
+use conrod_view::scan_page::time_left;
 use conrod_view::stage_state::{parked_stage_ids, stage_name};
-use conrod_view::types::{Job, ModelInfo, PipelineStage, Task};
+use conrod_view::types::{Job, ModelInfo, Task};
 
 use crate::bridge::exec::Exec;
 use crate::{
     ActivityJobRow, ActivityModelRow, ActivityParkedRow, ActivityTaskRow, App, IdentifyState,
-    ScanLive, ScanState, Shell, Status,
+    ScanState, Shell, Status,
 };
 
 /// How often the jobs list may refetch while panels change.
@@ -225,9 +223,9 @@ fn wire(ctl: &Rc<Ctl>) {
 
 /// The album stage controls act on: the live scan's, else the shell's open one.
 fn shell_job(app: &App) -> i64 {
-    let live = app.global::<ScanLive>().get_job_id();
-    if live >= 0 {
-        return live as i64;
+    let live = crate::scan_live::get();
+    if !live.state.is_empty() {
+        return live.job_id;
     }
     app.global::<Shell>().get_job().max(0) as i64
 }
@@ -388,17 +386,17 @@ impl Ctl {
         };
         shell.set_activity_open_job_id(open_job_id as i32);
 
-        // The step line: the leading album's own step, counts and time left
-        // (matched to it by job id), else the active task's, else the waiting
-        // count, else a failed album's unreadable-frames line.
+        // Beside the name: what the leading album is at and how far along it
+        // is, else the active task's counts, else the waiting count, else a
+        // failed album's unreadable-frames line. The panel has the rest.
         let step = match &lead {
-            Some(lead) => lead.step_line(),
+            Some(lead) => lead.chip_text(),
             None => step_line(app, &tasks, &health, &label, &queue, &jobs),
         };
         shell.set_activity_step(step.into());
 
         // Parked stages (by their own control) and the scan's own pause.
-        let parked = parked_rows(app, &jobs);
+        let parked = parked_rows(&jobs);
         let scan_paused = board.paused;
         shell.set_activity_scan_paused(scan_paused);
         shell.set_activity_parked(model(
@@ -566,24 +564,20 @@ fn inputs(app: &App, ctl: &Ctl) -> u64 {
         .get_album()
         .as_str()
         .hash(&mut hash);
-    let live = app.global::<ScanLive>();
-    live.get_job_id().hash(&mut hash);
-    live.get_state().as_str().hash(&mut hash);
-    live.get_stage().as_str().hash(&mut hash);
-    live.get_done().hash(&mut hash);
-    live.get_total().hash(&mut hash);
-    live.get_eta_s().to_bits().hash(&mut hash);
-    let overall = live.get_overall();
-    overall.done.to_bits().hash(&mut hash);
-    overall.total.to_bits().hash(&mut hash);
-    overall.fraction.to_bits().hash(&mut hash);
-    overall.eta_confident.hash(&mut hash);
-    let stages = live.get_stages();
-    for at in 0..stages.row_count() {
-        if let Some(stage) = stages.row_data(at) {
-            stage.id.as_str().hash(&mut hash);
-            stage.parked.hash(&mut hash);
-        }
+    let live = crate::scan_live::get();
+    live.job_id.hash(&mut hash);
+    live.state.hash(&mut hash);
+    live.stage.hash(&mut hash);
+    live.done.hash(&mut hash);
+    live.total.hash(&mut hash);
+    live.paused.hash(&mut hash);
+    live.finishing.hash(&mut hash);
+    live.overall.fraction.to_bits().hash(&mut hash);
+    live.overall.eta_s.map(f64::to_bits).hash(&mut hash);
+    live.overall.eta_confident.hash(&mut hash);
+    for stage in &live.pipeline.stages {
+        stage.id.hash(&mut hash);
+        stage.parked.hash(&mut hash);
     }
     ctl.jobs_ver.get().hash(&mut hash);
     for job in crate::job_board::rows() {
@@ -742,12 +736,8 @@ fn task_meta(task: &Task) -> String {
     } else if !task.detail.is_empty() {
         parts.push(engine_text_str(&task.detail));
     }
-    if let Some(eta) = task.eta {
-        let text = eta_text(Some(eta));
-        if !text.is_empty() {
-            parts.push(text);
-        }
-    }
+    parts.push(time_left(task.eta, true));
+    parts.retain(|part| !part.is_empty());
     parts.join(" · ")
 }
 
@@ -860,25 +850,13 @@ fn step_line(
         .any(|task| task.state == "running" || task.state == "paused")
         || active_job >= 0;
     if running {
-        // The live scan's own stage word and counter lead, as on the Scan page.
-        let live = app.global::<ScanLive>();
-        if live.get_job_id() == active_job && live.get_job_id() >= 0 && !live.get_state().is_empty() {
-            let step = step_name(Some(&live.get_stage().to_string()), StepMode::Import);
-            let overall = live.get_overall();
-            if live.get_total() > 0 {
-                let counts = format!(
-                    "{} of {}",
-                    fmt_number(live.get_done() as f64),
-                    fmt_number(live.get_total() as f64)
-                );
-                let eta = (live.get_eta_s() >= 0.0).then_some(live.get_eta_s() as f64);
-                let left = left_words(Some(&eta_label(eta, overall.eta_confident)));
-                let meta = [counts, left].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
-                return format!("{step} · {meta}");
-            }
-            if !step.is_empty() {
-                return step.to_string();
-            }
+        // A running scan whose album the list does not have yet.
+        if active_job >= 0 {
+            let album = Job {
+                id: active_job as i64,
+                ..Job::default()
+            };
+            return derive(&album, &crate::job_board::context(app)).chip_text();
         }
         let task = tasks
             .iter()
@@ -936,29 +914,20 @@ fn step_line(
     String::new()
 }
 
-fn parked_rows(app: &App, jobs: &[Job]) -> Vec<String> {
-    let live = app.global::<ScanLive>();
-    if live.get_job_id() < 0 {
+fn parked_rows(jobs: &[Job]) -> Vec<String> {
+    let live = crate::scan_live::get();
+    if live.state.is_empty() {
         return Vec::new();
     }
-    let stages: Vec<PipelineStage> = live
-        .get_stages()
-        .iter()
-        .map(|stage| PipelineStage {
-            id: stage.id.to_string(),
-            parked: Some(stage.parked),
-            ..Default::default()
-        })
-        .collect();
-    let album = jobs.iter().find(|job| job.id == live.get_job_id() as i64);
-    parked_stage_ids(Some(&stages), album, true)
+    let album = jobs.iter().find(|job| job.id == live.job_id);
+    parked_stage_ids(Some(&live.pipeline.stages), album, true)
 }
 
 /// The window's thin progress line: the leading album's share, else the first
 /// running task's.
 pub fn task_progress(states: &[JobState], tasks: &[Task]) -> f32 {
-    if let Some(lead) = primary(states).filter(|lead| lead.total > 0) {
-        return lead.percent as f32;
+    if let Some(percent) = primary(states).and_then(|lead| lead.percent) {
+        return percent as f32;
     }
     tasks
         .iter()
@@ -1072,11 +1041,10 @@ fn job_rows(
                     .unwrap_or_default(),
                 _ => String::new(),
             };
-            let percent = if state.total > 0 && (running || state.status == JobStatus::Stopped) {
-                state.percent as i32
-            } else {
-                -1
-            };
+            let percent = state
+                .percent
+                .filter(|_| running || state.status == JobStatus::Stopped)
+                .map_or(-1, |percent| percent as i32);
             ActivityJobRow {
                 id: state.id as i32,
                 label: state.label.clone().into(),
@@ -1240,9 +1208,11 @@ mod tests {
             "a status revision republishes"
         );
 
-        let live = app.global::<ScanLive>();
-        live.set_job_id(9);
-        live.set_state("running".into());
+        crate::scan_live::set(conrod_view::types::ScanProgress {
+            job_id: 9,
+            state: "running".into(),
+            ..Default::default()
+        });
         ctl.refresh(&app);
         assert_eq!(
             ctl.publishes.get(),

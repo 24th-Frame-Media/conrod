@@ -72,8 +72,7 @@ import {
 // Every global and struct the Rust side names must be exported from the
 // window, not just the file that defines it.
 export {
-    AppState, Startup, StartupStep, Status, Task, ScanSummary, ScanLive,
-    LiveBox, LiveFrame, RecentFrame, WorkerLane, StageNode, Found, Overall,
+    AppState, Startup, StartupStep, Status, Task, ScanSummary,
     IdentifyLive, IdentifyItem, IdentifyPhase, DeciderLive, DeciderAsk,
     DeciderCurrent, DeciderBar, DeciderSaid, DeciderRecent, UpdateState, Keys, ChromeKeys,
 } from "globals.slint";
@@ -98,7 +97,13 @@ export {
     ShootSettingsState, PolicyRowView, PolicyGroupView,
 } from "panel/review-sheets/shoot-settings.slint";
 export { Thumb, ThumbChips, CardMeta, CellRow, GridPlace } from "panel/thumb-cell.slint";
-export { ScanState, ScanFoundRow, ScanStepRow, ScanHoldRow, ScanQueueRow, ScanFailedRow } from "panel/scan.slint";
+export { ScanState, ScanAct } from "panel/scan.slint";
+export {
+    ScanWallState, ScanTile, ScanShot, ScanBox, ScanCut, ScanBar,
+} from "panel/scan-wall.slint";
+export {
+    ScanRailState, ScanStep, ScanWorker, ScanFigure, ScanNext,
+} from "panel/scan-rail.slint";
 export {
     IdentifyState, IdentifyFoundRow, IdentifyStepRow, IdentifyHoldRow,
     IdentifyFieldRow, IdentifyLaneRow, IdentifyStripRow,
@@ -112,13 +117,6 @@ export {
     DetailDetectionRow, DetailBoxRow, DeciderBarRow, DeciderMomentRow,
     ConcurrencySeatRow, IdentifyFlowRow,
 } from "panel/identify-detail.slint";
-export { ScanFlowState, ScanFlowNode } from "panel/scan-flow.slint";
-export { ScanFeedState, ScanFeedItem, ScanFeedWord } from "panel/scan-feed.slint";
-export {
-    ScanWorkersState, ScanOcrCard, ScanOcrBox, ScanOcrDetection, ScanMomentCard,
-    ScanMomentBar, ScanMetaRow, ScanVisionCard, ScanVisionBox, ScanPoolWorkerRow,
-    ScanRecentRow,
-} from "panel/scan-workers.slint";
 export {
     AiState, AiPcModel, AiPackRow, AiUpdateRow, AiHelperRow,
     AiSvcRow, AiSeatRow,

@@ -36,6 +36,7 @@ mod navigation;
 #[path = "shell/open.rs"]
 mod open;
 mod prefs;
+mod scan_live;
 #[path = "shell/resources.rs"]
 mod resources;
 mod screens;
@@ -298,12 +299,9 @@ fn run() -> Result<(), String> {
             true,
         ));
     }
-    // The Scan page's fixture is for demos only: `--mock` or an explicit
-    // `--state`. A real run starts on the idle engine's empty page and
-    // follows `ScanLive`.
-    let scan_demo = cli.mock || cli.state.is_some();
-    screens::scan::install(&app, cli.state.as_deref(), exec.clone(), scan_demo);
-    screens::scan_flow::install(&app, cli.state.as_deref(), exec.clone(), scan_demo);
+    // The Scan page follows the engine, the mock one too; `--state` holds it at
+    // one of its notices.
+    screens::scan::install(&app, cli.state.as_deref(), exec.clone());
     // The Library page (L49a) is installed on every run (L36a): start-up
     // lands there without `--page`, and its cards navigate from there.
     // Only a demo run (`--mock`, or an explicit library demo state) seeds
@@ -336,13 +334,6 @@ fn run() -> Result<(), String> {
     let shoot_stats = screens::shoot_stats::install(&app);
     let export = screens::export::install(&app);
     let identifications = screens::identifications::install(&app);
-    // The worker lanes, their recent strip and the worker-count rail: the same
-    // fixture states as the flow, and the live feed once the engine opens.
-    let scan_workers =
-        screens::scan_workers::install(&app, cli.state.as_deref(), exec.clone(), scan_demo);
-    // The live feed in the middle of the scan page: it polls only while a scan
-    // of the shown album runs, and its controller lives in the window's slot.
-    let _scan_feed = screens::scan_feed::install(&app, exec.clone());
     screens::identify::install(&app, cli.state.as_deref(), cli.mock, exec.clone());
     // The sidebar activity block: fed from Status every tick by the shell
     // heartbeat below.
@@ -624,7 +615,6 @@ fn run() -> Result<(), String> {
         let pump = pump.clone();
         let exec = exec.clone();
         let settings = settings.clone();
-        let scan_workers = scan_workers.clone();
         let ai_state = ai_state.clone();
         let library = library.clone();
         let benchmark_truth = benchmark_truth.clone();
@@ -775,10 +765,6 @@ fn run() -> Result<(), String> {
                                     )
                                 }),
                         };
-                        // The Scan page's worker lanes: their thumbs come from
-                        // this engine, and its `worker_limits` answer sizes the
-                        // rail.
-                        screens::scan_workers::attach(&app, &scan_workers, engine.clone());
                         // The wizard's controller: its answers, the card it
                         // asks about, and the one save. Installed exactly
                         // once per window (finding 4): a demo install above
@@ -998,7 +984,8 @@ fn run() -> Result<(), String> {
                     state = shell.borrow_mut();
                 }
                 drop(state);
-                watch_scans(&app, &shell);
+                watch_scans(&shell);
+                watch_again(&app, &shell);
                 settle_finish(&app, &shell);
                 state = shell.borrow_mut();
                 if app.global::<UpdateState>().get_confirm_needed()
@@ -1183,6 +1170,8 @@ struct ShellState {
     user_profile: Option<serde_json::Value>,
     /// The last live scan the tick saw: its album and state.
     last_scan: Option<(i64, String)>,
+    /// The album that is measured again while its Scan page is up.
+    again: Option<i64>,
     /// A scan that ended while its album was still being finished (grouping,
     /// picking): what to do once the album is no longer locked.
     pending_finish: Option<(i64, AfterScan, Instant)>,
@@ -1232,6 +1221,7 @@ impl ShellState {
             settings_loaded: false,
             user_profile: None,
             last_scan: None,
+            again: None,
             pending_finish: None,
             engine: None,
             albums_at: None,
@@ -1466,6 +1456,11 @@ fn set_page(app: &App, shell: &Rc<RefCell<ShellState>>, page: Page) {
         state.mode = layout_mode(page.id(), state.view);
         app.global::<AppState>().set_page(page.id().into());
         app.global::<Shell>().set_review_view(state.view.into());
+    }
+    // Before the first frame of it, or the page would show the album it was
+    // left on.
+    if page == Page::Scan {
+        screens::scan::refresh(app);
     }
     // Review's body re-reads and republishes on landing, however the page
     // was reached; before adoption there is no handler and it is a no-op.
@@ -1791,11 +1786,10 @@ fn land(app: &App, state: &mut ShellState, settled: bool) -> bool {
 /// A scan's live state turned terminal: open its Review from its own Scan
 /// screen, or offer the note elsewhere. This is the promise the Import sheet
 /// makes ("Review opens when the scan finishes").
-fn watch_scans(app: &App, shell: &Rc<RefCell<ShellState>>) {
-    let live = app.global::<ScanLive>();
-    let live_job = live.get_job_id() as i64;
-    let scan_state = live.get_state().to_string();
-    if live_job < 0 || scan_state.is_empty() {
+fn watch_scans(shell: &Rc<RefCell<ShellState>>) {
+    let live = scan_live::get();
+    let (live_job, scan_state) = (live.job_id, live.state.clone());
+    if scan_state.is_empty() {
         return;
     }
     let page = {
@@ -1829,6 +1823,31 @@ fn watch_scans(app: &App, shell: &Rc<RefCell<ShellState>>) {
         // The engine keeps the album in its scan slot while it groups and
         // picks: Review opens once it is let go, not before.
         shell.borrow_mut().pending_finish = Some((live_job, after, Instant::now()));
+    }
+}
+
+/// The same promise for an album that is measured again: it is no scan, so no
+/// live state ends. While its Scan page is up, the album being let go is what
+/// says that it is done, or was called off; either way it has its Review back.
+fn watch_again(app: &App, shell: &Rc<RefCell<ShellState>>) {
+    use conrod_view::job_state::{open_page, Activity};
+    let shown = {
+        let state = shell.borrow();
+        state.job.filter(|_| state.page == Page::Scan)
+    };
+    let album = shown.and_then(|job| job_board::state_of(app, job));
+    let again = album
+        .as_ref()
+        .filter(|album| {
+            album.locked && matches!(album.activity, Some(Activity::Operation(_)))
+        })
+        .map(|album| album.id);
+    let mut state = shell.borrow_mut();
+    let before = std::mem::replace(&mut state.again, again);
+    if let Some(album) = album {
+        if before == Some(album.id) && !album.locked && open_page(&album) == "Review" {
+            state.pending_finish = Some((album.id, AfterScan::Open, Instant::now()));
+        }
     }
 }
 

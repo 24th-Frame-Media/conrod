@@ -346,7 +346,9 @@ fn stage_plan(
 fn vision_models(settings: &Settings) -> (String, &'static str) {
     match settings.enabled_vlm_service() {
         Some(service) if service.provider.eq_ignore_ascii_case("builtin") => {
-            ("Built-in vision (this PC)".into(), "GPU")
+            let preset = ShootPreset::parse(&settings.scan_profile);
+            let pack = conrod_core::packs::choose(settings, preset).pack;
+            (pack.name.into(), "GPU")
         }
         Some(service) if service.provider.eq_ignore_ascii_case("ollama") => (
             format!("{} via {}", service.model, service.provider),
@@ -387,6 +389,18 @@ fn decision_models(settings: &Settings) -> (String, &'static str) {
         )
     } else {
         ("no decision service".into(), "CPU")
+    }
+}
+
+/// Name what each identify stage runs on. The scan says it before the first
+/// photo: the page shows it, and the time left is remembered per model.
+pub(crate) fn describe_stages(progress: &crate::progress::Progress, settings: &Settings) {
+    for (stage, (model, device)) in [
+        (IDENTIFY_OCR, ocr_models(settings)),
+        (IDENTIFY_DECISION, decision_models(settings)),
+        (IDENTIFY_VISION, vision_models(settings)),
+    ] {
+        progress.describe(stage, model, device);
     }
 }
 
@@ -454,6 +468,7 @@ fn load_ocr_readers(settings: &Settings, ocr: &Option<Arc<ocr::Ocr>>) -> Result<
 /// What every worker of one identify run shares.
 struct Run<'a> {
     d: &'a Desktop,
+    job: i64,
     settings: &'a Settings,
     plates: &'a plates::PlateOptions,
     crop: &'a detect::DetectOptions,
@@ -566,32 +581,50 @@ impl Run<'_> {
         self.control.enter_park(self.task);
         if let Some(p) = self.progress {
             p.park_stage(stage);
-            p.waiting(IDENTIFY_OCR, lane, stage, "paused", "paused", file);
+            p.waiting(stage, lane, stage, "paused", "paused", file);
         }
         let go = self.control.park(stage, self.stop);
         if let Some(p) = self.progress {
             p.unpark_stage(stage);
-            p.busy(IDENTIFY_OCR, lane, stage, step, file);
+            p.busy(stage, lane, stage, step, file);
         }
         self.control.leave_park(self.task);
         go && !self.control.is_skipped(stage)
     }
 
-    // Identify lanes share the OCR pool. Publish the actual frame, since its
-    // filename may no longer be in the scan's short list of recent frames.
-    fn identify_frame(&self, lane: usize, file: &str, row: &Value) {
+    /// Say which photo this worker of `stage` has picked up.
+    fn pickup(&self, stage: &'static str, lane: usize, file: &str, row: &Value, step: &'static str) {
         if let (Some(progress), Some(id)) = (self.progress, row["image_id"].as_i64()) {
-            progress.pickup(IDENTIFY_OCR, lane, id, file);
-            progress.live(IDENTIFY_OCR, lane, |frame| {
+            progress.pickup(stage, lane, id, file);
+            progress.live(stage, lane, |frame| {
                 frame.thumb_url = row["thumb_path"].as_str().map(str::to_owned);
             });
+            progress.busy(stage, lane, stage, step, file);
         }
     }
 
-    /// Say which file this worker is on.
-    fn busy(&self, stage: &'static str, lane: usize, file: &str, step: &'static str) {
+    /// Say which of the photo's subjects this worker is on now.
+    fn subject(&self, stage: &'static str, lane: usize, detection: i64) {
         if let Some(p) = self.progress {
-            p.busy(IDENTIFY_OCR, lane, stage, step, file);
+            p.subject(stage, lane, detection);
+        }
+    }
+
+    /// The subject's close-up is on disk: the scan page shows it beside the
+    /// work on it.
+    fn close_up(&self, stage: &'static str, lane: usize, crop: &Path) {
+        if let Some(p) = self.progress {
+            let url = crop.to_string_lossy().into_owned();
+            p.live(stage, lane, |frame| frame.crop_url = Some(url));
+        }
+    }
+
+    /// One subject is read or named: it goes on the scan page's wall, and what
+    /// it says may be a number nobody had yet.
+    fn finished(&self, kind: crate::worklog::Kind, detection: i64) {
+        self.d.finished(self.job, kind, detection, Value::Null);
+        if self.progress.is_some() {
+            self.d.recount_found(self.job);
         }
     }
 
@@ -687,8 +720,7 @@ impl Run<'_> {
             .unwrap_or_default()
             .to_string_lossy()
             .into_owned();
-        self.identify_frame(lane, &filename, wanted[0]);
-        self.busy(IDENTIFY_OCR, lane, &filename, "ocr");
+        self.pickup(IDENTIFY_OCR, lane, &filename, wanted[0], "ocr");
         let raw = conrod_io::raw::read(Path::new(path))?;
         let image = Rgb::decode_jpeg(&raw.preview, 1)?.orient(raw.orientation);
         for row in wanted {
@@ -718,6 +750,7 @@ impl Run<'_> {
                 continue;
             }
             let item_start = Instant::now();
+            self.subject(IDENTIFY_OCR, lane, id);
             if let Some(live) = self.live {
                 live.start_item(
                     live_lane,
@@ -761,6 +794,15 @@ impl Run<'_> {
                 s,
             );
             let native = (s.plate_native_search && s.read_plates).then_some(&tight);
+            // The scan page shows the subject at the size it is read at. The
+            // file is not recorded on the subject: `crop_path` says the naming
+            // step has seen it, and the moments judge is given what it names.
+            if self.progress.is_some() {
+                let close_up = self.d.root.join(format!("cache/native/crop-{id}.jpg"));
+                if crate::desktop::save_jpeg(&crop, &close_up).is_ok() {
+                    self.close_up(IDENTIFY_OCR, lane, &close_up);
+                }
+            }
             let kind = row["cls"].as_str().unwrap_or("car");
             let seen_numbers = lock(&self.burst_numbers)
                 .get(&row["burst_key"].as_i64().unwrap_or_default())
@@ -847,6 +889,7 @@ impl Run<'_> {
                     item_start.elapsed().as_secs_f64() * 1000.0,
                 );
             }
+            self.finished(crate::worklog::Kind::Number, id);
             self.stage_advance(IDENTIFY_OCR, 1);
             if advance_task {
                 self.task_advance(1);
@@ -897,8 +940,7 @@ impl Run<'_> {
             .unwrap_or_default()
             .to_string_lossy()
             .into_owned();
-        self.identify_frame(lane, &filename, wanted[0]);
-        self.busy(IDENTIFY_VISION, lane, &filename, "vision");
+        self.pickup(IDENTIFY_VISION, lane, &filename, wanted[0], "vision");
         let raw = conrod_io::raw::read(Path::new(path))?;
         let image = Rgb::decode_jpeg(&raw.preview, 1)?.orient(raw.orientation);
         for row in wanted {
@@ -976,7 +1018,10 @@ impl Run<'_> {
                 .cloned()
                 .unwrap_or_default();
             self.task.detail(format!("{filename} · {kind}"));
-            self.busy(IDENTIFY_VISION, lane, &filename, "vision");
+            self.subject(IDENTIFY_VISION, lane, id);
+            let crop_path = self.d.root.join(format!("cache/native/crop-{id}.jpg"));
+            crate::desktop::save_jpeg(&crop, &crop_path)?;
+            self.close_up(IDENTIFY_VISION, lane, &crop_path);
             let prompt_sink = self.live.as_ref().map(|live| {
                 let live = Arc::clone(live);
                 move |prompt: &str| live.set_prompt(id, prompt)
@@ -1020,16 +1065,6 @@ impl Run<'_> {
                     .and_modify(|count| *count += 1)
                     .or_insert(1);
             }
-            if let Some(label) = analysis
-                .race_number
-                .clone()
-                .or_else(|| analysis.plate.clone())
-                .filter(|label| !label.is_empty())
-            {
-                if let Some(p) = self.progress {
-                    p.label(image_id, label);
-                }
-            }
             // `plate_bbox` (when set) is in the native tight-crop's own pixels; `bbox` is that
             // crop's origin in the full frame, so offsetting gives full-frame pixels directly -
             // the same coordinate space the frontend already reads vehicle boxes in.
@@ -1041,8 +1076,6 @@ impl Run<'_> {
             let embedding = embedder
                 .map(|e| lock(e).embed(&crop).map(|v| similarity::pack(&v)))
                 .transpose()?;
-            let crop_path = self.d.root.join(format!("cache/native/crop-{id}.jpg"));
-            crate::desktop::save_jpeg(&crop, &crop_path)?;
             // The reading is final: it already carries OCR's pass (this run's,
             // or the stored one when OCR did not run), and the resolver may have
             // cleared a number on purpose. Nothing is merged back from the
@@ -1080,6 +1113,7 @@ impl Run<'_> {
                 );
                 live.set_entry(id, attributes.get("entry").and_then(Value::as_str));
             }
+            self.finished(crate::worklog::Kind::Name, id);
             self.stage_advance(IDENTIFY_VISION, 1);
             self.task_advance(1);
         }
@@ -1321,17 +1355,19 @@ pub(crate) fn identify_stage(
             if only_stage.is_some() {
                 return Ok(());
             }
-            if let Some(p) = d.progress() {
+            let judges = settings.identify_decision
+                && lanes.moments_detect
+                && !control.is_skipped(IDENTIFY_DECISION);
+            if let Some(p) = d.run_progress(job) {
                 p.skip_stage(IDENTIFY_OCR);
                 p.skip_stage(IDENTIFY_VISION);
-                p.skip_stage(IDENTIFY_DECISION);
+                if !judges {
+                    p.skip_stage(IDENTIFY_DECISION);
+                }
             }
             // No vehicles to read, but the shoot may still have moments to judge.
-            if settings.identify_decision
-                && lanes.moments_detect
-                && !control.is_skipped(IDENTIFY_DECISION)
-            {
-                let progress = d.progress();
+            if judges {
+                let progress = d.run_progress(job);
                 if let Some(p) = &progress {
                     p.phase(IDENTIFY_DECISION);
                 }
@@ -1422,7 +1458,7 @@ pub(crate) fn identify_stage(
             } else {
                 "No keepers need identification"
             });
-            let progress = d.progress();
+            let progress = d.run_progress(job);
             if let Some(p) = &progress {
                 p.skip_stage(IDENTIFY_OCR);
                 p.skip_stage(IDENTIFY_VISION);
@@ -1539,14 +1575,16 @@ pub(crate) fn identify_stage(
         }
         let (done, reported) = (AtomicUsize::new(0), Mutex::new(HashSet::new()));
         // The scan screen shows these lanes when the one-shot scan gets here.
-        let progress = d.progress();
+        let progress = d.run_progress(job);
         if let Some(p) = &progress {
-            let (ocr_model, ocr_device) = ocr_models(&settings);
-            let (decision_model, decision_device) = decision_models(&settings);
-            let (vision_model, vision_device) = vision_models(&settings);
-            p.describe(IDENTIFY_OCR, ocr_model, ocr_device);
-            p.describe(IDENTIFY_DECISION, decision_model, decision_device);
-            p.describe(IDENTIFY_VISION, vision_model, vision_device);
+            describe_stages(p, &settings);
+            // The subjects are counted now: both stages say how many they have
+            // before either starts.
+            for (stage, on) in [(IDENTIFY_OCR, ocr_on), (IDENTIFY_VISION, vision_on)] {
+                if on {
+                    p.total(stage, pending.len() as u64);
+                }
+            }
         }
         let workers = identify_workers(&settings).min(frames.len().max(1)).max(1);
         // The Vision stage's own seats: the album's preference when both models
@@ -1570,6 +1608,7 @@ pub(crate) fn identify_stage(
         };
         let run = Run {
             d,
+            job,
             settings: &settings,
             plates: &opts,
             crop: &crop_opts,
@@ -2088,6 +2127,9 @@ pub(crate) fn identify_stage(
 
         if !stop.load(Ordering::Relaxed) {
             if only_stage.is_none() {
+                if let Some(p) = &progress {
+                    p.begin_last_pass();
+                }
                 // Grouping is one whole-album pass: its pause and skip act at its
                 // edge, before any burst is re-keyed.
                 if control.is_skipped("group") {
@@ -2136,7 +2178,7 @@ fn pick_keepers_controlled(
     stop: &AtomicBool,
     control: &crate::stage_control::StageControl,
 ) -> Result<()> {
-    let progress = d.progress().filter(|p| p.job() == job);
+    let progress = d.run_progress(job);
     if control.is_skipped("pick") {
         if let Some(p) = &progress {
             p.skip_stage("pick");
@@ -2145,6 +2187,10 @@ fn pick_keepers_controlled(
     }
     if control.park_with("pick", stop, progress.as_deref()) {
         crate::passes::pick_keepers(d, job)?;
+        if let Some(p) = &progress {
+            p.finish_stage("pick");
+        }
+        d.recount_found(job);
     }
     Ok(())
 }

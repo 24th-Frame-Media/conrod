@@ -14,9 +14,9 @@
 
 use std::collections::HashMap;
 
-use crate::format::eta_text;
 use crate::i18n::{fmt_number, t};
 use crate::progress_words::{step_name, StepMode};
+use crate::scan_page::{share_percent, time_left};
 use crate::types::{Job, Task};
 
 /// The snapshot states that mean the run is still going.
@@ -132,10 +132,18 @@ impl JobStatus {
 pub struct LiveJob {
     pub job_id: i64,
     pub state: String,
+    /// The photographer holds the whole run.
+    pub paused: bool,
+    /// Only the last pass over the album is left.
+    pub finishing: bool,
     pub stage: String,
+    /// The step's own counts.
     pub done: i64,
     pub total: i64,
+    /// 0..1 of the whole run, and the seconds the rest of it takes.
+    pub share: f64,
     pub eta_s: Option<f64>,
+    pub eta_confident: bool,
 }
 
 impl LiveJob {
@@ -266,14 +274,16 @@ pub struct JobState {
     pub activity: Option<Activity>,
     /// Photos in the album (the `jobs` row).
     pub photos: i64,
-    /// Progress counts: the run's own while it runs, the album's frames read
-    /// otherwise.
+    /// Progress counts: the running step's own while it runs (both zero until
+    /// they are known), the album's frames read otherwise.
     pub done: i64,
     pub total: i64,
-    pub percent: i64,
+    /// The share of the whole run while it runs, of the album's photos read
+    /// otherwise. `None` until there is one to show.
+    pub percent: Option<i64>,
     /// The step the run is on, "" when it has none to name.
     pub stage: String,
-    /// "~4 min left", "" when unknown.
+    /// "about 4 min left", "" when unknown.
     pub eta: String,
     /// Place in line counting from 1.
     pub queue_position: Option<i64>,
@@ -285,8 +295,8 @@ pub struct JobState {
     pub errors: i64,
 }
 
-fn percent(done: i64, total: i64) -> i64 {
-    crate::format::pct(done.max(0), total)
+fn percent(done: i64, total: i64) -> Option<i64> {
+    (total > 0).then(|| crate::format::pct(done.max(0), total))
 }
 
 impl JobState {
@@ -298,17 +308,19 @@ impl JobState {
         self.status.tone()
     }
 
-    /// "158 / 2,141", or "—" while the total is not known.
+    /// "158 of 2,141", "" while the total is not known.
     pub fn progress_text(&self) -> String {
-        if self.total > 0 {
-            format!(
-                "{} / {}",
-                fmt_number(self.done.max(0) as f64),
-                fmt_number(self.total as f64)
-            )
-        } else {
-            "—".to_string()
+        if self.total <= 0 {
+            return String::new();
         }
+        t(
+            "{done} of {total}",
+            Some(&[
+                ("done", fmt_number(self.done.max(0) as f64)),
+                ("total", fmt_number(self.total as f64)),
+            ]),
+            None,
+        )
     }
 
     /// What the run is called: the operation's own name, else "Scanning".
@@ -319,22 +331,26 @@ impl JobState {
         }
     }
 
-    /// "Scanning · 158 / 2,141", "Paused · 158 / 2,141", "Queued · #2"; the
-    /// plain status word for every other state.
+    /// "Scanning · 42%", "Paused · 42%", "Queued · #2"; the plain status word
+    /// for every other state.
     pub fn chip_text(&self) -> String {
-        match self.status {
-            JobStatus::Running => format!("{} · {}", self.activity_word(), self.progress_text()),
-            JobStatus::Paused => format!("{} · {}", self.status.label(), self.progress_text()),
-            JobStatus::Queued => queued_text(self.queue_position),
-            other => other.label(),
+        let word = match self.status {
+            JobStatus::Running => self.activity_word(),
+            JobStatus::Paused => self.status.label(),
+            JobStatus::Queued => return queued_text(self.queue_position),
+            other => return other.label(),
+        };
+        match self.percent {
+            Some(percent) => format!("{word} · {percent}%"),
+            None => word,
         }
     }
 
     /// The sidebar's right-hand reading: the share while it runs, else none.
     pub fn sidebar_note(&self) -> Option<String> {
         match self.status {
-            JobStatus::Running | JobStatus::Paused if self.total > 0 => {
-                Some(format!("{}%", self.percent))
+            JobStatus::Running | JobStatus::Paused => {
+                self.percent.map(|percent| format!("{percent}%"))
             }
             JobStatus::Queued => self.queue_position.map(|place| format!("#{place}")),
             _ => None,
@@ -352,22 +368,19 @@ impl JobState {
         }
     }
 
-    /// "‹step› · 158 / 2,141 · ~4 min left", the activity block's second line.
+    /// "‹step› · 158 of 2,141 · about 4 min left", the activity block's second
+    /// line.
     pub fn step_line(&self) -> String {
-        let mut parts: Vec<String> = Vec::new();
         let step = if self.stage.is_empty() {
             self.activity_word()
         } else {
             self.stage.clone()
         };
-        parts.push(step);
-        if self.total > 0 {
-            parts.push(self.progress_text());
-        }
-        if !self.eta.is_empty() {
-            parts.push(self.eta.clone());
-        }
-        parts.join(" · ")
+        [step, self.progress_text(), self.eta.clone()]
+            .into_iter()
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join(" · ")
     }
 }
 
@@ -436,12 +449,20 @@ pub fn derive(job: &Job, ctx: &JobContext) -> JobState {
         };
         state.activity = Some(Activity::Scan);
         state.locked = true;
+        // The row's counts are of photos, not of this run: without a snapshot
+        // there is no share to show yet.
+        (state.done, state.total, state.percent) = (0, 0, None);
         if let Some(live) = live {
-            state.done = live.done;
-            state.total = live.total;
-            state.percent = percent(live.done, live.total);
-            state.stage = step_name(Some(&live.stage), StepMode::Import);
-            state.eta = eta_text(live.eta_s.filter(|eta| eta.is_finite() && *eta >= 0.0));
+            state.percent = Some(share_percent(live.share));
+            state.stage = if live.finishing {
+                t("Finishing up", None, None)
+            } else {
+                (state.done, state.total) = (live.done, live.total);
+                step_name(Some(&live.stage), StepMode::Import)
+            };
+            if state.status != JobStatus::Paused {
+                state.eta = time_left(live.eta_s, live.eta_confident);
+            }
         }
     } else if let Some(op) = operation {
         state.status = if op.paused {
@@ -454,7 +475,9 @@ pub fn derive(job: &Job, ctx: &JobContext) -> JobState {
         state.done = op.done;
         state.total = op.total;
         state.percent = percent(op.done, op.total);
-        state.eta = eta_text(op.eta_s.filter(|eta| eta.is_finite() && *eta >= 0.0));
+        if !op.paused {
+            state.eta = time_left(op.eta_s, true);
+        }
     } else if queue_position.is_some() || row == "queued" {
         state.status = JobStatus::Queued;
         state.locked = true;
@@ -560,7 +583,10 @@ mod tests {
             stage: "read".into(),
             done,
             total,
+            share: 0.42,
             eta_s: Some(240.0),
+            eta_confident: true,
+            ..LiveJob::default()
         }
     }
 
@@ -616,8 +642,8 @@ mod tests {
         assert_eq!(state.status, JobStatus::Running);
         assert!(state.locked);
         assert_eq!(state.activity, Some(Activity::Operation("Rescanning".into())));
-        assert_eq!((state.done, state.total, state.percent), (158, 2141, 7));
-        assert_eq!(state.chip_text(), "Rescanning · 158 / 2,141");
+        assert_eq!((state.done, state.total, state.percent), (158, 2141, Some(7)));
+        assert_eq!(state.chip_text(), "Rescanning · 7%");
         assert_eq!(state.sidebar_note().as_deref(), Some("7%"));
         assert_eq!(open_page(&state), "Scan");
         assert_eq!(
@@ -642,7 +668,8 @@ mod tests {
         };
         let state = derive(&job(7, "done", 9, 9), &ctx);
         assert_eq!(state.status, JobStatus::Running);
-        assert_eq!(state.progress_text(), "—");
+        assert_eq!(state.progress_text(), "");
+        assert_eq!(state.chip_text(), "Rescanning");
         assert_eq!(state.sidebar_note(), None);
     }
 
@@ -659,7 +686,7 @@ mod tests {
         let state = derive(&job(7, "done", 100, 100), &ctx);
         assert_eq!(state.status, JobStatus::Running);
         assert_eq!(state.activity, Some(Activity::Operation("Identifying".into())));
-        assert_eq!(state.chip_text(), "Identifying · 4 / 40");
+        assert_eq!(state.chip_text(), "Identifying · 10%");
         assert!(!state.locked);
         assert_eq!(open_page(&state), "Review");
         assert_eq!(state.lock_reason(), "");
@@ -698,8 +725,10 @@ mod tests {
         let state = derive(&job(3, "scanning", 2141, 0), &ctx);
         assert_eq!(state.status, JobStatus::Running);
         assert_eq!((state.done, state.total), (158, 2141));
-        assert_eq!(state.chip_text(), "Scanning · 158 / 2,141");
-        assert_eq!(state.eta, "~4 min left");
+        // The share is the whole run's, not the step's.
+        assert_eq!(state.chip_text(), "Scanning · 42%");
+        assert_eq!(state.sidebar_note().as_deref(), Some("42%"));
+        assert_eq!(state.eta, "about 4 min left");
         assert!(state.locked);
         // The same snapshot says nothing about another album.
         let other = derive(&job(4, "done", 50, 50), &ctx);
@@ -714,11 +743,14 @@ mod tests {
             active_job: Some(3),
             ..JobContext::default()
         };
-        // The row still says "done" and no snapshot has arrived.
+        // The row still says "done" and no snapshot has arrived: the album is
+        // running, and nobody knows how far.
         let state = derive(&job(3, "done", 100, 100), &ctx);
         assert_eq!(state.status, JobStatus::Running);
         assert!(state.locked);
-        assert_eq!(state.chip_text(), "Scanning · 100 / 100");
+        assert_eq!(state.chip_text(), "Scanning");
+        assert_eq!(state.sidebar_note(), None);
+        assert_eq!(state.step_line(), "Scanning");
     }
 
     #[test]
@@ -765,7 +797,7 @@ mod tests {
         let state = derive(&job(3, "scanning", 120, 62), &JobContext::default());
         assert_eq!(state.status, JobStatus::Running);
         assert!(state.locked);
-        assert_eq!((state.done, state.total, state.percent), (62, 120, 52));
+        assert_eq!(state.percent, None);
     }
 
     #[test]
@@ -779,7 +811,8 @@ mod tests {
         let state = derive(&job(3, "scanning", 20, 10), &ctx);
         assert_eq!(state.status, JobStatus::Paused);
         assert!(state.locked);
-        assert_eq!(state.chip_text(), "Paused · 10 / 20");
+        assert_eq!(state.chip_text(), "Paused · 42%");
+        assert_eq!(state.eta, "", "no time runs while nothing does");
     }
 
     #[test]
@@ -806,7 +839,7 @@ mod tests {
     fn a_stopped_album_shows_its_real_share_not_zero() {
         let state = derive(&job(4, "stopped", 340, 119), &JobContext::default());
         assert_eq!(state.status, JobStatus::Stopped);
-        assert_eq!((state.done, state.total, state.percent), (119, 340, 35));
+        assert_eq!((state.done, state.total, state.percent), (119, 340, Some(35)));
         assert!(!state.locked);
         assert_eq!(open_page(&state), "Review");
         let nothing = derive(&job(4, "stopped", 340, 0), &JobContext::default());
@@ -885,6 +918,19 @@ mod tests {
             ..JobContext::default()
         };
         let state = derive(&job(3, "scanning", 2141, 0), &ctx);
-        assert_eq!(state.step_line(), "Reading photos · 158 / 2,141 · ~4 min left");
+        assert_eq!(
+            state.step_line(),
+            "Reading photos · 158 of 2,141 · about 4 min left"
+        );
+        // The last pass has no photos to count.
+        let ctx = JobContext {
+            live: Some(LiveJob {
+                finishing: true,
+                ..live(3, "running", 158, 2141)
+            }),
+            ..ctx
+        };
+        let state = derive(&job(3, "scanning", 2141, 0), &ctx);
+        assert_eq!(state.step_line(), "Finishing up · about 4 min left");
     }
 }

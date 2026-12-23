@@ -114,6 +114,7 @@ mod looks;
 pub mod moments;
 mod ocr_gate;
 pub mod operations;
+pub mod pace;
 #[cfg(test)]
 mod pantest;
 pub mod passes;
@@ -140,6 +141,7 @@ pub mod updates;
 mod vlmeval;
 pub mod vram_fit;
 pub mod watching;
+pub mod worklog;
 
 pub const EXTENSIONS: [&str; 4] = ["cr3", "cr2", "jpg", "jpeg"];
 /// Long edge of the thumbnail handed to the UI with each frame.
@@ -277,9 +279,6 @@ pub struct FrameResult {
     /// The edge-blur rating inside that area when it is the frame's subject
     /// (see `afsubject`); `None` when a detection holds it or it is unusable.
     pub af_sharpness: Option<f64>,
-    /// The detections the detector kept, as fractions of the upright frame:
-    /// what the live view draws. Display only; no decision reads it.
-    pub kept: Vec<conrod_core::progress::LiveBox>,
     /// The thumbnail is already on disk (the lane wrote it as soon as it had
     /// it, so the live view could show it); the persist step does not write it
     /// again.
@@ -1303,7 +1302,6 @@ pub fn cull_frame_live(
         pan_share,
         af: af_area,
         af_sharpness,
-        kept,
         thumb_saved: false,
     })
 }
@@ -1779,7 +1777,8 @@ mod tests {
         paths.push(bad);
 
         let settings = Settings::default();
-        let progress = crate::progress::for_scan(1, &settings);
+        let progress =
+            crate::progress::for_scan(1, &settings, true, crate::pace::Paces::default());
         let results = Arc::new(Mutex::new(Vec::new()));
         let sink = results.clone();
         let thumbs = dir.join("thumbs");

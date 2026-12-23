@@ -852,7 +852,6 @@ mod tests {
             pan_share: None,
             af: None,
             af_sharpness: None,
-            kept: Vec::new(),
             thumb_saved: true,
         }
     }

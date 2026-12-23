@@ -10,12 +10,11 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use conrod_core::progress::{AfKind, LiveFrame, ScanProgress};
 use serde::Deserialize;
 use serde_json::Value;
 use slint::{ComponentHandle, ModelRc, VecModel};
 
-use crate::{App, DeciderLive, IdentifyLive, ScanLive, Startup, Status};
+use crate::{App, DeciderLive, IdentifyLive, Startup, Status};
 
 use super::{EngineApi, Snapshots};
 
@@ -135,10 +134,6 @@ fn list<T: Clone + 'static>(items: Vec<T>) -> ModelRc<T> {
 
 fn int(value: i64) -> i32 {
     value.clamp(i32::MIN as i64, i32::MAX as i64) as i32
-}
-
-fn count(value: u64) -> i32 {
-    value.min(i32::MAX as u64) as i32
 }
 
 // ---- startup ------------------------------------------------------------
@@ -349,163 +344,11 @@ fn apply_status(app: &App, value: &Value) {
 
 // ---- scan ---------------------------------------------------------------
 
-fn af_kind(kind: Option<AfKind>) -> &'static str {
-    match kind {
-        Some(AfKind::Point) => "point",
-        Some(AfKind::Grid) => "grid",
-        None => "",
-    }
-}
-
-fn live_frame(frame: &LiveFrame) -> crate::LiveFrame {
-    let boxes: Vec<crate::LiveBox> = frame
-        .boxes
-        .as_deref()
-        .unwrap_or_default()
-        .iter()
-        .map(|item| crate::LiveBox {
-            cls: item.cls.as_str().into(),
-            conf: item.conf,
-            x1: item.bbox[0],
-            y1: item.bbox[1],
-            x2: item.bbox[2],
-            y2: item.bbox[3],
-        })
-        .collect();
-    let af = frame.af.unwrap_or([-1.0; 4]);
-    crate::LiveFrame {
-        image_id: int(frame.image_id),
-        file: frame.file.as_str().into(),
-        step: frame.step.as_str().into(),
-        thumb_url: frame.thumb_url.as_deref().unwrap_or_default().into(),
-        boxes: list(boxes),
-        has_af: frame.af.is_some(),
-        af_x1: af[0] as f32,
-        af_y1: af[1] as f32,
-        af_x2: af[2] as f32,
-        af_y2: af[3] as f32,
-        af_kind: af_kind(frame.af_kind).into(),
-        stars: frame.stars.map_or(0, i32::from),
-        verdict: frame.verdict.as_deref().unwrap_or_default().into(),
-        panning: frame.panning.unwrap_or(false),
-    }
-}
-
 fn apply_scan(app: &App, value: &Value) {
     let _span = crate::ui_trace::TraceSpan::new("pump-scan", app);
-    let Ok(scan) = serde_json::from_value::<ScanProgress>(value.clone()) else {
-        return;
-    };
-    let recent: Vec<crate::RecentFrame> = scan
-        .recent
-        .iter()
-        .map(|frame| {
-            let boxes: Vec<crate::LiveBox> = frame
-                .boxes
-                .iter()
-                .map(|item| crate::LiveBox {
-                    cls: item.cls.as_str().into(),
-                    conf: item.conf,
-                    x1: item.bbox[0],
-                    y1: item.bbox[1],
-                    x2: item.bbox[2],
-                    y2: item.bbox[3],
-                })
-                .collect();
-            let af = frame.af.unwrap_or([-1.0; 4]);
-            crate::RecentFrame {
-                image_id: int(frame.image_id),
-                thumb_url: frame.thumb_url.as_str().into(),
-                subject: frame.subject.as_str().into(),
-                verdict: frame.verdict.as_str().into(),
-                panning: frame.panning,
-                label: frame.label.as_deref().unwrap_or_default().into(),
-                file: frame.file.as_deref().unwrap_or_default().into(),
-                stars: frame.stars.map_or(0, i32::from),
-                boxes: list(boxes),
-                has_af: frame.af.is_some(),
-                af_x1: af[0] as f32,
-                af_y1: af[1] as f32,
-                af_x2: af[2] as f32,
-                af_y2: af[3] as f32,
-                af_kind: af_kind(frame.af_kind).into(),
-            }
-        })
-        .collect();
-    let stages: Vec<crate::StageNode> = scan
-        .pipeline
-        .stages
-        .iter()
-        .map(|stage| crate::StageNode {
-            id: stage.id.as_str().into(),
-            label: stage.label.as_str().into(),
-            model: stage.model.as_str().into(),
-            device: stage.device.as_str().into(),
-            workers_total: int(stage.workers_total as i64),
-            workers_busy: int(stage.workers_busy as i64),
-            queue_len: int(stage.queue_len as i64),
-            done: count(stage.done),
-            total: count(stage.total),
-            errors: count(stage.errors),
-            status: stage.status.as_str().into(),
-            error: stage.error.as_deref().unwrap_or_default().into(),
-            skip_consequence: stage.skip_consequence.as_deref().unwrap_or_default().into(),
-            parked: stage.parked,
-            rate_per_s: stage.rate_per_s as f32,
-            eta_s: stage.eta_s.unwrap_or(-1.0) as f32,
-        })
-        .collect();
-    let workers: Vec<crate::WorkerLane> = scan
-        .pipeline
-        .workers
-        .iter()
-        .map(|lane| crate::WorkerLane {
-            stage: lane.stage.as_str().into(),
-            worker_index: int(lane.worker_index as i64),
-            lane: int(lane.lane as i64),
-            state: lane.state.as_str().into(),
-            waiting_for: lane.waiting_for.as_deref().unwrap_or_default().into(),
-            last_report_at: lane.last_report_at.to_string().into(),
-            file: lane.file.as_deref().unwrap_or_default().into(),
-            step: lane.step.as_deref().unwrap_or_default().into(),
-            ms_in_step: lane.ms_in_step as f32,
-            has_current: lane.current.is_some(),
-            current: lane
-                .current
-                .as_ref()
-                .map_or_else(crate::LiveFrame::default, live_frame),
-        })
-        .collect();
-    let global = app.global::<ScanLive>();
-    global.set_job_id(int(scan.job_id));
-    global.set_state(scan.state.as_str().into());
-    global.set_stage(scan.stage.as_str().into());
-    global.set_stage_index(int(scan.stage_index as i64));
-    global.set_stage_count(int(scan.stage_count as i64));
-    global.set_done(count(scan.done));
-    global.set_total(count(scan.total));
-    global.set_rate_per_s(scan.rate_per_s as f32);
-    global.set_eta_s(scan.eta_s.unwrap_or(-1.0) as f32);
-    global.set_drive(scan.drive.as_deref().unwrap_or_default().into());
-    global.set_recent(list(recent));
-    global.set_found(crate::Found {
-        subjects: count(scan.found.subjects),
-        soft: count(scan.found.soft),
-        numbers: count(scan.found.numbers),
-        plates: count(scan.found.plates),
-        bursts: count(scan.found.bursts),
-        keepers: count(scan.found.keepers),
-    });
-    global.set_stages(list(stages));
-    global.set_workers(list(workers));
-    global.set_overall(crate::Overall {
-        done: scan.overall.done as f32,
-        total: scan.overall.total as f32,
-        fraction: scan.overall.fraction as f32,
-        rate_per_s: scan.overall.rate_per_s as f32,
-        eta_s: scan.overall.eta_s.unwrap_or(-1.0) as f32,
-        eta_confident: scan.overall.eta_confident,
-    });
+    if let Ok(scan) = serde_json::from_value(value.clone()) {
+        crate::scan_live::set(scan);
+    }
 }
 
 // ---- identify -----------------------------------------------------------

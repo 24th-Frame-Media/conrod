@@ -21,8 +21,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use conrod_core::profile::{Feature, Lanes, Overrides, ShootPreset};
 use conrod_core::progress::{
-    AfKind, Found, LiveBox, LiveFrame, Overall, Pipeline, RecentFrame, ScanProgress, StageNode,
-    WorkerLane,
+    AfKind, Found, LiveBox, LiveFrame, Overall, Pipeline, ScanProgress, StageNode, WorkerLane,
 };
 use conrod_core::settings::Settings;
 use conrod_core::user_profile::UserProfile;
@@ -93,43 +92,6 @@ pub(crate) const CARS: [[&str; 6]; 6] = [
         "NRT7",
     ],
 ];
-
-/// One car of the mock album, by its frame image id. The mock's frames map
-/// onto `CARS` in album order, so the scan fixture's cards read the same car
-/// data the mock engine and Library use.
-pub(crate) fn mock_car_for_image(image_id: i64) -> [&'static str; 6] {
-    let index = (image_id - FIRST_ID).rem_euclid(CARS.len() as i64) as usize;
-    CARS[index]
-}
-
-/// The model / pipeline description the mock engine reports for one stage.
-pub(crate) fn mock_stage_model(id: &str) -> &'static str {
-    match id {
-        "read" => "RAW preview decoder",
-        "detect" => "yolo11s-960.onnx",
-        "sharpness" => "edge blur · subject crop",
-        "identify:ocr" => "plate + OCR readers",
-        "identify:decision" => "local decision model",
-        "identify:vision" => "qwen2.5vl:7b via Ollama",
-        "group" => "EXIF time + similarity",
-        "pick" => "keeper ranker",
-        _ => "",
-    }
-}
-
-/// One deterministic decision-model answer for the fixture's Moments card:
-/// the question id, its text and the model's probability for frame `k`.
-pub(crate) fn mock_moment_bars(k: usize) -> Vec<(String, String, f64)> {
-    QUESTIONS
-        .iter()
-        .enumerate()
-        .map(|(j, ask)| {
-            let value = said(k, *ask, j);
-            let p = value.get("p").and_then(Value::as_f64).unwrap_or_default();
-            (ask.0.to_string(), ask.2.to_string(), p)
-        })
-        .collect()
-}
 
 /// The invented registry `--mock` starts with: the six cars of the sample
 /// album, in the browser mock's own order (`Known.tsx`'s baseline order).
@@ -535,6 +497,18 @@ const VISION_WORKERS: usize = 3;
 const GROUP_S: f64 = 3.0;
 const PICK_S: f64 = 3.0;
 const CAR_S: f64 = 5.0;
+/// A subject's number takes this long to read, and a photo to be judged. Both
+/// go on beside the naming, one after another.
+const NUMBER_S: f64 = 0.4;
+const JUDGE_S: f64 = 2.4;
+const JUDGED: usize = 8;
+/// What the mock's photos are judged to show.
+const MOMENT_TAGS: [(&str, &str); 4] = [
+    ("drift", "Drifting"),
+    ("dust", "Dust"),
+    ("wheel_lift", "Wheel lift"),
+    ("close_racing", "Close racing"),
+];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum LaneStep {
@@ -568,17 +542,6 @@ impl LaneStep {
             LaneStep::Detect => "detect",
             LaneStep::Sharpness => "sharpness",
             LaneStep::Persist => "persist",
-        }
-    }
-
-    /// `STEP_WORDS` in `mockIngest.ts`: what the worker is doing, in words.
-    fn doing(self) -> &'static str {
-        match self {
-            LaneStep::Read => "read RAW",
-            LaneStep::Decode => "decode preview",
-            LaneStep::Detect => "YOLO inference",
-            LaneStep::Sharpness => "edge blur",
-            LaneStep::Persist => "write thumbnail",
         }
     }
 
@@ -720,7 +683,9 @@ struct Ingest {
     total: usize,
     cars: usize,
     lanes: Vec<Lane>,
-    recent: Vec<RecentFrame>,
+    /// Every result in the order it came: its kind and its frame. `scan_feed`
+    /// hands them out.
+    results: Vec<(&'static str, usize)>,
     t: f64,
     next: usize,
     finished: usize,
@@ -761,7 +726,7 @@ impl Ingest {
                     waiting: None,
                 })
                 .collect(),
-            recent: Vec::new(),
+            results: Vec::new(),
             t: 0.0,
             next: 0,
             finished: 0,
@@ -807,23 +772,7 @@ impl Ingest {
         let Some(k) = self.lanes[lane].k else {
             return;
         };
-        self.recent.insert(
-            0,
-            RecentFrame {
-                image_id: FIRST_ID + k as i64,
-                thumb_url: self.images.thumb(FIRST_ID + k as i64),
-                subject: "car".into(),
-                verdict: verdict_of(k).into(),
-                panning: pan_of(k),
-                label: None,
-                file: Some(file_name(k)),
-                stars: Some(stars_of(k)),
-                boxes: frame_boxes(k),
-                af: frame_af(k),
-                af_kind: frame_af(k).map(|_| frame_af_kind(k)),
-            },
-        );
-        self.recent.truncate(24);
+        self.results.push(("photo", k));
         self.finished += 1;
         self.lanes[lane].k = None;
     }
@@ -831,18 +780,117 @@ impl Ingest {
     /// The vision phase as a pure function of its own clock: worker w holds car
     /// w, w + 3, w + 6 …
     fn vision_done(&self) -> usize {
-        let mut done = 0;
-        for w in 0..VISION_WORKERS {
-            let mut n = 0;
-            while w + n * VISION_WORKERS < self.cars {
-                let start = w as f64 * 0.9 + n as f64 * CAR_S;
-                if start + CAR_S <= self.vision_t {
-                    done += 1;
-                }
-                n += 1;
+        (0..self.cars)
+            .filter(|&k| Self::named_from(k) + CAR_S <= self.vision_t)
+            .count()
+    }
+
+    /// When a worker takes car `k`.
+    fn named_from(k: usize) -> f64 {
+        (k % VISION_WORKERS) as f64 * 0.9 + (k / VISION_WORKERS) as f64 * CAR_S
+    }
+
+    /// How many of `items` that take `each` seconds are through by now.
+    fn through(&self, each: f64, items: usize) -> usize {
+        ((self.vision_t / each) as usize).min(items)
+    }
+
+    fn judged(&self) -> usize {
+        JUDGED.min(self.total)
+    }
+
+    /// Note what finished in the vision phase since its clock stood at `before`.
+    fn note_answers(&mut self, before: f64) {
+        let after = self.vision_t;
+        let ends = |at: f64| before < at && at <= after;
+        for k in 0..self.cars {
+            if ends((k + 1) as f64 * NUMBER_S) {
+                self.results.push(("number", k));
+            }
+            if ends(Self::named_from(k) + CAR_S) {
+                self.results.push(("name", k));
             }
         }
-        done
+        for k in 0..self.judged() {
+            if ends((k + 1) as f64 * JUDGE_S) {
+                self.results.push(("moment", k));
+            }
+        }
+    }
+
+    /// `scan_feed`: what came after `a.after`, as the engine words it.
+    fn feed(&self, a: &Value) -> Value {
+        const FIRST: usize = 1_000_000;
+        let kinds: Vec<&str> = a["kinds"]
+            .as_array()
+            .map(|kinds| kinds.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default();
+        let after = (get_i64(a, "after").max(0) as usize).saturating_sub(FIRST);
+        let mut items: Vec<Value> = self
+            .results
+            .iter()
+            .enumerate()
+            .skip(after)
+            .filter(|(_, (kind, _))| kinds.is_empty() || kinds.contains(kind))
+            .map(|(at, (kind, k))| self.result(FIRST + at + 1, kind, *k))
+            .collect();
+        let limit = a["limit"].as_u64().unwrap_or(60) as usize;
+        items.drain(..items.len().saturating_sub(limit));
+        json!({ "jobId": self.job_id, "items": items, "last": FIRST + self.results.len() })
+    }
+
+    fn result(&self, seq: usize, kind: &str, k: usize) -> Value {
+        let id = FIRST_ID + k as i64;
+        let [make, model, colour, team, number, plate] = CARS[k % CARS.len()];
+        let mut item = json!({
+            "seq": seq, "kind": kind, "imageId": id, "file": file_name(k),
+            "thumbPath": self.images.thumb(id),
+        });
+        let more = match kind {
+            "photo" | "moment" => {
+                let subjects: Vec<Value> = frame_boxes(k)
+                    .iter()
+                    .enumerate()
+                    .map(|(at, found)| {
+                        json!({
+                            "id": 9000 + (k + at * 1000) as i64, "cls": found.cls,
+                            "person": found.cls == "person", "conf": found.conf, "box": found.bbox,
+                        })
+                    })
+                    .collect();
+                if kind == "photo" {
+                    json!({
+                        "stars": stars_of(k), "verdict": verdict_of(k), "panning": pan_of(k),
+                        "subjects": subjects,
+                    })
+                } else {
+                    let mut readings: Vec<Value> = MOMENT_TAGS
+                        .iter()
+                        .enumerate()
+                        .map(|(at, (tag, label))| {
+                            json!({ "tag": tag, "label": label, "p": noise(k, at) })
+                        })
+                        .filter(|reading| reading["p"].as_f64() >= Some(0.3))
+                        .collect();
+                    readings.sort_by(|a, b| {
+                        b["p"].as_f64().partial_cmp(&a["p"].as_f64()).unwrap()
+                    });
+                    json!({ "subjects": subjects, "readings": readings })
+                }
+            }
+            _ => json!({
+                "id": 9000 + k as i64, "cls": "car", "person": false, "box": car_box(k),
+                "cropPath": self.images.crop(id), "number": number,
+                "numberConf": 0.62 + ((k * 7) % 36) as f64 / 100.0,
+                "plate": (k % 2 == 0).then_some(plate), "plateConf": 0.8,
+                "title": format!("{make} {model}"), "colour": colour, "team": team,
+                "description": null,
+            }),
+        };
+        if let (Some(item), Value::Object(more)) = (item.as_object_mut(), more) {
+            item.extend(more);
+        }
+        item
     }
 
     fn item(&self, k: usize, stage: &str) -> IdentifyItem {
@@ -917,23 +965,19 @@ impl Ingest {
     fn identify(&self, state: &str) -> IdentifyLive {
         let mut active = Vec::new();
         let mut finished: Vec<(f64, usize)> = Vec::new();
-        for w in 0..VISION_WORKERS {
-            let mut n = 0;
-            while w + n * VISION_WORKERS < self.cars {
-                let k = w + n * VISION_WORKERS;
-                let start = w as f64 * 0.9 + n as f64 * CAR_S;
-                let end = start + CAR_S;
-                if end <= self.vision_t {
-                    finished.push((end, k));
-                } else if start <= self.vision_t && end > self.vision_t {
-                    let stage = Self::identify_stage(start, self.vision_t);
-                    let mut item = self.item(k, stage);
-                    item.worker = Some(w as i64);
-                    active.push(item);
-                }
-                n += 1;
+        for k in 0..self.cars {
+            let start = Self::named_from(k);
+            let end = start + CAR_S;
+            if end <= self.vision_t {
+                finished.push((end, k));
+            } else if start <= self.vision_t {
+                let stage = Self::identify_stage(start, self.vision_t);
+                let mut item = self.item(k, stage);
+                item.worker = Some((k % VISION_WORKERS) as i64);
+                active.push(item);
             }
         }
+        active.sort_by_key(|item| item.worker);
         finished.sort_by(|a, b| b.0.total_cmp(&a.0));
         let recent: Vec<IdentifyItem> = finished
             .iter()
@@ -1025,316 +1069,289 @@ impl Ingest {
         frame
     }
 
-    fn stage_node(
-        &self,
-        id: &'static str,
-        meta: (&'static str, &'static str, &'static str, u32),
-        done: u64,
-        total: u64,
-        busy: u32,
-    ) -> StageNode {
-        let status = if done >= total && total > 0 {
-            "done"
-        } else if busy > 0 || done > 0 {
-            "running"
-        } else {
-            "pending"
-        };
-        StageNode {
-            id: id.into(),
-            label: meta.0.into(),
-            model: meta.1.into(),
-            device: meta.2.into(),
-            workers_total: meta.3,
-            workers_busy: busy.min(meta.3),
-            queue_len: 0,
-            done,
-            total,
-            errors: 0,
-            status: status.into(),
-            error: None,
-            skip_consequence: None,
-            parked: false,
-            rate_per_s: (self.rate * 10.0).round() / 10.0,
-            eta_s: if self.rate > 0.05 && done < total {
-                Some((total - done) as f64 / self.rate)
-            } else {
-                None
-            },
+    /// A subject or a photo the vision phase has in hand, `seconds` in.
+    fn asked(&self, k: usize, step: &str, since: f64) -> (LiveFrame, f64) {
+        let id = FIRST_ID + k as i64;
+        let mut frame = LiveFrame::new(id, &file_name(k));
+        frame.step = step.into();
+        frame.thumb_url = Some(self.images.thumb(id));
+        if step != "judge" {
+            frame.detection_id = Some(9000 + k as i64);
+            frame.crop_url = Some(self.images.crop(id));
+        }
+        (frame, self.vision_t - since)
+    }
+
+    /// One worker as the engine reports it: with what it has in hand and for
+    /// how many seconds, or at rest.
+    fn worker(&self, stage: &str, index: usize, hand: Option<(LiveFrame, f64)>) -> WorkerLane {
+        let paused = self.paused && hand.is_some();
+        WorkerLane {
+            stage: stage.into(),
+            worker_index: index as u32,
+            lane: 0,
+            state: match hand {
+                None => "done",
+                Some(_) if paused => "paused",
+                Some(_) => "working",
+            }
+            .into(),
+            waiting_for: paused.then(|| "paused".into()),
+            last_report_at: ((self.started_at + self.t) * 1000.0) as i64,
+            file: hand.as_ref().map(|(frame, _)| frame.file.clone()),
+            step: hand.as_ref().map(|(frame, _)| frame.step.clone()),
+            ms_in_step: hand
+                .as_ref()
+                .map_or(0.0, |(_, seconds)| (seconds * 1000.0).round()),
+            current: hand.map(|(frame, _)| frame),
         }
     }
 
-    fn scan(&self, state: &str) -> ScanProgress {
-        let in_flight = |from: usize| {
-            self.lanes
-                .iter()
-                .filter(|lane| lane.k.is_some() && lane.step.index() >= from)
-                .count() as u64
-        };
-        let finished = self.finished as u64;
-        let passed = [
-            finished + in_flight(2),
-            finished + in_flight(3),
-            finished + in_flight(4),
-        ];
-        let total = self.total as u64;
-        let after_scan = self.phase != Phase::Scan;
-        let after_group = after_scan && self.phase != Phase::Group;
-        let group = if !after_scan {
-            0.0
-        } else if self.phase == Phase::Group {
-            (self.group_t / GROUP_S) * total as f64
-        } else {
-            total as f64
-        };
-        let pick = if !after_group {
-            0.0
-        } else if self.phase == Phase::Pick {
-            (self.pick_t / PICK_S) * total as f64
-        } else {
-            total as f64
-        };
-        let id_done = if state == "done" {
-            self.cars as u64
-        } else if matches!(self.phase, Phase::Vision | Phase::Done | Phase::Stopped) {
-            self.vision_done() as u64
-        } else {
-            0
-        };
-        let busy_of = |stage: &str| {
-            self.lanes
-                .iter()
-                .filter(|lane| {
-                    lane.k.is_some() && lane.waiting.is_none() && lane.step.stage() == stage
-                })
-                .count() as u32
-        };
-        let mut stages = Vec::with_capacity(8);
-        let ids = ["read", "detect", "sharpness"];
-        for (index, id) in ids.iter().enumerate() {
-            let step = match *id {
-                "read" => LaneStep::Read,
-                "detect" => LaneStep::Detect,
-                _ => LaneStep::Sharpness,
-            };
-            stages.push(self.stage_node(id, step.meta(), passed[index], total, busy_of(id)));
-        }
-        let identify_on = matches!(self.phase, Phase::Vision | Phase::Done | Phase::Stopped);
-        let sub =
-            |id: &'static str, label: &'static str, done: u64, tot: u64, busy: u32, model: &str| {
-                StageNode {
-                    id: id.into(),
-                    label: label.into(),
-                    model: model.into(),
-                    device: "ollama".into(),
-                    workers_total: VISION_WORKERS as u32,
-                    workers_busy: busy,
-                    queue_len: 0,
-                    done,
-                    total: tot,
-                    errors: 0,
-                    status: if done >= tot && tot > 0 {
-                        "done"
-                    } else if busy > 0 || done > 0 {
-                        "running"
-                    } else {
-                        "pending"
-                    }
-                    .into(),
-                    error: None,
-                    skip_consequence: None,
-                    parked: false,
-                    rate_per_s: 0.0,
-                    eta_s: None,
-                }
-            };
-        let cars = self.cars as u64;
-        stages.push(sub(
-            "identify:ocr",
-            "Identify · OCR",
-            if identify_on { cars } else { 0 },
-            cars,
-            0,
-            "plate + OCR readers",
-        ));
-        stages.push(sub(
-            "identify:decision",
-            "Identify · Decision",
-            if identify_on { cars } else { 0 },
-            cars,
-            0,
-            "local decision model",
-        ));
-        stages.push(sub(
-            "identify:vision",
-            "Identify · Vision",
-            id_done,
-            cars,
-            if self.phase == Phase::Vision {
-                (VISION_WORKERS as u64).min(cars.saturating_sub(id_done)) as u32
-            } else {
-                0
-            },
-            "qwen2.5vl:7b via Ollama",
-        ));
-        stages.push(StageNode {
-            id: "group".into(),
-            label: "Group".into(),
-            model: "EXIF time + similarity".into(),
-            device: "CPU".into(),
-            workers_total: 1,
-            workers_busy: if self.phase == Phase::Group { 1 } else { 0 },
-            queue_len: 0,
-            done: group.floor() as u64,
-            total,
-            errors: 0,
-            status: if group.floor() as u64 >= total && total > 0 {
-                "done"
-            } else if self.phase == Phase::Group {
-                "running"
-            } else {
-                "pending"
-            }
-            .into(),
-            error: None,
-            skip_consequence: None,
-            parked: false,
-            rate_per_s: if self.phase == Phase::Group {
-                total as f64 / GROUP_S
-            } else {
-                0.0
-            },
-            eta_s: if self.phase == Phase::Group {
-                Some(GROUP_S - self.group_t)
-            } else {
-                None
-            },
-        });
-        stages.push(StageNode {
-            id: "pick".into(),
-            label: "Pick".into(),
-            model: "keeper ranker".into(),
-            device: "CPU".into(),
-            workers_total: 1,
-            workers_busy: if self.phase == Phase::Pick { 1 } else { 0 },
-            queue_len: 0,
-            done: pick.floor() as u64,
-            total,
-            errors: 0,
-            status: if pick.floor() as u64 >= total && total > 0 {
-                "done"
-            } else if self.phase == Phase::Pick {
-                "running"
-            } else {
-                "pending"
-            }
-            .into(),
-            error: None,
-            skip_consequence: None,
-            parked: false,
-            rate_per_s: if self.phase == Phase::Pick {
-                total as f64 / PICK_S
-            } else {
-                0.0
-            },
-            eta_s: if self.phase == Phase::Pick {
-                Some(PICK_S - self.pick_t)
-            } else {
-                None
-            },
-        });
-        let open = stages.iter().position(|stage| stage.done < stage.total);
-        let head_at = open.unwrap_or(stages.len() - 1);
-        let head = stages[head_at].clone();
-        let workers: Vec<WorkerLane> = self
+    fn workers(&self) -> Vec<WorkerLane> {
+        let mut out: Vec<WorkerLane> = self
             .lanes
             .iter()
             .enumerate()
-            .map(|(id, lane)| match lane.k {
-                None => WorkerLane {
-                    stage: "read".into(),
-                    worker_index: id as u32,
-                    lane: id as u32,
-                    state: "idle".into(),
-                    waiting_for: None,
-                    last_report_at: 0,
-                    file: None,
-                    step: None,
-                    ms_in_step: 0.0,
-                    current: None,
-                },
-                Some(k) => WorkerLane {
-                    stage: lane.step.stage().into(),
-                    worker_index: id as u32,
-                    lane: id as u32,
-                    state: if self.paused {
-                        "paused".into()
-                    } else if lane.waiting.is_some() {
-                        "waiting".into()
-                    } else {
-                        "busy".into()
-                    },
-                    waiting_for: Some(if self.paused {
-                        "paused".to_string()
-                    } else {
-                        lane.waiting.unwrap_or_default().to_string()
-                    }),
-                    last_report_at: ((self.started_at + self.t) * 1000.0) as i64,
-                    file: Some(file_name(k)),
-                    step: Some(lane.step.doing().into()),
-                    ms_in_step: ((self.t - lane.start) * 1000.0).round(),
-                    current: Some(self.lane_frame(lane)),
-                },
+            .map(|(at, lane)| {
+                let hand = lane.k.map(|_| (self.lane_frame(lane), self.t - lane.start));
+                let stage = lane.k.map_or("read", |_| lane.step.stage());
+                let mut worker = self.worker(stage, at, hand);
+                if !self.paused {
+                    worker.waiting_for = lane.waiting.map(str::to_owned);
+                }
+                worker
             })
             .collect();
-        let scan_fraction = clamp01(
-            ((passed[0] + passed[1] + passed[2]) as f64 + group + pick)
-                / (total as f64 * 5.0),
-        );
-        let found = Found {
-            subjects: (passed[1] as f64 * 1.1).floor() as u64,
-            soft: self
-                .recent
-                .iter()
-                .filter(|frame| frame.verdict != "sharp")
-                .count() as u64,
-            numbers: (id_done as f64 * 0.8).floor() as u64,
-            plates: (id_done as f64 * 0.5).floor() as u64,
-            bursts: if after_group {
-                (total as f64 / 5.5).round() as u64
-            } else {
-                0
-            },
-            keepers: if self.phase == Phase::Pick || !after_group {
-                0
-            } else {
-                (total as f64 / 8.0).round() as u64
-            },
+        if self.phase == Phase::Vision {
+            let read = self.through(NUMBER_S, self.cars);
+            let judged = self.through(JUDGE_S, self.judged());
+            out.push(self.worker(
+                "identify:ocr",
+                0,
+                (read < self.cars).then(|| self.asked(read, "ocr", read as f64 * NUMBER_S)),
+            ));
+            out.push(self.worker(
+                "identify:decision",
+                0,
+                (judged < self.judged())
+                    .then(|| self.asked(judged, "judge", judged as f64 * JUDGE_S)),
+            ));
+            for worker in 0..VISION_WORKERS {
+                let hand = (worker..self.cars)
+                    .step_by(VISION_WORKERS)
+                    .map(|k| (k, Self::named_from(k)))
+                    .find(|(_, from)| (*from..*from + CAR_S).contains(&self.vision_t))
+                    .map(|(k, from)| self.asked(k, "vision", from));
+                out.push(self.worker("identify:vision", worker, hand));
+            }
+        }
+        for (at, worker) in out.iter_mut().enumerate() {
+            worker.lane = at as u32;
+        }
+        out
+    }
+
+    fn scan(&self, state: &str) -> ScanProgress {
+        let workers = self.workers();
+        let node = |id: &str,
+                    label: &str,
+                    (model, device): (&str, &str),
+                    (done, total): (usize, usize),
+                    crew: usize,
+                    busy: usize,
+                    rate: f64| {
+            let left = total.saturating_sub(done);
+            StageNode {
+                id: id.into(),
+                label: label.into(),
+                model: model.into(),
+                device: device.into(),
+                workers_total: crew as u32,
+                workers_busy: busy as u32,
+                queue_len: 0,
+                done: done as u64,
+                total: total as u64,
+                errors: 0,
+                status: if total > 0 && left == 0 {
+                    "done"
+                } else if busy > 0 || done > 0 {
+                    "running"
+                } else {
+                    "pending"
+                }
+                .into(),
+                error: None,
+                skip_consequence: None,
+                parked: false,
+                rate_per_s: if busy > 0 {
+                    (rate * 100.0).round() / 100.0
+                } else {
+                    0.0
+                },
+                eta_s: (busy > 0 && rate > 0.05).then(|| left as f64 / rate),
+            }
         };
-        let eta = if self.rate > 0.05 {
-            Some((total as f64 - self.finished as f64).max(0.0) / self.rate + GROUP_S + PICK_S)
+        let busy = |stage: &str| {
+            workers
+                .iter()
+                .filter(|worker| {
+                    worker.stage == stage
+                        && worker.state == "working"
+                        && worker.waiting_for.is_none()
+                })
+                .count()
+        };
+        let beyond = |from: usize| {
+            let lanes = self.lanes.iter();
+            self.finished
+                + lanes
+                    .filter(|lane| lane.k.is_some() && lane.step.index() >= from)
+                    .count()
+        };
+        let passed = [beyond(2), beyond(3), beyond(4)];
+        let of_album = |clock: f64, whole: f64| (clock / whole * self.total as f64) as usize;
+        let grouped = of_album(self.group_t, GROUP_S);
+        let picked = of_album(self.pick_t, PICK_S);
+        let read = self.through(NUMBER_S, self.cars);
+        let judged = self.through(JUDGE_S, self.judged());
+        let named = self.vision_done();
+        // How many subjects there are is known when their turn comes.
+        let known = |items: usize| {
+            if matches!(self.phase, Phase::Vision | Phase::Done) {
+                items
+            } else {
+                0
+            }
+        };
+
+        let mut stages: Vec<StageNode> = [LaneStep::Read, LaneStep::Detect, LaneStep::Sharpness]
+            .into_iter()
+            .zip(passed)
+            .map(|(step, done)| {
+                let (label, model, device, crew) = step.meta();
+                let id = step.stage();
+                node(
+                    id,
+                    label,
+                    (model, device),
+                    (done, self.total),
+                    crew as usize,
+                    busy(id),
+                    self.rate,
+                )
+            })
+            .collect();
+        for (id, label, model, items, crew, each) in [
+            (
+                "identify:ocr",
+                "Identify · OCR",
+                "plate + OCR readers",
+                (read, known(self.cars)),
+                1,
+                NUMBER_S,
+            ),
+            (
+                "identify:decision",
+                "Identify · Decision",
+                "local decision model",
+                (judged, known(self.judged())),
+                1,
+                JUDGE_S,
+            ),
+            (
+                "identify:vision",
+                "Identify · Vision",
+                "qwen2.5vl:7b via Ollama",
+                (named, known(self.cars)),
+                VISION_WORKERS,
+                CAR_S / VISION_WORKERS as f64,
+            ),
+        ] {
+            stages.push(node(
+                id,
+                label,
+                (model, "ollama"),
+                items,
+                crew,
+                busy(id),
+                1.0 / each,
+            ));
+        }
+        for (id, label, model, done, phase, whole) in [
+            ("group", "Group", "EXIF time + similarity", grouped, Phase::Group, GROUP_S),
+            ("pick", "Pick", "keeper ranker", picked, Phase::Pick, PICK_S),
+        ] {
+            stages.push(node(
+                id,
+                label,
+                (model, "CPU"),
+                (done, self.total),
+                1,
+                usize::from(self.phase == phase),
+                self.total as f64 / whole,
+            ));
+        }
+
+        let on = match self.phase {
+            Phase::Scan => "detect",
+            Phase::Group => "group",
+            Phase::Pick => "pick",
+            _ if read < self.cars => "identify:ocr",
+            _ if judged < self.judged() => "identify:decision",
+            _ => "identify:vision",
+        };
+        let index = stages.iter().position(|stage| stage.id == on).unwrap_or(0);
+        let head = stages[index].clone();
+
+        // In seconds, as the engine counts it: a photo is through the six lanes
+        // every 0.57 s.
+        let photos = self.total as f64 * 0.57;
+        let naming = match self.cars {
+            0 => 0.0,
+            cars => Self::named_from(cars - 1) + CAR_S,
+        };
+        let whole = photos + GROUP_S + PICK_S + naming;
+        let spent = photos * passed.iter().sum::<usize>() as f64 / (self.total.max(1) * 3) as f64
+            + self.group_t
+            + self.pick_t
+            + self.vision_t.min(naming);
+        let share = if state == "done" {
+            1.0
         } else {
-            None
+            clamp01(spent / whole)
+        };
+        let people = passed[1].div_ceil(5);
+        let found = Found {
+            subjects: (passed[1] + people) as u64,
+            cars: passed[1] as u64,
+            people: people as u64,
+            soft: (0..self.finished)
+                .filter(|k| verdict_of(*k) != "sharp")
+                .count() as u64,
+            numbers: read.min(CARS.len()) as u64,
+            plates: read.div_ceil(2).min(CARS.len() / 2) as u64,
+            bursts: (grouped as f64 / 5.5).round() as u64,
+            keepers: (picked as f64 / 8.0).round() as u64,
         };
         ScanProgress {
             job_id: self.job_id,
             state: state.into(),
-            stage: head.id.clone(),
-            stage_index: head_at as u32,
-            stage_count: 8,
+            paused: self.paused,
+            finishing: false,
+            stage: on.into(),
+            stage_index: index as u32,
+            stage_count: stages.len() as u32,
             done: head.done,
             total: head.total,
             rate_per_s: head.rate_per_s,
-            eta_s: if state == "running" { head.eta_s } else { None },
-            recent: self.recent.clone(),
+            eta_s: head.eta_s,
             found,
             pipeline: Pipeline { stages, workers },
             overall: Overall {
-                done: (scan_fraction * total as f64).floor(),
-                total: total as f64,
-                fraction: if state == "done" { 1.0 } else { scan_fraction },
-                rate_per_s: self.rate,
-                eta_s: if state == "running" { eta } else { None },
+                done: (share * 1000.0).round(),
+                total: 1000.0,
+                fraction: share,
+                eta_s: (state == "running").then_some(whole - spent),
                 eta_confident: self.finished >= 8,
             },
             drive: Some("fast".into()),
@@ -1396,7 +1413,9 @@ impl Ingest {
                 }
             }
             Phase::Vision => {
+                let before = self.vision_t;
                 self.vision_t += dt;
+                self.note_answers(before);
                 if self.vision_done() >= self.cars {
                     let scan = (self.mode == Mode::Ingest).then_some(true);
                     self.conclude(scan, Some(true));
@@ -2053,7 +2072,7 @@ fn status_value(db: &Db, ingest: Option<&Ingest>, updates: &Value) -> Value {
                 "id": 9,
                 "label": format!("Scanning {job_label}"),
                 "detail": detail,
-                "state": state, "done": done, "total": total, "eta": scan.eta_s, "error": null,
+                "state": state, "done": done, "total": total, "eta": scan.overall.eta_s, "error": null,
             }],
             "log": ["scan started"],
             "activeJob": ingest.job_id,
@@ -2686,6 +2705,8 @@ impl EngineApi for Mock {
                     "cull": pool(6, 10, 6),
                     "detect": pool(1, 2, 1),
                     "identify": pool(3, 4, 3),
+                    "decision": pool(1, 4, 1),
+                    "naming": pool(3, 4, 3),
                     "note": "Worker counts apply to the next scan; a running pool cannot be resized.",
                 })
             }
@@ -2726,6 +2747,14 @@ impl EngineApi for Mock {
                 status
             }
             "scan_status" => scan_status(&inner.db, inner.ingest.as_ref(), &a),
+            "scan_feed" => inner
+                .ingest
+                .as_ref()
+                .filter(|ingest| ingest.job_id == get_i64(&a, "jobId"))
+                .map_or_else(
+                    || json!({ "jobId": a["jobId"], "items": [], "last": a["after"] }),
+                    |ingest| ingest.feed(&a),
+                ),
             "jobs" => Value::Array(inner.db.jobs.clone()),
             "reject_line" => {
                 let (here, global, previous) = reject_lines(&inner.db, get_i64(&a, "jobId"));
@@ -3117,17 +3146,14 @@ impl EngineApi for Mock {
             "stage_pause" | "stage_skip" | "stage_rerun" => {
                 let stage = a["stage"].as_str().unwrap_or_default().to_string();
                 let word = match action {
-                    "stage_pause" => {
-                        if a["paused"] == json!(false) {
-                            "running"
-                        } else {
-                            "paused"
-                        }
-                    }
-                    "stage_skip" => "skipped",
-                    _ => "running",
+                    "stage_pause" if a["paused"] != json!(false) => Some("paused"),
+                    "stage_skip" if a["skip"] != json!(false) => Some("skipped"),
+                    _ => None,
                 };
-                inner.forced_stage.insert(stage, word.to_string());
+                match word {
+                    Some(word) => inner.forced_stage.insert(stage, word.to_string()),
+                    None => inner.forced_stage.remove(&stage),
+                };
                 if let Some(ingest) = inner.ingest.as_ref() {
                     let mut value =
                         serde_json::to_value(ingest.scan("running")).unwrap_or(Value::Null);

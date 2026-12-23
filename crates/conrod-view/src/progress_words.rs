@@ -226,20 +226,6 @@ pub fn hero_sentence(step: Option<&str>, done: f64, total: f64, left: Option<&st
     parts.join(" · ")
 }
 
-/// The line in the workers panel before any worker has a photo in hand: what
-/// the scan is doing instead, with its count, e.g. `Reading photos · 120 of
-/// 1,284`. `step` is the snapshot's stage id.
-pub fn waiting_line(step: Option<&str>, done: f64, total: f64) -> String {
-    let step = step.filter(|step| !step.is_empty());
-    let named = match step {
-        Some(step) => step_name(Some(step), StepMode::Import),
-        None => String::new(),
-    };
-    let fallback = t("Reading photos", None, None);
-    let text = if named.is_empty() { fallback } else { named };
-    hero_sentence(Some(&text), done, total, None)
-}
-
 /// One calm line about where the photos are, shown only when that changes how
 /// they are read: a hard drive or another computer is read one photo at a time.
 /// `""` for a fast drive or no answer yet.
@@ -572,24 +558,6 @@ mod tests {
         assert_eq!(status_word("error", false), "Failed");
         assert_eq!(status_word("vision", false), "Working");
         assert_eq!(status_word("group", false), "Working");
-    }
-
-    #[test]
-    fn before_any_worker_has_a_photo_the_panel_says_what_is_being_read_and_how_far_along() {
-        assert_eq!(
-            waiting_line(Some("read"), 120.0, 1284.0),
-            "Reading photos · 120 of 1,284"
-        );
-        assert_eq!(
-            waiting_line(Some("detect"), 0.0, 40.0),
-            "Finding subjects · 0 of 40"
-        );
-        assert_eq!(waiting_line(None, 0.0, 0.0), "Reading photos");
-        assert_eq!(waiting_line(None, 0.0, 0.0), "Reading photos");
-        assert_eq!(
-            waiting_line(Some("mystery"), 1.0, 2.0),
-            "Reading photos · 1 of 2"
-        );
     }
 
     #[test]

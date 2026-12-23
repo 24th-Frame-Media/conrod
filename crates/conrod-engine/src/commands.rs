@@ -64,19 +64,24 @@ pub struct CoverArgs {
     pub full: bool,
 }
 
-/// `scan_feed`: what one pipeline step has produced so far, newest first.
-/// `kind` is `detect`, `sharpness`, `ocr`, `moments` or `vision`; `since_id`
-/// keeps only rows with a higher id and `limit` is capped by the engine.
+/// `scan_feed`: the newest results of an album's run, in the order they were
+/// finished. `kinds` keeps some of `photo`, `number`, `moment` and `name` (none
+/// named: all of them), `after` is the `last` of the read before, and `limit` is
+/// capped by the engine. `earlier` lets an album whose run left no notes answer
+/// from its tables.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ScanFeedArgs {
     #[serde(deserialize_with = "positive")]
     pub job_id: i64,
-    pub kind: String,
     #[serde(default)]
-    pub since_id: Option<i64>,
+    pub kinds: Vec<String>,
+    #[serde(default)]
+    pub after: u64,
     #[serde(default)]
     pub limit: Option<usize>,
+    #[serde(default = "yes")]
+    pub earlier: bool,
 }
 
 /// `taste_rank`: score every frame's cached preview, unless it already has a

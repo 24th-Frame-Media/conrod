@@ -601,8 +601,12 @@ pub struct LaneBox {
 #[serde(default)]
 pub struct LaneFrame {
     pub image_id: i64,
+    /// The subject in hand, for the steps that take one at a time.
+    pub detection_id: Option<i64>,
     pub file: String,
     pub thumb_url: Option<String>,
+    /// The subject in hand cut out of its photo, once the file is there.
+    pub crop_url: Option<String>,
     pub step: String,
     pub boxes: Vec<LaneBox>,
     pub af: Option<[f64; 4]>,
@@ -628,28 +632,13 @@ pub struct PipelineWorker {
     pub current: Option<LaneFrame>,
 }
 
-/// A frame that just finished, newest first.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct ScanRecentFrame {
-    pub image_id: i64,
-    pub thumb_url: String,
-    pub subject: String,
-    pub verdict: String,
-    pub panning: Option<bool>,
-    pub label: Option<String>,
-    pub file: Option<String>,
-    pub stars: Option<i64>,
-    pub boxes: Vec<LaneBox>,
-    pub af: Option<[f64; 4]>,
-    pub af_kind: Option<String>,
-}
-
-/// What a scan found so far.
+/// What a scan found so far. `subjects` is `cars` and `people` together.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ScanFound {
     pub subjects: i64,
+    pub cars: i64,
+    pub people: i64,
     pub soft: i64,
     pub numbers: i64,
     pub plates: i64,
@@ -657,15 +646,15 @@ pub struct ScanFound {
     pub keepers: i64,
 }
 
-/// The whole scan in weighted work units.
+/// The whole scan: how much of its time is behind it, and what is left.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ScanOverall {
     pub done: f64,
     pub total: f64,
     pub fraction: f64,
-    pub rate_per_s: f64,
     pub eta_s: Option<f64>,
+    /// False while a step ahead was never timed on this computer.
     pub eta_confident: bool,
 }
 
@@ -675,6 +664,10 @@ pub struct ScanOverall {
 pub struct ScanProgress {
     pub job_id: i64,
     pub state: String,
+    /// The photographer holds the whole run.
+    pub paused: bool,
+    /// Only the last pass over the album is left.
+    pub finishing: bool,
     pub stage: String,
     pub stage_index: i64,
     pub stage_count: i64,
@@ -682,7 +675,6 @@ pub struct ScanProgress {
     pub total: i64,
     pub rate_per_s: f64,
     pub eta_s: Option<f64>,
-    pub recent: Vec<ScanRecentFrame>,
     pub found: ScanFound,
     pub pipeline: ScanPipeline,
     pub overall: ScanOverall,
@@ -844,6 +836,9 @@ pub struct WorkerLimits {
     pub detect: WorkerLimit,
     pub preview: WorkerLimit,
     pub identify: WorkerLimit,
+    /// The photos judged and the subjects named at a time.
+    pub decision: WorkerLimit,
+    pub naming: WorkerLimit,
     pub note: String,
 }
 

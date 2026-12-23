@@ -65,6 +65,17 @@ fn wants_identify(mode: &str, profile_identifies: bool, reads_text: bool) -> boo
         && reads_text
 }
 
+/// [`wants_identify`] for an album's own settings: whether its one-shot scan
+/// goes on to the numbers, moments and names.
+fn scan_identifies(cfg: &Settings) -> bool {
+    let lanes = cfg.lanes();
+    wants_identify(
+        cfg.workflow(),
+        lanes.identifies() || lanes.moments_detect,
+        cfg.read_plates || cfg.read_numbers || lanes.moments_detect,
+    ) && cfg.identify_any_stage()
+}
+
 /// The album setting that records how far its pipeline got, so Resume can
 /// continue at that stage instead of starting over. Stored next to
 /// `native_scan_stage` in the album's `settings_json`.
@@ -373,6 +384,8 @@ pub struct Desktop {
     queue: Mutex<std::collections::VecDeque<i64>>,
     /// The scan in progress (or just finished), for `scan-progress` events.
     progress: Mutex<Option<Arc<crate::progress::Progress>>>,
+    /// What the running work has finished, for the Scan page's wall.
+    pub(crate) worklog: Mutex<crate::worklog::WorkLog>,
     /// The identify run in progress (or just finished), for `identify-progress`
     /// events: the car being read, its prompt and reply, and its final fields.
     pub(crate) identify: Mutex<Option<Arc<crate::identify_live::IdentifyLive>>>,
@@ -684,6 +697,7 @@ impl Desktop {
             active: Mutex::new(None),
             queue: Mutex::new(std::collections::VecDeque::new()),
             progress: Mutex::new(None),
+            worklog: Mutex::new(Default::default()),
             identify: Mutex::new(None),
             stage_controls: Mutex::new(std::collections::HashMap::new()),
             operations: Mutex::new(std::collections::BTreeMap::new()),
@@ -823,6 +837,84 @@ impl Desktop {
     /// The scan in progress (or the one that just ended), if any.
     pub fn progress(&self) -> Option<Arc<crate::progress::Progress>> {
         lock(&self.progress).clone()
+    }
+
+    /// The progress of the scan running on `job`. `None` for work that is not
+    /// part of one: an album identified by itself must not move the bar of the
+    /// album that scans, or of its own scan that ended.
+    pub(crate) fn run_progress(&self, job: i64) -> Option<Arc<crate::progress::Progress>> {
+        self.progress()
+            .filter(|progress| progress.job() == job && !progress.finished())
+    }
+
+    /// A run finished one photo or subject: the Scan page's wall follows these.
+    /// `note` is what the album's tables do not hold.
+    pub(crate) fn finished(&self, job: i64, kind: crate::worklog::Kind, id: i64, note: Value) {
+        lock(&self.worklog).note(job, kind, id, note);
+    }
+
+    /// What the album's tables hold of the things a run finds.
+    fn found_in(&self, job: i64) -> conrod_core::progress::Found {
+        let sharp_at = lock(&self.settings).sharp_at;
+        let db = lock(&self.reader);
+        let count = |sql: &str| {
+            db.query_row(sql, [job], |r| r.get::<_, i64>(0))
+                .unwrap_or(0)
+                .max(0) as u64
+        };
+        let subjects = |region: &str| {
+            count(&format!(
+                "SELECT count(*) FROM detections d JOIN images i ON i.id=d.image_id
+                  WHERE i.job_id=? AND COALESCE(i.copy_of,0)=0 AND COALESCE(d.bystander,0)=0
+                    AND COALESCE(d.region_type,'vehicle')='{region}'"
+            ))
+        };
+        let different = |column: &str| {
+            count(&format!(
+                "SELECT count(DISTINCT NULLIF(TRIM(d.{column}),'')) FROM detections d
+                   JOIN images i ON i.id=d.image_id
+                  WHERE i.job_id=? AND COALESCE(i.copy_of,0)=0"
+            ))
+        };
+        let (cars, people) = (subjects("vehicle"), subjects("person"));
+        conrod_core::progress::Found {
+            subjects: cars + people,
+            cars,
+            people,
+            soft: count(&format!(
+                "SELECT count(*) FROM images WHERE job_id=? AND status='done'
+                    AND COALESCE(copy_of,0)=0 AND COALESCE(rating,0)<{sharp_at}"
+            )),
+            numbers: different("number"),
+            plates: different("plate"),
+            // Photos that belong together: one by itself is not a burst.
+            bursts: count(
+                "SELECT count(*) FROM (SELECT 1 FROM images WHERE job_id=? AND status='done'
+                    AND COALESCE(copy_of,0)=0 AND burst_key IS NOT NULL
+                  GROUP BY burst_key HAVING count(*)>1)",
+            ),
+            keepers: count(
+                "SELECT count(*) FROM images i WHERE i.job_id=? AND COALESCE(i.copy_of,0)=0
+                    AND (COALESCE(i.picked,0)=1 OR COALESCE(i.burst_pick,0)=1
+                     OR EXISTS (SELECT 1 FROM detections d
+                                 WHERE d.image_id=i.id AND COALESCE(d.burst_pick,0)=1))",
+            ),
+        }
+    }
+
+    /// Count what the later stages of a running scan have found. The subjects
+    /// are counted photo by photo in [`Desktop::report_frame`].
+    pub(crate) fn recount_found(&self, job: i64) {
+        let Some(progress) = self.run_progress(job) else {
+            return;
+        };
+        let now = self.found_in(job);
+        progress.add_found(|found| {
+            found.numbers = now.numbers;
+            found.plates = now.plates;
+            found.bursts = now.bursts;
+            found.keepers = now.keepers;
+        });
     }
 
     /// One album's pause/skip stage controls. Created from the album's stored
@@ -1147,8 +1239,8 @@ impl Desktop {
             Command::Jobs {} => Ok(json!(self.jobs()?)),
             Command::Review(a) => self.review(a.job_id),
             Command::Scan(a) => self.start_scan(&a),
-            Command::Pause {} => self.control(|scan| scan.pause(true)),
-            Command::ResumeScan {} => self.control(|scan| scan.pause(false)),
+            Command::Pause {} => self.hold_run(true),
+            Command::ResumeScan {} => self.hold_run(false),
             Command::Stop {} => {
                 self.hub.note("Stopping scan...");
                 // Stop now, not when a busy model finishes: stop waiting on any
@@ -1398,10 +1490,25 @@ impl Desktop {
         }
     }
 
-    /// Pause, resume or stop whatever scan is running.
-    fn control(&self, act: impl FnOnce(&Scan)) -> Result<Value> {
-        if let Some((_, scan)) = lock(&self.active).as_ref() {
-            act(scan);
+    /// Hold the running scan, whichever stage it is in, or let it go on. Every
+    /// worker finishes the photo or question it has in hand first.
+    fn hold_run(&self, held: bool) -> Result<Value> {
+        let running = {
+            let active = lock(&self.active);
+            active
+                .as_ref()
+                .filter(|(_, scan)| !scan.is_finished() || self.finishing.load(Ordering::Acquire))
+                .map(|(job, scan)| (*job, scan.clone()))
+        };
+        if let Some((job, scan)) = running {
+            let control = self.stage_control(job);
+            control.hold(held);
+            // Read, detect and sharpness share one pool: it goes on only when
+            // none of them is paused by itself.
+            scan.pause(control.cull_paused());
+            if let Some(progress) = self.run_progress(job) {
+                progress.paused(held);
+            }
         }
         Ok(self.status())
     }
@@ -1616,6 +1723,8 @@ impl Desktop {
                 4,
             ),
             "identify": pool(settings.identify_worker_count(), caps.identify, 3),
+            "decision": pool(settings.identify_decision_worker_count(), caps.identify, 1),
+            "naming": pool(settings.identify_vision_worker_count(), caps.identify, 2),
             "note": "Worker counts apply to the next scan; a running pool cannot be resized.",
         })
     }
@@ -1664,9 +1773,10 @@ impl Desktop {
                     *running == job
                         && (!scan.is_finished() || self.finishing.load(Ordering::Acquire))
                 })
-                .map(|(_, scan)| scan.paused())
+                .map(|_| ())
         };
-        if let Some(paused) = running {
+        if running.is_some() {
+            let paused = self.stage_control(job).held();
             let snapshot = self
                 .progress()
                 .filter(|progress| progress.job() == job)
@@ -2299,7 +2409,14 @@ impl Desktop {
         let seeder = self.clone();
         // One progress object per scan: the pools write to it and the app
         // emits its snapshot as `scan-progress`.
-        let progress = crate::progress::for_scan(job, &settings);
+        let cfg = crate::operations::settings(self, job).unwrap_or_else(|_| settings.clone());
+        let progress = crate::progress::for_scan(
+            job,
+            &cfg,
+            stage == ScanStage::All && scan_identifies(&cfg),
+            crate::pace::Paces::load(&self.root),
+        );
+        crate::operations::describe_stages(&progress, &cfg);
         // Frames an earlier run of this album already read count as done, so a
         // resume reads `500 / 1000` and the counters add up to the album.
         let carried = scalar(
@@ -2312,14 +2429,24 @@ impl Desktop {
         for stage in ["read", "detect", "sharpness"] {
             progress.carry(stage, carried);
         }
-        // Grouping and picking each pass the whole album once, at the end.
+        let photos = carried + paths.len() as u64;
+        progress.album(photos);
+        // Grouping and picking each pass the whole album once, at the end; a run
+        // that goes on after them has both behind it.
         for stage in ["group", "pick"] {
-            progress.plan(stage, carried + paths.len() as u64);
+            if from > Tail::Group {
+                progress.settle(stage, photos);
+            } else {
+                progress.plan(stage, photos);
+            }
         }
+        progress.add_found(|found| *found = self.found_in(job));
+        lock(&self.worklog).begin(job);
         *lock(&self.progress) = Some(progress.clone());
         // The photographer's persisted controls apply from the first frame: a
         // skipped stage starts skipped, and a paused cull stage starts parked.
         let control = self.stage_control(job);
+        control.hold(false);
         for stage in control.skipped_stages() {
             progress.skip_stage(stage);
         }
@@ -2333,6 +2460,7 @@ impl Desktop {
             Some(progress.clone()),
             move |stop| {
                 if !run_seed {
+                    seed_progress.end_seed();
                     return;
                 }
                 // Capture times and seeded units on the background scan thread
@@ -2504,15 +2632,8 @@ impl Desktop {
                         // identification is the slow lane, so it runs last and the
                         // scan is not "done" until it is.
                         let wants_identify = one_shot
-                            && crate::operations::settings(&desktop, job).is_ok_and(|cfg| {
-                                wants_identify(
-                                    cfg.workflow(),
-                                    cfg.lanes().identifies() || cfg.lanes().moments_detect,
-                                    cfg.read_plates
-                                        || cfg.read_numbers
-                                        || cfg.lanes().moments_detect,
-                                ) && cfg.identify_any_stage()
-                            });
+                            && crate::operations::settings(&desktop, job)
+                                .is_ok_and(|cfg| scan_identifies(&cfg));
                         if wants_identify {
                             desktop.note_resume_stage(job, Tail::Identify);
                             // No scope argument: the album's own setting applies
@@ -2624,9 +2745,15 @@ impl Desktop {
             {
                 desktop.hub.start("Saving scan status", 0).fail(err(e));
             }
-            if let Some(progress) = desktop.progress() {
+            desktop.recount_found(job);
+            if let Some(progress) = desktop.run_progress(job) {
+                progress.end_last_pass();
+                if final_status != "error" {
+                    progress.remember(&desktop.root);
+                }
                 progress.finish(outcome);
             }
+            desktop.stage_control(job).hold(false);
             drop(_finishing_guard);
             // The photographer's folders get their verdicts without a second
             // command: stars, and a pick colour because Lightroom stores pick
@@ -3395,15 +3522,15 @@ impl Desktop {
         write_frame_measurements(&tx, image, f, &thumb)?;
         tx.commit().map_err(err)?;
         if report {
-            self.report_frame(image, &thumb, f, settings);
+            self.report_frame(job, image, f, settings);
         }
         Ok(())
     }
 
-    /// Tell the scan screen what this frame was: its verdict, its main subject
-    /// and the running found counts.
-    fn report_frame(&self, image: i64, thumb: &Path, f: &FrameResult, settings: &Settings) {
-        let Some(progress) = self.progress() else {
+    /// Tell the scan screen what this frame was: its stars and verdict, and the
+    /// running found counts.
+    fn report_frame(&self, job: i64, image: i64, f: &FrameResult, settings: &Settings) {
+        let Some(progress) = self.run_progress(job) else {
             return;
         };
         // A pan is an extra flag, never a replacement for the sharpness verdict:
@@ -3414,37 +3541,28 @@ impl Desktop {
             settings.sharp_at,
             settings.blurred_below,
         );
-        let subject = f
-            .subjects
-            .iter()
-            .max_by(|a, b| {
-                let area = |s: &crate::Subject| (s.bbox[2] - s.bbox[0]) * (s.bbox[3] - s.bbox[1]);
-                area(a).total_cmp(&area(b))
-            })
-            .map_or("frame", |s| s.region_type);
-        // "Soft" in the found counts is anything short of sharp, as it always
-        // was; the strip itself can now say blurred.
+        // "Soft" in the found counts is anything short of sharp; the wall's own
+        // card can say blurred.
         let soft = verdict != "sharp";
+        let subjects = |region: &str| {
+            f.subjects
+                .iter()
+                .filter(|s| !s.bystander && s.region_type == region)
+                .count() as u64
+        };
+        let (cars, people) = (subjects("vehicle"), subjects("person"));
         progress.add_found(|found| {
-            found.subjects += f.subjects.iter().filter(|s| !s.bystander).count() as u64;
+            found.cars += cars;
+            found.people += people;
+            found.subjects += cars + people;
             found.soft += u64::from(soft);
         });
-        progress.recent(conrod_core::progress::RecentFrame {
-            image_id: image,
-            thumb_url: thumb.to_string_lossy().into_owned(),
-            subject: subject.to_string(),
-            verdict: verdict.to_string(),
-            panning,
-            label: None,
-            file: f
-                .path
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned()),
-            stars: Some(f.stars),
-            boxes: f.kept.clone(),
-            af: f.af.map(|a| [a.x1, a.y1, a.x2, a.y2]),
-            af_kind: f.af.map(|a| crate::progress::af_kind(a.kind)),
-        });
+        self.finished(
+            job,
+            crate::worklog::Kind::Photo,
+            image,
+            json!({"stars": f.stars, "verdict": verdict, "panning": panning}),
+        );
     }
 
     /// In an "identify" album, clear the automatic cull a scan measured: the
@@ -3730,7 +3848,7 @@ impl Desktop {
         )
         .map_err(err)?;
             tx.commit().map_err(err)?;
-            if let Some(progress) = self.progress() {
+            if let Some(progress) = self.run_progress(job) {
                 progress.settle("group", frames.len() as u64);
             }
             // A frame with no subject in a burst where another frame has one is a
@@ -3767,13 +3885,11 @@ impl Desktop {
             task.detail(format!(
                 "{bursts} bursts · {moments} moments · {keepers} keepers"
             ));
-            if let Some(progress) = self.progress() {
-                progress.add_found(|found| {
-                    found.bursts = bursts as u64;
-                    found.keepers = keepers;
-                });
+            if let Some(progress) = self.run_progress(job) {
                 progress.settle("pick", frames.len() as u64);
             }
+            drop(db);
+            self.recount_found(job);
             Ok(json!({"bursts": bursts, "moments": moments, "keepers": keepers}))
         })();
         match &result {
@@ -4684,17 +4800,24 @@ mod tests {
 
         // Running: the one-scan slot holds this album, its progress carries the
         // live snapshot, and a pause is reported as one.
-        let progress = crate::progress::for_scan(lib.job, &Settings::default());
+        let progress = crate::progress::for_scan(
+            lib.job,
+            &Settings::default(),
+            true,
+            crate::pace::Paces::default(),
+        );
         *lock(&lib.d().progress) = Some(progress);
-        let scan = Arc::new(Scan::held());
-        scan.pause(true);
-        *lock(&lib.d().active) = Some((lib.job, scan));
+        *lock(&lib.d().active) = Some((lib.job, Arc::new(Scan::held())));
+        lib.run("pause", json!({})).unwrap();
         lib.sql("UPDATE jobs SET status='scanning' WHERE id=?", [lib.job]);
         let running = status(lib.job);
         assert_eq!(running["state"], "running");
         assert_eq!(running["paused"], true);
         assert_eq!(running["progress"]["job_id"], lib.job);
+        assert_eq!(running["progress"]["paused"], true);
         assert_eq!(running["queue_position"], Value::Null);
+        lib.run("resume_scan", json!({})).unwrap();
+        assert_eq!(status(lib.job)["paused"], false);
         *lock(&lib.d().active) = None;
         *lock(&lib.d().progress) = None;
 

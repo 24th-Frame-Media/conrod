@@ -1,13 +1,12 @@
 //! What the scan screen shows while a scan runs: the stage list, the honest
-//! rate and ETA, the frames that just went through, and the pipeline snapshot
-//! (which pool is doing what, on which model and device).
+//! rate and ETA, and the pipeline snapshot (which pool is doing what, on which
+//! model and device). What the run finished comes from the engine's `scan_feed`.
 //!
 //! Pure data and arithmetic: the engine fills these in from cheap shared state
 //! and the app serialises one snapshot per event. Field names are the wire
 //! format, so the frontend reads exactly these.
 
 use serde::{Deserialize, Serialize};
-use std::collections::VecDeque;
 
 /// The identification sub-stage that reads plates, numbers and visible text.
 pub const IDENTIFY_OCR: &str = "identify:ocr";
@@ -74,75 +73,17 @@ pub fn skippable(stage: &str) -> bool {
     skip_consequence(stage).is_some()
 }
 
-/// How many recent frames a snapshot carries.
-pub const RECENT_LIMIT: usize = 24;
-
-/// A sliding-window rate: how many items per second finished over the last
-/// `span` seconds. A moving average rather than a lifetime mean, so a scan that
-/// slows down at the far end of a burst says so instead of hiding it.
-#[derive(Debug, Clone)]
-pub struct RateMeter {
-    span: f64,
-    /// `(seconds, done)` in the order observed.
-    samples: VecDeque<(f64, u64)>,
-}
-
-impl RateMeter {
-    pub fn new(span_seconds: f64) -> RateMeter {
-        RateMeter {
-            span: if span_seconds.is_finite() {
-                span_seconds.max(0.5)
-            } else {
-                0.5
-            },
-            samples: VecDeque::new(),
-        }
-    }
-
-    /// Record that `done` items had finished at `at` seconds. Time must not go
-    /// backwards; a sample at the same instant replaces nothing and is kept, so
-    /// a burst of progress inside one emission window still counts.
-    pub fn observe(&mut self, at: f64, done: u64) {
-        if !at.is_finite() {
-            return;
-        }
-        self.samples.push_back((at, done));
-        while self.samples.len() > 2 {
-            let Some(&(first, _)) = self.samples.front() else {
-                break;
-            };
-            if at - first > self.span {
-                self.samples.pop_front();
-            } else {
-                break;
-            }
-        }
-    }
-
-    /// Items per second over the window, or `None` before there is a span.
-    pub fn rate(&self) -> Option<f64> {
-        let (first, last) = (self.samples.front()?, self.samples.back()?);
-        let seconds = last.0 - first.0;
-        if !seconds.is_finite() || seconds <= 0.0 {
-            return None;
-        }
-        let rate = last.1.saturating_sub(first.1) as f64 / seconds;
-        rate.is_finite().then_some(rate)
-    }
-
-    /// Seconds left at the window's rate, or `None` when there is no rate or
-    /// nothing left to do.
-    pub fn eta(&self, done: u64, total: u64) -> Option<f64> {
-        let rate = self.rate()?;
-        (rate.is_finite() && rate > 0.0 && total > done).then(|| (total - done) as f64 / rate)
-    }
-}
-
 /// What the scan has found so far.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Found {
+    /// Every subject that is not a bystander: `cars` and `people` together.
     pub subjects: u64,
+    #[serde(default)]
+    pub cars: u64,
+    #[serde(default)]
+    pub people: u64,
     pub soft: u64,
+    /// Different race numbers read, not how often one was read.
     pub numbers: u64,
     pub plates: u64,
     pub bursts: u64,
@@ -199,6 +140,9 @@ pub enum AfKind {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LiveFrame {
     pub image_id: i64,
+    /// The subject the lane is on, for the steps that take one at a time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detection_id: Option<i64>,
     /// The file name only.
     pub file: String,
     /// `read`, `decode`, `detect`, `sharpness` or `persist`.
@@ -207,6 +151,9 @@ pub struct LiveFrame {
     /// soon as it has been written.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thumb_url: Option<String>,
+    /// The subject in hand cut out of its photo, once the file is there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crop_url: Option<String>,
     /// The kept detections, once the detector has run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub boxes: Option<Vec<LiveBox>>,
@@ -230,9 +177,11 @@ impl LiveFrame {
     pub fn new(image_id: i64, file: &str) -> Self {
         LiveFrame {
             image_id,
+            detection_id: None,
             file: file.to_string(),
             step: "read".to_string(),
             thumb_url: None,
+            crop_url: None,
             boxes: None,
             af: None,
             af_kind: None,
@@ -241,40 +190,6 @@ impl LiveFrame {
             panning: None,
         }
     }
-}
-
-/// One frame that just finished, for the live strip on the scan screen.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct RecentFrame {
-    pub image_id: i64,
-    /// The thumbnail path the review grid already uses (`cache/native/thumb-N.jpg`);
-    /// the UI turns it into an asset URL exactly as it does `frames[].thumb_path`.
-    pub thumb_url: String,
-    /// The frame's main subject class, `"vehicle"`, `"person"` or `"frame"`.
-    pub subject: String,
-    /// How sharp the subject is: `sharp`, `soft` or `blurred`. A pan is a separate
-    /// flag, so a panned subject still says whether it came out sharp.
-    pub verdict: String,
-    /// True when the frame was taken as a pan: the subject is sharp and the
-    /// background is streaked.
-    #[serde(default)]
-    pub panning: bool,
-    /// What the frame reads as once known: a race number or plate. `null` until
-    /// identification has looked at it.
-    pub label: Option<String>,
-    /// The file name only: lets a lane find its last finished thumbnail.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub file: Option<String>,
-    /// 1..5.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub stars: Option<u8>,
-    /// The kept detections; left out when there were none.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub boxes: Vec<LiveBox>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub af: Option<[f64; 4]>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub af_kind: Option<AfKind>,
 }
 
 /// One stage of the flowchart.
@@ -372,20 +287,18 @@ pub struct Pipeline {
     pub workers: Vec<WorkerLane>,
 }
 
-/// Progress across every stage at once, in weighted frame/work units: each
-/// stage's items are weighted by its measured cost per item, so a bar does not
-/// jump because one stage has more items than another. `eta_confident` is false
-/// until every stage with real throughput is at least 20 items in, because an
-/// ETA from one or two items is a guess.
+/// Progress across every stage at once: each stage's items count for the
+/// seconds they take, and a stage that has not started counts with what it is
+/// expected to have, so the share never goes back. `eta_confident` is false
+/// while a stage still ahead was never timed, in this scan or an earlier one:
+/// its time is a guess.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Overall {
+    /// The share in thousandths, and a thousand.
     pub done: f64,
     pub total: f64,
-    /// 0..1, the weighted work finished.
+    /// 0..1, the work finished. It only goes forward, and is 1 only at the end.
     pub fraction: f64,
-    /// Weighted work units per second, from the lanes running now; a stage that
-    /// has not started contributes its configured estimate.
-    pub rate_per_s: f64,
     pub eta_s: Option<f64>,
     pub eta_confident: bool,
 }
@@ -395,6 +308,14 @@ pub struct Overall {
 pub struct ScanProgress {
     pub job_id: i64,
     pub state: String,
+    /// The photographer holds the whole run. A worker finishes what it has in
+    /// hand first; its lane says when it has stopped.
+    #[serde(default)]
+    pub paused: bool,
+    /// The subjects are named and the last pass over the album is running:
+    /// grouping by looks and the final picks. `stage` still names a stage.
+    #[serde(default)]
+    pub finishing: bool,
     /// The stage the whole scan is on, and its place in `STAGES`.
     pub stage: String,
     pub stage_index: u32,
@@ -403,7 +324,6 @@ pub struct ScanProgress {
     pub total: u64,
     pub rate_per_s: f64,
     pub eta_s: Option<f64>,
-    pub recent: Vec<RecentFrame>,
     pub found: Found,
     pub pipeline: Pipeline,
     /// The whole scan: the header's bar and time left.
@@ -437,82 +357,23 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn the_rate_is_a_moving_average_over_the_window_not_a_lifetime_mean() {
-        let mut meter = RateMeter::new(4.0);
-        // 10 items a second for four seconds, then 1 a second for four more.
-        for (at, done) in [(0.0, 0), (1.0, 10), (2.0, 20), (3.0, 30), (4.0, 40)] {
-            meter.observe(at, done);
-        }
-        assert_eq!(meter.rate(), Some(10.0));
-        assert_eq!(meter.eta(40, 80), Some(4.0));
-        for (at, done) in [(5.0, 41), (6.0, 42), (7.0, 43), (8.0, 44)] {
-            meter.observe(at, done);
-        }
-        let rate = meter.rate().unwrap();
-        assert!(
-            (rate - 1.0).abs() < 0.51,
-            "recent seconds decide the rate, got {rate}"
-        );
-        assert!(
-            meter.eta(44, 144).unwrap() > 90.0,
-            "the ETA follows it down"
-        );
-    }
-
-    #[test]
-    fn no_span_no_rate_and_nothing_left_no_eta() {
-        let mut meter = RateMeter::new(4.0);
-        assert_eq!(meter.rate(), None);
-        assert_eq!(meter.eta(0, 10), None);
-        meter.observe(5.0, 10);
-        assert_eq!(meter.rate(), None, "one sample is a point, not a rate");
-        meter.observe(5.0, 20);
-        assert_eq!(meter.rate(), None, "no time passed");
-        assert_eq!(meter.eta(20, 20), None, "nothing left to do");
-        meter.observe(6.0, 20);
-        assert_eq!(meter.eta(20, 20), None);
-        assert_eq!(meter.rate(), Some(10.0), "the window still holds the burst");
-        meter.observe(12.0, 20);
-        assert_eq!(meter.rate(), Some(0.0), "a stalled window reads zero");
-        assert_eq!(meter.eta(20, 30), None, "a stall has no honest ETA");
-    }
-
-    #[test]
     fn a_snapshot_carries_the_wire_field_names_and_the_fake_pipeline() {
-        let mut meter = RateMeter::new(4.0);
-        meter.observe(0.0, 0);
-        meter.observe(2.0, 40);
         let progress = ScanProgress {
             job_id: 7,
             state: "running".into(),
+            paused: false,
+            finishing: false,
             stage: "detect".into(),
             stage_index: 1,
             stage_count: STAGES.len() as u32,
             done: 40,
             total: 140,
-            rate_per_s: meter.rate().unwrap(),
-            eta_s: meter.eta(40, 140),
-            recent: vec![RecentFrame {
-                image_id: 12,
-                thumb_url: "cache/native/thumb-12.jpg".into(),
-                subject: "vehicle".into(),
-                verdict: "sharp".into(),
-                panning: false,
-                label: None,
-                file: Some("IMG_4212.CR3".into()),
-                stars: Some(4),
-                boxes: vec![LiveBox::from_pixels(
-                    "car",
-                    0.92,
-                    [100.0, 50.0, 300.0, 150.0],
-                    400,
-                    200,
-                )],
-                af: Some([0.4, 0.4, 0.5, 0.5]),
-                af_kind: Some(AfKind::Point),
-            }],
+            rate_per_s: 20.0,
+            eta_s: Some(5.0),
             found: Found {
                 subjects: 61,
+                cars: 41,
+                people: 20,
                 soft: 4,
                 numbers: 2,
                 plates: 1,
@@ -555,7 +416,6 @@ mod tests {
                 done: 40.0,
                 total: 140.0,
                 fraction: 0.2857,
-                rate_per_s: 20.0,
                 eta_s: Some(5.0),
                 eta_confident: false,
             },
@@ -565,6 +425,8 @@ mod tests {
         for key in [
             "job_id",
             "state",
+            "paused",
+            "finishing",
             "stage",
             "stage_index",
             "stage_count",
@@ -572,7 +434,6 @@ mod tests {
             "total",
             "rate_per_s",
             "eta_s",
-            "recent",
             "found",
             "pipeline",
             "overall",
@@ -581,14 +442,7 @@ mod tests {
             assert!(value.get(key).is_some(), "missing {key}: {value}");
         }
         let overall = &value["overall"];
-        for key in [
-            "done",
-            "total",
-            "fraction",
-            "rate_per_s",
-            "eta_s",
-            "eta_confident",
-        ] {
+        for key in ["done", "total", "fraction", "eta_s", "eta_confident"] {
             assert!(
                 overall.get(key).is_some(),
                 "missing overall.{key}: {overall}"
@@ -654,12 +508,6 @@ mod tests {
             ],
             "OCR, then Decision, then Vision"
         );
-        let recent = &value["recent"][0];
-        assert_eq!(recent["file"], "IMG_4212.CR3");
-        assert_eq!(recent["stars"], 4);
-        assert_eq!(recent["boxes"][0]["cls"], "car");
-        assert_eq!(recent["boxes"][0]["box"], json!([0.25, 0.25, 0.75, 0.75]));
-        assert_eq!(recent["af_kind"], "point");
     }
 
     #[test]

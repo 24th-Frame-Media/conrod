@@ -7,6 +7,9 @@
 
 use crate::desktop::{rows, Desktop, Result};
 use crate::identify_live::{IdentifyLive, MOMENTS_PHASE, PEAKS_PHASE};
+use crate::progress::Progress;
+use crate::stage_control::StageControl;
+use crate::worklog::Kind;
 use crate::{err, lock};
 use conrod_core::decision::{peak_frame, InProcess};
 use conrod_core::moments::{Moment, MomentReading, MomentVerdict};
@@ -19,7 +22,7 @@ use conrod_vision::imageops::Rgb;
 use rusqlite::params;
 use serde_json::{json, Value};
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -317,6 +320,68 @@ fn store(d: &Desktop, image: i64, verdict: &MomentVerdict) -> Result<()> {
     Ok(())
 }
 
+/// One worker of the moments stage, as the scan page shows it.
+struct Seat<'a> {
+    progress: Option<&'a Progress>,
+    index: usize,
+}
+
+impl Seat<'_> {
+    /// It looks at this photo now, or at the burst this photo opens.
+    fn on(&self, frame: &Value, step: &'static str) {
+        let (Some(progress), Some(id)) = (self.progress, frame["id"].as_i64()) else {
+            return;
+        };
+        let file = frame_label(frame["path"].as_str().unwrap_or_default());
+        progress.pickup(IDENTIFY_DECISION, self.index, id, &file);
+        progress.live(IDENTIFY_DECISION, self.index, |live| {
+            live.thumb_url = frame["thumb_path"].as_str().map(str::to_owned);
+        });
+        progress.busy(IDENTIFY_DECISION, self.index, IDENTIFY_DECISION, step, &file);
+    }
+
+    /// Between asks: a held stage stops here, never inside a call. False when
+    /// the run ended or the stage was skipped while it waited.
+    fn park(
+        &self,
+        control: &StageControl,
+        stop: &AtomicBool,
+        task: &conrod_core::tasks::Task,
+    ) -> bool {
+        if let Some(progress) = self.progress {
+            if control.is_paused(IDENTIFY_DECISION) {
+                progress.worker_paused(IDENTIFY_DECISION, self.index);
+            }
+        }
+        control.park_task(IDENTIFY_DECISION, stop, self.progress, task)
+            && !control.is_skipped(IDENTIFY_DECISION)
+    }
+
+    /// Counts one item of the stage when it goes out of scope, however the
+    /// item's turn ended.
+    fn counts(&self) -> Counted<'_> {
+        Counted(self.progress)
+    }
+}
+
+impl Drop for Seat<'_> {
+    fn drop(&mut self) {
+        if let Some(progress) = self.progress {
+            progress.idle(IDENTIFY_DECISION, self.index);
+        }
+    }
+}
+
+struct Counted<'a>(Option<&'a Progress>);
+
+impl Drop for Counted<'_> {
+    fn drop(&mut self) {
+        if let Some(progress) = self.0 {
+            progress.advance(IDENTIFY_DECISION, 1);
+        }
+    }
+}
+
 /// The action tags the car reader already stored for this frame, as unverified
 /// moments. This is a real read of the subject crop, not a made-up answer: only
 /// tags the reader actually named are kept, and only those in the album's
@@ -430,7 +495,7 @@ pub(crate) fn run_decision(
     lanes: &Lanes,
     scope: &str,
     seats: usize,
-    progress: Option<&crate::progress::Progress>,
+    progress: Option<&Progress>,
 ) -> Result<Option<usize>> {
     if lanes.moments().is_empty() {
         return Ok(None);
@@ -452,6 +517,9 @@ pub(crate) fn run_decision(
             return Ok(None);
         }
     };
+    if let Some(p) = progress {
+        p.total(IDENTIFY_DECISION, to_ask(d, job, lanes, scope)? as u64);
+    }
     run_type_round(d, job, stop, task, cfg, lanes, judge.as_ref(), progress)?;
     if stop.load(Ordering::Relaxed) || control.is_skipped(IDENTIFY_DECISION) {
         return Ok(Some(0));
@@ -472,6 +540,31 @@ pub(crate) fn run_decision(
     Ok(Some(judged))
 }
 
+/// Everything the whole stage has in front of it: the photos the opening round
+/// samples and those the frame round judges, each once, the album's own type
+/// question, and the bursts to compare.
+fn to_ask(d: &Desktop, job: i64, lanes: &Lanes, scope: &str) -> Result<usize> {
+    let mut photos: BTreeSet<i64> = pending(d, job, scope == settings::IDENTIFY_EVERYTHING, false)?
+        .iter()
+        .filter_map(|frame| frame["id"].as_i64())
+        .collect();
+    let mut asks = 0;
+    if lanes.preset == ShootPreset::Auto {
+        asks += 1;
+    } else if lanes.moments_detect {
+        photos.extend(
+            type_sample(d, job)?
+                .iter()
+                .flatten()
+                .filter_map(|frame| frame["id"].as_i64()),
+        );
+    }
+    if lanes.moments_rank {
+        asks += remaining_bursts(d, job)?;
+    }
+    Ok(photos.len() + asks)
+}
+
 /// [`run`] with the judge already chosen: the seam the tests use to count who
 /// was asked, without a model on the card. Everything below is the run itself;
 /// a frame that already carries a verdict is never asked again (unless the
@@ -488,7 +581,7 @@ fn run_with(
     rejudge: bool,
     seats: usize,
     judge: &dyn MomentJudge,
-    progress: Option<&crate::progress::Progress>,
+    progress: Option<&Progress>,
 ) -> Result<usize> {
     let control = d.stage_control(job);
     if stop.load(Ordering::Relaxed) || control.is_skipped(IDENTIFY_DECISION) {
@@ -498,14 +591,15 @@ fn run_with(
     let frames = pending(d, job, everything, rejudge)?;
     // The stage's counters: every frame still to judge plus every burst still
     // to compare. A judged burst is not planned again, so a re-run's header
-    // shows the real remaining work.
+    // shows the real remaining work; one the opening round could not judge is
+    // asked again, and counts again.
     let burst_total = if lanes.moments_rank {
         remaining_bursts(d, job)?
     } else {
         0
     };
     if let Some(p) = progress {
-        p.plan(IDENTIFY_DECISION, (frames.len() + burst_total) as u64);
+        p.left(IDENTIFY_DECISION, (frames.len() + burst_total) as u64);
     }
     let context = lanes.preset.prompt_context();
     task.detail(format!("Judging moments with the {} backend", judge.name()));
@@ -519,21 +613,22 @@ fn run_with(
     // the decision model answers one request at a time, so these are queues.
     let workers = seats.clamp(1, 4).min(frames.len().max(1));
     std::thread::scope(|scope| {
-        for _ in 0..workers {
-            scope.spawn(|| loop {
+        for index in 0..workers {
+            let seat = Seat { progress, index };
+            let (frames, next, judged) = (&frames, &next, &judged);
+            let (control, feed) = (&control, &feed);
+            scope.spawn(move || loop {
                 if stop.load(Ordering::Relaxed) || control.is_skipped(IDENTIFY_DECISION) {
                     break;
                 }
                 let Some(frame) = frames.get(next.fetch_add(1, Ordering::Relaxed)) else {
                     break;
                 };
-                // Between asks: a paused Decision stage parks here, so the call
-                // already in flight finishes and the worker then holds.
-                if !control.park_task(IDENTIFY_DECISION, stop, progress, task)
-                    || control.is_skipped(IDENTIFY_DECISION)
-                {
+                if !seat.park(control, stop, task) {
                     break;
                 }
+                let _counted = seat.counts();
+                seat.on(frame, "judge");
                 let id = frame["id"].as_i64().unwrap_or_default();
                 // A meet album holds cars and bikes, so the questions are the ones for
                 // the vehicle in this frame; every other preset is its own answer.
@@ -572,16 +667,14 @@ fn run_with(
                         verdict.peak = stored_peak(frame);
                     }
                     if store(d, id, &verdict).is_ok() {
+                        d.finished(job, Kind::Moment, id, Value::Null);
                         judged.fetch_add(1, Ordering::Relaxed);
                     }
                 }
                 let read = next.load(Ordering::Relaxed).min(frames.len());
                 task.progress(read as u64, frames.len() as u64);
-                if let Some(feed) = &feed {
+                if let Some(feed) = feed {
                     feed.phase_progress(read);
-                }
-                if let Some(p) = progress {
-                    p.advance(IDENTIFY_DECISION, 1);
                 }
             });
         }
@@ -626,7 +719,7 @@ pub(crate) fn run_type_round(
     cfg: &Settings,
     lanes: &Lanes,
     judge: &dyn MomentJudge,
-    progress: Option<&crate::progress::Progress>,
+    progress: Option<&Progress>,
 ) -> Result<Option<(String, f64)>> {
     if lanes.preset == ShootPreset::Auto {
         return auto_type_round(d, job, stop, task, cfg, judge, progress);
@@ -645,54 +738,27 @@ pub(crate) fn run_type_round(
     if stop.load(Ordering::Relaxed) || control.is_skipped(IDENTIFY_DECISION) {
         return Ok(None);
     }
-    let frames = rows(
-        &lock(&d.reader),
-        "SELECT i.id,i.burst_key,i.path,i.preview_path,i.thumb_path,(SELECT d.crop_path FROM detections d WHERE d.image_id=i.id AND d.crop_path IS NOT NULL AND d.crop_path!='' ORDER BY COALESCE(d.sharpness,0) DESC,d.id LIMIT 1) AS crop_path,(SELECT d.cls FROM detections d WHERE d.image_id=i.id AND d.crop_path IS NOT NULL AND d.crop_path!='' ORDER BY COALESCE(d.sharpness,0) DESC,d.id LIMIT 1) AS crop_cls FROM images i WHERE i.job_id=? AND i.burst_key IS NOT NULL AND i.status='done' AND COALESCE(i.rejected,0)=0 AND COALESCE(i.copy_of,0)=0 AND i.moments IS NULL ORDER BY i.burst_key,i.id",
-        [job],
-    )?;
-    let mut bursts: BTreeMap<i64, Vec<Value>> = BTreeMap::new();
-    for frame in frames {
-        bursts
-            .entry(frame["burst_key"].as_i64().unwrap_or_default())
-            .or_default()
-            .push(frame);
-    }
-    // A small, even sample per burst: enough to see the action, not the whole
-    // burst. A burst an earlier pass already judged is left alone.
-    let sampled: Vec<Vec<Value>> = bursts
-        .into_values()
-        .map(|members| {
-            let step = (members.len() / TYPE_FRAMES_PER_BURST).max(1);
-            members
-                .into_iter()
-                .step_by(step)
-                .take(TYPE_FRAMES_PER_BURST)
-                .collect()
-        })
-        .collect();
+    let sampled = type_sample(d, job)?;
     let total: usize = sampled.iter().map(Vec::len).sum();
     if total == 0 {
         return Ok(None);
-    }
-    if let Some(p) = progress {
-        p.plan(IDENTIFY_DECISION, total as u64);
     }
     let feed = live_feed(d);
     if let Some(feed) = &feed {
         feed.begin_phase(MOMENTS_PHASE, total);
     }
+    let seat = Seat { progress, index: 0 };
     let mut done = 0usize;
     for members in &sampled {
         for frame in members {
             if stop.load(Ordering::Relaxed) || control.is_skipped(IDENTIFY_DECISION) {
                 break;
             }
-            // Between asks: the pause takes effect here, never inside a call.
-            if !control.park_task(IDENTIFY_DECISION, stop, progress, task)
-                || control.is_skipped(IDENTIFY_DECISION)
-            {
+            if !seat.park(&control, stop, task) {
                 break;
             }
+            let _counted = seat.counts();
+            seat.on(frame, "judge");
             let id = frame["id"].as_i64().unwrap_or_default();
             // A meet album holds cars and bikes, so the questions are the ones for
             // the vehicle in this frame; every other preset is its own answer.
@@ -725,12 +791,11 @@ pub(crate) fn run_type_round(
             });
             if let Ok(mut verdict) = verdict {
                 add_detector_actions(d, id, vocab, &mut verdict);
-                let _ = store(d, id, &verdict);
+                if store(d, id, &verdict).is_ok() {
+                    d.finished(job, Kind::Moment, id, Value::Null);
+                }
             }
             done += 1;
-            if let Some(p) = progress {
-                p.advance(IDENTIFY_DECISION, 1);
-            }
             if let Some(feed) = &feed {
                 feed.phase_progress(done);
             }
@@ -746,6 +811,35 @@ pub(crate) fn run_type_round(
     Ok(None)
 }
 
+/// The photos the opening round asks about, burst by burst.
+fn type_sample(d: &Desktop, job: i64) -> Result<Vec<Vec<Value>>> {
+    let frames = rows(
+        &lock(&d.reader),
+        "SELECT i.id,i.burst_key,i.path,i.preview_path,i.thumb_path,(SELECT d.crop_path FROM detections d WHERE d.image_id=i.id AND d.crop_path IS NOT NULL AND d.crop_path!='' ORDER BY COALESCE(d.sharpness,0) DESC,d.id LIMIT 1) AS crop_path,(SELECT d.cls FROM detections d WHERE d.image_id=i.id AND d.crop_path IS NOT NULL AND d.crop_path!='' ORDER BY COALESCE(d.sharpness,0) DESC,d.id LIMIT 1) AS crop_cls FROM images i WHERE i.job_id=? AND i.burst_key IS NOT NULL AND i.status='done' AND COALESCE(i.rejected,0)=0 AND COALESCE(i.copy_of,0)=0 AND i.moments IS NULL ORDER BY i.burst_key,i.id",
+        [job],
+    )?;
+    let mut bursts: BTreeMap<i64, Vec<Value>> = BTreeMap::new();
+    for frame in frames {
+        bursts
+            .entry(frame["burst_key"].as_i64().unwrap_or_default())
+            .or_default()
+            .push(frame);
+    }
+    // A small, even sample per burst: enough to see the action, not the whole
+    // burst. A burst an earlier pass already judged is left alone.
+    Ok(bursts
+        .into_values()
+        .map(|members| {
+            let step = (members.len() / TYPE_FRAMES_PER_BURST).max(1);
+            members
+                .into_iter()
+                .step_by(step)
+                .take(TYPE_FRAMES_PER_BURST)
+                .collect()
+        })
+        .collect())
+}
+
 /// The `auto` album's type question: a spread sample of the whole album, one
 /// choice answer, stored as a suggestion on the job.
 fn auto_type_round(
@@ -755,7 +849,7 @@ fn auto_type_round(
     task: &conrod_core::tasks::Task,
     cfg: &Settings,
     judge: &dyn MomentJudge,
-    progress: Option<&crate::progress::Progress>,
+    progress: Option<&Progress>,
 ) -> Result<Option<(String, f64)>> {
     let frames = rows(
         &lock(&d.reader),
@@ -773,10 +867,13 @@ fn auto_type_round(
         .take(TYPE_SAMPLE)
         .collect();
     let mut images = Vec::new();
-    if !control.park_task(IDENTIFY_DECISION, stop, progress, task)
-        || control.is_skipped(IDENTIFY_DECISION)
-    {
+    let seat = Seat { progress, index: 0 };
+    if !seat.park(&control, stop, task) {
         return Ok(None);
+    }
+    let _counted = seat.counts();
+    if let Some(first) = chosen.first() {
+        seat.on(first, "type");
     }
     for frame in &chosen {
         if stop.load(Ordering::Relaxed) || control.is_skipped(IDENTIFY_DECISION) {
@@ -792,10 +889,6 @@ fn auto_type_round(
     }
     if images.is_empty() || stop.load(Ordering::Relaxed) || control.is_skipped(IDENTIFY_DECISION) {
         return Ok(None);
-    }
-    if let Some(p) = progress {
-        p.plan(IDENTIFY_DECISION, 1);
-        p.advance(IDENTIFY_DECISION, 1);
     }
     let label = format!("Album type ({} frames)", images.len());
     let thumb = chosen
@@ -908,7 +1001,7 @@ fn peaks(
     judge: &dyn MomentJudge,
     context: &str,
     feed: Option<&IdentifyLive>,
-    progress: Option<&crate::progress::Progress>,
+    progress: Option<&Progress>,
 ) -> Result<()> {
     let control = d.stage_control(job);
     if stop.load(Ordering::Relaxed) || control.is_skipped(IDENTIFY_DECISION) {
@@ -940,24 +1033,22 @@ fn peaks(
         feed.begin_phase(PEAKS_PHASE, total);
     }
     task.progress(0, total as u64);
+    let seat = Seat { progress, index: 0 };
     for (i, members) in bursts.iter().enumerate() {
         if stop.load(Ordering::Relaxed) || control.is_skipped(IDENTIFY_DECISION) {
             break;
         }
-        // Between asks: a paused Decision stage parks before comparing the next
-        // burst; a judged burst was never planned.
-        if !control.park_task(IDENTIFY_DECISION, stop, progress, task)
-            || control.is_skipped(IDENTIFY_DECISION)
-        {
+        // A held stage stops before the next burst; a judged one was never
+        // planned.
+        if !seat.park(&control, stop, task) {
             break;
         }
+        let _counted = seat.counts();
+        seat.on(members[0], "compare");
         task.progress(i as u64, total as u64);
         task.detail(format!("Comparing bursts {}/{}", i + 1, total));
         if let Some(feed) = feed {
             feed.phase_progress(i);
-        }
-        if let Some(p) = progress {
-            p.advance(IDENTIFY_DECISION, 1);
         }
         // At most eight, evenly spread, so the request stays small.
         let step = members.len().div_ceil(PEAK_FRAMES);

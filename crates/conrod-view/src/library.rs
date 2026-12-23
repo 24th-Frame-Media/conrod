@@ -476,7 +476,7 @@ pub struct CardView {
 pub fn card_view(job: &Job, opts: &CardOptions) -> CardView {
     let state = derive(job, &opts.ctx);
     let bucket = bucket_of(job, &state);
-    let percent = state.percent;
+    let percent = state.percent.unwrap_or(0);
     let left = (job.total - job.done).max(0);
     // A killed identify leaves a finished scan with unread subjects. That is a
     // reading stop, not a stopped scan: offer the Identify screen, never a rescan.
@@ -761,7 +761,8 @@ pub fn setup_line(setup: Option<Setup>) -> Option<String> {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ScanLine {
     pub label: String,
-    pub percent: i64,
+    /// `None` until the run knows its share.
+    pub percent: Option<i64>,
     pub stage: Option<String>,
     pub eta: Option<String>,
 }
@@ -811,14 +812,12 @@ pub fn strip_work(opts: &StripWork) -> WorkLine {
                 watch: true,
             };
         }
-        let mut bits = vec![
-            t(
-                "Scanning {album}",
-                Some(&[("album", scan.label.clone())]),
-                None,
-            ),
-            format!("{}%", scan.percent),
-        ];
+        let mut bits = vec![t(
+            "Scanning {album}",
+            Some(&[("album", scan.label.clone())]),
+            None,
+        )];
+        bits.extend(scan.percent.map(|percent| format!("{percent}%")));
         if let Some(stage) = &scan.stage {
             bits.push(stage.clone());
         }
@@ -1139,7 +1138,10 @@ mod tests {
                         stage: "detect".into(),
                         done: 158,
                         total: 2141,
+                        share: 0.07,
                         eta_s: Some(120.0),
+                        eta_confident: true,
+                        ..LiveJob::default()
                     }),
                     ..JobContext::default()
                 },
@@ -1149,7 +1151,7 @@ mod tests {
         assert_eq!(
             live.chip,
             Chip {
-                text: "Scanning · 158 / 2,141".into(),
+                text: "Scanning · 7%".into(),
                 tone: "busy".into()
             }
         );
@@ -1158,11 +1160,11 @@ mod tests {
         assert_eq!(live.primary.hint, "Scanning — review opens when done");
         assert_eq!(live.percent, 7);
         assert!(live.bar);
-        assert!(live.meta.ends_with("~2 min left"), "{}", live.meta);
+        assert_eq!(live.meta, "Finding subjects · about 2 min left");
         // Without a snapshot the card still says it is scanning, from the row.
         assert_eq!(
             card_view(&scanning(), &CardOptions::default()).chip.text,
-            "Scanning · 62 / 120"
+            "Scanning"
         );
 
         // A finished album that is being rescanned is not "Ready to review".
@@ -1184,7 +1186,7 @@ mod tests {
             },
         );
         assert_eq!(rescan.bucket, "scanning");
-        assert_eq!(rescan.chip.text, "Rescanning · 158 / 1,284");
+        assert_eq!(rescan.chip.text, "Rescanning · 12%");
         assert_eq!(rescan.primary.label, "View progress");
         assert!(rescan.bar);
 
@@ -1353,9 +1355,9 @@ mod tests {
         );
         let scan = ScanLine {
             label: "Sunday hillclimb".into(),
-            percent: 52,
-            stage: Some("Detect".into()),
-            eta: Some("~2 min left".into()),
+            percent: Some(52),
+            stage: Some("Finding subjects".into()),
+            eta: Some("about 2 min left".into()),
         };
         assert_eq!(
             strip_work(&StripWork {
@@ -1363,7 +1365,8 @@ mod tests {
                 ..StripWork::default()
             }),
             WorkLine {
-                text: "Scanning Sunday hillclimb · 52% · Detect · ~2 min left".into(),
+                text: "Scanning Sunday hillclimb · 52% · Finding subjects · about 2 min left"
+                    .into(),
                 tone: "busy",
                 watch: true
             }

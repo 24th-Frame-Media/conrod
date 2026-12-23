@@ -37,7 +37,7 @@ use conrod_view::identify_flow::{
     progress_percent, source_label, visible_worker_lanes, vision_off_reason, worker_grid_mode,
     worker_lanes, GridDensity, WorkerLane,
 };
-use conrod_view::ingest::{identify_eta, ingest_phase, strip_items, with_eta_sample, IngestMode};
+use conrod_view::ingest::{identify_eta, ingest_phase, with_eta_sample, IngestMode};
 use conrod_view::progress_cache::{remember_progress, PROGRESS_KEEP};
 use conrod_view::progress_words::{
     hero_sentence, left_words, photo_steps, status_word, step_name, step_strip_states, PhotoNode,
@@ -1887,9 +1887,10 @@ fn apply(
         "Recent {subjects}",
         &[("subjects", translate(subject.many))],
     );
-    let strip: Vec<IdentifyStripRow> = strip_items(&live.recent, &[], 40)
-        .into_iter()
-        .filter_map(|entry| entry.car)
+    let strip: Vec<IdentifyStripRow> = live
+        .recent
+        .iter()
+        .take(40)
         .map(|car| {
             let answered = !car.number.as_deref().unwrap_or("").is_empty();
             let entry = entry_words(&car);

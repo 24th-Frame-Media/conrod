@@ -2,11 +2,11 @@
 //!
 //! The `jobs` rows arrive from several readers (the sidebar's throttled read,
 //! the activity panel's refetch, a forced read before routing); they all land
-//! in [`set_rows`]. The engine's live view (`Status`: the active slot, the
-//! queue, the background operations and their tasks; `ScanLive`) is read from
-//! the globals when a state is wanted. `conrod_view::job_state` turns both into
-//! one `JobState` per album, and the sidebar, the Library, the activity block,
-//! the Scan page and the router all read that, never `Job.status` alone.
+//! in [`set_rows`]. What the engine is doing (`Status`: the active slot, the
+//! queue, the background operations and their tasks; `scan_live`: the running
+//! scan) is read when a state is wanted. `conrod_view::job_state` turns both
+//! into one `JobState` per album, and the sidebar, the Library, the activity
+//! block, the Scan page and the router all read that, never `Job.status` alone.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -18,7 +18,7 @@ use conrod_view::job_state::{
 use conrod_view::types::{Job, Task};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
-use crate::{AlbumRow, App, ScanLive, Shell, Status};
+use crate::{AlbumRow, App, Shell, Status};
 
 thread_local! {
     static ROWS: RefCell<Vec<Job>> = const { RefCell::new(Vec::new()) };
@@ -104,30 +104,21 @@ pub fn status_tasks(app: &App) -> Vec<Task> {
         .collect()
 }
 
-/// The scan snapshot the pump last published, whoever's it is.
-pub fn live_job(app: &App) -> Option<LiveJob> {
-    let live = app.global::<ScanLive>();
-    let state = live.get_state().to_string();
-    if live.get_job_id() < 0 || state.is_empty() {
-        return None;
-    }
-    let eta = live.get_eta_s();
-    Some(LiveJob {
-        job_id: live.get_job_id() as i64,
-        state,
-        stage: live.get_stage().to_string(),
-        done: live.get_done() as i64,
-        total: live.get_total() as i64,
-        eta_s: (eta >= 0.0).then_some(eta as f64),
+/// The scan snapshot the pump last took, whoever's it is.
+pub fn live_job() -> Option<LiveJob> {
+    let live = crate::scan_live::get();
+    (!live.state.is_empty()).then(|| LiveJob {
+        job_id: live.job_id,
+        state: live.state.clone(),
+        paused: live.paused,
+        finishing: live.finishing,
+        stage: live.stage.clone(),
+        done: live.done,
+        total: live.total,
+        share: live.overall.fraction,
+        eta_s: live.overall.eta_s,
+        eta_confident: live.overall.eta_confident,
     })
-}
-
-/// Whether the run snapshot is going and is the shown album's own (or no
-/// album is shown): the pages that draw the worker rail ask this, so a
-/// finished snapshot or another album's never reads as this page's.
-pub fn live_for_page(app: &App) -> bool {
-    let shown = app.global::<Shell>().get_job() as i64;
-    live_job(app).is_some_and(|live| live.is_live() && (shown < 0 || live.job_id == shown))
 }
 
 /// What the engine is doing right now: the active slot, the queue, the
@@ -142,19 +133,14 @@ pub fn context(app: &App) -> JobContext {
         .collect();
     let operations = operations_from_status(&operations, &tasks);
     let active = status.get_active_job();
-    // The scan's own pause: a paused task that is not an operation's.
-    let paused = active >= 0
-        && tasks.iter().any(|task| {
-            task.state == "paused"
-                && !operations
-                    .iter()
-                    .any(|op| task.label == format!("{} · album {}", op.kind, op.job))
-        });
+    let live = live_job();
     JobContext {
         active_job: (active >= 0).then_some(active as i64),
         queue: status.get_queue().iter().map(|id| id as i64).collect(),
-        paused,
-        live: live_job(app),
+        paused: live
+            .as_ref()
+            .is_some_and(|live| live.is_live() && live.paused && live.job_id == active as i64),
+        live,
         operations,
         starting: STARTING.with(|starting| {
             starting
@@ -272,9 +258,10 @@ pub fn apply_reply(app: &App, reply: &serde_json::Value) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::testing::window;
+    use conrod_view::types::{ScanOverall, ScanProgress};
 
     pub(crate) fn album(id: i64, label: &str, status: &str, total: i64, done: i64) -> Job {
         Job {
@@ -356,24 +343,33 @@ mod tests {
             album(3, "Hillclimb", "done", 120, 120),
             album(4, "Summer", "done", 50, 50),
         ]);
-        let live = app.global::<ScanLive>();
-        live.set_job_id(3);
-        live.set_state("done".into());
-        live.set_done(120);
-        live.set_total(120);
+        crate::scan_live::set(ScanProgress {
+            job_id: 3,
+            state: "done".into(),
+            done: 120,
+            total: 120,
+            ..Default::default()
+        });
         publish(&app);
         assert!(!row(&app, 3).locked, "a finished snapshot locks nothing");
 
         // Album 4 is the engine's running scan; the snapshot is its own.
         app.global::<Status>().set_active_job(4);
-        live.set_job_id(4);
-        live.set_state("running".into());
-        live.set_stage("read".into());
-        live.set_done(10);
-        live.set_total(50);
+        crate::scan_live::set(ScanProgress {
+            job_id: 4,
+            state: "running".into(),
+            stage: "read".into(),
+            done: 10,
+            total: 50,
+            overall: ScanOverall {
+                fraction: 0.129,
+                ..Default::default()
+            },
+            ..Default::default()
+        });
         publish(&app);
         assert_eq!(row(&app, 4).status, "running");
-        assert_eq!(row(&app, 4).note, "20%");
+        assert_eq!(row(&app, 4).note, "12%", "the whole run's share, not the step's");
         assert_eq!(row(&app, 3).status, "done");
     }
 

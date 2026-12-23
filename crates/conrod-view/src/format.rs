@@ -7,32 +7,6 @@
 use crate::i18n::{fmt_date, fmt_number, t};
 use crate::types::Job;
 
-/// "~12s left", "~4 min left", "~1.5 h left"; empty with no estimate.
-pub fn eta_text(seconds: Option<f64>) -> String {
-    let Some(seconds) = seconds else {
-        return String::new();
-    };
-    if seconds < 90.0 {
-        t(
-            "~{seconds}s left",
-            Some(&[("seconds", fmt_number(seconds.ceil()))]),
-            None,
-        )
-    } else if seconds < 5400.0 {
-        t(
-            "~{minutes} min left",
-            Some(&[("minutes", fmt_number((seconds / 60.0).ceil()))]),
-            None,
-        )
-    } else {
-        t(
-            "~{hours} h left",
-            Some(&[("hours", format!("{:.1}", seconds / 3600.0))]),
-            None,
-        )
-    }
-}
-
 /// `done_errors` reads as "done errors".
 pub fn words(key: &str) -> String {
     key.replace('_', " ")

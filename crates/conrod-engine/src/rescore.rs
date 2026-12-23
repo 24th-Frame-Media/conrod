@@ -23,7 +23,7 @@ use conrod_core::{
 use conrod_vision::sharpness;
 use rayon::prelude::*;
 use rusqlite::params;
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -140,6 +140,7 @@ pub fn rescan(d: &Arc<Desktop>, job: i64) -> Result<Value> {
     }
     let cfg = settings(d, job)?;
     launch(d, job, "Rescanning", move |d, stop, task| {
+        lock(&d.worklog).begin(job);
         let unread = remeasure_pixels(d, job, &cfg, stop, task)?;
         if stop.load(Ordering::Relaxed) {
             return Ok(());
@@ -168,7 +169,7 @@ pub(crate) fn remeasure_pixels(
 ) -> Result<usize> {
     let images = rows(
         &lock(&d.reader),
-        "SELECT id, path, af_x1, af_y1, af_x2, af_y2 FROM images WHERE job_id=? AND status='done' AND COALESCE(copy_of,0)=0 ORDER BY id",
+        "SELECT id, path, width, height, sharpness, flaw, af_x1, af_y1, af_x2, af_y2 FROM images WHERE job_id=? AND status='done' AND COALESCE(copy_of,0)=0 ORDER BY id",
         [job],
     )?;
     let subjects = rows(
@@ -194,6 +195,7 @@ pub(crate) fn remeasure_pixels(
     // The album's own worker setting decides, not a private copy of the default.
     let workers = cfg.cull_workers() as usize;
     let pan_ok = ShootPreset::parse(&cfg.scan_profile).pan_compatible();
+    let (models, lanes) = (load_models(d), cfg.lanes());
     let failed = AtomicBool::new(false);
     let first_error: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
     std::thread::scope(|s| {
@@ -276,6 +278,13 @@ pub(crate) fn remeasure_pixels(
                             failed.store(true, Ordering::Relaxed);
                             return;
                         }
+                        let subjects = by_image.get(&id).unwrap_or(&empty);
+                        d.finished(
+                            job,
+                            crate::worklog::Kind::Photo,
+                            id,
+                            rated_now(image, subjects, &m, &models, &lanes, cfg),
+                        );
                     }
                     Err(_) => {
                         unread.fetch_add(1, Ordering::Relaxed);
@@ -289,6 +298,65 @@ pub(crate) fn remeasure_pixels(
         return Err(format!("Could not save the re-measured scores: {e}"));
     }
     Ok(unread.into_inner())
+}
+
+/// What a photo that was just measured comes out as, by the rules [`run`] will
+/// store it with: the scan page shows it while the album is still being read.
+fn rated_now(
+    image: &Value,
+    subjects: &[&Value],
+    m: &Measures,
+    models: &HashMap<&'static str, SharpModel>,
+    lanes: &conrod_core::profile::Lanes,
+    cfg: &Settings,
+) -> Value {
+    let size = |k: &str| image[k].as_i64().unwrap_or_default();
+    let rated: Vec<(&str, [f64; 4], f64)> = m
+        .subjects
+        .iter()
+        .filter_map(|(id, focus)| {
+            let s = subjects.iter().find(|s| s["id"].as_i64() == Some(*id))?;
+            let region = s["region"].as_str().unwrap_or("vehicle");
+            // What the camera focused outside of is not what the photo is of.
+            let aside = s["bystander"].as_i64() == Some(1)
+                || m.af_sharpness.is_some()
+                || (m.af_parks_vehicles && region == "vehicle")
+                || (region == "person" && !lanes.people && !lanes.animals);
+            if aside {
+                return None;
+            }
+            let bbox = ["x1", "y1", "x2", "y2"].map(|k| s[k].as_f64().unwrap_or_default());
+            let outcome = remeasure(
+                &Stored {
+                    region,
+                    bbox,
+                    frame: (size("width"), size("height")),
+                    features: &focus.features,
+                    heuristic: focus.heuristic,
+                    panning: focus.panning,
+                    rider: s["cls"].as_str() == Some(crate::RIDER_CLASS),
+                },
+                models.get(region),
+                cfg,
+            );
+            Some((region, bbox, outcome.rating))
+        })
+        .collect();
+    let panning = m.subjects.iter().any(|(_, focus)| focus.panning);
+    let rating = crate::final_frame_rating(
+        lanes,
+        &rated,
+        m.sharpness.or_else(|| image["sharpness"].as_f64()),
+        panning,
+        m.pan_share,
+        m.af_sharpness,
+        image["flaw"].as_str().and_then(crate::flaw::Flaw::parse),
+    );
+    json!({
+        "stars": sharpness::stars_for(rating),
+        "verdict": sharpness::verdict_for(rating, cfg.sharp_at, cfg.blurred_below),
+        "panning": panning,
+    })
 }
 
 /// Store what the AF area means for one frame: its rating when it is the
@@ -786,12 +854,12 @@ pub(crate) fn run(
         "SELECT d.id, d.x1, d.y1, d.x2, d.y2, COALESCE(d.region_type,'vehicle') AS region, d.cls, d.features, d.heuristic, d.panning, d.rating, COALESCE(d.bystander,0) AS bystander, i.width, i.height FROM detections d JOIN images i ON i.id=d.image_id WHERE i.job_id=? AND COALESCE(d.region_type,'vehicle') NOT IN ('face','eye') ORDER BY d.id",
         [job],
     )?;
-    let total = found.len() as u64;
-    task.progress(0, total);
-    task.detail(format!("Re-measuring {total} subjects"));
+    // The photos are read and the task's count is theirs: this pass over what
+    // was measured is the end of the same work, not a second one from zero.
+    task.detail("Working out the ratings");
     let (mut changed, mut skipped) = (0, 0);
     let mut batch = Vec::new();
-    for (n, row) in found.iter().enumerate() {
+    for row in &found {
         if stop.load(Ordering::Relaxed) {
             return Ok((0, 0, 0, 0));
         }
@@ -841,7 +909,6 @@ pub(crate) fn run(
             write(d, &batch)?;
             batch.clear();
         }
-        task.progress(n as u64 + 1, total);
     }
     write(d, &batch)?;
 
@@ -975,7 +1042,6 @@ mod tests {
     use crate::testkit::Lib;
     use conrod_core::ridge;
     use conrod_vision::imageops::Gray;
-    use serde_json::json;
 
     fn cfg() -> Settings {
         Settings::default()

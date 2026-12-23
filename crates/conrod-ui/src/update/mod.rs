@@ -216,7 +216,7 @@ pub fn is_portable() -> bool {
 /// stop one before an install restarts the app.
 pub fn busy(app: &crate::App) -> bool {
     use slint::ComponentHandle;
-    app.global::<crate::ScanLive>().get_state() == "running"
+    crate::scan_live::get().state == "running"
         || app.global::<crate::IdentifyLive>().get_state() == "running"
 }
 
