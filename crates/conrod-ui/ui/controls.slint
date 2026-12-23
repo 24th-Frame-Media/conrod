@@ -3159,27 +3159,30 @@ export component MenuButton inherits Rectangle {
 
 // ── Toasts ─────────────────────────────────────────────────────────
 
-/// One toast's data: its words, and whether it reports a failure. `id` is
-/// the host's unique key: dismissal names the note by it, never by its
-/// index, so a note that arrives while another's timer runs cannot take
-/// the wrong one away (the host mints ids; 0 is never used).
+/// One toast's data: its words, whether it reports a failure, and the word on
+/// its button when there is something to press. `id` is the host's unique key:
+/// dismissal names the note by it, never by its index, so a note that arrives
+/// while another's timer runs cannot take the wrong one away (the host mints
+/// ids; 0 is never used).
 export struct ToastNote {
     id: int,
     text: string,
     bad: bool,
+    action: string,
 }
 
 /// One note at the window's foot: a plate in the sheet tone, a dot and a
 /// border for its tone, the words, and a timer that takes it away. A note
-/// stays 3.2 s; a failure, 6.5 s; a note with an action sets `linger` to
-/// 10 s or more, so there is time to press it.
+/// stays 3.2 s; a failure, 6.5 s; a note with a button 10 s, so there is time
+/// to press it. It stays as long as the pointer is on it.
 export component Toast inherits Rectangle {
     in property <string> text;
     in property <bool> bad: false;
     in property <bool> auto-dismiss: true;
-    /// React's toast: 3.2 s, 6.5 s for a failure.
-    in property <duration> linger: root.bad ? 6.5s : 3.2s;
+    in property <string> action;
+    in property <duration> linger: root.action != "" ? 10s : root.bad ? 6.5s : 3.2s;
     callback dismissed();
+    callback acted();
     accessible-role: AccessibleRole.text;
     accessible-label: root.text;
     min-width: 240px;
@@ -3193,29 +3196,38 @@ export component Toast inherits Rectangle {
     border-color: root.bad ? Theme.warn-red.mix(transparent, 0.8) : Theme.ok-green.mix(transparent, 0.8);
     drop-shadow-blur: 12px;
     drop-shadow-color: #00000080;
-    HorizontalLayout {
-        padding-left: Theme.space-3;
-        padding-right: Theme.space-4;
-        spacing: Theme.space-2;
-        Rectangle {
-            width: 8px;
-            height: 8px;
-            border-radius: 4px;
-            y: (parent.height - self.height) / 2;
-            background: root.bad ? Theme.warn-red : Theme.ok-green;
-        }
-        words := Text {
-            accessible-role: none;
-            text: root.text;
-            color: Theme.text;
-            font-size: Theme.font-sm;
-            vertical-alignment: center;
-            wrap: word-wrap;
+    under := TouchArea {
+        HorizontalLayout {
+            padding-left: Theme.space-3;
+            padding-right: root.action == "" ? Theme.space-4 : Theme.space-1;
+            spacing: Theme.space-2;
+            cross-axis-alignment: center;
+            Rectangle {
+                width: 8px;
+                height: 8px;
+                border-radius: 4px;
+                background: root.bad ? Theme.warn-red : Theme.ok-green;
+            }
+            words := Text {
+                accessible-role: none;
+                horizontal-stretch: 1;
+                text: root.text;
+                color: Theme.text;
+                font-size: Theme.font-sm;
+                vertical-alignment: center;
+                wrap: word-wrap;
+            }
+            if root.action != "": Button {
+                horizontal-stretch: 0;
+                text: root.action;
+                kind: ButtonKind.ghost;
+                clicked => { root.acted(); }
+            }
         }
     }
     Timer {
         interval: root.linger;
-        running: root.auto-dismiss;
+        running: root.auto-dismiss && !under.has-hover;
         triggered => { root.dismissed(); }
     }
 }
@@ -3227,6 +3239,8 @@ export component ToastHost inherits Rectangle {
     in property <[ToastNote]> notes;
     in property <bool> auto-dismiss: true;
     callback dismissed(int);
+    /// The button of a note was pressed.
+    callback acted(int);
     width: 100%;
     height: 100%;
     background: transparent;
@@ -3243,9 +3257,10 @@ export component ToastHost inherits Rectangle {
             Toast {
                 text: note.text;
                 bad: note.bad;
-                linger: note.bad ? 6.5s : 3.2s;
+                action: note.action;
                 auto-dismiss: root.auto-dismiss;
                 dismissed => { root.dismissed(note.id); }
+                acted => { root.acted(note.id); }
             }
         }
     }
@@ -3253,11 +3268,6 @@ export component ToastHost inherits Rectangle {
 
 // ── Sections ───────────────────────────────────────────────────────
 
-/// A sidebar section: a row with a chevron, a title, an optional hint and
-/// note, and an action at the right, over the body. A click on the row folds
-/// the body away and back; the host keeps `collapsed` (prefs) and hears each
-/// fold through `folded`. The chevron stands in the 16 px column in which the
-/// rows under it keep their icon or dot, so every label starts on one line.
 /// One line that folds what is under it: the chevron, its words, a pointer,
 /// and the keyboard's own press. The words start where a checkbox's do.
 export component FoldLine inherits Rectangle {
@@ -3309,6 +3319,11 @@ export component FoldLine inherits Rectangle {
     }
 }
 
+/// A sidebar section: a row with a chevron, a title, an optional hint and
+/// note, and an action at the right, over the body. A click on the row folds
+/// the body away and back; the host keeps `collapsed` (prefs) and hears each
+/// fold through `folded`. The chevron stands in the 16 px column in which the
+/// rows under it keep their icon or dot, so every label starts on one line.
 export component Section inherits VerticalLayout {
     in property <string> title;
     in property <image> icon;

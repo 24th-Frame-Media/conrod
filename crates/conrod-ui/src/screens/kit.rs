@@ -48,11 +48,13 @@ pub fn install(app: &App, state: Option<&str>) {
                     id: 1,
                     text: "Culling saved · 128 frames".into(),
                     bad: false,
+                    action: Default::default(),
                 },
                 ToastNote {
                     id: 2,
                     text: "One frame could not be read".into(),
                     bad: true,
+                    action: Default::default(),
                 },
             ])),
             _ => {}
@@ -67,11 +69,13 @@ pub fn install(app: &App, state: Option<&str>) {
                 id: 1,
                 text: "Culling saved · 128 frames".into(),
                 bad: false,
+                action: Default::default(),
             },
             ToastNote {
                 id: 2,
                 text: "One frame could not be read".into(),
                 bad: true,
+                action: Default::default(),
             },
         ])),
         _ => {}
@@ -297,6 +301,7 @@ mod tests {
             id: 1,
             text: "Culling saved · 128 frames".into(),
             bad: false,
+            action: Default::default(),
         }]));
         settle(&app);
         assert!(

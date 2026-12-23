@@ -57,6 +57,7 @@ mod update;
 mod window_events;
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -1741,6 +1742,49 @@ fn close_sheets(app: &App) {
 /// One note at the window's foot: a repeated message replaces itself, and at
 /// most three wait there.
 pub(crate) fn toast(app: &App, text: &str, bad: bool) {
+    note(app, text, bad, "");
+}
+
+type Offer = Box<dyn FnOnce(&App)>;
+
+thread_local! {
+    /// What the buttons of the notes on screen do, by note.
+    static OFFERS: RefCell<HashMap<i32, Offer>> = RefCell::default();
+}
+
+/// A note with a button: `action` is its word and `run` what a press does.
+pub(crate) fn toast_offer(app: &App, text: &str, action: &str, run: impl FnOnce(&App) + 'static) {
+    let id = note(app, text, false, action);
+    OFFERS.with(|offers| offers.borrow_mut().insert(id, Box::new(run)));
+}
+
+pub(crate) fn wire_notes(app: &App) {
+    let shell = app.global::<Shell>();
+    let weak = app.as_weak();
+    shell.on_dismiss_toast(move |id| {
+        if let Some(app) = weak.upgrade() {
+            drop_note(&app, id);
+        }
+    });
+    let weak = app.as_weak();
+    shell.on_act_on_toast(move |id| {
+        if let Some(app) = weak.upgrade() {
+            if let Some(run) = drop_note(&app, id) {
+                run(&app);
+            }
+        }
+    });
+}
+
+/// Take a note down, and what its button would have done with it.
+fn drop_note(app: &App, id: i32) -> Option<Offer> {
+    let shell = app.global::<Shell>();
+    let notes: Vec<ToastNote> = shell.get_toasts().iter().filter(|note| note.id != id).collect();
+    shell.set_toasts(model(notes));
+    OFFERS.with(|offers| offers.borrow_mut().remove(&id))
+}
+
+fn note(app: &App, text: &str, bad: bool, action: &str) -> i32 {
     let shell = app.global::<Shell>();
     let mut notes: Vec<ToastNote> = shell
         .get_toasts()
@@ -1757,8 +1801,13 @@ pub(crate) fn toast(app: &App, text: &str, bad: bool) {
         id,
         text: text.into(),
         bad,
+        action: action.into(),
+    });
+    OFFERS.with(|offers| {
+        offers.borrow_mut().retain(|id, _| notes.iter().any(|note| note.id == *id));
     });
     shell.set_toasts(model(notes));
+    id
 }
 
 /// Start-up's hand-over: splash until the engine is ready, then the wizard on
@@ -1863,6 +1912,12 @@ fn watch_again(app: &App, shell: &Rc<RefCell<ShellState>>) {
     }
 }
 
+fn open_review(app: &App, shell: &Rc<RefCell<ShellState>>, job: i64) {
+    shell.borrow_mut().job = Some(job);
+    app.global::<Shell>().set_job(job as i32);
+    set_page(app, shell, Page::Review);
+}
+
 /// Carry out a finished scan's promise once its album is open to Review: the
 /// Review page when the user was watching its Scan page, otherwise a toast
 /// that names the album.
@@ -1885,18 +1940,19 @@ fn settle_finish(app: &App, shell: &Rc<RefCell<ShellState>>) {
         .filter(|label| !label.is_empty())
         .unwrap_or_else(|| conrod_view::i18n::t("This album", None, None));
     match after {
-        AfterScan::Open if page == Page::Scan => {
-            shell.borrow_mut().job = Some(job);
-            app.global::<Shell>().set_job(job as i32);
-            set_page(app, shell, Page::Review);
-        }
+        AfterScan::Open if page == Page::Scan => open_review(app, shell, job),
         AfterScan::Open | AfterScan::Toast => {
             let words = conrod_view::i18n::t(
                 "{album} is ready to review.",
                 Some(&[("album", label)]),
                 None,
             );
-            toast(app, &words, false);
+            let shell = Rc::downgrade(shell);
+            toast_offer(app, &words, &conrod_view::i18n::t("Open", None, None), move |app| {
+                if let Some(shell) = shell.upgrade() {
+                    open_review(app, &shell, job);
+                }
+            });
         }
         AfterScan::None => {}
     }
@@ -2311,21 +2367,7 @@ fn install_shell(app: &App, shell: Rc<RefCell<ShellState>>) {
         });
     }
 
-    {
-        let weak = app.as_weak();
-        app.global::<Shell>().on_dismiss_toast(move |id| {
-            let Some(app) = weak.upgrade() else {
-                return;
-            };
-            let shell = app.global::<Shell>();
-            let notes: Vec<ToastNote> = shell
-                .get_toasts()
-                .iter()
-                .filter(|note| note.id != id)
-                .collect();
-            shell.set_toasts(model(notes));
-        });
-    }
+    wire_notes(app);
 
     {
         // The sidebar's View segmented control changes the view through

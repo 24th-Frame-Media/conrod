@@ -338,6 +338,8 @@ export global Shell {
     /// A double-click on an edge: the mode's default width.
     callback pane-reset(string);
     callback dismiss-toast(int);
+    /// The button of a note was pressed.
+    callback act-on-toast(int);
     /// A page named by a crumb's click.
     callback set-page(string);
     /// Sidebar: an album row was clicked (`openJob`).
@@ -2068,7 +2070,8 @@ export component App inherits Window {
         width: max(0px, root.width - self.left - self.right);
         height: root.height - (self.strip ? max(LoupeState.strip-height, 88px) : 0px);
         notes: Shell.toasts;
-        dismissed(index) => { Shell.dismiss-toast(index); }
+        dismissed(id) => { Shell.dismiss-toast(id); }
+        acted(id) => { Shell.act-on-toast(id); }
     }
 
     // The tooltips, over the sheets (a rest of 600 ms; controls.slint).
