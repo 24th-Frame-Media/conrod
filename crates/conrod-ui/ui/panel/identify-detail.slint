@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // The Identify page's Details, lane L48b: one subject's full page, a frame's
-// detail host, the decision model's HUD lane and the two-local-model worker
-// seats.
+// detail host, the decision model's HUD lane and how many photos the two local
+// models read at once.
 //
 // React is the content reference (`IdentifyParts.tsx`'s `IdentifyDetail` and
 // `Chips`, `IngestLane.tsx`'s `FrameDetail`, `DeciderLane.tsx` and
@@ -12,7 +12,8 @@
 // `surface`); this file only lays them out.
 
 import { Theme } from "../theme.slint";
-import { Button, ButtonKind, Icon, NumberField } from "../controls.slint";
+import { Button, ButtonKind, Icon } from "../controls.slint";
+import { ModelWorkers, ModelWorkersCard, ModelWorkersRow } from "model-workers.slint";
 
 /// One fact of a frame: its name and its value.
 export struct DetailFactRow {
@@ -76,13 +77,6 @@ export struct DeciderMomentRow {
     bars: [DeciderBarRow],
 }
 
-/// One worker-seat field of the two-local-model section.
-export struct ConcurrencySeatRow {
-    key: string,
-    label: string,
-    hint: string,
-    value: int,
-}
 
 /// Everything L48b draws: the picked subject or frame, the decider lane and
 /// the concurrency seats. `src/screens/identify_detail.rs` fills it; the Slint
@@ -175,23 +169,17 @@ export global IdentifyDetailState {
     in-out property <bool> decider-last-failed: false;
     in-out property <string> decider-foot;
 
-    // ── the two-local-model seats ──
-    in-out property <bool> concurrency-visible: false;
-    in-out property <bool> concurrency-warning: false;
-    in-out property <string> concurrency-warning-title;
-    in-out property <string> concurrency-serial;
-    in-out property <string> concurrency-numbers;
-    in-out property <bool> seats-visible: false;
-    in-out property <[ConcurrencySeatRow]> seats;
-    in-out property <string> seats-empty;
-    in-out property <string> concurrency-mode;
+    // ── how many photos the two local models read at once ──
+    in-out property <ModelWorkersCard> workers;
+    in-out property <[ModelWorkersRow]> worker-rows;
 
     /// The way back to the grid.
     callback close();
     /// The vision-off action under a subject.
     callback vision-action-clicked(string);
-    /// A seat field was typed or nudged: the settings key and its new value.
-    callback seat-changed(string, float);
+    /// How many photos a step reads at once was typed or nudged: the settings
+    /// key and its new value.
+    callback workers-changed(string, float);
 }
 
 // ── shared pieces ───────────────────────────────────────────────────
@@ -1300,145 +1288,9 @@ export component DeciderLaneCard inherits Rectangle {
     }
 }
 
-// ── the two-local-model seats ───────────────────────────────────────
-
-/// The concurrency preference and the VRAM fit warning, from
-/// `conrod_view::surface::concurrency_view`.
-export component IdentifyConcurrencyView inherits Rectangle {
-    visible: IdentifyDetailState.concurrency-visible;
-    height: body.preferred-height + 2 * Theme.space-4;
-    border-radius: Theme.radius-lg;
-    border-width: 1px;
-    border-color: Theme.border;
-    background: Theme.raised;
-
-    body := VerticalLayout {
-        x: Theme.space-4;
-        y: Theme.space-4;
-        width: parent.width - 2 * Theme.space-4;
-        height: parent.height - 2 * Theme.space-4;
-        spacing: Theme.space-2;
-
-        HorizontalLayout {
-            cross-axis-alignment: center;
-            spacing: Theme.space-2;
-            alignment: start;
-            Icon {
-                source: @image-url("../icons/sliders-horizontal.svg");
-                tint: Theme.text-muted;
-                icon-size: 15px;
-            }
-            Text {
-                text: @tr("Two local models");
-                color: Theme.text;
-                font-size: Theme.font-md;
-                font-weight: Theme.weight-semibold;
-                vertical-alignment: center;
-            }
-        }
-        Text {
-            width: 100%;
-            text: @tr("When the decision model and the vision model both run on this PC, you can set how many workers each stage uses.");
-            color: Theme.text-muted;
-            font-size: Theme.font-xs;
-            wrap: word-wrap;
-        }
-
-        if IdentifyDetailState.concurrency-warning: Rectangle {
-            height: warning-body.preferred-height + 2 * Theme.space-3;
-            border-radius: Theme.radius-md;
-            border-width: 1px;
-            border-color: Theme.warn-yellow.mix(transparent, 0.5);
-            background: Theme.surface;
-            warning-body := VerticalLayout {
-                x: Theme.space-3;
-                y: Theme.space-3;
-                width: parent.width - 2 * Theme.space-3;
-                height: parent.height - 2 * Theme.space-3;
-                spacing: Theme.space-1;
-                HorizontalLayout {
-                    cross-axis-alignment: center;
-                    spacing: Theme.space-2;
-                    alignment: start;
-                    Icon {
-                        source: @image-url("../icons/hourglass.svg");
-                        tint: Theme.warn-yellow;
-                        icon-size: 15px;
-                    }
-                    Text {
-                        horizontal-stretch: 1;
-                        text: IdentifyDetailState.concurrency-warning-title;
-                        color: Theme.text;
-                        font-size: Theme.font-xs;
-                        font-weight: Theme.weight-medium;
-                        wrap: word-wrap;
-                    }
-                }
-                Text {
-                    width: 100%;
-                    text: IdentifyDetailState.concurrency-serial;
-                    color: Theme.text-muted;
-                    font-size: Theme.font-xs;
-                    wrap: word-wrap;
-                }
-                if IdentifyDetailState.concurrency-numbers != "": Text {
-                    width: 100%;
-                    text: IdentifyDetailState.concurrency-numbers;
-                    color: Theme.text-muted;
-                    font-size: Theme.font-xs;
-                    wrap: word-wrap;
-                }
-            }
-        }
-        if !IdentifyDetailState.concurrency-warning && IdentifyDetailState.concurrency-numbers != "": Text {
-            width: 100%;
-            text: IdentifyDetailState.concurrency-numbers;
-            color: Theme.text-muted;
-            font-size: Theme.font-xs;
-            wrap: word-wrap;
-        }
-
-        if IdentifyDetailState.seats-visible: HorizontalLayout {
-            width: 100%;
-            spacing: Theme.space-5;
-            alignment: start;
-            for seat in IdentifyDetailState.seats: VerticalLayout {
-                spacing: Theme.space-1;
-                Text {
-                    text: seat.label;
-                    color: Theme.text-secondary;
-                    font-size: Theme.font-xs;
-                    font-weight: Theme.weight-medium;
-                }
-                NumberField {
-                    width: 84px;
-                    value: seat.value;
-                    minimum: 1;
-                    maximum: 16;
-                    step: 1;
-                    label: seat.label;
-                    changed(value) => { IdentifyDetailState.seat-changed(seat.key, value); }
-                }
-                Text {
-                    text: seat.hint;
-                    color: Theme.text-muted;
-                    font-size: Theme.font-xs;
-                }
-            }
-        }
-        if !IdentifyDetailState.seats-visible: Text {
-            width: 100%;
-            text: IdentifyDetailState.seats-empty;
-            color: Theme.text-muted;
-            font-size: Theme.font-xs;
-            wrap: word-wrap;
-        }
-        if !IdentifyDetailState.concurrency-warning: Text {
-            width: 100%;
-            text: IdentifyDetailState.concurrency-mode;
-            color: Theme.text-muted;
-            font-size: Theme.font-xs;
-            wrap: word-wrap;
-        }
-    }
+/// How many photos the two local models read at once, as in the settings.
+export component IdentifyWorkers inherits ModelWorkers {
+    data: IdentifyDetailState.workers;
+    rows: IdentifyDetailState.worker-rows;
+    changed(key, value) => { IdentifyDetailState.workers-changed(key, value); }
 }

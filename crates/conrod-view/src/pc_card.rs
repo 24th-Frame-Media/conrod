@@ -30,8 +30,8 @@ impl Model {
 
     pub fn role(self) -> String {
         match self {
-            Model::Spotter => t("Finds the car", None, None),
-            Model::Decider => t("Makes the call", None, None),
+            Model::Spotter => t("Says what each subject is", None, None),
+            Model::Decider => t("Says what is happening", None, None),
         }
     }
 }

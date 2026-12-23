@@ -59,6 +59,7 @@ use conrod_view::vision::{vision_header, vision_lane_words};
 
 use super::identify_detail;
 use crate::bridge::exec::Exec;
+use crate::models::{kept, kept_by, kept_list};
 use crate::{
     App, AppState, DeciderLive as DeciderFeed, IdentifyDetailState, IdentifyFieldRow,
     IdentifyFoundRow, IdentifyHoldRow, IdentifyLaneRow, IdentifyLive as IdentifyFeed,
@@ -1203,7 +1204,7 @@ fn picture_landed(app: &App, id: i64, px: u32, picture: &crate::images::Picture)
             changed = true;
         }
         if changed {
-            state.set_lanes(model(lanes));
+            state.set_lanes(kept(state.get_lanes(), lanes));
         }
     } else {
         let mut strip: Vec<IdentifyStripRow> = state.get_strip().iter().collect();
@@ -1214,7 +1215,7 @@ fn picture_landed(app: &App, id: i64, px: u32, picture: &crate::images::Picture)
             changed = true;
         }
         if changed {
-            state.set_strip(model(strip));
+            state.set_strip(kept(state.get_strip(), strip));
         }
     }
 }
@@ -1982,16 +1983,19 @@ fn apply(
     state.set_skip_stage(skip_stage.into());
     state.set_skip_label(skip_label.into());
     state.set_skip_note(skip_note.into());
-    state.set_found(model(found));
-    state.set_steps(model(steps));
-    state.set_holds(model(holds));
+    state.set_found(kept(state.get_found(), found));
+    state.set_steps(kept(state.get_steps(), steps));
+    state.set_holds(kept(state.get_holds(), holds));
     state.set_has_summary(has_summary);
     state.set_summary_tone(summary_tone.into());
     state.set_summary_title(summary_title.into());
     state.set_summary_note(summary_note.into());
     state.set_can_continue(can_continue);
     state.set_continue_label(continue_label.into());
-    state.set_lanes(model(lane_rows.clone()));
+    state.set_lanes(kept_by(state.get_lanes(), lane_rows.clone(), |lane| lane.worker, |old, new| {
+        new.fields = kept_list(old.fields, &new.fields);
+        new.actions = kept_list(old.actions, &new.actions);
+    }));
     state.set_lanes_empty(lanes_empty.into());
     state.set_workers_badge(workers_badge.into());
     state.set_has_more(has_more);
@@ -2005,7 +2009,7 @@ fn apply(
         )
     };
     state.set_filter_text(filter_text.into());
-    state.set_strip(model(strip.clone()));
+    state.set_strip(kept(state.get_strip(), strip.clone()));
     state.set_strip_title(strip_title.into());
     state.set_strip_empty_note(strip_empty_note.into());
 
@@ -2188,7 +2192,7 @@ fn wire(app: &App, exec: Rc<RefCell<Option<Exec>>>) {
                     .iter()
                     .filter(|row| row.stage != stage)
                     .collect();
-                state.set_holds(model(remaining));
+                state.set_holds(kept(state.get_holds(), remaining));
                 state.set_last_action(format!("resume-stage:{stage}").into());
                 if let Some(exec) = exec.borrow().as_ref() {
                     let job_id = shown_job_id(&app);
@@ -2217,7 +2221,7 @@ fn wire(app: &App, exec: Rc<RefCell<Option<Exec>>>) {
                     .iter()
                     .filter(|row| row.stage != stage)
                     .collect();
-                state.set_holds(model(remaining));
+                state.set_holds(kept(state.get_holds(), remaining));
                 state.set_last_action(format!("undo-skip:{stage}").into());
                 if let Some(exec) = exec.borrow().as_ref() {
                     let job_id = shown_job_id(&app);
@@ -2888,7 +2892,7 @@ mod tests {
     }
 
     #[test]
-    fn the_details_fold_opens_on_a_picked_worker_with_its_page_decider_and_seats() {
+    fn the_details_fold_opens_on_a_picked_worker_with_its_page_and_decider() {
         let app = page("running-details");
         let state = app.global::<IdentifyState>();
         assert!(state.get_details_open(), "the fixture opens the fold");
@@ -2912,12 +2916,12 @@ mod tests {
             2,
             "two answered questions"
         );
-        // Both models local: the seat fields show.
-        assert!(detail.get_concurrency_visible());
-        assert!(!detail.get_concurrency_warning());
-        assert!(detail.get_seats_visible());
-        assert_eq!(detail.get_seats().row_count(), 2);
-        assert!(detail.get_concurrency_numbers().contains("both fit"));
+        // Both models run on this PC: how many photos each reads at once.
+        let workers = detail.get_workers();
+        assert!(workers.shown);
+        assert_eq!(workers.tight, "", "the card holds both");
+        assert!(workers.room.contains("graphics card has"), "{}", workers.room);
+        assert_eq!(detail.get_worker_rows().row_count(), 2);
 
         // Back to the grid clears the card, and the fold stays open.
         click_label(&app, "Back to workers");
@@ -3000,7 +3004,7 @@ mod tests {
     }
 
     #[test]
-    fn a_seat_change_updates_the_view_and_saves_the_setting() {
+    fn how_many_photos_are_read_at_once_shows_and_is_saved() {
         let app = window();
         app.global::<AppState>().set_page("identify".into());
         let recorder = Arc::new(Recorder::default());
@@ -3010,10 +3014,10 @@ mod tests {
         install(&app, Some("running-details"), true, exec);
         settle(&app);
         app.global::<IdentifyDetailState>()
-            .invoke_seat_changed("identify_vision_workers".into(), 3.0);
+            .invoke_workers_changed("identify_vision_workers".into(), 3.0);
         assert_eq!(
             app.global::<IdentifyDetailState>()
-                .get_seats()
+                .get_worker_rows()
                 .row_data(1)
                 .unwrap()
                 .value,
@@ -3133,7 +3137,7 @@ mod tests {
             crate::IdentifyFlowRow,
         >::new())));
         detail.set_decider_visible(false);
-        detail.set_concurrency_visible(false);
+        detail.set_workers(crate::ModelWorkersCard::default());
         app.global::<IdentifyState>().set_details_open(true);
         settle(&app);
         assert!(

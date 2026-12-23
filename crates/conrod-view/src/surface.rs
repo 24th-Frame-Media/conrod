@@ -107,15 +107,6 @@ fn finite(value: Option<&Value>) -> f64 {
         .unwrap_or(0.0)
 }
 
-/// The measured model sizes the engine reports.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct VramNumbers {
-    pub card: Option<String>,
-    pub decision: Option<String>,
-    pub vision: Option<String>,
-    pub sum: Option<String>,
-}
-
 /// `identifyVram` normalised for the page.
 #[derive(Debug, Clone, PartialEq)]
 pub struct VramView {
@@ -125,7 +116,8 @@ pub struct VramView {
     pub vision_bytes: f64,
     pub fits_both: bool,
     pub mode: &'static str,
-    pub numbers: VramNumbers,
+    /// The card's memory in words, when the engine has measured it.
+    pub card: Option<String>,
     pub show_warning: bool,
     pub warning: String,
     pub serial_explanation: String,
@@ -158,31 +150,15 @@ pub fn vram_view(identify_vram: Option<&Value>) -> VramView {
     } else {
         "concurrent"
     };
-    let numbers = VramNumbers {
-        card: gb(card_bytes),
-        decision: gb(decision_bytes),
-        vision: gb(vision_bytes),
-        sum: gb(decision_bytes + vision_bytes),
-    };
     let show_warning = !fits_both && identify_vram.is_some();
-    let warning = if fits_both {
-        String::new()
-    } else if let (Some(decision), Some(vision), Some(card)) = (
-        numbers.decision.clone(),
-        numbers.vision.clone(),
-        numbers.card.clone(),
-    ) {
+    let warning = if show_warning {
         t(
-            "This PC can hold one model at a time: Decision {decision} + Vision {vision} > {card}.",
-            Some(&[("decision", decision), ("vision", vision), ("card", card)]),
+            "Your graphics card holds one of the two models at a time.",
+            None,
             None,
         )
     } else {
-        t(
-            "This PC can only hold one of the two models at a time.",
-            None,
-            None,
-        )
+        String::new()
     };
     VramView {
         present: identify_vram.is_some(),
@@ -191,11 +167,11 @@ pub fn vram_view(identify_vram: Option<&Value>) -> VramView {
         vision_bytes,
         fits_both,
         mode,
-        numbers,
+        card: gb(card_bytes),
         show_warning,
         warning,
         serial_explanation: t(
-            "Conrod finishes every photo with the first model before loading the second.",
+            "The steps take turns: one finishes every photo before the other's model is loaded.",
             None,
             None,
         ),
@@ -352,7 +328,11 @@ pub struct ConcurrencyView {
     pub seats: ConcurrencySeats,
     pub visible: bool,
     pub mode: &'static str,
+    /// Why the two steps take turns, empty when they need not.
     pub explanation: String,
+    /// What the graphics card has for them, empty while the engine has not
+    /// measured it.
+    pub room: String,
 }
 
 fn seat_count(settings: Option<&Settings>, key: &str, fallback: i64) -> i64 {
@@ -377,20 +357,22 @@ pub fn concurrency_view(
         decision_key: "identify_decision_workers",
     };
     let mode = if vram.fits_both { vram.mode } else { "serial" };
-    let explanation = if !vram.fits_both {
+    let explanation = if mode == "serial" {
         vram.serial_explanation.clone()
-    } else if mode == "serial" {
-        t(
-            "Stages stay in order: Decision finishes before Vision loads.",
-            None,
-            None,
-        )
     } else {
-        t(
-            "Both models fit. The seat preference sets how many workers each stage uses; the stages still run in order.",
+        String::new()
+    };
+    let room = match &vram.card {
+        Some(card) => t(
+            if vram.fits_both {
+                "Both models fit at once: your graphics card has {card} of memory."
+            } else {
+                "Your graphics card has {card} of memory."
+            },
+            Some(&[("card", card.clone())]),
             None,
-            None,
-        )
+        ),
+        None => String::new(),
     };
     ConcurrencyView {
         visible: local.both_local,
@@ -401,6 +383,7 @@ pub fn concurrency_view(
         seats,
         mode,
         explanation,
+        room,
     }
 }
 
@@ -477,6 +460,25 @@ mod tests {
     }
 
     #[test]
+    fn a_card_that_holds_both_has_nothing_to_warn_about_and_its_memory_is_said_either_way() {
+        let settings = both_local_settings();
+        let both = concurrency_view(Some(&vram_fits()), Some(&settings));
+        assert_eq!((both.vram.warning.as_str(), both.explanation.as_str()), ("", ""));
+        assert_eq!(
+            both.room,
+            "Both models fit at once: your graphics card has 12.0 GB of memory."
+        );
+        let mut small = vram_fits();
+        small["cardBytes"] = json!(8.0 * 1073741824.0);
+        small["fitsBoth"] = json!(false);
+        let one = concurrency_view(Some(&small), Some(&settings));
+        assert!(one.vram.warning.contains("one of the two models at a time"));
+        assert!(one.explanation.contains("take turns"));
+        assert_eq!(one.room, "Your graphics card has 8.0 GB of memory.");
+        assert_eq!(concurrency_view(None, Some(&settings)).room, "", "nothing measured yet");
+    }
+
+    #[test]
     fn no_warning_when_both_fit_and_a_fit_reported_by_bytes_alone_is_honoured() {
         let fits = vram_view(Some(&vram_fits()));
         assert!(fits.fits_both);
@@ -493,7 +495,7 @@ mod tests {
     }
 
     #[test]
-    fn concurrency_seats_are_shown_only_when_both_decision_and_vision_run_locally() {
+    fn workers_are_asked_for_only_when_both_decision_and_vision_run_locally() {
         let local_settings = both_local_settings();
         let local = concurrency_view(Some(&vram_fits()), Some(&local_settings));
         assert!(models_local(Some(&local_settings), None).both_local);
@@ -558,9 +560,6 @@ mod tests {
         fits["mode"] = json!("serial");
         let view = concurrency_view(Some(&fits), Some(&both_local_settings()));
         assert_eq!(view.mode, "serial");
-        assert!(view
-            .explanation
-            .to_lowercase()
-            .contains("stages stay in order"));
+        assert!(view.explanation.contains("take turns"));
     }
 }

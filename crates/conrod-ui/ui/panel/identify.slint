@@ -18,7 +18,7 @@ import {
     Button, ButtonKind, EmptyState, Icon, Loading, LoadingSize, ScrollPane, Segmented,
 } from "../controls.slint";
 import {
-    DeciderLaneCard, IdentifyConcurrencyView, IdentifyDetailCard, IdentifyDetailState,
+    DeciderLaneCard, IdentifyDetailCard, IdentifyDetailState, IdentifyWorkers,
     IdentifyFlowRowView,
 } from "identify-detail.slint";
 
@@ -1141,17 +1141,17 @@ component DetailsFold inherits VerticalLayout {
         spacing: Theme.space-4;
         // The flowchart row first, as React's Details draws it, then the
         // picked subject, the decider lane (one lane card wide, not the
-        // full page width) and the concurrency seats.
+        // full page width) and how many photos are read at once.
         if IdentifyDetailState.flow-nodes.length > 0: IdentifyFlowRowView {}
         if IdentifyDetailState.picked == "subject": IdentifyDetailCard {}
         if IdentifyDetailState.decider-visible: DeciderLaneCard { width: min(480px, parent.width); }
-        if IdentifyDetailState.concurrency-visible: IdentifyConcurrencyView {}
+        if IdentifyDetailState.workers.shown: IdentifyWorkers {}
         // Open with nothing to show (no flow yet, nothing picked): say so
         // instead of leaving a blank padded gap under the bar.
         if IdentifyDetailState.flow-nodes.length == 0
             && IdentifyDetailState.picked != "subject"
             && !IdentifyDetailState.decider-visible
-            && !IdentifyDetailState.concurrency-visible: Text {
+            && !IdentifyDetailState.workers.shown: Text {
             accessible-label: @tr("Pick a worker card or a recent result to see its read here.");
             text: @tr("Pick a worker card or a recent result to see its read here.");
             color: Theme.text-muted;

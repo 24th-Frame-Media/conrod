@@ -35,9 +35,10 @@ use conrod_view::types::{DeciderLive, IdentifyItem, IdentifyLive, Settings};
 use conrod_view::vision::vision_lane_words;
 
 use crate::bridge::exec::Exec;
-use crate::models::kept;
+use crate::models::{kept, kept_by, kept_list};
+use crate::screens::model_workers;
 use crate::{
-    App, ConcurrencySeatRow, DeciderBarRow, DeciderMomentRow, DetailChipRow, DetailTraceRow,
+    App, DeciderBarRow, DeciderMomentRow, DetailChipRow, DetailTraceRow,
     IdentifyDetailState, IdentifyState,
 };
 
@@ -172,7 +173,7 @@ pub fn install(app: &App, exec: Rc<RefCell<Option<Exec>>>, fixture: bool) {
 
     let weak = app.as_weak();
     app.global::<IdentifyDetailState>()
-        .on_seat_changed(move |key, value| {
+        .on_workers_changed(move |key, value| {
             let Some(app) = weak.upgrade() else { return };
             let value = value.round().clamp(1.0, 16.0) as i64;
             let key = key.to_string();
@@ -180,9 +181,9 @@ pub fn install(app: &App, exec: Rc<RefCell<Option<Exec>>>, fixture: bool) {
                 ctl.settings.insert(key.clone(), json!(value));
                 ctl.exec.clone()
             });
-            fill_concurrency(&app);
+            fill_workers(&app);
             app.global::<IdentifyState>()
-                .set_last_action(format!("seats:{key}:{value}").into());
+                .set_last_action(format!("workers:{key}:{value}").into());
             if let Some(exec) = exec {
                 let exec = exec.borrow();
                 if let Some(exec) = exec.as_ref() {
@@ -272,7 +273,7 @@ pub fn fill(app: &App, live: &IdentifyLive, decider: Option<&DeciderLive>, pause
     fill_flow(app, live, decider);
     fill_subject(app, live);
     fill_decider(app, decider, paused);
-    fill_concurrency(app);
+    fill_workers(app);
 }
 
 /// The flowchart row at the head of the Details fold: the identify-only
@@ -297,8 +298,8 @@ fn fill_flow(app: &App, live: &IdentifyLive, decider: Option<&DeciderLive>) {
             off: node.off,
         })
         .collect();
-    app.global::<IdentifyDetailState>()
-        .set_flow_nodes(model(rows));
+    let state = app.global::<IdentifyDetailState>();
+    state.set_flow_nodes(kept(state.get_flow_nodes(), rows));
 }
 
 fn caption(item: Option<&IdentifyItem>) -> String {
@@ -513,7 +514,7 @@ fn fill_subject(app: &App, live: &IdentifyLive) {
             .collect::<Vec<_>>()
         })
         .unwrap_or_default();
-    state.set_chips(model(chips));
+    state.set_chips(kept(state.get_chips(), chips));
     let tags = item
         .as_ref()
         .map(|item| {
@@ -523,7 +524,7 @@ fn fill_subject(app: &App, live: &IdentifyLive) {
                 .collect::<Vec<slint::SharedString>>()
         })
         .unwrap_or_default();
-    state.set_action_tags(model(tags));
+    state.set_action_tags(kept(state.get_action_tags(), tags));
     let trace = item
         .as_ref()
         .map(|item| {
@@ -537,7 +538,7 @@ fn fill_subject(app: &App, live: &IdentifyLive) {
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
-    state.set_trace(model(trace));
+    state.set_trace(kept(state.get_trace(), trace));
     state.set_trace_empty(translate("No trace yet").into());
     let action = vision_off.and_then(|reason| vision_lane_words(Some(reason)).action);
     state.set_vision_action(
@@ -729,7 +730,12 @@ fn fill_decider(app: &App, decider: Option<&DeciderLive>, paused: bool) {
             bars: model(Vec::<DeciderBarRow>::new()),
         });
     }
-    state.set_decider_moments(model(moments));
+    state.set_decider_moments(kept_by(
+        state.get_decider_moments(),
+        moments,
+        |row| row.question.clone(),
+        |old, new| new.bars = kept_list(old.bars, &new.bars),
+    ));
     state.set_decider_moments_empty(
         (if unavailable {
             engine_text_str(&live.message)
@@ -767,79 +773,13 @@ fn fill_decider(app: &App, decider: Option<&DeciderLive>, paused: bool) {
     state.set_decider_foot(foot.into());
 }
 
-fn fill_concurrency(app: &App) {
+fn fill_workers(app: &App) {
     let Some((settings, vram)) = with_ctl(|ctl| (ctl.settings.clone(), ctl.vram.clone())) else {
         return;
     };
     let view = concurrency_view(vram.as_ref(), Some(&settings));
-    let numbers = view.vram.numbers.clone();
+    let (card, rows) = model_workers::card(&view);
     let state = app.global::<IdentifyDetailState>();
-    state.set_concurrency_visible(view.visible || view.vram.show_warning);
-    state.set_concurrency_warning(view.vram.show_warning);
-    state.set_concurrency_warning_title(view.vram.warning.clone().into());
-    state.set_concurrency_serial(view.vram.serial_explanation.clone().into());
-    let numbers_line = if view.vram.show_warning {
-        t(
-            "Card {card} · Decision {decision} · Vision {vision} · together {sum}",
-            Some(&[
-                ("card", numbers.card.clone().unwrap_or_else(|| "?".into())),
-                (
-                    "decision",
-                    numbers.decision.clone().unwrap_or_else(|| "?".into()),
-                ),
-                (
-                    "vision",
-                    numbers.vision.clone().unwrap_or_else(|| "?".into()),
-                ),
-                ("sum", numbers.sum.clone().unwrap_or_else(|| "?".into())),
-            ]),
-            None,
-        )
-    } else if view.vram.present {
-        t(
-            "Card {card} · Decision {decision} · Vision {vision} · both fit",
-            Some(&[
-                ("card", numbers.card.clone().unwrap_or_else(|| "?".into())),
-                (
-                    "decision",
-                    numbers.decision.clone().unwrap_or_else(|| "?".into()),
-                ),
-                (
-                    "vision",
-                    numbers.vision.clone().unwrap_or_else(|| "?".into()),
-                ),
-            ]),
-            None,
-        )
-    } else {
-        String::new()
-    };
-    state.set_concurrency_numbers(numbers_line.into());
-    state.set_seats_visible(view.visible);
-    let seats = if view.visible {
-        vec![
-            ConcurrencySeatRow {
-                key: view.seats.decision_key.into(),
-                label: translate("Decision workers").into(),
-                hint: translate("Seats for the decision stage").into(),
-                value: view.seats.decision.clamp(1, 16) as i32,
-            },
-            ConcurrencySeatRow {
-                key: view.seats.vision_key.into(),
-                label: translate("Vision workers").into(),
-                hint: translate("Seats for the vision stage").into(),
-                value: view.seats.vision.clamp(1, 16) as i32,
-            },
-        ]
-    } else {
-        Vec::new()
-    };
-    state.set_seats(kept(state.get_seats(), seats));
-    state.set_seats_empty(translate("Worker seats appear when both models run locally.").into());
-    state.set_concurrency_mode(
-        (!view.vram.show_warning)
-            .then(|| view.explanation.clone())
-            .unwrap_or_default()
-            .into(),
-    );
+    state.set_workers(card);
+    state.set_worker_rows(kept(state.get_worker_rows(), rows));
 }

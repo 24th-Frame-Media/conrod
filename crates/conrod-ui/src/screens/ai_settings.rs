@@ -57,8 +57,9 @@ use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use crate::bridge::exec::Exec;
 use crate::bridge::EngineApi;
 use crate::models::{kept, kept_by, kept_list};
+use crate::screens::model_workers;
 use crate::{
-    AiHelperRow, AiPackRow, AiPcModel, AiSeatRow, AiState, AiSvcRow, AiUpdateRow, App,
+    AiHelperRow, AiPackRow, AiPcModel, AiState, AiSvcRow, AiUpdateRow, App,
 };
 
 thread_local! {
@@ -72,6 +73,16 @@ fn with_ctl(work: impl FnOnce(&Rc<Ctl>)) {
     if let Some(ctl) = ctl {
         work(&ctl);
     }
+}
+
+/// Whether this computer has a use for the setting: the tie-break has a switch
+/// only with its model.
+pub fn offers(key: &str) -> bool {
+    let mut offered = key != "use_quality_score";
+    if !offered {
+        with_ctl(|ctl| offered = ctl.session.borrow().has_quality_model());
+    }
+    offered
 }
 
 fn model<T: Clone + 'static>(items: Vec<T>) -> ModelRc<T> {
@@ -225,6 +236,14 @@ impl Session {
                 available: true,
                 ..BuiltinRowState::default()
             })
+    }
+
+    /// The model that breaks ties is out for everyone, or is here anyway.
+    fn has_quality_model(&self) -> bool {
+        self.rows.iter().any(|row| {
+            row.id.as_deref() == Some("quality")
+                && (row.available != Some(false) || row.downloaded.unwrap_or(row.ready))
+        })
     }
 
     fn install_active(&self) -> bool {
@@ -876,9 +895,9 @@ fn wire(ctl: &Rc<Ctl>) {
     }
     {
         let ctl = ctl.clone();
-        state.on_seat_changed(move |key, value| {
-            let seats = (value.round() as i64).clamp(1, 16);
-            ctl.session.borrow_mut().set(key.as_str(), json!(seats));
+        state.on_workers_changed(move |key, value| {
+            let workers = (value.round() as i64).clamp(1, 16);
+            ctl.session.borrow_mut().set(key.as_str(), json!(workers));
             ctl.show();
         });
     }
@@ -1826,7 +1845,7 @@ fn fill(app: &App, session: &Session) {
     fill_helpers(&state, session, &cards);
     fill_summary(&state, session, &cards);
     fill_services(&state, session);
-    fill_concurrency(&state, session);
+    fill_workers(&state, session);
 }
 
 /// The draft's service cards as conrod-view's `Card`s, carrying the tested
@@ -2152,83 +2171,17 @@ fn dialog_types(cards: &[DraftCard], working: Option<&str>) -> Vec<&'static str>
         .collect()
 }
 
-/// The two-local-model seats and VRAM warning, from `concurrency_view`
-/// exactly as the Identify page's block reads it.
-fn fill_concurrency(state: &AiState, session: &Session) {
+/// How many photos the two local models read at once, as the Identify page's
+/// card has it.
+fn fill_workers(state: &AiState, session: &Session) {
     let vram = session
         .identify_vram
         .as_ref()
         .map(|vram| serde_json::to_value(vram).unwrap_or(Value::Null));
     let view = concurrency_view(vram.as_ref(), Some(&session.draft));
-    let numbers = view.vram.numbers.clone();
-    state.set_concurrency_visible(view.visible || view.vram.show_warning);
-    state.set_concurrency_warning(view.vram.show_warning);
-    state.set_concurrency_warning_title(view.vram.warning.clone().into());
-    state.set_concurrency_serial(view.vram.serial_explanation.clone().into());
-    let numbers_line = if view.vram.show_warning {
-        t(
-            "Card {card} · Decision {decision} · Vision {vision} · together {sum}",
-            Some(&[
-                ("card", numbers.card.clone().unwrap_or_else(|| "?".into())),
-                (
-                    "decision",
-                    numbers.decision.clone().unwrap_or_else(|| "?".into()),
-                ),
-                (
-                    "vision",
-                    numbers.vision.clone().unwrap_or_else(|| "?".into()),
-                ),
-                ("sum", numbers.sum.clone().unwrap_or_else(|| "?".into())),
-            ]),
-            None,
-        )
-    } else if view.vram.present {
-        t(
-            "Card {card} · Decision {decision} · Vision {vision} · both fit",
-            Some(&[
-                ("card", numbers.card.clone().unwrap_or_else(|| "?".into())),
-                (
-                    "decision",
-                    numbers.decision.clone().unwrap_or_else(|| "?".into()),
-                ),
-                (
-                    "vision",
-                    numbers.vision.clone().unwrap_or_else(|| "?".into()),
-                ),
-            ]),
-            None,
-        )
-    } else {
-        String::new()
-    };
-    state.set_concurrency_numbers(numbers_line.into());
-    state.set_seats_visible(view.visible);
-    let seats = if view.visible {
-        vec![
-            AiSeatRow {
-                key: view.seats.decision_key.into(),
-                label: one("Decision workers").into(),
-                hint: one("Seats for the decision stage").into(),
-                value: view.seats.decision.clamp(1, 16) as i32,
-            },
-            AiSeatRow {
-                key: view.seats.vision_key.into(),
-                label: one("Vision workers").into(),
-                hint: one("Seats for the vision stage").into(),
-                value: view.seats.vision.clamp(1, 16) as i32,
-            },
-        ]
-    } else {
-        Vec::new()
-    };
-    state.set_seats(kept(state.get_seats(), seats));
-    state.set_seats_empty(one("Worker seats appear when both models run locally.").into());
-    state.set_concurrency_mode(
-        (!view.vram.show_warning)
-            .then(|| view.explanation.clone())
-            .unwrap_or_default()
-            .into(),
-    );
+    let (card, rows) = model_workers::card(&view);
+    state.set_workers(card);
+    state.set_worker_rows(kept(state.get_worker_rows(), rows));
 }
 
 fn fill_plain(state: &AiState, session: &Session, cards: &[Card]) {
@@ -2696,6 +2649,7 @@ fn fill_summary(state: &AiState, session: &Session, cards: &[Card]) {
 fn fill_helpers(state: &AiState, session: &Session, cards: &[Card]) {
     let rows: Vec<AiHelperRow> = HELPERS
         .iter()
+        .filter(|helper| helper.id != "sharpness" || session.has_quality_model())
         .map(|helper| {
             let on = helper_on(&session.draft, helper.id);
             let facts = helper_facts(session, cards, helper.id, on);
@@ -2964,13 +2918,6 @@ fn helper_facts(session: &Session, cards: &[Card], id: &str, on: bool) -> Helper
     }
 
     let serving = serving_for(id, &serving_context(session, cards));
-    let quality_pending = id == "sharpness"
-        && session.bool_key("use_quality_score", false)
-        && session
-            .rows
-            .iter()
-            .find(|row| row.id.as_deref() == Some("quality"))
-            .is_some_and(|row| row.available == Some(false));
     let running = session.install_active()
         && !serving.iter().any(|served| served.ready)
         && session.install.as_ref().is_some_and(|install| {
@@ -2979,7 +2926,6 @@ fn helper_facts(session: &Session, cards: &[Card], id: &str, on: bool) -> Helper
     HelperFacts {
         on,
         ready: serving.iter().any(|served| served.ready),
-        quality_pending,
         install: Some(HelperInstall {
             running,
             failed: None,
@@ -3043,13 +2989,6 @@ fn serving_context(session: &Session, cards: &[Card]) -> ServingContext {
             ready: true,
         },
     );
-    push(
-        "sharpness",
-        Serving {
-            id: "Edge sharpness".into(),
-            ready: true,
-        },
-    );
     if let Some(quality) = session
         .rows
         .iter()
@@ -3058,11 +2997,7 @@ fn serving_context(session: &Session, cards: &[Card]) -> ServingContext {
         push(
             "sharpness",
             Serving {
-                id: if quality.available == Some(false) {
-                    "Quality tie-break (not available yet)".into()
-                } else {
-                    "Quality tie-break".into()
-                },
+                id: "Quality tie-break".into(),
                 ready: quality.downloaded.unwrap_or(quality.ready),
             },
         );
@@ -3120,7 +3055,7 @@ mod tests {
         let app = testing::window();
         app.global::<crate::AppState>()
             .set_page("ai-settings".into());
-        let session = loaded();
+        let mut session = loaded();
         app.window()
             .set_size(slint::LogicalSize::new(1440.0, 4000.0));
         fill(&app, &session);
@@ -3140,6 +3075,14 @@ mod tests {
             !state.get_pc_status_text().is_empty(),
             "the PC card has its status line"
         );
+        assert_eq!(state.get_helpers().row_count(), 5, "no tie-break without its model");
+        assert!(!offers("use_quality_score"));
+        for row in &mut session.rows {
+            if row.id.as_deref() == Some("quality") {
+                row.available = Some(true);
+            }
+        }
+        fill(&app, &session);
         assert_eq!(state.get_helpers().row_count(), 6, "six photo helpers");
     }
 
@@ -3184,7 +3127,7 @@ mod tests {
         assert_eq!(state.get_pc_spotter().id.as_str(), "conrod-spotter-2b");
         assert_eq!(state.get_pc_decider().id.as_str(), "conrod-decider-local");
         assert_eq!(state.get_pc_spotter().name.as_str(), "Spotter");
-        assert_eq!(state.get_pc_decider().role.as_str(), "Makes the call");
+        assert_eq!(state.get_pc_decider().role.as_str(), "Says what is happening");
         // Each row states its size facts once, from the engine's sizes.
         assert!(state.get_pc_spotter().detail.contains("video memory"));
         assert!(state.get_has_packs());
@@ -3498,7 +3441,7 @@ mod tests {
         state.invoke_escape_pressed();
         assert_eq!(state.get_open_helper_popup().as_str(), "");
 
-        state.invoke_seat_changed("identify_vision_workers".into(), 5.0);
+        state.invoke_workers_changed("identify_vision_workers".into(), 5.0);
         with_ctl(|ctl| {
             assert_eq!(
                 ctl.session.borrow().draft.get("identify_vision_workers"),
@@ -3730,7 +3673,7 @@ mod tests {
                 .absolute_position()
                 .y
         };
-        let step = y("Checks sharpness") - y("Finds cars & people");
+        let step = y("Reads plates") - y("Finds cars & people");
         assert!(
             (36.0..=56.0).contains(&step),
             "a plain helper row is about 44 to 52 px, not {step}"
@@ -3757,30 +3700,30 @@ mod tests {
         assert!(!row("plates").on, "the OCR stage is off");
         assert!(!row("race-numbers").on, "the OCR stage is off");
         // A helper outside OCR is untouched.
-        assert!(row("sharpness").on);
+        assert!(row("cars-people").on);
     }
 
     #[test]
-    fn seats_appear_only_when_both_models_run_locally() {
+    fn photos_at_a_time_are_asked_only_when_both_models_run_locally() {
         testing::backend();
         let app = testing::window();
         let mut session = loaded();
         fill(&app, &session);
         let state = app.global::<AiState>();
         assert!(
-            !state.get_concurrency_visible(),
-            "a cloud OpenCode card shows no seats"
+            !state.get_workers().shown,
+            "with an online service there is nothing to share"
         );
 
         seed_both_local(&mut session);
         fill(&app, &session);
-        assert!(state.get_concurrency_visible());
-        assert!(state.get_seats_visible());
-        assert_eq!(state.get_seats().row_count(), 2);
-        let decision = state.get_seats().row_data(0).unwrap();
-        assert_eq!(decision.key.as_str(), "identify_decision_workers");
-        assert_eq!(decision.value, 1);
-        let vision = state.get_seats().row_data(1).unwrap();
+        assert!(state.get_workers().shown);
+        assert_eq!(state.get_worker_rows().row_count(), 2);
+        let moments = state.get_worker_rows().row_data(0).unwrap();
+        assert_eq!(moments.key.as_str(), "identify_decision_workers");
+        assert_eq!(moments.label.as_str(), "Spotting moments");
+        assert_eq!(moments.value, 1);
+        let vision = state.get_worker_rows().row_data(1).unwrap();
         assert_eq!(vision.key.as_str(), "identify_vision_workers");
         assert_eq!(vision.value, 2);
     }

@@ -2,7 +2,7 @@
 // The AI settings card (L52a): the plain view, the built-in model card and the
 // photo-helper rows. The advanced services body (L52b): the work-sharing bar,
 // the service cards with their Test buttons, the add-service tile and menu,
-// and the two-local-model worker seats.
+// and how many photos the two local models read at once.
 //
 // Every string here is decided in Rust (conrod-view's ai_card, model_size and
 // model_updates ports); this file only lays them out. Model names and sizes are
@@ -15,6 +15,7 @@
 
 import { Keys } from "../../globals.slint";
 import { Theme } from "../../theme.slint";
+import { ModelWorkers, ModelWorkersCard, ModelWorkersRow } from "../model-workers.slint";
 import {
     Button, ButtonKind, Icon, NumberField, Pill, PillKind, ProgressBar, Radio, ScrollPane, Segmented,
     Loading, LoadingSize, Select, Sheet, Spinner, Switch, TextField, TipArea,
@@ -151,14 +152,6 @@ export struct AiSvcRow {
     status-tone: string,
 }
 
-/// One worker seat of the two-local-model block.
-export struct AiSeatRow {
-    key: string,
-    label: string,
-    hint: string,
-    value: int,
-}
-
 /// Everything the AI card draws. The Rust controller fills it from the
 /// engine's models_status (and the settings draft); nothing here is guessed.
 export global AiState {
@@ -193,15 +186,8 @@ export global AiState {
     in-out property <string> open-helper-popup: "";
 
     // ---- two local models (IdentifyConcurrency) ----
-    in-out property <bool> concurrency-visible: false;
-    in-out property <bool> concurrency-warning: false;
-    in-out property <string> concurrency-warning-title: "";
-    in-out property <string> concurrency-serial: "";
-    in-out property <string> concurrency-numbers: "";
-    in-out property <bool> seats-visible: false;
-    in-out property <[AiSeatRow]> seats: [];
-    in-out property <string> seats-empty: "";
-    in-out property <string> concurrency-mode: "";
+    in-out property <ModelWorkersCard> workers;
+    in-out property <[ModelWorkersRow]> worker-rows;
 
     // ---- the add / edit dialog ----
     in-out property <bool> dialog-open: false;
@@ -314,8 +300,8 @@ export global AiState {
     callback helper-more(string);
     /// Escape: close the add menu and the helper popup.
     callback escape-pressed();
-    /// A worker seat changed, by settings key.
-    callback seat-changed(string, float);
+    /// How many photos a step reads at once was changed, by settings key.
+    callback workers-changed(string, float);
 }
 
 // ── small shared pieces ─────────────────────────────────────────────
@@ -351,15 +337,19 @@ component Bar inherits Rectangle {
     }
 }
 
-/// The columns every row of the "On this PC" card shares, so the switches,
-/// the status chips and the buttons each stand in one column down the card.
+/// The columns every row of the "On this PC" card shares, so the switches and
+/// the status chips each stand in one column down the card. A row's button ends
+/// where the chips begin and is as wide as its words.
 global PcGrid {
     out property <length> lead: 36px;
     out property <length> chip: 112px;
+    /// The least a button takes.
     out property <length> action: 92px;
     out property <length> gap: Theme.space-3;
     /// One line of a row: the height of its tallest control.
     out property <length> band: Theme.control-height;
+    /// A card under this has no room for words and a control on one line.
+    out property <length> narrow: 420px;
 }
 
 /// A quiet text button: words with no box, flush with the text above it.
@@ -383,7 +373,7 @@ component TextLink inherits Rectangle {
         x: 0px;
         height: 100%;
         text: root.text;
-        color: !root.enabled ? Theme.text-muted
+        color: !root.enabled ? Theme.text-off
             : ta.has-hover ? Theme.accent-hover : Theme.accent-text;
         font-size: Theme.font-xs;
         vertical-alignment: center;
@@ -451,7 +441,7 @@ component ModelRow inherits VerticalLayout {
                 font-weight: Theme.weight-medium;
                 vertical-alignment: center;
             }
-            Text {
+            if root.width >= PcGrid.narrow: Text {
                 accessible-role: none;
                 min-width: 0px;
                 text: root.m.role;
@@ -461,15 +451,13 @@ component ModelRow inherits VerticalLayout {
                 overflow: elide;
             }
         }
-        Rectangle {
-            width: PcGrid.action;
-            if root.m.action != "": Button {
-                width: parent.width;
-                text: root.m.action-label;
-                kind: root.m.action == "cancel" ? ButtonKind.secondary : ButtonKind.primary;
-                enabled: !root.m.action-disabled;
-                clicked => { root.pressed(root.m.action); }
-            }
+        if root.m.action != "": Button {
+            horizontal-stretch: 0;
+            min-width: max(PcGrid.action, self.preferred-width);
+            text: root.m.action-label;
+            kind: root.m.action == "cancel" ? ButtonKind.secondary : ButtonKind.primary;
+            enabled: !root.m.action-disabled;
+            clicked => { root.pressed(root.m.action); }
         }
         StateChip { text: root.m.chip; tone: root.m.tone; }
     }
@@ -480,6 +468,13 @@ component ModelRow inherits VerticalLayout {
             horizontal-stretch: 1;
             min-width: 0px;
             spacing: Theme.space-1;
+            if root.width < PcGrid.narrow: Text {
+                accessible-role: none;
+                text: root.m.role;
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                wrap: word-wrap;
+            }
             if root.m.detail != "": Text {
                 accessible-role: none;
                 text: root.m.detail;
@@ -538,14 +533,14 @@ component Rule inherits Rectangle {
 /// The footer: when models were last checked, Check now, and the daily
 /// switch, on one line. Updates that are waiting list above it.
 component UpdatesBlock inherits VerticalLayout {
+    property <bool> narrow: root.width < PcGrid.narrow;
     spacing: 0px;
     for row in AiState.update-rows: VerticalLayout {
         padding-top: Theme.space-3;
-        padding-bottom: Theme.space-3;
-        spacing: Theme.space-1;
         HorizontalLayout {
-            height: PcGrid.band;
+            min-height: PcGrid.band;
             spacing: PcGrid.gap;
+            cross-axis-alignment: center;
             Rectangle {
                 width: PcGrid.lead;
                 if !row.variant: Dot { y: (parent.height - self.height) / 2; tone: "ok"; }
@@ -559,21 +554,21 @@ component UpdatesBlock inherits VerticalLayout {
                 font-size: Theme.font-md;
                 font-weight: Theme.weight-medium;
                 vertical-alignment: center;
-                overflow: elide;
+                wrap: word-wrap;
             }
-            Rectangle {
-                width: PcGrid.action;
-                Button {
-                    width: parent.width;
-                    text: row.action-label;
-                    kind: row.variant ? ButtonKind.secondary : ButtonKind.primary;
-                    enabled: !row.disabled;
-                    clicked => { AiState.install-update(row.id); }
-                }
+            // As wide as its words, ending where the chips below it end.
+            Button {
+                horizontal-stretch: 0;
+                min-width: max(PcGrid.action, self.preferred-width);
+                text: row.action-label;
+                kind: row.variant ? ButtonKind.secondary : ButtonKind.primary;
+                enabled: !row.disabled;
+                clicked => { AiState.install-update(row.id); }
             }
-            Rectangle { width: PcGrid.chip; }
         }
         HorizontalLayout {
+            padding-top: Theme.space-1;
+            padding-bottom: Theme.space-3;
             spacing: PcGrid.gap;
             Rectangle { width: PcGrid.lead; }
             VerticalLayout {
@@ -606,6 +601,13 @@ component UpdatesBlock inherits VerticalLayout {
         font-size: Theme.font-xs;
         wrap: word-wrap;
     }
+    if root.narrow: Text {
+        accessible-role: none;
+        text: AiState.updates-footer;
+        color: Theme.text-secondary;
+        font-size: Theme.font-xs;
+        wrap: word-wrap;
+    }
     HorizontalLayout {
         height: PcGrid.band + 2 * Theme.space-2;
         spacing: Theme.space-3;
@@ -617,7 +619,7 @@ component UpdatesBlock inherits VerticalLayout {
             size: LoadingSize.inline;
             label: @tr("Checking for updates…");
         }
-        Text {
+        if !root.narrow: Text {
             horizontal-stretch: 1;
             min-width: 0px;
             accessible-role: none;
@@ -688,7 +690,7 @@ component PacksBlock inherits VerticalLayout {
     Rule { }
     // Narrow, the title has its own line so the select and the button keep
     // their words.
-    if root.width < 420px: Text {
+    if root.width < PcGrid.narrow: Text {
         accessible-role: text;
         accessible-label: AiState.pack-title;
         text: AiState.pack-title;
@@ -699,8 +701,8 @@ component PacksBlock inherits VerticalLayout {
     HorizontalLayout {
         height: PcGrid.band;
         spacing: Theme.space-3;
-        if root.width < 420px: Rectangle { horizontal-stretch: 1; }
-        if root.width >= 420px: Text {
+        if root.width < PcGrid.narrow: Rectangle { horizontal-stretch: 1; }
+        if root.width >= PcGrid.narrow: Text {
             horizontal-stretch: 1;
             min-width: 0px;
             accessible-role: text;
@@ -777,21 +779,19 @@ component PacksBlock inherits VerticalLayout {
                         overflow: elide;
                     }
                 }
-                if !row.confirm: Rectangle {
-                    width: PcGrid.action;
-                    if row.action != "": Button {
-                        width: parent.width;
-                        text: row.action-label;
-                        kind: row.action == "download" || row.action == "retry" ? ButtonKind.primary
-                            : row.action == "remove" ? ButtonKind.danger
-                            : ButtonKind.secondary;
-                        enabled: !row.action-disabled;
-                        clicked => {
-                            if row.action == "remove" {
-                                AiState.pack-confirm(row.id);
-                            } else {
-                                AiState.pack-action(row.id, row.action);
-                            }
+                if !row.confirm && row.action != "": Button {
+                    horizontal-stretch: 0;
+                    min-width: max(PcGrid.action, self.preferred-width);
+                    text: row.action-label;
+                    kind: row.action == "download" || row.action == "retry" ? ButtonKind.primary
+                        : row.action == "remove" ? ButtonKind.danger
+                        : ButtonKind.secondary;
+                    enabled: !row.action-disabled;
+                    clicked => {
+                        if row.action == "remove" {
+                            AiState.pack-confirm(row.id);
+                        } else {
+                            AiState.pack-action(row.id, row.action);
                         }
                     }
                 }
@@ -917,11 +917,17 @@ component PcChoice inherits Rectangle {
         }
         if AiState.has-size-choice: VerticalLayout {
             spacing: Theme.space-1;
+            if pc.width < PcGrid.narrow: Text {
+                accessible-role: none;
+                text: @tr("Model size");
+                color: Theme.text-secondary;
+                font-size: Theme.font-sm;
+            }
             HorizontalLayout {
                 height: PcGrid.band;
                 spacing: Theme.space-3;
                 alignment: start;
-                Text {
+                if pc.width >= PcGrid.narrow: Text {
                     accessible-role: none;
                     text: @tr("Model size");
                     color: Theme.text-secondary;
@@ -1255,146 +1261,6 @@ component AddTile inherits Rectangle {
     }
 }
 
-/// The two-local-model worker seats and the VRAM fit warning, from
-/// `conrod_view::surface::concurrency_view` (React's IdentifyConcurrency).
-component AiConcurrency inherits Rectangle {
-    preferred-height: conc-body.preferred-height;
-    border-radius: Theme.radius-lg;
-    border-width: 1px;
-    border-color: Theme.border;
-    background: Theme.raised;
-    conc-body := VerticalLayout {
-        padding: Theme.space-4;
-        spacing: Theme.space-2;
-        HorizontalLayout {
-            spacing: Theme.space-2;
-            alignment: start;
-            cross-axis-alignment: center;
-            Icon {
-                source: @image-url("../../icons/sliders-horizontal.svg");
-                tint: Theme.text-muted;
-                icon-size: 15px;
-            }
-            Text {
-                accessible-role: text;
-                accessible-label: @tr("Two local models");
-                text: @tr("Two local models");
-                color: Theme.text;
-                font-size: Theme.font-md;
-                font-weight: Theme.weight-semibold;
-                vertical-alignment: center;
-            }
-        }
-        Text {
-            accessible-role: none;
-            width: 100%;
-            text: @tr("When the decision model and the vision model both run on this PC, you can set how many workers each stage uses.");
-            color: Theme.text-muted;
-            font-size: Theme.font-xs;
-            wrap: word-wrap;
-        }
-        if AiState.concurrency-warning: Rectangle {
-            preferred-height: warning-body.preferred-height;
-            border-radius: Theme.radius-md;
-            border-width: 1px;
-            border-color: Theme.warn-yellow.mix(transparent, 0.5);
-            background: Theme.surface;
-            warning-body := VerticalLayout {
-                padding: Theme.space-3;
-                spacing: Theme.space-1;
-                HorizontalLayout {
-                    spacing: Theme.space-2;
-                    alignment: start;
-                    Icon {
-                        source: @image-url("../../icons/hourglass.svg");
-                        tint: Theme.warn-yellow;
-                        icon-size: 15px;
-                    }
-                    Text {
-                        accessible-role: none;
-                        horizontal-stretch: 1;
-                        text: AiState.concurrency-warning-title;
-                        color: Theme.text;
-                        font-size: Theme.font-xs;
-                        font-weight: Theme.weight-medium;
-                        wrap: word-wrap;
-                    }
-                }
-                Text {
-                    accessible-role: none;
-                    width: 100%;
-                    text: AiState.concurrency-serial;
-                    color: Theme.text-muted;
-                    font-size: Theme.font-xs;
-                    wrap: word-wrap;
-                }
-                if AiState.concurrency-numbers != "": Text {
-                    accessible-role: none;
-                    width: 100%;
-                    text: AiState.concurrency-numbers;
-                    color: Theme.text-muted;
-                    font-size: Theme.font-xs;
-                    wrap: word-wrap;
-                }
-            }
-        }
-        if !AiState.concurrency-warning && AiState.concurrency-numbers != "": Text {
-            accessible-role: none;
-            width: 100%;
-            text: AiState.concurrency-numbers;
-            color: Theme.text-muted;
-            font-size: Theme.font-xs;
-            wrap: word-wrap;
-        }
-        if AiState.seats-visible: HorizontalLayout {
-            width: 100%;
-            spacing: Theme.space-5;
-            alignment: start;
-            for seat in AiState.seats: VerticalLayout {
-                spacing: Theme.space-1;
-                Text {
-                    accessible-role: none;
-                    text: seat.label;
-                    color: Theme.text-secondary;
-                    font-size: Theme.font-xs;
-                    font-weight: Theme.weight-medium;
-                }
-                NumberField {
-                    width: 84px;
-                    value: seat.value;
-                    minimum: 1;
-                    maximum: 16;
-                    step: 1;
-                    label: seat.label;
-                    changed(v) => { AiState.seat-changed(seat.key, v); }
-                }
-                Text {
-                    accessible-role: none;
-                    text: seat.hint;
-                    color: Theme.text-muted;
-                    font-size: Theme.font-xs;
-                }
-            }
-        }
-        if !AiState.seats-visible: Text {
-            accessible-role: none;
-            width: 100%;
-            text: AiState.seats-empty;
-            color: Theme.text-muted;
-            font-size: Theme.font-xs;
-            wrap: word-wrap;
-        }
-        if !AiState.concurrency-warning: Text {
-            accessible-role: none;
-            width: 100%;
-            text: AiState.concurrency-mode;
-            color: Theme.text-muted;
-            font-size: Theme.font-xs;
-            wrap: word-wrap;
-        }
-    }
-}
-
 /// The "How work is shared" bar: its segmented control, the hint, and the
 /// pool count at the right. One row when the card is wide, two when narrow.
 component SharingBar inherits VerticalLayout {
@@ -1658,12 +1524,18 @@ component HelperRowView inherits VerticalLayout {
     }
 }
 
+component AiWorkers inherits ModelWorkers {
+    data: AiState.workers;
+    rows: AiState.worker-rows;
+    changed(key, value) => { AiState.workers-changed(key, value); }
+}
+
 /// The left column of the AI card: how Conrod reads photos, then the
 /// On this PC card.
 component AiLeftColumn inherits VerticalLayout {
-    /// The two-local-models card sits under the PC card unless the page
+    /// The "Photos at a time" card stands under the PC card unless the page
     /// places it elsewhere.
-    in property <bool> with-conc: true;
+    in property <bool> with-workers: true;
     spacing: Theme.space-3;
     alignment: start;
     Text {
@@ -1713,7 +1585,7 @@ component AiLeftColumn inherits VerticalLayout {
         }
     }
     PcChoice {}
-    if root.with-conc && (AiState.concurrency-visible || AiState.concurrency-warning): AiConcurrency { }
+    if root.with-workers && AiState.workers.shown: AiWorkers { }
 }
 
 /// External Inference: the services you added and the tile that adds one.
@@ -1812,14 +1684,14 @@ component AiCardBody inherits VerticalLayout {
         VerticalLayout {
             width: (root.inner - 2 * Theme.space-6) / 3;
             alignment: start;
-            AiLeftColumn { with-conc: false; }
+            AiLeftColumn { with-workers: false; }
         }
         VerticalLayout {
             width: (root.inner - 2 * Theme.space-6) / 3;
             spacing: Theme.space-5;
             alignment: start;
             AiExternalColumn { colw: (root.inner - 2 * Theme.space-6) / 3; }
-            if AiState.concurrency-visible || AiState.concurrency-warning: AiConcurrency { }
+            if AiState.workers.shown: AiWorkers { }
         }
         VerticalLayout {
             width: (root.inner - 2 * Theme.space-6) / 3;

@@ -42,8 +42,8 @@ pub static HELPERS: [Helper; 6] = [
     },
     Helper {
         id: "sharpness",
-        title: "Checks sharpness",
-        desc: "Flags soft photos and helps choose the sharpest one in a burst.",
+        title: "Breaks ties",
+        desc: "Judges how good a photo looks, only to choose between equally sharp ones.",
         keys: &["use_quality_score"],
         capability: None,
     },
@@ -1630,7 +1630,6 @@ pub struct VramWarn {
 pub struct HelperFacts {
     pub on: bool,
     pub ready: bool,
-    pub quality_pending: bool,
     pub install: Option<Install>,
     pub pc: Option<PcState>,
     pub online: Vec<OnlineHelper>,
@@ -1999,15 +1998,7 @@ pub fn helper_view(helper_id: &str, facts: &HelperFacts) -> HelperView {
 
     // Bundled helpers: Conrod's own models on this PC.
     if facts.ready {
-        let reason = if facts.quality_pending {
-            t(
-                "Runs on this PC. The extra tie-break check is not out yet.",
-                None,
-                None,
-            )
-        } else {
-            t("Runs on this PC.", None, None)
-        };
+        let reason = t("Runs on this PC.", None, None);
         return view(&t("Ready", None, None), "ok", reason, None, false);
     }
     let install = facts.install.clone().unwrap_or_default();
@@ -2075,22 +2066,22 @@ pub fn decision_services(settings: &Settings) -> Vec<OnlineHelper> {
         .collect()
 }
 
-/// Whether the moments lane's own seat on this PC is switched on.
+/// Whether moments are judged on this PC. The list of services says so through
+/// its own local entry; without one the Decider's switch does, as in the engine
+/// (`wants_decider`).
 pub fn local_judge_enabled(settings: &Settings) -> bool {
-    arr_services(settings, "moments_services")
-        .iter()
-        .any(|service| {
-            let provider = service
-                .get("provider")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_lowercase();
-            let enabled = service
-                .get("enabled")
-                .and_then(Value::as_bool)
-                .unwrap_or(true);
-            enabled && (provider == "in_process" || provider == "local")
+    let mut local = arr_services(settings, "moments_services")
+        .into_iter()
+        .filter(|service| {
+            let provider = service.get("provider").and_then(Value::as_str).unwrap_or("");
+            matches!(provider.to_lowercase().as_str(), "in_process" | "local")
         })
+        .map(|service| service.get("enabled").and_then(Value::as_bool).unwrap_or(true))
+        .peekable();
+    if local.peek().is_none() {
+        return settings.get("use_decider").and_then(Value::as_bool).unwrap_or(false);
+    }
+    local.any(|enabled| enabled)
 }
 
 /// The online services reading subjects, as `(service, ready)`, from the card
@@ -3574,17 +3565,6 @@ mod tests {
             ),
             ("Ready", "ok", "Runs on this PC.", false)
         );
-        let sharp = helper_view(
-            "sharpness",
-            &HelperFacts {
-                on: true,
-                ready: true,
-                quality_pending: true,
-                ..HelperFacts::default()
-            },
-        );
-        assert_eq!(sharp.word, "Ready");
-        assert!(sharp.reason.contains("tie-break check is not out yet"));
     }
 
     #[test]
@@ -4116,8 +4096,16 @@ mod tests {
         }));
         assert!(local_judge_enabled(&settings_));
         assert!(!local_judge_enabled(&settings(json!({
+            "use_decider": true,
             "moments_services": [{ "provider": "in_process", "enabled": false }],
         }))));
+        // No entry of its own in the list: the Decider's switch says it.
+        for on in [true, false] {
+            assert_eq!(
+                local_judge_enabled(&settings(json!({ "use_decider": on, "moments_services": [] }))),
+                on
+            );
+        }
         assert_eq!(
             decision_services(&settings_),
             [OnlineHelper {
