@@ -124,6 +124,12 @@ pub struct PresetPolicy {
 }
 
 impl PresetPolicy {
+    /// The subject is a vehicle that comes past, so a photo without one was
+    /// taken too early or too late.
+    pub fn moving_vehicles(&self) -> bool {
+        self.vehicles && self.pan_allowed
+    }
+
     const fn new(profile: ScanProfile) -> PresetPolicy {
         PresetPolicy {
             profile,

@@ -270,6 +270,10 @@ const MIGRATIONS: &[(&str, &str, &str)] = &[
     // subject: stored so a re-rate and a re-score agree, and shown as
     // `images.flaw = 'obstructed'`.
     ("images", "obstructed", "INTEGER"),
+    // Other photos of the album show the same view with a vehicle in it, and
+    // this one has none (`empty_view`). NULL until the album was looked at
+    // since the photo was measured.
+    ("images", "empty_view", "INTEGER"),
     // The frame's own cull reason: `blurred` (nothing in it is in focus),
     // `overexposed` or `underexposed`. NULL for a frame with no such fault.
     ("images", "flaw", "TEXT"),

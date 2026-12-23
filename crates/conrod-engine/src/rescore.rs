@@ -953,6 +953,7 @@ pub(crate) fn rate_frames(d: &Desktop, job: i64, cfg: &Settings) -> Result<()> {
         flaw: Option<crate::flaw::Flaw>,
         subjects: Vec<(String, [f64; 4], f64)>,
     }
+    crate::empty_view::look(d, job, cfg)?;
     // The frames' own faults first, from the numbers stored: the album's
     // toggles and the preset may have changed since they were judged.
     crate::flaw::refresh(&lock(&d.db), job, cfg)?;

@@ -103,6 +103,7 @@ mod edgetest;
 pub mod edits;
 #[cfg(test)]
 mod evaltest;
+mod empty_view;
 pub mod flaw;
 pub mod gpu;
 pub mod greycard;

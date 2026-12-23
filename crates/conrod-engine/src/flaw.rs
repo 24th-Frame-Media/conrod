@@ -16,6 +16,9 @@
 //! toggle changes it without another read, and a scan, a re-score and a re-rate
 //! cannot disagree about it. The frame's rating is capped by [`Flaw::cap`] and
 //! its reason stored as `images.flaw`.
+//!
+//! One fault is not in the frame's own pixels: that it shows the view the
+//! album's other photos have a car in, and no car (`crate::empty_view`).
 use conrod_core::profile::PresetPolicy;
 use conrod_core::settings::Settings;
 use conrod_vision::edgeblur;
@@ -53,6 +56,9 @@ pub const BLACK_FRAME_FLAW: f64 = 0.80;
 pub const BLURRED_CAP: f64 = 0.25;
 /// What a blown or crushed frame is rated at most.
 pub const EXPOSURE_CAP: f64 = 0.40;
+/// What an empty view is rated at most: one star. It is nobody's keeper, but it
+/// is not spoilt either, and the review says why instead of setting it aside.
+pub const EMPTY_CAP: f64 = BLURRED_CAP;
 /// What an obstructed frame is rated at most: three stars, the keeper floor.
 /// A fence, armco, pole or marshal in front is real and worth showing, but the
 /// picture is still a record and must not be culled on a signal that can be
@@ -66,6 +72,8 @@ pub enum Flaw {
     Blurred,
     /// A foreground edge crossed over the subject, sharp or defocused.
     Obstructed,
+    /// Nothing in it but the view the other photos have a vehicle in.
+    Empty,
     /// Blown out beyond recovery.
     Overexposed,
     /// Crushed to black beyond recovery.
@@ -78,6 +86,7 @@ impl Flaw {
         match self {
             Flaw::Blurred => "blurred",
             Flaw::Obstructed => "obstructed",
+            Flaw::Empty => "empty",
             Flaw::Overexposed => "overexposed",
             Flaw::Underexposed => "underexposed",
         }
@@ -87,6 +96,7 @@ impl Flaw {
         match reason {
             "blurred" => Some(Flaw::Blurred),
             "obstructed" => Some(Flaw::Obstructed),
+            "empty" => Some(Flaw::Empty),
             "overexposed" => Some(Flaw::Overexposed),
             "underexposed" => Some(Flaw::Underexposed),
             _ => None,
@@ -104,6 +114,7 @@ impl Flaw {
         match self {
             Flaw::Blurred => BLURRED_CAP,
             Flaw::Obstructed => OBSTRUCTION_CAP,
+            Flaw::Empty => EMPTY_CAP,
             Flaw::Overexposed | Flaw::Underexposed => EXPOSURE_CAP,
         }
     }
@@ -298,10 +309,14 @@ pub(crate) fn refresh(conn: &Connection, job: i64, cfg: &Settings) -> Result<(),
     let mut found = conn
         .prepare(
             "SELECT id, detail_edges, white_clip, black_clip, obstructed, shadow_clip, flaw, \
-             set_id IS NOT NULL FROM images WHERE job_id=? AND status='done'",
+             set_id IS NOT NULL, COALESCE(empty_view,0)=1 AND NOT EXISTS(\
+             SELECT 1 FROM detections d WHERE d.image_id=images.id AND \
+             COALESCE(d.region_type,'vehicle') NOT IN ('face','eye') AND \
+             (COALESCE(d.region_type,'vehicle')='vehicle' OR COALESCE(d.bystander,0)=0)) \
+             FROM images WHERE job_id=? AND status='done'",
         )
         .map_err(|e| e.to_string())?;
-    type Row = (i64, Census, Option<f64>, Option<String>, bool);
+    type Row = (i64, Census, Option<f64>, Option<String>, bool, bool);
     let rows: Vec<Row> = found
         .query_map([job], |r| {
             Ok((
@@ -315,6 +330,7 @@ pub(crate) fn refresh(conn: &Connection, job: i64, cfg: &Settings) -> Result<(),
                 r.get(5)?,
                 r.get(6)?,
                 r.get(7)?,
+                r.get(8)?,
             ))
         })
         .map_err(|e| e.to_string())?
@@ -322,8 +338,15 @@ pub(crate) fn refresh(conn: &Connection, job: i64, cfg: &Settings) -> Result<(),
         .map_err(|e| e.to_string())?;
     drop(found);
     let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
-    for (id, census, shadow, stored, bracketed) in rows {
-        let flaw = judge(&census, shadow, cfg, &policy, bracketed).map(Flaw::reason);
+    for (id, census, shadow, stored, bracketed, empty) in rows {
+        // With no vehicle there is nothing to stand in front of: what crosses
+        // the picture is the view itself. A person who was made the subject by
+        // hand since the album was looked at ends it.
+        let empty = empty && policy.moving_vehicles() && !bracketed;
+        let flaw = judge(&census, shadow, cfg, &policy, bracketed)
+            .filter(|flaw| !(empty && *flaw == Flaw::Obstructed))
+            .or(empty.then_some(Flaw::Empty))
+            .map(Flaw::reason);
         if flaw != stored.as_deref() {
             tx.execute("UPDATE images SET flaw=? WHERE id=?", params![flaw, id])
                 .map_err(|e| e.to_string())?;
@@ -338,10 +361,11 @@ pub(crate) fn refresh(conn: &Connection, job: i64, cfg: &Settings) -> Result<(),
 pub(crate) fn cap_ratings(conn: &Connection, job: i64) -> Result<(), String> {
     conn.execute(
         "UPDATE images SET rating=min(rating, CASE flaw WHEN 'blurred' THEN ?2 \
-         WHEN 'obstructed' THEN ?4 WHEN 'overexposed' THEN ?3 WHEN 'underexposed' THEN ?3 END) \
-         WHERE job_id=?1 AND flaw IN ('blurred','obstructed','overexposed','underexposed') \
+         WHEN 'obstructed' THEN ?4 WHEN 'empty' THEN ?5 WHEN 'overexposed' THEN ?3 \
+         WHEN 'underexposed' THEN ?3 END) \
+         WHERE job_id=?1 AND flaw IN ('blurred','obstructed','empty','overexposed','underexposed') \
          AND rating IS NOT NULL AND NOT (set_id IS NOT NULL AND flaw<>'blurred')",
-        params![job, BLURRED_CAP, EXPOSURE_CAP, OBSTRUCTION_CAP],
+        params![job, BLURRED_CAP, EXPOSURE_CAP, OBSTRUCTION_CAP, EMPTY_CAP],
     )
     .map_err(|e| e.to_string())?;
     Ok(())
@@ -402,6 +426,52 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn an_empty_view_is_worth_one_star_whatever_crosses_it() {
+        let lib = crate::testkit::Lib::new("flaw-empty");
+        let photo = |name: &str| {
+            let image = lib.frame(name, Some(1));
+            lib.sql(
+                "UPDATE images SET empty_view=1,detail_edges=40000,obstructed=1,rating=0.97 \
+                 WHERE id=?",
+                [image],
+            );
+            image
+        };
+        let (single, bracketed) = (photo("a.jpg"), photo("b.jpg"));
+        lib.sql("UPDATE images SET set_id=1 WHERE id=?", [bracketed]);
+        let stored = |image: i64| -> (Option<String>, f64) {
+            (
+                lib.one("SELECT flaw FROM images WHERE id=?", [image]),
+                lib.one("SELECT rating FROM images WHERE id=?", [image]),
+            )
+        };
+        let judged = |profile: &str| {
+            let cfg = Settings {
+                scan_profile: profile.into(),
+                ..cfg()
+            };
+            refresh(&lib.db(), lib.job, &cfg).unwrap();
+        };
+        judged("motorsport");
+        cap_ratings(&lib.db(), lib.job).unwrap();
+        assert_eq!(stored(single), (Some("empty".into()), EMPTY_CAP));
+        assert_eq!(stored(bracketed).0.as_deref(), Some("obstructed"));
+        assert!(Flaw::Empty.culls(), "never the keeper of its burst");
+        assert_eq!(Flaw::parse(Flaw::Empty.reason()), Some(Flaw::Empty));
+        // On a shoot where nothing drives past, it is a photo like any other.
+        judged("landscape");
+        assert_eq!(stored(single).0.as_deref(), Some("obstructed"));
+        // So it is once its marshal was made the subject by hand.
+        let marshal = lib.detection(single, "person", 0.9);
+        lib.sql("UPDATE detections SET bystander=1 WHERE id=?", [marshal]);
+        judged("motorsport");
+        assert_eq!(stored(single).0.as_deref(), Some("empty"));
+        lib.sql("UPDATE detections SET bystander=0 WHERE id=?", [marshal]);
+        judged("motorsport");
+        assert_eq!(stored(single).0.as_deref(), Some("obstructed"));
     }
 
     #[test]

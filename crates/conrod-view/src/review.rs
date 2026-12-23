@@ -87,11 +87,20 @@ pub fn subject_excluded(frame: &Frame, detection: &Detection) -> bool {
 /// What the engine calls a subject that something in front crosses. It holds the
 /// rating to three stars and sets nothing aside: the photo is still a record.
 const OBSTRUCTED: &str = "obstructed";
+/// What it calls a photo of the view that others of its album have a subject
+/// in. It is worth one star, and no more set aside than a photo of the sky.
+const EMPTY: &str = "empty";
 
 /// Whether something in front crosses the frame's subject and no hand star has
 /// overruled the three stars that makes it.
 pub fn obstructed(frame: &Frame) -> bool {
     frame.manual_stars.is_none() && frame.flaw.as_deref() == Some(OBSTRUCTED)
+}
+
+/// Whether the photo shows only what is behind the subjects of others, and no
+/// hand star says it was meant to.
+pub fn empty_view(frame: &Frame) -> bool {
+    frame.manual_stars.is_none() && frame.flaw.as_deref() == Some(EMPTY)
 }
 
 /// The fault that sets the frame aside (`images.flaw`): nothing in focus, or
@@ -101,7 +110,7 @@ pub fn frame_flaw(frame: &Frame) -> Option<String> {
     let flaw = frame
         .flaw
         .clone()
-        .filter(|flaw| !flaw.is_empty() && flaw != OBSTRUCTED)?;
+        .filter(|flaw| !["", OBSTRUCTED, EMPTY].contains(&flaw.as_str()))?;
     if frame.manual_stars.is_some() {
         return None;
     }
@@ -665,6 +674,13 @@ pub fn why_note(frame: &Frame, dets: &[Detection], burst_size: usize) -> Option<
     }
     if let Some(flaw) = frame_flaw(frame) {
         return flaw_words(&flaw);
+    }
+    if empty_view(frame) {
+        return Some(t(
+            "Nothing in it: other photos show the same view with a subject there.",
+            None,
+            None,
+        ));
     }
     let main = main_detection(dets);
     if frame_excluded(frame, dets) {
@@ -2883,6 +2899,36 @@ mod tests {
             ..crossed
         };
         assert!(!why_note(&starred, &[car], 1).unwrap().contains("in front"));
+    }
+
+    #[test]
+    fn an_empty_view_says_why_it_has_one_star_and_is_no_reject() {
+        let empty = Frame {
+            flaw: Some("empty".into()),
+            rating: Some(0.25),
+            ..frame(1)
+        };
+        assert_eq!(frame_flaw(&empty), None);
+        assert!(!frame_rejected(&empty, &[]));
+        let facts = facts_for(&empty, &[], 4);
+        assert_eq!(facts.cull, None);
+        assert_eq!(
+            facts.why.as_deref(),
+            Some("Nothing in it: other photos show the same view with a subject there.")
+        );
+        // A marshal in the distance is not what it is of.
+        let marshal = Detection {
+            cls: Some("person".into()),
+            region_type: Some("person".into()),
+            bystander: Some(1),
+            ..Detection::default()
+        };
+        assert!(why_note(&empty, &[marshal], 4).unwrap().starts_with("Nothing in it"));
+        let starred = Frame {
+            manual_stars: Some(4),
+            ..empty
+        };
+        assert_eq!(why_note(&starred, &[], 4), None, "it was meant to be empty");
     }
 
     #[test]
