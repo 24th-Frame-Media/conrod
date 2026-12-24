@@ -27,6 +27,7 @@ use conrod_view::types::{Identified, IdentifiedRow};
 use serde_json::json;
 use slint::{ComponentHandle, Model};
 
+use crate::bridge::adoption::Adoption;
 use crate::bridge::exec::Exec;
 use crate::bridge::EngineApi;
 use crate::color::monitor::MonitorProfile;
@@ -177,10 +178,13 @@ pub fn install(app: &App) -> Rc<IdentificationsCtl> {
 /// album is still identifying, which starts the 4 s re-read). A sheet that
 /// is already up (the `--sheet identifications` demo) reads now; every
 /// later raise reads on open.
-pub fn attach(ctl: &Rc<IdentificationsCtl>, engine: Arc<dyn EngineApi>) {
+pub fn attach(
+    ctl: &Rc<IdentificationsCtl>,
+    engine: Arc<dyn EngineApi>,
+    adopt: Option<&Adoption>,
+) {
     if let Some(app) = ctl.app.upgrade() {
-        let boot = engine.call("bootstrap", json!({})).ok();
-        let jobs = review_sheets::jobs_of(boot.as_ref());
+        let jobs = review_sheets::jobs(&engine, adopt);
         let (job, album) = review_sheets::album_of(&app, &jobs);
         ctl.job.set(job);
         ctl.identifying.set(
@@ -898,7 +902,7 @@ mod tests {
     fn accepting_sends_bulk_edit_reviewed_and_clears_the_picks() {
         let app = sheet();
         let ctl = install(&app);
-        attach(&ctl, mock());
+        attach(&ctl, mock(), None);
         *ctl.data.borrow_mut() = Some(identified());
         ctl.picked.borrow_mut().insert(5000);
         ctl.accept(&[5000]);

@@ -790,10 +790,11 @@ fn run() -> Result<(), String> {
                         // The Library statistics sheet reads once its engine is here.
                         screens::global_stats::attach(&global_stats, engine.clone());
                         // The Review sheets read once their engine is here too.
-                        screens::lightroom_import::attach(&lightroom_import, engine.clone());
-                        screens::shoot_stats::attach(&shoot_stats, engine.clone());
-                        screens::export::attach(&export, engine.clone());
-                        screens::identifications::attach(&identifications, engine.clone());
+                        let adopt = adopt_reads.as_ref();
+                        screens::lightroom_import::attach(&lightroom_import, engine.clone(), adopt);
+                        screens::shoot_stats::attach(&shoot_stats, engine.clone(), adopt);
+                        screens::export::attach(&export, engine.clone(), adopt);
+                        screens::identifications::attach(&identifications, engine.clone(), adopt);
                         // The review grid's demo page: the mock album's
                         // frames over the sheet (`--page grid-demo`).
                         if grid_demo {
@@ -996,6 +997,7 @@ fn run() -> Result<(), String> {
                 watch_scans(&shell);
                 watch_again(&app, &shell);
                 settle_finish(&app, &shell);
+                screens::export::settle(&app);
                 state = shell.borrow_mut();
                 if app.global::<UpdateState>().get_confirm_needed()
                     && !app.global::<Shell>().get_sheet_confirm()

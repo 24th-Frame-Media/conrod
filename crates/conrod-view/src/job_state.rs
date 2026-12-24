@@ -14,6 +14,8 @@
 
 use std::collections::HashMap;
 
+use crate::engine_text::engine_text_str;
+use crate::health::{EXPORT, WRITE_AFTER_SCAN};
 use crate::i18n::{fmt_number, t};
 use crate::progress_words::{step_name, StepMode};
 use crate::scan_page::{share_percent, time_left};
@@ -183,7 +185,7 @@ impl OperationLive {
 
     /// Housekeeping that is not the album's job: nothing to show about it.
     fn quiet(&self) -> bool {
-        self.kind.starts_with("Filling thumbnails") || self.kind.starts_with("Writing metadata")
+        self.kind.starts_with("Filling thumbnails") || self.kind == WRITE_AFTER_SCAN
     }
 }
 
@@ -326,9 +328,15 @@ impl JobState {
     /// What the run is called: the operation's own name, else "Scanning".
     pub fn activity_word(&self) -> String {
         match &self.activity {
-            Some(Activity::Operation(kind)) => kind.clone(),
+            Some(Activity::Operation(kind)) => engine_text_str(kind),
             _ => t("Scanning", None, None),
         }
+    }
+
+    /// An export runs. It is over in moments and leaves the album as it is, so
+    /// where albums are sorted or counted by their state it does not show.
+    pub fn exporting(&self) -> bool {
+        matches!(&self.activity, Some(Activity::Operation(kind)) if kind == EXPORT)
     }
 
     /// "Scanning · 42%", "Paused · 42%", "Queued · #2"; the plain status word
@@ -493,7 +501,7 @@ pub fn derive(job: &Job, ctx: &JobContext) -> JobState {
 
 /// The album's resting status, from its stored row (or the run that just
 /// ended and that the row has not caught up with).
-fn base_status(job: &Job, ended: Option<&str>) -> JobStatus {
+pub(crate) fn base_status(job: &Job, ended: Option<&str>) -> JobStatus {
     if let Some(ended) = ended {
         return match ended {
             "done" => JobStatus::Done,
@@ -691,15 +699,33 @@ mod tests {
         assert_eq!(open_page(&state), "Review");
         assert_eq!(state.lock_reason(), "");
         // Housekeeping alone shows nothing.
-        let quiet = derive(
-            &job(8, "done", 5, 5),
-            &JobContext {
-                operations: operations_from_status(&["Filling thumbnails:8".into()], &[]),
-                ..JobContext::default()
-            },
-        );
-        assert_eq!(quiet.activity, None);
-        assert_eq!(quiet.status, JobStatus::Done);
+        for kind in ["Filling thumbnails", "Applying stars and picks"] {
+            let quiet = derive(
+                &job(8, "done", 5, 5),
+                &JobContext {
+                    operations: operations_from_status(&[format!("{kind}:8")], &[]),
+                    ..JobContext::default()
+                },
+            );
+            assert_eq!(quiet.activity, None, "{kind}");
+            assert_eq!(quiet.status, JobStatus::Done, "{kind}");
+        }
+    }
+
+    #[test]
+    fn an_export_is_seen_and_keeps_nobody_out() {
+        let ctx = JobContext {
+            operations: operations_from_status(
+                &["Writing metadata:7".into()],
+                &[task(2, "Writing metadata · album 7", "running", 4, 40)],
+            ),
+            ..JobContext::default()
+        };
+        let state = derive(&job(7, "done", 100, 100), &ctx);
+        assert!(state.exporting());
+        assert_eq!(state.chip_text(), "Exporting · 10%");
+        assert_eq!(state.step_line(), "Exporting · 4 of 40");
+        assert_eq!(open_page(&state), "Review");
     }
 
     #[test]

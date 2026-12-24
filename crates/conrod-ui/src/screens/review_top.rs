@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use conrod_view::album::{album_lanes, album_preset, album_setting};
 use conrod_view::album_tally::Tally;
-use conrod_view::apply::{apply_line, ApplyLineInput};
+use conrod_view::apply::files_line;
 use conrod_view::engine_text::engine_text_str;
 use conrod_view::i18n::{fmt_number, t, tn};
 use conrod_view::identify::identify_scope_of;
@@ -317,12 +317,16 @@ fn primary_of(state: &State) -> (Primary, String, String, bool) {
     (
         Primary::Export,
         t("Export", None, None),
-        t(
-            "Write stars, labels and {subject} details to XMP sidecars",
-            Some(&[("subject", t(subject.one, None, None))]),
-            None,
-        ),
+        export_hint(),
         true,
+    )
+}
+
+fn export_hint() -> String {
+    t(
+        "Put the stars, labels and keywords into the photos' files",
+        None,
+        None,
     )
 }
 
@@ -380,14 +384,9 @@ fn choice(
     row(kind, label, hint, "", checked, true, false, id)
 }
 
-/// The status line over the stepper's menu: what the marks have done to the
-/// files.
+/// The status line over the stepper's menu: when the files are written.
 fn step_status(state: &State) -> String {
-    apply_line(&ApplyLineInput {
-        auto_apply: album_flag(state, "auto_apply"),
-        status: Some(state.job.status.clone()),
-        pick_label: album_str(state, "pick_label"),
-    })
+    files_line(album_flag(state, "auto_apply") != Some(false))
 }
 
 /// Whether the album's job row lists this identify stage as one it does not
@@ -660,23 +659,7 @@ fn action_items(state: &State) -> Vec<ReviewMenuRow> {
     rows.push(item(
         "write",
         t("Export…", None, None),
-        t(
-            "Review what leaves Conrod, then write XMP sidecars",
-            None,
-            None,
-        ),
-        "",
-        true,
-        false,
-    ));
-    rows.push(item(
-        "dry_run",
-        t("Preview what would be written", None, None),
-        t(
-            "List what would be written without touching files on disk",
-            None,
-            None,
-        ),
+        export_hint(),
         "",
         true,
         false,
@@ -1382,8 +1365,8 @@ impl ReviewCtl {
                         crate::toast(
                             app,
                             &tn(
-                                "{n} subject accepted. Write XMP when you’re ready.",
-                                "{n} subjects accepted. Write XMP when you’re ready.",
+                                "{n} subject accepted. Export when you’re ready.",
+                                "{n} subjects accepted. Export when you’re ready.",
                                 accepted as f64,
                                 Some(&[("n", count(accepted))]),
                                 None,
@@ -1394,22 +1377,6 @@ impl ReviewCtl {
                 );
             }
             "write" => crate::open_sheet(app, "export"),
-            "dry_run" => self.ask(
-                app,
-                id,
-                move |api| api.write(album, true),
-                |app, _, _| {
-                    crate::toast(
-                        app,
-                        &t(
-                            "Checking what would be written. The activity menu lists it and no file is touched.",
-                            None,
-                            None,
-                        ),
-                        false,
-                    )
-                },
-            ),
             "shoot_settings" => crate::open_sheet(app, "shoot-settings"),
             "stats" => crate::open_sheet(app, "shoot-stats"),
             "lightroom_import" => crate::open_sheet(app, "lightroom-import"),
@@ -2128,7 +2095,7 @@ mod tests {
         assert_eq!(ui.get_open_menu(), "steps");
         // React's note is the menu's header, once, and not one of its rows.
         assert!(
-            ui.get_step_status().contains("applied to the files"),
+            ui.get_step_status().contains("written after each scan"),
             "{}",
             ui.get_step_status()
         );

@@ -24,6 +24,7 @@ use conrod_view::types::LightroomImport;
 use serde_json::json;
 use slint::ComponentHandle;
 
+use crate::bridge::adoption::Adoption;
 use crate::bridge::exec::Exec;
 use crate::bridge::EngineApi;
 use crate::screens::review_sheets;
@@ -74,11 +75,9 @@ pub fn install(app: &App) -> Rc<LightroomImportCtl> {
 /// Attach the running engine's command pool. A sheet that is already up (the
 /// `--sheet lightroom-import` demo) reads the bridge now; every later raise
 /// reads on open.
-pub fn attach(ctl: &Rc<LightroomImportCtl>, engine: Arc<dyn EngineApi>) {
+pub fn attach(ctl: &Rc<LightroomImportCtl>, engine: Arc<dyn EngineApi>, adopt: Option<&Adoption>) {
     if let Some(app) = ctl.app.upgrade() {
-        let boot = engine.call("bootstrap", json!({})).ok();
-        let jobs = review_sheets::jobs_of(boot.as_ref());
-        let (job, album) = review_sheets::album_of(&app, &jobs);
+        let (job, album) = review_sheets::album_of(&app, &review_sheets::jobs(&engine, adopt));
         ctl.job.set(job);
         *ctl.album.borrow_mut() = album;
         ctl.sync_album();
@@ -454,7 +453,7 @@ mod tests {
         let app = window();
         app.global::<Shell>().set_sheet_lightroom_import(true);
         let ctl = install(&app);
-        attach(&ctl, mock());
+        attach(&ctl, mock(), None);
         ctl
     }
 

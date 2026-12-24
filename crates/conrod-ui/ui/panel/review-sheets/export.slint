@@ -1,81 +1,248 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// The Export sheet (`--sheet export`), split lane L44b: everything React's
-// `ExportSheet.tsx:69-128` shows, over the kit's `Sheet`.
-//
-// `src/screens/export.rs` counts the album's keepers, rejects and undecided
-// frames through the ported `conrod_view::export` and `conrod_view::stacks`
-// (the sheet opens on the dry run off, as Review's `dryRunFirst={false}`),
-// sends the verdicts to the Lightroom bridge through
-// `conrod_view::lightroom`, and writes the XMP sidecars with the engine's
-// `write` when the footer is pressed. The tree only lays those strings out.
+// The Export sheet (`--sheet export`): each photo of the album as its file will
+// say it, those whose file changes first, where it goes, and what the programs
+// that read it do with it. The words are `conrod_view::export`'s;
+// `src/screens/export.rs` asks the engine for them and sends the write.
 
 import { Theme } from "../../theme.slint";
 import {
-    Button, ButtonKind, Checkbox, Icon, Sheet, TipArea,
+    Button, ButtonKind, EmptyState, Loading, ScrollPane, Segmented, Sheet, TipArea,
 } from "../../controls.slint";
 
-/// Everything the sheet draws and every action it raises.
+/// One photo of the list.
+export struct ExportRow {
+    id: int,
+    file: string,
+    /// The stars it has and those it does not, both empty for none.
+    lit: string,
+    unlit: string,
+    rejected: bool,
+    /// Another program's stars are in the file, and they stay.
+    stars-kept: bool,
+    label: string,
+    label-color: color,
+    label-kept: bool,
+    words: string,
+    /// Whether its file changes: "To write", "Up to date", or nothing while
+    /// that is not known.
+    standing: string,
+    changes: bool,
+    tip: string,
+    has-picture: bool,
+    picture: image,
+}
+
+/// A program that reads the files, and what it does with them.
+export struct ExportReader {
+    name: string,
+    line: string,
+}
+
 export global ExportState {
-    /// "Write what you decided about “{album}” next to the files…".
-    in-out property <string> lede: "";
-    /// "64 photos · 9 keepers · 5 rejected · 50 undecided".
-    in-out property <string> counts-line: "";
-    /// What the writer does with each kind of frame.
-    in-out property <string> rule-line: "";
+    in-out property <string> lede;
+    /// Which photos the list shows: "changes" or "all".
+    in-out property <string> view: "changes";
+    in-out property <[string]> view-labels;
+    in-out property <[ExportRow]> rows;
+    /// How many photos the album has, whatever the list shows. It is known
+    /// before anything else, so the sheet comes up as tall as it stays.
+    in-out property <int> total;
+    in-out property <length> list-y;
+    /// Whether the files take stars and colour labels at all.
+    in-out property <bool> stars: true;
+    in-out property <bool> labels: true;
+    in-out property <string> place;
+    in-out property <[ExportReader]> readers;
+    /// The files are being compared with what goes into them.
+    in-out property <bool> checking;
+    /// Why the engine could not say it.
+    in-out property <string> error;
+    in-out property <string> action: @tr("Export");
+    in-out property <bool> can-export;
 
-    /// The dry run: list what would be written and touch nothing.
-    in-out property <bool> dry-run: false;
-    /// The footer's primary: "Export" or "Check what would be written".
-    in-out property <string> confirm-label: @tr("Export");
-
-    /// A Lightroom send is in flight.
-    in-out property <bool> sending: false;
-    /// The send button's words: Send verdicts… / Sending… / Send again.
-    in-out property <string> send-label: @tr("Send verdicts to Lightroom");
-    /// The sent line, with the package path for its tip.
-    in-out property <string> sent-line: "";
-    in-out property <string> sent-path: "";
-    /// Why the last send failed; the engine's words through the lightroom
-    /// error line.
-    in-out property <string> send-error: "";
-
-    /// The last command the sheet sent the engine, for a test and the dev slot.
-    in-out property <string> last-command: "";
-
-    /// The sheet was raised: the counts are re-read.
     callback opened();
-    /// The sheet went down: a result still in flight is dropped.
     callback dismissed();
-    callback dry-run-toggled();
-    /// Send the verdicts to Lightroom.
-    callback send-to-lightroom();
-    /// Write the XMP sidecars (or check what would be written).
-    callback export-write();
+    callback view-picked(string);
+    /// Other rows came into view.
+    callback looked();
+    callback export-files();
+    /// Go to the settings that say what is written.
+    callback settings-asked();
     /// The sheet's focus ring stepped past its tail (1) or before its head (-1).
     callback stepped(int);
 }
 
-/// The sheet's section heading, with the hairline above it (React's
-/// `.export-subhead`).
-component SubHead inherits VerticalLayout {
-    in property <string> title;
-    spacing: Theme.space-2;
+/// Where each column of the list starts.
+global Columns {
+    out property <length> row: 44px;
+    out property <length> head: 30px;
+    out property <length> file: 74px;
+    out property <length> stars: self.file + 206px;
+    out property <length> label: self.stars + (ExportState.stars ? 92px : 0px);
+    out property <length> words: self.label + (ExportState.labels ? 96px : 0px);
+    /// The last one, at the right edge, while every photo is listed.
+    out property <length> standing: ExportState.view == "all" ? 84px : 0px;
+}
+
+component Cell inherits Text {
+    accessible-role: none;
+    height: 100%;
+    vertical-alignment: center;
+    font-size: Theme.font-xs;
+    color: Theme.text-secondary;
+    overflow: elide;
+}
+
+component PhotoRow inherits Rectangle {
+    in property <ExportRow> data;
+    accessible-role: list-item;
+    accessible-label: root.data.file;
+    accessible-description: root.data.words;
     Rectangle {
-        height: 1px;
-        background: Theme.border;
+        x: Theme.space-2;
+        y: (parent.height - self.height) / 2;
+        width: 54px;
+        height: 36px;
+        border-radius: Theme.radius-sm;
+        background: Theme.raised;
+        clip: true;
+        if root.data.has-picture: Image {
+            width: 100%;
+            height: 100%;
+            source: root.data.picture;
+            image-fit: cover;
+        }
     }
-    Text {
-        accessible-role: none;
-        text: root.title;
-        color: Theme.text-muted;
-        font-size: Theme.font-xs;
-        font-weight: Theme.weight-medium;
+    Cell {
+        x: Columns.file;
+        width: Columns.stars - self.x - Theme.space-3;
+        text: root.data.file;
+        color: Theme.text;
+        font-size: Theme.font-sm;
+    }
+    if ExportState.stars && root.data.rejected: Cell {
+        x: Columns.stars;
+        text: @tr("Rejected");
+        color: Theme.warn-red;
+        opacity: root.data.stars-kept ? 0.45 : 1;
+    }
+    if ExportState.stars && !root.data.rejected: Cell {
+        x: Columns.stars;
+        text: root.data.lit;
+        color: Theme.accent-text;
+        opacity: root.data.stars-kept ? 0.45 : 1;
+        Cell {
+            x: parent.preferred-width;
+            text: root.data.unlit;
+            color: Theme.text-muted.with-alpha(0.35);
+        }
+    }
+    if ExportState.labels && root.data.label != "": Rectangle {
+        x: Columns.label;
+        width: 90px;
+        opacity: root.data.label-kept ? 0.45 : 1;
+        Rectangle {
+            x: 0px;
+            y: (parent.height - self.height) / 2;
+            width: 8px;
+            height: 8px;
+            border-radius: 4px;
+            background: root.data.label-color;
+        }
+        Cell {
+            x: 8px + 6px;
+            width: parent.width - self.x;
+            text: root.data.label;
+        }
+    }
+    Cell {
+        x: Columns.words;
+        width: max(0px, root.width - self.x - Columns.standing - Theme.space-3);
+        text: root.data.words;
+    }
+    if Columns.standing > 0px: Cell {
+        x: root.width - Columns.standing;
+        width: Columns.standing;
+        text: root.data.standing;
+        color: root.data.changes ? Theme.text-secondary : Theme.text-dim;
+    }
+    TipArea {
+        words: root.data.tip;
     }
 }
 
-/// The Export sheet: the counts, what the writer does, the XMP destination,
-/// the dry run, and the Lightroom bridge send.
+component Head inherits Cell {
+    color: Theme.text-muted;
+}
+
+component PhotoList inherits Rectangle {
+    background: Theme.base;
+    border-width: 1px;
+    border-color: Theme.border;
+    border-radius: Theme.radius-md;
+    clip: true;
+    accessible-role: list;
+    accessible-label: @tr("Photos to export");
+    strip := Rectangle {
+        x: 1px;
+        y: 1px;
+        width: parent.width - 2px;
+        height: Columns.head;
+        background: Theme.surface;
+        Head { x: Columns.file; text: @tr("Photo"); }
+        if ExportState.stars: Head { x: Columns.stars; text: @tr("Stars"); }
+        if ExportState.labels: Head { x: Columns.label; text: @tr("Colour label"); }
+        Head { x: Columns.words; text: @tr("Keywords"); }
+        Rectangle {
+            y: parent.height - 1px;
+            width: 100%;
+            height: 1px;
+            background: Theme.border;
+        }
+    }
+    pane := ScrollPane {
+        /// Only what is in view is built: an album has thousands of photos.
+        property <int> first: max(0, floor(-self.content-y / Columns.row));
+        property <int> fits: ceil(self.visible-height / Columns.row) + 1;
+        x: 1px;
+        y: 1px + strip.height;
+        width: parent.width - 2px;
+        height: parent.height - self.y - 1px;
+        gutter: self.band-width;
+        content-width: self.visible-width;
+        content-height: ExportState.rows.length * Columns.row;
+        content-y <=> ExportState.list-y;
+        changed first => { ExportState.looked(); }
+        for i in pane.fits: slot := Rectangle {
+            property <int> at: pane.first + i;
+            x: 0px;
+            y: slot.at * Columns.row;
+            width: pane.content-width;
+            height: Columns.row;
+            if slot.at < ExportState.rows.length: PhotoRow {
+                data: ExportState.rows[slot.at];
+            }
+        }
+    }
+    if ExportState.rows.length == 0: Rectangle {
+        y: Columns.head;
+        height: parent.height - self.y;
+        Loading {
+            loading: ExportState.checking;
+            label: @tr("Comparing with the files…");
+        }
+        if !ExportState.checking: EmptyState {
+            icon: ExportState.error != "" ? @image-url("../../icons/triangle-alert.svg")
+                : ExportState.total > 0 ? @image-url("../../icons/check.svg")
+                : @image-url("../../icons/images.svg");
+            title: ExportState.error != "" ? "" : ExportState.total > 0 ? @tr("Every file is up to date")
+                : @tr("No photos to export yet");
+            text: ExportState.error;
+        }
+    }
+}
+
 export component ExportSheet inherits Rectangle {
     in-out property <bool> open: false;
     callback closed();
@@ -88,272 +255,70 @@ export component ExportSheet inherits Rectangle {
         else { ExportState.dismissed(); }
     }
 
-    sheet := Sheet {
+    Sheet {
         open <=> root.open;
-        // React: `ExportSheet`'s Sheet with `maxWidth: 560`.
-        sheet-width: 560px;
+        sheet-width: 840px;
         title: @tr("Export");
-        cancel-text: @tr("Cancel");
-        confirm-text: ExportState.confirm-label;
-        can-confirm: true;
-        confirmed => { ExportState.export-write(); }
+        // With nothing to export there is nothing to call off.
+        cancel-text: ExportState.checking || ExportState.can-export ? @tr("Cancel") : @tr("Close");
+        confirm-text: ExportState.action;
+        can-confirm: ExportState.can-export;
+        confirmed => { ExportState.export-files(); }
         closed => { root.closed(); }
         stepped(dir) => { ExportState.stepped(dir); }
 
-        // The lede: what leaves Conrod, next to which files.
         Text {
-            accessible-role: none;
             text: ExportState.lede;
-            color: Theme.text-muted;
+            color: Theme.text-secondary;
             font-size: Theme.font-sm;
-            wrap: word-wrap;
-            height: self.preferred-height;
+            overflow: elide;
         }
 
-        // The counts: what actually lands in the files.
-        Rectangle {
-            background: Theme.surface;
-            border-width: 1px;
-            border-color: Theme.border;
-            border-radius: Theme.radius-md;
-            height: counts.preferred-height + 2 * Theme.space-3;
-            counts := Text {
-                x: Theme.space-3;
-                y: Theme.space-3;
-                width: parent.width - 2 * Theme.space-3;
-                text: ExportState.counts-line;
-                color: Theme.text-dim;
-                font-size: Theme.font-xs;
-                font-family: Theme.font-mono;
-                wrap: word-wrap;
-                height: self.preferred-height;
+        HorizontalLayout {
+            padding-top: Theme.space-2;
+            spacing: Theme.space-3;
+            Segmented {
+                label: @tr("Photos shown");
+                options: ["changes", "all"];
+                labels: ExportState.view-labels;
+                current: ExportState.view;
+                picks: false;
+                selected(view) => { ExportState.view-picked(view); }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Button {
+                text: @tr("Change what is written");
+                kind: ButtonKind.ghost;
+                clicked => { ExportState.settings-asked(); }
             }
         }
 
-        // What the writer does with each kind of frame.
+        // As tall for the few that change as for them all, so the sheet does
+        // not jump from one to the other.
+        PhotoList {
+            height: min(Columns.head + 2px + clamp(ExportState.total, 4, 16) * Columns.row,
+                max(200px, root.height - 380px));
+        }
+
         Text {
-            accessible-role: none;
-            text: ExportState.rule-line;
+            text: ExportState.place;
             color: Theme.text-muted;
             font-size: Theme.font-xs;
             wrap: word-wrap;
-            height: self.preferred-height;
         }
-
-        // The one destination: XMP sidecars next to the originals. Fixed
-        // text slots: a wrapping text's preferred height is measured
-        // before its width settles and the card would come up short
-        // (global-stats TileCard).
-        Rectangle {
-            background: Theme.surface;
-            border-width: 1px;
-            border-color: Theme.border;
-            border-radius: Theme.radius-md;
-            height: dest-row.preferred-height + 2 * Theme.space-3;
-            dest-row := HorizontalLayout {
-                x: Theme.space-3;
-                y: Theme.space-3;
-                width: parent.width - 2 * Theme.space-3;
-                spacing: Theme.space-3;
-                alignment: start;
-                Rectangle {
-                    width: 28px;
-                    height: 28px;
-                    border-radius: Theme.radius-sm;
-                    background: Theme.hover;
-                    Icon {
-                        x: (parent.width - self.width) / 2;
-                        y: (parent.height - self.height) / 2;
-                        source: @image-url("../../icons/arrow-down-to-line.svg");
-                        tint: Theme.text-dim;
-                    }
-                }
-                dest := VerticalLayout {
-                    horizontal-stretch: 1;
-                    spacing: Theme.space-1;
-                    Text {
-                        accessible-role: none;
-                        height: 20px;
-                        text: @tr("XMP sidecars next to the originals");
-                        color: Theme.text;
-                        font-size: Theme.font-sm;
-                        font-weight: Theme.weight-medium;
-                        overflow: elide;
-                    }
-                    Text {
-                        accessible-role: none;
-                        height: 34px;
-                        text: @tr("Ratings, stars, keywords and subject details go into an .xmp file beside each photo. The originals are never moved, renamed or changed.");
-                        color: Theme.text-muted;
-                        font-size: Theme.font-xs;
-                        wrap: word-wrap;
-                    }
-                }
-            }
-        }
-
-        // The dry run: the checkbox and its sentence under it.
-        VerticalLayout {
-            spacing: Theme.space-1;
-            HorizontalLayout {
-                spacing: Theme.space-2;
-                alignment: start;
-                cross-axis-alignment: center;
-                Checkbox {
-                    label: @tr("Dry run");
-                    checked: ExportState.dry-run;
-                    follows: true;
-                    toggled => { ExportState.dry-run-toggled(); }
-                }
+        for reader in ExportState.readers: HorizontalLayout {
+            Text {
+                width: 76px;
+                text: reader.name;
+                color: Theme.text-secondary;
+                font-size: Theme.font-xs;
             }
             Text {
-                accessible-role: none;
-                x: 0;
-                width: parent.width;
-                text: @tr("List what would be written and touch nothing on disk.");
+                horizontal-stretch: 1;
+                text: reader.line;
                 color: Theme.text-muted;
                 font-size: Theme.font-xs;
                 wrap: word-wrap;
-                height: self.preferred-height;
-            }
-        }
-
-        // How Lightroom Classic reads the sidecars back. The menu paths are
-        // bold, as React's `<b>`s are (`ExportSheet.tsx:98`): segments in a
-        // wrapping flex row, one Text each, since Slint Text has no inline
-        // styles.
-        FlexboxLayout {
-            spacing: Theme.space-1;
-            flex-wrap: wrap;
-            Text {
-                accessible-role: none;
-                text: @tr("Lightroom Classic:");
-                color: Theme.text-muted;
-                font-size: Theme.font-xs;
-            }
-            Text {
-                accessible-role: none;
-                text: @tr("Import → Add");
-                color: Theme.text-muted;
-                font-size: Theme.font-xs;
-                font-weight: Theme.weight-semibold;
-            }
-            Text {
-                accessible-role: none;
-                text: @tr("on the folder for new photos, or");
-                color: Theme.text-muted;
-                font-size: Theme.font-xs;
-            }
-            Text {
-                accessible-role: none;
-                text: @tr("Metadata → Read Metadata from Files");
-                color: Theme.text-muted;
-                font-size: Theme.font-xs;
-                font-weight: Theme.weight-semibold;
-            }
-            Text {
-                accessible-role: none;
-                text: @tr("for ones already imported.");
-                color: Theme.text-muted;
-                font-size: Theme.font-xs;
-            }
-        }
-
-        // ── Lightroom: the bridge send ────────────────────────────────
-        SubHead { title: @tr("Lightroom"); }
-        Text {
-            accessible-role: none;
-            text: @tr("Stars, pick and reject flags, colour labels and Conrod keywords, written for the Conrod Bridge plugin.");
-            color: Theme.text-muted;
-            font-size: Theme.font-xs;
-            wrap: word-wrap;
-            height: self.preferred-height;
-        }
-        VerticalLayout {
-            spacing: Theme.space-2;
-            HorizontalLayout {
-                alignment: start;
-                Button {
-                    text: ExportState.send-label;
-                    kind: ButtonKind.secondary;
-                    enabled: !ExportState.sending;
-                    clicked => { ExportState.send-to-lightroom(); }
-                }
-            }
-            if ExportState.sent-line != "": HorizontalLayout {
-                spacing: Theme.space-2;
-                alignment: start;
-                cross-axis-alignment: center;
-                Rectangle {
-                    width: 32px;
-                    height: 22px;
-                    Icon {
-                        x: 0;
-                        y: (parent.height - self.height) / 2;
-                        icon-size: 14px;
-                        source: @image-url("../../icons/check.svg");
-                        tint: Theme.ok-green;
-                    }
-                    TipArea {
-                        width: 100%;
-                        height: 100%;
-                        words: ExportState.sent-path;
-                    }
-                }
-                Rectangle {
-                    horizontal-stretch: 1;
-                    height: sent-words.preferred-height;
-                    sent-words := Text {
-                        width: 100%;
-                        text: ExportState.sent-line;
-                        color: Theme.text;
-                        font-size: Theme.font-xs;
-                        font-family: Theme.font-mono;
-                        wrap: word-wrap;
-                        height: self.preferred-height;
-                    }
-                    TipArea {
-                        width: 100%;
-                        height: 100%;
-                        words: ExportState.sent-path;
-                    }
-                }
-            }
-            if ExportState.send-error != "": Rectangle {
-                height: error-words.preferred-height;
-                error-words := Text {
-                    width: 100%;
-                    text: ExportState.send-error;
-                    color: Theme.warn-red;
-                    font-size: Theme.font-xs;
-                    wrap: word-wrap;
-                    height: self.preferred-height;
-                }
-                TipArea {
-                    width: 100%;
-                    height: 100%;
-                    words: ExportState.send-error;
-                }
-            }
-            // The menu path is bold (`ExportSheet.tsx:118`), period plain.
-            FlexboxLayout {
-                spacing: Theme.space-1;
-                flex-wrap: wrap;
-                Text {
-                    accessible-role: none;
-                    text: @tr("The Conrod Bridge plugin applies them the next time Lightroom is open:");
-                    color: Theme.text-muted;
-                    font-size: Theme.font-xs;
-                }
-                // The period rides on the bold segment: a separate segment
-                // would take the flex gap and read as "Conrod .".
-                Text {
-                    accessible-role: none;
-                    text: @tr("Library → Plug-in Extras → Apply verdicts from Conrod.");
-                    color: Theme.text-muted;
-                    font-size: Theme.font-xs;
-                    font-weight: Theme.weight-semibold;
-                }
             }
         }
     }

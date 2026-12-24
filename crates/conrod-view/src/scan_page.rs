@@ -7,7 +7,8 @@
 use conrod_core::profile::ShootPreset;
 
 use crate::i18n::{fmt_number, t, tn};
-use crate::import_sheet::write_promise_for;
+use crate::album::album_setting;
+use crate::apply::files_line;
 use crate::job_state::{resume_stage_label, Activity, JobState, JobStatus};
 use crate::progress_words::{step_name, StepMode};
 use crate::scan_error::ScanFailure;
@@ -328,6 +329,11 @@ pub struct Header {
     pub held_step: Option<String>,
 }
 
+/// Whether an album's files are written after a scan.
+fn writes_itself(album: Option<&Job>) -> bool {
+    album_setting(album, "auto_apply", None).and_then(|on| on.as_bool()) != Some(false)
+}
+
 /// "35 of 60 photos": what a step counts.
 fn counted_words(id: &str, done: i64, total: i64) -> String {
     let words = if matches!(id, "identify:ocr" | "identify:vision") {
@@ -523,7 +529,7 @@ pub fn notice(
                     kind: "done",
                     line,
                     title: t("Ready to review", None, None),
-                    note: write_promise_for(album, None),
+                    note: files_line(writes_itself(album)),
                     acts: vec![review(true)],
                 };
             }

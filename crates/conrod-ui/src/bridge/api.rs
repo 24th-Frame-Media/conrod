@@ -210,8 +210,15 @@ impl Api {
         self.call("bulk_edit", Self::with(json!({ "ids": ids }), values))
     }
 
-    pub fn write(&self, job_id: i64, dry_run: bool) -> anyhow::Result<Value> {
-        self.call("write", json!({ "jobId": job_id, "dryRun": dry_run }))
+    /// Write what is decided about an album into its photos' files.
+    pub fn write(&self, job_id: i64) -> anyhow::Result<Value> {
+        self.call("write", json!({ "jobId": job_id }))
+    }
+
+    /// What `write` would put into each file. `compare` opens the files to say
+    /// which of them change; without it the answer is quick.
+    pub fn write_preview(&self, job_id: i64, compare: bool) -> anyhow::Result<Value> {
+        self.call("write_preview", json!({ "jobId": job_id, "compare": compare }))
     }
 
     pub fn cancel_operation(&self, key: &str) -> anyhow::Result<Value> {
@@ -730,6 +737,7 @@ mod tests {
         "openrouter_check",
         "openCodeCheck",
         "write",
+        "write_preview",
         "cancel_operation",
         "install_models",
         "remove_pack",
@@ -837,7 +845,8 @@ mod tests {
         }),
         ("openrouter_check", |api| api.open_router_check("")),
         ("openCodeCheck", |api| api.open_code_check("")),
-        ("write", |api| api.write(1, false)),
+        ("write", |api| api.write(1)),
+        ("write_preview", |api| api.write_preview(1, true)),
         ("cancel_operation", |api| api.cancel_operation("key")),
         ("install_models", |api| api.install_models(None)),
         ("remove_pack", |api| api.remove_pack("vehicles")),

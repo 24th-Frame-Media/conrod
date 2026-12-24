@@ -19,6 +19,7 @@ use serde_json::json;
 use slint::ComponentHandle;
 
 use super::stats_parts::{about, view};
+use crate::bridge::adoption::Adoption;
 use crate::bridge::exec::Exec;
 use crate::bridge::EngineApi;
 use crate::screens::{review, review_sheets};
@@ -66,11 +67,9 @@ pub fn install(app: &App) -> Rc<ShootStatsCtl> {
 /// Attach the running engine's command pool and the album it speaks of. A
 /// sheet that is already up (the `--sheet shoot-stats` demo) reads now;
 /// every later raise reads on open.
-pub fn attach(ctl: &Rc<ShootStatsCtl>, engine: Arc<dyn EngineApi>) {
+pub fn attach(ctl: &Rc<ShootStatsCtl>, engine: Arc<dyn EngineApi>, adopt: Option<&Adoption>) {
     if let Some(app) = ctl.app.upgrade() {
-        let boot = engine.call("bootstrap", json!({})).ok();
-        let jobs = review_sheets::jobs_of(boot.as_ref());
-        let (job, album) = review_sheets::album_of(&app, &jobs);
+        let (job, album) = review_sheets::album_of(&app, &review_sheets::jobs(&engine, adopt));
         ctl.job.set(job);
         *ctl.album.borrow_mut() = album;
     }
@@ -264,7 +263,7 @@ mod tests {
         let app = window();
         app.global::<crate::AppState>().set_page("review".into());
         let ctl = install(&app);
-        attach(&ctl, mock());
+        attach(&ctl, mock(), None);
         let state = app.global::<ShootStatsState>();
         assert!(!state.get_loading(), "a closed sheet reads nothing on attach");
 

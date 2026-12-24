@@ -650,6 +650,8 @@ pub enum Command {
     )]
     OpenCodeCheck(OpenCodeCheckArgs),
     Write(WriteArgs),
+    /// What that would put into each file. Touches no photo.
+    WritePreview(WritePreviewArgs),
     CancelOperation(KeyArgs),
     /// Install missing models. Empty `ids` = everything missing (the Setup
     /// card's button); named ids install exactly those assets (a card row's
@@ -1339,4 +1341,14 @@ pub struct WriteArgs {
     pub dry_run: bool,
     #[serde(default)]
     pub embed_in_raw: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WritePreviewArgs {
+    #[serde(deserialize_with = "positive")]
+    pub job_id: i64,
+    /// Look into the files as well, for what a write would change in them.
+    #[serde(default = "yes")]
+    pub compare: bool,
 }

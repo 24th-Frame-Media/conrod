@@ -29,7 +29,8 @@ use slint::{ComponentHandle, Model};
 
 use conrod_view::activity_error::{folder_of, job_id_of_task, split_write_failure, ActivityTask};
 use conrod_view::engine_text::engine_text_str;
-use conrod_view::health::{health_status, is_file_write_failure, is_per_file_failure, model_groups, model_word, work_label, HealthStatus};
+use conrod_view::export::outcome;
+use conrod_view::health::{health_status, is_file_write, is_file_write_failure, is_per_file_failure, model_groups, model_word, work_label, HealthStatus};
 use conrod_view::i18n::{fmt_number, t, tn};
 use conrod_view::job_state::{derive, primary, Activity, JobContext, JobState, JobStatus};
 use conrod_view::scan_page::time_left;
@@ -430,13 +431,13 @@ impl Ctl {
         let matched = matched_ops(&shown, &operations);
         let mut running_rows: Vec<ActivityTaskRow> = shown
             .iter()
-            .map(|task| task_row(task, matched_op_for(task, &operations), &jobs, app))
+            .map(|task| task_row(task, matched_op_for(task, &operations), &jobs))
             .collect();
         for op in &operations {
             if !matched.contains(op) && !folded.iter().any(|(_, key)| key == op) {
                 running_rows.push(ActivityTaskRow {
                     id: 0,
-                    label: clean_op_label(op).into(),
+                    label: op_name(op, &jobs).into(),
                     state: "running".into(),
                     detail: "".into(),
                     meta: "".into(),
@@ -463,7 +464,8 @@ impl Ctl {
                 if matches!(
                     state.status,
                     JobStatus::Running | JobStatus::Paused | JobStatus::Queued
-                ) {
+                ) && !state.exporting()
+                {
                     session.insert(state.id);
                 }
             }
@@ -659,6 +661,24 @@ fn clean_op_label(key: &str) -> String {
         .unwrap_or_else(|| key.to_string())
 }
 
+/// What a piece of work is called, with its album's name for its number.
+fn named(label: &str, jobs: &[Job]) -> String {
+    let work = engine_text_str(&work_label(label));
+    let id = job_id_of_task(Some(&ActivityTask::new(label)));
+    match jobs.iter().find(|job| Some(job.id) == id && !job.label.is_empty()) {
+        Some(job) => format!("{work} · {}", job.label),
+        None => work,
+    }
+}
+
+fn op_name(key: &str, jobs: &[Job]) -> String {
+    let kind = clean_op_label(key);
+    match key[kind.len()..].strip_prefix(':') {
+        Some(album) => named(&format!("{kind} · album {album}"), jobs),
+        None => engine_text_str(&kind),
+    }
+}
+
 fn is_scan_task(task: &Task, active_job: i32, jobs: &[Job]) -> bool {
     let Some(job) = jobs.iter().find(|job| job.id == active_job as i64) else {
         return false;
@@ -759,7 +779,7 @@ fn task_meta(task: &Task) -> String {
     parts.join(" · ")
 }
 
-fn task_row(task: &Task, op: Option<String>, _jobs: &[Job], _app: &App) -> ActivityTaskRow {
+fn task_row(task: &Task, op: Option<String>, jobs: &[Job]) -> ActivityTaskRow {
     let percent = if task.total > 0 {
         ((task.done.max(0) * 100) / task.total).clamp(0, 100) as i32
     } else {
@@ -767,7 +787,7 @@ fn task_row(task: &Task, op: Option<String>, _jobs: &[Job], _app: &App) -> Activ
     };
     ActivityTaskRow {
         id: task.id as i32,
-        label: engine_text_str(&work_label(&task.label)).into(),
+        label: named(&task.label, jobs).into(),
         state: task.state.clone().into(),
         detail: task.detail.clone().into(),
         meta: task_meta(task).into(),
@@ -793,32 +813,17 @@ fn read_failures(job: Option<&Job>, scan_sample: Option<&str>) -> Option<(i64, S
 }
 
 fn finished_row(task: &Task, jobs: &[Job]) -> ActivityTaskRow {
-    let failure = if is_file_write_failure(task) {
-        split_write_failure(task.error.as_deref().or(Some(&task.detail)))
-    } else {
-        split_write_failure(None)
-    };
-    let folder = if failure.path.is_empty() {
-        String::new()
-    } else {
-        folder_of(Some(&failure.path))
-    };
-    let mut meta = if let Some(error) = &task.error {
-        if !error.is_empty() {
-            engine_text_str(error)
-        } else if !task.detail.is_empty() {
-            engine_text_str(&task.detail)
-        } else if task.total > 0 {
-            format_task_progress(task, true)
-        } else {
-            String::new()
-        }
-    } else if !task.detail.is_empty() {
-        engine_text_str(&task.detail)
-    } else if task.total > 0 {
-        format_task_progress(task, true)
+    let folder = if is_file_write_failure(task) {
+        folder_of(Some(&split_write_failure(task.error.as_deref()).path))
     } else {
         String::new()
+    };
+    let mut meta = match task.error.as_deref().filter(|error| !error.is_empty()) {
+        _ if is_file_write(task) => outcome(task).0,
+        Some(error) => engine_text_str(error),
+        None if !task.detail.is_empty() => engine_text_str(&task.detail),
+        None if task.total > 0 => format_task_progress(task, true),
+        None => String::new(),
     };
     if task.state == "failed" && task.error.as_deref().unwrap_or("").is_empty() && task.detail.is_empty() {
         let id = job_id_of_task(Some(&ActivityTask::new(&task.label)));
@@ -839,7 +844,7 @@ fn finished_row(task: &Task, jobs: &[Job]) -> ActivityTaskRow {
     }
     ActivityTaskRow {
         id: task.id as i32,
-        label: engine_text_str(&task.label).into(),
+        label: named(&task.label, jobs).into(),
         state: task.state.clone().into(),
         detail: task.detail.clone().into(),
         meta: meta.into(),
@@ -986,10 +991,15 @@ fn job_rows(
     recent.sort_by(|a, b| created(b.id).total_cmp(&created(a.id)));
     recent.truncate(RECENT_ALBUMS);
 
-    let finished_writes: Vec<&Task> = tasks
-        .iter()
-        .filter(|task| task.state != "running" && task.state != "paused" && is_file_write_failure(task))
-        .collect();
+    // How the last write of an album's files went: one that failed is not held
+    // against the next.
+    let last_write = |album: i64| {
+        tasks
+            .iter()
+            .filter(|task| is_file_write(task) && task.state != "running" && task.state != "paused")
+            .filter(|task| job_id_of_task(Some(&ActivityTask::new(&task.label))) == Some(album))
+            .max_by_key(|task| task.id)
+    };
     let ordered = now
         .into_iter()
         .map(|state| ("now", state))
@@ -999,13 +1009,8 @@ fn job_rows(
         .map(|(section, state)| {
             let job = jobs.iter().find(|job| job.id == state.id);
             let running = is_now(state);
-            let failed_write = if running {
-                None
-            } else {
-                finished_writes.iter().find(|task| {
-                    job_id_of_task(Some(&ActivityTask::new(&task.label))) == Some(state.id)
-                })
-            };
+            let failed_write = last_write(state.id)
+                .filter(|task| !running && task.state == "failed");
             let show_failed = failed_write.is_some()
                 && matches!(state.status, JobStatus::Done | JobStatus::DoneErrors);
             let (chip_word, tone) = if show_failed {
@@ -1020,10 +1025,7 @@ fn job_rows(
             };
             let mut meta_parts: Vec<String> = Vec::new();
             if let Some(task) = failed_write.filter(|_| show_failed) {
-                let reason = split_write_failure(task.error.as_deref().or(Some(&task.detail))).reason;
-                if !reason.is_empty() {
-                    meta_parts.push(engine_text_str(&reason));
-                }
+                meta_parts.push(outcome(task).0);
             }
             let scan_sample = if status.get_has_scan()
                 && status.get_scan().job as i64 == state.id
@@ -1175,7 +1177,7 @@ mod tests {
         assert_eq!(cancel.label, "Identifying");
         let finished = shell.get_activity_finished().row_data(0).unwrap();
         assert_eq!(finished.folder, "/photos");
-        assert_eq!(finished.meta, "/photos/DSC_9.CR3: Permission denied");
+        assert_eq!(finished.meta, "0 files written, one could not be: Permission denied");
         assert!(shell.get_activity_label().contains("Scanning") || shell.get_activity_tone() == "busy");
         // Opening the panel draws its controls by name, the scan's own even
         // before its album's row is read.

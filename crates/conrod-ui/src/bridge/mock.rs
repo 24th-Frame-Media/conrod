@@ -14,7 +14,7 @@
 //! feed, and rebuilds the four live snapshots the pump reads. Nothing here
 //! touches the real engine or the database.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -25,6 +25,7 @@ use conrod_core::progress::{
 };
 use conrod_core::settings::Settings;
 use conrod_core::user_profile::UserProfile;
+use conrod_engine::{metadata, verdict};
 use conrod_view::review_types::{ReviewDetection, ReviewFrame, ReviewPayload};
 use conrod_view::types::{IdentifyItem, IdentifyLive};
 use serde_json::{json, Map, Value};
@@ -194,6 +195,8 @@ struct Db {
     settings: Value,
     identify_vram: Option<Value>,
     identify_skipped: bool,
+    /// The exports of this run, as the finished tasks they left.
+    exports: Vec<Value>,
 }
 
 /// `mockSizes`'s per-model facts, in whole bytes: the engine sends counts, not
@@ -486,6 +489,7 @@ fn make_db(frames: usize, images: &Library, os: &str) -> Db {
         settings: mock_settings(),
         identify_vram: None,
         identify_skipped: false,
+        exports: Vec::new(),
     }
 }
 
@@ -2081,11 +2085,13 @@ fn status_value(db: &Db, ingest: Option<&Ingest>, updates: &Value) -> Value {
             "modelUpdates": waiting,
         });
     }
+    let mut tasks = vec![json!({
+        "id": 1, "label": "Identify Challenge Bathurst", "detail": "Done", "state": "done",
+        "done": 300, "total": 300, "eta": null, "error": null,
+    })];
+    tasks.extend(db.exports.iter().cloned());
     json!({
-        "tasks": [{
-            "id": 1, "label": "Identify Challenge Bathurst", "detail": "Done", "state": "done",
-            "done": 300, "total": 300, "eta": null, "error": null,
-        }],
+        "tasks": tasks,
         "log": ["12:02:11 scan finished", "12:04:40 identified 300 subjects"],
         "activeJob": null,
         "operations": [],
@@ -2238,6 +2244,66 @@ impl Mock {
             detections,
             taste_head: false,
         }
+    }
+
+    /// What an export puts into each file, by the engine's own rule. The files
+    /// of every third photo are behind until one has run.
+    fn write_preview(&self, job: i64, compare: bool) -> Value {
+        let payload = self.review_payload(job);
+        let (settings, written) = {
+            let inner = self.lock_inner();
+            let settings: Settings =
+                serde_json::from_value(inner.db.settings.clone()).unwrap_or_default();
+            (settings, !inner.db.exports.is_empty())
+        };
+        let mut subjects: HashMap<i64, Vec<ReviewDetection>> = HashMap::new();
+        for detection in payload.detections {
+            subjects.entry(detection.image_id).or_default().push(detection);
+        }
+        let verdicts = verdict::verdicts(&payload.frames, &subjects);
+        let mut changed = 0;
+        let photos: Vec<Value> = payload
+            .frames
+            .iter()
+            .zip(verdicts)
+            .map(|(frame, verdict)| {
+                let stars = Some(verdict::frame_stars(frame)).filter(|stars| *stars > 0);
+                let change = !written && frame.id % 3 == 0;
+                changed += i64::from(change);
+                let read = subjects.get(&frame.id).and_then(|own| own.first());
+                let attributes: Value = read
+                    .and_then(|own| own.attributes.as_deref())
+                    .and_then(|text| serde_json::from_str(text).ok())
+                    .unwrap_or(Value::Null);
+                let mut keywords: Vec<String> = ["make", "model", "team"]
+                    .iter()
+                    .filter_map(|key| attributes[*key].as_str())
+                    .filter(|word| !word.is_empty())
+                    .map(str::to_string)
+                    .collect();
+                keywords.extend(read.and_then(|own| own.number.clone()));
+                if verdict == verdict::Verdict::Keeper {
+                    keywords.push("Pick".into());
+                }
+                json!({
+                    "id": frame.id,
+                    "name": frame.path.rsplit(['/', '\\']).next(),
+                    "thumb": frame.thumb_path,
+                    "verdict": verdict,
+                    "stars": stars.filter(|_| verdict != verdict::Verdict::Rejected),
+                    "label": metadata::label_for(verdict, stars, &settings),
+                    "keywords": keywords,
+                    "caption": null,
+                    "change": compare.then_some(change),
+                    "keeps": [],
+                })
+            })
+            .collect();
+        json!({
+            "photos": photos, "changed": compare.then_some(changed), "beside": payload.frames.len(),
+            "stars": settings.write_rating, "label": settings.write_label,
+            "caption": settings.write_caption,
+        })
     }
 
     /// `localRows()`: the local model rows, shaped like `models_status`.
@@ -2467,6 +2533,13 @@ impl EngineApi for Mock {
         ) {
             slow("CONROD_MOCK_SLOW_CALL_MS");
         }
+        if action == "write_preview" {
+            let compare = args["compare"].as_bool().unwrap_or(true);
+            if compare {
+                slow("CONROD_MOCK_SLOW_CALL_MS");
+            }
+            return Ok(self.write_preview(get_i64(&args, "jobId"), compare));
+        }
         let mut inner = self.lock_inner();
         let os = inner.os;
         let a = args;
@@ -2652,6 +2725,19 @@ impl EngineApi for Mock {
                 },
             }),
             "open_in_greycard" => json!({ "ok": true }),
+            "write" => {
+                let job = get_i64(&a, "jobId");
+                let files = inner.db.frames.iter().filter(|f| get_i64(f, "id") % 3 == 0).count();
+                let files = if inner.db.exports.is_empty() { files } else { 0 };
+                let total = inner.db.frames.len();
+                let id = 100 + inner.db.exports.len();
+                inner.db.exports.push(json!({
+                    "id": id, "label": format!("Writing metadata · album {job}"),
+                    "detail": format!("{files} of {total} files written"),
+                    "state": "done", "done": total, "total": total, "eta": null, "error": null,
+                }));
+                json!({ "operation": format!("Writing metadata:{job}"), "task": id })
+            }
             "rename_job" => {
                 if let Some(at) = position(&inner.db.jobs, "id", get_i64(&a, "jobId")) {
                     let label = a["label"]

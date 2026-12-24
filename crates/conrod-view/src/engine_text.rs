@@ -21,7 +21,7 @@ use std::sync::OnceLock;
 
 use regex::{Captures, Regex};
 
-use crate::i18n::{t, tn};
+use crate::i18n::{fmt_number, t, tn};
 
 /// Fixed engine phrases, each translated when it is asked for, not at import.
 const EXACT: &[&str] = &[
@@ -47,7 +47,7 @@ const EXACT: &[&str] = &[
     "Resetting album",
     "Resetting library",
     "Clearing cache",
-    "Sending verdicts to Lightroom",
+    "Updating Greycard",
     "Showing finished bursts",
     "Scoring taste",
     "Measuring",
@@ -304,10 +304,9 @@ const RULES: &[Rule] = &[
         ))
     }),
     (r"^(.+) · album ([0-9]+)$", |c| {
-        let kind = exact(&c[1]).unwrap_or_else(|| c[1].to_string());
         Some(tv(
             "{kind} · album {album}",
-            &[("kind", kind), ("album", c[2].to_string())],
+            &[("kind", engine_text(Some(&c[1]))), ("album", c[2].to_string())],
         ))
     }),
     (r"^Culling \((.+), (.+)\)$", |c| {
@@ -327,6 +326,26 @@ const RULES: &[Rule] = &[
         ))
     }),
     // Phrases the interface has its own words for.
+    (r"^Writing metadata$", |_| Some(t("Exporting", None, None))),
+    (r"^([0-9]+) of [0-9]+ files written$", |c| {
+        Some(tn(
+            "{n} file written",
+            "{n} files written",
+            count(&c[1]),
+            Some(&[("n", fmt_number(count(&c[1])))]),
+            None,
+        ))
+    }),
+    (r"^This album already has a background operation$", |_| {
+        Some(t(
+            "Something else still runs on this album. Try again when it is done",
+            None,
+            None,
+        ))
+    }),
+    (r"^Finish or stop scanning this album before writing metadata$", |_| {
+        Some(t("Finish or stop the scan of this album first", None, None))
+    }),
     (r"^Clearing automatic culls$", |_| {
         Some(t("Taking back Conrod's rejects", None, None))
     }),
@@ -778,7 +797,7 @@ mod tests {
             "Grouping album",
             "Removing album from library",
             "Resetting identifications",
-            "Sending verdicts to Lightroom",
+            "Updating Greycard",
             "Showing finished bursts",
             "Scoring taste",
             "Measuring",

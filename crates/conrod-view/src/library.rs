@@ -7,7 +7,7 @@
 
 use crate::format;
 use crate::i18n::t;
-use crate::job_state::{derive, queued_text, JobState, JobStatus};
+use crate::job_state::{base_status, derive, queued_text, JobState, JobStatus};
 pub use crate::job_state::JobContext;
 use crate::types::Job;
 
@@ -297,7 +297,12 @@ fn bucket_of(job: &Job, state: &JobState) -> &'static str {
     if job.total == 0 {
         return "empty";
     }
-    match state.status {
+    let status = if state.exporting() {
+        base_status(job, None)
+    } else {
+        state.status
+    };
+    match status {
         JobStatus::Running | JobStatus::Paused => "scanning",
         JobStatus::Queued => "queued",
         JobStatus::Error => "error",
@@ -1185,6 +1190,26 @@ mod tests {
                 ..CardOptions::default()
             },
         );
+        // An export is over in a moment: the card stays where and what it was.
+        let export = card_view(
+            &done(),
+            &CardOptions {
+                ctx: JobContext {
+                    operations: vec![OperationLive {
+                        key: "Writing metadata:1".into(),
+                        kind: "Writing metadata".into(),
+                        job: 1,
+                        ..OperationLive::default()
+                    }],
+                    ..JobContext::default()
+                },
+                ..CardOptions::default()
+            },
+        );
+        assert!(!export.bar);
+        let resting = card_view(&done(), &CardOptions::default());
+        let percent = export.percent;
+        assert_eq!(export, CardView { percent, ..resting });
         assert_eq!(rescan.bucket, "scanning");
         assert_eq!(rescan.chip.text, "Rescanning · 12%");
         assert_eq!(rescan.primary.label, "View progress");

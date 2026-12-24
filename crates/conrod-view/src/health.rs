@@ -5,6 +5,7 @@
 //!
 //! Port of `frontend/src/lib/health.mjs`.
 
+use crate::engine_text::engine_text_str;
 use crate::i18n::t;
 use crate::types::{ModelInfo, Task};
 
@@ -149,15 +150,20 @@ fn strip_album_suffix(label: &str) -> String {
     chars[..cut].iter().collect()
 }
 
-const FILE_WRITE_TASK_1: &str = "Writing metadata";
-const FILE_WRITE_TASK_2: &str = "Applying stars and picks";
+/// The write of an album's files that somebody asked for.
+pub const EXPORT: &str = "Writing metadata";
+/// The one that follows a scan by itself.
+pub const WRITE_AFTER_SCAN: &str = "Applying stars and picks";
+
+/// A write of an album's files, whoever asked for it.
+pub fn is_file_write(task: &Task) -> bool {
+    starts_with_word(&task.label, EXPORT) || starts_with_word(&task.label, WRITE_AFTER_SCAN)
+}
 
 /// A failed per-file write task: stars or a label for one frame could not be
 /// written.
 pub fn is_file_write_failure(task: &Task) -> bool {
-    task.state == "failed"
-        && (starts_with_word(&task.label, FILE_WRITE_TASK_1)
-            || starts_with_word(&task.label, FILE_WRITE_TASK_2))
+    task.state == "failed" && is_file_write(task)
 }
 
 /// A per-file failure belongs to its album: an unreadable photo or a failed XMP
@@ -214,7 +220,7 @@ pub fn health_status(tasks: Option<&[Task]>, models: Option<&[ModelInfo]>) -> He
             label: if paused {
                 t("Paused", None, None)
             } else {
-                work_label(&active.label)
+                engine_text_str(&work_label(&active.label))
             },
             detail: if !active.detail.is_empty() {
                 active.detail.clone()

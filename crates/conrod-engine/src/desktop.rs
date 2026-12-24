@@ -1324,6 +1324,7 @@ impl Desktop {
                 };
                 crate::metadata::write(self, a.job_id, order)
             }
+            Command::WritePreview(a) => crate::metadata::preview(self, a.job_id, a.compare),
             Command::CancelOperation(k) => {
                 if let Some(flag) = lock(&self.operations).get(&k.key) {
                     flag.store(true, Ordering::Relaxed);
