@@ -263,6 +263,7 @@ export component IdentificationsSheet inherits Rectangle {
         // shell slot already carried.
         sheet-width: 720px;
         title: @tr("Identifications");
+        filling: IdentificationsState.loading && IdentificationsState.rows.length == 0;
         closed => { root.closed(); }
         stepped(dir) => { IdentificationsState.stepped(dir); }
 

@@ -4098,6 +4098,7 @@ export component Sheet inherits Rectangle {
     /// with the body (React's `.import-foot` note) and never pushes the
     /// buttons off, so one line, elided.
     in property <string> foot-note;
+    property <bool> has-footer: root.confirm-text != "" || root.cancel-text != "" || root.foot-note != "";
     /// The body's scroll offset, 0 at the top and negative towards its end.
     /// A host opens a long sheet at its end by driving it down; the ScrollPane
     /// clamps it to the body's own length.
@@ -4148,6 +4149,7 @@ export component Sheet inherits Rectangle {
     // hotkey is dead until something is clicked.
     changed visible => {
         root.seat = -1px;
+        root.waited = false;
         if (root.visible && root.open && !root.inline) {
             root.retake-keys();
         } else if (!root.visible && root.was-up) {
@@ -4161,8 +4163,15 @@ export component Sheet inherits Rectangle {
     /// A sheet already laid below the strip (a page's own dialog) has nothing
     /// left to clear.
     property <length> top: root.inline ? 0px : max(0px, Theme.titlebar-height - root.absolute-position.y);
-    /// What the sheet shows is still on its way.
+    /// What the sheet shows is still on its way. Its plate waits a moment for
+    /// it, rather than come up small and grow at once.
     in property <bool> filling: false;
+    property <bool> waited: false;
+    Timer {
+        interval: 250ms;
+        running: root.visible && root.open && root.filling && !root.waited;
+        triggered => { root.waited = true; }
+    }
     // The plate comes up in the middle and keeps its top edge from then on, so
     // a part that folds out grows downwards and what was pressed stays under
     // the pointer. It gives way only to stay clear of the window's foot.
@@ -4208,6 +4217,7 @@ export component Sheet inherits Rectangle {
     panel := Rectangle {
         accessible-role: groupbox;
         accessible-label: root.title;
+        opacity: root.filling && !root.waited && !root.inline ? 0 : 1;
         x: root.inline ? Theme.space-1 : (root.width - self.width) / 2;
         y: root.inline ? Theme.space-1
             : root.top + max(Theme.space-5, root.seat < 0px ? (root.room - self.height) / 2
@@ -4309,12 +4319,12 @@ export component Sheet inherits Rectangle {
                     // as wide as the footer under it.
                     padding-left: Theme.space-5;
                     padding-right: Theme.space-5;
-                    padding-bottom: Theme.space-2;
+                    padding-bottom: root.has-footer ? Theme.space-2 : Theme.space-5;
                     spacing: Theme.space-2;
                     @children
                 }
             }
-            if root.confirm-text != "" || root.cancel-text != "" || root.foot-note != "": footer := HorizontalLayout {
+            if root.has-footer: footer := HorizontalLayout {
                 padding: Theme.space-5;
                 padding-top: Theme.space-2;
                 spacing: Theme.space-2;
