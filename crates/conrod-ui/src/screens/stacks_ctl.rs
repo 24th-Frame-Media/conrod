@@ -103,7 +103,7 @@ type LayoutKey = (u32, i32, i32, u32, u32);
 pub struct Wall {
     pub frames: Rc<Vec<ReviewFrame>>,
     pub stacks: Rc<Vec<Stack>>,
-    pub facts: HashMap<i64, ReviewFrameFacts>,
+    pub facts: Rc<HashMap<i64, ReviewFrameFacts>>,
     pub rows: HashMap<i64, Row>,
     /// The car of each burst ([`review::cars_of_bursts`]).
     pub cars: Rc<HashMap<String, Car>>,
@@ -113,7 +113,7 @@ pub struct Wall {
 pub struct StacksCtl {
     app: slint::Weak<App>,
     frames: RefCell<Rc<Vec<ReviewFrame>>>,
-    facts: RefCell<HashMap<i64, ReviewFrameFacts>>,
+    facts: RefCell<Rc<HashMap<i64, ReviewFrameFacts>>>,
     cars: RefCell<Rc<HashMap<String, Car>>>,
     stacks: RefCell<Rc<Vec<Stack>>>,
     /// The same stacks as ids, for `conrod_view::navigation`.
@@ -231,7 +231,7 @@ impl StacksCtl {
             app: app.as_weak(),
             cars: RefCell::new(Rc::new(review::cars_of_bursts(&frames, &facts))),
             frames: RefCell::new(Rc::new(frames)),
-            facts: RefCell::new(facts),
+            facts: RefCell::new(Rc::new(facts)),
             stacks: RefCell::new(Rc::new(burst_stacks)),
             nav: RefCell::new(nav),
             keepers: RefCell::new(keepers),
@@ -1823,6 +1823,7 @@ impl StacksCtl {
     /// The facts map follows the frames' own picks and rejects.
     fn sync_facts(&self) {
         let mut facts = self.facts.borrow_mut();
+        let facts = Rc::make_mut(&mut facts);
         let frames = self.frames.borrow();
         for frame in frames.iter() {
             if let Some(fact) = facts.get_mut(&frame.id) {
@@ -1885,6 +1886,12 @@ impl StacksCtl {
         self.min_w.set(min_w);
         self.layout.borrow_mut().take();
         self.settle_on(anchor);
+    }
+
+    /// Let go of the album's facts just before Review marks a photo, so that it
+    /// need not copy them all to change one. [`Self::reload`] brings them back.
+    pub fn let_go(&self) {
+        self.facts.take();
     }
 
     /// Replace what the wall shows (a filter, a mark). The selection follows
@@ -2086,7 +2093,7 @@ mod tests {
             cars: Rc::new(review::cars_of_bursts(&review.frames, &facts)),
             rows: rows.into_iter().map(|row| (row.id, row)).collect(),
             frames: Rc::new(review.frames),
-            facts,
+            facts: Rc::new(facts),
         };
         ctl.reload(wall, keep);
     }

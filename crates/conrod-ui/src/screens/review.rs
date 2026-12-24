@@ -244,7 +244,8 @@ struct Model {
     /// The stamp (`poll::stamp_of`) of `review` as the engine last sent it,
     /// or `None` once anything here has changed it or it came another way.
     stamp: Option<u64>,
-    facts: HashMap<i64, ReviewFrameFacts>,
+    /// Shared with the wall, which lets go of it before a mark.
+    facts: Rc<HashMap<i64, ReviewFrameFacts>>,
     keepers: HashSet<i64>,
     /// The car of each burst that has one.
     cars: Rc<HashMap<String, review::Car>>,
@@ -320,7 +321,7 @@ impl Model {
             review,
             version: 0,
             shown: RefCell::new(None),
-            facts: HashMap::new(),
+            facts: Rc::default(),
             keepers: HashSet::new(),
             cars: Rc::default(),
             has_dupes: false,
@@ -364,7 +365,7 @@ impl Model {
     /// came with it, so only facets and rows are built here.
     fn rebuild_with(&mut self, facts: HashMap<i64, ReviewFrameFacts>, keepers: HashSet<i64>) {
         self.version += 1;
-        self.facts = facts;
+        self.facts = Rc::new(facts);
         self.keepers = keepers;
         self.cars = Rc::new(review::cars_of_bursts(&self.review.frames, &self.facts));
         self.has_dupes = stacks::has_dupes(&self.review.frames);
@@ -384,8 +385,8 @@ impl Model {
     }
 
     /// Refresh the derived state after marking `ids`: only those frames'
-    /// facts are recomputed, then keepers, facets and rows follow. Avoids a
-    /// full-album fact pass on every P, X or star press.
+    /// facts are recomputed, then the keepers, and the rows of their bursts. A
+    /// mark changes nothing the facets count, so those stay.
     fn rebuild_marks(&mut self, ids: &[i64]) {
         let mut burst_sizes: HashMap<i64, usize> = HashMap::new();
         for id in ids {
@@ -411,13 +412,35 @@ impl Model {
                 .filter(|detection| detection.image_id == *id)
                 .cloned()
                 .collect();
-            self.facts
+            Rc::make_mut(&mut self.facts)
                 .insert(*id, review::facts_for_frame(frame, &dets, size));
         }
         self.version += 1;
         self.keepers = stacks::keeper_ids(&self.review.frames, &self.facts);
-        self.facets = review::build_facets(&self.review.frames, &self.facts);
-        self.rebuild_rows();
+        let marked: HashSet<i64> = ids.iter().copied().collect();
+        let bursts: HashSet<i64> = self
+            .review
+            .frames
+            .iter()
+            .filter(|frame| marked.contains(&frame.id))
+            .filter_map(|frame| frame.burst_key)
+            .collect();
+        let touched = Review {
+            frames: self
+                .review
+                .frames
+                .iter()
+                .filter(|frame| {
+                    marked.contains(&frame.id)
+                        || frame.burst_key.is_some_and(|key| bursts.contains(&key))
+                })
+                .cloned()
+                .collect(),
+            ..Review::default()
+        };
+        let rows =
+            rows::from_review_with_facts_and_palette(&touched, &self.facts, self.label_palette);
+        self.rows.extend(rows.into_iter().map(|row| (row.id, row)));
     }
 
     fn apply_loaded(
@@ -1651,6 +1674,9 @@ impl ReviewCtl {
             for change in &changes {
                 model.patch(change);
             }
+            if let Some(stacks) = self.stacks.borrow().as_ref() {
+                stacks.let_go();
+            }
             model.rebuild_marks(&ids);
         }
         self.tell_pane(&ids);
@@ -1718,6 +1744,9 @@ impl ReviewCtl {
             model.record(entries.clone(), "bulk");
             for change in &changes {
                 model.patch(change);
+            }
+            if let Some(stacks) = self.stacks.borrow().as_ref() {
+                stacks.let_go();
             }
             model.rebuild_marks(&ids);
             entries
@@ -3508,7 +3537,7 @@ fn mount(ctl: &Rc<ReviewCtl>, engine: Arc<dyn EngineApi>, state: Option<&str>) {
             rows,
             model.review.clone(),
             model.label_palette,
-            model.facts.clone(),
+            (*model.facts).clone(),
             model.keepers.clone(),
             model.rows.clone(),
         )
@@ -4522,6 +4551,51 @@ mod tests {
         change.values.stars = Some(3);
         ctl.model.borrow_mut().patch(&change);
         assert_eq!(ctl.model.borrow().stamp, None, "a local mark invalidates it");
+    }
+
+    /// A mark refreshes only its own burst, and leaves the album as a full
+    /// rebuild would.
+    #[test]
+    fn a_mark_leaves_what_a_full_rebuild_makes() {
+        let mut frames: Vec<Frame> = (1..=9).map(|id| frame(id, (id - 1) / 3 + 1, (id as f64) / 10.0)).collect();
+        frames[8].burst_key = None;
+        let mut culled = detection(202, 4, None);
+        culled.cull_reason = Some("soft".into());
+        let review = Review {
+            frames,
+            detections: vec![detection(201, 2, None), culled],
+            taste_head: false,
+        };
+        let mut model = Model::new(1, review, "bursts", "frame");
+        for (id, picked, rejected, stars) in [
+            (2, Some(true), None, None),
+            (4, None, Some(true), None),
+            (4, None, Some(false), None),
+            (6, None, None, Some(5)),
+            (9, None, Some(true), None),
+            (2, Some(false), None, None),
+        ] {
+            let mut change = Change { id, ..Change::default() };
+            change.touched.picked = picked.is_some();
+            change.touched.rejected = rejected.is_some();
+            change.touched.stars = stars.is_some();
+            change.values.picked = picked;
+            change.values.rejected = rejected;
+            change.values.stars = stars;
+            model.patch(&change);
+            model.rebuild_marks(&[id]);
+            // As text: two lists of the same dots are not equal to each other.
+            let thumbs = |model: &Model| -> Vec<String> {
+                let of = |frame: &Frame| format!("{:?}", model.rows[&frame.id].thumb);
+                model.review.frames.iter().map(of).collect()
+            };
+            let quick = (thumbs(&model), model.keepers.clone(), model.facets.clone(), model.facts.clone());
+            model.rebuild();
+            assert_eq!(quick.0, thumbs(&model), "cards after {id}");
+            assert_eq!(quick.1, model.keepers, "keepers after {id}");
+            assert_eq!(quick.2, model.facets, "facets after {id}");
+            assert_eq!(quick.3, model.facts, "facts after {id}");
+        }
     }
 
     /// Install the window's coalescing warmer over a recorder engine, so a

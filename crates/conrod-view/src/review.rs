@@ -76,15 +76,16 @@ fn rating_of(frame: &Frame) -> f64 {
 /// rank 1. Frames beyond `top` are absent. Manual stars first, then not
 /// rejected, then rating, then the engine's pick on ties. A frame the engine
 /// set aside (`auto_rejected`) never ranks.
-pub fn burst_top_ranks(
-    group: &[Frame],
+pub fn burst_top_ranks<B: std::borrow::Borrow<Frame>>(
+    group: &[B],
     is_pick: impl Fn(&Frame) -> bool,
     auto_rejected: impl Fn(&Frame) -> bool,
     top: usize,
 ) -> Vec<(i64, i64)> {
     let mut eligible: Vec<&Frame> = group
         .iter()
-        .filter(|frame| (frame.rejected == 0 || frame.manual_stars.is_some()) && !auto_rejected(frame))
+        .map(std::borrow::Borrow::borrow)
+        .filter(|frame: &&Frame| (frame.rejected == 0 || frame.manual_stars.is_some()) && !auto_rejected(frame))
         .collect();
     eligible.sort_by(|a, b| {
         b.manual_stars
@@ -1627,20 +1628,8 @@ pub fn burst_rank_map(
     keepers: &HashSet<i64>,
     facts: &HashMap<i64, ReviewFrameFacts>,
 ) -> HashMap<i64, i64> {
-    let mut groups: Vec<(String, Vec<Frame>)> = Vec::new();
-    let mut at: HashMap<String, usize> = HashMap::new();
-    for frame in frames {
-        let key = group_key_of(frame, false);
-        match at.get(&key) {
-            Some(&index) => groups[index].1.push(frame.clone()),
-            None => {
-                at.insert(key.clone(), groups.len());
-                groups.push((key, vec![frame.clone()]));
-            }
-        }
-    }
     let mut ranks = HashMap::new();
-    for (_, group) in groups {
+    for (_, group) in crate::stacks::group_by(frames, |frame| crate::stacks::unit_of(frame, false)) {
         let ranked = burst_top_ranks(
             &group,
             |frame| keepers.contains(&frame.id),

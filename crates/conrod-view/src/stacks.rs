@@ -5,8 +5,10 @@
 //! facts map (`{cull, pick}` per frame id), so the Slint tree can build the same
 //! grid, the same keeper set and the same arrow-key targets the React tree did.
 
+use std::borrow::Borrow;
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
+use std::hash::Hash;
 
 use crate::decisions::DecisionFact;
 use crate::review::{cmp_natural, filename, frame_stars};
@@ -54,22 +56,25 @@ pub fn decision_of<F: FrameFact + ?Sized>(frame: &Frame, fact: Option<&F>) -> &'
 
 /// A burst's keeper frames: the ones picked by hand if any, else the engine's
 /// burst pick (never a rejected frame).
-pub fn keepers_of<F: FrameFact>(group: &[Frame], facts: &HashMap<i64, F>) -> Vec<Frame> {
-    let picked: Vec<Frame> = group
+pub fn keepers_of<'a, B: Borrow<Frame>, F: FrameFact>(
+    group: &'a [B],
+    facts: &HashMap<i64, F>,
+) -> Vec<&'a Frame> {
+    let picked: Vec<&Frame> = group
         .iter()
-        .filter(|frame| decision_of(frame, facts.get(&frame.id)) == "picked")
-        .cloned()
+        .map(Borrow::borrow)
+        .filter(|frame: &&Frame| decision_of(frame, facts.get(&frame.id)) == "picked")
         .collect();
     if !picked.is_empty() {
         return picked;
     }
     group
         .iter()
-        .filter(|frame| {
+        .map(Borrow::borrow)
+        .filter(|frame: &&Frame| {
             facts.get(&frame.id).is_some_and(|fact| fact.pick())
                 && decision_of(frame, facts.get(&frame.id)) != "rejected"
         })
-        .cloned()
         .collect()
 }
 
@@ -82,6 +87,13 @@ pub struct Stack {
     pub lead: Frame,
     /// The album-wide size, so a filter that leaves one frame visible keeps the stack.
     pub total: usize,
+}
+
+/// What a frame is stacked with, in the shape that costs nothing to compare: its
+/// group, or itself when it has none. [`group_key_of`] is the same in words.
+pub(crate) fn unit_of(frame: &Frame, dupes: bool) -> (bool, i64) {
+    let key = if dupes { frame.dupe_key } else { frame.burst_key };
+    (key.is_some(), key.unwrap_or(frame.id))
 }
 
 /// `frame-<id>` or `burst-<key>` (a frame with no group is its own stack).
@@ -98,12 +110,12 @@ pub fn group_key_of(frame: &Frame, dupes: bool) -> String {
 }
 
 /// Frames grouped by `key_of`, in the order the frames arrive.
-fn group_by<'a>(
-    frames: &'a [Frame],
-    key_of: impl Fn(&Frame) -> String,
-) -> Vec<(String, Vec<&'a Frame>)> {
-    let mut groups: Vec<(String, Vec<&Frame>)> = Vec::new();
-    let mut at: HashMap<String, usize> = HashMap::new();
+pub(crate) fn group_by<K: Clone + Eq + Hash>(
+    frames: &[Frame],
+    key_of: impl Fn(&Frame) -> K,
+) -> Vec<(K, Vec<&Frame>)> {
+    let mut groups: Vec<(K, Vec<&Frame>)> = Vec::new();
+    let mut at: HashMap<K, usize> = HashMap::new();
     for frame in frames {
         let key = key_of(frame);
         match at.get(&key) {
@@ -135,8 +147,7 @@ pub fn suggestion_sizes<F: FrameFact>(
     facts: &HashMap<i64, F>,
 ) -> HashMap<i64, usize> {
     let mut out = HashMap::new();
-    for (_, group) in group_by(frames, |frame| group_key_of(frame, false)) {
-        let group: Vec<Frame> = group.into_iter().cloned().collect();
+    for (_, group) in group_by(frames, |frame| unit_of(frame, false)) {
         if group.len() < 2 {
             continue;
         }
@@ -159,7 +170,7 @@ pub fn is_singleton(stack: &Stack) -> bool {
 /// Ids of the frames that sit alone in their burst.
 pub fn singleton_ids(frames: &[Frame]) -> HashSet<i64> {
     let mut ids = HashSet::new();
-    for (_, group) in group_by(frames, |frame| group_key_of(frame, false)) {
+    for (_, group) in group_by(frames, |frame| unit_of(frame, false)) {
         if group.len() <= 1 {
             ids.insert(group[0].id);
         }
@@ -179,8 +190,7 @@ pub fn soft_bursts_with_min_stars<F: FrameFact>(
         return out;
     }
     let floor = min_stars.clamp(1, 5);
-    for (_, group) in group_by(frames, |frame| group_key_of(frame, false)) {
-        let group: Vec<Frame> = group.into_iter().cloned().collect();
+    for (_, group) in group_by(frames, |frame| unit_of(frame, false)) {
         let key = group[0].burst_key;
         if key.is_none() || group.len() < 2 {
             continue;
@@ -190,6 +200,7 @@ pub fn soft_bursts_with_min_stars<F: FrameFact>(
         }
         let live: Vec<&Frame> = group
             .iter()
+            .copied()
             .filter(|frame| decision_of(frame, facts.get(&frame.id)) != "rejected")
             .collect();
         if live.is_empty() {
@@ -225,11 +236,8 @@ pub fn soft_bursts<F: FrameFact>(
 /// never on a filtered list.
 pub fn keeper_ids<F: FrameFact>(frames: &[Frame], facts: &HashMap<i64, F>) -> HashSet<i64> {
     let mut ids = HashSet::new();
-    for (_, group) in group_by(frames, |frame| group_key_of(frame, false)) {
-        let group: Vec<Frame> = group.into_iter().cloned().collect();
-        for frame in keepers_of(&group, facts) {
-            ids.insert(frame.id);
-        }
+    for (_, group) in group_by(frames, |frame| unit_of(frame, false)) {
+        ids.extend(keepers_of(&group, facts).iter().map(|frame| frame.id));
     }
     ids
 }
@@ -276,12 +284,11 @@ fn natural(frame_a: &Frame, frame_b: &Frame) -> Ordering {
 /// `total` counts the frames the filter hides too.
 pub fn make_stack<F: FrameFact>(
     key: String,
-    frames: &[Frame],
+    mut ordered: Vec<Frame>,
     facts: &HashMap<i64, F>,
     keepers: &HashSet<i64>,
     total: Option<usize>,
 ) -> Stack {
-    let mut ordered = frames.to_vec();
     ordered.sort_by(natural);
     let keep: Vec<Frame> = ordered
         .iter()
@@ -310,16 +317,16 @@ pub fn build_stacks<F: FrameFact>(
 ) -> Vec<Stack> {
     // A stack's key is its lowest frame id over the whole album, so a filter
     // cannot rename it.
-    let mut sizes: HashMap<String, usize> = HashMap::new();
-    let mut lowest: HashMap<String, i64> = HashMap::new();
+    let mut sizes: HashMap<(bool, i64), usize> = HashMap::new();
+    let mut lowest: HashMap<(bool, i64), i64> = HashMap::new();
     for frame in all {
-        let key = group_key_of(frame, dupes);
-        *sizes.entry(key.clone()).or_insert(0) += 1;
+        let key = unit_of(frame, dupes);
+        *sizes.entry(key).or_insert(0) += 1;
         let low = lowest.entry(key).or_insert(frame.id);
         *low = (*low).min(frame.id);
     }
     let mut stacks = Vec::new();
-    for (key, list) in group_by(frames, |frame| group_key_of(frame, dupes)) {
+    for (key, list) in group_by(frames, |frame| unit_of(frame, dupes)) {
         let list: Vec<Frame> = list.into_iter().cloned().collect();
         let size = sizes.get(&key).copied().unwrap_or(list.len());
         if dupes && size < 2 {
@@ -330,7 +337,7 @@ pub fn build_stacks<F: FrameFact>(
             .copied()
             .unwrap_or_else(|| list.iter().map(|frame| frame.id).min().unwrap_or(0));
         let name = format!("{}{id}", if dupes { "d" } else { "b" });
-        stacks.push(make_stack(name, &list, facts, keepers, Some(size)));
+        stacks.push(make_stack(name, list, facts, keepers, Some(size)));
     }
     stacks
 }
@@ -747,8 +754,8 @@ mod tests {
             .collect()
     }
 
-    fn ids(frames: &[Frame]) -> Vec<i64> {
-        frames.iter().map(|frame| frame.id).collect()
+    fn ids<B: Borrow<Frame>>(frames: &[B]) -> Vec<i64> {
+        frames.iter().map(|frame| frame.borrow().id).collect()
     }
 
     fn base_frames() -> Vec<Frame> {
