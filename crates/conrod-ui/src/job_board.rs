@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use conrod_view::job_state::{
     derive, derive_all, operations_from_status, JobContext, JobState, LiveJob,
 };
-use conrod_view::types::{Job, Task};
+use conrod_view::types::{Job, ScanProgress, Task};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
 use crate::bridge::api::Api;
@@ -129,10 +129,8 @@ pub fn status_tasks(app: &App) -> Vec<Task> {
         .collect()
 }
 
-/// The scan snapshot the pump last took, whoever's it is.
-pub fn live_job() -> Option<LiveJob> {
-    let live = crate::scan_live::get();
-    (!live.state.is_empty()).then(|| LiveJob {
+fn live_of(live: &ScanProgress) -> LiveJob {
+    LiveJob {
         job_id: live.job_id,
         state: live.state.clone(),
         paused: live.paused,
@@ -143,11 +141,18 @@ pub fn live_job() -> Option<LiveJob> {
         share: live.overall.fraction,
         eta_s: live.overall.eta_s,
         eta_confident: live.overall.eta_confident,
-    })
+    }
+}
+
+/// The scan snapshot the pump last took, whoever's it is.
+pub fn live_job() -> Option<LiveJob> {
+    let live = crate::scan_live::get();
+    (!live.state.is_empty()).then(|| live_of(&live))
 }
 
 /// What the engine is doing right now: the active slot, the queue, the
-/// background operations with their tasks, and the one scan snapshot.
+/// background operations with their tasks, the scan's snapshot and those of the
+/// albums that are read by themselves.
 pub fn context(app: &App) -> JobContext {
     let status = app.global::<Status>();
     let tasks = status_tasks(app);
@@ -166,6 +171,10 @@ pub fn context(app: &App) -> JobContext {
             .as_ref()
             .is_some_and(|live| live.is_live() && live.paused && live.job_id == active as i64),
         live,
+        readings: crate::scan_live::readings()
+            .iter()
+            .map(|reading| live_of(reading))
+            .collect(),
         operations,
         starting: STARTING.with(|starting| {
             starting
@@ -299,7 +308,7 @@ pub fn apply_reply(app: &App, reply: &serde_json::Value) {
 pub(crate) mod tests {
     use super::*;
     use crate::testing::window;
-    use conrod_view::types::{ScanOverall, ScanProgress};
+    use conrod_view::types::ScanOverall;
 
     pub(crate) fn album(id: i64, label: &str, status: &str, total: i64, done: i64) -> Job {
         Job {

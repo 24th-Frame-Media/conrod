@@ -10,8 +10,6 @@ pub mod export;
 pub mod global_stats;
 pub mod grid_ctl;
 pub mod identifications;
-pub mod identify;
-pub mod identify_detail;
 pub mod import;
 mod import_wall;
 pub mod inspector;

@@ -17,7 +17,7 @@ use slint::{ComponentHandle, ModelRc, VecModel};
 
 use conrod_view::job_state::{JobState, JobStatus};
 use conrod_view::scan_page::{
-    crew, device_words, found_rows, model_words, pace_words, skip_words, step_actions,
+    crew, device_words, found_rows, model_words, off_words, pace_words, skip_words, step_actions,
     step_purpose, step_rows, step_workers, suggestion, worker_rows, workers_note, workers_set,
     StepActions, StepState, WorkerRow,
 };
@@ -215,6 +215,9 @@ impl Rail {
             .find(|stage| stage.id == id)
             .unwrap_or(&empty);
         state.set_purpose(step_purpose(id).into());
+        let (off, there) = off_words(id, progress, album).unwrap_or_default();
+        state.set_off_words(off.into());
+        state.set_off_link(there);
         state.set_model(model_words(&stage.model).into());
         state.set_device(device_words(&stage.device).into());
         // The step's own line says how fast it goes while there is one.
@@ -454,6 +457,63 @@ mod tests {
         assert_eq!(wall.get_only(), "", "it has no results of its own");
         click(&app, "Picking keepers");
         assert_eq!(rail.get_picked(), "", "a second click closes it");
+    }
+
+    #[test]
+    fn a_step_that_ends_lights_up_for_a_moment() {
+        use i_slint_backend_testing::{mock_elapsed_time, ElementHandle};
+        let (app, _) = page(None, 1700.0);
+        let lit = |app: &App| {
+            ElementHandle::find_by_element_type_name(app, "DoneWash")
+                .map(|wash| wash.computed_opacity())
+                .fold(0.0, f32::max)
+        };
+        follow(&app, run());
+        assert_eq!(lit(&app), 0.0, "what was done before is no news");
+        let mut progress = run();
+        let working = progress
+            .pipeline
+            .stages
+            .iter_mut()
+            .find(|stage| stage.status.as_deref() == Some("running"))
+            .expect("one is being worked on");
+        working.status = Some("done".into());
+        follow(&app, progress);
+        mock_elapsed_time(std::time::Duration::from_millis(160));
+        app.window().dispatch_event(slint::platform::WindowEvent::PointerExited);
+        assert!(lit(&app) > 0.25, "{}", lit(&app));
+        mock_elapsed_time(std::time::Duration::from_secs(3));
+        assert!(lit(&app) < 0.01, "{}", lit(&app));
+    }
+
+    #[test]
+    fn a_step_that_is_off_says_why_and_where_that_changes() {
+        let (app, _) = page(None, 1700.0);
+        let mut progress = run();
+        progress.pipeline.stages[4].status = Some("skipped".into());
+        progress.pipeline.stages[5].status = Some("skipped".into());
+        follow(&app, progress);
+        let mut wakefield = album(3, "Wakefield", "scanning", 60, 0);
+        for (stage, why) in [("identify:decision", "lanes"), ("identify:vision", "no_service")] {
+            wakefield.identify_off.push(stage.into());
+            wakefield.identify_why.insert(stage.into(), why.into());
+        }
+        crate::job_board::set_rows(vec![wakefield]);
+        look(&app);
+        let rail = app.global::<ScanRailState>();
+        click(&app, "Spotting moments");
+        assert_eq!(rail.get_off_words(), "This type of shoot does without it.");
+        assert!(at(&app, "Open AI models").is_none());
+        click(&app, "Naming subjects");
+        assert!(rail.get_off_words().starts_with("There is no model"));
+        let opened = Rc::new(RefCell::new(String::new()));
+        let note = opened.clone();
+        app.global::<Shell>()
+            .on_set_page(move |page| *note.borrow_mut() = page.to_string());
+        click(&app, "Open AI models");
+        assert_eq!(*opened.borrow(), "settings");
+        click(&app, "Reading numbers");
+        assert_eq!(rail.get_off_words(), "");
     }
 
     #[test]

@@ -38,7 +38,6 @@ import { ShootSettingsSheet, ShootSettingsState } from "panel/review-sheets/shoo
 import { PolicyRowView, PolicyGroupView } from "panel/review-sheets/policy-card.slint";
 import { ScanPage, ScanState } from "panel/scan.slint";
 import { KnownPage, KnownState, KnownRow, MergeField } from "panel/known.slint";
-import { IdentifyPage } from "panel/identify.slint";
 import { BenchmarkPage, BenchmarkState, BenchItemRow, BenchModel, BenchGroup, BenchAnswer, BenchResult } from "panel/benchmark.slint";
 import { ReviewTop, ReviewTopState } from "panel/review-top.slint";
 import {
@@ -62,16 +61,14 @@ import {
     ExportSheet, ExportState,
 } from "panel/review-sheets/export.slint";
 import {
-    IdentificationsSheet, IdentificationsState, IdentifiedRowView,
+    IdentificationsSheet, IdentificationsState, ReadingCard,
 } from "panel/review-sheets/identifications.slint";
 
 // Every global and struct the Rust side names must be exported from the
 // window, not just the file that defines it.
 export {
     AppState, Startup, StartupStep, Status, Task, ScanSummary,
-    IdentifyLive, IdentifyItem, IdentifyPhase, DeciderLive, DeciderAsk,
-    DeciderCurrent, DeciderBar, DeciderSaid, DeciderRecent, UpdateState, Keys, ChromeKeys,
-    Programs,
+    UpdateState, Keys, ChromeKeys, Programs,
 } from "globals.slint";
 export { KitState } from "panel/kit.slint";
 export { Diag, Tips } from "controls.slint";
@@ -101,26 +98,17 @@ export {
 export {
     ScanRailState, ScanStep, ScanWorker, ScanFigure, ScanNext,
 } from "panel/scan-rail.slint";
-export {
-    IdentifyState, IdentifyFoundRow, IdentifyStepRow, IdentifyHoldRow,
-    IdentifyFieldRow, IdentifyLaneRow, IdentifyStripRow,
-} from "panel/identify.slint";
 export { ReviewTopState, ReviewMenuRow, ReviewStepSeg } from "panel/review-top.slint";
 export {
     FacetRow, FacetSection, FilterChip, ReviewBodyState,
 } from "panel/review-body.slint";
-export {
-    IdentifyDetailState, DetailFactRow, DetailChipRow, DetailTraceRow,
-    DetailDetectionRow, DetailBoxRow, DeciderBarRow, DeciderMomentRow,
-    IdentifyFlowRow,
-} from "panel/identify-detail.slint";
 export { ModelWorkersCard, ModelWorkersRow } from "panel/model-workers.slint";
 export {
     AiState, AiPcModel, AiPackRow, AiUpdateRow, AiHelperRow,
     AiSvcRow,
 } from "panel/settings/ai.slint";
 export {
-    WizardState, WizardChip, WizardGroup, WizardOption, WizardAsk, WizardRead,
+    WizardState, WizardChip, WizardGroup, WizardAsk, WizardRead,
     WizardSize, WizardSummary,
 } from "panel/wizard.slint";
 export { KnownState, KnownRow, MergeField } from "panel/known.slint";
@@ -136,7 +124,7 @@ export {
 export { ShootStatsState } from "panel/review-sheets/shoot-stats.slint";
 export { ExportReader, ExportRow, ExportState } from "panel/review-sheets/export.slint";
 export {
-    IdentificationsState, IdentifiedRowView,
+    IdentificationsState, ReadingCard,
 } from "panel/review-sheets/identifications.slint";
 export { Theme } from "theme.slint";
 export { ChipData, RangeFacet, BarPart, ToastNote } from "controls.slint";
@@ -190,6 +178,8 @@ export struct ActivityJobRow {
     meta: string,
     active: bool,
     queued: bool,
+    /// Its subjects are read by themselves: it opens on its progress.
+    reads: bool,
     /// `now`, `queued` or `recent`: the popover's group for the album.
     section: string,
     /// The operation key a Cancel sends, "" for none.
@@ -350,9 +340,6 @@ export global Shell {
     /// An album's Scan page was asked for (a Library resume, an import that
     /// just started): the album becomes the shell's job on the Scan page.
     callback open-scan(int);
-    /// An album's Identify page was asked for (a Library resume-identify):
-    /// the album becomes the shell's job on the Identify page.
-    callback open-identify(int);
     /// Sidebar: Import photos.
     callback open-import();
     /// Sidebar: Settings.
@@ -1020,7 +1007,10 @@ component ActivityDropdown inherits Rectangle {
                             paused: Shell.activity-scan-paused;
                             stopping: Shell.activity-stopping;
                             parked: Shell.activity-parked;
-                            open => { root.close(); Shell.open-job(job.id); }
+                            open => {
+                                root.close();
+                                if (job.reads) { Shell.open-scan(job.id); } else { Shell.open-job(job.id); }
+                            }
                             pause => { Shell.activity-pause(); }
                             resume => { Shell.activity-resume(); }
                             stop => { Shell.activity-stop(); }
@@ -1394,12 +1384,11 @@ export component App inherits Window {
     // The loupe demo page lives in the stage slot below, so
     // the empty plate must not cover it either.
     property <bool> no-slot: AppState.page != "library" && AppState.page != "review"
-        && AppState.page != "scan" && AppState.page != "identify"
+        && AppState.page != "scan"
         && AppState.page != "known" && AppState.page != "benchmark"
         && AppState.page != "settings" && AppState.page != "kit"
         && AppState.page != "loupe-demo";
-    property <bool> in-album: AppState.page == "review" || AppState.page == "scan"
-        || AppState.page == "identify";
+    property <bool> in-album: AppState.page == "review" || AppState.page == "scan";
     // The side panes' places. Docked panes give way before the stage goes
     // under what its page needs (Review's one-row bar); a floating one may
     // cover most of the window.
@@ -1574,18 +1563,6 @@ export component App inherits Window {
                     height: 100%;
                     background: Theme.canvas;
                     ScanPage {
-                        width: 100%;
-                        height: 100%;
-                    }
-                }
-
-                // PAGE:identify
-                Rectangle {
-                    visible: AppState.page == "identify";
-                    width: 100%;
-                    height: 100%;
-                    background: Theme.canvas;
-                    IdentifyPage {
                         width: 100%;
                         height: 100%;
                     }

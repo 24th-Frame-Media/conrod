@@ -10,6 +10,8 @@
 //! the tests build partial payloads. A number that can be absent is `Option`;
 //! ids and counts stay integers.
 
+use std::collections::HashMap;
+
 use serde::{Deserialize, Serialize};
 
 pub use conrod_engine::review_types::{
@@ -53,6 +55,8 @@ pub struct Job {
     /// The identify stages this album does not run (`ocr`, `decision`,
     /// `vision`), so a screen can say there is nothing to run.
     pub identify_off: Vec<String>,
+    /// Why, by stage: `lanes`, `album`, `settings` or `no_service`.
+    pub identify_why: HashMap<String, String>,
 }
 
 /// One task on the status channel.
@@ -395,82 +399,6 @@ pub struct ModelOverrides {
     pub decider: ModelOverrideSlot,
 }
 
-/// One question the decision model is asked about a frame.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct DeciderAsk {
-    pub id: String,
-    pub kind: String,
-    pub text: String,
-    pub options: i64,
-}
-
-/// One probability bar under a Decider answer.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct DeciderBar {
-    pub label: String,
-    #[serde(rename = "p")]
-    pub probability: f64,
-}
-
-/// One answer the decision model gave.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct DeciderSaid {
-    pub id: String,
-    pub kind: String,
-    pub text: String,
-    pub label: String,
-    pub p: f64,
-    pub bars: Vec<DeciderBar>,
-}
-
-/// One finished decision, as the live feed shows it.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct DeciderResult {
-    pub label: String,
-    pub thumb: Option<String>,
-    pub ms: f64,
-    pub tokens: i64,
-    pub ok: bool,
-    pub says: Vec<DeciderSaid>,
-}
-
-/// The frame the decision model holds right now.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct DeciderCurrent {
-    pub label: String,
-    pub thumb: Option<String>,
-    pub queued: bool,
-    pub elapsed_ms: f64,
-    pub asking: Vec<DeciderAsk>,
-}
-
-/// The payload of the `decider-progress` event.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct DeciderLive {
-    /// The album a global `decider-progress` event names, when it names one.
-    pub job_id: Option<i64>,
-    pub state: String,
-    pub enabled: bool,
-    pub message: String,
-    pub model: Option<String>,
-    pub device: Option<String>,
-    pub capacity: i64,
-    pub busy: i64,
-    pub queued: i64,
-    pub done: i64,
-    pub errors: i64,
-    pub avg_ms: Option<f64>,
-    pub current: Option<DeciderCurrent>,
-    pub recent: Vec<DeciderResult>,
-    pub install: Option<InstallProgress>,
-}
-
 /// Bytes done and total for an install in flight.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -666,6 +594,8 @@ pub struct ScanOverall {
 pub struct ScanProgress {
     pub job_id: i64,
     pub state: String,
+    /// The run only reads the subjects of an album that was scanned before.
+    pub reading: bool,
     /// The photographer holds the whole run.
     pub paused: bool,
     /// Only the last pass over the album is left.
@@ -691,46 +621,6 @@ pub struct ScanPipeline {
     pub workers: Vec<PipelineWorker>,
 }
 
-/// One subject the identify pass is reading or has read.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct IdentifyItem {
-    pub detection_id: i64,
-    pub image_id: i64,
-    pub path: String,
-    pub thumb_path: Option<String>,
-    pub preview_path: Option<String>,
-    pub crop_path: Option<String>,
-    pub stage: String,
-    pub prompt: Option<String>,
-    pub reply: Option<serde_json::Value>,
-    pub trace: Vec<String>,
-    pub number: Option<String>,
-    pub number_source: Option<String>,
-    pub number_conf: Option<f64>,
-    pub plate: Option<String>,
-    pub make: Option<String>,
-    pub model: Option<String>,
-    pub team: Option<String>,
-    pub colour: Option<String>,
-    pub worker: Option<i64>,
-    pub action: Vec<String>,
-    pub entry: Option<String>,
-    pub failures: Vec<String>,
-    pub ms: Option<f64>,
-    pub at: Option<f64>,
-}
-
-/// The work after the cars, as the identify snapshot reports it.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct IdentifyPhase {
-    pub name: String,
-    pub done: i64,
-    pub total: i64,
-    pub state: String,
-}
-
 /// Per-stage progress sample for the denoised ETA.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -739,42 +629,6 @@ pub struct EtaSample {
     pub done: f64,
     pub total: f64,
     pub stage: String,
-}
-
-/// The payload of the `identify-progress` event.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct IdentifyLive {
-    pub job_id: i64,
-    pub state: String,
-    pub done: i64,
-    pub total: i64,
-    pub started_at: Option<f64>,
-    pub elapsed_ms: Option<f64>,
-    pub stage: String,
-    pub phase: Option<IdentifyPhase>,
-    pub model: Option<String>,
-    pub vision_off_reason: Option<String>,
-    /// The stage keys this run works without (`ocr`, `decision`, `vision`).
-    pub off_stages: Vec<String>,
-    pub note: Option<String>,
-    pub resume_stage: Option<String>,
-    #[serde(rename = "phaseSeen")]
-    pub phase_seen: Option<i64>,
-    #[serde(rename = "phaseDone")]
-    pub phase_done: Option<i64>,
-    #[serde(rename = "etaHistory")]
-    pub eta_history: Vec<EtaSample>,
-    #[serde(rename = "etaStage")]
-    pub eta_stage: Option<String>,
-    #[serde(rename = "etaTotal")]
-    pub eta_total: Option<f64>,
-    pub workers: Option<i64>,
-    pub decider: Option<DeciderLive>,
-    pub current: Option<IdentifyItem>,
-    pub active: Vec<IdentifyItem>,
-    pub recent: Vec<IdentifyItem>,
-    pub errors: Vec<String>,
 }
 
 /// One detection the identify pass has read.
@@ -803,9 +657,6 @@ pub struct IdentifiedRow {
 #[serde(default)]
 pub struct Identified {
     pub rows: Vec<IdentifiedRow>,
-    pub total: i64,
-    pub unreviewed: i64,
-    pub shown: i64,
 }
 
 /// What `regroup` and an `update_job_settings` patch return.

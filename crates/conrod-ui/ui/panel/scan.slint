@@ -6,7 +6,8 @@
 // page changes: the name over one line that says what goes on, and at the right
 // the time left, the share of the whole run and the controls, each in a place
 // of its own so words that change move nothing. Under it the wall of results
-// (`scan-wall.slint`) and the steps (`scan-rail.slint`). An album that is not
+// (`scan-wall.slint`) and the steps (`scan-rail.slint`). An album that is only
+// read has the steps that name, and its Review stays open. One that is not
 // running gets a notice instead: waiting, stopped, finished or failed, with
 // what can be done about it.
 //
@@ -27,6 +28,8 @@ export struct ScanAct {
 export global ScanState {
     /// `idle` (no album), `live`, `rescan` or `notice`.
     in-out property <string> mode: "idle";
+    /// The run only reads an album that was scanned before.
+    in-out property <bool> reading;
     in-out property <string> album;
     /// "Finding subjects · 35 of 60 photos".
     in-out property <string> line;
@@ -192,7 +195,7 @@ export component ScanPage inherits Rectangle {
         }
         share := Text {
             visible: root.running;
-            x: (steps.visible ? steps.x : hold.visible ? hold.x : stop.x) - self.width - root.edge;
+            x: (review.visible ? review.x : steps.visible ? steps.x : hold.visible ? hold.x : stop.x) - self.width - root.edge;
             y: 0px;
             width: 44px;
             height: 100%;
@@ -202,6 +205,15 @@ export component ScanPage inherits Rectangle {
             font-weight: Theme.weight-semibold;
             horizontal-alignment: right;
             vertical-alignment: center;
+        }
+        review := Button {
+            visible: ScanState.reading && root.running && !root.small;
+            x: (steps.visible ? steps.x : hold.x) - self.width - root.gap;
+            y: (parent.height - self.height) / 2;
+            width: self.preferred-width;
+            text: @tr("Open Review");
+            tip: @tr("Go on with the album while it is read");
+            clicked => { ScanState.act("review"); }
         }
         steps := Button {
             visible: root.stepped && root.tight;

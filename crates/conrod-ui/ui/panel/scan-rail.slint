@@ -54,6 +54,10 @@ export global ScanRailState {
     in-out property <string> picked;
     // The open step.
     in-out property <string> purpose;
+    /// Why the album goes without it, "" while it does not, and whether the AI
+    /// models page is where that changes.
+    in-out property <string> off-words;
+    in-out property <bool> off-link;
     in-out property <string> model;
     in-out property <string> device;
     in-out property <string> pace;
@@ -80,6 +84,7 @@ export global ScanRailState {
     callback hold(string, bool);
     callback skip(string, bool);
     callback step-workers(int);
+    callback open-models();
     callback use-suggestion();
     callback unqueue(int);
 }
@@ -323,6 +328,20 @@ component StepDetails inherits Rectangle {
             font-size: Theme.font-xs;
             wrap: word-wrap;
         }
+        if ScanRailState.off-words != "": Text {
+            accessible-role: text;
+            text: ScanRailState.off-words;
+            color: Theme.text;
+            font-size: Theme.font-xs;
+            wrap: word-wrap;
+        }
+        if ScanRailState.off-link: HorizontalLayout {
+            alignment: start;
+            Button {
+                text: @tr("Open AI models");
+                clicked => { ScanRailState.open-models(); }
+            }
+        }
         if ScanRailState.model != "" || ScanRailState.device != "" || ScanRailState.pace != "": VerticalLayout {
             spacing: 2px;
             if ScanRailState.model != "": Fact { label: @tr("Model"); value: ScanRailState.model; }
@@ -479,7 +498,7 @@ export component ScanRail inherits Rectangle {
             VerticalLayout {
                 padding-left: Theme.space-2;
                 padding-right: Theme.space-2;
-                Heading { text: @tr("Found so far"); }
+                if ScanRailState.found.length > 0: Heading { text: @tr("Found so far"); }
                 for figure in ScanRailState.found: Rectangle {
                     height: 24px;
                     accessible-role: text;

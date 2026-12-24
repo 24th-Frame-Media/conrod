@@ -91,17 +91,6 @@ export global ReviewBodyState {
     in-out property <string> picked-label: "";
 
     // ── the banners ────────────────────────────────────────────────
-    in-out property <bool> scanning: false;
-    in-out property <string> scan-title: "";
-    in-out property <string> scan-text: "";
-    in-out property <bool> identifying: false;
-    in-out property <string> identify-title: "";
-    in-out property <string> identify-percent: "";
-    in-out property <string> identify-file: "";
-    in-out property <string> identify-count: "";
-    in-out property <string> identify-models: "";
-    /// The identify progress, 0-100.
-    in-out property <int> identify-bar: 0;
     /// The quiet note that this album rejects under another line than the
     /// library's: its words, and whether the change is under way.
     in-out property <bool> line-visible: false;
@@ -144,7 +133,7 @@ export global ReviewBodyState {
     /// A Facet value (pick or unpick) and a section's Clear.
     callback facet-picked(string, string);
     callback facet-cleared(string);
-    /// A banner's own button: "watch-scan", "skip-identify".
+    /// A banner's own button: "reject-line".
     callback banner-action(string);
     /// The empty state's action.
     callback empty-act();
@@ -388,11 +377,6 @@ component Banner inherits Rectangle {
     in property <string> title;
     in property <string> text;
     in property <string> action;
-    in property <int> percent: -1;
-    in property <string> percent-text;
-    in property <string> file;
-    in property <string> count;
-    in property <string> models;
     in property <image> icon;
     callback acted();
     height: content.preferred-height;
@@ -426,28 +410,6 @@ component Banner inherits Rectangle {
                             font-weight: Theme.weight-semibold;
                             vertical-alignment: center;
                         }
-                        if root.percent-text != "": Text {
-                            accessible-role: none;
-                            text: root.percent-text;
-                            color: Theme.text-muted;
-                            font-size: Theme.font-xs;
-                            vertical-alignment: center;
-                        }
-                        if root.file != "": Text {
-                            accessible-role: none;
-                            text: root.file;
-                            color: Theme.text-secondary;
-                            font-size: Theme.font-xs;
-                            vertical-alignment: center;
-                            overflow: elide;
-                        }
-                        if root.count != "": Text {
-                            accessible-role: none;
-                            text: root.count;
-                            color: Theme.text-muted;
-                            font-size: Theme.font-xs;
-                            vertical-alignment: center;
-                        }
                     }
                     Text {
                         accessible-role: none;
@@ -456,29 +418,11 @@ component Banner inherits Rectangle {
                         font-size: Theme.font-xs;
                         wrap: word-wrap;
                     }
-                    if root.models != "": Text {
-                        accessible-role: none;
-                        text: root.models;
-                        color: Theme.text-muted;
-                        font-size: Theme.font-xs;
-                        wrap: word-wrap;
-                    }
                 }
                 if root.action != "": Button {
                     text: root.action;
                     kind: ButtonKind.ghost;
                     clicked => { root.acted(); }
-                }
-            }
-            if root.percent >= 0: Rectangle {
-                height: 2px;
-                width: 100%;
-                background: Theme.border;
-                Rectangle {
-                    x: 0;
-                    height: 100%;
-                    width: parent.width * clamp(root.percent, 0, 100) / 100;
-                    background: Theme.accent;
                 }
             }
         }
@@ -499,42 +443,8 @@ export component ReviewBody inherits Rectangle {
     VerticalLayout {
         spacing: 0px;
 
-        // ── The scan banner (`Review.tsx:1317-1330`) ───────────────
-        if ReviewBodyState.scanning: HorizontalLayout {
-            padding-left: Theme.space-4;
-            padding-right: Theme.space-4;
-            padding-top: Theme.space-2;
-            Banner {
-                horizontal-stretch: 1;
-                icon: @image-url("../icons/eye.svg");
-                title: ReviewBodyState.scan-title;
-                text: ReviewBodyState.scan-text;
-                action: @tr("Watch scan");
-                acted => { ReviewBodyState.banner-action("watch-scan"); }
-            }
-        }
-
-        // ── The identify banner (`IdentificationBanner`) ───────────
-        if ReviewBodyState.identifying: HorizontalLayout {
-            padding-left: Theme.space-4;
-            padding-right: Theme.space-4;
-            padding-top: Theme.space-2;
-            Banner {
-                horizontal-stretch: 1;
-                icon: @image-url("../icons/spinner-arc.svg");
-                title: ReviewBodyState.identify-title;
-                percent-text: ReviewBodyState.identify-percent;
-                file: ReviewBodyState.identify-file;
-                count: ReviewBodyState.identify-count;
-                text: ReviewBodyState.identify-models;
-                action: @tr("Skip");
-                percent: ReviewBodyState.identify-bar;
-                acted => { ReviewBodyState.banner-action("skip-identify"); }
-            }
-        }
-
         // ── The reject line note ───────────────────────────────────
-        if ReviewBodyState.line-visible && !ReviewBodyState.scanning && !ReviewBodyState.identifying: HorizontalLayout {
+        if ReviewBodyState.line-visible: HorizontalLayout {
             padding-left: Theme.space-4;
             padding-right: Theme.space-4;
             padding-top: Theme.space-2;

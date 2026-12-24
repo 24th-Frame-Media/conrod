@@ -4,7 +4,8 @@
 //! One look at the engine every quarter of a second, and only while the page is
 //! up, decides which of four things it is: the run of the shown album with its
 //! wall of results ([`super::scan_wall`]) and its steps ([`super::scan_rail`]),
-//! an album that is measured again (the wall and a share, no steps), an album
+//! a scan's or that of an album that is only read, an album that is measured
+//! again (the wall and a share, no steps), an album
 //! that is not running (a notice with what can be done), or no album at all.
 //!
 //! The words are `conrod_view::scan_page`'s. A press on Pause, Resume or Stop
@@ -24,7 +25,9 @@ use conrod_view::engine_text::engine_text_str;
 use conrod_view::i18n::t;
 use conrod_view::job_state::{primary, Activity, JobState, JobStatus};
 use conrod_view::scan_error::scan_failure_for;
-use conrod_view::scan_page::{again_header, failed_lines, header, notice, Act, Header, Notice};
+use conrod_view::scan_page::{
+    again_header, failed_lines, header, notice, waiting_header, Act, Header, Notice,
+};
 use conrod_view::types::{Job, ScanProgress, ScanStatus, Status, Task};
 
 use super::pictures::Pictures;
@@ -32,7 +35,10 @@ use super::scan_rail::Rail;
 use super::scan_wall::{Wall, Watch};
 use crate::bridge::exec::Exec;
 use crate::models::write_rows;
-use crate::{App, AppState, ScanAct, ScanRailState, ScanState, ScanWallState, Shell};
+use crate::scan_live::going;
+use crate::{
+    App, AppState, ScanAct, ScanRailState, ScanState, ScanWallState, SettingsState, Shell,
+};
 
 const TICK: Duration = Duration::from_millis(250);
 /// How long a press on Pause or Resume counts before the snapshot does.
@@ -167,6 +173,14 @@ pub fn refresh(app: &App) {
     }
 }
 
+/// Scan an album, or go on where its scan stopped, and show how it goes.
+pub fn start(app: &App, job: i64) {
+    app.global::<Shell>().invoke_open_scan(job as i32);
+    if let Some(page) = installed() {
+        page.scan(app, job);
+    }
+}
+
 /// The album of a still notice, its row, and what went wrong with it.
 fn still_album(state: &str) -> Option<(JobState, Job, Vec<Task>)> {
     use crate::bridge::mock::{
@@ -249,16 +263,18 @@ impl Page {
         let album = states.iter().find(|album| album.id == shown);
         let row = crate::job_board::job_of(shown);
         let mine = !live.state.is_empty() && live.job_id == shown;
-        let going = matches!(live.state.as_str(), "starting" | "running" | "paused");
+        // The engine's last steps come after the run's own last word.
+        let to_its_end = |live: &ScanProgress| {
+            let mut progress = live.clone();
+            progress.finishing |= !going(live);
+            progress
+        };
         let scanning = album.is_some_and(|album| {
             matches!(album.status, JobStatus::Running | JobStatus::Paused)
                 && album.activity == Some(Activity::Scan)
         });
-        if mine && (going || scanning) {
-            // The engine's last steps come after the run's own last word.
-            let mut progress = (*live).clone();
-            progress.finishing |= !going;
-            self.show_run(app, progress, row.as_ref(), &states);
+        if mine && (going(&live) || scanning) {
+            self.show_run(app, to_its_end(&live), row.as_ref(), &states);
         } else if scanning {
             // Started a moment ago: the first snapshot is on its way.
             let progress = ScanProgress {
@@ -266,6 +282,17 @@ impl Page {
                 state: "starting".into(),
                 ..ScanProgress::default()
             };
+            self.show_run(app, progress, row.as_ref(), &states);
+        } else if album.is_some_and(JobState::reads) {
+            let progress = crate::scan_live::reading(shown).map_or_else(
+                || ScanProgress {
+                    job_id: shown,
+                    state: "starting".into(),
+                    reading: true,
+                    ..ScanProgress::default()
+                },
+                |reading| to_its_end(&reading),
+            );
             self.show_run(app, progress, row.as_ref(), &states);
         } else if let Some(album) = album {
             if matches!(album.status, JobStatus::Running | JobStatus::Paused) {
@@ -324,13 +351,22 @@ impl Page {
             }
         }
         let stopping = self.stopping.get() == Some(progress.job_id);
-        let mut head = header(&progress, album);
+        // An album is read once no other is measured.
+        let ahead = states
+            .iter()
+            .filter(|_| progress.reading && progress.state == "starting")
+            .find(|state| state.id != progress.job_id && state.activity == Some(Activity::Scan));
+        let mut head = match ahead {
+            Some(ahead) => waiting_header(&ahead.label),
+            None => header(&progress, album),
+        };
         if stopping {
             head.line = t("Stopping…", None, None);
             head.left.clear();
         }
         let scan = app.global::<ScanState>();
         scan.set_mode("live".into());
+        scan.set_reading(progress.reading);
         scan.set_stopping(stopping);
         scan.set_album(self.label(progress.job_id, album, states));
         scan.set_share(progress.overall.fraction as f32);
@@ -353,6 +389,7 @@ impl Page {
         self.stopping.set(None);
         let scan = app.global::<ScanState>();
         scan.set_mode("rescan".into());
+        scan.set_reading(false);
         scan.set_stopping(false);
         scan.set_album(album.label.as_str().into());
         scan.set_share(if album.total > 0 {
@@ -404,7 +441,11 @@ impl Page {
         self.banner.set(other.map_or(-1, |lead| lead.id));
         let words = other.map(|lead| {
             t(
-                "{album} is being scanned right now.",
+                if lead.reads() {
+                    "{album} is being read right now."
+                } else {
+                    "{album} is being scanned right now."
+                },
                 Some(&[("album", lead.label.clone())]),
                 None,
             )
@@ -476,6 +517,7 @@ impl Page {
         self.stopping.set(None);
         *self.held_step.borrow_mut() = None;
         let scan = app.global::<ScanState>();
+        scan.set_reading(false);
         scan.set_stopping(false);
         scan.set_held(false);
         scan.set_steps_out(false);
@@ -523,7 +565,12 @@ impl Page {
             return;
         }
         let action = if paused { "pause" } else { "resume_scan" };
-        let sent = send(app, &self.exec, action, json!({}), |_, reply| {
+        let args = if app.global::<ScanState>().get_reading() {
+            json!({ "jobId": self.job(app) })
+        } else {
+            json!({})
+        };
+        let sent = send(app, &self.exec, action, args, |_, reply| {
             if let Some(page) = installed().filter(|_| reply.is_none()) {
                 page.asked.set(None);
             }
@@ -535,6 +582,11 @@ impl Page {
     }
 
     fn stop(&self, app: &App) {
+        if app.global::<ScanState>().get_reading() {
+            self.stopping.set(Some(self.job(app)));
+            self.cancel(app);
+            return self.tick(app);
+        }
         let sent = send(app, &self.exec, "stop", json!({}), |_, reply| {
             if let Some(page) = installed().filter(|_| reply.is_none()) {
                 page.stopping.set(None);
@@ -546,7 +598,7 @@ impl Page {
         }
     }
 
-    /// End a rescan. What was measured so far stays.
+    /// End a rescan, or the reading of an album. What was done so far stays.
     fn cancel(&self, app: &App) {
         let job = self.job(app).to_string();
         let key = app
@@ -574,20 +626,22 @@ impl Page {
                 }
             }
             "library" => app.global::<Shell>().invoke_set_page("library".into()),
-            "scan" => {
-                let sent = send(app, &self.exec, "scan", json!({ "jobId": job }), move |app, reply| {
-                    if reply.is_none() {
-                        crate::job_board::clear_starting(job);
-                        refresh(app);
-                    }
-                });
-                if sent {
-                    crate::job_board::note_starting(job);
-                    self.tick(app);
-                }
-            }
+            "scan" => self.scan(app, job),
             "unqueue" => self.unqueue(app, job),
             _ => {}
+        }
+    }
+
+    fn scan(&self, app: &App, job: i64) {
+        let sent = send(app, &self.exec, "scan", json!({ "jobId": job }), move |app, reply| {
+            if reply.is_none() {
+                crate::job_board::clear_starting(job);
+                refresh(app);
+            }
+        });
+        if sent {
+            crate::job_board::note_starting(job);
+            self.tick(app);
         }
     }
 
@@ -645,6 +699,10 @@ fn wire(app: &App, page: &Rc<Page>) {
     on!(ScanRailState, on_step_workers, |app, page, by| {
         page.rail.step_workers(app, by);
         page.tick(app);
+    });
+    on!(ScanRailState, on_open_models, |app, _page| {
+        app.global::<Shell>().invoke_set_page("settings".into());
+        app.global::<SettingsState>().invoke_pick("photo-reading".into());
     });
     on!(ScanRailState, on_use_suggestion, |app, page| page
         .rail
@@ -833,6 +891,32 @@ pub(super) mod kit {
         app.global::<crate::Status>().set_active_job(3);
         app.global::<Shell>().set_job(3);
         look(app);
+    }
+
+    /// Album 3 was scanned before and is read now: `progress` is what the
+    /// engine says of it, if it says something yet.
+    pub fn read(app: &App, progress: Option<ScanProgress>) {
+        crate::job_board::set_rows(vec![album(3, "Wakefield", "done", 60, 60)]);
+        crate::scan_live::set_readings(progress.into_iter().collect());
+        let status = app.global::<crate::Status>();
+        status.set_operations(model_of(vec!["Identifying:3".into()]));
+        app.global::<Shell>().set_job(3);
+        look(app);
+    }
+
+    /// The first of three steps, with 12 of its 40 subjects read.
+    pub fn reading() -> ScanProgress {
+        let mut progress = run();
+        progress.reading = true;
+        progress.stage = "identify:ocr".into();
+        (progress.done, progress.total) = (12, 40);
+        progress.pipeline.workers.remove(0);
+        for stage in &mut progress.pipeline.stages {
+            if !stage.id.starts_with("identify:") {
+                stage.status = Some("skipped".into());
+            }
+        }
+        progress
     }
 
     /// Nothing runs any more, and album 3 is left like this.
@@ -1099,6 +1183,64 @@ mod tests {
             .on_activity_cancel(move |key| *note.borrow_mut() = key.to_string());
         click(&app, "Cancel");
         assert_eq!(*ended.borrow(), "Rescanning:7");
+    }
+
+    #[test]
+    fn an_album_that_is_read_shows_the_steps_that_name_and_a_way_to_review() {
+        let (app, engine) = page(None, 1700.0);
+        read(&app, None);
+        let scan = app.global::<ScanState>();
+        assert_eq!((scan.get_mode(), scan.get_line()), ("live".into(), "Getting ready".into()));
+        read(&app, Some(reading()));
+        assert_eq!(scan.get_line(), "Reading numbers · 12 of 40 subjects");
+        assert_eq!((scan.get_percent(), scan.get_left()), ("42%".into(), "about 4 min left".into()));
+        let steps = app.global::<ScanRailState>().get_steps();
+        assert_eq!(steps.row_count(), 3);
+        assert_eq!(steps.row_data(0).unwrap().name, "Reading numbers");
+        // Its controls are about this album and not about a scan elsewhere.
+        click(&app, "Pause");
+        assert!(scan.get_held());
+        assert_eq!(engine.sent("pause"), json!({ "jobId": 3 }));
+        let ended = Rc::new(RefCell::new(String::new()));
+        let note = ended.clone();
+        app.global::<Shell>()
+            .on_activity_cancel(move |key| *note.borrow_mut() = key.to_string());
+        let opened = Rc::new(RefCell::new(String::new()));
+        let note = opened.clone();
+        app.global::<Shell>()
+            .on_set_page(move |page| *note.borrow_mut() = page.to_string());
+        click(&app, "Open Review");
+        assert_eq!(*opened.borrow(), "review");
+        click(&app, "Stop");
+        assert_eq!(*ended.borrow(), "Identifying:3");
+        assert_eq!(scan.get_line(), "Stopping…");
+        assert!(engine.all("stop").is_empty());
+        // The operation outlives the run's last word by a moment.
+        read(&app, Some(ScanProgress { state: "done".into(), ..reading() }));
+        assert_eq!(scan.get_mode(), "live");
+        app.global::<crate::Status>().set_operations(model_of(Vec::new()));
+        look(&app);
+        assert_eq!((scan.get_mode(), scan.get_reading()), ("notice".into(), false));
+        assert_eq!(scan.get_notice_title(), "Ready to review");
+    }
+
+    #[test]
+    fn an_album_waits_to_be_read_while_another_is_measured() {
+        let (app, _) = page(None, 1700.0);
+        read(&app, None);
+        let waits = ScanProgress { state: "starting".into(), ..reading() };
+        crate::scan_live::set_readings(vec![waits]);
+        crate::scan_live::set(ScanProgress { job_id: 4, ..run() });
+        crate::job_board::set_rows(vec![
+            album(3, "Wakefield", "done", 60, 60),
+            album(4, "Phillip Island", "scanning", 210, 0),
+        ]);
+        app.global::<crate::Status>().set_active_job(4);
+        look(&app);
+        let scan = app.global::<ScanState>();
+        assert_eq!(scan.get_album(), "Wakefield");
+        assert_eq!(scan.get_line(), "Waiting for Phillip Island to be scanned");
+        assert_eq!((scan.get_percent(), scan.get_left()), ("".into(), "".into()));
     }
 
     #[test]

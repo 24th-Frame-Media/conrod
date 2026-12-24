@@ -17,7 +17,7 @@
 //! wizard are the shell's sheets, and the rename prompt, the forget confirm
 //! and the toasts are the shell's dialogs and toast host (L36a): this
 //! controller asks through them, records `last-action`, and invokes the
-//! shell's navigation callbacks (`open-job`/`open-scan`/`open-identify`) for
+//! shell's navigation callbacks (`open-job`/`open-scan`) for
 //! its cards, primaries and menu instead of stopping at the record.
 
 use std::cell::{Cell, RefCell};
@@ -1484,21 +1484,14 @@ impl LibraryCtl {
                         .get(&id)
                         .map(|state| state.action.clone())
                         .unwrap_or_default();
-                    // React's `runPrimary` (`Library.tsx:97-102`): unqueue is
-                    // an engine action here; resume and identify go to their
-                    // pages (the engine calls are L36b's), open opens.
                     match action.as_str() {
                         "unqueue" => ctl.unqueue(id),
-                        "resume" => {
-                            ctl.record(format!("resume:{id}"));
+                        // The engine knows how far the album came, and goes on
+                        // from there.
+                        "resume" | "identify" => {
+                            ctl.record(format!("{action}:{id}"));
                             if let Some(app) = ctl.app.upgrade() {
-                                app.global::<crate::Shell>().invoke_open_scan(id as i32);
-                            }
-                        }
-                        "identify" => {
-                            ctl.record(format!("identify:{id}"));
-                            if let Some(app) = ctl.app.upgrade() {
-                                app.global::<crate::Shell>().invoke_open_identify(id as i32);
+                                super::scan::start(&app, id);
                             }
                         }
                         "open" => {

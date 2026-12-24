@@ -402,6 +402,8 @@ pub struct Desktop {
     queue: Mutex<std::collections::VecDeque<i64>>,
     /// The scan in progress (or just finished), for `scan-progress` events.
     progress: Mutex<Option<Arc<crate::progress::Progress>>>,
+    /// The albums whose subjects are read by themselves, outside a scan.
+    readings: Mutex<Vec<Arc<crate::progress::Progress>>>,
     /// What the running work has finished, for the Scan page's wall.
     pub(crate) worklog: Mutex<crate::worklog::WorkLog>,
     /// The identify run in progress (or just finished), for `identify-progress`
@@ -705,6 +707,7 @@ impl Desktop {
             active: Mutex::new(None),
             queue: Mutex::new(std::collections::VecDeque::new()),
             progress: Mutex::new(None),
+            readings: Mutex::default(),
             worklog: Mutex::new(Default::default()),
             identify: Mutex::new(None),
             stage_controls: Mutex::new(std::collections::HashMap::new()),
@@ -847,12 +850,57 @@ impl Desktop {
         lock(&self.progress).clone()
     }
 
-    /// The progress of the scan running on `job`. `None` for work that is not
-    /// part of one: an album identified by itself must not move the bar of the
-    /// album that scans, or of its own scan that ended.
+    /// The progress of the run on `job`: its scan, or else the reading of its
+    /// subjects by itself. An album that is read never moves the bar of the one
+    /// that scans, or of its own scan that ended.
     pub(crate) fn run_progress(&self, job: i64) -> Option<Arc<crate::progress::Progress>> {
+        let going = |progress: &Arc<crate::progress::Progress>| {
+            progress.job() == job && !progress.finished()
+        };
         self.progress()
-            .filter(|progress| progress.job() == job && !progress.finished())
+            .filter(&going)
+            .or_else(|| lock(&self.readings).iter().find(|p| going(p)).cloned())
+    }
+
+    /// Read an album's subjects outside a scan, with a progress of its own for
+    /// the Scan page. Inside one the scan's own covers it.
+    pub(crate) fn as_reading(
+        &self,
+        job: i64,
+        stop: &AtomicBool,
+        lay_out: impl FnOnce(crate::pace::Paces) -> Arc<crate::progress::Progress>,
+        work: impl FnOnce() -> Result<()>,
+    ) -> Result<()> {
+        /// A worker that panics must not leave the album reading for ever.
+        struct Ends(Arc<crate::progress::Progress>);
+        impl Drop for Ends {
+            fn drop(&mut self) {
+                if !self.0.finished() {
+                    self.0.finish("error");
+                }
+            }
+        }
+        if self.run_progress(job).is_some() {
+            return work();
+        }
+        let progress = lay_out(crate::pace::Paces::load(&self.root));
+        progress.add_found(|found| *found = self.found_in(job));
+        self.stage_control(job).hold(false);
+        lock(&self.worklog).begin(job);
+        lock(&self.readings).push(progress.clone());
+        let ends = Ends(progress);
+        let outcome = work();
+        let stopped = stop.load(Ordering::Relaxed);
+        if outcome.is_ok() && !stopped {
+            ends.0.remember(&self.root);
+        }
+        ends.0.finish(match (&outcome, stopped) {
+            (_, true) => "stopped",
+            (Ok(()), _) => "done",
+            (Err(_), _) => "error",
+        });
+        self.stage_control(job).hold(false);
+        outcome
     }
 
     /// A run finished one photo or subject: the Scan page's wall follows these.
@@ -1021,6 +1069,19 @@ impl Desktop {
     pub fn progress_snapshot(&self) -> Option<Value> {
         let progress = self.progress()?;
         progress.emit_snapshot().map(|snapshot| json!(snapshot))
+    }
+
+    /// The same for every album that is read by itself, `None` while there is
+    /// none. One that ended is sent once more and then forgotten.
+    pub fn reading_snapshots(&self) -> Option<Value> {
+        let mut readings = lock(&self.readings);
+        let sent: Vec<Value> = readings
+            .iter()
+            .filter_map(|progress| progress.emit_snapshot())
+            .map(|snapshot| json!(snapshot))
+            .collect();
+        readings.retain(|progress| !progress.said_all());
+        (!sent.is_empty()).then(|| Value::Array(sent))
     }
 
     /// The identify run in progress (or the one that just ended), if any.
@@ -1248,8 +1309,8 @@ impl Desktop {
             Command::Jobs {} => Ok(json!(self.jobs()?)),
             Command::Review(a) => self.review(a.job_id),
             Command::Scan(a) => self.start_scan(&a),
-            Command::Pause {} => self.hold_run(true),
-            Command::ResumeScan {} => self.hold_run(false),
+            Command::Pause(a) => self.hold_run(a.job_id, true),
+            Command::ResumeScan(a) => self.hold_run(a.job_id, false),
             Command::Stop {} => {
                 self.hub.note("Stopping scan...");
                 // Stop now, not when a busy model finishes: stop waiting on any
@@ -1508,9 +1569,20 @@ impl Desktop {
         }
     }
 
-    /// Hold the running scan, whichever stage it is in, or let it go on. Every
-    /// worker finishes the photo or question it has in hand first.
-    fn hold_run(&self, held: bool) -> Result<Value> {
+    /// Hold the running scan, whichever stage it is in, or let it go on; or the
+    /// reading of `job` when that runs by itself. Every worker finishes the photo
+    /// or question it has in hand first.
+    fn hold_run(&self, job: Option<i64>, held: bool) -> Result<Value> {
+        let reading = job.and_then(|job| {
+            let readings = lock(&self.readings);
+            let mut mine = readings.iter().filter(|p| p.job() == job && !p.finished());
+            mine.next().cloned()
+        });
+        if let Some(progress) = reading {
+            self.stage_control(progress.job()).hold(held);
+            progress.paused(held);
+            return Ok(self.status());
+        }
         let running = {
             let active = lock(&self.active);
             active
@@ -1918,6 +1990,8 @@ impl Desktop {
                 .map_or(Value::Null, |stage| json!(stage));
             // The stages this album does not run, so a screen can say so.
             job["identify_off"] = json!(on.off());
+            job["identify_why"] =
+                crate::operations::stages_why(&current, job["settings_json"].as_str()).into();
             if let Some(sj) = job.get("settings_json").and_then(|v| v.as_str()) {
                 if let Ok(mut val) = serde_json::from_str::<Map<String, Value>>(sj) {
                     // An album stored before per-album gaps means the old
@@ -4791,6 +4865,102 @@ mod tests {
         assert_eq!(visible, 1, "its hidden frame is shown again");
         drop(reopened);
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn an_album_that_is_read_by_itself_has_its_own_progress_and_its_own_pause() {
+        use crate::testkit::Lib;
+        use conrod_core::progress::IDENTIFY_OCR;
+        let lib = Lib::new("reading");
+        let d = lib.d();
+        let stop = AtomicBool::new(false);
+        let lay_out = |paces| {
+            let settings = Settings::default();
+            crate::progress::for_reading(lib.job, &settings, |id| id == IDENTIFY_OCR, paces)
+        };
+        assert_eq!(d.reading_snapshots(), None);
+        let read = |work: &dyn Fn() -> Result<()>| {
+            let outcome = d.as_reading(lib.job, &stop, lay_out, work);
+            let said = d.reading_snapshots().expect("its last word");
+            assert_eq!(d.reading_snapshots(), None, "it is said once");
+            assert!(d.run_progress(lib.job).is_none());
+            (outcome.is_ok(), said[0]["state"].as_str().unwrap().to_string())
+        };
+        let went = read(&|| {
+            let progress = d.run_progress(lib.job).expect("the work finds it");
+            progress.begin();
+            let said = d.reading_snapshots().unwrap();
+            assert_eq!(said[0]["job_id"], lib.job);
+            assert_eq!((&said[0]["reading"], &said[0]["state"]), (&json!(true), &json!("running")));
+            assert_eq!(d.progress_snapshot(), None, "the scan's own bar stays out of it");
+            for (action, held) in [("pause", true), ("resume_scan", false)] {
+                lib.run(action, json!({"jobId": lib.job})).unwrap();
+                assert_eq!(d.reading_snapshots().unwrap()[0]["paused"], held, "{action}");
+            }
+            // A run inside this one reports to it and does not end it.
+            d.as_reading(lib.job, &stop, |_| unreachable!(), || Ok(()))?;
+            assert!(!progress.finished());
+            Ok(())
+        });
+        assert_eq!(went, (true, "done".into()));
+        assert_eq!(read(&|| Err("no model".into())), (false, "error".into()));
+        let went = read(&|| {
+            stop.store(true, Ordering::Relaxed);
+            Ok(())
+        });
+        assert_eq!(went, (true, "stopped".into()));
+    }
+
+    #[test]
+    fn an_album_says_why_a_naming_step_is_off() {
+        use crate::testkit::Lib;
+        let lib = Lib::new("why-off");
+        // It goes by the library's switches until it has some of its own.
+        lib.sql("UPDATE jobs SET settings_json='{}' WHERE id=?", [lib.job]);
+        lib.run("save_settings", json!({"identify_ocr": false, "use_vlm": false})).unwrap();
+        let why = || {
+            let jobs = lib.run("jobs", json!({})).unwrap();
+            jobs.as_array()
+                .unwrap()
+                .iter()
+                .find(|job| job["id"] == lib.job)
+                .unwrap()["identify_why"]
+                .clone()
+        };
+        assert_eq!(why()["identify:ocr"], "settings");
+        assert_eq!(why()["identify:vision"], "settings");
+        lib.run("save_settings", json!({"identify_ocr": true, "identify_decision": true})).unwrap();
+        lib.run(
+            "update_job_settings",
+            json!({"jobId": lib.job, "patch": {"identify_decision": false}}),
+        )
+        .unwrap();
+        assert_eq!(why()["identify:ocr"], Value::Null, "it runs");
+        assert_eq!(why()["identify:decision"], "album");
+    }
+
+    #[test]
+    fn every_reading_of_an_album_is_listed_until_it_is_accepted() {
+        use crate::testkit::Lib;
+        let lib = Lib::new("identified");
+        let mut first = 0;
+        for n in 0..450 {
+            let image = lib.frame(&format!("IMG_{n:04}.CR3"), None);
+            let subject = lib.detection(image, "vehicle", 0.9);
+            lib.sql("UPDATE detections SET number=? WHERE id=?", params![n.to_string(), subject]);
+            if n == 0 {
+                first = subject;
+            }
+        }
+        let told = || lib.run("identified", json!({"jobId": lib.job})).unwrap();
+        let all = told();
+        assert_eq!(all["rows"].as_array().unwrap().len(), 450);
+        assert_eq!((&all["total"], &all["unreviewed"]), (&json!(450), &json!(450)));
+        lib.run("bulk_edit", json!({"ids": [first], "reviewed": true})).unwrap();
+        let all = told();
+        assert_eq!(all["unreviewed"], 449);
+        let last = all["rows"].as_array().unwrap().last().unwrap();
+        assert_eq!(last["id"], first, "what is accepted comes last");
     }
 
     #[test]

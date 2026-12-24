@@ -65,6 +65,13 @@ impl StepState {
     }
 }
 
+/// The steps this run is about: one that only reads has the three that name.
+fn steps_of(progress: &ScanProgress) -> impl Iterator<Item = &'static str> + '_ {
+    STEPS
+        .into_iter()
+        .filter(|id| !progress.reading || id.starts_with("identify:"))
+}
+
 /// The key `Job::identify_off` lists a step under.
 fn off_key(id: &str) -> &str {
     id.strip_prefix("identify:").unwrap_or(id)
@@ -150,8 +157,7 @@ pub struct StepRow {
 }
 
 pub fn step_rows(progress: &ScanProgress, album: Option<&Job>) -> Vec<StepRow> {
-    STEPS
-        .into_iter()
+    steps_of(progress)
         .map(|id| {
             let state = step_state(id, progress, album);
             let empty = PipelineStage::default();
@@ -353,8 +359,7 @@ fn counted_words(id: &str, done: i64, total: i64) -> String {
 
 pub fn header(progress: &ScanProgress, album: Option<&Job>) -> Header {
     let working = at_work(progress);
-    let paused_step = STEPS
-        .into_iter()
+    let paused_step = steps_of(progress)
         .find(|id| step_state(id, progress, album) == StepState::Paused);
     let held_step = paused_step.filter(|_| !progress.paused && !working);
     let count = if progress.total > 0 {
@@ -396,6 +401,19 @@ pub fn header(progress: &ScanProgress, album: Option<&Job>) -> Header {
         },
         held,
         held_step: held_step.map(str::to_string),
+    }
+}
+
+/// The header while an album waits to be read: `ahead` is the one whose photos
+/// are measured first.
+pub fn waiting_header(ahead: &str) -> Header {
+    Header {
+        line: t(
+            "Waiting for {album} to be scanned",
+            Some(&[("album", ahead.to_string())]),
+            None,
+        ),
+        ..Header::default()
     }
 }
 
@@ -603,6 +621,23 @@ pub fn step_purpose(id: &str) -> String {
         _ => return String::new(),
     };
     t(words, None, None)
+}
+
+/// Why this album goes without the step `id`, and whether the AI models page is
+/// where that changes. `None` for a step that is not off.
+pub fn off_words(id: &str, progress: &ScanProgress, album: Option<&Job>) -> Option<(String, bool)> {
+    if step_state(id, progress, album) != StepState::Off {
+        return None;
+    }
+    let why = album?.identify_why.get(id).map_or("", String::as_str);
+    let (words, there) = match why {
+        "no_service" => ("There is no model switched on that could name them.", true),
+        "settings" => ("Switched off in Settings.", true),
+        "album" => ("Switched off for this album.", false),
+        "lanes" => ("This type of shoot does without it.", false),
+        _ => return None,
+    };
+    Some((t(words, None, None), there))
 }
 
 /// What the album goes without when this step is skipped, `None` for a step
@@ -849,7 +884,7 @@ pub fn found_rows(progress: &ScanProgress, album: Option<&Job>) -> Vec<FoundRow>
     };
     let ended = |id: &str| step_state(id, progress, album) == StepState::Done;
     let read = begun("identify:ocr") || begun("identify:vision");
-    [
+    let rows = [
         ("Vehicles", found.cars, begun("detect")),
         ("People", found.people, begun("detect")),
         ("Soft photos", found.soft, begun("sharpness")),
@@ -857,8 +892,17 @@ pub fn found_rows(progress: &ScanProgress, album: Option<&Job>) -> Vec<FoundRow>
         ("Keepers", found.keepers, ended("pick")),
         ("Numbers", found.numbers, read),
         ("Plates", found.plates, read),
-    ]
-    .into_iter()
+    ];
+    // A run that only reads finds nothing else, and one that only judges
+    // moments none of it.
+    let taken = |id: &str| step_state(id, progress, album) != StepState::Unneeded;
+    let from = match progress.reading {
+        false => 0,
+        true if taken("identify:ocr") || taken("identify:vision") => rows.len() - 2,
+        true => rows.len(),
+    };
+    rows.into_iter()
+    .skip(from)
     .map(|(label, value, known)| FoundRow {
         label: t(label, None, None),
         value: if known || value > 0 {
@@ -992,6 +1036,55 @@ mod tests {
         );
         progress.pipeline.workers = vec![worker("detect", 0, "working")];
         progress
+    }
+
+    #[test]
+    fn a_run_that_only_reads_has_the_steps_that_name() {
+        let mut progress = run(
+            vec![
+                stage("read", "skipped", 0, 0),
+                stage("detect", "skipped", 0, 0),
+                stage("sharpness", "skipped", 0, 0),
+                stage("identify:ocr", "running", 9, 60),
+                stage("identify:decision", "skipped", 0, 0),
+                stage("identify:vision", "skipped", 0, 0),
+                stage("group", "skipped", 0, 0),
+                stage("pick", "skipped", 0, 0),
+            ],
+            "identify:ocr",
+        );
+        progress.reading = true;
+        let album = Job {
+            identify_off: vec!["identify:decision".into(), "identify:vision".into()],
+            identify_why: [
+                ("identify:decision".to_string(), "lanes".to_string()),
+                ("identify:vision".to_string(), "no_service".to_string()),
+            ]
+            .into(),
+            ..Job::default()
+        };
+        let rows = step_rows(&progress, Some(&album));
+        assert_eq!(
+            rows.iter().map(|row| (row.name.as_str(), row.count.as_str())).collect::<Vec<_>>(),
+            [("Reading numbers", "9 of 60"), ("Spotting moments", "Off"), ("Naming subjects", "Off")]
+        );
+        assert_eq!(header(&progress, Some(&album)).line, "Reading numbers · 9 of 60 subjects");
+        assert_eq!(off_words("identify:ocr", &progress, Some(&album)), None, "it runs");
+        assert_eq!(
+            off_words("identify:decision", &progress, Some(&album)),
+            Some(("This type of shoot does without it.".into(), false))
+        );
+        assert!(off_words("identify:vision", &progress, Some(&album)).unwrap().1);
+        let found: Vec<String> = found_rows(&progress, Some(&album))
+            .into_iter()
+            .map(|row| row.label)
+            .collect();
+        assert_eq!(found, ["Numbers", "Plates"]);
+        // Only the moments are judged again.
+        let mut judged = progress;
+        judged.pipeline.stages[3] = stage("identify:ocr", "skipped", 0, 0);
+        assert!(found_rows(&judged, None).is_empty());
+        assert_eq!(waiting_header("Sunday").line, "Waiting for Sunday to be scanned");
     }
 
     #[test]

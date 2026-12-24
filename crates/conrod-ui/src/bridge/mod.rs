@@ -88,10 +88,8 @@ pub struct Snapshots {
     pub startup: Option<Value>,
     /// `scan-progress`: the running scan.
     pub scan: Option<Value>,
-    /// `identify-progress`: the identify lane.
-    pub identify: Option<Value>,
-    /// `decider-progress`: the decision model's live feed.
-    pub decider: Option<Value>,
+    /// The albums that are read by themselves, one `scan-progress` each.
+    pub readings: Option<Value>,
     /// `status`: tasks, log, queue and revisions.
     pub status: Option<Value>,
     /// The task hub's revision, the number `status` changes on.
@@ -104,8 +102,7 @@ impl Snapshots {
     pub fn is_empty(&self) -> bool {
         self.startup.is_none()
             && self.scan.is_none()
-            && self.identify.is_none()
-            && self.decider.is_none()
+            && self.readings.is_none()
             && self.status.is_none()
     }
 }

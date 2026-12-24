@@ -27,7 +27,6 @@ use conrod_core::settings::Settings;
 use conrod_core::user_profile::UserProfile;
 use conrod_engine::{metadata, verdict};
 use conrod_view::review_types::{ReviewDetection, ReviewFrame, ReviewPayload};
-use conrod_view::types::{IdentifyItem, IdentifyLive};
 use serde_json::{json, Map, Value};
 
 use super::{EngineApi, Snapshots};
@@ -46,15 +45,6 @@ pub const FIXTURE_ALBUM_SUMMER: &str = "Summer Twilight Meet";
 /// The invented frame-file prefix every fixture builder names its frames
 /// with (`IMG_4200.CR3` and kin).
 pub const FIXTURE_FRAME_PREFIX: &str = "IMG_";
-
-/// The invented subjects the Identify screen's fixture reads: make, model,
-/// colour, team, race number, plate.
-pub const FIXTURE_SUBJECTS: [(&str, &str, &str, &str, &str, &str); 4] = [
-    ("Porsche", "911 GT3", "White", "Manthey", "911", "WP0ZZZ99Z"),
-    ("BMW", "M4 GT3", "Blue", "WRT", "32", "BMW32"),
-    ("Ferrari", "296 GT3", "Red", "AF Corse", "51", "FER51"),
-    ("Audi", "R8 LMS", "Grey", "Phoenix", "7", "AUD7"),
-];
 
 /// The invented cars, exactly as the browser mock lists them.
 pub(crate) const CARS: [[&str; 6]; 6] = [
@@ -705,7 +695,6 @@ struct Ingest {
     /// stopped. Taken once by the clock thread.
     ended: Option<bool>,
     images: Arc<Library>,
-    os: &'static str,
 }
 
 impl Ingest {
@@ -715,7 +704,6 @@ impl Ingest {
         total: usize,
         cars: usize,
         images: Arc<Library>,
-        os: &'static str,
     ) -> Ingest {
         Ingest {
             job_id,
@@ -748,7 +736,6 @@ impl Ingest {
             started_at: now_seconds(),
             ended: None,
             images,
-            os,
         }
     }
 
@@ -895,139 +882,6 @@ impl Ingest {
             item.extend(more);
         }
         item
-    }
-
-    fn item(&self, k: usize, stage: &str) -> IdentifyItem {
-        let [make, model, colour, team, no, plate] = CARS[k % CARS.len()];
-        let lines = match stage {
-            "read" => 1,
-            "crop" => 2,
-            "vision" => 3,
-            _ => 4,
-        };
-        let question = if stage == "vision" {
-            "reading the number and make"
-        } else {
-            "queued"
-        };
-        let trace = vec![
-            format!("read {} · RAW preview 1920 px", file_name(k)),
-            format!("crop subject · car {model}"),
-            format!("vlm 1 ask(s): {question}"),
-            format!("entry list: 26 candidates · best match #{no}"),
-        ];
-        let answered = stage == "done";
-        IdentifyItem {
-            detection_id: 9000 + k as i64,
-            image_id: FIRST_ID + k as i64,
-            path: album_file(self.os, &file_name(k)),
-            thumb_path: Some(self.images.thumb(FIRST_ID + k as i64)),
-            preview_path: Some(self.images.view(FIRST_ID + k as i64)),
-            crop_path: Some(self.images.crop(FIRST_ID + k as i64)),
-            stage: stage.into(),
-            prompt: Some(
-                "You are reading one subject. Read the race number from the windscreen or side window first, then the door board. Take the make and model from badges or the body shape, and the team from the livery.".to_string(),
-            ),
-            reply: answered.then(|| json!({ "number": no, "make": make, "model": model, "colour": colour, "team": team, "plate": null })),
-            trace: trace.into_iter().take(lines).collect(),
-            number: answered.then(|| no.to_string()),
-            number_source: Some(if k % 5 == 0 { "ocr+entry" } else { "vlm" }.into()),
-            number_conf: Some(0.62 + ((k * 7) % 36) as f64 / 100.0),
-            plate: answered.then(|| plate.to_string()),
-            make: answered.then(|| make.to_string()),
-            model: answered.then(|| model.to_string()),
-            team: answered.then(|| team.to_string()),
-            colour: answered.then(|| colour.to_string()),
-            worker: None,
-            action: if k % 4 == 0 {
-                vec!["dust".into()]
-            } else if k % 7 == 0 {
-                vec!["airborne".into(), "tyre_smoke".into()]
-            } else {
-                Vec::new()
-            },
-            entry: None,
-            failures: Vec::new(),
-            ms: Some(1200.0 + ((k * 37) % 900) as f64),
-            at: Some(self.started_at + (k as f64 + 1.0) * 2.0),
-        }
-    }
-
-    fn identify_stage(start: f64, vision_t: f64) -> &'static str {
-        let fraction = (vision_t - start) / CAR_S;
-        if fraction < 0.12 {
-            "read"
-        } else if fraction < 0.25 {
-            "crop"
-        } else if fraction < 0.82 {
-            "vision"
-        } else {
-            "merge"
-        }
-    }
-
-    fn identify(&self, state: &str) -> IdentifyLive {
-        let mut active = Vec::new();
-        let mut finished: Vec<(f64, usize)> = Vec::new();
-        for k in 0..self.cars {
-            let start = Self::named_from(k);
-            let end = start + CAR_S;
-            if end <= self.vision_t {
-                finished.push((end, k));
-            } else if start <= self.vision_t {
-                let stage = Self::identify_stage(start, self.vision_t);
-                let mut item = self.item(k, stage);
-                item.worker = Some((k % VISION_WORKERS) as i64);
-                active.push(item);
-            }
-        }
-        active.sort_by_key(|item| item.worker);
-        finished.sort_by(|a, b| b.0.total_cmp(&a.0));
-        let recent: Vec<IdentifyItem> = finished
-            .iter()
-            .take(16)
-            .map(|(_, k)| {
-                let mut item = self.item(*k, "done");
-                item.worker = None;
-                item
-            })
-            .collect();
-        let stage = active
-            .first()
-            .map(|item| item.stage.clone())
-            .unwrap_or_else(|| "done".into());
-        let done = if state == "done" {
-            self.cars as i64
-        } else {
-            self.vision_done() as i64
-        };
-        IdentifyLive {
-            job_id: self.job_id,
-            state: state.into(),
-            done,
-            total: self.cars as i64,
-            started_at: Some(self.started_at),
-            elapsed_ms: Some((self.vision_t * 1000.0).round()),
-            stage: if state == "running" {
-                stage
-            } else {
-                "done".into()
-            },
-            model: Some("qwen2.5vl:7b".into()),
-            workers: Some(VISION_WORKERS as i64),
-            current: if state == "running" {
-                active.first().cloned()
-            } else {
-                None
-            },
-            active: if state == "running" {
-                active
-            } else {
-                Vec::new()
-            },
-            recent,
-            ..IdentifyLive::default()
-        }
     }
 
     fn lane_frame(&self, lane: &Lane) -> LiveFrame {
@@ -1195,6 +1049,8 @@ impl Ingest {
                 eta_s: (busy > 0 && rate > 0.05).then(|| left as f64 / rate),
             }
         };
+        // A run that only reads has no part in what a scan does before that.
+        let reading = self.mode == Mode::Identify;
         let busy = |stage: &str| {
             workers
                 .iter()
@@ -1314,7 +1170,14 @@ impl Ingest {
             0 => 0.0,
             cars => Self::named_from(cars - 1) + CAR_S,
         };
-        let whole = photos + GROUP_S + PICK_S + naming;
+        if reading {
+            for stage in stages.iter_mut().filter(|stage| !stage.id.starts_with("identify:")) {
+                stage.status = "skipped".into();
+                (stage.done, stage.total) = (0, 0);
+            }
+        }
+        let before = if reading { 0.0 } else { photos + GROUP_S + PICK_S };
+        let whole = before + naming;
         let spent = photos * passed.iter().sum::<usize>() as f64 / (self.total.max(1) * 3) as f64
             + self.group_t
             + self.pick_t
@@ -1340,6 +1203,7 @@ impl Ingest {
         ScanProgress {
             job_id: self.job_id,
             state: state.into(),
+            reading,
             paused: self.paused,
             finishing: false,
             stage: on.into(),
@@ -1445,9 +1309,8 @@ impl Ingest {
         }
     }
 
-    /// End the run: the identify snapshot first, then the scan's, as the engine
-    /// does. `scan`/`identify` say whether that stream ended `done` (`true`) or
-    /// `stopped` (`false`); `None` leaves it alone.
+    /// End the run. `scan`/`identify` say whether that part of it ended `done`
+    /// (`true`) or `stopped` (`false`); `None` leaves it alone.
     fn conclude(&mut self, scan: Option<bool>, identify: Option<bool>) {
         if self.over {
             return;
@@ -1500,29 +1363,6 @@ fn now_seconds() -> f64 {
         .unwrap_or(0.0)
 }
 
-// ---- the decision model's feed (mockDecider.ts) --------------------------
-
-const QUESTIONS: [(&str, &str, &str, i64); 7] = [
-    ("sharp", "noul", "Is the main subject in sharp focus?", 2),
-    (
-        "action",
-        "noul",
-        "Is something dramatic happening in this frame?",
-        2,
-    ),
-    (
-        "overtake",
-        "noul",
-        "Are two subjects side by side or passing?",
-        2,
-    ),
-    ("crowd", "noul", "Is there a crowd or spectator in view?", 2),
-    ("dust", "noul", "Is dust, spray or smoke thrown up?", 2),
-    ("panning", "noul", "Is the background streaked by a pan?", 2),
-    ("moment", "choice", "Which kind of moment is this?", 4),
-];
-const MOMENTS: [&str; 4] = ["apex", "overtake", "incident", "ordinary"];
-
 /// A deterministic 0..1 from two integers, so the same frame always gets the
 /// same answer.
 fn noise(k: usize, j: usize) -> f64 {
@@ -1530,113 +1370,11 @@ fn noise(k: usize, j: usize) -> f64 {
     x - x.floor()
 }
 
-fn said(k: usize, ask: (&str, &str, &str, i64), j: usize) -> Value {
-    let (id, kind, text, _) = ask;
-    if kind == "choice" {
-        let raw: Vec<f64> = (0..MOMENTS.len())
-            .map(|i| 0.15 + noise(k, 40 + i) * if i == k % 4 { 3.0 } else { 1.0 })
-            .collect();
-        let sum: f64 = raw.iter().sum();
-        let mut bars: Vec<Value> = MOMENTS
-            .iter()
-            .enumerate()
-            .map(|(i, label)| json!({ "label": label, "p": raw[i] / sum }))
-            .collect();
-        bars.sort_by(|a, b| {
-            b["p"]
-                .as_f64()
-                .unwrap_or(0.0)
-                .total_cmp(&a["p"].as_f64().unwrap_or(0.0))
-        });
-        return json!({
-            "id": id, "kind": kind, "text": text,
-            "label": bars[0]["label"], "p": bars[0]["p"], "bars": bars,
-        });
-    }
-    let yes = (if noise(k, j) < 0.5 {
-        noise(k, j + 9) * 0.35
-    } else {
-        0.6 + noise(k, j + 9) * 0.39
-    })
-    .clamp(0.01, 0.99);
-    json!({
-        "id": id, "kind": kind, "text": text,
-        "label": if yes >= 0.5 { "yes" } else { "no" },
-        "p": yes.max(1.0 - yes),
-        "bars": [{ "label": "yes", "p": yes }, { "label": "no", "p": 1.0 - yes }],
-    })
-}
-
-struct Decider {
-    recent: Vec<Value>,
-    done: i64,
-    total_ms: i64,
-    recorded: Option<usize>,
-}
-
-impl Decider {
-    fn snapshot(&mut self, elapsed_ms: i64, images: &Library, os: &str) -> Value {
-        let t = elapsed_ms % 2600;
-        let k = (elapsed_ms / 2600) as usize;
-        let label = album_file(os, &format!("IMG_{}.CR3", 4200 + k));
-        let thumb = images.thumb(FIRST_ID + k as i64);
-        if t >= 1300 && self.recorded != Some(k) {
-            self.recorded = Some(k);
-            let ms = 300 + (noise(k, 3) * 120.0).round() as i64;
-            let says: Vec<Value> = QUESTIONS
-                .iter()
-                .enumerate()
-                .map(|(j, ask)| said(k, *ask, j))
-                .collect();
-            self.recent.insert(
-                0,
-                json!({
-                    "label": label, "thumb": thumb, "ms": ms, "tokens": 560 + (k % 7), "ok": true,
-                    "says": says,
-                }),
-            );
-            self.recent.truncate(8);
-            self.done += 1;
-            self.total_ms += ms;
-        }
-        let state = if t < 1300 { "running" } else { "ready" };
-        let message = if t < 1300 {
-            "Answering questions"
-        } else {
-            "Ready"
-        };
-        let avg_ms = if self.done > 0 {
-            json!((self.total_ms as f64 / self.done as f64).round())
-        } else {
-            Value::Null
-        };
-        let mut live = json!({
-            "state": state, "enabled": true, "message": message,
-            "model": "Conrod Decider", "device": "NVIDIA GeForce RTX 3070 Ti Laptop GPU",
-            "capacity": 1, "busy": t < 1300, "queued": 0, "done": self.done, "errors": 0,
-            "avg_ms": avg_ms, "current": null, "recent": self.recent, "install": null,
-        });
-        if t < 1300 {
-            let asking: Vec<Value> = QUESTIONS
-                .iter()
-                .map(|(id, kind, text, options)| {
-                    json!({ "id": id, "kind": kind, "text": text, "options": options })
-                })
-                .collect();
-            live["current"] = json!({
-                "label": label, "thumb": thumb, "queued": false, "elapsed_ms": t, "asking": asking,
-            });
-        }
-        live
-    }
-}
-
 // ---- the shared state the pump reads ------------------------------------
 
 struct Live {
     scan: Option<Value>,
-    identify: Option<Value>,
-    decider: Option<Value>,
+    readings: Option<Value>,
     status: Option<Value>,
     revision: u64,
     last_status: Option<Value>,
@@ -1675,8 +1413,6 @@ pub struct Mock {
     images: Arc<Library>,
     inner: Mutex<Inner>,
     live: Mutex<Live>,
-    decider: Mutex<Decider>,
-    started: Instant,
 }
 
 impl Mock {
@@ -1732,19 +1468,11 @@ impl Mock {
             inner: Mutex::new(inner),
             live: Mutex::new(Live {
                 scan: None,
-                identify: None,
-                decider: None,
+                readings: None,
                 status: None,
                 revision: 0,
                 last_status: None,
             }),
-            decider: Mutex::new(Decider {
-                recent: Vec::new(),
-                done: 0,
-                total_ms: 0,
-                recorded: None,
-            }),
-            started: Instant::now(),
         });
         mock.prime_live();
         let clock = mock.clone();
@@ -1813,55 +1541,20 @@ impl Mock {
                 inner.checked_at = unix_now();
             }
         }
-        let (scan, identify) = match inner.ingest.as_ref() {
-            Some(ingest) => {
-                let scan = (ingest.mode == Mode::Ingest).then(|| {
-                    let state = if ingest.over {
-                        if ingest.phase == Phase::Stopped {
-                            "stopped"
-                        } else {
-                            "done"
-                        }
-                    } else {
-                        "running"
-                    };
-                    let mut value = serde_json::to_value(ingest.scan(state)).unwrap_or(Value::Null);
-                    apply_forced(&mut value, &inner.forced_stage);
-                    value
-                });
-                let identify = if ingest.phase == Phase::Vision
-                    || (ingest.over && ingest.mode == Mode::Ingest)
-                    || ingest.mode == Mode::Identify
-                {
-                    let state = if ingest.over {
-                        if ingest.phase == Phase::Stopped {
-                            "stopped"
-                        } else {
-                            "done"
-                        }
-                    } else {
-                        "running"
-                    };
-                    let mut live = ingest.identify(state);
-                    live.off_stages = off_stages(&inner.db.settings)
-                        .into_iter()
-                        .map(String::from)
-                        .collect();
-                    Some(serde_json::to_value(live).unwrap_or(Value::Null))
-                } else {
-                    None
-                };
-                (scan, identify)
-            }
+        let run = inner.ingest.as_ref().map(|ingest| {
+            let state = match (ingest.over, ingest.phase) {
+                (false, _) => "running",
+                (true, Phase::Stopped) => "stopped",
+                (true, _) => "done",
+            };
+            let mut value = serde_json::to_value(ingest.scan(state)).unwrap_or(Value::Null);
+            apply_forced(&mut value, &inner.forced_stage);
+            (ingest.mode, value)
+        });
+        let (scan, readings) = match run {
+            Some((Mode::Ingest, run)) => (Some(run), None),
+            Some((Mode::Identify, run)) => (None, Some(json!([run]))),
             None => (None, None),
-        };
-        let elapsed = self.started.elapsed().as_millis() as i64;
-        let decider = {
-            let mut decider = self
-                .decider
-                .lock()
-                .unwrap_or_else(|error| error.into_inner());
-            decider.snapshot(elapsed, &self.images, inner.os)
         };
         let status = status_value(
             &inner.db,
@@ -1871,8 +1564,7 @@ impl Mock {
         drop(inner);
         let mut live = self.lock_live();
         live.scan = scan;
-        live.identify = identify;
-        live.decider = Some(decider);
+        live.readings = readings;
         if live.last_status.as_ref() != Some(&status) {
             live.revision += 1;
             live.last_status = Some(status.clone());
@@ -1996,7 +1688,6 @@ impl Mock {
             total,
             cars,
             self.images.clone(),
-            inner.os,
         ));
     }
 }
@@ -2047,15 +1738,6 @@ fn status_value(db: &Db, ingest: Option<&Ingest>, updates: &Value) -> Value {
             .unwrap_or("album")
             .to_string();
         if ingest.mode == Mode::Identify || phase == Phase::Vision {
-            let detail = if phase == Phase::Vision {
-                ingest
-                    .identify("running")
-                    .current
-                    .map(|item| item.path)
-                    .unwrap_or_else(|| "Preparing…".to_string())
-            } else {
-                "Preparing…".to_string()
-            };
             return json!({
                 "tasks": [{
                     "id": 11,
@@ -2826,9 +2508,6 @@ impl EngineApi for Mock {
                 if self.page == "scan" || self.page == "ingest" {
                     self.start_ingest(&mut inner, 3, Mode::Ingest);
                 }
-                if self.page == "identify" {
-                    self.start_ingest(&mut inner, 1, Mode::Identify);
-                }
                 let updates = self.model_updates(&inner);
                 let mut status = status_value(&inner.db, inner.ingest.as_ref(), &updates);
                 status["modelUpdates"] = updates["waiting"].clone();
@@ -3367,8 +3046,7 @@ impl EngineApi for Mock {
         Snapshots {
             startup: Some(startup_ready()),
             scan: live.scan.clone(),
-            identify: live.identify.clone(),
-            decider: live.decider.clone(),
+            readings: live.readings.clone(),
             status: live.status.clone(),
             revision: live.revision,
         }
@@ -3999,7 +3677,7 @@ mod tests {
     fn the_ingest_timeline_scans_groups_picks_and_reads_the_cars() {
         let dir = std::env::temp_dir().join(format!("conrod-mock-ingest-{}", std::process::id()));
         let images = Library::new(dir, FIRST_ID, 0);
-        let mut ingest = Ingest::new(3, Mode::Ingest, 60, 12, images, mock_os());
+        let mut ingest = Ingest::new(3, Mode::Ingest, 60, 12, images);
         assert_eq!(ingest.phase, Phase::Scan);
         ingest.step(30.0);
         assert_eq!(ingest.phase, Phase::Scan, "still scanning at 30 s");
@@ -4017,7 +3695,7 @@ mod tests {
         assert!(ingest.over, "the run is over");
         assert_eq!(ingest.ended, Some(true));
         assert_eq!(ingest.phase, Phase::Done);
-        assert_eq!(ingest.identify("done").done, 12);
+        assert_eq!(ingest.vision_done(), 12);
         assert_eq!(ingest.scan("done").state, "done");
     }
 

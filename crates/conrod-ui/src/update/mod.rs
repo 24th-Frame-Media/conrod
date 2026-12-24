@@ -211,13 +211,10 @@ pub fn is_portable() -> bool {
         .unwrap_or(false)
 }
 
-/// Whether a scan or an identify run is in progress. Both lanes report
-/// `state: "running"` while they work; the confirm sheet asks the person to
-/// stop one before an install restarts the app.
-pub fn busy(app: &crate::App) -> bool {
-    use slint::ComponentHandle;
-    crate::scan_live::get().state == "running"
-        || app.global::<crate::IdentifyLive>().get_state() == "running"
+/// Whether an album is scanned or read right now: the confirm sheet asks the
+/// person to stop that before an install restarts the app.
+pub fn busy() -> bool {
+    crate::scan_live::busy()
 }
 
 /// The launch hook: one check a day, on a worker, after the window is up.

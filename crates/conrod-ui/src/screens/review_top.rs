@@ -18,6 +18,7 @@ use conrod_view::apply::files_line;
 use conrod_view::engine_text::engine_text_str;
 use conrod_view::i18n::{fmt_number, t, tn};
 use conrod_view::identify::identify_scope_of;
+use conrod_view::job_state::operations_from_status;
 use conrod_view::rerun::{
     any_rerun_running, grouping_cars, rerun_hint, rerun_label, rerun_started_text, running_rerun,
     RERUN_STAGES,
@@ -45,6 +46,8 @@ use crate::{App, ReviewBodyState, ReviewMenuRow, ReviewStepSeg, ReviewTopState, 
 enum Primary {
     Cull,
     Identify,
+    /// The Scan page, while the album is read.
+    Watch,
     Accept,
     Export,
 }
@@ -208,8 +211,11 @@ fn scanning(state: &State) -> bool {
     state.job.status == "scanning"
 }
 
+/// Its subjects are read by themselves: Review stays open meanwhile.
 fn identifying(state: &State) -> bool {
-    state.job.status == "identifying"
+    operations_from_status(&state.operations, &[])
+        .iter()
+        .any(|work| work.job == state.job.id && work.reads())
 }
 
 fn busy(state: &State) -> bool {
@@ -267,10 +273,10 @@ fn primary_of(state: &State) -> (Primary, String, String, bool) {
     }
     if identifying(state) {
         return (
-            Primary::Identify,
-            t("Identifying…", None, None),
-            t("Identification is currently running", None, None),
-            false,
+            Primary::Watch,
+            t("Show progress", None, None),
+            t("Conrod is reading this album. See how far it is.", None, None),
+            true,
         );
     }
     if !busy(state) && eligible > 0 && workflow_includes_identify(Some(workflow)) {
@@ -417,8 +423,8 @@ fn step_items(state: &State) -> Vec<ReviewMenuRow> {
     if identifying(state) {
         rows.push(item(
             "watch_identify",
-            t("Watch identification", None, None),
-            t("Watch Conrod read this album", None, None),
+            t("Show progress", None, None),
+            t("Conrod is reading this album. See how far it is.", None, None),
             "",
             true,
             false,
@@ -1300,7 +1306,7 @@ impl ReviewCtl {
         };
         match id {
             "watch_identify" => {
-                app.global::<Shell>().invoke_set_page("identify".into());
+                app.global::<Shell>().invoke_open_scan(album as i32);
             }
             "rescan" => self.ask(
                 app,
@@ -1709,6 +1715,7 @@ fn wire(ctl: &Rc<ReviewCtl>) {
             match kind {
                 Primary::Cull => ctl.pick(&app, "cull"),
                 Primary::Identify => ctl.identify(&app, "identify", scope),
+                Primary::Watch => ctl.pick(&app, "watch_identify"),
                 Primary::Accept => ctl.pick(&app, "accept_all"),
                 Primary::Export => crate::open_sheet(&app, "export"),
             }
@@ -2288,11 +2295,14 @@ mod tests {
         let (app, _engine, _ctl) = bar(read_album());
         let ui = app.global::<ReviewTopState>();
         assert_eq!(ui.get_reviewed(), " · Bursts reviewed: 0 of 1");
-        let show = |status: &str, own: Value| {
+        let show = |work: &[&str], own: Value| {
+            app.global::<Status>().set_operations(ModelRc::new(VecModel::from(
+                work.iter().map(|key| SharedString::from(*key)).collect::<Vec<_>>(),
+            )));
             crate::job_board::set_rows(vec![Job {
                 id: 1,
                 label: "Wakefield".into(),
-                status: status.into(),
+                status: "done".into(),
                 total: 2,
                 done: 2,
                 settings_json: Some(own.to_string()),
@@ -2300,12 +2310,18 @@ mod tests {
             }]);
             crate::job_board::publish(&app);
         };
-        show("identifying", settings());
+        show(&["Identifying:2"], settings());
         assert_eq!(ui.get_album(), "Wakefield");
-        assert_eq!(ui.get_primary(), "Identifying…");
-        assert!(!ui.get_primary_enabled());
+        assert_ne!(ui.get_primary(), "Show progress", "another album is read");
+        show(&["Identifying:1"], settings());
+        assert_eq!(ui.get_primary(), "Show progress");
+        let opened = Rc::new(Cell::new(-1));
+        let note = opened.clone();
+        app.global::<Shell>().on_open_scan(move |job| note.set(job));
+        ui.invoke_primary_clicked();
+        assert_eq!(opened.get(), 1);
         // Its settings are saved: another shoot type, and nothing to identify.
-        show("done", json!({ "workflow_mode": "cull", "scan_profile": "wildlife" }));
+        show(&[], json!({ "workflow_mode": "cull", "scan_profile": "wildlife" }));
         assert_eq!(ui.get_primary(), "Export");
         assert!(ui.get_primary_enabled());
         assert_eq!(ui.get_steps().row_count(), 2);

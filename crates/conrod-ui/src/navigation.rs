@@ -26,7 +26,6 @@ pub enum Page {
     Library,
     Review,
     Scan,
-    Identify,
     Known,
     Benchmark,
     Settings,
@@ -59,23 +58,21 @@ pub struct Route {
 impl Page {
     /// The ids the `// PAGE:` markers and `--page` use.
     #[cfg(test)]
-    pub const SLOTS: [Page; 7] = [
+    pub const SLOTS: [Page; 6] = [
         Page::Library,
         Page::Review,
         Page::Scan,
-        Page::Identify,
         Page::Known,
         Page::Benchmark,
         Page::Settings,
     ];
 
-    pub const ALL: [Page; 16] = [
+    pub const ALL: [Page; 15] = [
         Page::Splash,
         Page::Shell,
         Page::Library,
         Page::Review,
         Page::Scan,
-        Page::Identify,
         Page::Known,
         Page::Benchmark,
         Page::Settings,
@@ -95,7 +92,6 @@ impl Page {
             Page::Library => "library",
             Page::Review => "review",
             Page::Scan => "scan",
-            Page::Identify => "identify",
             Page::Known => "known",
             Page::Benchmark => "benchmark",
             Page::Settings => "settings",
@@ -127,7 +123,6 @@ impl Page {
             Page::Library => tx("Library").to_string(),
             Page::Review => tx("Review").to_string(),
             Page::Scan => tx("Scan").to_string(),
-            Page::Identify => tx("Identify").to_string(),
             Page::Known => tx("Known vehicles").to_string(),
             Page::Benchmark => tx("Model benchmark").to_string(),
             Page::Settings => tx("Settings").to_string(),
@@ -147,7 +142,6 @@ impl Page {
             Page::Library => "Library",
             Page::Review => "Review",
             Page::Scan => "Scan",
-            Page::Identify => "Identify",
             Page::Settings => "Settings",
             _ => "",
         }
@@ -251,7 +245,7 @@ impl Crumb {
 }
 
 /// The crumbs for a page, copied from `App.tsx`: Library ▸ Album ▸ Photo on
-/// Review, Library ▸ Album ▸ Import/Identify on the worker pages, Library ▸
+/// Review, Library ▸ Album ▸ Scan on the Scan page, Library ▸
 /// Settings ▸ the page on those that open from Settings, and a one-step trail on
 /// Library and Settings.
 pub fn crumbs(page: Page, album: Option<&str>, photo: Option<&str>) -> Vec<Crumb> {
@@ -280,14 +274,6 @@ pub fn crumbs(page: Page, album: Option<&str>, photo: Option<&str>) -> Vec<Crumb
                 Crumb::here(&Page::Scan.title()),
             ],
             None => vec![library(), Crumb::here(&Page::Scan.title())],
-        },
-        Page::Identify => match album.filter(|name| !name.is_empty()) {
-            Some(name) => vec![
-                library(),
-                Crumb::link(name),
-                Crumb::here(&Page::Identify.title()),
-            ],
-            None => vec![library(), Crumb::here(&Page::Identify.title())],
         },
         Page::Settings | Page::AiSettings => {
             vec![library(), Crumb::here(&Page::Settings.title())]
@@ -567,19 +553,6 @@ mod tests {
         let scan_empty_album = crumbs(Page::Scan, Some(""), None);
         assert_eq!(scan_empty_album.len(), 2);
         assert_eq!(scan_empty_album[1].label, "Scan");
-        let identify = crumbs(Page::Identify, Some("Bathurst"), None);
-        assert_eq!(identify.len(), 3);
-        assert_eq!(identify[1].label, "Bathurst");
-        assert!(identify[1].clickable);
-        assert_eq!(identify[2].label, "Identify");
-        assert!(!identify[2].clickable);
-        let identify_no_album = crumbs(Page::Identify, None, None);
-        assert_eq!(identify_no_album.len(), 2);
-        assert_eq!(identify_no_album[0].label, "Library");
-        assert_eq!(identify_no_album[1].label, "Identify");
-        let identify_empty_album = crumbs(Page::Identify, Some(""), None);
-        assert_eq!(identify_empty_album.len(), 2);
-        assert_eq!(identify_empty_album[1].label, "Identify");
         let settings = crumbs(Page::Settings, None, None);
         assert_eq!(settings.len(), 2);
         assert_eq!(settings[1].label, "Settings");

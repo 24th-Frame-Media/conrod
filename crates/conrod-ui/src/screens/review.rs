@@ -62,7 +62,7 @@ use crate::models::write_rows;
 use crate::screens::{grid_ctl, loupe_ctl, stacks_ctl};
 use crate::{
     App, FacetRow, FacetSection, FilterChip, GridState, InspectorState, ReviewBodyState,
-    ReviewTopState, Shell, StacksState, Status,
+    ReviewTopState, Shell, StacksState,
 };
 
 /// How often the album is re-read while the page is open, as React's engine
@@ -2772,80 +2772,6 @@ impl ReviewCtl {
         let shell = app.global::<Shell>();
         self.publish_picks();
 
-        // The banners: the scan and identify state of this album.
-        let job = app.global::<Status>();
-        let operations: Vec<String> = model_items(&job.get_operations())
-            .into_iter()
-            .map(|key| key.to_string())
-            .collect();
-        let scan_task = model_items(&job.get_tasks()).into_iter().find(|task| {
-            (task.state == "running" || task.state == "paused")
-                && task.label.starts_with("Scanning")
-        });
-        let identify_task = model_items(&job.get_tasks()).into_iter().find(|task| {
-            (task.state == "running" || task.state == "paused")
-                && (task.label.starts_with("Identifying") || task.label.starts_with("Reading"))
-        });
-        let scanning = scan_task.is_some()
-            || operations
-                .iter()
-                .any(|key| key == &format!("Scanning:{}", model.album));
-        body.set_scanning(scanning);
-        {
-            let percent = scan_task.as_ref().map(|task| {
-                if task.total > 0 {
-                    (task.done as f64 * 100.0 / task.total as f64).round() as i64
-                } else {
-                    0
-                }
-            });
-            let title = match percent {
-                Some(percent) if percent > 0 => t(
-                    "Scan in progress · {percent}% of this step",
-                    Some(&[("percent", percent.to_string())]),
-                    None,
-                ),
-                _ => t("Scan in progress", None, None),
-            };
-            body.set_scan_title(title.into());
-            body.set_scan_text(
-                t(
-                    "These are the photos measured so far. More arrive as the scan runs, and the stars and picks can still change.",
-                    None,
-                    None,
-                )
-                .into(),
-            );
-        }
-        body.set_identifying(identify_task.is_some());
-        if let Some(task) = &identify_task {
-            let percent = if task.total > 0 {
-                (task.done as f64 * 100.0 / task.total as f64).round() as i64
-            } else {
-                0
-            };
-            body.set_identify_title(t("Reading this album", None, None).into());
-            body.set_identify_percent(
-                if task.total > 0 {
-                    format!("{percent}%")
-                } else {
-                    String::new()
-                }
-                .into(),
-            );
-            body.set_identify_file(task.detail.clone().into());
-            body.set_identify_count(
-                if task.total > 0 {
-                    format!("({} of {})", task.done, task.total)
-                } else {
-                    String::new()
-                }
-                .into(),
-            );
-            body.set_identify_models(String::new().into());
-            body.set_identify_bar(percent as i32);
-        }
-
         // The grid host: loading and the empty / failed state.
         body.set_loading(model.loading);
         let failed = review::all_frames_failed(&model.review.frames);
@@ -3809,13 +3735,6 @@ fn wire(ctl: &Rc<ReviewCtl>) {
         body.on_banner_action(move |action| {
             let Some(app) = ctl.app() else { return };
             match action.as_str() {
-                "watch-scan" => {
-                    app.global::<Shell>().invoke_set_page("scan".into());
-                }
-                "skip-identify" => {
-                    ctl.api.skip_identify(ctl.album.get()).ok();
-                    ctl.refresh();
-                }
                 "reject-line" => {
                     if let Some(exec) = ctl.exec.as_ref() {
                         crate::screens::reject_line::change(
@@ -3839,16 +3758,7 @@ fn wire(ctl: &Rc<ReviewCtl>) {
             if failed {
                 app.global::<Shell>().invoke_set_page("library".into());
             } else {
-                ctl.rescope(|model| {
-                    model.filters = Filters {
-                        sort: model.filters.sort,
-                        ..Filters::default()
-                    }
-                });
-                // The search is one of them: its field says so too.
-                let top = app.global::<ReviewTopState>();
-                top.set_search("".into());
-                top.invoke_search_edited("".into());
+                ctl.show_everything(&app);
             }
         });
     }

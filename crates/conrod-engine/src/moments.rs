@@ -467,6 +467,10 @@ pub(crate) fn run(
             return Ok(0);
         }
     };
+    let progress = d.run_progress(job);
+    if let Some(p) = &progress {
+        p.phase(IDENTIFY_DECISION);
+    }
     run_with(
         d,
         job,
@@ -478,7 +482,7 @@ pub(crate) fn run(
         rejudge,
         cfg.identify_worker_count().max(1) as usize,
         judge.as_ref(),
-        None,
+        progress.as_deref(),
     )
 }
 

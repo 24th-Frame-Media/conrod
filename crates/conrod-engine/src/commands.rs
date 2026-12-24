@@ -107,6 +107,14 @@ pub struct KeyArgs {
     pub key: String,
 }
 
+/// What to hold, or to let go on: the running scan, or the reading of this
+/// album when it runs by itself.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct HoldArgs {
+    pub job_id: Option<i64>,
+}
+
 /// Which assets to install. Empty (or absent) means everything missing; a
 /// non-empty list installs exactly those manifest ids and nothing else.
 #[derive(Debug, Default, Deserialize)]
@@ -626,8 +634,8 @@ pub enum Command {
     /// Folders with photos beside the library's albums. Starts nothing.
     ImportPlaces {},
     Scan(ScanArgs),
-    Pause {},
-    ResumeScan {},
+    Pause(HoldArgs),
+    ResumeScan(HoldArgs),
     Stop {},
     /// Take one album out of the wait-for-its-turn list.
     Unqueue(JobArgs),

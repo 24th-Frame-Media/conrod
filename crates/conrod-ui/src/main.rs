@@ -339,7 +339,6 @@ fn run() -> Result<(), String> {
     let shoot_stats = screens::shoot_stats::install(&app);
     let export = screens::export::install(&app);
     let identifications = screens::identifications::install(&app);
-    screens::identify::install(&app, cli.state.as_deref(), cli.mock, exec.clone());
     // The sidebar activity block: fed from Status every tick by the shell
     // heartbeat below.
     let activity_ctl = activity::install(&app, exec.clone());
@@ -1375,7 +1374,6 @@ fn crumb_parts(app: &App, state: &ShellState) -> (Option<String>, Option<String>
             app.global::<ReviewTopState>().get_album().to_string()
         }
         Page::Scan => app.global::<ScanState>().get_album().to_string(),
-        Page::Identify => app.global::<IdentifyState>().get_album().to_string(),
         _ => String::new(),
     };
     // While Review reads the album it is moving to, the toolbar's words and
@@ -1517,7 +1515,7 @@ fn set_page(app: &App, shell: &Rc<RefCell<ShellState>>, page: Page) {
     // The Albums section: React folds it by default on an album page in a
     // window under 1600 px, and remembers the fold per layout mode.
     let (vw, _) = window_box(app);
-    let album_page = matches!(page, Page::Review | Page::Scan | Page::Identify);
+    let album_page = matches!(page, Page::Review | Page::Scan);
     let open = state.prefs.section_open(
         state.mode,
         "albums",
@@ -2005,7 +2003,7 @@ fn crumb_targets(page: Page) -> Vec<Option<Page>> {
         Page::Review | Page::LoupeDemo => {
             vec![Some(Page::Library), Some(Page::Review), None]
         }
-        Page::Scan | Page::Identify => {
+        Page::Scan => {
             vec![Some(Page::Library), Some(Page::Review), None]
         }
         Page::Known | Page::Benchmark => {
@@ -2172,9 +2170,8 @@ fn install_shell(app: &App, shell: Rc<RefCell<ShellState>>) {
     }
 
     {
-        // A known album's worker page: a Library resume goes to Scan, a
-        // resume-identify to Identify, an import that just started to Scan
-        // (L36a). The album becomes the shell's job either way.
+        // An album's progress: a Library resume, an import that just started,
+        // an album that is read. It becomes the shell's job.
         let weak = app.as_weak();
         let shell = shell.clone();
         app.global::<Shell>().on_open_scan(move |id| {
@@ -2188,23 +2185,6 @@ fn install_shell(app: &App, shell: Rc<RefCell<ShellState>>) {
             }
             app.global::<Shell>().set_job(id);
             set_page(&app, &shell, Page::Scan);
-        });
-    }
-
-    {
-        let weak = app.as_weak();
-        let shell = shell.clone();
-        app.global::<Shell>().on_open_identify(move |id| {
-            let Some(app) = weak.upgrade() else { return };
-            {
-                let mut state = shell.borrow_mut();
-                refresh_albums(&app, &mut state, true);
-                state.job = Some(id as i64);
-                state.auto_page = false;
-                state.landed = true;
-            }
-            app.global::<Shell>().set_job(id);
-            set_page(&app, &shell, Page::Identify);
         });
     }
 
@@ -3106,7 +3086,7 @@ fn usage() -> &'static str {
   --frames N             the mock album's frame count (L26)
   --dev                  the isolated development instance (~/.conrod-dev, [DEV] title)
   --page NAME            the page to open: splash, shell, library, review, loupe,
-                         scan, identify, known, benchmark, settings, kit,
+                         scan, known, benchmark, settings, kit,
                          grid-demo, stacks-demo, loupe-demo,
                          ai-settings, import, detections, wizard
                          (default: start-up lands on library, or the wizard)
@@ -4176,7 +4156,6 @@ mod tests {
             "// PAGE:review",
             "// SUBVIEW:loupe",
             "// PAGE:scan",
-            "// PAGE:identify",
             "// PAGE:known",
             "// PAGE:benchmark",
             "// PAGE:settings",

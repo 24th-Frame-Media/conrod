@@ -203,6 +203,40 @@ pub(crate) fn stages_on(current: &Settings, raw: Option<&str>) -> StagesOn {
     }
 }
 
+/// Why each stage of [`StagesOn::off`] does not run: `lanes` when the shoot type
+/// has no use for it, `album` or `settings` for the switch that is off, and
+/// `no_service` when there is no model to ask.
+pub(crate) fn stages_why(current: &Settings, raw: Option<&str>) -> Map<String, Value> {
+    let (merged, choice) = merge_album(current, raw);
+    let vision = merged.vision_off(choice).map(VisionOff::word);
+    let resolved = merged.clone().resolved();
+    let why = |runs: bool, album: bool, library: bool| {
+        (!runs).then_some(match (album, library) {
+            (true, _) => "lanes",
+            (false, true) => "album",
+            (false, false) => "settings",
+        })
+    };
+    [
+        (
+            IDENTIFY_OCR,
+            why(resolved.identify_ocr, merged.identify_ocr, current.identify_ocr),
+        ),
+        (
+            IDENTIFY_DECISION,
+            why(
+                resolved.identify_decision,
+                merged.identify_decision,
+                current.identify_decision,
+            ),
+        ),
+        (IDENTIFY_VISION, vision),
+    ]
+    .into_iter()
+    .filter_map(|(stage, why)| Some((stage.to_string(), json!(why?))))
+    .collect()
+}
+
 /// Why this album's identify run does not ask the vision model, or `None`
 /// when it does.
 pub(crate) fn vision_off(d: &Desktop, job: i64) -> Result<Option<VisionOff>> {
@@ -1340,9 +1374,13 @@ pub(crate) fn identify_stage(
             "reason": reason,
         }));
     }
+    let for_page = settings.clone();
+    let lay_out = move |paces| {
+        crate::progress::for_reading(job, &for_page, |stage| plan.for_stage(stage), paces)
+    };
     // An incremental run leaves every subject that has already been read
     // alone; a full run reads them again (the photographer asked for it).
-    launch(d, job, kind, move |d, stop, task| {
+    let read = move |d: &Desktop, stop: &AtomicBool, task: &conrod_core::tasks::Task| -> Result<()> {
         // This run's decision record starts empty: the screen shows the frames
         // this run decides, never the previous run's answers as if it were
         // working through them again.
@@ -1352,6 +1390,9 @@ pub(crate) fn identify_stage(
         crate::builtin_vlm::service().clear_failure();
         if !wait_for_cull(d, stop, task) {
             return Ok(());
+        }
+        if let Some(p) = d.run_progress(job) {
+            p.begin();
         }
         if !reads {
             if only_stage.is_some() {
@@ -1579,6 +1620,9 @@ pub(crate) fn identify_stage(
         // The scan screen shows these lanes when the one-shot scan gets here.
         let progress = d.run_progress(job);
         if let Some(p) = &progress {
+            if p.is_reading() {
+                p.album(frames.len() as u64);
+            }
             describe_stages(p, &settings);
             // The subjects are counted now: both stages say how many they have
             // before either starts.
@@ -2168,6 +2212,9 @@ pub(crate) fn identify_stage(
             end.finish("stopped");
         }
         Ok(())
+    };
+    launch(d, job, kind, move |d, stop, task| {
+        d.as_reading(job, stop, lay_out, || read(d, stop, task))
     })
 }
 

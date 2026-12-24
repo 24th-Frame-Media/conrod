@@ -5,7 +5,6 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use conrod_engine::builtin_vlm;
-use conrod_engine::decider;
 use conrod_engine::desktop::Desktop;
 use conrod_view::review_types::ReviewPayload;
 use serde_json::{json, Value};
@@ -155,8 +154,7 @@ impl EngineApi for Real {
         Snapshots {
             startup: Some(self.desktop.startup.snapshot()),
             scan: self.desktop.progress_snapshot(),
-            identify: self.desktop.identify_snapshot(),
-            decider: decider::service().snapshot(),
+            readings: self.desktop.reading_snapshots(),
             status,
             revision,
         }

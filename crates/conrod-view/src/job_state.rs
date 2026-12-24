@@ -160,6 +160,10 @@ impl LiveJob {
     }
 }
 
+/// The operations that read an album's subjects outside a scan. Each has a
+/// snapshot of its own, and the Scan page shows it.
+const READS: [&str; 3] = ["Identifying", "Rerunning identify", "Rerunning moments"];
+
 /// One background operation on an album (`Rescanning:17`), with its task's
 /// counts.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -181,6 +185,10 @@ impl OperationLive {
         ["Rescanning", "Re-scoring"]
             .iter()
             .any(|kind| self.kind.starts_with(kind))
+    }
+
+    pub fn reads(&self) -> bool {
+        READS.contains(&self.kind.as_str())
     }
 
     /// Housekeeping that is not the album's job: nothing to show about it.
@@ -229,6 +237,9 @@ pub struct JobContext {
     /// The running scan is paused.
     pub paused: bool,
     pub live: Option<LiveJob>,
+    /// The last snapshot of every album that is read by itself. They count
+    /// while the operation runs.
+    pub readings: Vec<LiveJob>,
     pub operations: Vec<OperationLive>,
     /// Albums whose start the engine just accepted but whose run has not yet
     /// shown in its slot (a few hundred milliseconds): they already read as
@@ -330,6 +341,27 @@ impl JobState {
         match &self.activity {
             Some(Activity::Operation(kind)) => engine_text_str(kind),
             _ => t("Scanning", None, None),
+        }
+    }
+
+    /// Its subjects are being read, outside a scan.
+    pub fn reads(&self) -> bool {
+        matches!(&self.activity, Some(Activity::Operation(kind)) if READS.contains(&kind.as_str()))
+    }
+
+    /// Take the share, the step and the time left from the run's snapshot. Its
+    /// last steps come after its own last word.
+    fn follow(&mut self, live: &LiveJob) {
+        self.percent = Some(share_percent(live.share).min(99));
+        self.stage = if live.finishing || live.terminal() {
+            (self.done, self.total) = (0, 0);
+            t("Finishing up", None, None)
+        } else {
+            (self.done, self.total) = (live.done, live.total);
+            step_name(Some(&live.stage), StepMode::Import)
+        };
+        if self.status != JobStatus::Paused && !live.terminal() {
+            self.eta = time_left(live.eta_s, live.eta_confident);
         }
     }
 
@@ -461,30 +493,37 @@ pub fn derive(job: &Job, ctx: &JobContext) -> JobState {
         // there is no share to show yet.
         (state.done, state.total, state.percent) = (0, 0, None);
         if let Some(live) = live {
-            state.percent = Some(share_percent(live.share));
-            state.stage = if live.finishing {
-                t("Finishing up", None, None)
-            } else {
-                (state.done, state.total) = (live.done, live.total);
-                step_name(Some(&live.stage), StepMode::Import)
-            };
-            if state.status != JobStatus::Paused {
-                state.eta = time_left(live.eta_s, live.eta_confident);
-            }
+            state.follow(live);
         }
     } else if let Some(op) = operation {
-        state.status = if op.paused {
+        let reading = ctx
+            .readings
+            .iter()
+            .find(|reading| op.reads() && reading.job_id == job.id);
+        state.status = if op.paused || reading.is_some_and(|reading| reading.paused) {
             JobStatus::Paused
         } else {
             JobStatus::Running
         };
         state.activity = Some(Activity::Operation(op.kind.clone()));
         state.locked = op.locks();
-        state.done = op.done;
-        state.total = op.total;
-        state.percent = percent(op.done, op.total);
-        if !op.paused {
-            state.eta = time_left(op.eta_s, true);
+        match reading {
+            // Another album's photos are measured first.
+            Some(reading) if reading.state == "starting" => {
+                (state.done, state.total, state.percent) = (0, 0, None);
+                if ctx.active_job.is_some_and(|active| active != job.id) {
+                    state.stage = t("Waiting for another scan", None, None);
+                }
+            }
+            Some(reading) => state.follow(reading),
+            None => {
+                state.done = op.done;
+                state.total = op.total;
+                state.percent = percent(op.done, op.total);
+                if !op.paused {
+                    state.eta = time_left(op.eta_s, true);
+                }
+            }
         }
     } else if queue_position.is_some() || row == "queued" {
         state.status = JobStatus::Queued;
@@ -710,6 +749,54 @@ mod tests {
             assert_eq!(quiet.activity, None, "{kind}");
             assert_eq!(quiet.status, JobStatus::Done, "{kind}");
         }
+    }
+
+    #[test]
+    fn an_album_that_is_read_by_itself_goes_by_its_own_snapshot() {
+        let of = |reading: LiveJob, active: Option<i64>| JobContext {
+            active_job: active,
+            readings: vec![live(9, "running", 1, 2), reading],
+            operations: operations_from_status(
+                &["Identifying:7".into()],
+                &[task(2, "Identifying · album 7", "running", 4, 40)],
+            ),
+            ..JobContext::default()
+        };
+        let album = job(7, "done", 100, 100);
+        let reading = LiveJob {
+            stage: "identify:vision".into(),
+            ..live(7, "running", 12, 60)
+        };
+        let state = derive(&album, &of(reading.clone(), None));
+        assert!(state.reads() && !state.locked);
+        assert_eq!(state.chip_text(), "Identifying · 42%", "the run's share, not the task's");
+        assert_eq!(state.step_line(), "Naming subjects · 12 of 60 · about 4 min left");
+        let held = LiveJob {
+            paused: true,
+            ..reading.clone()
+        };
+        assert_eq!(derive(&album, &of(held, None)).chip_text(), "Paused · 42%");
+        // Another album is measured first: nobody knows how far this one is.
+        let waits = LiveJob {
+            state: "starting".into(),
+            share: 0.0,
+            ..reading.clone()
+        };
+        let state = derive(&album, &of(waits, Some(3)));
+        assert_eq!((state.percent, state.step_line().as_str()), (None, "Waiting for another scan"));
+        // Its last word is out and the operation is about to end.
+        let ended = LiveJob {
+            state: "done".into(),
+            share: 1.0,
+            ..reading
+        };
+        let state = derive(&album, &of(ended.clone(), None));
+        assert_eq!((state.percent, state.stage.as_str()), (Some(99), "Finishing up"));
+        let over = JobContext {
+            readings: vec![ended],
+            ..JobContext::default()
+        };
+        assert_eq!(derive(&album, &over).status, JobStatus::Done);
     }
 
     #[test]

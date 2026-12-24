@@ -47,7 +47,7 @@ Scores and fractions for rare cases: **Sharp at**, **Blurred below**, **Detectio
 - **Model size**: Automatic picks what fits your graphics card. Best quality and Smaller and faster choose for you.
 - **Check now** and **Check daily** look for newer model files on huggingface.co. Nothing about you or your photos is sent.
 
-**Photos at a time** is how many photos each step reads at once while both models run on this PC. The Identify page shows the same card.
+**Photos at a time** is how many photos each step reads at once while both models run on this PC.
 
 **External Inference** holds online services and other computers: OpenCode, OpenRouter, a local Ollama server, Gemini, Anthropic or OpenAI. Each service has a switch, and can be tested, edited and removed. Online services charge per photo. See [AI models in Conrod](../user/ai-models.md) for set-up, prices and privacy.
 

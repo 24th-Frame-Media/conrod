@@ -21,14 +21,12 @@ On a motorsport type the car is the subject. On a people type the person is. On 
 
 If a vision model runs, it reads the crops. If vision is off, Conrod still finds cars, measures sharpness, groups bursts, suggests keepers, and reads plates and race numbers with OCR. Make, model, colour, and team stay empty, and numbers are marked as read by OCR only.
 
-The identify screen says why vision is off:
+While an album is read, its **Scan** page shows the steps that name subjects, what they find and how long is left. Review stays open meanwhile: its main button, **Show progress**, leads there. A step that is off says why when you open it:
 
-| Reason | Meaning |
-|---|---|
-| `album` | Switched off for this album. |
-| `settings` | Switched off in Settings, and the album did not choose otherwise. |
-| `no_service` | On, but no vision server is enabled. |
-| `lanes` | This shoot type has nothing to ask the vision model. |
+- it is switched off for this album,
+- it is switched off in Settings,
+- no model is switched on that could name the subjects,
+- or this type of shoot does without it.
 
 The album can follow the global switch or set its own. An album's own choice wins.
 
@@ -40,7 +38,7 @@ Add one or more servers in **Settings > AI models**:
 - **OpenRouter** with an API key. **Test key** checks the key without spending a model call.
 - **OpenCode Go** with a subscription key.
 
-Enable several servers if you want. **Load balancing** chooses least busy, round robin, or random. The identify screen names the model answering each run.
+Enable several servers if you want. **Load balancing** chooses least busy, round robin, or random. Open **Naming subjects** on the Scan page to see the model that answers.
 
 A built-in vision model is planned, not shipped. See [Recommended setups](Recommended-setups) and [AI models in Conrod](../user/ai-models.md).
 

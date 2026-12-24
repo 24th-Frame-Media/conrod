@@ -212,6 +212,8 @@ impl Clock {
 
 pub struct Progress {
     job: i64,
+    /// It only reads an album that was scanned before.
+    reading: bool,
     clock: Mutex<Clock>,
     stages: Mutex<Vec<StageState>>,
     lanes: Mutex<Vec<LaneState>>,
@@ -243,14 +245,24 @@ impl Progress {
         pools: &[(&'static str, usize)],
         paces: Paces,
     ) -> Arc<Progress> {
+        Arc::new(Progress::laid_out(job, stages, pools, paces))
+    }
+
+    fn laid_out(
+        job: i64,
+        stages: Vec<StageSpec>,
+        pools: &[(&'static str, usize)],
+        paces: Paces,
+    ) -> Progress {
         let mut lanes = Vec::new();
         for &(pool, workers) in pools {
             for index in 0..workers.max(1) {
                 lanes.push(LaneState::new(pool, index));
             }
         }
-        Arc::new(Progress {
+        Progress {
             job,
+            reading: false,
             clock: Mutex::new(Clock {
                 seen: Instant::now(),
                 worked: 0.0,
@@ -290,7 +302,7 @@ impl Progress {
             last_pass: Mutex::new(LastPass::default()),
             gauge: Mutex::new(Gauge::new(paces)),
             drive: Mutex::new(None),
-        })
+        }
     }
 
     /// How many photos this run covers. What a stage will have in front of it
@@ -722,6 +734,14 @@ impl Progress {
         f(&mut crate::lock(&self.found));
     }
 
+    /// Nothing is in the way of this run any more (see [`for_reading`]).
+    pub fn begin(&self) {
+        let mut state = crate::lock(&self.state);
+        if *state == "starting" {
+            *state = "running";
+        }
+    }
+
     /// How the scan ended: `done`, `stopped` or `error`. One final snapshot is
     /// still emitted after this.
     pub fn finish(&self, state: &'static str) {
@@ -733,12 +753,22 @@ impl Progress {
         self.finished.load(Ordering::Acquire)
     }
 
+    /// Whether the final snapshot has gone out.
+    pub fn said_all(&self) -> bool {
+        self.final_sent.load(Ordering::Acquire)
+    }
+
     /// The snapshot for one event, or `None` once the final one has gone out.
     pub fn emit_snapshot(&self) -> Option<ScanProgress> {
         if self.finished() && self.final_sent.swap(true, Ordering::AcqRel) {
             return None;
         }
         Some(self.snapshot())
+    }
+
+    /// Whether it only reads an album that was scanned before.
+    pub fn is_reading(&self) -> bool {
+        self.reading
     }
 
     /// The album this progress object reports on.
@@ -884,6 +914,7 @@ impl Progress {
         ScanProgress {
             job_id: self.job,
             state: state.to_string(),
+            reading: self.reading,
             paused: self.paused.load(Ordering::Relaxed),
             finishing: crate::lock(&self.last_pass).running,
             stage,
@@ -1005,6 +1036,19 @@ pub(crate) fn af_kind(kind: conrod_io::af::AreaKind) -> conrod_core::progress::A
     }
 }
 
+/// The naming stages, and the lanes each has.
+fn naming_pools(settings: &conrod_core::settings::Settings) -> [(&'static str, usize); 3] {
+    let seats = crate::vram_fit::seats(settings);
+    [
+        (
+            IDENTIFY_OCR,
+            settings.identify_worker_count().clamp(1, 16) as usize,
+        ),
+        (IDENTIFY_DECISION, seats.decision.clamp(1, 16)),
+        (IDENTIFY_VISION, seats.vision.clamp(1, 16)),
+    ]
+}
+
 /// The pipeline a one-shot scan shows: every stage of the flowchart, with a
 /// pool of lanes for the photos and one for each identify stage. `identifies`
 /// is false for a scan that ends at the keepers: its identify stages are off.
@@ -1015,48 +1059,70 @@ pub fn for_scan(
     paces: Paces,
 ) -> Arc<Progress> {
     let cull = settings.cull_workers().clamp(1, 64) as u32;
-    let identify = settings.identify_worker_count().clamp(1, 16) as u32;
-    let seats = crate::vram_fit::seats(settings);
-    let decision = (seats.decision as u32).clamp(1, 16);
-    let vision = (seats.vision as u32).clamp(1, 16);
     let lanes = settings.lanes();
     let reads = settings.read_plates || settings.read_numbers || settings.read_text;
-    let stage = |id: &'static str, workers: u32, on: bool| {
-        if on && identifies {
-            StageSpec::new(id, workers)
-        } else {
-            StageSpec::new(id, workers).off()
-        }
-    };
-    let stages = vec![
+    let naming = naming_pools(settings);
+    let on = [
+        settings.identify_ocr && reads,
+        settings.identify_decision && lanes.moments_detect,
+        settings.use_vlm && lanes.asks_model() && settings.has_vision_service(),
+    ];
+    let mut stages = vec![
         StageSpec::new("read", cull),
         StageSpec::new("detect", cull),
         StageSpec::new("sharpness", cull),
-        stage(IDENTIFY_OCR, identify, settings.identify_ocr && reads),
-        stage(
-            IDENTIFY_DECISION,
-            decision,
-            settings.identify_decision && lanes.moments_detect,
-        ),
-        stage(
-            IDENTIFY_VISION,
-            vision,
-            settings.use_vlm && lanes.asks_model() && settings.has_vision_service(),
-        ),
-        StageSpec::new("group", 1),
-        StageSpec::new("pick", 1),
     ];
-    let pools: Vec<(&'static str, usize)> = vec![
-        ("read", cull as usize),
-        (IDENTIFY_OCR, identify as usize),
-        (IDENTIFY_DECISION, decision as usize),
-        (IDENTIFY_VISION, vision as usize),
-    ];
+    stages.extend(naming.iter().zip(on).map(|((id, workers), on)| {
+        let stage = StageSpec::new(id, *workers as u32);
+        if on && identifies {
+            stage
+        } else {
+            stage.off()
+        }
+    }));
+    stages.extend([StageSpec::new("group", 1), StageSpec::new("pick", 1)]);
+    let mut pools = vec![("read", cull as usize)];
+    pools.extend(naming);
     let progress = Progress::new(job, stages, &pools, paces);
     if identifies {
         progress.plan_last_pass();
     }
     progress
+}
+
+/// The pipeline of a run that only reads the subjects of an album that was
+/// scanned before: the naming stages, those that `takes_part` says, and nothing
+/// for the others to do. It is `starting` until [`Progress::begin`].
+pub fn for_reading(
+    job: i64,
+    settings: &conrod_core::settings::Settings,
+    takes_part: impl Fn(&str) -> bool,
+    paces: Paces,
+) -> Arc<Progress> {
+    let naming = naming_pools(settings);
+    let off = |id: &'static str| StageSpec::new(id, 1).off();
+    let mut stages = vec![off("read"), off("detect"), off("sharpness")];
+    stages.extend(naming.iter().map(|(id, workers)| {
+        if takes_part(id) {
+            StageSpec::new(id, *workers as u32)
+        } else {
+            off(id)
+        }
+    }));
+    stages.extend([off("group"), off("pick")]);
+    let pools: Vec<(&'static str, usize)> =
+        naming.into_iter().filter(|(id, _)| takes_part(id)).collect();
+    let mut progress = Progress::laid_out(job, stages, &pools, paces);
+    progress.reading = true;
+    progress.state = Mutex::new("starting");
+    progress.end_seed();
+    for stage in crate::CULL_STAGES {
+        progress.settle(stage, 0);
+    }
+    if let Some((first, _)) = pools.first() {
+        progress.phase(first);
+    }
+    Arc::new(progress)
 }
 
 fn round1(value: f64) -> f64 {
@@ -1351,6 +1417,40 @@ mod tests {
         let ocr = node(&progress, IDENTIFY_OCR);
         assert_eq!((ocr.status.as_str(), ocr.total), ("pending", 4));
         assert!(ocr.workers_total > 0);
+    }
+
+    #[test]
+    fn a_run_that_only_reads_is_measured_by_its_naming_steps() {
+        let settings = conrod_core::settings::Settings::default();
+        let progress = for_reading(3, &settings, |id| id == IDENTIFY_OCR, Paces::default());
+        let said = progress.snapshot();
+        assert!(said.reading);
+        assert_eq!((said.state.as_str(), said.stage.as_str()), ("starting", IDENTIFY_OCR));
+        let out: Vec<&str> = said
+            .pipeline
+            .stages
+            .iter()
+            .filter(|stage| stage.status == "skipped")
+            .map(|stage| stage.id.as_str())
+            .collect();
+        let others = [
+            "read", "detect", "sharpness", IDENTIFY_DECISION, IDENTIFY_VISION, "group", "pick",
+        ];
+        assert_eq!(out, others);
+        assert!(said.pipeline.workers.iter().all(|worker| worker.stage == IDENTIFY_OCR));
+        progress.begin();
+        assert_eq!(progress.snapshot().state, "running");
+        progress.album(9);
+        progress.total(IDENTIFY_OCR, 4);
+        assert!(progress.snapshot().overall.fraction < 0.01);
+        progress.advance(IDENTIFY_OCR, 2);
+        let half = progress.snapshot();
+        assert_eq!((half.done, half.total), (2, 4));
+        // By the time it takes, not by the count alone.
+        assert!((0.2..0.9).contains(&half.overall.fraction), "{}", half.overall.fraction);
+        progress.finish("done");
+        progress.begin();
+        assert_eq!(progress.snapshot().state, "done", "it does not start again");
     }
 
     #[test]

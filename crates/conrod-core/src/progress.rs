@@ -307,7 +307,13 @@ pub struct Overall {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ScanProgress {
     pub job_id: i64,
+    /// `running` or how it ended; a run that only reads says `starting` while
+    /// it waits for another album's photos to be measured.
     pub state: String,
+    /// The run only reads the subjects of an album that was scanned before. The
+    /// steps it has no part in are `skipped`.
+    #[serde(default)]
+    pub reading: bool,
     /// The photographer holds the whole run. A worker finishes what it has in
     /// hand first; its lane says when it has stopped.
     #[serde(default)]
@@ -361,6 +367,7 @@ mod tests {
         let progress = ScanProgress {
             job_id: 7,
             state: "running".into(),
+            reading: false,
             paused: false,
             finishing: false,
             stage: "detect".into(),

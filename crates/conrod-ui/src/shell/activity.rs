@@ -40,7 +40,7 @@ use conrod_view::types::{Job, ModelInfo, Task};
 use crate::bridge::exec::Exec;
 use crate::models::{kept, kept_by};
 use crate::{
-    ActivityJobRow, ActivityModelRow, ActivityParkedRow, ActivityTaskRow, App, IdentifyState,
+    ActivityJobRow, ActivityModelRow, ActivityParkedRow, ActivityTaskRow, App,
     ScanState, Shell, Status,
 };
 
@@ -580,24 +580,24 @@ fn inputs(app: &App, ctl: &Ctl) -> u64 {
         .get_album()
         .as_str()
         .hash(&mut hash);
-    app.global::<IdentifyState>()
-        .get_album()
-        .as_str()
-        .hash(&mut hash);
-    let live = crate::scan_live::get();
-    live.job_id.hash(&mut hash);
-    live.state.hash(&mut hash);
-    live.stage.hash(&mut hash);
-    live.done.hash(&mut hash);
-    live.total.hash(&mut hash);
-    live.paused.hash(&mut hash);
-    live.finishing.hash(&mut hash);
-    live.overall.fraction.to_bits().hash(&mut hash);
-    live.overall.eta_s.map(f64::to_bits).hash(&mut hash);
-    live.overall.eta_confident.hash(&mut hash);
-    for stage in &live.pipeline.stages {
-        stage.id.hash(&mut hash);
-        stage.parked.hash(&mut hash);
+    for live in [crate::scan_live::get()]
+        .into_iter()
+        .chain(crate::scan_live::readings())
+    {
+        live.job_id.hash(&mut hash);
+        live.state.hash(&mut hash);
+        live.stage.hash(&mut hash);
+        live.done.hash(&mut hash);
+        live.total.hash(&mut hash);
+        live.paused.hash(&mut hash);
+        live.finishing.hash(&mut hash);
+        live.overall.fraction.to_bits().hash(&mut hash);
+        live.overall.eta_s.map(f64::to_bits).hash(&mut hash);
+        live.overall.eta_confident.hash(&mut hash);
+        for stage in &live.pipeline.stages {
+            stage.id.hash(&mut hash);
+            stage.parked.hash(&mut hash);
+        }
     }
     ctl.jobs_ver.get().hash(&mut hash);
     for job in crate::job_board::rows() {
@@ -628,7 +628,6 @@ fn status_tasks(app: &App) -> Vec<Task> {
 fn page_album(app: &App) -> String {
     match app.global::<crate::AppState>().get_page().as_str() {
         "scan" => app.global::<ScanState>().get_album().to_string(),
-        "identify" => app.global::<IdentifyState>().get_album().to_string(),
         _ => String::new(),
     }
 }
@@ -1075,6 +1074,7 @@ fn job_rows(
                 meta: meta_parts.join(" · ").into(),
                 active: matches!(state.activity, Some(Activity::Scan)) && running,
                 queued: state.status == JobStatus::Queued,
+                reads: state.reads(),
                 section: section.into(),
                 cancel_key: cancel_key.into(),
             }

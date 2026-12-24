@@ -19,11 +19,13 @@ use crate::err;
 use crate::library::require_job;
 use crate::lock;
 use crate::operations::{launch, settings};
+use conrod_core::progress::IDENTIFY_DECISION;
+use conrod_core::tasks::Task;
 use conrod_core::{models, profile::ScanProfile, settings::Settings};
 use rusqlite::params;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// The operation-name prefix every stage rerun shares, so the busy guard and the
@@ -159,7 +161,12 @@ fn rerun_rate(d: &Arc<Desktop>, job: i64, cfg: Settings) -> Result<Value> {
 fn rerun_moments(d: &Arc<Desktop>, job: i64, cfg: Settings, rejudge: bool) -> Result<Value> {
     let lanes = cfg.lanes();
     let scope = crate::operations::run_scope(&cfg.identify_scope, None);
-    launch(d, job, &format!("{KIND} moments"), move |d, stop, task| {
+    let for_page = cfg.clone();
+    let judge = move |d: &Desktop, stop: &AtomicBool, task: &Task| -> Result<()> {
+        if let Some(p) = d.run_progress(job) {
+            p.begin();
+            crate::operations::describe_stages(&p, &cfg);
+        }
         // A rejudge is a new decision pass: its own frames and answers.
         crate::decider::service().begin_run();
         let judged = crate::moments::run(d, job, stop, task, &cfg, &lanes, scope, rejudge)?;
@@ -189,6 +196,12 @@ fn rerun_moments(d: &Arc<Desktop>, job: i64, cfg: Settings, rejudge: bool) -> Re
             "Judged {judged} frames · {found} moments found · {keepers} keepers"
         ));
         Ok(())
+    };
+    launch(d, job, &format!("{KIND} moments"), move |d, stop, task| {
+        let lay_out = |paces| {
+            crate::progress::for_reading(job, &for_page, |id| id == IDENTIFY_DECISION, paces)
+        };
+        d.as_reading(job, stop, lay_out, || judge(d, stop, task))
     })
 }
 

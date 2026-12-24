@@ -40,7 +40,7 @@ fn wait_until_idle(weak: &slint::Weak<App>, downloaded_len: usize) -> Result<(),
                 let state = app.global::<crate::UpdateState>();
                 state.set_downloaded(clamp_i32(downloaded_len));
                 state.set_total(clamp_i32(downloaded_len));
-                let is_busy = busy(&app);
+                let is_busy = busy();
                 if !is_busy {
                     state.set_downloading(false);
                     state.set_installing(true);
@@ -105,7 +105,7 @@ pub fn request(app: &App, stop: &dyn Fn()) {
         return;
     }
     state.set_portable(false);
-    if busy(app) {
+    if busy() {
         state.set_confirm_needed(true);
         return;
     }

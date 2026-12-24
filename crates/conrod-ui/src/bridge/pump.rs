@@ -14,7 +14,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use slint::{ComponentHandle, ModelRc, VecModel};
 
-use crate::{App, DeciderLive, IdentifyLive, Startup, Status};
+use crate::{App, Startup, Status};
 
 use super::{EngineApi, Snapshots};
 
@@ -31,8 +31,7 @@ pub struct Pump {
 struct Changes {
     startup: Option<Value>,
     scan: Option<Value>,
-    identify: Option<Value>,
-    decider: Option<Value>,
+    readings: Option<Value>,
     status: Option<Value>,
 }
 
@@ -40,8 +39,7 @@ impl Changes {
     fn any(&self) -> bool {
         self.startup.is_some()
             || self.scan.is_some()
-            || self.identify.is_some()
-            || self.decider.is_some()
+            || self.readings.is_some()
             || self.status.is_some()
     }
 }
@@ -68,8 +66,7 @@ impl Pump {
                     let changes = Changes {
                         startup: changed(&last.startup, &now.startup),
                         scan: changed(&last.scan, &now.scan),
-                        identify: changed(&last.identify, &now.identify),
-                        decider: changed(&last.decider, &now.decider),
+                        readings: changed(&last.readings, &now.readings),
                         status: changed(&last.status, &now.status),
                     };
                     last = now;
@@ -117,11 +114,8 @@ fn apply(app: &App, changes: Changes) {
     if let Some(value) = changes.scan {
         apply_scan(app, &value);
     }
-    if let Some(value) = changes.identify {
-        apply_identify(app, &value);
-    }
-    if let Some(value) = changes.decider {
-        apply_decider(app, &value);
+    if let Some(value) = changes.readings {
+        apply_readings(app, &value);
     }
     if let Some(value) = changes.status {
         apply_status(app, &value);
@@ -351,360 +345,9 @@ fn apply_scan(app: &App, value: &Value) {
     }
 }
 
-// ---- identify -----------------------------------------------------------
-
-#[derive(Deserialize, Default)]
-struct IdentifyJson {
-    #[serde(default)]
-    job_id: i64,
-    #[serde(default)]
-    state: String,
-    #[serde(default)]
-    done: i64,
-    #[serde(default)]
-    total: i64,
-    #[serde(default)]
-    started_at: f64,
-    #[serde(default)]
-    elapsed_ms: f64,
-    #[serde(default)]
-    stage: String,
-    #[serde(default)]
-    phase: Option<PhaseJson>,
-    #[serde(default)]
-    model: Option<String>,
-    #[serde(default)]
-    vision_off_reason: Option<String>,
-    #[serde(default)]
-    note: Option<String>,
-    #[serde(default)]
-    resume_stage: Option<String>,
-    #[serde(default)]
-    workers: i64,
-    #[serde(default)]
-    current: Option<ItemJson>,
-    #[serde(default)]
-    active: Vec<ItemJson>,
-    #[serde(default)]
-    recent: Vec<ItemJson>,
-    #[serde(default)]
-    errors: Vec<String>,
-}
-
-#[derive(Deserialize, Default)]
-struct PhaseJson {
-    #[serde(default)]
-    name: String,
-    #[serde(default)]
-    done: i64,
-    #[serde(default)]
-    total: i64,
-    #[serde(default)]
-    state: String,
-}
-
-#[derive(Deserialize, Default)]
-struct ItemJson {
-    #[serde(default)]
-    detection_id: i64,
-    #[serde(default)]
-    image_id: i64,
-    #[serde(default)]
-    path: String,
-    #[serde(default)]
-    thumb_path: Option<String>,
-    #[serde(default)]
-    preview_path: Option<String>,
-    #[serde(default)]
-    crop_path: Option<String>,
-    #[serde(default)]
-    stage: String,
-    #[serde(default)]
-    prompt: Option<String>,
-    #[serde(default)]
-    reply: Value,
-    #[serde(default)]
-    trace: Vec<String>,
-    #[serde(default)]
-    number: Option<String>,
-    #[serde(default)]
-    number_source: Option<String>,
-    #[serde(default)]
-    number_conf: Option<f64>,
-    #[serde(default)]
-    plate: Option<String>,
-    #[serde(default)]
-    make: Option<String>,
-    #[serde(default)]
-    model: Option<String>,
-    #[serde(default)]
-    team: Option<String>,
-    #[serde(default)]
-    colour: Option<String>,
-    #[serde(default)]
-    action: Vec<String>,
-    #[serde(default)]
-    entry: Option<String>,
-    #[serde(default)]
-    failures: Vec<String>,
-    #[serde(default)]
-    ms: f64,
-    #[serde(default)]
-    at: f64,
-    #[serde(default)]
-    worker: i64,
-}
-
-fn identify_item(item: ItemJson) -> crate::IdentifyItem {
-    crate::IdentifyItem {
-        detection_id: int(item.detection_id),
-        image_id: int(item.image_id),
-        path: item.path.into(),
-        thumb_path: item.thumb_path.unwrap_or_default().into(),
-        preview_path: item.preview_path.unwrap_or_default().into(),
-        crop_path: item.crop_path.unwrap_or_default().into(),
-        stage: item.stage.into(),
-        prompt: item.prompt.unwrap_or_default().into(),
-        reply: serde_json::to_string(&item.reply)
-            .unwrap_or_default()
-            .into(),
-        trace: list(item.trace.into_iter().map(Into::into).collect()),
-        number: item.number.unwrap_or_default().into(),
-        number_source: item.number_source.unwrap_or_default().into(),
-        number_conf: item.number_conf.unwrap_or(-1.0) as f32,
-        plate: item.plate.unwrap_or_default().into(),
-        make: item.make.unwrap_or_default().into(),
-        model: item.model.unwrap_or_default().into(),
-        team: item.team.unwrap_or_default().into(),
-        colour: item.colour.unwrap_or_default().into(),
-        action: list(item.action.into_iter().map(Into::into).collect()),
-        entry: item.entry.unwrap_or_default().into(),
-        failures: list(item.failures.into_iter().map(Into::into).collect()),
-        ms: item.ms as f32,
-        at: item.at as f32,
-        worker: int(item.worker),
-    }
-}
-
-fn apply_identify(app: &App, value: &Value) {
-    let _span = crate::ui_trace::TraceSpan::new("pump-identify", app);
-    let Ok(parsed) = serde_json::from_value::<IdentifyJson>(value.clone()) else {
-        return;
-    };
-    let active: Vec<crate::IdentifyItem> = parsed.active.into_iter().map(identify_item).collect();
-    let recent: Vec<crate::IdentifyItem> = parsed.recent.into_iter().map(identify_item).collect();
-    let current = parsed.current.map(identify_item);
-    let phase = parsed.phase.map(|phase| crate::IdentifyPhase {
-        name: phase.name.into(),
-        done: int(phase.done),
-        total: int(phase.total),
-        state: phase.state.into(),
-    });
-    let global = app.global::<IdentifyLive>();
-    global.set_job_id(int(parsed.job_id));
-    global.set_state(parsed.state.into());
-    global.set_done(int(parsed.done));
-    global.set_total(int(parsed.total));
-    global.set_started_at(parsed.started_at as f32);
-    global.set_elapsed_ms(parsed.elapsed_ms as f32);
-    global.set_stage(parsed.stage.into());
-    global.set_has_phase(phase.is_some());
-    global.set_phase(phase.unwrap_or_default());
-    global.set_model(parsed.model.unwrap_or_default().into());
-    global.set_vision_off_reason(parsed.vision_off_reason.unwrap_or_default().into());
-    global.set_note(parsed.note.unwrap_or_default().into());
-    global.set_resume_stage(parsed.resume_stage.unwrap_or_default().into());
-    global.set_workers(int(parsed.workers));
-    global.set_has_current(current.is_some());
-    global.set_current(current.unwrap_or_default());
-    global.set_active(list(active));
-    global.set_recent(list(recent));
-    global.set_errors(list(parsed.errors.into_iter().map(Into::into).collect()));
-}
-
-// ---- the decision model -------------------------------------------------
-
-#[derive(Deserialize, Default)]
-struct DeciderJson {
-    #[serde(default)]
-    state: String,
-    #[serde(default)]
-    enabled: bool,
-    #[serde(default)]
-    message: String,
-    #[serde(default)]
-    model: String,
-    #[serde(default)]
-    device: Option<String>,
-    #[serde(default)]
-    capacity: i64,
-    #[serde(default)]
-    busy: bool,
-    #[serde(default)]
-    queued: i64,
-    #[serde(default)]
-    done: i64,
-    #[serde(default)]
-    errors: i64,
-    #[serde(default)]
-    avg_ms: Option<f64>,
-    #[serde(default)]
-    current: Option<CurrentJson>,
-    #[serde(default)]
-    recent: Vec<RecentJson>,
-    #[serde(default)]
-    install: Option<InstallJson>,
-}
-
-#[derive(Deserialize, Default)]
-struct InstallJson {
-    #[serde(default)]
-    done: i64,
-    #[serde(default)]
-    total: i64,
-}
-
-#[derive(Deserialize, Default)]
-struct CurrentJson {
-    #[serde(default)]
-    label: String,
-    #[serde(default)]
-    thumb: Option<String>,
-    #[serde(default)]
-    queued: bool,
-    #[serde(default)]
-    elapsed_ms: i64,
-    #[serde(default)]
-    asking: Vec<AskJson>,
-}
-
-#[derive(Deserialize, Default)]
-struct AskJson {
-    #[serde(default)]
-    id: String,
-    #[serde(default)]
-    kind: String,
-    #[serde(default)]
-    text: String,
-    #[serde(default)]
-    options: i64,
-}
-
-#[derive(Deserialize, Default)]
-struct RecentJson {
-    #[serde(default)]
-    label: String,
-    #[serde(default)]
-    thumb: Option<String>,
-    #[serde(default)]
-    ms: i64,
-    #[serde(default)]
-    tokens: i64,
-    #[serde(default)]
-    ok: bool,
-    #[serde(default)]
-    says: Vec<SaidJson>,
-}
-
-#[derive(Deserialize, Default)]
-struct SaidJson {
-    #[serde(default)]
-    id: String,
-    #[serde(default)]
-    kind: String,
-    #[serde(default)]
-    text: String,
-    #[serde(default)]
-    label: String,
-    #[serde(default)]
-    p: f64,
-    #[serde(default)]
-    bars: Vec<BarJson>,
-}
-
-#[derive(Deserialize, Default)]
-struct BarJson {
-    #[serde(default)]
-    label: String,
-    #[serde(default)]
-    p: f64,
-}
-
-fn decider_said(said: SaidJson) -> crate::DeciderSaid {
-    crate::DeciderSaid {
-        id: said.id.into(),
-        kind: said.kind.into(),
-        text: said.text.into(),
-        label: said.label.into(),
-        p: said.p as f32,
-        bars: list(
-            said.bars
-                .into_iter()
-                .map(|bar| crate::DeciderBar {
-                    label: bar.label.into(),
-                    p: bar.p as f32,
-                })
-                .collect(),
-        ),
-    }
-}
-
-fn apply_decider(app: &App, value: &Value) {
-    let _span = crate::ui_trace::TraceSpan::new("pump-decider", app);
-    let Ok(parsed) = serde_json::from_value::<DeciderJson>(value.clone()) else {
-        return;
-    };
-    let current = parsed.current.map(|current| crate::DeciderCurrent {
-        label: current.label.into(),
-        thumb: current.thumb.unwrap_or_default().into(),
-        queued: current.queued,
-        elapsed_ms: current.elapsed_ms as f32,
-        asking: list(
-            current
-                .asking
-                .into_iter()
-                .map(|ask| crate::DeciderAsk {
-                    id: ask.id.into(),
-                    kind: ask.kind.into(),
-                    text: ask.text.into(),
-                    options: int(ask.options),
-                })
-                .collect(),
-        ),
-    });
-    let recent: Vec<crate::DeciderRecent> = parsed
-        .recent
-        .into_iter()
-        .map(|recent| crate::DeciderRecent {
-            label: recent.label.into(),
-            thumb: recent.thumb.unwrap_or_default().into(),
-            ms: recent.ms as f32,
-            tokens: int(recent.tokens),
-            ok: recent.ok,
-            says: list(recent.says.into_iter().map(decider_said).collect()),
-        })
-        .collect();
-    let global = app.global::<DeciderLive>();
-    global.set_state(parsed.state.into());
-    global.set_enabled(parsed.enabled);
-    global.set_message(parsed.message.into());
-    global.set_model(parsed.model.into());
-    global.set_device(parsed.device.unwrap_or_default().into());
-    global.set_capacity(int(parsed.capacity));
-    global.set_busy(parsed.busy);
-    global.set_queued(int(parsed.queued));
-    global.set_done(int(parsed.done));
-    global.set_errors(int(parsed.errors));
-    global.set_avg_ms(parsed.avg_ms.unwrap_or(-1.0) as f32);
-    global.set_has_current(current.is_some());
-    global.set_current(current.unwrap_or_default());
-    global.set_recent(list(recent));
-    match parsed.install {
-        Some(install) => {
-            global.set_installing(true);
-            global.set_install_done(int(install.done));
-            global.set_install_total(int(install.total));
-        }
-        None => global.set_installing(false),
+fn apply_readings(app: &App, value: &Value) {
+    let _span = crate::ui_trace::TraceSpan::new("pump-readings", app);
+    if let Ok(readings) = serde_json::from_value(value.clone()) {
+        crate::scan_live::set_readings(readings);
     }
 }

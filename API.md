@@ -15,13 +15,14 @@ Commands returning `operation` run in the background. Their `task` is the id of 
 | health | none | Model rows plus VLM availability; Ollama model lookup has a four-second timeout |
 | status | none | revision, tasks, log, activeJob, operations, queue (albums waiting their turn, first to run first), scan (the running scan's live summary) |
 | scan_status | jobId | What one album's scan is doing right now, for the worker screen on entry or re-entry: `state` (running, queued, done, done_errors, stopped, error), `paused`, `progress` (the live scan snapshot while it runs, else null), `queue_position` (1-based place in line, else null), `errors` and `error_samples` for frames it could not read, and `resume_stage` (where a resume would continue: scan, group, pick, identify, taste or done). A stored `scanning` album the engine no longer runs reads as `stopped`, and an album that was only indexed does too |
-| jobs | none | Albums with total/done frame counts and hidden `copies`, folder-name fallback for unnamed albums |
+| jobs | none | Albums with total/done frame counts and hidden `copies`, folder-name fallback for unnamed albums. `identify_off` lists the naming steps an album does without and `identify_why` says why, by step: `lanes` (this shoot type has no use for it), `album` or `settings` (switched off there), `no_service` (no model to ask) |
 | review | jobId | frames and detections |
 | scan | root?, jobId?, label?, profile?, recursive=true, stage="cull", readPlates?, readNumbers?, includePeople?, overrides?, scanProfile?, blurStrictness?, burstGap?, groupingSensitivity?, groupingPause?, groupingKeepPans?, groupingMerge?, groupingFocusAnchor?, groupingStacks?, workflowMode?, identifyScope?, leaveOut? | New/resumed jobId; stage index, cull, all, or identify (existing job required). The sheet's choices are stored on the new album only; a grouping word is normalised to off/gentle/normal/eager and a pause to 0–10. `scanProfile` is the shoot type; `overrides` is a map of detector/reader switches (`profile::Feature` keys to booleans) and a missing key follows the type; `readPlates` / `readNumbers` / `includePeople` are the older single switches. `workflowMode` ("both", "cull" or "identify") is normalised and stored on the new album; "cull" runs no identification lane, "identify" clears the scan's automatic cull. `identifyScope` ("keepers" or "everything") is normalised and stored on the new album; the automatic identification at the end of a scan then works on that scope. `leaveOut` lists photos of the folder that stay out, named as `folder_photos` names them |
-| pause / resume_scan / stop | none | Control current cull; return status |
+| pause / resume_scan | jobId? | Hold the running scan, or let it go on; with the jobId of an album that is read by itself, that reading. Returns status |
+| stop | none | Stop the running scan; return status |
 | unqueue | jobId | Take a waiting album out of the line; its status goes back to `stopped` and it can be started by hand |
 | identify | jobId, scope?, onlyNew=false | operation; readers, grouping consensus and registry seeding. `scope` ("keepers" or "everything") overrides the album's `identify_scope` for this run; omitted, the album's setting applies (default "keepers"). "keepers" identifies the effective keeper: a frame picked by hand (which suppresses the suggestion for its burst), or, with no hand pick in the burst, the engine's suggested pick (`d.burst_pick=1 OR i.burst_pick=1`); "everything" identifies every unreviewed non-bystander subject, culled or not. `onlyNew` is the incremental run the review screen offers after a redetect or re-import: subjects already read are left alone; false reads every unaccepted subject again |
-| identified | jobId | The album's identified subjects, for the review list: `rows` (up to 400; unreviewed first, then those with a number or plate), `total`, `unreviewed` and `shown`. A subject counts when it has a number, plate or attributes; hidden copies are left out |
+| identified | jobId | The album's identified subjects, for the review list: `rows` (unreviewed first, then those with a number or plate), `total` and `unreviewed`. A subject counts when it has a number, plate or attributes; hidden copies are left out |
 | skip_identify | jobId | Accept the album's identifications as they stand: every unread vehicle/person subject is marked read without a model call, so Review opens. New subjects found later still count as unread. Returns `{ok, skipped}` |
 | write | jobId, dryRun=false, embedInRaw=false | operation; put what is decided about each photo into its file, as far as the settings have it written: stars, colour label, keywords, caption and Greycard's flag. A RAW file gets an `.xmp` beside it, a JPEG carries it inside. What another program set since stays unless the `overwrite_*` settings say otherwise, and a file that says it already is not opened. The task ends with the detail `{n} of {total} files written`. With `lightroom_bridge` on, a package for the plug-in follows. A dry run logs the keywords and changes nothing |
 | write_preview | jobId, compare=true | What `write` would put into each file, changing none: `photos` in the album's order (`id`, `name` inside its folder, `thumb`, `verdict` keeper, rejected or undecided, `stars`, `label`, `keywords`, `caption`, `change`: whether its file changes, `keeps`: what another program set there that stays, of `rating`, `label`, `caption`, `flag`), `changed` (how many files change), `beside` (how many get an `.xmp`), and whether `stars`, `label` and `caption` are written at all. `compare: false` opens no file: it answers at once, with `change` and `changed` null |
@@ -145,33 +146,10 @@ Preview/crop paths are ordinary filesystem paths the window reads directly. A na
 replaces the Python web folder-browsing routes. Index-only albums extract thumbnails when
 opened without running detection. Full previews are generated when viewed.
 
-`identify-progress` is one JSON snapshot of the live identification feed, emitted about four
-times a second while an identify run is live and once more after it ends. It carries the run
-(`job_id`, `state` = `running`/`done`/`stopped`/`error`, `done`/`total`, `started_at`,
-`elapsed_ms`, coarse `stage`, the `model` the VISION node should name, `workers` (how
-many run at once), and run-wide `errors`), the `current` car being read, up to
-8 cars still in flight in `active` (one per identify worker, newest first, including
-`current`; each carries its own `prompt` and its `worker` index), and up to 16 finished
-items in `recent` (newest first, never including
-`current`). `vision_off_reason` is null when vision runs, else `album` (off for this
-album), `settings` (off globally and the album did not choose otherwise),
-`no_service` (on, but no vision server is enabled), or `lanes` (this shoot type has
-nothing to ask the model). `decider` is the decision model's live feed, present while
-the cars are read because the model runs live during identify: `state`, `enabled`,
-`message`, `model`, `device`, `quant`, `capacity`, `busy`, `queued`, `done`,
-`errors`, `avg_ms`, `install`, `current` (the frame's `label`, `thumb`, `queued`,
-`elapsed_ms`, and `asking` questions with their kind, text and options), and
-`recent` (finished questions with their answers, probabilities and `bars`). An item is
-`detection_id`, `image_id`, `path`, `thumb_path`, `preview_path`, `crop_path`, its own
-`stage` (`read`/`crop`/`vision`/`merge`/`done`), `worker` (0-based lane), the vision
-model's `prompt` (the current car and every active one) and `reply`, the visible
-`action` tags, the reader `trace`
-and `failures`, the final `number`, `number_source`,
-`number_conf` (0..1; null until the car is read), `plate`, `make`, `model`, `team`,
-`colour`, `ms` and `at`. Paths are
-ordinary filesystem paths the window reads directly, just like previews. A run with the vision model off still
-reports OCR and entry-list fields, with `prompt`/`reply` null. The feed stays available after
-the run so the screen can show its summary; the next run replaces it.
+The window reads the snapshot of the running scan four times a second, and once more after it ends.
+An album whose subjects are read outside a scan (`identify`, or a rerun of a naming step) has a
+snapshot of the same shape, one for each such album: `reading` is true, the steps it has no part in
+are `skipped`, and `state` is `starting` while the photos of another album are measured first.
 
 ## Isolation and releases
 
