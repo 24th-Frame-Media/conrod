@@ -140,6 +140,9 @@ pub struct LibraryCtl {
     failed: RefCell<HashSet<i64>>,
     /// Albums whose cover path a worker is still looking up.
     resolving: RefCell<HashSet<i64>>,
+    /// Albums the engine had no picture for when last asked. Asking again is
+    /// quiet: a card that waited each time would blink every few seconds.
+    bare: RefCell<HashSet<i64>>,
     confirm_job: Cell<i64>,
     prompt_job: Cell<i64>,
     /// The card the keyboard is on (-1 for none), mirrored to the global
@@ -201,6 +204,7 @@ impl LibraryCtl {
             retry_at: RefCell::new(HashMap::new()),
             failed: RefCell::new(HashSet::new()),
             resolving: RefCell::new(HashSet::new()),
+            bare: RefCell::new(HashSet::new()),
             confirm_job: Cell::new(-1),
             prompt_job: Cell::new(-1),
             focused: Cell::new(-1),
@@ -780,6 +784,7 @@ impl LibraryCtl {
                 && !entry.failed
                 && !failed.contains(&job.id)
                 && !images.contains_key(&job.id)
+                && !self.bare.borrow().contains(&job.id)
                 && (self.held.borrow().contains_key(&job.id)
                     || self.resolving.borrow().contains(&job.id));
             rows.push(entry.row.clone());
@@ -873,6 +878,7 @@ impl LibraryCtl {
                 && !state.needs_placeholder
                 && !state.failed
                 && !self.failed.borrow().contains(&id)
+                && !self.bare.borrow().contains(&id)
                 && !self.images.borrow().contains_key(&id);
             if state.row.cover_loading == on {
                 return;
@@ -1193,7 +1199,9 @@ impl LibraryCtl {
         match reply {
             CommandReply::Cover { id, found } => {
                 self.resolving.borrow_mut().remove(&id);
-                if !found {
+                if found {
+                    self.bare.borrow_mut().remove(&id);
+                } else {
                     // Nothing to ask the thumbnail service for yet (a scan
                     // may still be writing the album's first picture): look
                     // again in a while, not on every sweep.
@@ -1202,6 +1210,7 @@ impl LibraryCtl {
                         .borrow_mut()
                         .insert(id, Instant::now() + COVER_RETRY);
                     self.set_cover_loading(id, false);
+                    self.bare.borrow_mut().insert(id);
                 }
             }
             CommandReply::Rename { id, label, result } => match result {
@@ -2486,7 +2495,10 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         assert_eq!(card_loading(&app), vec![false], "a lookup that finds none ends the wait");
+        ctl.set_cover_loading(7, true);
+        assert_eq!(card_loading(&app), vec![false], "asking again does not blink the card");
 
+        ctl.bare.borrow_mut().clear();
         ctl.set_cover_loading(7, true);
         assert_eq!(card_loading(&app), vec![true]);
         ctl.tries.borrow_mut().insert(7, TRIES - 1);
