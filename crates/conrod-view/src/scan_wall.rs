@@ -10,16 +10,15 @@ use serde::Deserialize;
 use crate::i18n::{t, tn};
 use crate::types::{PipelineWorker, ScanProgress};
 
-/// Between two tiles, and the line of words under a tile's picture.
+/// Between two tiles, and what stands under every tile's picture: the strip of
+/// facts and the line with the file's name (`ui/panel/scan-wall.slint`).
 pub const GAP: f64 = 12.0;
-pub const CAPTION: f64 = 28.0;
-/// How much of a tile's width its picture may take; the rest is for facts.
-pub const PICTURE: f64 = 0.66;
-/// The shape of a photograph.
-const PHOTO: f64 = 1.5;
+pub const WORDS: f64 = 56.0 + 28.0;
+/// The shape of a tile's picture: between a photograph's and a car's.
+pub const PICTURE: f64 = 16.0 / 9.0;
 /// The width a tile is easy to read at, and the least two side by side need.
-const EASY: f64 = 460.0;
-const LEAST: f64 = 290.0;
+const EASY: f64 = 420.0;
+const LEAST: f64 = 280.0;
 
 /// The wall's rows and columns.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,11 +42,11 @@ impl Grid {
             if columns > 1 && tile < LEAST {
                 break;
             }
-            let natural = tile.max(1.0) * PICTURE / PHOTO + CAPTION;
+            let natural = tile.max(1.0) / PICTURE + WORDS;
             let fits = ((height + GAP) / (natural + GAP)).max(1.0);
             for rows in [fits.floor(), fits.ceil()] {
                 let tall = (height - GAP * (rows - 1.0)) / rows;
-                if tall < CAPTION * 2.0 && rows > 1.0 {
+                if tall < WORDS * 1.5 && rows > 1.0 {
                     continue;
                 }
                 let shape = (tall.max(1.0) / natural).ln().abs();
@@ -687,10 +686,10 @@ mod tests {
 
     #[test]
     fn the_wall_fills_its_room_with_tiles_of_a_size_to_look_at() {
-        assert_eq!(grid(1964.0, 1317.0), (4, 5), "2560 with the step list");
-        assert_eq!(grid(1324.0, 957.0), (3, 4), "1920");
-        assert_eq!(grid(844.0, 777.0), (2, 4), "1440");
-        assert_eq!(grid(604.0, 777.0), (2, 5), "900");
+        assert_eq!(grid(1964.0, 1317.0), (5, 4), "2560 with the step list");
+        assert_eq!(grid(1324.0, 957.0), (3, 3), "1920");
+        assert_eq!(grid(844.0, 777.0), (2, 2), "1440");
+        assert_eq!(grid(604.0, 777.0), (2, 3), "900");
         assert_eq!(grid(300.0, 120.0), (1, 1));
         assert_eq!(grid(0.0, 0.0), (1, 1), "before the first layout");
         for (width, height) in [(1964.0, 1317.0), (844.0, 777.0), (604.0, 777.0), (3244.0, 2037.0)]
@@ -698,8 +697,8 @@ mod tests {
             let grid = Grid::fitting(width, height);
             let tall = (height - GAP * (grid.rows as f64 - 1.0)) / grid.rows as f64;
             let wide = (width - GAP * (grid.columns as f64 - 1.0)) / grid.columns as f64;
-            let shape = (wide * PICTURE).min((tall - CAPTION) * PHOTO) / (tall - CAPTION);
-            assert!((1.25..=1.51).contains(&shape), "{width}x{height}: {shape}");
+            let shape = wide / (tall - WORDS);
+            assert!((1.35..=2.1).contains(&shape), "{width}x{height}: {shape}");
         }
     }
 

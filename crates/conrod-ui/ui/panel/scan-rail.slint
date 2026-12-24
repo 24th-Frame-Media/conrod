@@ -133,6 +133,20 @@ component Mark inherits Rectangle {
     }
 }
 
+/// A wash of green that lights up when something is done, and fades.
+component DoneWash inherits Rectangle {
+    in property <bool> done;
+    property <bool> lit: false;
+    background: Theme.ok-green;
+    opacity: root.lit ? 0.32 : 0;
+    animate opacity {
+        duration: root.lit ? 140ms : 2200ms;
+        easing: root.lit ? ease-out : ease-in-out;
+    }
+    changed done => { root.lit = root.done; }
+    changed opacity => { if (root.opacity >= 0.31) { root.lit = false; } }
+}
+
 component StepRow inherits Rectangle {
     in property <ScanStep> step;
     in property <bool> open;
@@ -159,6 +173,12 @@ component StepRow inherits Rectangle {
             }
             return ChromeKeys.pass(e);
         }
+    }
+    DoneWash {
+        width: 100%;
+        height: 100%;
+        border-radius: parent.border-radius;
+        done: root.step.state == "done";
     }
     Mark {
         x: 8px;

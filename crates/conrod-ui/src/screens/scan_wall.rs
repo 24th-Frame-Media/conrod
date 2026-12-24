@@ -37,13 +37,11 @@ const LATE: Duration = Duration::from_millis(1_500);
 const EMPTY_AFTER: Duration = Duration::from_millis(1_200);
 /// The most results kept waiting.
 const WAITING: usize = 60;
-/// A subject this much wider than high has its picture across the tile.
-const ACROSS: f64 = 1.9;
 /// A photo at least this wide fills its frame; a squarer or upright one is
 /// shown whole.
 const LANDSCAPE: f64 = 1.2;
-/// The shapes of a tile's picture and of the close-ups beside it.
-const FRAME: f64 = 1.45;
+/// The shapes of a tile's picture and of the close-ups under it.
+const FRAME: f64 = conrod_view::scan_wall::PICTURE;
 const CUT_FRAME: f64 = 1.55;
 /// The least part of a photo a subject is cut out to, in widths of the photo.
 const LEAST_CUT: f64 = 0.22;
@@ -176,7 +174,6 @@ fn sources(about: &About) -> Vec<(Pic, &Path)> {
 fn frame(tile: &mut ScanTile, about: &About, pic: Pic, image: &Image) {
     let shape = shape_of(image);
     if let Pic::Crop(_) = pic {
-        tile.across = shape >= ACROSS;
         tile.shot = shot(image, WHOLE, false);
         return;
     }
@@ -416,11 +413,9 @@ impl Wall {
         if fresh {
             tile.serial = before.serial.wrapping_add(1);
             tile.was = before.shot;
-            tile.was_across = before.across;
         } else {
             tile.serial = before.serial;
             tile.was = before.was;
-            tile.was_across = before.was_across;
         }
         self.tiles.set_row_data(at, tile);
     }
@@ -923,15 +918,12 @@ mod tests {
     }
 
     #[test]
-    fn a_long_subject_runs_across_its_tile_and_a_photo_is_cut_to_it() {
+    fn a_subject_without_a_close_up_is_cut_out_of_its_photo() {
         let subject = json!({ "id": 9, "box": [0.4, 0.4, 0.6, 0.6], "number": "27" });
         let about = About::Result(Rc::new(item(1, "number", 5, subject)));
         let mut tile = tile_of(&about);
         frame(&mut tile, &about, Pic::Crop(9), &picture(600, 220));
-        assert!(tile.across);
-        let mut tile = tile_of(&about);
-        frame(&mut tile, &about, Pic::Crop(9), &picture(300, 280));
-        assert!(!tile.across);
+        assert!(tile.shot.w == 1.0 && !tile.shot.fill, "all of the close-up shows");
         frame(&mut tile, &about, Pic::Photo(5), &picture(420, 280));
         assert!(tile.shot.w < 0.5 && tile.shot.x > 0.2, "only the subject: {}", tile.shot.w);
     }

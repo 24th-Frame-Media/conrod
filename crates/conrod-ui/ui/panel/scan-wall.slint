@@ -4,7 +4,8 @@
 // room, no scroll bar. Nothing on it moves. A new result fades in where the
 // oldest one stood, and a slow question ("Looking", "Naming") stands in its
 // tile from the moment it is asked, so the answer appears where the eye
-// already is.
+// already is. Every tile is built alike, whatever it tells: the picture on top,
+// a strip of facts under it and the file's name at the foot.
 //
 // Which tile a result goes to and what it says is worked out in
 // `conrod_view::scan_wall`; `src/screens/scan_wall.rs` feeds it.
@@ -75,11 +76,8 @@ export struct ScanTile {
     tone: string,
     stars: int,
     shot: ScanShot,
-    /// The picture runs across the tile, the words under it.
-    across: bool,
     /// What stood here before, for the cross-fade.
     was: ScanShot,
-    was-across: bool,
     /// The tile in one sentence.
     spoken: string,
 }
@@ -112,6 +110,32 @@ component Shot inherits Rectangle {
         return size <= room ? (room - size) / 2 : clamp(room / 2 - size * middle, room - size, 0px);
     }
     clip: true;
+    // Over and under a picture too wide for the frame its own edge goes on,
+    // dimmed: every frame is full.
+    property <length> bare: root.shot.ready ? max(0px, (root.height - root.unit) / 2) : 0px;
+    if root.bare > 1px: Image {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: root.bare;
+        source: root.shot.picture;
+        source-clip-height: max(1, root.shot.picture.height / 40);
+        image-fit: fill;
+        opacity: 0.45;
+        accessible-role: none;
+    }
+    if root.bare > 1px: Image {
+        x: 0px;
+        y: root.height - root.bare;
+        width: 100%;
+        height: root.bare;
+        source: root.shot.picture;
+        source-clip-y: self.source.height - self.source-clip-height;
+        source-clip-height: max(1, root.shot.picture.height / 40);
+        image-fit: fill;
+        opacity: 0.45;
+        accessible-role: none;
+    }
     if root.shot.ready: Rectangle {
         x: root.place(root.width, root.across, root.shot.x + root.shot.w / 2);
         y: root.place(root.height, root.unit, root.shot.y + root.shot.h / 2);
@@ -156,23 +180,14 @@ component Words inherits Text {
 /// the picture that was there.
 component Shown inherits Rectangle {
     in property <ScanTile> tile;
-    property <length> caption: 28px;
-    property <length> top: root.height - root.caption;
     property <length> pad: 8px;
-    property <bool> large: root.top > 170px;
-    property <length> under: root.large ? 58px : 44px;
-    pure function picture-width(across: bool) -> length {
-        return across ? root.width : round(min(1.5 * root.top, 0.68 * root.width) / 1px) * 1px;
-    }
-    pure function picture-height(across: bool) -> length {
-        return across ? root.top - root.under : root.top;
-    }
-    property <length> wide: root.picture-width(root.tile.across);
-    // The facts' room: beside the picture, or under it.
-    property <length> facts-x: root.tile.across ? root.pad + 2px : root.wide + root.pad;
-    property <length> facts-width: root.width - root.facts-x - root.pad;
+    property <length> strip: 56px;
+    property <length> caption: 28px;
+    property <length> picture: root.height - root.strip - root.caption;
+    property <length> room: root.width - 2 * root.pad;
     property <bool> landed: false;
-    init => { root.landed = true; }
+    // Looked at first: a value nobody read yet has nothing to fade from.
+    init => { if (fresh.opacity < 1 && ring.opacity > 0) { root.landed = true; } }
 
     background: Theme.surface;
     clip: true;
@@ -182,41 +197,35 @@ component Shown inherits Rectangle {
     if root.tile.was.ready && fresh.opacity < 1: Shot {
         x: 0px;
         y: 0px;
-        width: root.picture-width(root.tile.was-across);
-        height: root.picture-height(root.tile.was-across);
+        width: 100%;
+        height: root.picture;
         shot: root.tile.was;
     }
     fresh := Rectangle {
         opacity: root.landed ? 1 : 0;
-        animate opacity { duration: 180ms; easing: ease-out; }
+        animate opacity { duration: 220ms; easing: ease-out; }
         background: Theme.surface;
 
-        Rectangle {
+        Shot {
             x: 0px;
             y: 0px;
-            width: root.wide;
-            height: root.picture-height(root.tile.across);
-            Shot {
-                shot: root.tile.shot;
-                boxes: root.tile.boxes;
-            }
+            width: 100%;
+            height: root.picture;
+            shot: root.tile.shot;
+            boxes: root.tile.boxes;
         }
 
         // The subjects found on a photo, closer.
         for cut[i] in root.tile.cuts: Rectangle {
-            property <length> tall: root.large
-                ? (root.top - 3 * root.pad - 2 * 16px) / 2
-                : min(root.facts-width / 1.5, root.top - 2 * root.pad - 16px);
-            visible: i == 0 || root.large;
-            x: root.facts-x;
-            y: root.pad + i * (self.tall + 16px + root.pad);
-            width: root.facts-width;
-            height: self.tall + 16px;
+            x: root.pad + i * (root.room + root.pad) / 2;
+            y: root.picture + root.pad;
+            width: (root.room - root.pad) / 2;
+            height: root.strip - root.pad;
             Shot {
                 x: 0px;
                 y: 0px;
-                width: 100%;
-                height: parent.tall;
+                width: 72px;
+                height: 100%;
                 shot: {
                     picture: root.tile.shot.picture,
                     ready: root.tile.shot.ready,
@@ -226,20 +235,22 @@ component Shown inherits Rectangle {
                 };
             }
             Words {
-                x: 0px;
-                y: parent.tall;
-                width: 100%;
-                height: 16px;
+                x: 80px;
+                y: 0px;
+                width: parent.width - 80px;
+                height: 100%;
                 text: cut.words;
             }
         }
 
         // How likely each reading is.
         for bar[i] in root.tile.bars: Rectangle {
-            x: root.facts-x;
-            y: root.pad + i * (root.large ? 40px : 32px);
-            width: root.facts-width;
-            height: 24px;
+            property <bool> pair: root.tile.bars.length > 1;
+            visible: i < 4;
+            x: root.pad + mod(i, 2) * (root.room / 2 + root.pad);
+            y: root.picture + root.pad + floor(i / 2) * 24px;
+            width: self.pair ? root.room / 2 - root.pad : root.room;
+            height: 22px;
             Words {
                 x: 0px;
                 y: 0px;
@@ -257,80 +268,54 @@ component Shown inherits Rectangle {
             }
             Rectangle {
                 x: 0px;
-                y: 19px;
+                y: 18px;
                 width: 100%;
-                height: 4px;
-                border-radius: 2px;
+                height: 3px;
                 background: Theme.border;
                 Rectangle {
                     x: 0px;
                     width: parent.width * bar.share;
                     height: 100%;
-                    border-radius: 2px;
                     background: bar.strong ? Theme.accent : Theme.text-muted;
                 }
             }
         }
 
-        // The rest is words: a number as large as the tile allows, a name.
-        if root.tile.title != "" && !root.tile.across: VerticalLayout {
-            x: root.facts-x;
-            y: root.pad;
-            width: root.facts-width;
-            height: root.top - 2 * root.pad;
-            alignment: start;
-            spacing: 4px;
-            Text {
-                accessible-role: none;
-                text: root.tile.title;
-                color: root.tile.asking ? Theme.accent-text
-                    : root.tile.quiet ? Theme.text-muted : Theme.text;
-                font-size: root.tile.quiet || root.tile.asking ? Theme.font-sm
-                    : root.tile.kind == "number" ? (root.large ? 30px : 22px) : Theme.font-md;
-                font-weight: root.tile.quiet ? Theme.weight-regular : Theme.weight-semibold;
-                wrap: word-wrap;
-                overflow: elide;
-            }
-            for line in root.tile.lines: Words {
-                text: line;
-                wrap: word-wrap;
-                vertical-alignment: TextVerticalAlignment.top;
-            }
-        }
-        // Under the picture: a name over its description, a number beside how
+        // The rest is words: a name over its description, a number beside how
         // sure it is.
-        if root.tile.title != "" && root.tile.across && root.tile.kind == "name": VerticalLayout {
-            x: root.facts-x;
-            y: root.top - root.under;
-            width: root.facts-width;
-            height: root.under;
+        if root.tile.title != "" && root.tile.kind == "name": VerticalLayout {
+            x: root.pad;
+            y: root.picture;
+            width: root.room;
+            height: root.strip;
             alignment: center;
             spacing: 2px;
             Text {
                 accessible-role: none;
                 text: root.tile.title;
-                color: root.tile.quiet ? Theme.text-muted : Theme.text;
-                font-size: root.tile.quiet ? Theme.font-sm : Theme.font-md;
+                color: root.tile.asking ? Theme.accent-text
+                    : root.tile.quiet ? Theme.text-muted : Theme.text;
+                font-size: root.tile.quiet || root.tile.asking ? Theme.font-sm : Theme.font-md;
                 font-weight: root.tile.quiet ? Theme.weight-regular : Theme.weight-semibold;
                 overflow: elide;
             }
-            for line in root.tile.lines: Words {
-                text: line;
+            if root.tile.lines.length > 0: Words {
+                text: root.tile.lines.length > 1
+                    ? root.tile.lines[0] + " · " + root.tile.lines[1] : root.tile.lines[0];
             }
         }
-        if root.tile.title != "" && root.tile.across && root.tile.kind != "name": HorizontalLayout {
-            x: root.facts-x;
-            y: root.top - root.under;
-            width: root.facts-width;
-            height: root.under;
+        if root.tile.title != "" && root.tile.kind != "name": HorizontalLayout {
+            x: root.pad;
+            y: root.picture;
+            width: root.room;
+            height: root.strip;
             spacing: Theme.space-3;
             Text {
                 accessible-role: none;
                 text: root.tile.title;
                 color: root.tile.asking ? Theme.accent-text
                     : root.tile.quiet ? Theme.text-muted : Theme.text;
-                font-size: root.tile.quiet || root.tile.asking ? Theme.font-sm
-                    : root.large ? 30px : 22px;
+                font-size: root.tile.quiet || root.tile.asking ? Theme.font-sm : 28px;
                 font-weight: root.tile.quiet ? Theme.weight-regular : Theme.weight-semibold;
                 vertical-alignment: center;
                 overflow: elide;
@@ -348,7 +333,7 @@ component Shown inherits Rectangle {
 
         HorizontalLayout {
             x: 0px;
-            y: root.top;
+            y: root.picture + root.strip;
             width: 100%;
             height: root.caption;
             padding-left: root.pad;
@@ -371,6 +356,15 @@ component Shown inherits Rectangle {
                     : root.tile.kind == "photo" ? Theme.text : Theme.text-muted;
             }
         }
+    }
+    // Which one is new.
+    ring := Rectangle {
+        width: 100%;
+        height: 100%;
+        border-width: 2px;
+        border-color: Theme.accent;
+        opacity: root.landed ? 0 : 1;
+        animate opacity { duration: 1100ms; easing: ease-in; }
     }
 }
 

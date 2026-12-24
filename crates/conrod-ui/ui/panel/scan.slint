@@ -61,6 +61,10 @@ export global ScanState {
 }
 
 component Notice inherits VerticalLayout {
+    property <bool> shown: false;
+    init => { if (root.opacity < 1) { root.shown = true; } }
+    opacity: root.shown ? 1 : 0;
+    animate opacity { duration: 260ms; easing: ease-out; }
     alignment: center;
     spacing: Theme.space-3;
     padding: Theme.space-5;
@@ -72,7 +76,7 @@ component Notice inherits VerticalLayout {
                 : ScanState.notice-kind == "error" ? @image-url("../icons/triangle-alert.svg")
                 : ScanState.notice-kind == "done" ? @image-url("../icons/check.svg")
                 : @image-url("../icons/images.svg");
-            icon-size: 32px;
+            icon-size: ScanState.notice-kind == "done" ? 48px : 32px;
             tint: ScanState.notice-kind == "error" ? Theme.warn-red
                 : ScanState.notice-kind == "done" ? Theme.ok-green : Theme.text-muted;
         }
