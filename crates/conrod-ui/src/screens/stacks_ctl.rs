@@ -20,6 +20,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -164,6 +165,9 @@ pub struct StacksCtl {
     /// the new, and for those a card now draws larger.
     asked: RefCell<HashMap<i64, u32>>,
     tries: RefCell<HashMap<i64, u32>>,
+    /// Photos whose picture never came, with its path. A mark does not ask for
+    /// them again until the file is there.
+    gave_up: RefCell<HashMap<i64, PathBuf>>,
     retry_at: RefCell<HashMap<i64, Instant>>,
     generation: Cell<u64>,
     exec: Option<Exec>,
@@ -264,6 +268,7 @@ impl StacksCtl {
             held: RefCell::new(HashMap::new()),
             asked: RefCell::new(HashMap::new()),
             tries: RefCell::new(HashMap::new()),
+            gave_up: RefCell::new(HashMap::new()),
             retry_at: RefCell::new(HashMap::new()),
             generation: Cell::new(0),
             exec: engine.map(Exec::new),
@@ -1162,6 +1167,9 @@ impl StacksCtl {
     fn give_up_on(&self, id: i64) {
         if let Some(row) = self.rows.borrow_mut().get_mut(&id) {
             row.thumb.failed = true;
+            if let Some(path) = row.thumb_path.clone() {
+                self.gave_up.borrow_mut().insert(id, path);
+            }
         }
         let card_at = self.card_at.borrow().get(&id).copied();
         if let Some(at) = card_at {
@@ -1923,7 +1931,17 @@ impl StacksCtl {
         self.cars.replace(wall.cars);
         {
             let images = self.images.borrow();
-            self.asked.borrow_mut().retain(|id, _| images.contains_key(id));
+            let mut gave_up = self.gave_up.borrow_mut();
+            let mut rows = self.rows.borrow_mut();
+            gave_up.retain(|id, path| !path.exists() && rows.contains_key(id));
+            for id in gave_up.keys() {
+                if let Some(row) = rows.get_mut(id) {
+                    row.thumb.failed = true;
+                }
+            }
+            self.asked
+                .borrow_mut()
+                .retain(|id, _| images.contains_key(id) || gave_up.contains_key(id));
         }
         let started = Instant::now();
         self.show_cards(wall.stacks);
@@ -2104,6 +2122,25 @@ mod tests {
             .set_page("stacks-demo".into());
         let ctl = install_review(&app, review(), None, None);
         (app, ctl)
+    }
+
+    #[test]
+    fn a_picture_that_never_came_is_not_asked_for_at_every_mark() {
+        let (_app, ctl) = grid();
+        let id = ctl.selected.get();
+        ctl.asked.borrow_mut().insert(id, 320);
+        ctl.give_up_on(id);
+        reload(&ctl, review(), Some(id));
+        assert!(ctl.asked.borrow().contains_key(&id), "a mark leaves it alone");
+        assert!(ctl.rows.borrow()[&id].thumb.failed, "and the card still says so");
+
+        let file = std::env::temp_dir().join(format!("conrod-came-{}.jpg", std::process::id()));
+        std::fs::write(&file, b"").unwrap();
+        ctl.gave_up.borrow_mut().insert(id, file.clone());
+        reload(&ctl, review(), Some(id));
+        assert!(!ctl.gave_up.borrow().contains_key(&id), "once the file is there it is asked for");
+        assert!(!ctl.rows.borrow()[&id].thumb.failed);
+        std::fs::remove_file(file).unwrap();
     }
 
     fn press(app: &App, key: Key) {
