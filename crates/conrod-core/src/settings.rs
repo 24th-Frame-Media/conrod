@@ -707,9 +707,8 @@ pub struct Settings {
     #[serde(default)]
     pub greycard_sync: bool,
     /// When an album finishes, write its stars and suggested picks (the pick
-    /// colour label, because Lightroom keeps pick flags catalog-only) and hand
-    /// the verdicts to the bridge. Off, only "Write XMP" and "Send verdicts"
-    /// do it.
+    /// colour label, because Lightroom keeps pick flags catalog-only). Off,
+    /// only an export does it.
     pub auto_apply: bool,
     pub analysis_workers: i64,
     pub preview_workers: i64,

@@ -599,7 +599,7 @@ fn xmp_rating(text: &str) -> Option<i64> {
 }
 
 /// The EXIF `Rating` tag of the file's own header.
-fn embedded_rating(path: &Path) -> Option<i64> {
+pub(crate) fn embedded_rating(path: &Path) -> Option<i64> {
     let kind = Kind::of(path).ok()?;
     let _turn = drive::turn(path);
     let mut file = File::open(path).ok()?;

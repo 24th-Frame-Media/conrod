@@ -2,13 +2,12 @@
 //! scans stay here; the frontend receives data, never arbitrary SQL or paths.
 use crate::commands::{Command, KnownArgs, MarkArgs, ScanArgs};
 use crate::err;
-use crate::lightroom::KEEPER;
 use crate::lock;
 use crate::now;
 use crate::review_types::{
-    attach_known, KnownMatch, KnownMatchCandidate, ReviewDetection, ReviewFrame, ReviewPayload,
-    DETECTIONS_SQL, FRAMES_SQL,
+    self, attach_known, KnownMatch, KnownMatchCandidate, ReviewDetection, ReviewPayload,
 };
+use crate::verdict::{KEEPER, REJECTED};
 use crate::{FrameResult, Scan};
 use conrod_core::{
     profile::{ScanProfile, ShootPreset},
@@ -490,18 +489,8 @@ pub fn rows_compact(
 /// against the known vehicles and people here, and the embedding itself never
 /// leaves this function.
 pub fn review_payload_typed(db: &Connection, job: i64) -> Result<ReviewPayload> {
-    let mut frame_stmt = db.prepare(FRAMES_SQL).map_err(err)?;
-    let frames = frame_stmt
-        .query_map([job], ReviewFrame::from_row)
-        .map_err(err)?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(err)?;
-    let mut detection_stmt = db.prepare(DETECTIONS_SQL).map_err(err)?;
-    let mut detections = detection_stmt
-        .query_map([job], ReviewDetection::from_row)
-        .map_err(err)?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(err)?;
+    let frames = review_types::frames(db, job)?;
+    let mut detections = review_types::detections(db, job, true)?;
     let known = known_candidates(db)?;
     attach_known(&mut detections, &known);
     Ok(ReviewPayload {
@@ -1328,7 +1317,12 @@ impl Desktop {
                 Err(e) => json!({"ok": false, "error": e}),
             }),
             Command::Write(a) => {
-                crate::operations::write(self, a.job_id, a.dry_run, a.embed_in_raw)
+                let order = crate::metadata::Order {
+                    dry_run: a.dry_run,
+                    embed_in_raw: a.embed_in_raw,
+                    automatic: false,
+                };
+                crate::metadata::write(self, a.job_id, order)
             }
             Command::CancelOperation(k) => {
                 if let Some(flag) = lock(&self.operations).get(&k.key) {
@@ -2803,33 +2797,20 @@ impl Desktop {
             desktop.stage_control(job).hold(false);
             drop(_finishing_guard);
             // The photographer's folders get their verdicts without a second
-            // command: stars, and a pick colour because Lightroom stores pick
-            // flags in the catalog only. The bridge package follows, so an
-            // open Lightroom can apply the flag itself.
+            // command.
             if !stopped
                 && outcome == "done"
                 && auto_apply
-                && crate::operations::auto_apply_enabled()
+                && crate::metadata::auto_apply_enabled()
             {
-                let worker = desktop.clone();
-                let bridge = lock(&worker.settings).lightroom_bridge;
-                std::thread::spawn(move || {
-                    if let Err(e) = crate::operations::write(&worker, job, false, false) {
-                        worker.hub.start("Applying stars and picks", 0).fail(e);
-                        return;
-                    }
-                    // `write` runs as its own operation; wait for it before the
-                    // package claims the sidecars were written.
-                    let key = format!("Writing metadata:{job}");
-                    while lock(&worker.operations).contains_key(&key) {
-                        std::thread::sleep(std::time::Duration::from_millis(150));
-                    }
-                    if bridge {
-                        if let Err(e) = crate::lightroom::export(&worker, job) {
-                            worker.hub.start("Sending verdicts to Lightroom", 0).fail(e);
-                        }
-                    }
-                });
+                use crate::metadata::{write, Order, AUTOMATIC};
+                let order = Order {
+                    automatic: true,
+                    ..Order::default()
+                };
+                if let Err(e) = write(&desktop, job, order) {
+                    desktop.hub.start(AUTOMATIC, 0).fail(e);
+                }
             }
             desktop.hub.note(if stopped {
                 "Scan stopped"
@@ -3047,7 +3028,7 @@ impl Desktop {
         )?;
         let rejected = scalar(
             &db,
-            &format!("SELECT COUNT(*) FROM images i WHERE {VISIBLE} AND COALESCE(i.rejected,0)=1"),
+            &format!("SELECT COUNT(*) FROM images i WHERE {VISIBLE} AND {REJECTED}"),
             [job],
         )?;
         // A hand star wins over any subject's; no star anywhere is zero, which
@@ -3374,7 +3355,7 @@ impl Desktop {
         )?;
         let rejected = scalar(
             &db,
-            &format!("SELECT COUNT(*) FROM images i WHERE {VISIBLE} AND COALESCE(i.rejected,0)=1"),
+            &format!("SELECT COUNT(*) FROM images i WHERE {VISIBLE} AND {REJECTED}"),
             [],
         )?;
         let spans = shooting_times(&db, VISIBLE, [])?;

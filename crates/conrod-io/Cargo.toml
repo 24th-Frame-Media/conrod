@@ -14,7 +14,11 @@ image = { version = "0.25", default-features = false, features = ["jpeg"] }
 # Serial number and capture time, including Canon makernotes; verified against
 # exiftool on CR3/CR2 files.
 rawler = "0.8"
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# Reading the XMP beside a photo, with the place of everything in it, so that
+# a change leaves the rest of the file as it was.
+roxmltree = "0.21"
 # Blocking HTTP for the VLM providers: this crate has no async runtime
 # anywhere else and one crop's request is not worth pulling tokio in for.
 # ureq is sync, has no dependency on tokio, and its 3.x line exposes the

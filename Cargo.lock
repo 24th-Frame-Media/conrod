@@ -1134,6 +1134,8 @@ dependencies = [
  "httpdate",
  "image",
  "rawler",
+ "roxmltree",
+ "serde",
  "serde_json",
  "sha2",
  "ureq",

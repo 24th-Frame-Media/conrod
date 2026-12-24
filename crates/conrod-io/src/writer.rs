@@ -1,24 +1,24 @@
-//! Port of `conrod/writer.py`, plus the persistent-process half of
-//! `conrod/exif.py` (`ExifTool`) that it needs to run against.
+//! What Conrod writes into a photo's file, and what it leaves alone.
 //!
-//! RAW files get a sidecar (`.xmp` beside the frame), which is what
-//! Lightroom and Bridge expect and leaves the original bytes untouched.
-//! JPEGs get the keywords embedded, plus legacy IPTC so Photo Mechanic sees
-//! them too.
+//! A RAW file gets a sidecar (`.xmp` beside it): that is where Greycard,
+//! Lightroom and Bridge look, and the original stays untouched. A JPEG carries
+//! its words inside, with the older IPTC and EXIF ones so that Photo Mechanic
+//! sees them too.
 //!
-//! The argument lists exiftool is actually run with are pure functions of
-//! their inputs -- no process, no filesystem -- so they can be checked
-//! against `tools/gen_writer_fixtures.py`'s recording of the same lists
-//! out of `writer.py` without exiftool anywhere in the test.
+//! One rule goes for both: Conrod may replace what Conrod wrote, and what
+//! anybody else wrote stands. [`Written`] is how a write tells the two apart.
+//! It is kept with the photo's path and comes back with the next write.
 
-use std::fmt::Write as FmtWrite;
-use std::fs::OpenOptions;
+use std::fs::{self, OpenOptions};
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
-use crate::settings::Settings;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::xmp::{self, Packet, Prop, Say};
 
 /// `IMAGE_SUFFIXES`'s JPEG half, from `conrod/config.py`.
 pub const JPEG_SUFFIXES: [&str; 2] = ["jpg", "jpeg"];
@@ -29,154 +29,765 @@ fn is_jpeg(path: &Path) -> bool {
         .is_some_and(|e| JPEG_SUFFIXES.contains(&e.to_lowercase().as_str()))
 }
 
-/// Lightroom's convention is `IMG_1234.xmp`, not `IMG_1234.CR3.xmp`. Port of
-/// `sidecar_for`.
+/// The sidecar's name by Lightroom's convention: `IMG_1234.xmp`, not
+/// `IMG_1234.CR3.xmp`.
 pub fn sidecar_for(image: &Path) -> PathBuf {
     image.with_extension("xmp")
 }
 
-fn base_args() -> Vec<String> {
-    vec![
-        "-overwrite_original".into(),
-        "-charset".into(),
-        "filename=utf8".into(),
-    ]
+/// The sidecar that is there, whichever way its ending is written.
+fn sidecar_there(image: &Path) -> Option<PathBuf> {
+    ["xmp", "XMP"]
+        .into_iter()
+        .map(|ending| image.with_extension(ending))
+        .find(|path| path.exists())
 }
 
-/// The keyword remove-then-add pass on `XMP-dc:Subject`,
-/// `XMP-lr:HierarchicalSubject`, and (JPEG only) `IPTC:Keywords`. Port of
-/// the tag-building half of `write_keywords`.
-///
-/// Delete each keyword before adding it. exiftool's `+=` appends
-/// unconditionally -- `-api nodups` does not suppress that -- so writing a
-/// shoot twice would otherwise stack every keyword a second time. Removing
-/// first makes the write idempotent while leaving keywords this tool did
-/// not add untouched.
-pub fn keyword_args(target: &Path, keywords: &[String], is_jpeg: bool) -> Vec<String> {
-    let mut tags = vec![
-        "XMP-dc:Subject".to_string(),
-        "XMP-lr:HierarchicalSubject".to_string(),
-    ];
-    if is_jpeg {
-        // Photo Mechanic and older catalogues still read legacy IPTC.
-        tags.push("IPTC:Keywords".to_string());
-    }
-    let mut args = base_args();
-    for tag in &tags {
-        args.extend(keywords.iter().map(|kw| format!("-{tag}-={kw}")));
-    }
-    for tag in &tags {
-        args.extend(keywords.iter().map(|kw| format!("-{tag}+={kw}")));
-    }
-    args.push(path_str(target));
-    args
+// --- what to say, and what may be said ---------------------------------------
+
+/// What Conrod has to say of one photo.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Values {
+    /// 1 to 5 stars, or -1 for a rejected photo.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rating: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub keywords: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub caption: Option<String>,
+    /// Greycard's flag: `pick` or `reject`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub flag: Option<String>,
+    /// The stars, or the reject, are the photographer's own, given in Conrod.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub by_hand: bool,
 }
 
-/// Port of the rating half of `_write_verdict`.
-///
-/// `keep_rating` (create-only) skips writing where a rating is already
-/// present -- except that a camera writes `Rating=0` meaning *unrated*, so
-/// the `-if` condition treats `0` as absent too. That is what every
-/// catalogue means by it, and what lets a photographer's own first pass
-/// through Lightroom stand rather than being argued with.
-pub fn rating_args(target: &Path, rating: i32, is_jpeg: bool, keep_rating: bool) -> Vec<String> {
-    let mut args = base_args();
-    if keep_rating {
-        args.push("-if".into());
-        args.push(r#"not $Rating or $Rating eq "0""#.into());
-    }
-    args.push(format!("-XMP:Rating={rating}"));
-    if is_jpeg {
-        args.push(format!("-EXIF:Rating={rating}"));
-    }
-    args.push(path_str(target));
-    args
+/// The values a file has one of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    Rating,
+    Label,
+    Caption,
+    Flag,
 }
 
-/// Port of the label half of `_write_verdict`. `-wm cg` is create-only:
-/// exiftool writes the tag when it is absent and leaves it alone otherwise
-/// -- a label has no "unset but present" value the way `Rating=0` does, so
-/// that flag is the whole of create-only here.
-pub fn label_args(target: &Path, label: &str, keep_label: bool) -> Vec<String> {
-    let mut args = base_args();
-    if keep_label {
-        args.push("-wm".into());
-        args.push("cg".into());
+impl Kind {
+    const ALL: [Kind; 4] = [Kind::Rating, Kind::Label, Kind::Caption, Kind::Flag];
+
+    fn prop(self) -> Prop {
+        match self {
+            Kind::Rating => Prop::Rating,
+            Kind::Label => Prop::Label,
+            Kind::Caption => Prop::Caption,
+            Kind::Flag => Prop::Flag,
+        }
     }
-    args.push(format!("-XMP:Label={label}"));
-    args.push(path_str(target));
-    args
 }
 
-/// Port of `_write_caption`.
-///
-/// A caption is a single value, so writing one replaces whatever the
-/// photographer put there -- unlike keywords, which merge. `-wm cg`
-/// (create-only) is therefore the default; only `overwrite_caption` turns
-/// it off.
-pub fn caption_args(
-    target: &Path,
-    caption: &str,
-    is_jpeg: bool,
-    overwrite_caption: bool,
-) -> Vec<String> {
-    let mut args = base_args();
-    if !overwrite_caption {
-        args.push("-wm".into());
-        args.push("cg".into());
+impl Values {
+    /// The value as a file has it; empty for none.
+    fn of(&self, kind: Kind) -> String {
+        match kind {
+            Kind::Rating => self.rating.map(|r| r.to_string()).unwrap_or_default(),
+            Kind::Label => self.label.clone().unwrap_or_default(),
+            Kind::Caption => self.caption.clone().unwrap_or_default(),
+            Kind::Flag => self.flag.clone().unwrap_or_default(),
+        }
     }
-    args.push(format!("-XMP-dc:Description={caption}"));
-    if is_jpeg {
-        args.push(format!("-IPTC:Caption-Abstract={caption}"));
+
+    fn set(&mut self, kind: Kind, value: String) {
+        let value = Some(value).filter(|value| !value.is_empty());
+        match kind {
+            Kind::Rating => self.rating = value.and_then(|value| value.parse().ok()),
+            Kind::Label => self.label = value,
+            Kind::Caption => self.caption = value,
+            Kind::Flag => self.flag = value,
+        }
     }
-    args.push(path_str(target));
-    args
 }
 
-/// Seed a new sidecar from the RAW file's own XMP block. Port of the
-/// exiftool-invocation half of `_create_sidecar`.
-pub fn create_sidecar_args(image: &Path, sidecar: &Path) -> Vec<String> {
-    vec![
-        "-charset".into(),
-        "filename=utf8".into(),
-        "-o".into(),
-        path_str(sidecar),
-        "-XMP:all".into(),
-        path_str(image),
-    ]
+/// What may be done about one kind of value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rule {
+    /// Conrod does not write it, and leaves what is there.
+    Off,
+    /// Written where the file has none, and over Conrod's own.
+    Fill,
+    /// Written over anybody's.
+    Replace,
 }
 
-/// A hand-made empty XMP packet, written when a RAW carries no XMP block of
-/// its own for `-o` to seed a sidecar from. Byte-for-byte `writer._EMPTY_XMP`.
-pub const EMPTY_XMP: &str = "<?xpacket begin=\"\u{feff}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n<x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\n <rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\n  <rdf:Description rdf:about=\"\"/>\n </rdf:RDF>\n</x:xmpmeta>\n<?xpacket end=\"w\"?>\n";
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Rules {
+    pub rating: Rule,
+    pub label: Rule,
+    pub caption: Rule,
+    pub flag: Rule,
+    /// A RAW file's words go beside it rather than inside.
+    pub sidecar: bool,
+}
+
+impl Rules {
+    fn of(&self, kind: Kind) -> Rule {
+        match kind {
+            Kind::Rating => self.rating,
+            Kind::Label => self.label,
+            Kind::Caption => self.caption,
+            Kind::Flag => self.flag,
+        }
+    }
+
+    /// Whether this photo's words go into an XMP file beside it.
+    pub fn beside(&self, image: &Path) -> bool {
+        self.sidecar && !is_jpeg(image)
+    }
+}
+
+/// What the last write said, and which of it did not get into the file because
+/// somebody else's word stands there.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Written {
+    #[serde(flatten)]
+    pub said: Values,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub kept: Vec<Kind>,
+    /// Keywords that were there before Conrod's, or were taken out after.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub kept_keywords: Vec<String>,
+    /// When the file changed last, as that write left it, in Unix seconds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seen: Option<f64>,
+}
+
+impl Written {
+    /// Whether writing `wanted` now would find nothing to do in a file that
+    /// nobody has touched since.
+    fn stands(&self, wanted: &Values, rules: &Rules) -> bool {
+        self.said.keywords == wanted.keywords
+            && Kind::ALL.into_iter().all(|kind| {
+                let same = self.said.of(kind) == wanted.of(kind);
+                let kept = self.kept.contains(&kind);
+                match rules.of(kind) {
+                    Rule::Off => true,
+                    Rule::Fill if kept => kind != Kind::Rating || !self.is_older(wanted),
+                    Rule::Fill => same,
+                    Rule::Replace => same && (!kept || wanted.of(kind).is_empty()),
+                }
+            })
+    }
+
+    /// Whether the photographer gave the stars in `wanted` after this.
+    fn is_older(&self, wanted: &Values) -> bool {
+        wanted.by_hand && !(self.said.by_hand && self.said.rating == wanted.rating)
+    }
+}
+
+/// What is known of the file from before.
+#[derive(Debug, Clone, Default)]
+pub struct Before {
+    pub written: Option<Written>,
+    /// When a Conrod that kept no [`Written`] last wrote it, in Unix seconds.
+    pub at: Option<f64>,
+    /// The stars the scan found on the photo, which Conrod has shown since.
+    pub star: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Outcome {
+    /// Where the words are: the sidecar, or the photo itself.
+    pub target: PathBuf,
+    /// Whether that file had to change.
+    pub changed: bool,
+    pub written: Written,
+}
+
+/// One value: what the file is to say now, if that is something else, and
+/// whether somebody else's word stands.
+struct Settling<'a> {
+    rule: Rule,
+    now: &'a str,
+    wanted: &'a str,
+    /// What the last write said, and whether that got into the file.
+    was: Option<&'a str>,
+    kept: bool,
+    /// The value is the photographer's own and newer than the last write;
+    /// the one the scan found in the file is older too.
+    newer: bool,
+    found: Option<&'a str>,
+}
+
+impl Settling<'_> {
+    fn settle(&self) -> (Option<String>, bool) {
+        let say = || (self.now != self.wanted).then(|| self.wanted.to_string());
+        let ours = (!self.kept && self.was == Some(self.now))
+            || (self.newer && self.found == Some(self.now));
+        match self.rule {
+            Rule::Off => (None, self.kept),
+            Rule::Replace if !self.wanted.is_empty() => (say(), false),
+            // Nothing to put in its place, so only Conrod's own goes.
+            Rule::Replace => (say().filter(|_| ours), self.kept),
+            Rule::Fill if self.now.is_empty() => {
+                let taken_out = self.kept || self.was.is_some_and(|was| !was.is_empty());
+                if taken_out && !self.newer {
+                    (None, true)
+                } else {
+                    (say(), false)
+                }
+            }
+            Rule::Fill if ours => (say(), false),
+            Rule::Fill => (None, true),
+        }
+    }
+}
+
+/// The keywords: Conrod's old ones it no longer says go, its new ones come
+/// after what is there.
+fn settle_keywords(now: &[String], wanted: &[String], last: &Written) -> Vec<String> {
+    let mine = |word: &String| {
+        last.said.keywords.contains(word) && !last.kept_keywords.contains(word)
+    };
+    let mut list: Vec<String> = now
+        .iter()
+        .filter(|word| wanted.contains(word) || !mine(word))
+        .cloned()
+        .collect();
+    for word in wanted {
+        // One the last write put in and that is gone was taken out by hand.
+        if !list.contains(word) && !last.said.keywords.contains(word) {
+            list.push(word.clone());
+        }
+    }
+    list
+}
+
+/// What to change in a file that says `now`, and what to remember of it.
+fn plan(
+    now: &Packet,
+    wanted: &Values,
+    rules: &Rules,
+    last: Option<&Written>,
+    star: Option<i64>,
+) -> (Vec<(Prop, Say)>, Written) {
+    let mut say = Vec::new();
+    let mut next = Written {
+        said: Values {
+            keywords: wanted.keywords.clone(),
+            by_hand: match (rules.rating, last) {
+                (Rule::Off, Some(last)) => last.said.by_hand,
+                _ => wanted.by_hand,
+            },
+            ..Values::default()
+        },
+        ..Written::default()
+    };
+    let found = star.map(|star| star.to_string());
+    for kind in Kind::ALL {
+        let was = last.map(|last| last.said.of(kind));
+        let rule = rules.of(kind);
+        let there = there(now, kind);
+        let rating = kind == Kind::Rating;
+        // A pick or a reject that goes against the stars somebody else gave is
+        // left unsaid: Greycard would take the flag's word over theirs.
+        let against = kind == Kind::Flag
+            && next.kept.contains(&Kind::Rating)
+            && (self::there(now, Kind::Rating) == "-1") != (wanted.rating == Some(-1));
+        let say_now = if against { String::new() } else { wanted.of(kind) };
+        let (value, keep) = Settling {
+            rule,
+            now: &there,
+            wanted: &say_now,
+            was: was.as_deref(),
+            kept: last.is_some_and(|last| last.kept.contains(&kind)),
+            newer: rating && last.map_or(wanted.by_hand, |last| last.is_older(wanted)),
+            found: found.as_deref().filter(|_| rating),
+        }
+        .settle();
+        if let Some(value) = value {
+            let word = match kind {
+                // How a file says that it has no stars, and Greycard no flag.
+                Kind::Rating if value.is_empty() => "0".into(),
+                Kind::Flag if value.is_empty() => "none".into(),
+                _ => value,
+            };
+            say.push((kind.prop(), Say::Text(word)));
+        }
+        if keep {
+            next.kept.push(kind);
+        }
+        next.said.set(
+            kind,
+            match rule {
+                Rule::Off => was.unwrap_or_default(),
+                _ => say_now,
+            },
+        );
+    }
+
+    let last = last.cloned().unwrap_or_default();
+    let flat = now.keywords.clone().unwrap_or_default();
+    let list = settle_keywords(&flat, &wanted.keywords, &last);
+    next.kept_keywords = wanted
+        .keywords
+        .iter()
+        .filter(|word| {
+            let mine = last.said.keywords.contains(word) && !last.kept_keywords.contains(word);
+            !list.contains(word) || (flat.contains(word) && !mine)
+        })
+        .cloned()
+        .collect();
+    if list != flat {
+        say.push((Prop::Keywords, Say::List(list)));
+    }
+    let paths = now.paths.clone().unwrap_or_default();
+    let list = settle_keywords(&paths, &wanted.keywords, &last);
+    // A word that stands among the plain keywords needs no second place here.
+    let list: Vec<String> = list
+        .into_iter()
+        .filter(|word| paths.contains(word) || !next.kept_keywords.contains(word))
+        .collect();
+    if list != paths {
+        say.push((Prop::Paths, Say::List(list)));
+    }
+    (say, next)
+}
+
+/// The value a file has now; empty for none. Zero stars are none.
+fn there(now: &Packet, kind: Kind) -> String {
+    let value = match kind {
+        Kind::Rating => {
+            let stars = now.rating.as_deref().and_then(|r| r.trim().parse::<f64>().ok());
+            return stars
+                .map(|stars| stars.round() as i64)
+                .filter(|stars| *stars != 0)
+                .map(|stars| stars.to_string())
+                .unwrap_or_default();
+        }
+        Kind::Label => &now.label,
+        Kind::Caption => &now.caption,
+        Kind::Flag => &now.flag,
+    };
+    let value = value.as_deref().unwrap_or_default().trim();
+    if kind == Kind::Flag && value.eq_ignore_ascii_case("none") {
+        return String::new();
+    }
+    value.to_string()
+}
+
+/// A sidecar from before Conrod remembered what it wrote, if all in it is
+/// Conrod's: the very packet it makes, or that packet as ExifTool wrote it
+/// anew, with nothing touched since. How it looks is not enough by itself:
+/// Greycard changes a star in place and leaves every other byte.
+fn all_ours(text: &str, now: &Packet, at: Option<f64>, modified: Option<f64>) -> Option<Written> {
+    let untouched = at.zip(modified).is_some_and(|(at, modified)| modified <= at + 2.0);
+    let looks_ours = now.toolkit.starts_with("Image::ExifTool") || now.text() == text;
+    if now.has_others() || !untouched || !looks_ours {
+        return None;
+    }
+    let mut said = Values {
+        keywords: now.keywords.clone().unwrap_or_default(),
+        ..Values::default()
+    };
+    for kind in Kind::ALL {
+        said.set(kind, there(now, kind));
+    }
+    Some(Written {
+        said,
+        ..Written::default()
+    })
+}
+
+/// What a look at the file's time alone can say: it is as the last write left
+/// it, and that is what it is to say now.
+fn settled(target: &Path, wanted: &Values, rules: &Rules, before: &Before) -> Option<Outcome> {
+    let last = before.written.as_ref()?;
+    let untouched = last.seen.is_some() && last.seen == modified(target);
+    (untouched && last.stands(wanted, rules)).then(|| Outcome {
+        target: target.to_path_buf(),
+        changed: false,
+        written: last.clone(),
+    })
+}
+
+fn modified(path: &Path) -> Option<f64> {
+    let time = fs::metadata(path).ok()?.modified().ok()?;
+    Some(time.duration_since(UNIX_EPOCH).ok()?.as_secs_f64())
+}
+
+// --- the writer --------------------------------------------------------------
+
+/// What a write of one sidecar comes to.
+struct Beside {
+    target: PathBuf,
+    /// The whole file as it is to be; nothing when it stays as it is.
+    text: Option<String>,
+    /// There is a file there now, and it holds another program's things.
+    shared: bool,
+    fresh: bool,
+    written: Written,
+}
+
+/// Work out one photo's sidecar without touching it. `Err` when there is one
+/// that cannot be read.
+fn beside(image: &Path, wanted: &Values, rules: &Rules, before: &Before) -> io::Result<Beside> {
+    let Some(target) = sidecar_there(image) else {
+        if !image.exists() {
+            return Err(not_there());
+        }
+        // The stars a photographer gave in the camera are inside the photo,
+        // and a sidecar without them would hide them.
+        let star = before.star.and_then(|_| crate::raw::embedded_rating(image));
+        let mut now = Packet {
+            rating: star.map(|star| star.to_string()),
+            ..Packet::default()
+        };
+        // A sidecar that is gone took everything in it along.
+        let (say, written) = plan(&now, wanted, rules, None, before.star);
+        let anything = !say.is_empty();
+        for (prop, say) in say {
+            now.put(prop, say);
+        }
+        return Ok(Beside {
+            target: sidecar_for(image),
+            text: anything.then(|| now.text()),
+            shared: false,
+            fresh: true,
+            written,
+        });
+    };
+    let text = String::from_utf8(fs::read(&target)?)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+    let invalid = |e: String| io::Error::new(io::ErrorKind::InvalidData, e);
+    let mut now = xmp::read(&text).map_err(invalid)?;
+    let own = all_ours(&text, &now, before.at, modified(&target));
+    let whole = own.is_some() && !now.has_others();
+    let last = before.written.clone().or(own);
+    let (say, written) = plan(&now, wanted, rules, last.as_ref(), before.star);
+    let shared = now.has_others();
+    let text = if say.is_empty() {
+        None
+    } else if whole {
+        for (prop, say) in say {
+            now.put(prop, say);
+        }
+        Some(now.text())
+    } else {
+        Some(xmp::changed(&text, &say).map_err(invalid)?)
+    };
+    Ok(Beside {
+        target,
+        text,
+        shared,
+        fresh: false,
+        written,
+    })
+}
+
+fn not_there() -> io::Error {
+    io::Error::new(io::ErrorKind::NotFound, "The photo is not there")
+}
+
+/// Put `text` in the place of `path` in one step, so that nobody ever finds
+/// half a file.
+fn swap_in(path: &Path, text: &str, careful: bool) -> io::Result<()> {
+    // Of a link, the file it points to: the rename would take the link's place.
+    let path = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let mut temporary = path.clone().into_os_string();
+    temporary.push(".conrod");
+    let temporary = PathBuf::from(temporary);
+    let put = || -> io::Result<()> {
+        let mut file = fs::File::create(&temporary)?;
+        file.write_all(text.as_bytes())?;
+        if careful {
+            file.sync_all()?;
+        }
+        drop(file);
+        if let Ok(meta) = fs::metadata(&path) {
+            let _ = fs::set_permissions(&temporary, meta.permissions());
+        }
+        fs::rename(&temporary, &path)
+    };
+    put().inspect_err(|_| {
+        let _ = fs::remove_file(&temporary);
+    })
+}
+
+/// Writes photos' files. ExifTool is started only for a photo that needs it: a
+/// JPEG, a RAW file written into, or a sidecar this crate cannot read.
+pub struct MetadataWriter {
+    executable: String,
+    tool: Option<ExifTool>,
+}
+
+impl MetadataWriter {
+    /// Use the supplied ExifTool executable, usually a bundled absolute path.
+    pub fn new(executable: impl Into<String>) -> Self {
+        Self {
+            executable: executable.into(),
+            tool: None,
+        }
+    }
+
+    /// Have a photo's file say `wanted`, as far as `rules` allow.
+    pub fn write(
+        &mut self,
+        image: &Path,
+        wanted: &Values,
+        rules: &Rules,
+        before: &Before,
+    ) -> io::Result<Outcome> {
+        if let Some(outcome) = Self::settled(image, wanted, rules, before) {
+            return Ok(outcome);
+        }
+        let mut outcome = self.write_out(image, wanted, rules, before)?;
+        outcome.written.seen = modified(&outcome.target);
+        Ok(outcome)
+    }
+
+    fn settled(
+        image: &Path,
+        wanted: &Values,
+        rules: &Rules,
+        before: &Before,
+    ) -> Option<Outcome> {
+        let target = if rules.beside(image) {
+            sidecar_there(image)?
+        } else {
+            image.to_path_buf()
+        };
+        settled(&target, wanted, rules, before)
+    }
+
+    fn write_out(
+        &mut self,
+        image: &Path,
+        wanted: &Values,
+        rules: &Rules,
+        before: &Before,
+    ) -> io::Result<Outcome> {
+        if !rules.beside(image) {
+            return self.inside(image, image, wanted, rules, before);
+        }
+        let plan = match beside(image, wanted, rules, before) {
+            Ok(plan) => plan,
+            // ExifTool reads more than this crate does, and refuses what is
+            // broken rather than writing over it.
+            Err(e) if e.kind() == io::ErrorKind::InvalidData => {
+                let target = sidecar_there(image).unwrap_or_else(|| sidecar_for(image));
+                return self.inside(image, &target, wanted, rules, before);
+            }
+            Err(e) => return Err(e),
+        };
+        if let Some(text) = &plan.text {
+            if plan.fresh {
+                // `create_new` makes the look and the making one step. If
+                // another program makes one in between, merge into that.
+                let made = OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&plan.target)
+                    .and_then(|mut file| {
+                        file.write_all(text.as_bytes()).inspect_err(|_| {
+                            let _ = fs::remove_file(&plan.target);
+                        })
+                    });
+                match made {
+                    Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                        return self.write_out(image, wanted, rules, before);
+                    }
+                    made => made?,
+                }
+            } else {
+                swap_in(&plan.target, text, plan.shared)?;
+            }
+        }
+        Ok(Outcome {
+            target: plan.target,
+            changed: plan.text.is_some(),
+            written: plan.written,
+        })
+    }
+
+    /// What [`MetadataWriter::write`] would come to, without touching the
+    /// file. `None` where only ExifTool could tell.
+    pub fn look(
+        image: &Path,
+        wanted: &Values,
+        rules: &Rules,
+        before: &Before,
+    ) -> Option<Outcome> {
+        if let Some(outcome) = Self::settled(image, wanted, rules, before) {
+            return Some(outcome);
+        }
+        if !rules.beside(image) {
+            return None;
+        }
+        let mut plan = beside(image, wanted, rules, before).ok()?;
+        plan.written.seen = modified(&plan.target);
+        Some(Outcome {
+            target: plan.target,
+            changed: plan.text.is_some(),
+            written: plan.written,
+        })
+    }
+
+    fn tool(&mut self) -> io::Result<&mut ExifTool> {
+        if self.tool.is_none() {
+            let tool = ExifTool::spawn(&self.executable)
+                .map_err(|e| io::Error::other(format!("ExifTool could not be started: {e}")))?;
+            self.tool = Some(tool);
+        }
+        Ok(self.tool.as_mut().expect("ExifTool was just started"))
+    }
+
+    /// The same with the words inside `target`, by way of ExifTool.
+    fn inside(
+        &mut self,
+        image: &Path,
+        target: &Path,
+        wanted: &Values,
+        rules: &Rules,
+        before: &Before,
+    ) -> io::Result<Outcome> {
+        let jpeg = target == image && is_jpeg(image);
+        // Greycard keeps its flag beside a photo, and ExifTool does not know it.
+        let rules = Rules {
+            flag: Rule::Off,
+            ..*rules
+        };
+        if !target.exists() {
+            return Err(not_there());
+        }
+        let (now, iptc) = self.said_inside(target)?;
+        let (say, written) = plan(&now, wanted, &rules, before.written.as_ref(), before.star);
+        let mut args = Vec::new();
+        for (prop, say) in &say {
+            args.extend(change_args(*prop, say, jpeg));
+        }
+        if jpeg {
+            // Photo Mechanic and older catalogues still read legacy IPTC.
+            let last = before.written.clone().unwrap_or_default();
+            let list = settle_keywords(&iptc, &wanted.keywords, &last);
+            if list != iptc {
+                args.extend(list_args("IPTC:Keywords", &list));
+            }
+        }
+        let changed = !args.is_empty();
+        if changed {
+            let mut command = vec![
+                "-overwrite_original".to_string(),
+                "-charset".into(),
+                "filename=utf8".into(),
+            ];
+            command.append(&mut args);
+            command.push(path_str(target));
+            let output = self.tool()?.execute(&command)?;
+            if !wrote_one(&output) {
+                let reason = output.lines().map(str::trim).find(|line| !line.is_empty());
+                return Err(io::Error::other(
+                    reason.unwrap_or("ExifTool could not write to it").to_string(),
+                ));
+            }
+        }
+        Ok(Outcome {
+            target: target.to_path_buf(),
+            changed,
+            written,
+        })
+    }
+
+    /// What `target` says now, with its IPTC keywords.
+    fn said_inside(&mut self, target: &Path) -> io::Result<(Packet, Vec<String>)> {
+        let mut args: Vec<String> = [
+            "-j",
+            "-G1",
+            "-charset",
+            "filename=utf8",
+            "-XMP-xmp:Rating",
+            "-XMP-xmp:Label",
+            "-XMP-dc:Subject",
+            "-XMP-lr:HierarchicalSubject",
+            "-XMP-dc:Description",
+            "-IPTC:Keywords",
+            "-EXIF:Rating",
+        ]
+        .map(str::to_string)
+        .to_vec();
+        args.push(path_str(target));
+        let output = self.tool()?.execute(&args)?;
+        let said = serde_json::from_str::<Value>(&output)
+            .ok()
+            .and_then(|all| all.get(0).cloned())
+            .ok_or_else(|| io::Error::other("ExifTool could not read it"))?;
+        let word = |value: &Value| match value {
+            Value::String(text) => text.clone(),
+            other => other.to_string(),
+        };
+        let one = |tag: &str| said.get(tag).map(word);
+        let list = |tag: &str| {
+            said.get(tag).map(|value| match value {
+                Value::Array(items) => items.iter().map(word).collect(),
+                one => vec![word(one)],
+            })
+        };
+        let packet = Packet {
+            keywords: list("XMP-dc:Subject"),
+            paths: list("XMP-lr:HierarchicalSubject"),
+            caption: one("XMP-dc:Description"),
+            rating: one("XMP-xmp:Rating").or_else(|| one("IFD0:Rating")),
+            label: one("XMP-xmp:Label"),
+            ..Packet::default()
+        };
+        Ok((packet, list("IPTC:Keywords").unwrap_or_default()))
+    }
+}
+
+/// ExifTool replaces a list by all the values one command gives for it.
+fn list_args(tag: &str, items: &[String]) -> Vec<String> {
+    if items.is_empty() {
+        return vec![format!("-{tag}=")];
+    }
+    items.iter().map(|item| format!("-{tag}={item}")).collect()
+}
+
+/// The arguments that have ExifTool say this inside a file.
+fn change_args(prop: Prop, say: &Say, jpeg: bool) -> Vec<String> {
+    match (prop, say) {
+        (Prop::Keywords, Say::List(items)) => list_args("XMP-dc:Subject", items),
+        (Prop::Paths, Say::List(items)) => list_args("XMP-lr:HierarchicalSubject", items),
+        (Prop::Rating, Say::Text(rating)) => {
+            let mut args = vec![format!("-XMP-xmp:Rating={rating}")];
+            if jpeg {
+                // EXIF has no reject, only stars.
+                let stars = rating.parse::<i64>().unwrap_or(0).max(0);
+                args.push(format!("-EXIF:Rating={stars}"));
+            }
+            args
+        }
+        (Prop::Label, Say::Text(label)) => vec![format!("-XMP-xmp:Label={label}")],
+        (Prop::Caption, Say::Text(caption)) => {
+            let mut args = vec![format!("-XMP-dc:Description={caption}")];
+            if jpeg {
+                args.push(format!("-IPTC:Caption-Abstract={caption}"));
+            }
+            args
+        }
+        _ => Vec::new(),
+    }
+}
 
 fn path_str(p: &Path) -> String {
     p.to_string_lossy().into_owned()
 }
 
-/// `[k for k in dict.fromkeys(keywords) if k]`: first-seen order, blanks
-/// dropped, duplicates collapsed.
-fn dedup_nonempty(keywords: &[String]) -> Vec<String> {
-    let mut seen = std::collections::HashSet::new();
-    keywords
-        .iter()
-        .filter(|k| !k.is_empty() && seen.insert(k.as_str()))
-        .cloned()
-        .collect()
-}
+// --- ExifTool ------------------------------------------------------------------
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct WriteResult {
-    pub path: PathBuf,
-    pub target: PathBuf,
-    pub keywords: Vec<String>,
-    pub ok: bool,
-    pub message: String,
-}
-
-/// A persistent exiftool process (`-stay_open True -@ -`). Port of
-/// `exif.ExifTool`, minus the batch tag-reading helpers -- this crate's
-/// writer only needs `execute`.
+/// A persistent exiftool process (`-stay_open True -@ -`).
 ///
 /// Spawning exiftool per file costs ~300ms on Windows because it is Perl,
 /// which would dominate a run over a whole shoot; `-stay_open` amortises
@@ -268,77 +879,6 @@ impl Drop for ExifTool {
     }
 }
 
-/// High-level writer that starts ExifTool only when a merge or embedded
-/// write needs it. New RAW sidecars use the atomic Rust path and therefore
-/// do not pay ExifTool's process startup cost.
-pub struct MetadataWriter {
-    executable: String,
-    tool: Option<ExifTool>,
-}
-
-impl MetadataWriter {
-    /// Use the supplied ExifTool executable, usually a bundled absolute path.
-    pub fn new(executable: impl Into<String>) -> Self {
-        Self {
-            executable: executable.into(),
-            tool: None,
-        }
-    }
-
-    /// Use `exiftool` resolved through the process PATH when a merge is first
-    /// needed.
-    pub fn from_path() -> Self {
-        Self::new("exiftool")
-    }
-
-    pub fn write_keywords(
-        &mut self,
-        image: &Path,
-        keywords: &[String],
-        settings: &Settings,
-        caption: Option<&str>,
-        rating: Option<i32>,
-        label: Option<&str>,
-    ) -> io::Result<WriteResult> {
-        let keywords = dedup_nonempty(keywords);
-        let caption = caption.filter(|caption| !caption.is_empty());
-        if keywords.is_empty() && rating.is_none() && label.is_none() && caption.is_none() {
-            return Ok(WriteResult {
-                path: image.to_path_buf(),
-                target: image.to_path_buf(),
-                keywords: vec![],
-                ok: true,
-                message: "no keywords".into(),
-            });
-        }
-
-        if !is_jpeg(image) && settings.write_sidecar_for_raw {
-            let sidecar = sidecar_for(image);
-            if !sidecar.exists()
-                && create_sidecar_fast(&sidecar, &keywords, caption, rating, label, settings)?
-            {
-                return Ok(WriteResult {
-                    path: image.to_path_buf(),
-                    target: sidecar,
-                    keywords,
-                    ok: true,
-                    message: "created XMP sidecar".into(),
-                });
-            }
-        }
-
-        let executable = self.executable.clone();
-        let tool = match self.tool.as_mut() {
-            Some(tool) => tool,
-            None => {
-                self.tool = Some(ExifTool::spawn(&executable)?);
-                self.tool.as_mut().expect("ExifTool was just inserted")
-            }
-        };
-        write_keywords(tool, image, &keywords, settings, caption, rating, label)
-    }
-}
-
 fn wrote_one(output: &str) -> bool {
     // ExifTool's summary is the only reliable result on the stay-open pipe;
     // warnings may precede it and the wording is plural even for one file.
@@ -350,7 +890,9 @@ fn wrote_one(output: &str) -> bool {
             return false;
         };
         let rest: Vec<_> = words.map(|word| word.to_ascii_lowercase()).collect();
+        // "1 files weren't updated due to errors" counts the ones that failed.
         count > 0
+            && !rest.iter().any(|word| word == "weren't")
             && rest
                 .iter()
                 .any(|word| word == "image" || word == "output" || word == "files")
@@ -360,269 +902,85 @@ fn wrote_one(output: &str) -> bool {
     })
 }
 
-/// ExifTool's own error, rather than a create-only write that found a value
-/// already there (which reports "0 image files updated" and is not a failure).
-fn output_failed(output: &str) -> bool {
-    output.lines().any(|line| {
-        let text = line.trim_start().to_ascii_lowercase();
-        text.starts_with("error:") || text.contains("could not be updated")
-    })
-}
-
-/// Write one frame's keywords, and how good the frame is. Port of
-/// `write_keywords`.
-///
-/// `rating` and `label` carry the cull's verdict into the catalogue, where
-/// it can actually be acted on: stars to sort by and a colour to filter on,
-/// rather than a number in a database only Conrod can read.
-pub fn write_keywords(
-    tool: &mut ExifTool,
-    image: &Path,
-    keywords: &[String],
-    settings: &Settings,
-    caption: Option<&str>,
-    rating: Option<i32>,
-    label: Option<&str>,
-) -> io::Result<WriteResult> {
-    let keywords = dedup_nonempty(keywords);
-    let caption = caption.filter(|caption| !caption.is_empty());
-    if keywords.is_empty() && rating.is_none() && label.is_none() && caption.is_none() {
-        return Ok(WriteResult {
-            path: image.to_path_buf(),
-            target: image.to_path_buf(),
-            keywords: vec![],
-            ok: true,
-            message: "no keywords".into(),
-        });
-    }
-
-    let jpeg = is_jpeg(image);
-    let target = if jpeg || !settings.write_sidecar_for_raw {
-        image.to_path_buf()
-    } else {
-        let sidecar = sidecar_for(image);
-        if !sidecar.exists() {
-            match create_sidecar_fast(&sidecar, &keywords, caption, rating, label, settings) {
-                Ok(true) => {
-                    return Ok(WriteResult {
-                        path: image.to_path_buf(),
-                        target: sidecar,
-                        keywords,
-                        ok: true,
-                        message: "created XMP sidecar".into(),
-                    });
-                }
-                Ok(false) => {}
-                Err(error) => return Err(error),
-            }
-        }
-        sidecar
-    };
-
-    if keywords.is_empty() {
-        // Nothing to keyword, but there may still be a caption or a verdict
-        // to record: a frame the cull dropped has no vehicle worth naming and
-        // is exactly the one that needs to arrive in the catalogue marked
-        // red. Running the keyword command with no keywords in it reported
-        // failure for every such frame while the label was in fact written.
-        if let Some(caption) = caption {
-            write_caption(tool, &target, caption, jpeg, settings)?;
-        }
-        let (wrote, output) = write_verdict(tool, &target, rating, label, jpeg, settings)?;
-        // A create-only write that found a rating or label already there is a
-        // deliberate skip, not a failure. Only ExifTool's own error text is.
-        let failed = !wrote && output_failed(&output);
-        let message = if wrote {
-            "rating only".into()
-        } else if output.trim().is_empty() {
-            if caption.is_some() {
-                "caption".into()
-            } else {
-                "nothing to write".into()
-            }
-        } else {
-            output.trim().to_string()
-        };
-        return Ok(WriteResult {
-            path: image.to_path_buf(),
-            target,
-            keywords: vec![],
-            ok: !failed,
-            message,
-        });
-    }
-
-    let output = tool.execute(&keyword_args(&target, &keywords, jpeg))?;
-    let ok = wrote_one(&output);
-
-    if let Some(caption) = caption {
-        write_caption(tool, &target, caption, jpeg, settings)?;
-    }
-    if rating.is_some() || label.is_some() {
-        let (wrote_verdict, verdict_output) =
-            write_verdict(tool, &target, rating, label, jpeg, settings)?;
-        if !wrote_verdict && output_failed(&verdict_output) {
-            return Ok(WriteResult {
-                path: image.to_path_buf(),
-                target,
-                keywords,
-                ok: false,
-                message: verdict_output.trim().to_string(),
-            });
-        }
-    }
-    Ok(WriteResult {
-        path: image.to_path_buf(),
-        target,
-        keywords,
-        ok,
-        message: output.trim().to_string(),
-    })
-}
-
-/// Put the cull's judgement where a photographer already looks for it.
-/// Port of `_write_verdict`.
-fn write_verdict(
-    tool: &mut ExifTool,
-    target: &Path,
-    rating: Option<i32>,
-    label: Option<&str>,
-    is_jpeg: bool,
-    settings: &Settings,
-) -> io::Result<(bool, String)> {
-    let keep_rating = !settings.overwrite_rating;
-    let keep_label = !settings.overwrite_label;
-    let mut wrote = false;
-    let mut output = String::new();
-
-    if let Some(rating) = rating {
-        if settings.write_rating {
-            let out = tool.execute(&rating_args(target, rating, is_jpeg, keep_rating))?;
-            wrote = wrote || wrote_one(&out);
-            output.push_str(&out);
-        }
-    }
-    if let Some(label) = label {
-        if settings.write_label {
-            let out = tool.execute(&label_args(target, label, keep_label))?;
-            wrote = wrote || wrote_one(&out);
-            output.push_str(&out);
-        }
-    }
-    Ok((wrote, output))
-}
-
-/// Fill in a caption without destroying one the photographer wrote. Port of
-/// `_write_caption`.
-fn write_caption(
-    tool: &mut ExifTool,
-    target: &Path,
-    caption: &str,
-    is_jpeg: bool,
-    settings: &Settings,
-) -> io::Result<()> {
-    tool.execute(&caption_args(
-        target,
-        caption,
-        is_jpeg,
-        settings.overwrite_caption,
-    ))?;
-    Ok(())
-}
-
-/// Create a new RAW sidecar without starting a metadata parser. `create_new`
-/// makes the check and creation one filesystem operation: if another writer
-/// wins the race, the caller falls through to ExifTool's merge path and this
-/// function never truncates that existing sidecar.
-fn create_sidecar_fast(
-    sidecar: &Path,
-    keywords: &[String],
-    caption: Option<&str>,
-    rating: Option<i32>,
-    label: Option<&str>,
-    settings: &Settings,
-) -> io::Result<bool> {
-    let mut file = match OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(sidecar)
-    {
-        Ok(file) => file,
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => return Ok(false),
-        Err(error) => return Err(error),
-    };
-    let packet = xmp_packet(
-        keywords,
-        caption,
-        rating.filter(|_| settings.write_rating),
-        label.filter(|_| settings.write_label),
-    );
-    if let Err(error) = file.write_all(packet.as_bytes()).and_then(|_| file.flush()) {
-        let _ = std::fs::remove_file(sidecar);
-        return Err(error);
-    }
-    Ok(true)
-}
-
-fn xml_escape(value: &str) -> String {
-    let mut escaped = String::with_capacity(value.len());
-    for character in value.chars() {
-        match character {
-            '&' => escaped.push_str("&amp;"),
-            '<' => escaped.push_str("&lt;"),
-            '>' => escaped.push_str("&gt;"),
-            '"' => escaped.push_str("&quot;"),
-            '\'' => escaped.push_str("&apos;"),
-            // XML 1.0 cannot carry these control characters. ExifTool would
-            // reject them too, so omit them rather than creating broken XMP.
-            '\u{0}'..='\u{8}' | '\u{b}' | '\u{c}' | '\u{e}'..='\u{1f}' => {}
-            _ => escaped.push(character),
-        }
-    }
-    escaped
-}
-
-fn xmp_packet(
-    keywords: &[String],
-    caption: Option<&str>,
-    rating: Option<i32>,
-    label: Option<&str>,
-) -> String {
-    let mut packet =
-        "<?xpacket begin=\"\u{feff}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n"
-            .to_string()
-            + "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\n"
-            + " <rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\n"
-            + "  <rdf:Description rdf:about=\"\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:lr=\"http://ns.adobe.com/lightroom/1.0/\" xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\">\n";
-    if !keywords.is_empty() {
-        packet.push_str("   <dc:subject><rdf:Bag>\n");
-        for keyword in keywords {
-            let _ = writeln!(packet, "    <rdf:li>{}</rdf:li>", xml_escape(keyword));
-        }
-        packet.push_str("   </rdf:Bag></dc:subject>\n   <lr:hierarchicalSubject><rdf:Bag>\n");
-        for keyword in keywords {
-            let _ = writeln!(packet, "    <rdf:li>{}</rdf:li>", xml_escape(keyword));
-        }
-        packet.push_str("   </rdf:Bag></lr:hierarchicalSubject>\n");
-    }
-    if let Some(caption) = caption {
-        packet.push_str("   <dc:description><rdf:Alt><rdf:li xml:lang=\"x-default\">");
-        packet.push_str(&xml_escape(caption));
-        packet.push_str("</rdf:li></rdf:Alt></dc:description>\n");
-    }
-    if let Some(rating) = rating {
-        let _ = writeln!(packet, "   <xmp:Rating>{rating}</xmp:Rating>");
-    }
-    if let Some(label) = label {
-        let _ = writeln!(packet, "   <xmp:Label>{}</xmp:Label>", xml_escape(label));
-    }
-    packet.push_str("  </rdf:Description>\n </rdf:RDF>\n</x:xmpmeta>\n<?xpacket end=\"w\"?>\n");
-    packet
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const FILL: Rules = Rules {
+        rating: Rule::Fill,
+        label: Rule::Fill,
+        caption: Rule::Fill,
+        flag: Rule::Fill,
+        sidecar: true,
+    };
+
+    fn words(list: &[&str]) -> Vec<String> {
+        list.iter().map(|word| word.to_string()).collect()
+    }
+
+    fn values(rating: i64, label: &str, keywords: &[&str], flag: &str) -> Values {
+        let mut out = Values {
+            keywords: words(keywords),
+            ..Values::default()
+        };
+        out.rating = Some(rating).filter(|rating| *rating != 0);
+        out.set(Kind::Label, label.into());
+        out.set(Kind::Flag, flag.into());
+        out
+    }
+
+    /// A folder with one RAW file in it, and a writer whose ExifTool is not
+    /// there: a sidecar must never need it.
+    struct Shot {
+        folder: PathBuf,
+        image: PathBuf,
+        writer: MetadataWriter,
+    }
+
+    impl Shot {
+        fn new(name: &str) -> Shot {
+            let folder =
+                std::env::temp_dir().join(format!("conrod-io-writer-{name}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&folder);
+            fs::create_dir_all(&folder).unwrap();
+            let image = folder.join("frame.CR3");
+            fs::write(&image, b"raw").unwrap();
+            Shot {
+                folder,
+                image,
+                writer: MetadataWriter::new("exiftool-that-does-not-exist"),
+            }
+        }
+
+        fn write(&mut self, wanted: &Values, rules: &Rules, last: Option<&Written>) -> Outcome {
+            let before = Before {
+                written: last.cloned(),
+                ..Before::default()
+            };
+            self.writer.write(&self.image, wanted, rules, &before).unwrap()
+        }
+
+        fn text(&self) -> String {
+            fs::read_to_string(sidecar_for(&self.image)).unwrap()
+        }
+
+        fn packet(&self) -> Packet {
+            xmp::read(&self.text()).unwrap()
+        }
+
+        /// Somebody else changes the sidecar.
+        fn edit(&self, from: &str, to: &str) {
+            let text = self.text();
+            assert!(text.contains(from), "{from} is in it:\n{text}");
+            fs::write(sidecar_for(&self.image), text.replace(from, to)).unwrap();
+        }
+    }
+
+    impl Drop for Shot {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.folder);
+        }
+    }
 
     #[test]
     fn exiftool_summary_accepts_success_variants() {
@@ -631,6 +989,9 @@ mod tests {
         assert!(wrote_one("1 IMAGE FILES UPDATED\n"));
         assert!(!wrote_one("0 image files updated\n"));
         assert!(!wrote_one("Error: nothing written\n"));
+        assert!(!wrote_one(
+            "    0 image files updated\n    1 files weren't updated due to errors\n"
+        ));
     }
 
     #[test]
@@ -641,96 +1002,312 @@ mod tests {
     }
 
     #[test]
-    fn a_pick_colour_is_written_as_the_xmp_label() {
-        // Lightroom keeps pick flags in its catalog, so a suggested keep reaches
-        // the files as the photographer's chosen colour label.
-        let packet = xmp_packet(&[], None, None, Some("Blue"));
-        assert!(packet.contains("<xmp:Label>Blue</xmp:Label>"));
-        assert!(
-            !packet.contains("<xmp:Rating>"),
-            "a pick adds no star rating"
-        );
-        assert!(!packet.contains("<dc:subject>"), "a pick adds no keywords");
+    fn a_new_sidecar_says_it_all_without_exiftool() {
+        let mut shot = Shot::new("new");
+        let said = values(4, "Blue", &["Porsche", "Pick"], "pick");
+        let out = shot.write(&said, &FILL, None);
+        assert!(out.changed);
+        assert_eq!(out.target, sidecar_for(&shot.image));
+        assert_eq!(out.written.said, said);
+        assert!(out.written.kept.is_empty() && out.written.kept_keywords.is_empty());
+        let packet = shot.packet();
+        assert_eq!(packet.rating.as_deref(), Some("4"));
+        assert_eq!(packet.label.as_deref(), Some("Blue"));
+        assert_eq!(packet.keywords, Some(words(&["Porsche", "Pick"])));
+        assert_eq!(packet.flag.as_deref(), Some("pick"));
+        // Nothing new to say, nothing touched.
+        assert!(!shot.write(&said, &FILL, Some(&out.written)).changed);
+        assert!(out.written.stands(&said, &FILL));
+        assert!(!out.written.stands(&values(5, "Blue", &["Porsche", "Pick"], "pick"), &FILL));
     }
 
     #[test]
-    fn new_sidecar_is_atomic_and_escapes_xml() {
-        let root = std::env::temp_dir().join(format!("conrod-io-writer-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).unwrap();
-        let sidecar = root.join("frame.xmp");
-        let settings = Settings {
-            write_rating: true,
-            write_label: true,
-            ..Settings::default()
-        };
-        let keywords = vec!["A&B <team>".to_string()];
-        assert!(create_sidecar_fast(
-            &sidecar,
-            &keywords,
-            Some("Caption \"quoted\""),
-            Some(4),
-            Some("Red & blue"),
-            &settings,
-        )
-        .unwrap());
-        let first = std::fs::read_to_string(&sidecar).unwrap();
-        assert!(first.contains("A&amp;B &lt;team&gt;"));
-        assert!(first.contains("Caption &quot;quoted&quot;"));
-        assert!(first.contains("Red &amp; blue"));
-        assert!(first.contains("<xmp:Rating>4</xmp:Rating>"));
-        assert!(first.contains("<xmp:Label>Red &amp; blue</xmp:Label>"));
-        assert!(!first.contains("<xmp:rating>"));
-        assert!(!first.contains("<xmp:label>"));
-        assert!(!create_sidecar_fast(
-            &sidecar,
-            &["replacement".to_string()],
-            None,
-            None,
-            None,
-            &settings,
-        )
-        .unwrap());
-        assert_eq!(std::fs::read_to_string(&sidecar).unwrap(), first);
-        let sidecar_arg = sidecar.to_string_lossy();
-        if let Ok(output) = std::process::Command::new("exiftool")
-            .args([
-                "-json",
-                "-XMP-dc:Subject",
-                "-XMP-dc:Description",
-                "-XMP:Label",
-                sidecar_arg.as_ref(),
-            ])
-            .output()
-        {
-            assert!(output.status.success());
-            let metadata: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-            assert_eq!(metadata[0]["Subject"], "A&B <team>");
-            assert_eq!(metadata[0]["Description"], "Caption \"quoted\"");
-            assert_eq!(metadata[0]["Label"], "Red & blue");
+    fn conrod_changes_its_mind_about_its_own_words() {
+        let mut shot = Shot::new("mind");
+        let first = shot.write(&values(4, "Blue", &["Porsche", "GT3", "Pick"], "pick"), &FILL, None);
+        // The name was wrong, and the photo is no pick any more.
+        let second = shot.write(&values(3, "", &["Porsche", "Cayman"], ""), &FILL, Some(&first.written));
+        assert!(second.changed);
+        let packet = shot.packet();
+        assert_eq!(packet.rating.as_deref(), Some("3"));
+        assert_eq!(packet.keywords, Some(words(&["Porsche", "Cayman"])));
+        assert_eq!(packet.paths, Some(words(&["Porsche", "Cayman"])));
+        assert_eq!(packet.label.as_deref(), Some(""), "empty, so that a reader drops it");
+        assert_eq!(packet.flag.as_deref(), Some("none"));
+        assert!(second.written.kept.is_empty());
+        let third = shot.write(&values(-1, "Red", &[], "reject"), &FILL, Some(&second.written));
+        let packet = shot.packet();
+        assert_eq!(packet.rating.as_deref(), Some("-1"));
+        assert_eq!(packet.label.as_deref(), Some("Red"));
+        assert_eq!(packet.keywords, Some(vec![]));
+        assert_eq!(packet.flag.as_deref(), Some("reject"));
+        assert!(third.written.kept.is_empty());
+    }
+
+    #[test]
+    fn what_the_photographer_says_stands() {
+        let mut shot = Shot::new("theirs");
+        let first = shot.write(&values(4, "Blue", &["Porsche", "Pick"], "pick"), &FILL, None);
+        // In another program: five stars, no label, a word gone and one more.
+        shot.edit("<xmp:Rating>4<", "<xmp:Rating>5<");
+        shot.edit("<xmp:Label>Blue</xmp:Label>", "<xmp:Label></xmp:Label>");
+        shot.edit("    <rdf:li>Pick</rdf:li>\n", "    <rdf:li>Bathurst</rdf:li>\n");
+        let wanted = values(2, "Yellow", &["Porsche", "Cayman", "Pick"], "");
+        let second = shot.write(&wanted, &FILL, Some(&first.written));
+        let packet = shot.packet();
+        assert_eq!(packet.rating.as_deref(), Some("5"));
+        assert_eq!(packet.label.as_deref(), Some(""));
+        assert_eq!(packet.keywords, Some(words(&["Porsche", "Bathurst", "Cayman"])));
+        assert_eq!(packet.flag.as_deref(), Some("none"), "the flag was Conrod's own");
+        assert_eq!(second.written.kept, vec![Kind::Rating, Kind::Label]);
+        assert_eq!(second.written.kept_keywords, words(&["Pick"]));
+        assert!(second.written.stands(&wanted, &FILL), "nothing left to do");
+
+        // And goes on standing, however often Conrod changes its mind.
+        let later = values(1, "Red", &["Porsche", "Pick"], "");
+        let third = shot.write(&later, &FILL, Some(&second.written));
+        assert_eq!(shot.packet().rating.as_deref(), Some("5"));
+        assert_eq!(shot.packet().keywords, Some(words(&["Porsche", "Bathurst"])));
+
+        // Only the switch for it writes over their stars.
+        let over = Rules { rating: Rule::Replace, ..FILL };
+        assert!(!third.written.stands(&later, &over));
+        let fourth = shot.write(&later, &over, Some(&third.written));
+        assert_eq!(shot.packet().rating.as_deref(), Some("1"));
+        assert_eq!(fourth.written.kept, vec![Kind::Label], "the label they took out stays out");
+    }
+
+    #[test]
+    fn a_word_that_was_there_first_is_never_taken_away() {
+        let mut shot = Shot::new("first");
+        let theirs = Packet {
+            keywords: Some(words(&["Porsche", "Bathurst"])),
+            ..Packet::default()
         }
-        let _ = std::fs::remove_dir_all(root);
+        .text()
+        .replace("</rdf:Description>", "<x:own xmlns:x=\"urn:x\">1</x:own></rdf:Description>");
+        fs::write(sidecar_for(&shot.image), theirs).unwrap();
+        let first = shot.write(&values(0, "", &["Porsche", "Cayman"], ""), &FILL, None);
+        assert_eq!(first.written.kept_keywords, words(&["Porsche"]));
+        assert_eq!(shot.packet().keywords, Some(words(&["Porsche", "Bathurst", "Cayman"])));
+        assert_eq!(shot.packet().paths, Some(words(&["Cayman"])));
+        // Conrod no longer thinks it is a Porsche; the photographer did say so.
+        shot.write(&values(0, "", &[], ""), &FILL, Some(&first.written));
+        assert_eq!(shot.packet().keywords, Some(words(&["Porsche", "Bathurst"])));
+        assert!(shot.text().contains("<x:own xmlns:x=\"urn:x\">1</x:own>"));
     }
 
     #[test]
-    fn metadata_writer_keeps_exiftool_lazy_for_new_sidecars() {
-        let root = std::env::temp_dir().join(format!("conrod-io-lazy-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).unwrap();
-        let image = root.join("frame.CR3");
-        let mut writer = MetadataWriter::new("exiftool-that-does-not-exist");
-        let result = writer
-            .write_keywords(
-                &image,
-                &["vehicle".to_string()],
-                &Settings::default(),
-                None,
-                None,
-                None,
-            )
-            .unwrap();
-        assert!(result.ok);
-        assert!(sidecar_for(&image).exists());
-        let _ = std::fs::remove_dir_all(root);
+    fn a_kind_that_is_off_is_left_alone_and_remembered() {
+        let mut shot = Shot::new("off");
+        let first = shot.write(&values(4, "Blue", &[], ""), &FILL, None);
+        let off = Rules { rating: Rule::Off, ..FILL };
+        let second = shot.write(&values(2, "Red", &[], ""), &off, Some(&first.written));
+        assert_eq!(shot.packet().rating.as_deref(), Some("4"));
+        assert_eq!(shot.packet().label.as_deref(), Some("Red"));
+        assert_eq!(second.written.said.rating, Some(4), "still Conrod's own");
+        shot.write(&values(2, "Red", &[], ""), &FILL, Some(&second.written));
+        assert_eq!(shot.packet().rating.as_deref(), Some("2"));
+    }
+
+    #[test]
+    fn older_sidecars_of_conrods_own_are_known_by_their_look() {
+        let mut shot = Shot::new("older");
+        let sidecar = sidecar_for(&shot.image);
+        let with = |at: f64| Before { at: Some(at), ..Before::default() };
+        shot.write(&values(4, "Green", &["12", "#12", "Car 12"], ""), &FILL, None);
+        // No record of it, only the time, as from a Conrod that kept none.
+        let at = modified(&sidecar).unwrap();
+        let wanted = values(2, "Red", &["14"], "");
+        let out = shot.writer.write(&shot.image, &wanted, &FILL, &with(at)).unwrap();
+        assert!(out.written.kept.is_empty());
+        assert_eq!(shot.packet().rating.as_deref(), Some("2"));
+        assert_eq!(shot.packet().keywords, Some(words(&["14"])));
+
+        // As ExifTool wrote it anew for that Conrod.
+        let exiftool = "<?xpacket begin='\u{feff}' id='W5M0MpCehiHzreSzNTczkc9d'?>\n\
+<x:xmpmeta xmlns:x='adobe:ns:meta/' x:xmptk='Image::ExifTool 13.64'>\n\
+<rdf:RDF xmlns:rdf='http://www.w3.org/1999/02/22-rdf-syntax-ns#'>\n\
+ <rdf:Description rdf:about=''\n  xmlns:xmp='http://ns.adobe.com/xap/1.0/'>\n  <xmp:Label>Blue</xmp:Label>\n  <xmp:Rating>4</xmp:Rating>\n </rdf:Description>\n\
+</rdf:RDF>\n</x:xmpmeta>\n<?xpacket end='w'?>";
+        fs::write(&sidecar, exiftool).unwrap();
+        let at = modified(&sidecar).unwrap();
+        let wanted = values(2, "Red", &[], "");
+        // Touched after Conrod's last write: somebody else's.
+        let later = shot.writer.write(&shot.image, &wanted, &FILL, &with(at - 60.0)).unwrap();
+        assert!(!later.changed);
+        assert_eq!(later.written.kept, vec![Kind::Rating, Kind::Label]);
+        let ours = shot.writer.write(&shot.image, &wanted, &FILL, &with(at)).unwrap();
+        assert!(ours.changed && ours.written.kept.is_empty());
+        assert_eq!(shot.packet().rating.as_deref(), Some("2"));
+    }
+
+    #[test]
+    fn a_look_says_what_a_write_does_and_touches_nothing() {
+        let mut shot = Shot::new("ahead");
+        let wanted = values(4, "Blue", &["Porsche"], "pick");
+        let before = Before::default();
+        let look = |image: &Path, before: &Before| MetadataWriter::look(image, &wanted, &FILL, before);
+        let ahead = look(&shot.image, &before).unwrap();
+        assert!(ahead.changed);
+        assert!(!sidecar_for(&shot.image).exists());
+        let done = shot.write(&wanted, &FILL, None);
+        assert_eq!(done.written.said, ahead.written.said);
+        let after = Before { written: Some(done.written.clone()), ..Before::default() };
+        assert!(!look(&shot.image, &after).unwrap().changed);
+        assert_eq!(fs::read_dir(&shot.folder).unwrap().count(), 2, "no file left behind");
+        let jpeg = shot.folder.join("frame.jpg");
+        assert_eq!(look(&jpeg, &before), None);
+    }
+
+    /// Thousands of files on a slow drive: what the last write left behind is
+    /// known by its time and never opened again.
+    #[test]
+    fn a_file_nobody_touched_is_not_even_opened() {
+        let mut shot = Shot::new("untouched");
+        let wanted = values(4, "Blue", &["Porsche"], "");
+        let first = shot.write(&wanted, &FILL, None);
+        let sidecar = sidecar_for(&shot.image);
+        let time = fs::metadata(&sidecar).unwrap().modified().unwrap();
+        let as_it_was = |text: &str| {
+            fs::write(&sidecar, text).unwrap();
+            let file = OpenOptions::new().write(true).open(&sidecar).unwrap();
+            file.set_modified(time).unwrap();
+        };
+        as_it_was("cannot be read");
+        assert!(!shot.write(&wanted, &FILL, Some(&first.written)).changed);
+        // Another word to say, or another time on the file, and it is.
+        let before = Before { written: Some(first.written.clone()), ..Before::default() };
+        let other = values(3, "Blue", &["Porsche"], "");
+        assert!(shot.writer.write(&shot.image, &other, &FILL, &before).is_err());
+        fs::write(&sidecar, "cannot be read").unwrap();
+        assert!(shot.writer.write(&shot.image, &wanted, &FILL, &before).is_err());
+    }
+
+    #[test]
+    fn a_star_given_in_conrod_is_the_photographers_too() {
+        let mut shot = Shot::new("hand");
+        let camera = |by_hand: bool, rating: i64| {
+            let mut said = values(rating, "", &[], "");
+            said.by_hand = by_hand;
+            said
+        };
+        let theirs = Packet { rating: Some("3".into()), ..Packet::default() }.text();
+        fs::write(sidecar_for(&shot.image), &theirs).unwrap();
+        let mut before = Before { star: Some(3), ..Before::default() };
+        // What was measured never goes over the star the scan found.
+        let first = shot.writer.write(&shot.image, &camera(false, 5), &FILL, &before).unwrap();
+        assert_eq!(first.written.kept, vec![Kind::Rating]);
+        assert_eq!(shot.packet().rating.as_deref(), Some("3"));
+        // One given since does.
+        before.written = Some(first.written);
+        let second = shot.writer.write(&shot.image, &camera(true, 5), &FILL, &before).unwrap();
+        assert_eq!(shot.packet().rating.as_deref(), Some("5"));
+        assert!(second.written.kept.is_empty());
+        // Taken out in another program afterwards, it stays out...
+        shot.edit("<xmp:Rating>5<", "<xmp:Rating>0<");
+        before.written = Some(second.written);
+        let third = shot.writer.write(&shot.image, &camera(true, 5), &FILL, &before).unwrap();
+        assert!(!third.changed);
+        // ...until there is another one.
+        before.written = Some(third.written);
+        let fourth = shot.writer.write(&shot.image, &camera(true, 2), &FILL, &before).unwrap();
+        assert_eq!(shot.packet().rating.as_deref(), Some("2"));
+        // The one the scan found, put back by hand, is the newer one now.
+        shot.edit("<xmp:Rating>2<", "<xmp:Rating>3<");
+        before.written = Some(fourth.written);
+        for _ in 0..2 {
+            let back = shot.writer.write(&shot.image, &camera(true, 2), &FILL, &before).unwrap();
+            assert!(!back.changed);
+            before.written = Some(back.written);
+        }
+        let fourth = shot.writer.write(&shot.image, &camera(true, 1), &FILL, &before).unwrap();
+        assert_eq!(shot.packet().rating.as_deref(), Some("1"));
+        // One given elsewhere since could be the newer of the two.
+        shot.edit("<xmp:Rating>1<", "<xmp:Rating>4<");
+        before.written = Some(fourth.written);
+        let fifth = shot.writer.write(&shot.image, &camera(true, 2), &FILL, &before).unwrap();
+        assert!(!fifth.changed);
+        assert_eq!(fifth.written.kept, vec![Kind::Rating]);
+    }
+
+    /// Greycard goes by its flag before any stars.
+    #[test]
+    fn a_flag_never_goes_against_the_stars_of_somebody_else() {
+        let mut shot = Shot::new("against");
+        for (stars, wanted) in [("4", values(-1, "", &[], "reject")), ("-1", values(5, "", &[], "pick"))] {
+            let theirs = Packet { rating: Some(stars.into()), ..Packet::default() }.text();
+            fs::write(sidecar_for(&shot.image), &theirs).unwrap();
+            let out = shot.write(&wanted, &FILL, None);
+            assert!(!out.changed, "{}", shot.text());
+            assert_eq!(out.written.said.flag, None);
+        }
+        let theirs = Packet { rating: Some("4".into()), ..Packet::default() }.text();
+        fs::write(sidecar_for(&shot.image), &theirs).unwrap();
+        shot.write(&values(5, "", &[], "pick"), &FILL, None);
+        assert_eq!(shot.packet().flag.as_deref(), Some("pick"), "four stars or five, a pick is a pick");
+    }
+
+    #[test]
+    fn no_sidecar_is_made_for_nothing_or_for_a_photo_that_is_gone() {
+        let mut shot = Shot::new("nothing");
+        assert!(!shot.write(&Values::default(), &FILL, None).changed);
+        assert!(!sidecar_for(&shot.image).exists());
+        fs::remove_file(&shot.image).unwrap();
+        let gone = shot.writer.write(
+            &shot.image,
+            &values(4, "", &[], ""),
+            &FILL,
+            &Before::default(),
+        );
+        assert_eq!(gone.unwrap_err().kind(), io::ErrorKind::NotFound);
+        assert!(!sidecar_for(&shot.image).exists());
+    }
+
+    #[test]
+    fn a_broken_sidecar_is_an_error_and_stays() {
+        let mut shot = Shot::new("broken");
+        fs::write(sidecar_for(&shot.image), "<x:xmpmeta").unwrap();
+        let out = shot.writer.write(&shot.image, &values(4, "", &[], ""), &FILL, &Before::default());
+        assert!(out.is_err());
+        assert_eq!(shot.text(), "<x:xmpmeta");
+    }
+
+    /// With ExifTool on the PATH: a JPEG carries it all inside.
+    #[test]
+    fn a_jpeg_takes_its_words_inside_by_the_same_rule() {
+        if Command::new("exiftool").arg("-ver").output().is_err() {
+            return;
+        }
+        let shot = Shot::new("jpeg");
+        let jpeg = shot.folder.join("frame.jpg");
+        image::RgbImage::new(16, 16).save(&jpeg).unwrap();
+        let mut writer = MetadataWriter::new("exiftool");
+        let mut write = |wanted: &Values, last: Option<&Written>| {
+            let before = Before { written: last.cloned(), ..Before::default() };
+            writer.write(&jpeg, wanted, &FILL, &before).unwrap()
+        };
+        let mut wanted = values(4, "Blue", &["Porsche", "66"], "pick");
+        wanted.caption = Some("A Porsche".into());
+        let first = write(&wanted, None);
+        assert!(first.changed);
+        assert_eq!(first.target, jpeg);
+        assert_eq!(first.written.said.flag, None, "Greycard's flag stands beside a photo only");
+        assert!(!write(&wanted, Some(&first.written)).changed);
+        let read = |tool: &mut MetadataWriter| tool.said_inside(&jpeg).unwrap();
+        let mut look = MetadataWriter::new("exiftool");
+        let (packet, iptc) = read(&mut look);
+        assert_eq!(packet.rating.as_deref(), Some("4"));
+        assert_eq!(packet.caption.as_deref(), Some("A Porsche"));
+        assert_eq!(packet.keywords, Some(words(&["Porsche", "66"])));
+        assert_eq!(iptc, words(&["Porsche", "66"]));
+        let second = write(&values(-1, "Red", &["Porsche"], "reject"), Some(&first.written));
+        assert!(second.changed);
+        let (packet, iptc) = read(&mut look);
+        assert_eq!(packet.rating.as_deref(), Some("-1"));
+        assert_eq!(packet.label.as_deref(), Some("Red"));
+        assert_eq!(packet.caption, None);
+        assert_eq!(packet.keywords, Some(words(&["Porsche"])));
+        assert_eq!(iptc, words(&["Porsche"]));
     }
 }

@@ -95,14 +95,13 @@ impl Lib {
         panic!("the background operation did not finish; still pending: {pending:?}");
     }
 
-    /// The last task of the hub whose label starts with `label`.
+    /// The newest task whose label starts with `label`.
     pub fn task(&self, label: &str) -> Value {
         let tasks = self.d().status()["tasks"].clone();
         tasks
             .as_array()
             .unwrap()
             .iter()
-            .rev()
             .find(|t| t["label"].as_str().is_some_and(|l| l.starts_with(label)))
             .cloned()
             .unwrap_or_else(|| panic!("no task {label}: {tasks}"))

@@ -11,8 +11,11 @@
 //! known car or person -- but may carry the match it found.
 
 use conrod_vision::similarity;
-use rusqlite::Row;
+use rusqlite::{Connection, Row};
 use serde::Serialize;
+
+use crate::desktop::Result;
+use crate::err;
 
 /// Everything the Review screen opens with: the album's frames and detections,
 /// and whether the learned taste head is installed.
@@ -238,6 +241,29 @@ pub(crate) const FRAMES_SQL: &str = "SELECT i.id,i.path,i.status,i.thumb_path,i.
 
 /// The detections query, exactly as `desktop::review_payload` ran it.
 pub(crate) const DETECTIONS_SQL: &str = "SELECT d.id,d.image_id,d.cls,d.crop_path,d.x1,d.y1,d.x2,d.y2,d.sharpness,d.panning,d.number,d.plate,d.cull_reason,d.attributes,d.burst_pick,d.region_type,d.reviewed,d.read_at,d.rejected,d.bystander,d.stars,d.group_key,d.group_size,d.group_agreement,d.embedding,d.rating,d.rating_verdict,d.sharp_end,d.quality,d.cut_sides,d.subject_frac,d.lead_room,d.framing_score FROM detections d JOIN images i ON i.id=d.image_id WHERE i.job_id=? AND COALESCE(i.copy_of,0)=0 AND COALESCE(i.visible,1)=1 AND COALESCE(d.region_type,'vehicle') NOT IN ('face','eye') ORDER BY d.image_id,d.id";
+
+/// An album's visible frames, by path.
+pub(crate) fn frames(db: &Connection, job: i64) -> Result<Vec<ReviewFrame>> {
+    let mut stmt = db.prepare(FRAMES_SQL).map_err(err)?;
+    let found = stmt.query_map([job], ReviewFrame::from_row).map_err(err)?;
+    found.collect::<rusqlite::Result<_>>().map_err(err)
+}
+
+/// The subjects of those frames. Their embeddings are most of the bytes and
+/// only the match against the known vehicles wants them.
+pub(crate) fn detections(
+    db: &Connection,
+    job: i64,
+    embeddings: bool,
+) -> Result<Vec<ReviewDetection>> {
+    let mut sql = DETECTIONS_SQL.to_string();
+    if !embeddings {
+        sql = sql.replace("d.embedding,", "NULL AS embedding,");
+    }
+    let mut stmt = db.prepare(&sql).map_err(err)?;
+    let found = stmt.query_map([job], ReviewDetection::from_row).map_err(err)?;
+    found.collect::<rusqlite::Result<_>>().map_err(err)
+}
 
 /// A text column, empty as absent (what `rows_compact` did on the wire).
 fn text(row: &Row<'_>, name: &str) -> rusqlite::Result<Option<String>> {

@@ -441,7 +441,7 @@ fn run() -> Result<(), String> {
                             resources::lightroom_plugin_dir(),
                         );
                         conrod_engine::lightroom::sync_on_start(&desktop);
-                        conrod_engine::operations::enable_auto_apply();
+                        conrod_engine::metadata::enable_auto_apply();
                         // Once a day, off the start-up path: newer builds of
                         // Conrod's own models.
                         conrod_engine::updates::start_background(&desktop);

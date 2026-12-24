@@ -118,6 +118,15 @@ CREATE TABLE IF NOT EXISTS sharpness_labels (
     PRIMARY KEY (path, x1, y1, x2, y2)
 );
 
+-- What Conrod last wrote into a photo's file, as conrod_io::writer::Written in
+-- JSON: the next write replaces that and leaves alone what anybody else put
+-- there. Keyed by the path, since it is about the file: two albums may hold the
+-- same photo, and it outlives an album that is reset or removed.
+CREATE TABLE IF NOT EXISTS written_files (
+    path TEXT PRIMARY KEY,
+    said TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_images_job    ON images(job_id, status);
 CREATE INDEX IF NOT EXISTS idx_images_path   ON images(path);
 CREATE INDEX IF NOT EXISTS idx_det_image     ON detections(image_id);

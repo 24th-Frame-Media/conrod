@@ -10,6 +10,7 @@ pub mod tiff;
 pub mod vlm;
 pub mod watch;
 pub mod writer;
+pub mod xmp;
 
 pub mod health;
 pub mod moments;

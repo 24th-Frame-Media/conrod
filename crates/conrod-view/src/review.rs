@@ -11,6 +11,13 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
 
+/// How a photo is judged, as the engine judges it for the files, the statistics
+/// and Lightroom.
+pub use conrod_engine::verdict::{
+    empty_view, focus_sharp, frame_excluded, frame_flaw, frame_rejected, frame_stars, obstructed,
+    stars_for, subject_excluded,
+};
+
 use crate::entry_check::{entry_state, number_cars, number_key, number_who, vehicle_name};
 use crate::i18n::{t, tn};
 use crate::moments::sure_tags;
@@ -40,86 +47,6 @@ pub fn frame_number(path: &str) -> &str {
     }
 }
 
-/// The keeper floor, mirrored from `conrod_vision::sharpness::KEEPER_MIN_RATING`
-/// (three stars).
-pub const KEEPER_MIN_RATING: f64 = 0.728;
-
-/// The camera's focus area reads sharp enough to keep: its AF box is the subject.
-pub fn focus_sharp(frame: &Frame) -> bool {
-    frame
-        .af_sharpness
-        .is_some_and(|sharpness| sharpness.is_finite() && sharpness >= KEEPER_MIN_RATING)
-}
-
-/// Stars a measured rating earns: 1 below two stars, 5 at the top.
-pub fn stars_for(rating: Option<f64>) -> i64 {
-    match rating {
-        None => 0,
-        Some(rating) if rating >= 0.958 => 5,
-        Some(rating) if rating >= 0.825 => 4,
-        Some(rating) if rating >= 0.728 => 3,
-        Some(rating) if rating >= 0.606 => 2,
-        Some(_) => 1,
-    }
-}
-
-/// The hand star if one was given, else the measured one.
-pub fn frame_stars(frame: &Frame) -> i64 {
-    frame
-        .manual_stars
-        .unwrap_or_else(|| stars_for(frame.rating))
-}
-
-/// A subject the frame cannot be judged on: rejected, a bystander, or an
-/// auto-cull with no hand star to rescue it.
-pub fn subject_excluded(frame: &Frame, detection: &Detection) -> bool {
-    frame.rejected != 0
-        || detection.rejected != 0
-        || detection.bystander.unwrap_or(0) != 0
-        || (detection
-            .cull_reason
-            .as_deref()
-            .is_some_and(|reason| !reason.is_empty())
-            && detection.stars.is_none()
-            && frame.manual_stars.is_none())
-}
-
-/// What the engine calls a subject that something in front crosses. It holds the
-/// rating to three stars and sets nothing aside: the photo is still a record.
-const OBSTRUCTED: &str = "obstructed";
-/// What it calls a photo of the view that others of its album have a subject
-/// in. It is worth one star, and no more set aside than a photo of the sky.
-const EMPTY: &str = "empty";
-
-/// Whether something in front crosses the frame's subject and no hand star has
-/// overruled the three stars that makes it.
-pub fn obstructed(frame: &Frame) -> bool {
-    frame.manual_stars.is_none() && frame.flaw.as_deref() == Some(OBSTRUCTED)
-}
-
-/// Whether the photo shows only what is behind the subjects of others, and no
-/// hand star says it was meant to.
-pub fn empty_view(frame: &Frame) -> bool {
-    frame.manual_stars.is_none() && frame.flaw.as_deref() == Some(EMPTY)
-}
-
-/// The fault that sets the frame aside (`images.flaw`): nothing in focus, or
-/// blown or crushed beyond recovery. A bracket member is never faulted for
-/// exposure, and a hand star outranks it.
-pub fn frame_flaw(frame: &Frame) -> Option<String> {
-    let flaw = frame
-        .flaw
-        .clone()
-        .filter(|flaw| !["", OBSTRUCTED, EMPTY].contains(&flaw.as_str()))?;
-    if frame.manual_stars.is_some() {
-        return None;
-    }
-    if frame.set_id.is_some() && flaw != "blurred" {
-        return None;
-    }
-    Some(flaw)
-}
-
 /// One plain sentence for a frame's own fault.
 pub fn flaw_words(flaw: &str) -> Option<String> {
     match flaw {
@@ -136,29 +63,6 @@ pub fn flaw_words(flaw: &str) -> Option<String> {
         )),
         _ => None,
     }
-}
-
-/// Whether the frame is set aside, by hand or by the engine: a hand reject, or
-/// an exclusion no hand pick or star overrides. The inspector's Reject / Undo
-/// reject reads this, so it agrees with the card pill and the Show counts
-/// ([`crate::stacks::is_rejected`]).
-pub fn frame_rejected(frame: &Frame, detections: &[Detection]) -> bool {
-    frame.rejected != 0
-        || (frame.picked == 0
-            && frame.manual_stars.is_none()
-            && frame_excluded(frame, detections))
-}
-
-/// The frame is not worth showing as a keeper: rejected, faulted, or every
-/// subject excluded while the focus area is soft too.
-pub fn frame_excluded(frame: &Frame, detections: &[Detection]) -> bool {
-    frame.rejected != 0
-        || frame_flaw(frame).is_some()
-        || (!detections.is_empty()
-            && detections
-                .iter()
-                .all(|detection| subject_excluded(frame, detection))
-            && !focus_sharp(frame))
 }
 
 fn rating_of(frame: &Frame) -> f64 {
@@ -1778,6 +1682,106 @@ mod tests {
             plate: plate.map(str::to_owned),
             ..Detection::default()
         }
+    }
+
+    /// The wall works out what became of a photo from its facts; a write, the
+    /// statistics and Lightroom's package go by the engine's rule. They say the
+    /// same of every photo, whatever mix of marks and measures it carries, and
+    /// give it the same colour.
+    #[test]
+    fn the_wall_and_the_files_judge_every_photo_alike() {
+        use conrod_engine::verdict::{verdicts, Verdict};
+        let subject = |culled: bool, bystander, rejected, stars, pick| Detection {
+            cull_reason: culled.then(|| "blurred".into()),
+            bystander: Some(bystander),
+            rejected,
+            stars,
+            burst_pick: Some(pick),
+            ..Detection::default()
+        };
+        let subjects = [
+            vec![],
+            vec![subject(false, 0, 0, None, 0)],
+            vec![subject(false, 0, 0, None, 1)],
+            vec![subject(true, 0, 0, None, 1)],
+            vec![subject(true, 0, 0, Some(4), 1)],
+            vec![subject(false, 1, 0, None, 0)],
+            vec![subject(false, 0, 1, None, 0)],
+            vec![subject(true, 0, 0, None, 0), subject(false, 1, 0, None, 0)],
+            vec![subject(true, 0, 0, None, 0), subject(false, 0, 0, None, 0)],
+        ];
+        let flaws = [None, Some("blurred"), Some("overexposed"), Some("obstructed")];
+        let kinds = 2usize.pow(6) * flaws.len() * subjects.len();
+        let mut review = Review::default();
+        for at in 0..kinds {
+            // A stride that shares no factor with the count visits every kind
+            // and mixes them, so a burst holds photos that differ.
+            let mut rest = at * 1009 % kinds;
+            let mut choose = |of: usize| {
+                let one = rest % of;
+                rest /= of;
+                one
+            };
+            let id = at as i64 + 1;
+            review.frames.push(Frame {
+                rejected: i64::from(choose(2) == 1),
+                picked: i64::from(choose(2) == 1),
+                manual_stars: (choose(2) == 1).then_some(2),
+                burst_pick: Some(choose(2) as i64),
+                set_id: (choose(2) == 1).then_some(1),
+                af_sharpness: (choose(2) == 1).then_some(0.9),
+                flaw: flaws[choose(flaws.len())].map(str::to_owned),
+                burst_key: (at % 7 != 0).then_some(at as i64 / 5),
+                rating: Some([0.5, 0.75, 0.9][at % 3]),
+                ..frame(id)
+            });
+            for detection in &subjects[choose(subjects.len())] {
+                review.detections.push(Detection {
+                    image_id: id,
+                    ..detection.clone()
+                });
+            }
+        }
+        let facts = build_facts(&review);
+        let keepers = keeper_ids(&review.frames, &facts);
+        let mut by_frame: HashMap<i64, Vec<Detection>> = HashMap::new();
+        for detection in &review.detections {
+            by_frame
+                .entry(detection.image_id)
+                .or_default()
+                .push(detection.clone());
+        }
+        let settings = conrod_core::settings::Settings::default();
+        let palette = crate::side_filters::LabelPalette::from_options(
+            Some(&settings.pick_label),
+            Some(&settings.high_star_label),
+            Some(&settings.mid_star_label),
+            Some(&settings.low_star_label),
+        );
+        let mut seen = [0; 3];
+        for (frame, verdict) in review.frames.iter().zip(verdicts(&review.frames, &by_frame)) {
+            let facts = facts.get(&frame.id);
+            let keeper = keepers.contains(&frame.id);
+            let wall = if is_rejected(frame, facts) {
+                Verdict::Rejected
+            } else if keeper {
+                Verdict::Keeper
+            } else {
+                Verdict::Undecided
+            };
+            assert_eq!(wall, verdict, "{frame:?} {:?}", by_frame.get(&frame.id));
+            seen[verdict as usize] += 1;
+            let culled = facts.is_some_and(|facts| facts.cull.is_some());
+            let stars = Some(frame_stars(frame));
+            assert_eq!(
+                crate::side_filters::rating_label_with_palette(frame, keeper, culled, palette),
+                conrod_engine::metadata::label_for(verdict, stars, &settings)
+                    .map(str::to_ascii_lowercase)
+                    .as_deref(),
+                "{frame:?}"
+            );
+        }
+        assert!(seen.iter().all(|count| *count > 100), "{seen:?}");
     }
 
     #[test]

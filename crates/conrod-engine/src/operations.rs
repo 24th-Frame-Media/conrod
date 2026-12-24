@@ -1,4 +1,4 @@
-//! The slower identification and metadata lanes. Work is visible and cancellable.
+//! The slower identification lanes. Work is visible and cancellable.
 use crate::analyze::{self, Context, Readers};
 use crate::desktop::{rows, Desktop, Result};
 use crate::err;
@@ -8,18 +8,18 @@ use crate::ocr_gate::{CloseOnDrop, DoneOnDrop, OcrGate};
 use crate::setup;
 use conrod_core::{
     analysis::VehicleAnalysis,
-    keywords, models,
+    models,
     profile::ShootPreset,
     progress::{IDENTIFY_DECISION, IDENTIFY_OCR, IDENTIFY_VISION},
     registry::{self, KnownVehicle},
     settings::{Settings, VisionOff},
 };
-use conrod_io::{settings::Settings as IoSettings, vlm, writer::MetadataWriter};
+use conrod_io::{settings::Settings as IoSettings, vlm};
 use conrod_vision::{
     colour,
     detect::{self, Device},
     imageops::Rgb,
-    ocr, plates, sharpness, similarity, vehicle,
+    ocr, plates, similarity, vehicle,
 };
 use rusqlite::params;
 use serde_json::{json, Map, Value};
@@ -209,6 +209,7 @@ pub(crate) fn vision_off(d: &Desktop, job: i64) -> Result<Option<VisionOff>> {
     let (settings, choice) = merged(d, job)?;
     Ok(settings.vision_off(choice))
 }
+
 pub(crate) fn launch(
     d: &Arc<Desktop>,
     job: i64,
@@ -225,6 +226,7 @@ pub(crate) fn launch(
         ops.insert(key.clone(), flag.clone());
     }
     let task = d.hub.start(format!("{kind} · album {job}"), 0);
+    let id = task.id();
     let desktop = d.clone();
     let operation = key.clone();
     std::thread::spawn(move || {
@@ -244,7 +246,7 @@ pub(crate) fn launch(
         }
         lock(&desktop.operations).remove(&operation);
     });
-    Ok(json!({"operation":key}))
+    Ok(json!({"operation":key,"task":id}))
 }
 pub(crate) fn wait_for_cull(
     d: &Desktop,
@@ -2255,286 +2257,6 @@ fn known_vehicles(d: &Desktop) -> Result<HashMap<String, KnownVehicle>> {
     Ok(known)
 }
 
-/// The shell turns this on: only the desktop app applies verdicts by itself,
-/// so the CLI and the tests never write a file they were not asked to.
-static AUTO_APPLY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-pub fn enable_auto_apply() {
-    AUTO_APPLY.store(true, Ordering::Release);
-}
-
-pub(crate) fn auto_apply_enabled() -> bool {
-    AUTO_APPLY.load(Ordering::Acquire)
-}
-
-fn exiftool() -> String {
-    models::exiftool().map_or_else(|| "exiftool".into(), |p| p.to_string_lossy().into_owned())
-}
-
-fn metadata_verdict(
-    rejected: bool,
-    auto_rejected: bool,
-    manual_stars: Option<i64>,
-    rating: f64,
-    settings: &Settings,
-    suggested: bool,
-) -> (i32, Option<&'static str>, bool) {
-    let culled = rejected || (settings.respect_culling && manual_stars.is_none() && auto_rejected);
-    if culled {
-        return (-1, pick_label_colour(&settings.low_star_label), true);
-    }
-    let stars = manual_stars.unwrap_or_else(|| i64::from(sharpness::stars_for(rating))) as i32;
-    // A suggested/kept pick carries the photographer's chosen pick colour;
-    // otherwise each star band maps to its configured colour label ("None"
-    // leaves the colour label alone).
-    let label = if suggested {
-        pick_label_colour(&settings.pick_label)
-    } else {
-        match stars {
-            4..=5 => pick_label_colour(&settings.high_star_label),
-            3 => pick_label_colour(&settings.mid_star_label),
-            1..=2 => pick_label_colour(&settings.low_star_label),
-            _ => None,
-        }
-    };
-    (stars, label, false)
-}
-
-/// The colour a suggested pick is labelled with; the option names are the
-/// words Lightroom shows, and the XMP value is the same word.
-pub(crate) fn pick_label_colour(name: &str) -> Option<&'static str> {
-    match name.trim().to_ascii_lowercase().as_str() {
-        "red" => Some("Red"),
-        "yellow" => Some("Yellow"),
-        "green" => Some("Green"),
-        "blue" => Some("Blue"),
-        "purple" => Some("Purple"),
-        _ => None,
-    }
-}
-
-/// The photographer's hand-set flags on a frame: the values a metadata write
-/// must never replace. The write paths read these with the frame rows and read
-/// them again just before they touch a file, because the first read can be
-/// minutes old while exiftool works through a big album.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) struct HandState {
-    stars: Option<i64>,
-    picked: Option<i64>,
-    rejected: Option<i64>,
-}
-
-impl HandState {
-    fn of(row: &Value) -> Self {
-        Self {
-            stars: row["stars"].as_i64(),
-            picked: row["picked"].as_i64(),
-            rejected: row["rejected"].as_i64(),
-        }
-    }
-
-    /// The frame's flags as they are now.
-    fn live(d: &Desktop, image: i64) -> Result<Self> {
-        rows(
-            &lock(&d.reader),
-            "SELECT stars,picked,rejected FROM images WHERE id=?",
-            [image],
-        )?
-        .first()
-        .map(Self::of)
-        .ok_or_else(|| format!("Frame {image} is gone"))
-    }
-}
-
-/// Whether a frame's snapshot row still matches the frame's flags now. `false`
-/// means the photographer picked, starred or rejected it after the snapshot was
-/// taken: writing the snapshot's verdict would overwrite that hand work, so the
-/// frame is skipped and the next write picks up the values it now carries.
-pub(crate) fn snapshot_stands(d: &Desktop, frame: &Value) -> Result<bool> {
-    let image = frame["id"].as_i64().ok_or("Invalid image id")?;
-    Ok(HandState::of(frame) == HandState::live(d, image)?)
-}
-
-/// Whether the engine's suggestion still stands for a frame: a hand pick made
-/// on any frame of its burst after the snapshot outranks the suggestion, just
-/// as it does when the pick was already there when the album finished.
-fn suggestion_stands(d: &Desktop, job: i64, frame: &Value) -> Result<bool> {
-    let Some(burst) = frame["burst_key"].as_i64() else {
-        return Ok(true);
-    };
-    Ok(rows(
-        &lock(&d.reader),
-        "SELECT 1 FROM images WHERE job_id=? AND burst_key=? AND COALESCE(picked,0)=1
-           AND COALESCE(rejected,0)=0 AND COALESCE(copy_of,0)=0 LIMIT 1",
-        params![job, burst],
-    )?
-    .is_empty())
-}
-
-pub fn write(d: &Arc<Desktop>, job: i64, dry_run: bool, embed_in_raw: bool) -> Result<Value> {
-    let mut settings = settings(d, job)?;
-    if embed_in_raw {
-        settings.write_sidecar_for_raw = false;
-    }
-    if d.status()["activeJob"].as_i64() == Some(job) {
-        return Err("Finish or stop scanning this album before writing metadata".into());
-    }
-    launch(d, job, "Writing metadata", move |d, stop, task| {
-        if !dry_run {
-            setup::ensure(&d.hub, stop, setup::WRITE)?;
-        }
-        let images = rows(
-            &lock(&d.db),
-            "SELECT * FROM images WHERE job_id=? AND status='done' AND COALESCE(copy_of,0)=0 ORDER BY id",
-            [job],
-        )?;
-        // A hand pick in a burst suppresses every suggestion in it, exactly as
-        // the review grid and the Lightroom package do.
-        let picked_bursts: HashSet<i64> = rows(
-            &lock(&d.db),
-            "SELECT DISTINCT burst_key FROM images
-              WHERE job_id=? AND picked=1 AND COALESCE(copy_of,0)=0
-                AND COALESCE(rejected,0)=0 AND burst_key IS NOT NULL",
-            [job],
-        )?
-        .iter()
-        .filter_map(|row| row["burst_key"].as_i64())
-        .collect();
-        let mut writer = MetadataWriter::new(exiftool());
-        let io = IoSettings::from_core(&settings);
-        let mapping = crate::catalog::mapping(&d.root, &settings)?;
-        let entries = analyze::entries_for(&settings);
-        let options = keywords::KeywordOptions {
-            prefix: settings.keyword_prefix.clone(),
-            write_plate: settings.write_plate_keyword,
-        };
-        for (i, frame) in images.iter().enumerate() {
-            if stop.load(Ordering::Relaxed) {
-                break;
-            }
-            let image = frame["id"].as_i64().ok_or("Invalid image id")?;
-            let detections = rows(
-                &lock(&d.db),
-                "SELECT * FROM detections WHERE image_id=?",
-                [image],
-            )?;
-            let rejected = frame["rejected"].as_i64() == Some(1);
-            let hand_pick = frame["picked"].as_i64() == Some(1);
-            let burst = frame["burst_key"].as_i64();
-            let mut suggested = !rejected
-                && !hand_pick
-                && (frame["burst_pick"].as_i64() == Some(1)
-                    || detections
-                        .iter()
-                        .any(|d| d["burst_pick"].as_i64() == Some(1)))
-                && !burst.is_some_and(|key| picked_bursts.contains(&key));
-            // A hand pick made in Review while this loop runs takes over its
-            // burst, exactly as one that was there when the album finished.
-            if suggested && !suggestion_stands(d, job, frame)? {
-                suggested = false;
-            }
-            let auto_rejected = !detections.is_empty()
-                && detections
-                    .iter()
-                    .all(|d| d["cull_reason"].as_str().is_some_and(|s| !s.is_empty()));
-            let (rating, label, culled) = metadata_verdict(
-                rejected,
-                auto_rejected,
-                frame["stars"].as_i64(),
-                frame["rating"].as_f64().unwrap_or(0.0),
-                &settings,
-                suggested || hand_pick,
-            );
-            let analyses: Vec<_> = detections
-                .iter()
-                .filter(|v| {
-                    !culled
-                        && v["rejected"].as_i64() != Some(1)
-                        && match v["region_type"].as_str().unwrap_or("vehicle") {
-                            "vehicle" => true,
-                            // A jersey read off a player.
-                            "person" => v["number"].as_str().is_some(),
-                            _ => false,
-                        }
-                })
-                .map(|v| {
-                    let mut attrs = crate::edits::attributes_of(v["attributes"].as_str());
-                    if let Some(list) = entries.as_deref() {
-                        conrod_core::reconcile::reconcile(list, &mut attrs, v["number"].as_str());
-                    }
-                    let mut a = VehicleAnalysis::from_map(&attrs);
-                    a.plate = v["plate"].as_str().map(str::to_owned).or(a.plate);
-                    a.race_number = v["number"].as_str().map(str::to_owned).or(a.race_number);
-                    a
-                })
-                .collect();
-            let mut keywords = keywords::for_frame(&analyses, &options, mapping.as_ref());
-            if hand_pick || (settings.mark_burst_picks && suggested) {
-                keywords.push(format!("{}Pick", settings.keyword_prefix));
-            }
-            let caption = keywords::caption_for(&analyses);
-            let path = Path::new(frame["path"].as_str().ok_or("Missing image path")?);
-            task.detail(path.display().to_string());
-            // The frames were read once, before the loop; exiftool can spend
-            // minutes on a big album. A hand pick, star or reject made in Review
-            // in the meantime is the photographer's last word, so the frame is
-            // left alone instead of written with the snapshot's verdict, which
-            // the keep rules would then make permanent.
-            if !snapshot_stands(d, frame)? {
-                d.hub.note(format!(
-                    "Left {} alone: it changed in Review during the write",
-                    path.display()
-                ));
-                task.progress((i + 1) as u64, images.len() as u64);
-                continue;
-            }
-            if dry_run {
-                d.hub.note(format!(
-                    "Dry run: {}: {}",
-                    path.display(),
-                    keywords.join(", ")
-                ));
-                task.progress((i + 1) as u64, images.len() as u64);
-                continue;
-            }
-            let result = writer
-                .write_keywords(
-                    path,
-                    &keywords,
-                    &io,
-                    settings.write_caption.then_some(caption.as_str()),
-                    settings.write_rating.then_some(rating),
-                    label.filter(|_| settings.write_label),
-                )
-                .map_err(|e| format!("{}: {e}", path.display()))?;
-            if !result.ok {
-                return Err(format!("{}: {}", path.display(), result.message));
-            }
-            lock(&d.db)
-                .execute(
-                    "UPDATE images SET written_at=unixepoch('now') WHERE id=?",
-                    [image],
-                )
-                .map_err(err)?;
-            task.progress((i + 1) as u64, images.len() as u64);
-        }
-        if !dry_run && !stop.load(Ordering::Relaxed) && settings.greycard_sync {
-            let root: Option<String> = lock(&d.reader)
-                .query_row("SELECT root FROM jobs WHERE id=?", [job], |r| r.get(0))
-                .ok();
-            if let Some(root) = root.filter(|s| !s.is_empty()) {
-                std::thread::spawn(move || {
-                    let folder = PathBuf::from(&root);
-                    if let Err(e) = crate::greycard::index_folder(&folder) {
-                        eprintln!("Conrod: Greycard library index failed for {root}: {e}");
-                    }
-                });
-            }
-        }
-        Ok(())
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3035,124 +2757,6 @@ mod tests {
             .unwrap();
         assert_eq!(stale, None, "skip clears the stale note");
     }
-    #[test]
-    fn metadata_marks_manual_and_automatic_culls_as_rejected() {
-        let settings = Settings::default();
-        assert_eq!(
-            metadata_verdict(true, false, Some(5), 1.0, &settings, false),
-            (-1, Some("Red"), true)
-        );
-        assert_eq!(
-            metadata_verdict(false, true, None, 0.2, &settings, false),
-            (-1, Some("Red"), true)
-        );
-        assert_eq!(
-            metadata_verdict(false, true, Some(4), 0.2, &settings, false),
-            (4, Some("Green"), false)
-        );
-    }
-
-    #[test]
-    fn a_suggested_keep_takes_the_pick_colour_and_none_leaves_the_label_alone() {
-        let mut settings = Settings::default();
-        assert_eq!(
-            metadata_verdict(false, false, None, 0.9, &settings, true).1,
-            Some("Blue")
-        );
-        settings.pick_label = "Purple".into();
-        assert_eq!(
-            metadata_verdict(false, false, None, 0.9, &settings, true).1,
-            Some("Purple")
-        );
-        settings.pick_label = "None".into();
-        assert_eq!(
-            metadata_verdict(false, false, None, 0.9, &settings, true).1,
-            None
-        );
-        // Configurable star-band labels map 4–5★, 3★, 1–2★ and rejected.
-        settings.pick_label = "Blue".into();
-        assert_eq!(
-            metadata_verdict(false, false, Some(4), 0.9, &settings, false),
-            (4, Some("Green"), false)
-        );
-        assert_eq!(
-            metadata_verdict(false, false, Some(3), 0.75, &settings, false),
-            (3, Some("Yellow"), false)
-        );
-        assert_eq!(
-            metadata_verdict(false, false, Some(2), 0.62, &settings, false),
-            (2, Some("Red"), false)
-        );
-        settings.high_star_label = "Purple".into();
-        settings.mid_star_label = "None".into();
-        settings.low_star_label = "Yellow".into();
-        assert_eq!(
-            metadata_verdict(false, false, Some(5), 0.96, &settings, false),
-            (5, Some("Purple"), false)
-        );
-        assert_eq!(
-            metadata_verdict(false, false, Some(3), 0.75, &settings, false),
-            (3, None, false)
-        );
-        assert_eq!(
-            metadata_verdict(false, false, Some(1), 0.4, &settings, false),
-            (1, Some("Yellow"), false)
-        );
-        assert_eq!(
-            metadata_verdict(true, false, Some(5), 1.0, &settings, false),
-            (-1, Some("Yellow"), true)
-        );
-    }
-
-    /// The auto-apply write reads the album's rows once and then spends minutes
-    /// in exiftool. A hand pick, star or reject made in that window is the
-    /// photographer's last word: that frame fails the snapshot check, so both
-    /// the XMP write and the Lightroom package leave it alone, while the frames
-    /// nobody touched still pass and are written as before.
-    #[test]
-    fn a_hand_pick_during_the_write_wins_and_its_frame_is_skipped() {
-        use crate::testkit::Lib;
-        let lib = Lib::new("write-race");
-        let picked = lib.frame("a.jpg", None);
-        let starred = lib.frame("b.jpg", None);
-        let suggested = lib.frame("c.jpg", Some(7));
-        let burstmate = lib.frame("d.jpg", Some(7));
-        lib.sql("UPDATE images SET burst_pick=1 WHERE id=?", [suggested]);
-        // The one read the write and the export take, in album order.
-        let frames = rows(
-            &lock(&lib.d().db),
-            "SELECT * FROM images WHERE job_id=? AND status='done' AND COALESCE(copy_of,0)=0 ORDER BY id",
-            [lib.job],
-        )
-        .unwrap();
-        assert_eq!(frames.len(), 4);
-        assert!(
-            frames.iter().all(|f| snapshot_stands(lib.d(), f).unwrap()),
-            "nothing has moved when the snapshot is taken"
-        );
-        assert!(suggestion_stands(lib.d(), lib.job, &frames[2]).unwrap());
-        // Review's own commands land while the write is still in exiftool.
-        lib.run("mark", json!({"imageId": picked, "picked": true}))
-            .unwrap();
-        lib.run("mark", json!({"imageId": starred, "stars": 4}))
-            .unwrap();
-        lib.run("mark", json!({"imageId": burstmate, "picked": true}))
-            .unwrap();
-        let stands: Vec<bool> = frames
-            .iter()
-            .map(|f| snapshot_stands(lib.d(), f).unwrap())
-            .collect();
-        assert_eq!(
-            stands,
-            vec![false, false, true, false],
-            "the hand-edited frames are skipped; the quiet one still writes"
-        );
-        assert!(
-            !suggestion_stands(lib.d(), lib.job, &frames[2]).unwrap(),
-            "the hand pick takes over its burst's suggestion too"
-        );
-    }
-
     #[test]
     fn accepting_a_type_suggestion_mid_run_reaches_vision_resolution() {
         use crate::testkit::Lib;

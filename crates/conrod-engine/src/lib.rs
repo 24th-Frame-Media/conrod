@@ -113,6 +113,7 @@ pub mod importing;
 pub mod library;
 pub mod lightroom;
 mod looks;
+pub mod metadata;
 pub mod moments;
 mod ocr_gate;
 pub mod operations;
@@ -139,6 +140,7 @@ pub mod taste;
 #[cfg(test)]
 mod testkit;
 pub mod updates;
+pub mod verdict;
 #[cfg(test)]
 mod vlmeval;
 pub mod vram_fit;

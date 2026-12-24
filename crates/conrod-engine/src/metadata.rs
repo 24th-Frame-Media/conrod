@@ -1,0 +1,790 @@
+//! What Conrod writes into an album's files, and the writing of it.
+//!
+//! Stars, a colour label, keywords, a caption and Greycard's flag are worked
+//! out once for each photo, from the verdict Review shows ([`crate::verdict`])
+//! and the album's settings. The write, the look ahead of it in the Export
+//! sheet and the Lightroom package all start from [`photos`], so they cannot
+//! say different things of one photo.
+
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+
+use conrod_core::analysis::VehicleAnalysis;
+use conrod_core::keywords::{self, KeywordOptions};
+use conrod_core::mapping::NumberMap;
+use conrod_core::models;
+use conrod_core::settings::Settings;
+use conrod_core::tasks::Task;
+use conrod_io::writer::{Before, MetadataWriter, Rule, Rules, Values, Written};
+use rusqlite::params;
+use serde_json::{json, Value};
+
+use crate::desktop::{rows, Desktop};
+use crate::review_types::{self, ReviewDetection, ReviewFrame};
+use crate::verdict::{self, Verdict};
+use crate::{err, lock, now, setup};
+
+type Result<T> = std::result::Result<T, String>;
+
+/// The operation of a write somebody asked for.
+pub(crate) const ASKED: &str = "Writing metadata";
+/// The operation of the one that follows a scan by itself.
+pub(crate) const AUTOMATIC: &str = "Applying stars and picks";
+
+/// So many files in a row that cannot be written are a drive that is full,
+/// gone or read-only, and the rest would fare no better.
+const HOPELESS: usize = 25;
+/// How often a write goes back to the photos that were marked in Review while
+/// it ran.
+const ROUNDS: usize = 3;
+
+/// The shell turns this on: only the desktop app applies verdicts by itself,
+/// so the CLI and the tests never write a file they were not asked to.
+static AUTO_APPLY: AtomicBool = AtomicBool::new(false);
+
+pub fn enable_auto_apply() {
+    AUTO_APPLY.store(true, Ordering::Release);
+}
+
+pub(crate) fn auto_apply_enabled() -> bool {
+    AUTO_APPLY.load(Ordering::Acquire)
+}
+
+// --- what is decided ----------------------------------------------------------
+
+/// What the photographer has said of a photo by hand. A write reads it with the
+/// album and again just before it touches the file: Review stays open the while.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Hand {
+    stars: Option<i64>,
+    picked: bool,
+    rejected: bool,
+    /// Another photo of its burst is picked by hand, which takes the engine's
+    /// own pick away.
+    burst: bool,
+}
+
+/// One photo as it is decided, for its file and for Lightroom.
+pub(crate) struct Photo {
+    pub frame: ReviewFrame,
+    pub subjects: Vec<ReviewDetection>,
+    pub verdict: Verdict,
+    /// By hand, else by measure; none for a photo that has neither.
+    pub stars: Option<i64>,
+    /// The colour label, in the word every program uses for it.
+    pub label: Option<&'static str>,
+    hand: Hand,
+}
+
+/// The colour a setting's word stands for; none for "None".
+fn colour(name: &str) -> Option<&'static str> {
+    match name.trim().to_ascii_lowercase().as_str() {
+        "red" => Some("Red"),
+        "yellow" => Some("Yellow"),
+        "green" => Some("Green"),
+        "blue" => Some("Blue"),
+        "purple" => Some("Purple"),
+        _ => None,
+    }
+}
+
+/// The label a photo gets, by the colours the settings name.
+pub fn label_for(
+    verdict: Verdict,
+    stars: Option<i64>,
+    settings: &Settings,
+) -> Option<&'static str> {
+    colour(match (verdict, stars) {
+        (Verdict::Rejected, _) => &settings.low_star_label,
+        (Verdict::Keeper, _) => &settings.pick_label,
+        (_, Some(4..)) => &settings.high_star_label,
+        (_, Some(3)) => &settings.mid_star_label,
+        (_, Some(1..=2)) => &settings.low_star_label,
+        _ => return None,
+    })
+}
+
+/// The album's photos, judged as Review judges them. Two settings hold some of
+/// that back: what the engine alone rejects or suggests stays in Conrod when
+/// they are off.
+pub(crate) fn photos(d: &Desktop, job: i64, settings: &Settings) -> Result<Vec<Photo>> {
+    let (frames, detections) = {
+        let db = lock(&d.reader);
+        (
+            review_types::frames(&db, job)?,
+            review_types::detections(&db, job, false)?,
+        )
+    };
+    let mut subjects: HashMap<i64, Vec<ReviewDetection>> = HashMap::new();
+    for detection in detections {
+        subjects.entry(detection.image_id).or_default().push(detection);
+    }
+    let verdicts = verdict::verdicts(&frames, &subjects);
+    let bursts: HashSet<i64> = frames
+        .iter()
+        .filter(|frame| frame.picked != 0 && frame.rejected == 0)
+        .filter_map(|frame| frame.burst_key)
+        .collect();
+    Ok(frames
+        .into_iter()
+        .zip(verdicts)
+        .filter(|(frame, _)| frame.status == "done")
+        .map(|(frame, verdict)| {
+            let verdict = match verdict {
+                Verdict::Rejected if frame.rejected == 0 && !settings.respect_culling => {
+                    Verdict::Undecided
+                }
+                Verdict::Keeper if frame.picked == 0 && !settings.mark_burst_picks => {
+                    Verdict::Undecided
+                }
+                verdict => verdict,
+            };
+            let stars = Some(verdict::frame_stars(&frame)).filter(|stars| *stars > 0);
+            Photo {
+                label: label_for(verdict, stars, settings),
+                stars,
+                verdict,
+                hand: Hand {
+                    stars: frame.manual_stars,
+                    picked: frame.picked != 0,
+                    rejected: frame.rejected != 0,
+                    burst: frame.burst_key.is_some_and(|key| bursts.contains(&key)),
+                },
+                subjects: subjects.remove(&frame.id).unwrap_or_default(),
+                frame,
+            }
+        })
+        .collect())
+}
+
+fn hand_now(d: &Desktop, image: i64) -> Result<Hand> {
+    let found = rows(
+        &lock(&d.reader),
+        "SELECT COALESCE(i.stars,(SELECT max(d.stars) FROM detections d WHERE d.image_id=i.id)) AS stars,
+                i.picked, i.rejected,
+                EXISTS(SELECT 1 FROM images p
+                        WHERE p.job_id=i.job_id AND p.burst_key=i.burst_key
+                          AND COALESCE(p.picked,0)=1 AND COALESCE(p.rejected,0)=0
+                          AND COALESCE(p.copy_of,0)=0) AS burst
+           FROM images i WHERE i.id=?",
+        [image],
+    )?;
+    let row = found.first().ok_or("The photo is no longer in the album")?;
+    let on = |key: &str| row[key].as_i64().unwrap_or(0) != 0;
+    Ok(Hand {
+        stars: row["stars"].as_i64(),
+        picked: on("picked"),
+        rejected: on("rejected"),
+        burst: on("burst"),
+    })
+}
+
+/// Whether a photo still is as it was judged. `false` means it was marked in
+/// Review since, and that the marks come first.
+pub(crate) fn stands(d: &Desktop, photo: &Photo) -> Result<bool> {
+    Ok(photo.hand == hand_now(d, photo.frame.id)?)
+}
+
+// --- what its file is to say --------------------------------------------------
+
+/// The parts of the settings that turn a photo's subjects into words.
+struct Words {
+    entries: Option<Arc<conrod_core::entrylist::EntryList>>,
+    numbers: Option<NumberMap>,
+    options: KeywordOptions,
+    pick: String,
+    caption: bool,
+}
+
+impl Words {
+    fn of(d: &Desktop, settings: &Settings) -> Result<Words> {
+        Ok(Words {
+            entries: crate::analyze::entries_for(settings),
+            numbers: crate::catalog::mapping(&d.root, settings)?,
+            options: KeywordOptions {
+                prefix: settings.keyword_prefix.clone(),
+                write_plate: settings.write_plate_keyword,
+            },
+            pick: format!("{}Pick", settings.keyword_prefix),
+            caption: settings.write_caption,
+        })
+    }
+
+    fn values(&self, photo: &Photo) -> Values {
+        let rejected = photo.verdict == Verdict::Rejected;
+        let read: Vec<VehicleAnalysis> = photo
+            .subjects
+            .iter()
+            .filter(|subject| {
+                !rejected
+                    && subject.rejected == 0
+                    && match subject.region_type.as_deref().unwrap_or("vehicle") {
+                        "vehicle" => true,
+                        // A jersey read off a player.
+                        "person" => subject.number.is_some(),
+                        _ => false,
+                    }
+            })
+            .map(|subject| {
+                let mut attributes = crate::edits::attributes_of(subject.attributes.as_deref());
+                if let Some(list) = self.entries.as_deref() {
+                    let number = subject.number.as_deref();
+                    conrod_core::reconcile::reconcile(list, &mut attributes, number);
+                }
+                let mut read = VehicleAnalysis::from_map(&attributes);
+                read.plate = subject.plate.clone().or(read.plate);
+                read.race_number = subject.number.clone().or(read.race_number);
+                read
+            })
+            .collect();
+        let mut keywords = keywords::for_frame(&read, &self.options, self.numbers.as_ref());
+        if photo.verdict == Verdict::Keeper {
+            keywords.push(self.pick.clone());
+        }
+        Values {
+            rating: if rejected { Some(-1) } else { photo.stars },
+            label: photo.label.map(str::to_string),
+            keywords,
+            caption: Some(keywords::caption_for(&read))
+                .filter(|caption| self.caption && !caption.is_empty()),
+            flag: match photo.verdict {
+                Verdict::Keeper => Some("pick".into()),
+                Verdict::Rejected => Some("reject".into()),
+                Verdict::Undecided => None,
+            },
+            by_hand: photo.hand.rejected || photo.hand.stars.is_some(),
+        }
+    }
+}
+
+fn rules_of(settings: &Settings, embed_in_raw: bool) -> Rules {
+    let rule = |on: bool, over: bool| match (on, over) {
+        (false, _) => Rule::Off,
+        (true, false) => Rule::Fill,
+        (true, true) => Rule::Replace,
+    };
+    Rules {
+        rating: rule(settings.write_rating, settings.overwrite_rating),
+        label: rule(settings.write_label, settings.overwrite_label),
+        caption: rule(settings.write_caption, settings.overwrite_caption),
+        flag: rule(settings.greycard_sync || crate::greycard::found(), false),
+        sidecar: settings.write_sidecar_for_raw && !embed_in_raw,
+    }
+}
+
+/// One photo, what its file is to say, and what is known of the file.
+struct Plan {
+    photo: Photo,
+    path: PathBuf,
+    wanted: Values,
+    rules: Rules,
+    before: Before,
+}
+
+fn plans(d: &Desktop, job: i64, settings: &Settings, embed_in_raw: bool) -> Result<Vec<Plan>> {
+    let words = Words::of(d, settings)?;
+    let rules = rules_of(settings, embed_in_raw);
+    let mut known: HashMap<i64, Before> = rows(
+        &lock(&d.reader),
+        "SELECT i.id,w.said AS written,i.written_at,i.rating_in_file
+           FROM images i LEFT JOIN written_files w ON w.path=i.path WHERE i.job_id=?",
+        [job],
+    )?
+    .iter()
+    .filter_map(|row| {
+        let written = row["written"].as_str().and_then(|w| serde_json::from_str(w).ok());
+        let before = Before {
+            written,
+            at: row["written_at"].as_f64(),
+            star: row["rating_in_file"].as_i64(),
+        };
+        Some((row["id"].as_i64()?, before))
+    })
+    .collect();
+    let photos = photos(d, job, settings)?;
+    // A RAW file and the camera's JPEG of it share one name, and so one
+    // sidecar. Greycard reads such a one only while it holds nothing but stars
+    // and a label.
+    let shot = |path: &str| Path::new(path).with_extension("").to_string_lossy().to_lowercase();
+    let mut shots: HashMap<String, usize> = HashMap::new();
+    for photo in &photos {
+        *shots.entry(shot(&photo.frame.path)).or_default() += 1;
+    }
+    Ok(photos
+        .into_iter()
+        .map(|photo| {
+            let paired = shots.get(&shot(&photo.frame.path)).is_some_and(|files| *files > 1);
+            Plan {
+                path: PathBuf::from(&photo.frame.path),
+                wanted: words.values(&photo),
+                rules: Rules {
+                    flag: if paired { Rule::Off } else { rules.flag },
+                    ..rules
+                },
+                before: known.remove(&photo.frame.id).unwrap_or_default(),
+                photo,
+            }
+        })
+        .collect())
+}
+
+/// Keep what a photo's file says now that is Conrod's.
+fn remember(d: &Desktop, photo: &Photo, written: &Written) -> Result<()> {
+    let record = serde_json::to_string(written).map_err(err)?;
+    lock(&d.db)
+        .execute(
+            "INSERT INTO written_files(path,said) VALUES(?,?)
+             ON CONFLICT(path) DO UPDATE SET said=excluded.said",
+            params![photo.frame.path, record],
+        )
+        .map_err(err)?;
+    Ok(())
+}
+
+// --- the look ahead -----------------------------------------------------------
+
+/// What a write would put into each file, for the Export sheet. Touches no
+/// photo. To say which files it would change (`compare`) it reads the sidecars
+/// that are not as Conrod last wrote them; without that it only knows what
+/// Conrod has to say.
+pub fn preview(d: &Desktop, job: i64, compare: bool) -> Result<Value> {
+    crate::library::require_job(d, job)?;
+    let settings = crate::operations::settings(d, job)?;
+    let root: String = lock(&d.reader)
+        .query_row("SELECT root FROM jobs WHERE id=?", [job], |row| row.get(0))
+        .map_err(err)?;
+    let plans = plans(d, job, &settings, false)?;
+    let mut changed = 0;
+    let photos: Vec<Value> = plans
+        .iter()
+        .map(|plan| {
+            let look = compare
+                .then(|| MetadataWriter::look(&plan.path, &plan.wanted, &plan.rules, &plan.before))
+                .flatten();
+            // Only ExifTool can say it of a JPEG.
+            let change = look.as_ref().map_or(true, |look| look.changed);
+            changed += i64::from(change);
+            if let Some(look) = look.as_ref().filter(|look| !look.changed) {
+                if plan.before.written.as_ref() != Some(&look.written) {
+                    let _ = remember(d, &plan.photo, &look.written);
+                }
+            }
+            let name = plan.path.strip_prefix(&root).unwrap_or(&plan.path);
+            let stars = plan.wanted.rating.filter(|stars| *stars > 0);
+            let written = look.map(|look| look.written).or(plan.before.written.clone());
+            json!({
+                "id": plan.photo.frame.id,
+                "name": name.to_string_lossy(),
+                "thumb": plan.photo.frame.thumb_path,
+                "verdict": plan.photo.verdict,
+                "stars": stars,
+                "label": plan.wanted.label,
+                "keywords": plan.wanted.keywords,
+                "caption": plan.wanted.caption,
+                "change": compare.then_some(change),
+                "keeps": written.map(|written| written.kept).unwrap_or_default(),
+            })
+        })
+        .collect();
+    let beside = plans.iter().filter(|plan| plan.rules.beside(&plan.path)).count();
+    Ok(json!({
+        "photos": photos,
+        "changed": compare.then_some(changed),
+        "beside": beside,
+        "stars": settings.write_rating,
+        "label": settings.write_label,
+        "caption": settings.write_caption,
+    }))
+}
+
+// --- the write ------------------------------------------------------------------
+
+/// How a write was asked for.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Order {
+    /// Say what would be written and touch nothing.
+    pub dry_run: bool,
+    /// Put a RAW file's words inside it rather than beside.
+    pub embed_in_raw: bool,
+    /// Nobody asked: a scan just ended.
+    pub automatic: bool,
+}
+
+#[derive(Default)]
+struct Tally {
+    written: usize,
+    /// The first file that could not be written, with why, and how many.
+    failure: Option<String>,
+    failures: usize,
+    in_a_row: usize,
+}
+
+impl Tally {
+    fn failed(&mut self, path: &Path, why: impl std::fmt::Display) {
+        self.failures += 1;
+        self.in_a_row += 1;
+        self.failure
+            .get_or_insert_with(|| format!("{}: {why}", path.display()));
+    }
+
+    /// What the task ends on.
+    fn outcome(self, total: usize, task: &Task) -> Result<()> {
+        task.detail(format!("{} of {total} files written", self.written));
+        let rest = if self.in_a_row >= HOPELESS {
+            ". The others were not tried"
+        } else {
+            ""
+        };
+        match self.failure {
+            None => Ok(()),
+            Some(first) if self.failures == 1 => Err(first),
+            Some(first) => Err(format!(
+                "{first}, and {} more like it{rest}",
+                self.failures - 1
+            )),
+        }
+    }
+}
+
+/// Put what is decided about an album into its files, in the background.
+pub fn write(d: &Arc<Desktop>, job: i64, order: Order) -> Result<Value> {
+    let settings = crate::operations::settings(d, job)?;
+    if d.status()["activeJob"].as_i64() == Some(job) {
+        return Err("Finish or stop scanning this album before writing metadata".into());
+    }
+    let kind = if order.automatic { AUTOMATIC } else { ASKED };
+    crate::operations::launch(d, job, kind, move |d, stop, task| {
+        run(d, job, &settings, order, stop, task)
+    })
+}
+
+fn exiftool() -> String {
+    models::exiftool().map_or_else(|| "exiftool".into(), |p| p.to_string_lossy().into_owned())
+}
+
+fn run(
+    d: &Desktop,
+    job: i64,
+    settings: &Settings,
+    order: Order,
+    stop: &AtomicBool,
+    task: &Task,
+) -> Result<()> {
+    let mut plans = plans(d, job, settings, order.embed_in_raw)?;
+    let total = plans.len();
+    let folders: BTreeSet<PathBuf> = plans
+        .iter()
+        .filter_map(|plan| plan.path.parent().map(Path::to_path_buf))
+        .collect();
+    // A sidecar needs nothing but this program.
+    if !order.dry_run && plans.iter().any(|plan| !plan.rules.beside(&plan.path)) {
+        setup::ensure(&d.hub, stop, setup::WRITE)?;
+    }
+    let mut writer = MetadataWriter::new(exiftool());
+    let mut tally = Tally::default();
+    for round in 0..ROUNDS {
+        let mut moved: HashSet<i64> = HashSet::new();
+        for (at, plan) in plans.iter().enumerate() {
+            if stop.load(Ordering::Relaxed) || tally.in_a_row >= HOPELESS {
+                break;
+            }
+            if round == 0 {
+                let name = plan.path.file_name().unwrap_or_default();
+                task.detail(name.to_string_lossy());
+                task.progress((at + 1) as u64, total as u64);
+            }
+            if order.dry_run {
+                let words = plan.wanted.keywords.join(", ");
+                d.hub.note(format!("Dry run: {}: {words}", plan.path.display()));
+                continue;
+            }
+            let image = plan.photo.frame.id;
+            // Marked in Review since it was judged: that is the photographer's
+            // last word, so it is judged anew once the others are written.
+            if !stands(d, &plan.photo)? {
+                moved.insert(image);
+                continue;
+            }
+            match writer.write(&plan.path, &plan.wanted, &plan.rules, &plan.before) {
+                Ok(done) => {
+                    tally.in_a_row = 0;
+                    tally.written += usize::from(done.changed);
+                    if plan.before.written.as_ref() != Some(&done.written) {
+                        remember(d, &plan.photo, &done.written)?;
+                    }
+                    if done.changed || plan.before.at.is_none() {
+                        lock(&d.db)
+                            .execute(
+                                "UPDATE images SET written_at=? WHERE id=?",
+                                params![now(), image],
+                            )
+                            .map_err(err)?;
+                    }
+                }
+                Err(e) => tally.failed(&plan.path, e),
+            }
+        }
+        if moved.is_empty() || stop.load(Ordering::Relaxed) {
+            break;
+        }
+        plans = self::plans(d, job, settings, order.embed_in_raw)?;
+        plans.retain(|plan| moved.contains(&plan.photo.frame.id));
+    }
+    if tally.written > 0 && settings.greycard_sync {
+        let folders: Vec<PathBuf> = folders.into_iter().collect();
+        crate::greycard::follow(&d.hub, folders);
+    }
+    // No file carries Lightroom's own pick flag: its plug-in sets it.
+    let bridge = lock(&d.settings).lightroom_bridge;
+    let sent = if bridge && !order.dry_run && !stop.load(Ordering::Relaxed) {
+        crate::lightroom::export(d, job).map(|_| ())
+    } else {
+        Ok(())
+    };
+    tally.outcome(total, task).and(sent)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testkit::Lib;
+    use conrod_io::writer::sidecar_for;
+    use conrod_io::xmp::{self, Packet};
+
+    /// An album of RAW files that are really there.
+    fn album(name: &str, files: &[&str]) -> (Lib, Vec<i64>) {
+        let lib = Lib::new(name);
+        let ids = files
+            .iter()
+            .map(|file| {
+                std::fs::write(lib.root.join(file), b"raw").unwrap();
+                let image = lib.frame(file, None);
+                lib.sql("UPDATE images SET rating=0.9 WHERE id=?", [image]);
+                image
+            })
+            .collect();
+        (lib, ids)
+    }
+
+    fn patch(lib: &Lib, patch: Value) {
+        lib.run("update_job_settings", json!({"jobId": lib.job, "patch": patch}))
+            .unwrap();
+    }
+
+    fn write_out(lib: &Lib) -> Value {
+        lib.run("write", json!({"jobId": lib.job})).unwrap();
+        lib.wait_idle();
+        lib.task("Writing metadata")
+    }
+
+    fn said(lib: &Lib, file: &str) -> Packet {
+        let text = std::fs::read_to_string(sidecar_for(&lib.root.join(file))).unwrap();
+        xmp::read(&text).unwrap()
+    }
+
+    #[test]
+    fn stars_and_verdicts_choose_the_colours_the_settings_name() {
+        let mut settings = Settings::default();
+        let label = |verdict, stars, settings: &Settings| label_for(verdict, stars, settings);
+        use Verdict::{Keeper, Rejected, Undecided};
+        assert_eq!(label(Keeper, Some(3), &settings), Some("Blue"));
+        assert_eq!(label(Rejected, Some(5), &settings), Some("Red"));
+        assert_eq!(label(Undecided, Some(5), &settings), Some("Green"));
+        assert_eq!(label(Undecided, Some(4), &settings), Some("Green"));
+        assert_eq!(label(Undecided, Some(3), &settings), Some("Yellow"));
+        assert_eq!(label(Undecided, Some(1), &settings), Some("Red"));
+        assert_eq!(label(Undecided, None, &settings), None, "never measured");
+        settings.pick_label = "Purple".into();
+        settings.mid_star_label = "None".into();
+        settings.low_star_label = "Yellow".into();
+        assert_eq!(label(Keeper, None, &settings), Some("Purple"));
+        assert_eq!(label(Undecided, Some(3), &settings), None);
+        assert_eq!(label(Rejected, None, &settings), Some("Yellow"));
+    }
+
+    /// What Review shows is what lands in the files, and a change of mind
+    /// follows it there.
+    #[test]
+    fn the_files_say_what_review_shows() {
+        let (lib, ids) = album("files", &["keep.CR3", "soft.CR3", "fence.CR3", "plain.CR3"]);
+        patch(&lib, json!({"greycard_sync": false}));
+        lib.sql("UPDATE images SET burst_pick=1 WHERE id=?", [ids[0]]);
+        // Rejected in Review by a fault of the photo and by a subject that is
+        // only passing through: neither is a cull of every subject.
+        lib.sql("UPDATE images SET flaw='blurred',burst_pick=1 WHERE id=?", [ids[1]]);
+        let passing = lib.detection(ids[2], "vehicle", 0.9);
+        lib.sql("UPDATE detections SET bystander=1 WHERE id=?", [passing]);
+        let car = lib.detection(ids[0], "vehicle", 0.9);
+        lib.sql(
+            "UPDATE detections SET number='12',attributes='{\"make\":\"Ford\"}' WHERE id=?",
+            [car],
+        );
+
+        let task = write_out(&lib);
+        assert_eq!(task["state"], "done", "{task}");
+        assert_eq!(task["detail"], "4 of 4 files written");
+        let keep = said(&lib, "keep.CR3");
+        assert_eq!((keep.rating.as_deref(), keep.label.as_deref()), (Some("4"), Some("Blue")));
+        let words = keep.keywords.unwrap();
+        assert!(["12", "Car 12", "Ford", "Pick"].iter().all(|w| words.contains(&w.to_string())));
+        for rejected in ["soft.CR3", "fence.CR3"] {
+            let packet = said(&lib, rejected);
+            assert_eq!(packet.rating.as_deref(), Some("-1"), "{rejected}");
+            assert_eq!(packet.label.as_deref(), Some("Red"));
+        }
+        assert_eq!(said(&lib, "plain.CR3").label.as_deref(), Some("Green"));
+
+        // Nothing new, nothing written.
+        assert_eq!(write_out(&lib)["detail"], "0 of 4 files written");
+
+        // The pick goes to another, the number was wrong, a reject is undone.
+        lib.sql("UPDATE images SET burst_pick=0,rating=0.75 WHERE id=?", [ids[0]]);
+        lib.sql("UPDATE detections SET number='7' WHERE id=?", [car]);
+        lib.run("mark", json!({"imageId": ids[1], "stars": 5})).unwrap();
+        lib.run("mark", json!({"imageId": ids[3], "picked": true})).unwrap();
+        assert_eq!(write_out(&lib)["detail"], "3 of 4 files written");
+        let keep = said(&lib, "keep.CR3");
+        assert_eq!((keep.rating.as_deref(), keep.label.as_deref()), (Some("3"), Some("Yellow")));
+        let words = keep.keywords.unwrap();
+        assert!(words.contains(&"Car 7".to_string()), "{words:?}");
+        assert!(!words.iter().any(|w| w == "Car 12" || w == "Pick"), "{words:?}");
+        assert_eq!(said(&lib, "soft.CR3").rating.as_deref(), Some("5"));
+        assert_eq!(said(&lib, "plain.CR3").label.as_deref(), Some("Blue"));
+    }
+
+    #[test]
+    fn the_look_ahead_agrees_with_the_write_and_touches_nothing() {
+        let (lib, ids) = album("ahead", &["a.CR3", "b.CR3", "c.jpg"]);
+        lib.sql("UPDATE images SET burst_pick=1 WHERE id=?", [ids[0]]);
+        lib.sql("UPDATE images SET rejected=1 WHERE id=?", [ids[1]]);
+        let quick = json!({"jobId": lib.job, "compare": false});
+        let quick = lib.run("write_preview", quick).unwrap();
+        assert_eq!((&quick["changed"], &quick["photos"][0]["change"]), (&Value::Null, &Value::Null));
+        assert_eq!(quick["photos"][0]["label"], "Blue");
+        let ahead = lib.run("write_preview", json!({"jobId": lib.job})).unwrap();
+        assert_eq!((&ahead["changed"], &ahead["beside"]), (&json!(3), &json!(2)));
+        let photo = |at: usize| ahead["photos"][at].clone();
+        assert_eq!(photo(0)["name"], "a.CR3");
+        assert_eq!(photo(0)["verdict"], "keeper");
+        assert_eq!((&photo(0)["stars"], &photo(0)["label"]), (&json!(4), &json!("Blue")));
+        assert_eq!(photo(0)["keywords"], json!(["Pick"]));
+        assert_eq!((&photo(1)["verdict"], &photo(1)["stars"]), (&json!("rejected"), &Value::Null));
+        assert!(!lib.root.join("a.xmp").exists() && !lib.root.join("b.xmp").exists());
+        assert_eq!(
+            lib.one::<i64>("SELECT count(*) FROM written_files", []),
+            0,
+            "nothing was written, so there is nothing to remember"
+        );
+        lib.sql("DELETE FROM images WHERE id=?", [ids[2]]);
+        write_out(&lib);
+        let after = lib.run("write_preview", json!({"jobId": lib.job})).unwrap();
+        assert_eq!(after["changed"], 0, "{after}");
+        assert!(lib.run("write_preview", json!({"jobId": 404})).is_err());
+    }
+
+    /// The stars somebody gave in another program are theirs, and the sheet
+    /// says which photos keep them.
+    #[test]
+    fn stars_from_elsewhere_stay_and_are_named() {
+        let (lib, ids) = album("theirs", &["a.CR3"]);
+        let mut theirs = Packet::default();
+        theirs.rating = Some("2".into());
+        std::fs::write(lib.root.join("a.xmp"), theirs.text()).unwrap();
+        let ahead = lib.run("write_preview", json!({"jobId": lib.job})).unwrap();
+        assert_eq!(ahead["photos"][0]["keeps"], json!(["rating"]), "{ahead}");
+        write_out(&lib);
+        let packet = said(&lib, "a.CR3");
+        assert_eq!((packet.rating.as_deref(), packet.label.as_deref()), (Some("2"), Some("Green")));
+        // Their own star in Conrod is the later one, once the scan saw the first.
+        lib.sql("UPDATE images SET rating_in_file=2 WHERE id=?", [ids[0]]);
+        lib.run("mark", json!({"imageId": ids[0], "stars": 5})).unwrap();
+        write_out(&lib);
+        assert_eq!(said(&lib, "a.CR3").rating.as_deref(), Some("5"));
+    }
+
+    #[test]
+    fn one_file_that_cannot_be_written_stops_none_of_the_others() {
+        let (lib, _) = album("failure", &["a.CR3", "b.CR3", "c.CR3", "d.CR3"]);
+        std::fs::write(lib.root.join("a.xmp"), "broken").unwrap();
+        std::fs::remove_file(lib.root.join("c.CR3")).unwrap();
+        std::env::set_var("CONROD_EXIFTOOL", "/nonexistent/exiftool");
+        let task = write_out(&lib);
+        assert_eq!(task["state"], "failed", "{task}");
+        assert_eq!(task["detail"], "2 of 4 files written");
+        let error = task["error"].as_str().unwrap();
+        assert!(error.contains("a.CR3: ") && error.ends_with(", and 1 more like it"), "{error}");
+        assert_eq!(said(&lib, "b.CR3").rating.as_deref(), Some("4"));
+        assert_eq!(said(&lib, "d.CR3").rating.as_deref(), Some("4"));
+        assert_eq!(std::fs::read_to_string(lib.root.join("a.xmp")).unwrap(), "broken");
+    }
+
+    /// A drive that is gone or read-only ends the write, and it says so.
+    #[test]
+    fn a_drive_that_takes_nothing_is_given_up() {
+        let names: Vec<String> = (0..HOPELESS + 5).map(|at| format!("{at:02}.CR3")).collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let (lib, _) = album("hopeless", &names);
+        for name in &names {
+            std::fs::remove_file(lib.root.join(name)).unwrap();
+        }
+        let task = write_out(&lib);
+        let error = task["error"].as_str().unwrap();
+        assert!(
+            error.ends_with(", and 24 more like it. The others were not tried"),
+            "{error}"
+        );
+    }
+
+    /// Lightroom's plug-in is told as well, where it is in use.
+    #[test]
+    fn a_write_hands_lightroom_its_package() {
+        let (lib, _) = album("bridge", &["a.CR3"]);
+        let waiting = |lib: &Lib| {
+            let found = lib.run("lightroom_pending", json!({"dir": "out"})).unwrap();
+            found["packages"].as_array().unwrap().len()
+        };
+        write_out(&lib);
+        assert_eq!(waiting(&lib), 0);
+        lock(&lib.d().settings).lightroom_bridge = true;
+        assert_eq!(write_out(&lib)["state"], "done");
+        assert_eq!(waiting(&lib), 1);
+    }
+
+    /// Review stays open while an album is written: a mark made meanwhile is the
+    /// photographer's last word and lands in the file as well.
+    #[test]
+    fn a_mark_made_during_the_write_is_seen() {
+        let (lib, ids) = album("race", &["a.CR3", "b.CR3", "c.CR3"]);
+        lib.sql("UPDATE images SET burst_key=7 WHERE id IN (?,?)", [ids[1], ids[2]]);
+        lib.sql("UPDATE images SET burst_pick=1 WHERE id=?", [ids[1]]);
+        let settings = crate::operations::settings(lib.d(), lib.job).unwrap();
+        let judged = photos(lib.d(), lib.job, &settings).unwrap();
+        let all = |judged: &[Photo]| -> Vec<bool> {
+            judged.iter().map(|photo| stands(lib.d(), photo).unwrap()).collect()
+        };
+        assert_eq!(all(&judged), [true, true, true]);
+        lib.run("mark", json!({"imageId": ids[0], "stars": 4})).unwrap();
+        lib.run("mark", json!({"imageId": ids[2], "picked": true})).unwrap();
+        assert_eq!(all(&judged), [false, false, false], "its burst has another pick now");
+        let judged = photos(lib.d(), lib.job, &settings).unwrap();
+        assert_eq!(judged[1].verdict, Verdict::Undecided);
+        assert_eq!(judged[2].verdict, Verdict::Keeper);
+    }
+
+    /// Greycard has a flag of its own for a pick, which XMP has not. The one
+    /// sidecar a RAW file and its JPEG share is no place for it.
+    #[test]
+    fn picks_reach_greycard_unless_two_files_share_the_sidecar() {
+        let (lib, ids) = album("flag", &["a.CR3", "b.CR3", "b.jpg"]);
+        lib.sql("UPDATE images SET burst_pick=1 WHERE id IN (?,?)", [ids[0], ids[1]]);
+        let mut settings = crate::operations::settings(lib.d(), lib.job).unwrap();
+        settings.greycard_sync = true;
+        let plans = plans(lib.d(), lib.job, &settings, false).unwrap();
+        let flag = |at: usize| (plans[at].rules.flag, plans[at].wanted.flag.as_deref());
+        assert_eq!(flag(0), (Rule::Fill, Some("pick")));
+        assert_eq!(flag(1).0, Rule::Off);
+        assert_eq!(flag(2), (Rule::Off, None));
+    }
+}
