@@ -2452,11 +2452,15 @@ fn toggle_one_panel(app: &App, state: &mut ShellState, panel: Panel) {
     if shell.get_floating() {
         match panel {
             Panel::Side if shell.get_side_live() => {
-                shell.set_side_out(!shell.get_side_out());
+                let out = !shell.get_side_out();
+                shell.set_side_out(out);
+                shell.set_insp_out(shell.get_insp_out() && !(out && panes_crowd(&shell)));
                 return;
             }
             Panel::Insp if shell.get_insp_live() => {
-                shell.set_insp_out(!shell.get_insp_out());
+                let out = !shell.get_insp_out();
+                shell.set_insp_out(out);
+                shell.set_side_out(shell.get_side_out() && !(out && panes_crowd(&shell)));
                 return;
             }
             _ => {}
@@ -2467,12 +2471,17 @@ fn toggle_one_panel(app: &App, state: &mut ShellState, panel: Panel) {
     apply_layout(app, state);
 }
 
+/// Both side panes out would leave too little of the photos between them.
+fn panes_crowd(shell: &Shell) -> bool {
+    shell.get_window_width() - shell.get_side_width() - shell.get_insp_width() < 480.0
+}
+
 /// `\`: every panel away and the same set back, as `toggle_all` has it.
 fn toggle_every_panel(app: &App, state: &mut ShellState) {
     let shell = app.global::<Shell>();
     if shell.get_floating() && (shell.get_side_live() || shell.get_insp_live()) {
         let out = !(shell.get_side_out() || shell.get_insp_out());
-        shell.set_side_out(out);
+        shell.set_side_out(out && !(shell.get_insp_live() && panes_crowd(&shell)));
         shell.set_insp_out(out);
         return;
     }
@@ -2737,6 +2746,12 @@ fn close_overlays(app: &App, shell: &Rc<RefCell<ShellState>>) {
         app.global::<Shell>().set_activity_open(false);
         return;
     }
+    // A sidebar slid out over the page lies on top of it.
+    let panes = app.global::<Shell>();
+    if panes.get_floating() && panes.get_side_live() && panes.get_side_out() {
+        panes.set_side_out(false);
+        return;
+    }
     // Photos picked on the grid: letting them go comes before leaving it.
     let body = app.global::<ReviewBodyState>();
     if hotkeys::is_review(&app.global::<AppState>().get_page())
@@ -2749,6 +2764,7 @@ fn close_overlays(app: &App, shell: &Rc<RefCell<ShellState>>) {
     enum CloseAction {
         Grid,
         StackEscape,
+        Details,
         Back(Page, Vec<Page>),
         None,
     }
@@ -2763,6 +2779,8 @@ fn close_overlays(app: &App, shell: &Rc<RefCell<ShellState>>) {
             && app.global::<StacksState>().get_strip().row_count() > 0
         {
             CloseAction::StackEscape
+        } else if panes.get_floating() && panes.get_insp_live() && panes.get_insp_out() {
+            CloseAction::Details
         } else if let Some(previous) = state
             .back
             .pop()
@@ -2783,6 +2801,7 @@ fn close_overlays(app: &App, shell: &Rc<RefCell<ShellState>>) {
         CloseAction::StackEscape => {
             app.global::<StacksState>().invoke_escape();
         }
+        CloseAction::Details => panes.set_insp_out(false),
         CloseAction::Back(previous, history) => {
             set_page(app, shell, previous);
             shell.borrow_mut().back = history;
@@ -4117,8 +4136,14 @@ mod tests {
         assert!(shell.get_floating());
         assert!(!shell.get_side_out() && !shell.get_insp_out(), "both start tucked away");
         shell.invoke_toggle_panel("side".into());
+        assert!(shell.get_side_out());
         shell.invoke_toggle_panel("insp".into());
-        assert!(shell.get_side_out() && shell.get_insp_out());
+        assert!(!shell.get_side_out() && shell.get_insp_out(), "there is room for one of them");
+        shell.invoke_toggle_panel("insp".into());
+        shell.set_window_width(1300.0);
+        shell.invoke_toggle_panel("side".into());
+        shell.invoke_toggle_panel("insp".into());
+        assert!(shell.get_side_out() && shell.get_insp_out(), "a wider one has room for both");
         shell.invoke_toggle_all();
         assert!(!shell.get_side_out() && !shell.get_insp_out());
         assert_eq!(

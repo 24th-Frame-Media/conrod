@@ -1151,6 +1151,24 @@ mod window_tests {
         assert_eq!(fix.state.borrow().page, Page::Library, "root stays at root");
     }
 
+    /// A pane that slid out over a small window's page goes back first.
+    #[test]
+    fn escape_puts_a_slid_out_pane_back_before_it_leaves_the_page() {
+        let fix = fixture("escape-pane", Page::Review, "grid");
+        let app = &fix.app;
+        let shell = app.global::<Shell>();
+        shell.set_window_width(900.0);
+        for pane in ["side", "insp"] {
+            shell.invoke_toggle_panel(pane.into());
+            assert!(shell.get_side_out() || shell.get_insp_out());
+            key(app, Key::Escape);
+            assert!(!shell.get_side_out() && !shell.get_insp_out(), "{pane} is back");
+            assert_eq!(fix.state.borrow().page, Page::Review);
+        }
+        key(app, Key::Escape);
+        assert_eq!(fix.state.borrow().page, Page::Library);
+    }
+
     #[test]
     fn f7_hides_and_shows_the_sidebar_and_stores_the_choice() {
         let fix = fixture("f7", Page::Review, "grid");
