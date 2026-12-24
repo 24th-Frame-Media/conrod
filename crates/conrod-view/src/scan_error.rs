@@ -160,7 +160,7 @@ pub fn classify_scan_error(raw: &str, root: &str, label: &str) -> ScanErrorWords
     let title = t(kind.title(), None, None);
     let message = match kind {
         ScanErrorKind::DiskFull => t(
-            "Conrod ran out of room for its cache, so it stopped safely. Clear some space or use Settings → System → Clear cache, then press Resume. Nothing already measured is lost.",
+            "Conrod ran out of room for its cache, so it stopped safely. Clear some space, or the saved previews in Settings → Advanced, then press Resume. Nothing already measured is lost.",
             None,
             None,
         ),
@@ -175,7 +175,7 @@ pub fn classify_scan_error(raw: &str, root: &str, label: &str) -> ScanErrorWords
             None,
         ),
         ScanErrorKind::ModelFailed => t(
-            "Conrod could not load what it needs to read photos. Check the downloads in Library, Setup, then press Resume. Nothing already measured is lost.",
+            "Conrod could not load what it needs to read photos. Check the downloads in Settings → Advanced, then press Resume. Nothing already measured is lost.",
             None,
             None,
         ),

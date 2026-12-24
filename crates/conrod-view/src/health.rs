@@ -246,7 +246,7 @@ pub fn health_status(tasks: Option<&[Task]>, models: Option<&[ModelInfo]>) -> He
             tone: "warn",
             label: t("Setup needed", None, None),
             detail: format!(
-                "{} of {} models are not downloaded yet. Get them from Library, Setup.",
+                "{} of {} models are not downloaded yet. Get them in Settings → Advanced.",
                 missing.len(),
                 groups.local.len()
             ),

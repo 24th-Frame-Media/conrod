@@ -711,7 +711,7 @@ pub fn album_menu(job: &Job, ctx: &LibraryContext) -> Vec<AlbumMenuItem> {
 pub fn error_banner(label: &str, kind: &str) -> String {
     match kind {
         "disk_full" => t(
-            "The drive with Conrod's saved previews is full. Clear them in Settings, System, then press Resume. Nothing already measured is lost.",
+            "The drive with Conrod's saved previews is full. Clear them in Settings → Advanced, then press Resume. Nothing already measured is lost.",
             None,
             None,
         ),
@@ -1414,7 +1414,7 @@ mod tests {
         assert_eq!(setup_line(None), None);
         assert!(error_banner("Wakefield twilight", "folder_unreachable")
             .contains("Nothing already measured is lost"));
-        assert!(error_banner("X", "disk_full").contains("Clear them in Settings, System"));
+        assert!(error_banner("X", "disk_full").contains("Clear them in Settings → Advanced"));
         assert!(error_banner("X", "exiftool_missing").contains("focus points"));
         assert!(error_banner("X", "no_gpu").contains("processor"));
     }
