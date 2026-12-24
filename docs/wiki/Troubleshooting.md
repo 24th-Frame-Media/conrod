@@ -48,6 +48,7 @@
 | What you see | What it means | What to do |
 |---|---|---|
 | No **Plug-in Extras** menu | The plug-in is not installed, or Lightroom predates the install | Settings > External > **Install plug-in**, then restart Lightroom. |
+| No card for the plug-in | Lightroom Classic is not on this computer | Install the plug-in on the computer that has Lightroom. |
 | A package will not apply | Paths do not match, or the photos are in another catalog | Keep paths stable; check `%USERPROFILE%\.conrod\bridge\failed`. |
 | Flags did not come back | The package is still in `in\`, or belongs to another album | Import it against the right album. |
 | A photo was moved | Matching is by path | Re-export after the move. |

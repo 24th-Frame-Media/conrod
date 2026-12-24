@@ -70,7 +70,7 @@ The album's [Scan page](Albums-and-scanning#the-scan-page) opens and fills with 
 - One suggested keeper per burst, unless you pick your own.
 - Detections you can edit: make, model, colour, team, race number, plate, sponsors, names.
 - Plates and race numbers even with the vision model off.
-- XMP sidecars from **Write**, or a package for the Lightroom plug-in from **Export to Lightroom**.
+- Stars, colour labels and keywords in your files, written after the scan and brought up to date by **Export**. Greycard, Lightroom and other photo programs read them.
 
 ## 6. Optional: Lightroom
 

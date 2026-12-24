@@ -4,20 +4,22 @@
 
 [Home](Home) · Previous: [Identify](Identify) · Next: [Settings reference](Settings-reference)
 
-When an album finishes, Conrod writes stars, picks, and colour labels to XMP sidecars. Lightroom reads them with **Metadata → Read Metadata from File** or on import. Nothing needs installing.
+Conrod puts stars, colour labels and keywords into your files: after each scan, unless you turned that off, and whenever you press **Export**. Lightroom reads them on import, or with **Metadata → Read Metadata from Files** for photos it has already. Nothing needs installing.
+
+Conrod only speaks of Lightroom where Lightroom Classic is installed. If yours is on another computer, tick **I use Lightroom Classic** in **Settings > External**, under **Other photo programs**.
 
 The optional Conrod Bridge plug-in applies flags and labels in Lightroom and sends Lightroom's flags back without re-reading metadata. It uses files, so the apps need not run at the same time and large imports do not time out.
 
 ## Optional: install the plug-in
 
-The bridge is **off by default**. Press **Install plug-in** in **Settings > External** to copy the plug-in into Lightroom's Modules folder:
+The plug-in goes on the computer that has Lightroom Classic. Press **Install plug-in** in **Settings > External** to copy it into Lightroom's Modules folder:
 
 `%APPDATA%\Adobe\Lightroom\Modules\ConrodBridge.lrplugin`
 
 - **Settings > External** shows whether the plug-in is installed, its version, and whether an update is available.
 - **Install plug-in** copies it now; **Remove plug-in** removes only Conrod's folder.
 - **Restart Lightroom Classic** after an install or update.
-- Conrod updates a stale plug-in on start only when the bridge is on. It never removes anything.
+- Conrod keeps a plug-in it installed up to date when it starts. It never removes anything by itself.
 
 If you prefer, add it by hand: **File > Plug-in Manager > Add** and choose the `ConrodBridge.lrplugin` folder. Lightroom Classic 6 or later is supported.
 
@@ -46,19 +48,19 @@ Lists packages waiting in `out\` and reveals the folder.
 
 ## From Conrod to Lightroom
 
-In Review, **Export to Lightroom** writes one package to:
+While the plug-in is installed, every export and every write after a scan leaves a package for it in:
 
 `%USERPROFILE%\.conrod\bridge\out\<album>-<unix>.json`
 
-It carries one entry per visible, non-copy, done frame:
+It says the same as the files, with one entry for each photo that Review shows:
 
-- `rating` — Conrod's 0–5 stars.
-- `pick` — 1 for a hand pick, -1 for a reject or an auto-cull under *respect culling*, else 0.
-- `label` — green for a keeper, red for rejected, yellow for "needs look".
-- keywords — `<prefix> keeper`, `<prefix> cull`, `<prefix> burst <n>`.
+- `rating`: 0–5 stars.
+- `pick`: 1 for a keeper, -1 for a rejected photo, else 0.
+- `label`: the colour label chosen for it under **Settings > Culling**.
+- keywords: `<prefix> keeper`, `<prefix> cull`, `<prefix> burst <n>`.
 - a collection name.
 
-Suggested stars, picks, and colour labels reach the catalog without retyping. Conrod writes the package to a temporary name, then renames it so the plug-in never sees a partial file.
+Conrod writes the package to a temporary name, then renames it so the plug-in never sees a partial file.
 
 ## From Lightroom to Conrod
 

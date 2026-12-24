@@ -68,15 +68,23 @@ Scores and fractions for rare cases: **Sharp at**, **Blurred below**, **Detectio
 
 ## Files and metadata
 
-**What Conrod writes** into the XMP file beside each photo: star rating, colour label, caption and plate as a keyword. **Keyword prefix** goes in front of every keyword Conrod writes. Your originals are never modified.
+**What Conrod writes** for other photo programs to read:
 
-**Overwrite existing metadata** (folded) decides, for stars, colour labels and captions, whether Conrod may replace what is already in the file. Off keeps it.
+- **Write the files after each scan**: brings the files up to date as soon as an album is scanned. Off leaves it to **Export** in Review.
+- **Star rating**, **Colour label**, **Caption** and **Plate as a keyword**: each can be left out. A file has no place for a pick, so a pick becomes a keyword and the colour label chosen for it under Culling.
+- **Keyword prefix** goes in front of every keyword Conrod writes.
+
+RAW files stay as they are: they get an XMP file beside them. JPEGs carry it inside. Only with **Write sidecars next to RAW files** off does Conrod write into the RAW file itself.
+
+**Overwrite existing metadata** (folded) decides, for stars, colour labels and captions, whether Conrod may replace what you set in another program. Off keeps it. What Conrod wrote itself it always brings up to date.
 
 ## External
 
-- **Apply stars and picks automatically**: writes them as soon as an album is scanned, not only on export. A file holds no pick flag, so a pick becomes a colour label: blue, unless you chose another under Culling.
-- **Lightroom plug-in**: optional. Flags and labels then show in Lightroom Classic at once. The button installs, updates or removes it. See [Lightroom integration](Lightroom-integration).
-- **Keep the Greycard library up to date**: when Conrod has written to an album's files, Greycard reads that folder again.
+**Greycard**, the RAW editor, reads Conrod's stars, colour labels, keywords and picks from the same files. Conrod finds it by itself and says here what of it is on this computer. **Open in Greycard** then opens an album from its menu in the Library or from **Shoot** in Review, and a photo from the panel beside it.
+
+- **Keep the Greycard library up to date**: when Conrod has written to an album's files, Greycard reads those folders again.
+
+**Lightroom Classic** has its card where it is installed, with the optional plug-in that applies flags and labels in the catalog. The button installs, updates or removes it. On a computer without Lightroom, **I use Lightroom Classic** is folded away under **Other photo programs**, for one on another computer. See [Lightroom integration](Lightroom-integration).
 
 ## Advanced
 

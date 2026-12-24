@@ -54,12 +54,12 @@ Updates arrive with `flatpak update`. Each release also carries the bundle (`Con
 
 ## Requirements
 
-- **Windows 10 or 11, 64-bit** (native Slint window; no WebView2 runtime required).
+- **Windows 10 or 11, or Linux, 64-bit.** The window is native; no browser runtime is needed.
 - The detector, plate reader, OCR, face, grouping models, and ExifTool ship with the app or download on first run. The start-up splash shows each step.
-- **Graphics card (optional)**: DirectML speeds up detection; without one, detection runs on the processor.
+- **Graphics card (optional)**: speeds up detection, through DirectML on Windows and Vulkan on Linux. Without one, detection runs on the processor.
 - **Optional AI**: make/model/colour needs a vision model. Use a local [Ollama](https://ollama.com/) server (`ollama pull qwen3-vl:8b-instruct-q4_K_M`), or add an OpenRouter or OpenCode Go key in **Settings > AI models**. Conrod's built-in Spotter reads vehicles, and its built-in Conrod Decider (or JEV through OpenCode credits) judges moments.
-- **Lightroom (optional extra)**: Conrod writes stars, picks, and colour labels straight into your files by default, so Lightroom sees them without anything else installed. An optional Conrod Bridge plug-in can apply them live to the catalog.
-- **Existing Users**: libraries in `%USERPROFILE%\.conrod` (database, settings, models, Lightroom bridge packages) open automatically.
+- **Other photo programs (optional)**: Conrod writes stars, picks and colour labels straight into your files by default, so [Greycard](https://greycard.org), Lightroom and others see them without anything else installed. Conrod opens albums in Greycard and keeps its library up to date. An optional Conrod Bridge plug-in can apply them in a Lightroom Classic catalog.
+- **Existing Users**: libraries in `~/.conrod`, on Windows `%USERPROFILE%\.conrod` (database, settings, models, Lightroom bridge packages) open automatically.
 - See [`docs/user/ai-models.md`](docs/user/ai-models.md) for model choices, prices, and setup, and [`docs/wiki/`](docs/wiki/Home.md) for photographer-facing guides.
 
 ---
@@ -72,13 +72,13 @@ Step-by-step guides live in the [wiki](docs/wiki/Home.md). Each feature links to
 1. Install Conrod and launch it. The splash opens the library, checks models and ExifTool, and reads the graphics card.
 2. On first run, answer the setup wizard: the shoot types you photograph, how strict the blur check should be, and who is in your pictures.
 3. Press **Import photos**, choose the folder, pick the shoot type, and start. Photos from memory cards can also be watched with **Folder watch**.
-4. When the scan finishes, Review opens on the suggested keepers. Rate, edit detections, then write XMP sidecars or export to Lightroom.
+4. When the scan finishes, Review opens on the suggested keepers. Rate, edit detections, then **Export** to put stars, labels and keywords into the files.
 
 ### [Albums and scanning](docs/wiki/Albums-and-scanning.md)
 Start several albums; one scans at a time and the rest wait their turn. **Remove from queue** takes a waiting album out again, and the running one can be paused, resumed and stopped. **Folder Watch** automatically processes new frames as they copy from memory cards.
 
 ### [How culling works](docs/wiki/How-culling-works.md)
-- **Non-destructive**: RAW files are never modified; metadata is written to `.xmp` sidecars for Lightroom, Photo Mechanic, Bridge, and Capture One. JPEGs update in place.
+- **Non-destructive**: RAW files stay as they are, unless you choose to embed; metadata is written to `.xmp` sidecars for Greycard, Lightroom, Photo Mechanic, Bridge, and Capture One. JPEGs update in place.
 - **Sharpness scoring**: subject-level focus scoring distinguishes a soft frame from a sharp car against a streaked pan. Composition, moments, and burst suggestions never demote a sharp frame.
 - **AF-aware subject**: the car under the camera's autofocus area is the main subject; other cars in the frame are background and are dimmed in Review. Without usable AF data, the sharpest car is the subject.
 - **Bursts and moments**: per-camera time bursts, optional look-alike merging, and a suggested keeper per stack. Moments (tyre smoke, a first kiss, a jump apex) affect ranking only within a sharpness band.
@@ -96,7 +96,7 @@ Shoot defaults, AI models, identification, Lightroom, storage, and the vehicle r
 ### Screens
 - **Library**: every album, its progress, its place in the line, and **Import photos**.
 - **Scan**: the photos as they are read, with what each step finds in them, how far it is and how long it still takes.
-- **Review**: the cull — stacks, keepers, sharpness verdicts, detections, moments, identification, and Lightroom export.
+- **Review**: the cull — stacks, keepers, sharpness verdicts, detections, moments, identification, and the export into your files.
 - **Settings**: shoot defaults, AI models, identification, Lightroom, storage, and the vehicle registry.
 
 ---
