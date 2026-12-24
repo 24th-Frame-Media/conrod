@@ -66,6 +66,12 @@ pub trait EngineApi: Send + Sync + 'static {
     #[allow(dead_code)]
     fn review(&self, job: i64) -> anyhow::Result<ReviewPayload>;
 
+    /// A number that moves with every write to the library; none when the
+    /// engine cannot tell.
+    fn library_version(&self) -> Option<i64> {
+        None
+    }
+
     /// The live payloads the old Tauri pump emitted, exactly as it emitted
     /// them: `None` for a snapshot that has nothing new to say.
     fn snapshots(&self) -> Snapshots;

@@ -2020,6 +2020,14 @@ impl Desktop {
         Ok(payload)
     }
 
+    /// A number that moves with every write to the library, for next to nothing.
+    /// The reader never writes, so SQLite counts all of them.
+    pub fn library_version(&self) -> Option<i64> {
+        lock(&self.reader)
+            .query_row("PRAGMA data_version", [], |row| row.get(0))
+            .ok()
+    }
+
     fn review(&self, job: i64) -> Result<Value> {
         serde_json::to_value(self.review_data(job)?).map_err(err)
     }

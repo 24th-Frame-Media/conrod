@@ -900,6 +900,7 @@ pub struct ReviewCtl {
     count_timer: slint::Timer,
     timer: slint::Timer,
     poll_wait: std::cell::Cell<Option<Instant>>,
+    seen: Arc<crate::poll::Seen>,
     /// The frame the inspector was last told about: `publish` fires the
     /// inspector's burst-picked path only when the committed frame changes,
     /// so the pane follows the strip without rebuilding on every publish.
@@ -1471,7 +1472,9 @@ impl ReviewCtl {
         let album = moved.unwrap_or(self.album.get());
         let edit_seq = self.edit_seq.get();
         let instance = self.instance;
-        let known = self.model.borrow().stamp;
+        // Another album is wanted whole, whatever the window has.
+        let known = self.model.borrow().stamp.filter(|_| moved.is_none());
+        let seen = self.seen.clone();
         let token = self.payload_token.get().wrapping_add(1);
         self.payload_token.set(token);
         self.reading_token.set(token);
@@ -1484,20 +1487,14 @@ impl ReviewCtl {
                 let started = Instant::now();
                 // An unchanged payload is answered with nothing: the window
                 // neither compares nor drops it, and its facts are not built.
-                let loaded = engine.review(album).ok().and_then(|review| {
-                    let stamp = crate::poll::stamp_of(&review);
-                    if !want_job && known == Some(stamp) {
-                        return None;
+                let loaded = match seen.read(&*engine, album, known) {
+                    Some(crate::poll::Found::New { stamp, review }) => {
+                        let facts = review::build_facts(&review);
+                        let keepers = stacks::keeper_ids(&review.frames, &facts);
+                        Some(Loaded { stamp, review: *review, facts, keepers })
                     }
-                    let facts = review::build_facts(&review);
-                    let keepers = stacks::keeper_ids(&review.frames, &facts);
-                    Some(Loaded {
-                        stamp,
-                        review,
-                        facts,
-                        keepers,
-                    })
-                });
+                    Some(crate::poll::Found::Same) | None => None,
+                };
                 crate::ui_trace::span("review-read+derive", started, "review");
                 loaded
             },
@@ -3228,6 +3225,7 @@ pub fn install(
         count_timer: slint::Timer::default(),
         timer: slint::Timer::default(),
         poll_wait: std::cell::Cell::new(None),
+        seen: Arc::default(),
         inspector_sent: std::cell::Cell::new(None),
         viewer_sig: std::cell::Cell::new(None),
         viewer_sel: std::cell::Cell::new(None),
@@ -3834,6 +3832,7 @@ fn install_for_test_with(
         count_timer: slint::Timer::default(),
         timer: slint::Timer::default(),
         poll_wait: std::cell::Cell::new(None),
+        seen: Arc::default(),
         inspector_sent: std::cell::Cell::new(None),
         viewer_sig: std::cell::Cell::new(None),
         viewer_sel: std::cell::Cell::new(None),

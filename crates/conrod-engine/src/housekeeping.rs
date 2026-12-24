@@ -767,6 +767,15 @@ mod tests {
     }
 
     #[test]
+    fn the_library_version_moves_with_a_write_and_only_then() {
+        let lib = Lib::new("library-version");
+        let before = lib.d().library_version().expect("SQLite counts writes");
+        assert_eq!(lib.d().library_version(), Some(before));
+        lib.frame("a.jpg", None);
+        assert_ne!(lib.d().library_version(), Some(before));
+    }
+
+    #[test]
     fn reset_album_returns_one_album_to_its_imported_state() {
         let lib = Lib::new("reset-album");
         let (image, det) = stocked(&lib);

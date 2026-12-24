@@ -140,6 +140,10 @@ impl EngineApi for Real {
         self.desktop.review_data(job).map_err(anyhow::Error::msg)
     }
 
+    fn library_version(&self) -> Option<i64> {
+        self.desktop.library_version()
+    }
+
     fn snapshots(&self) -> Snapshots {
         let revision = self.desktop.hub.version();
         let status = {

@@ -5,21 +5,29 @@
 //! payload take a few frames. Two things keep that off a scroll: a read that
 //! comes back unchanged is told so by the worker (a stamp of the payload, so
 //! the window never compares or drops it), and a poll is held back while a
-//! wall is being scrolled.
+//! wall is being scrolled. And while nothing is written to the library, a poll
+//! does not read the album at all ([`Seen`]).
 
 use std::cell::Cell;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use conrod_view::types::Review;
+
+use crate::bridge::EngineApi;
 
 /// A wheel step this recent means the person is still scrolling.
 const HOLD: Duration = Duration::from_millis(400);
 /// A poll waits out a scroll for at most this long, so an album that keeps
 /// changing under a long scroll still catches up.
 const LONGEST_WAIT: Duration = Duration::from_secs(8);
+
+/// A payload is read again after this long whatever the library says: an entry
+/// list is a file of its own.
+const TRUSTED: Duration = Duration::from_secs(60);
 
 static UNIQUE: AtomicU64 = AtomicU64::new(0);
 
@@ -71,9 +79,126 @@ pub fn stamp_of(review: &Review) -> u64 {
     hasher.finish()
 }
 
+/// What a poll found.
+pub enum Found {
+    /// What the window has is what the library has.
+    Same,
+    New { stamp: u64, review: Box<Review> },
+}
+
+/// The library as it was when a payload was last found unchanged.
+#[derive(Default)]
+pub struct Seen(Mutex<Option<Last>>);
+
+#[derive(Clone, Copy)]
+struct Last {
+    album: i64,
+    stamp: u64,
+    version: i64,
+    at: Instant,
+}
+
+impl Seen {
+    /// Read `album` on the worker, unless nothing was written since the window's
+    /// payload, stamped `known`, was last found to be the engine's.
+    pub fn read(&self, engine: &dyn EngineApi, album: i64, known: Option<u64>) -> Option<Found> {
+        // Asked before the read: a write between the two is seen next time.
+        let version = engine.library_version();
+        let fresh = |last: Last| {
+            last.album == album
+                && known == Some(last.stamp)
+                && version == Some(last.version)
+                && last.at.elapsed() < TRUSTED
+        };
+        let last = *self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if last.is_some_and(fresh) {
+            return Some(Found::Same);
+        }
+        let review = Box::new(engine.review(album).ok()?);
+        let stamp = stamp_of(&review);
+        if known != Some(stamp) {
+            return Some(Found::New { stamp, review });
+        }
+        let seen = version.map(|version| Last { album, stamp, version, at: Instant::now() });
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = seen;
+        Some(Found::Same)
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicI64, AtomicUsize};
+
     use super::*;
+
+    /// An engine that counts how often its album is read.
+    #[derive(Default)]
+    struct Counting {
+        version: AtomicI64,
+        reads: AtomicUsize,
+    }
+
+    impl EngineApi for Counting {
+        fn call(&self, _: &str, _: serde_json::Value) -> anyhow::Result<serde_json::Value> {
+            Ok(serde_json::Value::Null)
+        }
+
+        fn review(&self, _: i64) -> anyhow::Result<Review> {
+            self.reads.fetch_add(1, Ordering::Relaxed);
+            let frame = conrod_view::types::Frame {
+                id: self.version.load(Ordering::Relaxed),
+                ..Default::default()
+            };
+            Ok(Review { frames: vec![frame], ..Review::default() })
+        }
+
+        fn thumb_path(&self, _: i64) -> Option<std::path::PathBuf> {
+            None
+        }
+
+        fn preview_path(&self, _: i64) -> Option<std::path::PathBuf> {
+            None
+        }
+
+        fn crop_path(&self, _: i64) -> Option<std::path::PathBuf> {
+            None
+        }
+
+        fn cover_path(&self, _: i64, _: bool) -> Option<std::path::PathBuf> {
+            None
+        }
+
+        fn library_version(&self) -> Option<i64> {
+            Some(self.version.load(Ordering::Relaxed))
+        }
+
+        fn snapshots(&self) -> crate::bridge::Snapshots {
+            Default::default()
+        }
+    }
+
+    #[test]
+    fn an_album_is_read_again_only_after_a_write() {
+        let engine = Counting::default();
+        let reads = || engine.reads.load(Ordering::Relaxed);
+        let seen = Seen::default();
+        let Some(Found::New { stamp, .. }) = seen.read(&engine, 1, None) else {
+            panic!("nothing is known yet");
+        };
+        assert!(matches!(seen.read(&engine, 1, Some(stamp)), Some(Found::Same)));
+        assert_eq!(reads(), 2, "found the same once");
+        for _ in 0..3 {
+            assert!(matches!(seen.read(&engine, 1, Some(stamp)), Some(Found::Same)));
+        }
+        assert_eq!(reads(), 2, "and not read again");
+        seen.read(&engine, 2, Some(stamp));
+        assert_eq!(reads(), 3, "another album is read");
+        // A photo marked in the window has no stamp: it is read.
+        assert!(matches!(seen.read(&engine, 1, None), Some(Found::New { .. })));
+        assert_eq!(reads(), 4);
+        engine.version.store(1, Ordering::Relaxed);
+        assert!(matches!(seen.read(&engine, 1, Some(stamp)), Some(Found::New { .. })));
+    }
 
     #[test]
     fn a_poll_waits_out_a_scroll_but_not_for_ever() {

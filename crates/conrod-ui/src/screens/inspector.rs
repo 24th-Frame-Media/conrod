@@ -215,6 +215,7 @@ pub struct InspectorCtl {
     /// When the album payload was last re-read from the engine.
     payload_at: Cell<Instant>,
     poll_wait: Cell<Option<Instant>>,
+    seen: Arc<crate::poll::Seen>,
     /// One periodic payload read at a time; a newer request supersedes by
     /// token.
     payload_inflight: Cell<bool>,
@@ -316,6 +317,7 @@ impl InspectorCtl {
             force_ticks: Cell::new(0),
             payload_at: Cell::new(Instant::now()),
             poll_wait: Cell::new(None),
+            seen: Arc::default(),
             payload_inflight: Cell::new(false),
             payload_token: Cell::new(0),
             reading_token: Cell::new(0),
@@ -742,31 +744,32 @@ impl InspectorCtl {
         let instance = self.instance;
         let edit_seq = self.edit_seq.get();
         let known = self.state.borrow().stamp;
+        let seen = self.seen.clone();
         let sent = exec.run_or(
             &app,
             move |engine| {
                 let started = Instant::now();
-                let review = engine.review(job_id).ok()?;
-                let stamp = crate::poll::stamp_of(&review);
-                let same = known == Some(stamp);
+                let found = seen.read(&*engine, job_id, known)?;
                 let row = on_board
                     .or_else(|| crate::job_board::row_of(&Api::new(engine.clone()), job_id))
                     .or(held);
                 // An unchanged payload is not derived or sent: only the job's
                 // own row and kind can differ.
-                let (review, facts, keepers, all_stacks) = if same {
-                    Default::default()
-                } else {
-                    let facts = review::build_facts(&review);
-                    let keepers = stacks::keeper_ids(&review.frames, &facts);
-                    let all_stacks = stacks::build_stacks(
-                        &review.frames,
-                        &facts,
-                        &keepers,
-                        &review.frames,
-                        false,
-                    );
-                    (review, facts, keepers, all_stacks)
+                let same = matches!(found, crate::poll::Found::Same);
+                let (stamp, review, facts, keepers, all_stacks) = match found {
+                    crate::poll::Found::Same => Default::default(),
+                    crate::poll::Found::New { stamp, review } => {
+                        let facts = review::build_facts(&review);
+                        let keepers = stacks::keeper_ids(&review.frames, &facts);
+                        let all_stacks = stacks::build_stacks(
+                            &review.frames,
+                            &facts,
+                            &keepers,
+                            &review.frames,
+                            false,
+                        );
+                        (Some(stamp), *review, facts, keepers, all_stacks)
+                    }
                 };
                 let kind = kind_of(&row_or_bare(row.as_ref(), job_id), &settings);
                 crate::ui_trace::span("inspector-read+derive", started, "review");
@@ -778,7 +781,7 @@ impl InspectorCtl {
                     stacks: all_stacks,
                     kind,
                     same,
-                    stamp: Some(stamp),
+                    stamp,
                 })
             },
             move |_app, loaded: Option<LoadedPayload>| {
