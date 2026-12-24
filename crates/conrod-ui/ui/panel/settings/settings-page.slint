@@ -76,7 +76,7 @@ export struct SettingsCardCol {
 /// The page's data and actions.
 export global SettingsState {
     in-out property <[SettingsNavRow]> nav: [
-        { id: "general", label: @tr("General"), hint: @tr("Display, language, new albums and desktop"), dirty: 0, selected: true },
+        { id: "general", label: @tr("General"), hint: @tr("Display, new albums and desktop"), dirty: 0, selected: true },
         { id: "culling", label: @tr("Culling"), hint: @tr("What counts as a keeper"), dirty: 0, selected: false },
         { id: "photo-reading", label: @tr("AI models"), hint: @tr("What reads your photos, and what it reads"), dirty: 0, selected: false },
         { id: "files", label: @tr("Files and metadata"), hint: @tr("What is written into your files, and when"), dirty: 0, selected: false },
@@ -745,12 +745,13 @@ export component SettingsPage inherits Rectangle {
                             }
                         }
 
-                        // General carries Display and Language alongside its
-                        // catalogue cards (New albums, Desktop) in a 2-col masonry.
+                        // General carries Display, and Language once there is a
+                        // second one to choose, alongside its catalogue cards
+                        // (New albums, Desktop) in a 2-col masonry.
                         if SettingsState.active == "general" && !SettingsState.searching && root.cols < 2: VerticalLayout {
                             spacing: Theme.space-4;
                             DisplayCard { }
-                            LanguageCard { }
+                            if AboutState.language-options.length > 2: LanguageCard { }
                             for card in SettingsState.cards: BoundCard {
                                 data: card;
                             }
@@ -768,7 +769,7 @@ export component SettingsPage inherits Rectangle {
                                 width: root.col-w;
                                 spacing: Theme.space-4;
                                 alignment: start;
-                                LanguageCard { }
+                                if AboutState.language-options.length > 2: LanguageCard { }
                                 for card in SettingsState.cards: BoundCard {
                                     data: card;
                                 }

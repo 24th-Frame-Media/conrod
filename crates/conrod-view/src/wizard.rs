@@ -10,10 +10,10 @@
 use conrod_core::profile::ShootPreset;
 use serde_json::{Map, Value};
 
-use crate::i18n::{t, tx, AUTO, LOCALES};
+use crate::i18n::{t, tx};
 use crate::preset_policy::{apply_overrides, default_summary, READ_KEYS};
 
-/// The five short screen names (the dots and their spoken labels).
+/// The five screens by name, for the row over them.
 pub const WIZARD_STEPS: [&str; 5] = [
     "What you shoot",
     "People and reading",
@@ -22,8 +22,7 @@ pub const WIZARD_STEPS: [&str; 5] = [
     "All set",
 ];
 
-/// The heading each screen shows; translated when it is drawn, so a language
-/// change in step 1 is in the new language by the next render.
+/// The heading each screen shows; translated when it is drawn.
 pub const WIZARD_SCREENS: [&str; 5] = [
     "What do you shoot?",
     "People, and what to read",
@@ -38,27 +37,6 @@ pub fn wizard_step_name(index: usize) -> String {
 
 pub fn wizard_screen_title(index: usize) -> String {
     t(WIZARD_SCREENS.get(index).copied().unwrap_or(""), None, None)
-}
-
-/// One language the wizard offers.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LanguageOption {
-    pub code: &'static str,
-    pub name: String,
-}
-
-/// The wizard's language row: Automatic first, then every locale in its own
-/// name, exactly as Settings lists them.
-pub fn wizard_language_options() -> Vec<LanguageOption> {
-    let mut options = vec![LanguageOption {
-        code: AUTO,
-        name: t("Automatic", None, None),
-    }];
-    options.extend(LOCALES.iter().map(|locale| LanguageOption {
-        code: locale.code,
-        name: locale.name.to_string(),
-    }));
-    options
 }
 
 /// One shoot type the wizard offers.
@@ -508,26 +486,6 @@ pub const PEOPLE_PRESETS: [&str; 9] = [
     "motorsport-bike-road",
     "motorsport-bike-dirt",
     "motorsport-bike-stunt",
-];
-
-/// One answer to "who is in your pictures".
-pub struct PeopleAnswer {
-    pub id: &'static str,
-    pub title: &'static str,
-    pub hint: &'static str,
-}
-
-pub static PEOPLE_ANSWERS: [PeopleAnswer; 2] = [
-    PeopleAnswer {
-        id: "none",
-        title: "Just the cars",
-        hint: "Skip people altogether. Fastest.",
-    },
-    PeopleAnswer {
-        id: "around",
-        title: "Pit lane, paddock and crowd",
-        hint: "Finds people around the cars. The usual choice.",
-    },
 ];
 
 /// How readers are named on the wizard screen.
@@ -1542,33 +1500,7 @@ mod tests {
     }
 
     #[test]
-    fn the_wizard_language_row_is_automatic_first_then_every_native_name() {
-        let options = wizard_language_options();
-        assert_eq!(options[0].code, "auto");
-        assert_eq!(options[0].name, "Automatic");
-        assert_eq!(
-            options[1..]
-                .iter()
-                .map(|option| option.name.as_str())
-                .collect::<Vec<_>>(),
-            [
-                "English",
-                "Español",
-                "Deutsch",
-                "Français",
-                "日本語",
-                "Português (Brasil)",
-                "简体中文",
-                "Türkçe"
-            ]
-        );
-        let codes: std::collections::BTreeSet<&str> =
-            options.iter().map(|option| option.code).collect();
-        assert_eq!(codes.len(), options.len());
-    }
-
-    #[test]
-    fn a_language_picked_in_step_1_changes_the_step_text_at_once() {
+    fn the_screens_are_named_in_the_language_in_use() {
         let mut catalog = Catalog::new();
         catalog.insert(
             "What do you shoot?".to_string(),
@@ -1583,7 +1515,6 @@ mod tests {
         assert_eq!(wizard_screen_title(0), "Was fotografierst du?");
         assert_eq!(wizard_step_name(0), "Was du fotografierst");
         set_locale("en");
-        // The next step is drawn in the new language.
         assert_eq!(wizard_screen_title(0), "What do you shoot?");
         __reset_for_tests();
     }

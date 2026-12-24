@@ -17,7 +17,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use conrod_view::format::plural;
-use conrod_view::i18n::{fmt_number, t, AUTO, LOCALES, STORAGE_KEY};
+use conrod_view::i18n::{fmt_number, t, AUTO, STORAGE_KEY};
 use conrod_view::scan_page::step_purpose;
 use conrod_view::settings::{self as catalog, move_identify_stage, normalize_identify_order};
 use conrod_view::stage_state::stage_name;
@@ -566,7 +566,7 @@ fn fill_language(app: &App, prefs: &Prefs) {
     let choice = prefs.get(STORAGE_KEY).unwrap_or(AUTO).to_string();
     let mut options: Vec<SharedString> = vec![AUTO.into()];
     let mut labels: Vec<SharedString> = vec![one("Automatic").into()];
-    for locale in LOCALES {
+    for locale in conrod_view::i18n::spoken() {
         options.push(locale.code.into());
         labels.push(locale.name.into());
     }
@@ -1197,11 +1197,18 @@ mod tests {
         app.global::<AdvancedState>()
             .invoke_theme_picked("light".into());
         assert_eq!(theme.get_name(), "light");
-        // General hosts Display and Language.
+        // General hosts Display, and Language only where there is a second one.
         app.global::<SettingsState>()
             .invoke_pick_section("general".into());
         settle(&app);
+        assert!(at_control(&app, "Language").is_none(), "English is all there is");
+        let about = app.global::<AboutState>();
+        let options = about.get_language_options();
+        about.set_language_options(model(vec!["auto".into(), "en".into(), "de".into()]));
+        settle(&app);
         assert!(at_control(&app, "Language").is_some(), "General shows Language");
+        about.set_language_options(options);
+        settle(&app);
         assert_every_control_is_named(&app);
         // About has its update card's controls.
         app.global::<SettingsState>()

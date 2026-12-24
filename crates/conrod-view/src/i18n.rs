@@ -99,6 +99,17 @@ impl Default for State {
     }
 }
 
+/// The languages Conrod has words in: English, and those with a catalogue.
+pub fn spoken() -> Vec<Locale> {
+    STATE.with(|state| {
+        let state = state.borrow();
+        LOCALES
+            .into_iter()
+            .filter(|locale| locale.code == "en" || state.cache.contains_key(locale.code))
+            .collect()
+    })
+}
+
 /// Map a browser language tag to one of our locales. Anything unknown is English.
 pub fn normalize_locale(tag: &str) -> &'static str {
     let raw = tag.trim().to_lowercase().replace('_', "-");

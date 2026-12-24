@@ -6,9 +6,10 @@
 //! lines come from `conrod_view::model_size` and `conrod_view::ai_card`; the
 //! save is the one `save_settings` call the React sheet made, in the same
 //! shape. Nothing is saved until the last screen, and Skip keeps whatever
-//! profile there was. Escape is neither: it dismisses the sheet to Library
-//! for this session only, saving nothing, so the next launch offers the
-//! setup again (start-up raises it once per launch — see `land` in main).
+//! profile there was. Escape is neither: it puts the sheet down for this
+//! session only, saving nothing, so the next launch offers the
+//! setup again (start-up raises it once per launch — see `land` in main). Each
+//! time it goes up it starts on its first screen, from what is saved by then.
 //!
 //! Every word on screen is built here and handed to the global as a model, so
 //! the Slint file draws and does not decide. The state lives on the event
@@ -22,7 +23,7 @@ use conrod_view::ai_card::{
     builtin_vision_enabled, local_model_needs, needs_line, set_builtin_vision, vram_consequence,
     vram_words,
 };
-use conrod_view::i18n::{get_locale_choice, set_locale, t};
+use conrod_view::i18n::t;
 use conrod_view::model_size::{
     size_choice, size_download_bytes, size_download_ids, size_option, size_to_install,
     wizard_size_choice, wizard_size_options, WizardSizeOption,
@@ -36,17 +37,19 @@ use conrod_view::types::{
 };
 use conrod_view::wizard::{
     answers_from_profile, build_profile, choice_title, list_words, order_selected, prefilled_reads,
-    profile_of, read_label, reader_applies, shoot_type_options, summary_lines,
-    wizard_language_options, wizard_presets, wizard_screen_title, Group, WizardAnswers,
-    PEOPLE_ANSWERS, PEOPLE_PRESETS, WIZARD_GROUPS, WIZARD_STEPS,
+    profile_of, read_label, reader_applies, shoot_type_options, summary_lines, wizard_presets,
+    wizard_screen_title, wizard_step_name, Group, WizardAnswers, PEOPLE_PRESETS, WIZARD_GROUPS,
+    WIZARD_STEPS,
 };
 use serde_json::{json, Map, Value};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
+use super::settings;
 use crate::bridge::exec::Exec;
+use crate::models::{kept, kept_by, kept_list};
 use crate::{
-    App, AppState, WizardAsk, WizardChip, WizardGroup, WizardOption, WizardRead, WizardSize,
-    WizardState, WizardSummary,
+    App, SettingsState, WizardAsk, WizardChip, WizardGroup, WizardRead, WizardSize, WizardState,
+    WizardSummary,
 };
 
 thread_local! {
@@ -93,9 +96,9 @@ pub fn install(app: &App, exec: Option<Rc<RefCell<Option<Exec>>>>, step: usize) 
     WIZARD.with(|slot| *slot.borrow_mut() = Some(Wizard::new(step)));
     POOL.with(|slot| *slot.borrow_mut() = exec);
     wire(app);
+    app.global::<WizardState>()
+        .set_step_names(list((0..WIZARD_STEPS.len()).map(|at| wizard_step_name(at).into()).collect()));
     render(app);
-    // A run that opens straight on the computer screen asks it at once, as
-    // React's effect did on entering the screen.
     maybe_ask_hardware(app);
     load_settings(app);
 }
@@ -112,8 +115,8 @@ pub fn refresh(app: &App, exec: Option<Rc<RefCell<Option<Exec>>>>) {
     load_settings(app);
 }
 
-/// The fourth screen asks the engine once, whether it is reached by Next or
-/// opened straight on (`--step 3`).
+/// What this computer can run is asked once, as soon as the first screen is
+/// left: the last one says what will be downloaded, whichever way it is reached.
 fn maybe_ask_hardware(app: &App) {
     let step = WIZARD.with(|slot| {
         slot.borrow()
@@ -121,9 +124,24 @@ fn maybe_ask_hardware(app: &App) {
             .map(|wizard| wizard.step)
             .unwrap_or(0)
     });
-    if step == 3 {
+    if step > 0 {
         ask_hardware(app);
     }
+}
+
+/// The sheet went up. It starts from what is saved now: Settings may have
+/// changed some of it since the last time.
+fn opened(app: &App) {
+    let Some(Value::Object(saved)) = settings::current() else {
+        return;
+    };
+    if !saved.is_empty() {
+        seed(app, saved.into_iter().collect());
+    }
+}
+
+fn seed(app: &App, settings: Settings) {
+    update(app, |wizard| wizard.seed(settings));
 }
 
 /// Run a command on this window's pool, handing the reply to `done` on the
@@ -466,12 +484,12 @@ fn capitalize(words: &str) -> String {
 fn lede(step: usize) -> String {
     match step {
         0 => t(
-            "Pick everything you shoot. Conrod uses it to decide what to look for and what to read. Skip it and nothing changes.",
+            "Pick everything you shoot. It decides what Conrod looks for and what it reads.",
             None,
             None,
         ),
         1 => t(
-            "Both are optional. Anything you leave alone keeps Conrod's usual choice for that shoot.",
+            "What you leave alone keeps Conrod's usual choice.",
             None,
             None,
         ),
@@ -505,8 +523,8 @@ impl Wizard {
         let last = step == WIZARD_STEPS.len() - 1;
 
         // The head, the same on every screen.
+        let moved = state.get_step() != step as i32;
         state.set_step(step as i32);
-        state.set_steps(WIZARD_STEPS.len() as i32);
         state.set_step_word(
             t(
                 "Step {step} of {total}",
@@ -519,23 +537,6 @@ impl Wizard {
             .into(),
         );
         state.set_title(wizard_screen_title(step).into());
-        state.set_show_language(step == 0);
-
-        // The language row: Automatic first, then every locale in its own name.
-        let languages = wizard_language_options();
-        let current = get_locale_choice();
-        state.set_languages(list(
-            languages
-                .iter()
-                .map(|locale| SharedString::from(locale.name.clone()))
-                .collect(),
-        ));
-        state.set_language(
-            languages
-                .iter()
-                .position(|locale| locale.code == current)
-                .unwrap_or(0) as i32,
-        );
 
         // The last screen's lines, and the footer's words that follow them.
         let profile = self.profile();
@@ -569,8 +570,10 @@ impl Wizard {
         state.set_next_text(next_text.into());
         state.set_next_primary(!(step == 0 && self.selected.is_empty() && !last));
         state.set_saving(self.saving);
-        // The sheet's keys come back after the screen is rebuilt.
-        state.set_focus_tick(state.get_focus_tick().wrapping_add(1));
+        // Another screen has none of the controls that had the keys.
+        if moved {
+            state.set_focus_tick(state.get_focus_tick().wrapping_add(1));
+        }
 
         match step {
             0 => self.render_shoots(&state),
@@ -583,9 +586,15 @@ impl Wizard {
 
     fn render_shoots(&self, state: &WizardState) {
         let ordered = self.ordered();
-        state.set_groups(list(groups(&self.settings, &self.selected)));
+        state.set_groups(kept_by(
+            state.get_groups(),
+            groups(&self.settings, &self.selected),
+            |group| group.category.clone(),
+            |old, new| new.chips = kept_list(old.chips, &new.chips),
+        ));
         state.set_show_default(ordered.len() > 1);
-        state.set_default_options(list(
+        state.set_default_options(kept(
+            state.get_default_options(),
             ordered
                 .iter()
                 .map(|id| SharedString::from(t(choice_title(id), None, None)))
@@ -611,63 +620,52 @@ impl Wizard {
     fn render_people(&self, state: &WizardState) {
         let ordered = self.ordered();
         let picks: Vec<&str> = ordered.iter().map(String::as_str).collect();
-        let asks: Vec<WizardAsk> = ordered
+        state.set_picked(!picks.is_empty());
+        let asks = picks
             .iter()
-            .filter(|id| PEOPLE_PRESETS.contains(&id.as_str()))
+            .filter(|id| PEOPLE_PRESETS.contains(id))
             .map(|id| {
-                let answer = match self.people.get(id).and_then(Value::as_str) {
-                    Some("none") => 0,
-                    _ => 1,
-                };
-                let legend = t(
-                    "At {type}",
-                    Some(&[("type", t(choice_title(id), None, None).to_lowercase())]),
-                    None,
-                ) + &t(", who is in your pictures?", None, None);
+                let title = t(choice_title(id), None, None);
                 WizardAsk {
-                    id: id.as_str().into(),
-                    legend: legend.into(),
-                    answer,
+                    id: (*id).into(),
+                    legend: t(
+                        "Who is in your pictures? {type}",
+                        Some(&[("type", title.clone())]),
+                        None,
+                    )
+                    .into(),
+                    title: title.into(),
+                    people: self.people.get(*id).and_then(Value::as_str) != Some("none"),
                 }
             })
             .collect();
-        state.set_asks(list(asks));
-        state.set_people_options(list(
-            PEOPLE_ANSWERS
-                .iter()
-                .map(|option| WizardOption {
-                    title: t(option.title, None, None).into(),
-                    hint: t(option.hint, None, None).into(),
-                })
-                .collect(),
-        ));
-        state.set_reads(list(
-            conrod_view::preset_policy::READ_KEYS
-                .iter()
-                .map(|key| {
-                    let where_it_helps = reader_applies(&picks, key, &self.people);
-                    let dead = !picks.is_empty() && where_it_helps.is_empty();
-                    let note = if picks.is_empty() {
-                        String::new()
-                    } else if dead {
-                        t("Nothing you shoot can use this", None, None)
-                    } else {
-                        let types: Vec<String> = where_it_helps
-                            .iter()
-                            .map(|id| t(choice_title(id), None, None).to_lowercase())
-                            .collect();
-                        t("For {types}", Some(&[("types", list_words(&types))]), None)
-                    };
-                    WizardRead {
-                        key: (*key).into(),
-                        label: t(read_label(key), None, None).into(),
-                        note: note.into(),
-                        checked: self.checked(key) && !dead,
-                        dead,
-                    }
-                })
-                .collect(),
-        ));
+        state.set_asks(kept_by(state.get_asks(), asks, |ask| ask.id.clone(), |_, _| {}));
+        let reads = conrod_view::preset_policy::READ_KEYS
+            .iter()
+            .map(|key| {
+                let at_work = reader_applies(&picks, key, &self.people);
+                let dead = at_work.is_empty();
+                let note = if dead {
+                    t("Nothing you shoot can use this", None, None)
+                } else if at_work.len() < picks.len() {
+                    let types: Vec<String> = at_work
+                        .iter()
+                        .map(|id| t(choice_title(id), None, None))
+                        .collect();
+                    t("Only for {types}", Some(&[("types", list_words(&types))]), None)
+                } else {
+                    String::new()
+                };
+                WizardRead {
+                    key: (*key).into(),
+                    label: t(read_label(key), None, None).into(),
+                    note: note.into(),
+                    checked: self.checked(key) && !dead,
+                    dead,
+                }
+            })
+            .collect();
+        state.set_reads(kept_by(state.get_reads(), reads, |read| read.key.clone(), |_, _| {}));
     }
 
     fn render_picky(&self, state: &WizardState) {
@@ -724,7 +722,8 @@ impl Wizard {
             .into(),
         );
         state.set_show_sizes(!facts.size_choices.is_empty());
-        state.set_sizes(list(
+        state.set_sizes(kept(
+            state.get_sizes(),
             facts
                 .size_choices
                 .iter()
@@ -921,9 +920,13 @@ impl Wizard {
                         sentence += ".";
                     }
                     sentence += " ";
+                    let level = strictness_stops()
+                        .iter()
+                        .find(|stop| stop.id == line.blur)
+                        .map_or(line.blur.as_str(), |stop| stop.name);
                     sentence += &t(
                         "Blur check: {level}.",
-                        Some(&[("level", t(&line.blur, None, None))]),
+                        Some(&[("level", t(level, None, None))]),
                         None,
                     );
                     WizardSummary {
@@ -981,15 +984,9 @@ fn load_settings(app: &App) {
         let Some(settings) = reply.get("settings") else {
             return;
         };
-        let Ok(settings) = serde_json::from_value::<Settings>(settings.clone()) else {
-            return;
-        };
-        WIZARD.with(|slot| {
-            if let Some(wizard) = slot.borrow_mut().as_mut() {
-                wizard.seed(settings);
-            }
-        });
-        render(app);
+        if let Ok(settings) = serde_json::from_value::<Settings>(settings.clone()) {
+            seed(app, settings);
+        }
     });
 }
 
@@ -1049,39 +1046,42 @@ fn ask_hardware(app: &App) {
     });
 }
 
-/// Next: another screen, or the save on the last one.
+/// Another screen, which is `to` of the one that is up.
+fn go(app: &App, to: impl FnOnce(&Wizard) -> usize) {
+    update(app, |wizard| {
+        if !wizard.saving {
+            wizard.step = to(wizard).min(WIZARD_STEPS.len() - 1);
+        }
+    });
+    maybe_ask_hardware(app);
+}
+
+/// Next: another screen, or the save on the last one. Who is around and what to
+/// read is only asked about shoots that were picked.
 fn advance(app: &App) {
     let last = WIZARD.with(|slot| {
-        let mut slot = slot.borrow_mut();
-        let Some(wizard) = slot.as_mut() else {
-            return true;
-        };
-        if wizard.saving {
-            return false;
-        }
-        let last = wizard.step == WIZARD_STEPS.len() - 1;
-        if !last {
-            wizard.step += 1;
-        }
-        last
+        slot.borrow()
+            .as_ref()
+            .is_none_or(|wizard| wizard.step == WIZARD_STEPS.len() - 1)
     });
     if last {
         save(app, false, false);
         return;
     }
-    render(app);
-    maybe_ask_hardware(app);
-}
-
-fn back(app: &App) {
-    update(app, |wizard| {
-        if !wizard.saving {
-            wizard.step = wizard.step.saturating_sub(1);
-        }
+    go(app, |wizard| match wizard.step {
+        0 if wizard.selected.is_empty() => 2,
+        step => step + 1,
     });
 }
 
-/// Escape: dismiss to Library for this session, saving nothing. Unlike
+fn back(app: &App) {
+    go(app, |wizard| match wizard.step {
+        2 if wizard.selected.is_empty() => 0,
+        step => step.saturating_sub(1),
+    });
+}
+
+/// Escape: put the sheet down for this session, saving nothing. Unlike
 /// Skip (which marks the stored profile done) and Finish (which saves the
 /// answers), an accidental Escape leaves completion unsaved, so the setup
 /// is offered again on the next launch. Start-up's `land` has already
@@ -1101,15 +1101,21 @@ fn dismiss(app: &App) {
     close(app, false);
 }
 
+/// The sheet goes down over the page it stood on, or over the AI models in
+/// Settings. The next time starts over.
 fn close(app: &App, to_settings: bool) {
-    update(app, |wizard| wizard.saving = false);
-    // The shell's sheet slot goes down, and the page behind it is where React
-    // left: Library, or Settings for the vision services.
     let shell = app.global::<crate::Shell>();
     shell.set_sheet_wizard(false);
     shell.set_sheet("".into());
-    let page = if to_settings { "settings" } else { "library" };
-    app.global::<AppState>().set_page(page.into());
+    update(app, |wizard| {
+        let settings = std::mem::take(&mut wizard.settings);
+        *wizard = Wizard::new(0);
+        wizard.seed(settings);
+    });
+    if to_settings {
+        shell.invoke_set_page("settings".into());
+        app.global::<SettingsState>().invoke_pick("photo-reading".into());
+    }
 }
 
 /// The last screen's one save: the profile, the pointers it changed, and the
@@ -1307,12 +1313,9 @@ fn wire(app: &App) {
 
     {
         let weak = app.as_weak();
-        state.on_pick_people(move |id, answer| {
+        state.on_pick_people(move |id, people| {
             let Some(app) = weak.upgrade() else { return };
-            let answer = match answer {
-                0 => "none",
-                _ => "around",
-            };
+            let answer = if people { "around" } else { "none" };
             update(&app, |wizard| {
                 wizard
                     .people
@@ -1391,14 +1394,17 @@ fn wire(app: &App) {
 
     {
         let weak = app.as_weak();
-        state.on_pick_language(move |index| {
+        state.on_opened(move || {
             let Some(app) = weak.upgrade() else { return };
-            let languages = wizard_language_options();
-            let Some(language) = languages.get(index.max(0) as usize) else {
-                return;
-            };
-            set_locale(language.code);
-            render(&app);
+            opened(&app);
+        });
+    }
+
+    {
+        let weak = app.as_weak();
+        state.on_step_picked(move |step| {
+            let Some(app) = weak.upgrade() else { return };
+            go(&app, |_| step.max(0) as usize);
         });
     }
 
@@ -1462,6 +1468,7 @@ fn list<T: Clone + 'static>(items: Vec<T>) -> ModelRc<T> {
 mod tests {
     use super::*;
     use crate::testing::window;
+    use crate::AppState;
     use slint::platform::{Key, PointerEventButton, WindowEvent};
     use slint::{LogicalPosition, LogicalSize};
 
@@ -1753,12 +1760,67 @@ mod tests {
         assert_eq!(step(&app), 0, "the original handlers still answer");
     }
 
+    /// The stages in the head go straight to their screen, both ways.
+    #[test]
+    fn a_stage_goes_to_its_screen() {
+        let app = wizard_at(0);
+        click(&app, "Track days");
+        click(&app, &wizard_step_name(3));
+        settle(&app);
+        assert_eq!(step(&app), 3);
+        click(&app, &wizard_step_name(1));
+        settle(&app);
+        assert_eq!(step(&app), 1);
+    }
+
+    /// Who is around and what to read is asked about the picks: with none the
+    /// second screen is passed over, and says so when it is pressed.
+    #[test]
+    fn with_no_picks_the_second_screen_is_passed_over() {
+        let app = wizard_at(0);
+        click(&app, "Skip this step");
+        settle(&app);
+        assert_eq!(step(&app), 2);
+        click(&app, "Back");
+        settle(&app);
+        assert_eq!(step(&app), 0);
+        click(&app, &wizard_step_name(1));
+        settle(&app);
+        assert!(at(&app, "Pick what you shoot first.").is_some());
+        assert!(at(&app, "Number plates").is_none());
+        click(&app, "What you shoot");
+        settle(&app);
+        assert_eq!(step(&app), 0);
+    }
+
+    /// The plate and its buttons stand in the same place on every screen.
+    #[test]
+    fn next_stays_where_it_is() {
+        let app = wizard_at(0);
+        click(&app, "Track days");
+        settle(&app);
+        let place = |app: &App, label: &str| {
+            let (at, size) = at(app, label).unwrap_or_else(|| panic!("{label} is up"));
+            (at.x + size.width, at.y)
+        };
+        let next = place(&app, "Next");
+        for to in 1..4 {
+            click(&app, "Next");
+            settle(&app);
+            assert_eq!(step(&app), to);
+            assert_eq!(place(&app, "Next"), next, "on screen {to}");
+        }
+    }
+
     /// Enter goes on; Escape dismisses the setup for this session (and
     /// closes the sheet) without saving completion. The engine-backed
     /// tests below pin that no `save_settings` leaves on this path.
     #[test]
     fn enter_advances_and_escape_dismisses() {
         let app = wizard_at(0);
+        app.global::<AppState>().set_page("settings".into());
+        click(&app, "Track days");
+        settle(&app);
         press(&app, Key::Return);
         settle(&app);
         assert_eq!(step(&app), 1, "Enter is Next");
@@ -1771,13 +1833,15 @@ mod tests {
         );
         assert_eq!(
             app.global::<AppState>().get_page(),
-            "library",
-            "and leaves for the library"
+            "settings",
+            "over the page it stood on"
         );
+        assert_eq!(step(&app), 0, "the next time starts over");
+        assert!(!chip_on(&app, "Track days"), "from what is saved");
     }
 
     /// Item 5: an accidental Escape must not permanently mark first-run
-    /// setup done. A real Escape key press dismisses to Library for this
+    /// setup done. A real Escape key press puts the sheet down for this
     /// session, sends no save at all, and a manual relaunch (the slots
     /// Settings and the Library overflow set directly) still opens the
     /// sheet — and Escape dismisses that showing too, still unsaved.
@@ -1792,11 +1856,6 @@ mod tests {
         assert!(
             !app.global::<crate::Shell>().get_sheet_wizard(),
             "Escape puts the sheet down"
-        );
-        assert_eq!(
-            app.global::<AppState>().get_page(),
-            "library",
-            "and dismisses to Library"
         );
         // Give any wrongly-sent save a chance to reach the recorder: had
         // Escape taken the Skip path, `save_settings` would be queued
@@ -1930,8 +1989,7 @@ mod tests {
         assert!(at(&app, "Finish").is_some(), "no picks: Finish");
         click(&app, "Finish");
         settle(&app);
-        assert!(app.global::<crate::Shell>().get_sheet_wizard() == false);
-        assert_eq!(app.global::<AppState>().get_page(), "library");
+        assert!(!app.global::<crate::Shell>().get_sheet_wizard());
     }
 
     /// A tick and a pick reach the summary: the last screen lists the shoot
@@ -1959,7 +2017,7 @@ mod tests {
             "one pick: the last screen saves"
         );
         assert!(
-            at(&app, "new imports").is_some(),
+            at(&app, "New imports start as this").is_some(),
             "the first line is the new-imports default"
         );
     }

@@ -82,7 +82,7 @@ pub static NAV: [Nav; 7] = [
     Nav {
         id: "general",
         label: "General",
-        hint: "Display, language, new albums and desktop",
+        hint: "Display, new albums and desktop",
         aliases: &["general", "new-imports", "display"],
     },
     Nav {
