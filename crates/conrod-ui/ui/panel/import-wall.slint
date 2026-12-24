@@ -10,8 +10,8 @@
 import { ChromeKeys, Keys } from "../globals.slint";
 import { ScrollBars, Theme } from "../theme.slint";
 import {
-    Button, ButtonKind, Checkbox, EmptyState, Icon, IconButton, Loading, ScrollPane,
-    Segmented, Select, Slider, TipArea,
+    Button, ButtonKind, Checkbox, EmptyState, IconButton, Loading, ScrollPane,
+    Segmented, Select, Slider, TickBox, TipArea,
 } from "../controls.slint";
 
 /// One photo on screen. It keeps its place in the list while the wall scrolls
@@ -116,35 +116,6 @@ export global ImportWallState {
     callback moved(int, int);
     callback jumped(bool);
     callback paged(int);
-}
-
-/// The box of a tick, for a control that takes the press itself.
-component TickBox inherits Rectangle {
-    in property <bool> ticked;
-    in property <bool> partly;
-    in property <bool> hot;
-    property <bool> on: root.ticked || root.partly;
-    width: 16px;
-    height: 16px;
-    border-radius: 3px;
-    background: root.on ? Theme.accent : root.hot ? Theme.hover : Theme.base;
-    border-width: 1px;
-    border-color: root.on ? Theme.accent : Theme.border-strong;
-    if root.ticked: Icon {
-        x: (parent.width - self.width) / 2;
-        y: (parent.height - self.height) / 2;
-        icon-size: 12px;
-        source: @image-url("../icons/check.svg");
-        tint: Theme.on-accent;
-    }
-    if root.partly: Rectangle {
-        x: (parent.width - self.width) / 2;
-        y: (parent.height - self.height) / 2;
-        width: 8px;
-        height: 2px;
-        border-radius: 1px;
-        background: Theme.on-accent;
-    }
 }
 
 component Tile inherits Rectangle {

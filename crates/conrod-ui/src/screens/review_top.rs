@@ -36,7 +36,7 @@ use crate::bridge::api::Api;
 use crate::bridge::exec::Exec;
 use crate::models::write_rows;
 use crate::prefs::Prefs;
-use crate::screens::programs;
+use crate::screens::{identifications, programs};
 use crate::EngineApi;
 use crate::{App, ReviewBodyState, ReviewMenuRow, ReviewStepSeg, ReviewTopState, Shell, Status};
 
@@ -1350,30 +1350,12 @@ impl ReviewCtl {
             "identified" => crate::open_sheet(app, "identifications"),
             "accept_all" => {
                 let ids = super::review::unaccepted(album);
-                let accepted = ids.len() as i64;
+                let work = ids.clone();
                 self.ask(
                     app,
                     id,
-                    move |api| {
-                        if !ids.is_empty() {
-                            api.accept_identifications(&ids)?;
-                        }
-                        api.seed_known(album)
-                    },
-                    move |app, _, _| {
-                        super::review::read_again();
-                        crate::toast(
-                            app,
-                            &tn(
-                                "{n} subject accepted. Export when you’re ready.",
-                                "{n} subjects accepted. Export when you’re ready.",
-                                accepted as f64,
-                                Some(&[("n", count(accepted))]),
-                                None,
-                            ),
-                            false,
-                        );
-                    },
+                    move |api| identifications::accept(api, album, &work),
+                    move |app, _, ()| identifications::accepted(app, album, ids),
                 );
             }
             "write" => crate::open_sheet(app, "export"),

@@ -26,7 +26,7 @@ use conrod_view::progress_words::drive_note;
 use conrod_view::types::{Job, PipelineStage, ScanProgress, WorkerLimits};
 
 use super::scan::{installed, send};
-use super::scan_pictures::{Pic, Pictures};
+use super::pictures::{Pic, Pictures};
 use crate::bridge::exec::Exec;
 use crate::models::write_rows;
 use crate::{App, ScanFigure, ScanNext, ScanRailState, ScanStep, ScanWorker};

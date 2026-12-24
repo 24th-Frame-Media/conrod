@@ -24,7 +24,7 @@ use conrod_view::scan_wall::{
 };
 use conrod_view::types::ScanProgress;
 
-use super::scan_pictures::{Pic, Pictures};
+use super::pictures::{Pic, Pictures};
 use crate::bridge::exec::Exec;
 use crate::{App, ScanBar, ScanBox, ScanCut, ScanShot, ScanTile, ScanWallState};
 

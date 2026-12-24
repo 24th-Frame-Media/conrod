@@ -669,6 +669,41 @@ export component Toggle inherits Rectangle {
     }
 }
 
+/// The box of a tick, for a control that takes the press itself.
+export component TickBox inherits Rectangle {
+    in property <bool> ticked;
+    /// A part of a group is on: a dash.
+    in property <bool> partly;
+    in property <bool> enabled: true;
+    in property <bool> hot;
+    /// The keys are on it.
+    in property <bool> ring;
+    property <bool> on: root.ticked || root.partly;
+    width: 16px;
+    height: 16px;
+    border-radius: 3px;
+    background: !root.enabled ? (root.on ? Theme.border-strong : Theme.base)
+        : root.on ? Theme.accent : root.hot ? Theme.hover : Theme.base;
+    border-width: root.ring ? 2px : 1px;
+    border-color: root.ring ? Theme.focus-ring : root.on ? Theme.accent : Theme.border-strong;
+    animate background { duration: Theme.quick; }
+    if root.ticked: Icon {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        icon-size: 12px;
+        source: @image-url("icons/check.svg");
+        tint: Theme.on-accent;
+    }
+    if root.partly: Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: 8px;
+        height: 2px;
+        border-radius: 1px;
+        background: Theme.on-accent;
+    }
+}
+
 /// A box and a name: ticked, empty, or part-selected. The whole row is the
 /// target, as a React label's is.
 export component Checkbox inherits Rectangle {
@@ -703,35 +738,14 @@ export component Checkbox inherits Rectangle {
     out property <length> preferred-w: 16px + (root.label == "" ? 0px : Theme.space-2 + lbl.preferred-width);
     min-width: 16px + Theme.space-2;
     preferred-width: root.preferred-w;
-    box := Rectangle {
+    TickBox {
         x: 0;
         y: (root.height - self.height) / 2;
-        width: 16px;
-        height: 16px;
-        border-radius: 3px;
-        background: !root.enabled
-            ? (root.checked || root.indeterminate ? Theme.border-strong : Theme.base)
-            : root.checked || root.indeterminate ? Theme.accent
-            : ta.has-hover ? Theme.hover : Theme.base;
-        border-width: fs.has-focus && Keys.rings ? 2px : 1px;
-        border-color: fs.has-focus && Keys.rings ? Theme.focus-ring
-            : root.checked || root.indeterminate ? Theme.accent : Theme.border-strong;
-        animate background { duration: Theme.quick; }
-        if root.checked && !root.indeterminate: Icon {
-            x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2;
-            icon-size: 12px;
-            source: @image-url("icons/check.svg");
-            tint: Theme.on-accent;
-        }
-        if root.indeterminate: Rectangle {
-            x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2;
-            width: 8px;
-            height: 2px;
-            border-radius: 1px;
-            background: Theme.on-accent;
-        }
+        enabled: root.enabled;
+        ticked: root.checked && !root.indeterminate;
+        partly: root.indeterminate;
+        hot: ta.has-hover;
+        ring: fs.has-focus && Keys.rings;
     }
     lbl := Text {
         accessible-role: none;

@@ -1951,43 +1951,29 @@ impl Desktop {
     }
 
     /// What the identify pass has read in this album: numbers, plates and the
-    /// vision model's attributes, newest work first. A light query for the
-    /// identifications list, not the whole review payload.
+    /// vision model's attributes. A light query for the identifications list,
+    /// not the whole review payload.
     fn identified(&self, job: i64) -> Result<Value> {
-        const CAP: i64 = 400;
         let db = lock(&self.reader);
-        let read = "COALESCE(d.number,'')<>'' OR COALESCE(d.plate,'')<>'' OR COALESCE(d.attributes,'') NOT IN ('','{}','null')";
-        let keep = "COALESCE(i.copy_of,0)=0";
-        let count = |extra: &str| -> Result<i64> {
-            let sql = format!(
-                "SELECT count(*) FROM detections d JOIN images i ON i.id=d.image_id WHERE i.job_id=?1 AND ({read}) AND {keep} {extra}"
-            );
-            let found = rows(&db, &sql, [job])?;
-            Ok(found
-                .first()
-                .and_then(Value::as_object)
-                .and_then(|obj| obj.values().next())
-                .and_then(Value::as_i64)
-                .unwrap_or(0))
-        };
-        let total = count("")?;
-        let unreviewed = count("AND COALESCE(d.reviewed,0)=0")?;
-        let sql = format!(
+        let rows = rows_compact(
+            &db,
             "SELECT d.id,d.image_id,d.cls,d.region_type,d.crop_path,d.number,d.plate,d.number_conf,d.plate_conf,
                     d.attributes,d.quality,d.reviewed,d.rejected,d.group_key,
                     i.path AS frame_path,i.thumb_path AS frame_thumb
              FROM detections d JOIN images i ON i.id=d.image_id
-             WHERE i.job_id=?1 AND ({read}) AND {keep}
+             WHERE i.job_id=?1 AND COALESCE(i.copy_of,0)=0
+               AND (COALESCE(d.number,'')<>'' OR COALESCE(d.plate,'')<>''
+                    OR COALESCE(d.attributes,'') NOT IN ('','{}','null'))
              ORDER BY COALESCE(d.reviewed,0) ASC,
                       (COALESCE(d.number,'')='' AND COALESCE(d.plate,'')='') ASC,
-                      d.image_id, d.id LIMIT {CAP}"
-        );
-        let rows = rows_compact(&db, &sql, [job])?;
+                      d.image_id, d.id",
+            [job],
+        )?;
+        let unreviewed = rows.iter().filter(|row| row["reviewed"].as_i64() != Some(1)).count();
         Ok(json!({
-            "rows": rows,
-            "total": total,
+            "total": rows.len(),
             "unreviewed": unreviewed,
-            "shown": CAP.min(total),
+            "rows": rows,
         }))
     }
 

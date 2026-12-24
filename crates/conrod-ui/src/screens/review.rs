@@ -2635,6 +2635,19 @@ impl ReviewCtl {
         }
     }
 
+    /// Take off every filter, and the search with them.
+    fn show_everything(&self, app: &App) {
+        self.rescope(|model| {
+            model.filters = Filters {
+                sort: model.filters.sort,
+                ..Filters::default()
+            }
+        });
+        let top = app.global::<ReviewTopState>();
+        top.set_search("".into());
+        top.invoke_search_edited("".into());
+    }
+
     /// Feed the wall as if it were new: nothing picked, every burst shut, the
     /// current photo or its burst's cover in view.
     fn start_over(&self) {
@@ -3481,6 +3494,19 @@ pub fn open_in_loupe(app: &App, id: i64) {
     app.global::<Shell>().invoke_set_review_view("loupe".into());
     app.global::<Shell>().set_review_view("loupe".into());
     viewers_shown(app);
+}
+
+/// Open the loupe on `photo`, with what was read on one of its subjects in the
+/// inspector. Where the filters hide the photo, they go.
+pub(super) fn open_subject(app: &App, photo: i64, subject: i64) {
+    if let Some(ctl) = live() {
+        let shown = ctl.model.borrow().visible().iter().any(|frame| frame.id == photo);
+        if !shown {
+            ctl.show_everything(app);
+        }
+    }
+    open_in_loupe(app, photo);
+    super::inspector::show_subject(app, subject);
 }
 
 /// A star pressed in compare: marked through the Review queue, so it is

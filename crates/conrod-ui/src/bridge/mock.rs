@@ -3007,12 +3007,14 @@ impl EngineApi for Mock {
                         .frames
                         .iter()
                         .find(|frame| get_i64(frame, "id") == get_i64(det, "image_id"));
+                    // Conrod is not sure of every sixth one.
+                    let conf = if rows.len() % 6 == 5 { (0.55, 0.4) } else { (0.9, 0.8) };
                     rows.push(json!({
                         "id": det["id"], "image_id": det["image_id"], "cls": det["cls"],
                         "region_type": det["region_type"], "crop_path": det["crop_path"],
                         "number": det["number"], "plate": det["plate"],
-                        "number_conf": if det["number"].as_str().is_some() { json!(0.9) } else { Value::Null },
-                        "plate_conf": if det["plate"].as_str().is_some() { json!(0.8) } else { Value::Null },
+                        "number_conf": det["number"].as_str().map(|_| conf.0),
+                        "plate_conf": det["plate"].as_str().map(|_| conf.1),
                         "attributes": det["attributes"],
                         "quality": det.get("quality").cloned().unwrap_or(Value::Null),
                         "reviewed": det.get("reviewed").cloned().unwrap_or(json!(0)),
@@ -3026,8 +3028,7 @@ impl EngineApi for Mock {
                     .iter()
                     .filter(|row| row["reviewed"].as_i64() != Some(1))
                     .count();
-                rows.truncate(400);
-                json!({ "rows": rows, "total": total, "unreviewed": unreviewed, "shown": total.min(400) })
+                json!({ "rows": rows, "total": total, "unreviewed": unreviewed })
             }
             "scan" => {
                 if a.get("jobId").is_none_or(Value::is_null) {
@@ -3958,7 +3959,6 @@ mod tests {
 
         let rows = call("identified", json!({ "jobId": 1 }));
         assert_eq!(rows["total"], json!(48));
-        assert_eq!(rows["shown"], json!(48));
         assert_eq!(rows["unreviewed"], json!(48));
         let rows = rows["rows"].as_array().expect("rows");
         assert_eq!(rows.len(), 48);

@@ -27,7 +27,7 @@ use conrod_view::scan_error::scan_failure_for;
 use conrod_view::scan_page::{again_header, failed_lines, header, notice, Act, Header, Notice};
 use conrod_view::types::{Job, ScanProgress, ScanStatus, Status, Task};
 
-use super::scan_pictures::Pictures;
+use super::pictures::Pictures;
 use super::scan_rail::Rail;
 use super::scan_wall::{Wall, Watch};
 use crate::bridge::exec::Exec;

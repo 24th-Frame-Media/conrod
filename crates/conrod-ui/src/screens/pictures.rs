@@ -1,17 +1,19 @@
-//! The Scan page's pictures: whole photos and subjects cut out of them, decoded
-//! off the window's thread and held only while a tile or a worker shows them.
+//! Pictures of whole photos and of subjects cut out of them, decoded off the
+//! window's thread and held only while something shows them.
 //!
-//! The wall and the list of steps share one [`Pictures`], so a photo a worker
-//! has in hand is there already when its result goes up.
+//! The Scan page's wall and its list of steps share one [`Pictures`], so a photo
+//! a worker has in hand is there already when its result goes up. A sheet with a
+//! long list has a [`ListPictures`].
 
 use std::cell::{OnceCell, RefCell};
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::{unbounded, Receiver, Sender};
-use slint::Image;
+use slint::{Image, Timer, TimerMode};
 
 use crate::color::monitor::MonitorProfile;
 use crate::color::ColorState;
@@ -29,6 +31,8 @@ const BUDGET: usize = 48 << 20;
 /// A file that could not be read may still be on its way to the disk.
 const TRIES: u32 = 3;
 const AGAIN: Duration = Duration::from_millis(700);
+/// How often a list looks for the pictures that are on their way to it.
+const DRAIN: Duration = Duration::from_millis(40);
 
 /// One picture, by the row it belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -188,6 +192,71 @@ impl Pictures {
     }
 }
 
+/// The pictures of a long list. The rows in view have theirs, and no others.
+#[derive(Default)]
+pub struct ListPictures {
+    pictures: Pictures,
+    view: RefCell<Range<usize>>,
+    drain: Timer,
+}
+
+impl ListPictures {
+    pub fn get(&self, pic: Pic) -> Option<Image> {
+        self.pictures.get(pic)
+    }
+
+    /// Give the rows of `view` their pictures, and take them from all others.
+    /// `files` names what a row shows: its picture, or the next one where the
+    /// file of that is not there. `put` hands a row what it has now. While some
+    /// are on their way `again` is called, which is to look once more.
+    pub fn look(
+        &self,
+        view: Range<usize>,
+        files: impl Fn(usize) -> Vec<(Pic, PathBuf)>,
+        put: impl Fn(usize, Option<Image>),
+        again: fn(),
+    ) {
+        self.pictures.drain();
+        let mut used = HashSet::new();
+        let mut coming = false;
+        for at in view.clone() {
+            let files = files(at);
+            used.extend(files.iter().map(|(pic, _)| *pic));
+            let next = files.iter().find(|(pic, _)| !self.pictures.given_up(*pic));
+            let picture = next.and_then(|(pic, file)| {
+                self.pictures.want(*pic, file);
+                self.pictures.get(*pic)
+            });
+            coming |= next.is_some() && picture.is_none();
+            put(at, picture);
+        }
+        for at in self.view.replace(view.clone()) {
+            if !view.contains(&at) {
+                put(at, None);
+            }
+        }
+        self.pictures.keep(&used);
+        if !coming {
+            self.drain.stop();
+        } else if !self.drain.running() {
+            self.drain.start(TimerMode::Repeated, DRAIN, again);
+        }
+    }
+
+    /// The list is gone: wait for nothing, and hold nothing.
+    pub fn rest(&self) {
+        self.drain.stop();
+        self.view.replace(0..0);
+        self.pictures.keep(&HashSet::new());
+    }
+
+    /// Whether pictures are on their way.
+    #[cfg(test)]
+    pub fn waiting(&self) -> bool {
+        self.drain.running()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -224,6 +293,53 @@ mod tests {
         pictures.keep(&HashSet::from([crop]));
         assert!(pictures.get(photo).is_none(), "nothing shows it");
         assert!(pictures.get(crop).is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_list_has_the_pictures_in_view_and_no_others() {
+        let _serial = test_serial();
+        crate::testing::backend();
+        let dir = std::env::temp_dir().join(format!("conrod-list-pictures-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("photo.jpg");
+        image::RgbImage::from_pixel(90, 60, image::Rgb([40, 180, 90]))
+            .save_with_format(&file, image::ImageFormat::Jpeg)
+            .unwrap();
+        let list = ListPictures::default();
+        let has = RefCell::new([false; 9]);
+        let look = |view: Range<usize>| {
+            list.look(
+                view,
+                // The fifth has no close-up: its photo stands in for it.
+                |at| match at {
+                    4 => vec![
+                        (Pic::Crop(4), dir.join("gone.jpg")),
+                        (Pic::Photo(4), file.clone()),
+                    ],
+                    at => vec![(Pic::Photo(at as i64), file.clone())],
+                },
+                |at, picture| has.borrow_mut()[at] = picture.is_some(),
+                || {},
+            );
+        };
+        let until = |view: Range<usize>| {
+            let end = Instant::now() + Duration::from_secs(20);
+            while !view.clone().all(|at| has.borrow()[at]) {
+                assert!(Instant::now() < end, "no pictures for {view:?}");
+                std::thread::sleep(Duration::from_millis(5));
+                look(view.clone());
+            }
+        };
+        look(0..5);
+        assert!(list.waiting());
+        until(0..5);
+        assert!(!list.waiting(), "all of them are here");
+        until(3..8);
+        assert_eq!(*has.borrow(), [false, false, false, true, true, true, true, true, false]);
+        assert!(list.get(Pic::Photo(0)).is_none(), "let go of");
+        look(0..0);
+        assert_eq!(*has.borrow(), [false; 9]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

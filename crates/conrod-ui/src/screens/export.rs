@@ -13,21 +13,18 @@
 //! and says how it went.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
-use std::ops::Range;
-use std::path::Path;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
 
 use conrod_view::engine_text::engine_text_str;
 use conrod_view::export::{outcome, readers, view_labels, Photo, Preview, View};
 use conrod_view::i18n::t;
 use conrod_view::types::Task;
 use serde_json::{json, Value};
-use slint::{ComponentHandle, Model, ModelRc, Timer, TimerMode, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
-use super::scan_pictures::{Pic, Pictures};
+use super::pictures::{ListPictures, Pic};
 use super::{programs, review_sheets, settings};
 use crate::bridge::adoption::Adoption;
 use crate::bridge::exec::Exec;
@@ -42,8 +39,6 @@ const ROW: f32 = 44.0;
 /// on either side for the wheel.
 const IN_VIEW: usize = 18;
 const BESIDE: usize = 6;
-/// How often the decoders are asked while a picture is on its way.
-const DRAIN: Duration = Duration::from_millis(40);
 
 thread_local! {
     /// The one Export sheet a window has, for the command pool's reply that
@@ -74,10 +69,7 @@ pub struct ExportCtl {
     /// The photo behind each row, by its place in the preview.
     shown: RefCell<Vec<usize>>,
     rows: Rc<VecModel<ExportRow>>,
-    pictures: Pictures,
-    /// The rows that may have a picture.
-    pictured: RefCell<Range<usize>>,
-    drain: Timer,
+    pictures: ListPictures,
     running: RefCell<Vec<Running>>,
 }
 
@@ -93,9 +85,7 @@ pub fn install(app: &App) -> Rc<ExportCtl> {
         preview: RefCell::default(),
         shown: RefCell::default(),
         rows: Rc::default(),
-        pictures: Pictures::default(),
-        pictured: RefCell::new(0..0),
-        drain: Timer::default(),
+        pictures: ListPictures::default(),
         running: RefCell::default(),
     });
     INSTALLED.with(|slot| *slot.borrow_mut() = Some(ctl.clone()));
@@ -192,12 +182,10 @@ impl ExportCtl {
     /// are not wanted any more.
     fn start_over(&self) {
         self.round.set(self.round.get() + 1);
-        self.drain.stop();
         *self.preview.borrow_mut() = Preview::default();
         self.shown.borrow_mut().clear();
         self.rows.set_vec(Vec::new());
-        *self.pictured.borrow_mut() = 0..0;
-        self.pictures.keep(&HashSet::new());
+        self.pictures.rest();
     }
 
     /// Have the engine say what an export would write, and with `compare` what
@@ -340,36 +328,20 @@ impl ExportCtl {
         let first = (-app.global::<ExportState>().get_list_y() / ROW).max(0.0) as usize;
         let view = first.saturating_sub(BESIDE).min(shown.len())
             ..(first + IN_VIEW + BESIDE).min(shown.len());
-        let mut used = HashSet::new();
-        let mut coming = false;
-        for at in view.clone() {
-            let photo = &preview.photos[shown[at]];
-            let Some(thumb) = photo.thumb.as_deref() else {
-                continue;
-            };
-            let pic = Pic::Photo(photo.id);
-            used.insert(pic);
-            self.pictures.want(pic, Path::new(thumb));
-            let picture = self.pictures.get(pic);
-            coming |= picture.is_none() && !self.pictures.given_up(pic);
-            self.picture(at, picture);
-        }
-        for at in self.pictured.replace(view.clone()) {
-            if !view.contains(&at) {
-                self.picture(at, None);
-            }
-        }
-        self.pictures.keep(&used);
-        if !coming {
-            self.drain.stop();
-        } else if !self.drain.running() {
-            self.drain.start(TimerMode::Repeated, DRAIN, || {
+        self.pictures.look(
+            view,
+            |at| {
+                let photo = &preview.photos[shown[at]];
+                let thumb = photo.thumb.as_ref().map(PathBuf::from);
+                thumb.map(|thumb| (Pic::Photo(photo.id), thumb)).into_iter().collect()
+            },
+            |at, picture| self.picture(at, picture),
+            || {
                 if let Some(ctl) = installed() {
-                    ctl.pictures.drain();
                     ctl.look();
                 }
-            });
-        }
+            },
+        );
     }
 
     fn picture(&self, at: usize, picture: Option<slint::Image>) {
@@ -449,6 +421,7 @@ mod tests {
     use crate::testing::window;
     use slint::platform::WindowEvent;
     use slint::LogicalPosition;
+    use std::time::{Duration, Instant};
 
     fn mock() -> Arc<dyn EngineApi> {
         crate::bridge::mock::Mock::new(None, "review")
@@ -584,7 +557,7 @@ mod tests {
         ctl.dismissed();
         assert_ne!(ctl.round.get(), round, "what comes now is another round's");
         assert!(files(&app).is_empty());
-        assert!(!ctl.drain.running());
+        assert!(!ctl.pictures.waiting());
     }
 
     #[test]
@@ -604,13 +577,12 @@ mod tests {
         ctl.landed(&app, true, Ok(preview));
         let state = app.global::<ExportState>();
         state.invoke_view_picked("all".into());
-        assert!(ctl.drain.running(), "the pictures are on their way");
+        assert!(ctl.pictures.waiting(), "the pictures are on their way");
         let has = |at: usize| state.get_rows().row_data(at).unwrap().has_picture;
         let wait = |at: usize| {
-            let until = std::time::Instant::now() + Duration::from_secs(20);
+            let until = Instant::now() + Duration::from_secs(20);
             while !has(at) {
-                assert!(std::time::Instant::now() < until, "no picture for row {at}");
-                ctl.pictures.drain();
+                assert!(Instant::now() < until, "no picture for row {at}");
                 ctl.look();
                 std::thread::sleep(Duration::from_millis(5));
             }
