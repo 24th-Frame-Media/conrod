@@ -366,6 +366,7 @@ component PeopleScreen inherits VerticalLayout {
                     label: ask.legend;
                     options: ["none", "around"];
                     labels: [@tr("Vehicles only"), @tr("With people")];
+                    width: 260px;
                     equal-width: true;
                     picks: false;
                     current: ask.people ? "around" : "none";

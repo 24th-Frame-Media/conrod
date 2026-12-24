@@ -1470,7 +1470,7 @@ mod tests {
     use crate::testing::window;
     use crate::AppState;
     use slint::platform::{Key, PointerEventButton, WindowEvent};
-    use slint::{LogicalPosition, LogicalSize};
+    use slint::{LogicalPosition, LogicalSize, Model};
 
     /// The wizard, shown, at `step`, with no engine behind it.
     fn wizard_at(step: usize) -> App {
@@ -1771,6 +1771,22 @@ mod tests {
         click(&app, &wizard_step_name(1));
         settle(&app);
         assert_eq!(step(&app), 1);
+    }
+
+    /// Both answers to "Who is in your pictures?" can be read and pressed.
+    #[test]
+    fn the_people_question_shows_both_answers() {
+        let app = wizard_at(0);
+        click(&app, "Drag racing");
+        click(&app, &wizard_step_name(1));
+        settle(&app);
+        for (answer, people) in [("Vehicles only", false), ("With people", true)] {
+            let (_, size) = at(&app, answer).unwrap_or_else(|| panic!("{answer} is up"));
+            assert!(size.width > 100.0, "{answer} is {} px wide", size.width);
+            click(&app, answer);
+            settle(&app);
+            assert_eq!(app.global::<WizardState>().get_asks().row_data(0).unwrap().people, people);
+        }
     }
 
     /// Who is around and what to read is asked about the picks: with none the
