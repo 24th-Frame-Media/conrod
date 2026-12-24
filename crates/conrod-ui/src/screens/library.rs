@@ -493,7 +493,7 @@ impl LibraryCtl {
     /// The height the wall shows its cards in: the page less its bar and the
     /// alert line.
     fn viewport_height(&self, state: &LibraryState) -> f64 {
-        let bar = if self.width.get() < 760.0 { 84.0 } else { 48.0 };
+        let bar = if self.width.get() < 760.0 { 88.0 } else { 48.0 };
         let alert = if state.get_alert().is_empty() { 0.0 } else { 30.0 };
         self.height.get() - bar - alert
     }
