@@ -51,7 +51,7 @@ component ShortcutColumn inherits VerticalLayout {
                 font-size: Theme.font-sm;
                 vertical-alignment: center;
                 horizontal-stretch: 1;
-                wrap: word-wrap;
+                overflow: elide;
             }
         }
     }
@@ -73,7 +73,7 @@ export component ShortcutsSheet inherits Rectangle {
             title: @tr("In the grid"),
             rows: [
                 { keys: ["←", "→", "↑", "↓"], what: @tr("Move between the cards") },
-                { keys: ["Enter"], what: @tr("Open the burst; a single photo opens in the loupe") },
+                { keys: ["Enter"], what: @tr("Open the burst, or the single photo") },
                 { keys: ["Space"], what: @tr("View it large in the loupe") },
                 { keys: ["Tab"], what: @tr("Next burst; with Shift, the one before") },
                 { keys: ["N"], what: @tr("Next one still to decide") },
@@ -85,7 +85,7 @@ export component ShortcutsSheet inherits Rectangle {
         {
             title: @tr("In an open burst"),
             rows: [
-                { keys: ["←", "→"], what: @tr("Photo before or after, and on into the next burst") },
+                { keys: ["←", "→"], what: @tr("Photo before or after, across bursts") },
                 { keys: ["Enter"], what: @tr("View the photo large") },
                 { keys: ["↑", "Esc"], what: @tr("Close the burst") },
                 { keys: ["↓"], what: @tr("Close it and go to the row below") },

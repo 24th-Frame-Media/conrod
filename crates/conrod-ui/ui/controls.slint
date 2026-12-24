@@ -4328,7 +4328,8 @@ export component Sheet inherits Rectangle {
                 padding: Theme.space-5;
                 padding-top: Theme.space-2;
                 spacing: Theme.space-2;
-                alignment: end;
+                alignment: root.confirm-text == "" && root.cancel-text == ""
+                    ? LayoutAlignment.start : LayoutAlignment.end;
                 if root.foot-note != "": Text {
                     vertical-alignment: center;
                     horizontal-stretch: 1;

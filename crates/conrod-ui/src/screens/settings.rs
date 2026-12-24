@@ -532,6 +532,9 @@ impl Controller {
                 }
                 let home = catalog::resolve_nav(catalog::nav_of_section(section.id, section.tab));
                 let mut card = self.card(section, Some(home.label));
+                // What was looked for does not hide in a fold.
+                card.advanced = false;
+                card.opened = true;
                 card.rows = ModelRc::new(VecModel::from(
                     matches
                         .iter()
@@ -1340,6 +1343,12 @@ mod tests {
         assert_eq!(cards.row_data(0).unwrap().title, "Keep or reject");
         assert!(at(&app, "Burst gap").is_some());
 
+        // A group that is folded on its own page shows what was found in it.
+        state.invoke_find_a_setting("overwrite".into());
+        let found = state.get_cards().row_data(0).unwrap();
+        assert_eq!(found.title, "Overwrite existing metadata");
+        assert!(found.opened && !found.advanced);
+        assert_eq!(found.rows.row_count(), 3);
         state.invoke_find_a_setting("zzzz".into());
         settle(&app);
         assert!(state.get_search_empty());
