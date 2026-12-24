@@ -20,7 +20,7 @@
 | What you see | What it means | What to do |
 |---|---|---|
 | Vision is off, reason **album** | The album switched it off | Turn it on for the album, or clear the override. |
-| Vision is off, reason **settings** | The global switch is off | Settings > Identification > **Use a vision model**. |
+| Vision is off, reason **settings** | The global switch is off | Settings > AI models > Photo helpers > **Reads subjects**. |
 | Vision is off, reason **no_service** | On, but no server is enabled | Add or enable a server. |
 | Vision is off, reason **lanes** | This shoot type has nothing to ask | Normal; plates and numbers may still run. |
 | **Vision model: Not set up** | No server added, or the switch is off | Add a server and switch it on. |
@@ -47,7 +47,7 @@
 
 | What you see | What it means | What to do |
 |---|---|---|
-| No **Plug-in Extras** menu | The plug-in is not installed, or Lightroom predates the install | Settings > Lightroom > **Install plug-in**, then restart Lightroom. |
+| No **Plug-in Extras** menu | The plug-in is not installed, or Lightroom predates the install | Settings > External > **Install plug-in**, then restart Lightroom. |
 | A package will not apply | Paths do not match, or the photos are in another catalog | Keep paths stable; check `%USERPROFILE%\.conrod\bridge\failed`. |
 | Flags did not come back | The package is still in `in\`, or belongs to another album | Import it against the right album. |
 | A photo was moved | Matching is by path | Re-export after the move. |
@@ -58,7 +58,7 @@
 |---|---|---|
 | My old album changed after the wizard | It should not: albums keep their own copy of defaults | Check the album's **Shoot settings**; clearing an override follows the type. |
 | I changed a global default and an album did not move | Expected | Global changes apply to new albums; changed an existing album explicitly. |
-| Disk filling up | Thumbnails, previews, and crops | Settings > System > cache: clear previews or orphaned files. |
+| Disk filling up | Thumbnails, previews, and crops | Settings > Advanced > Maintenance: **Clear unused cache** or **Clear previews**. |
 | I shared `settings.json` | Keys are stored unencrypted | Delete the provider keys on the provider's site. |
 
 If a problem is not listed, check the scan log and identify feed for the failing step: LOAD, CROP, READ, VISION, ENTRY LIST, or RESULT.

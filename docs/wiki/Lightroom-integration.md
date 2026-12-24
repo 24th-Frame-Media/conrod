@@ -10,11 +10,11 @@ The optional Conrod Bridge plug-in applies flags and labels in Lightroom and sen
 
 ## Optional: install the plug-in
 
-The bridge is **off by default**. Turn it on in Settings > **Lightroom** to copy the plug-in into Lightroom's Modules folder:
+The bridge is **off by default**. Press **Install plug-in** in **Settings > External** to copy the plug-in into Lightroom's Modules folder:
 
 `%APPDATA%\Adobe\Lightroom\Modules\ConrodBridge.lrplugin`
 
-- Settings > **Lightroom** shows whether the plug-in is installed, its version, and whether an update is available.
+- **Settings > External** shows whether the plug-in is installed, its version, and whether an update is available.
 - **Install plug-in** copies it now; **Remove plug-in** removes only Conrod's folder.
 - **Restart Lightroom Classic** after an install or update.
 - Conrod updates a stale plug-in on start only when the bridge is on. It never removes anything.

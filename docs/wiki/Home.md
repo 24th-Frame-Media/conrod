@@ -13,7 +13,7 @@ Conrod works without AI models. Detection, sharpness, bursts, and suggested keep
 - [How culling works](How-culling-works) — sharpness, the autofocus subject, background cars, bursts, moments.
 - [Identify](Identify) — vision services, OCR, race numbers, skip identify.
 - [Lightroom integration](Lightroom-integration) — stars/picks/labels in your files, the optional plug-in, folder layout, TO-IMPORT.
-- [Settings reference](Settings-reference) — the AI models card and per-album overrides.
+- [Settings reference](Settings-reference) — every tab, and what an album can set for itself.
 - [Recommended setups](Recommended-setups) — local, cloud, and mixed.
 - [Troubleshooting](Troubleshooting) — what the common messages mean.
 - [Roadmap](Roadmap) — what is built and what is planned.

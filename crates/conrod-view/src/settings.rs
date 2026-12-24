@@ -673,7 +673,7 @@ pub static FIELDS: [Field; 68] = [
         ),
         "px",
     ),
-    // Developer overrides. Shown only under System → Developer options.
+    // Developer overrides. Shown only under Advanced → Developer.
     field(
         "vlm_override_model",
         "Spotter model",

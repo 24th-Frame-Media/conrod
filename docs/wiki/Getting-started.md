@@ -52,7 +52,7 @@ On first run the wizard asks:
 - who is in your pictures, for each motorsport type;
 - whether moments should be spotted and whether they may lift ranking.
 
-Your answers become global defaults copied into each new album. Skipping the wizard changes no defaults and it will not open again automatically. Run it later from **Settings > Set up Conrod again**.
+Your answers become global defaults copied into each new album. Skipping the wizard changes no defaults and it will not open again automatically. Run it later from **Settings > About Conrod > Set up Conrod again**.
 
 ## 4. Your first scan
 
@@ -74,7 +74,7 @@ The album's [Scan page](Albums-and-scanning#the-scan-page) opens and fills with 
 
 ## 6. Optional: Lightroom
 
-Conrod writes stars, picks, and colour labels into your files. Lightroom reads them with **Read Metadata from File** or on import. To use the optional plug-in, turn on Settings > **Lightroom** > **Install the Conrod Bridge plug-in**, restart Lightroom Classic, then open **Library > Plug-in Extras**. See [Lightroom integration](Lightroom-integration).
+Conrod writes stars, picks, and colour labels into your files. Lightroom reads them with **Read Metadata from File** or on import. To use the optional plug-in, press **Install plug-in** in **Settings > External**, restart Lightroom Classic, then open **Library > Plug-in Extras**. See [Lightroom integration](Lightroom-integration).
 
 ## 7. Optional: a vision model
 
@@ -83,6 +83,6 @@ For make, model, colour, team, and stronger race-number reads, add a vision serv
 - **Ollama** on the same PC (`ollama pull qwen3-vl:8b-instruct-q4_K_M`, Conrod's local recommendation), or
 - **OpenRouter** or **OpenCode Go** with a key.
 
-Open **Settings > Identification > AI models**. The model guidance, costs, and privacy notes are in [AI models in Conrod](../user/ai-models.md).
+Open **Settings > AI models**. The model guidance, costs, and privacy notes are in [AI models in Conrod](../user/ai-models.md).
 
 Without a vision model, Conrod still finds cars, measures sharpness, groups bursts, suggests keepers, and reads plates and numbers with OCR.
