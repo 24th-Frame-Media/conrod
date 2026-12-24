@@ -3398,7 +3398,7 @@ fn shoot_stats(frames: usize) -> Value {
             { "value": 3, "count": round(frames as f64 * 0.4) },
             { "value": 5, "count": round(frames as f64 * 0.25) },
         ],
-        "taken_from": from, "taken_to": from + 6 * 3600,
+        "taken_from": from, "taken_to": from + 6 * 3600, "shooting_seconds": 6 * 3600,
         "catalog_match": {
             "matched": round(frames as f64 * 0.66), "compared": frames, "percent": 66,
         },

@@ -1,18 +1,14 @@
-//! The shoot statistics dialog's view model: tiles, gear lists, exposure
-//! buckets and quality segments.
+//! What the statistics of an album or of the whole library show: the figures on
+//! top, the sharpness of the subjects, and short lists of what was used.
 //!
-//! Port of `frontend/src/lib/shotStats.mjs`. Pure, so the reading decisions
-//! (shares, top-N tails, stacked percentages) are testable without a window;
-//! the dialog only lays the rows out.
+//! Every function takes the parsed engine payload and returns finished words, so
+//! the two sheets lay the same things out.
 
-use crate::i18n::{fmt_number, tx, utc_parts, MONTHS};
-use crate::shot::{
-    format_aperture, format_bytes, format_duration, format_focal, format_shutter, format_taken,
-    trim1,
-};
+use crate::i18n::{fmt_number, t, tx, utc_parts, MONTHS};
+use crate::shot::{format_aperture, format_bytes, format_focal, format_shutter};
 use crate::types::{ShootStats, StatName, StatValue};
 
-/// One hero or exposure tile.
+/// One figure: what it is, its value, and a line or two on it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StatsTile {
     pub key: String,
@@ -21,669 +17,363 @@ pub struct StatsTile {
     pub sub: Option<String>,
 }
 
-/// One camera or lens row; its share is 0..100 (`None` when the frame count is unknown).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct GearRow {
-    pub name: String,
-    pub count: i64,
-    pub count_label: String,
-    pub share: Option<i64>,
-    pub most_used: bool,
-}
-
-/// The visible gear rows plus how many smaller entries the layout hides.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct GearRows {
-    pub rows: Vec<GearRow>,
-    pub more: usize,
-}
-
-/// One value bucket: the readable label, its share of frames and its bar
-/// against the top value.
+/// One row of a list: its words, how often, and a bar against the longest.
 #[derive(Debug, Clone, PartialEq)]
-pub struct BucketRow {
-    pub value: f64,
+pub struct StatsRow {
     pub label: String,
-    pub count: i64,
-    pub count_label: String,
-    pub share: Option<i64>,
-    pub bar: Option<i64>,
+    pub count: String,
+    /// 0..1.
+    pub bar: f64,
 }
 
-/// A tone is the colour a segment takes.
+/// One list: its title, the ends of what was used (or how many rows are not
+/// shown), and the rows, longest first.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StatsList {
+    pub title: String,
+    pub note: String,
+    pub rows: Vec<StatsRow>,
+}
+
+/// How many rows a list shows.
+const ROWS: usize = 4;
+
+/// How a segment of the sharpness bar is coloured: "good", "warn" or "bad".
 pub type SegmentTone = &'static str;
 
-/// One stacked quality segment.
+/// One segment of the sharpness bar.
 #[derive(Debug, Clone, PartialEq)]
 pub struct QualitySegment {
-    pub key: String,
+    pub key: &'static str,
     pub label: String,
-    pub tone: String,
-    pub count: f64,
-    pub count_label: String,
-    pub percent: Option<i64>,
+    pub tone: SegmentTone,
+    pub count: String,
+    pub percent: i64,
 }
 
-/// One input part to a stacked bar.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct SegmentPart {
-    pub key: String,
-    pub label: Option<String>,
-    pub tone: Option<String>,
-    pub count: Option<f64>,
+fn number(value: i64) -> String {
+    fmt_number(value as f64)
 }
 
-/// The AF split: total misses and only the non-zero causes.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AfParts {
-    pub misses: i64,
-    pub misses_label: String,
-    pub items: Vec<AfItem>,
+/// A part of a whole as a whole percent; `None` when the whole is empty.
+pub fn share_percent(part: i64, whole: i64) -> Option<i64> {
+    (whole > 0)
+        .then(|| ((part.max(0) as f64 / whole as f64) * 100.0).round().min(100.0) as i64)
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AfItem {
-    pub key: String,
-    pub label: String,
-    pub count: i64,
-    pub count_label: String,
-}
-
-/// One small stat under the quality bar.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MiniStat {
-    pub key: String,
-    pub label: String,
-    pub value: String,
-}
-
-fn num(value: Option<f64>) -> Option<f64> {
-    value.filter(|value| value.is_finite())
-}
-
-/// A count as the reader expects it: 6912 -> "6,912".
-fn count(value: Option<f64>) -> Option<String> {
-    num(value).map(|value| fmt_number(value.round()))
-}
-
-/// A part of a whole as a whole percent, 0..100; `None` when the whole is unknown or empty.
-pub fn share_percent(part: Option<f64>, total: Option<f64>) -> Option<i64> {
-    let part = num(part)?;
-    let total = num(total)?;
-    if total <= 0.0 {
-        return None;
-    }
-    Some(((part.max(0.0) / total) * 100.0).round().min(100.0) as i64)
-}
-
-/// The average frame size in bytes; `None` without a positive frame count.
-pub fn average_bytes(size: Option<f64>, frames: Option<f64>) -> Option<i64> {
-    let size = num(size)?;
-    let frames = num(frames)?;
-    if size < 0.0 || frames <= 0.0 {
-        return None;
-    }
-    Some((size / frames).round() as i64)
-}
-
-/// Anything with a count the top-N list can sort.
-pub trait Counted {
-    fn count(&self) -> i64;
-}
-
-impl Counted for StatName {
-    fn count(&self) -> i64 {
-        self.count
+/// "45 min", "5 h 39 min", "41 h".
+pub fn shooting_time(seconds: Option<f64>) -> Option<String> {
+    let minutes = (seconds.filter(|seconds| seconds.is_finite())? / 60.0).round() as i64;
+    match (minutes / 60, minutes % 60) {
+        (0, 0) => None,
+        (0, minutes) => Some(format!("{minutes} min")),
+        (hours, minutes) if hours < 10 && minutes > 0 => Some(format!("{hours} h {minutes} min")),
+        (hours, minutes) => Some(format!("{} h", number(hours + i64::from(minutes >= 30)))),
     }
 }
 
-impl Counted for StatValue {
-    fn count(&self) -> i64 {
-        self.count
+/// When a shoot was: "11 Oct 2026" over "09:34–15:13", or "8–11 Oct 2026" when
+/// it took several days.
+pub fn taken_when(from: Option<f64>, to: Option<f64>) -> Option<String> {
+    let ends = |at: Option<f64>| utc_parts(at.filter(|at| at.is_finite() && *at > 0.0)?);
+    let (a, b) = (ends(from)?, ends(to)?);
+    let month = |month: u32| MONTHS[month as usize - 1];
+    Some(if (a.0, a.1, a.2) == (b.0, b.1, b.2) {
+        format!(
+            "{} {} {}\n{:02}:{:02}–{:02}:{:02}",
+            a.2, month(a.1), a.0, a.3, a.4, b.3, b.4
+        )
+    } else if (a.0, a.1) == (b.0, b.1) {
+        format!("{}–{} {} {}", a.2, b.2, month(b.1), b.0)
+    } else if a.0 == b.0 {
+        format!("{} {}–{} {} {}", a.2, month(a.1), b.2, month(b.1), b.0)
+    } else {
+        format!("{} {} {}–{} {} {}", a.2, month(a.1), a.0, b.2, month(b.1), b.0)
+    })
+}
+
+/// A photo's size on average; `None` without photos.
+fn average_bytes(size: Option<i64>, photos: i64) -> Option<f64> {
+    (photos > 0).then_some(size?.max(0) as f64 / photos as f64)
+}
+
+/// The lines under a figure, one below the other.
+fn sub(lines: impl IntoIterator<Item = Option<String>>) -> Option<String> {
+    let lines: Vec<String> = lines.into_iter().flatten().collect();
+    (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
+pub(crate) fn tile(key: &str, label: &str, value: String, sub: Option<String>) -> StatsTile {
+    StatsTile {
+        key: key.to_string(),
+        label: t(label, None, None),
+        value,
+        sub,
     }
 }
 
-/// A named row (camera or lens).
-pub trait Named {
-    fn name(&self) -> &str;
+/// "{count} hidden copies", when there are some.
+pub(crate) fn hidden_copies(count: Option<i64>) -> Option<String> {
+    Some(match count.filter(|count| *count > 0)? {
+        1 => t("1 hidden copy", None, None),
+        count => t("{count} hidden copies", Some(&[("count", number(count))]), None),
+    })
 }
 
-impl Named for StatName {
-    fn name(&self) -> &str {
-        &self.name
+/// "35% of photos".
+pub(crate) fn of_photos(count: i64, photos: i64) -> Option<String> {
+    let percent = share_percent(count, photos)?;
+    Some(t("{percent}% of photos", Some(&[("percent", percent.to_string())]), None))
+}
+
+/// The figures of an album.
+pub fn shoot_tiles(stats: &ShootStats) -> Vec<StatsTile> {
+    let photos = stats.frames.unwrap_or(0);
+    let mut tiles = Vec::new();
+    if photos > 0 {
+        let bursts = stats.bursts.filter(|bursts| *bursts > 0 && *bursts < photos);
+        let bursts = bursts.map(|bursts| match bursts {
+            1 => t("in 1 burst", None, None),
+            _ => t("in {count} bursts", Some(&[("count", number(bursts))]), None),
+        });
+        tiles.push(tile(
+            "photos",
+            "Photos",
+            number(photos),
+            sub([bursts, hidden_copies(stats.copies_hidden)]),
+        ));
     }
-}
-
-/// A valued row (one exposure bucket).
-pub trait Valued {
-    fn value(&self) -> Option<f64>;
-}
-
-impl Valued for StatValue {
-    fn value(&self) -> Option<f64> {
-        self.value
+    if let Some(size) = format_bytes(stats.size_bytes.map(|size| size as f64)) {
+        let one = format_bytes(average_bytes(stats.size_bytes, photos));
+        let one = one.map(|size| t("{size} a photo", Some(&[("size", size)]), None));
+        tiles.push(tile("size", "Size", size, one));
     }
+    if let Some(time) = shooting_time(stats.shooting_seconds) {
+        let when = taken_when(stats.taken_from, stats.taken_to);
+        tiles.push(tile("time", "Time shooting", time, when));
+    }
+    if let Some(keepers) = stats.keepers {
+        let rejected = stats.rejected.filter(|rejected| *rejected > 0);
+        let rejected =
+            rejected.map(|count| t("{count} rejected", Some(&[("count", number(count))]), None));
+        tiles.push(tile(
+            "keepers",
+            "Keepers",
+            number(keepers),
+            sub([of_photos(keepers, photos), rejected]),
+        ));
+    }
+    tiles.extend(lightroom_tile(stats));
+    tiles
 }
 
-/// The biggest `limit` entries by count, plus how many were left out.
-pub fn top_n<T: Counted>(items: &[T], limit: usize) -> (Vec<&T>, usize) {
-    let mut list: Vec<&T> = items.iter().filter(|item| item.count() > 0).collect();
-    list.sort_by(|a, b| b.count().cmp(&a.count()));
-    let rows: Vec<&T> = list.iter().take(limit).copied().collect();
-    let more = list.len() - rows.len();
+/// How many of the keepers Lightroom's flags agree with, once an import has
+/// read them.
+fn lightroom_tile(stats: &ShootStats) -> Option<StatsTile> {
+    let found = stats.catalog_match.as_ref()?;
+    let percent = share_percent(found.matched, found.compared)?;
+    Some(tile(
+        "lightroom",
+        "Picked in Lightroom",
+        format!("{percent}%"),
+        Some(t(
+            "{matched} of {compared} keepers",
+            Some(&[("matched", number(found.matched)), ("compared", number(found.compared))]),
+            None,
+        )),
+    ))
+}
+
+/// The biggest rows, longest first, and how many are left out.
+fn top<T>(items: &[T], count: impl Fn(&T) -> i64) -> (Vec<&T>, usize) {
+    let mut rows: Vec<&T> = items.iter().filter(|item| count(item) > 0).collect();
+    rows.sort_by_key(|item| std::cmp::Reverse(count(item)));
+    let more = rows.len().saturating_sub(ROWS);
+    rows.truncate(ROWS);
     (rows, more)
 }
 
-/// Positive parts of a whole as stacked segments, in the order given.
-pub fn stacked_segments(parts: Option<&[SegmentPart]>) -> Vec<QualitySegment> {
-    let list: Vec<&SegmentPart> = parts
-        .unwrap_or(&[])
-        .iter()
-        .filter(|part| part.count.is_some_and(|count| count > 0.0))
-        .collect();
-    let total: f64 = list.iter().filter_map(|part| part.count).sum();
-    list.iter()
-        .map(|part| {
-            let count = part.count.unwrap_or(0.0);
-            QualitySegment {
-                key: part.key.clone(),
-                label: part
-                    .label
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|label| !label.is_empty())
-                    .map(str::to_string)
-                    .unwrap_or_else(|| part.key.clone()),
-                tone: part.tone.clone().unwrap_or_else(|| "good".to_string()),
-                count,
-                count_label: fmt_number(count.round()),
-                percent: share_percent(Some(count), Some(total)),
-            }
-        })
-        .collect()
-}
-
-/// A shoot's ends as one compact line: "8 Oct 2025 · 09:12–15:51".
-pub fn taken_range(from: Option<f64>, to: Option<f64>) -> Option<String> {
-    let from = num(from)?;
-    let to = num(to)?;
-    if from <= 0.0 || to <= from {
-        return None;
-    }
-    let start = utc_parts(from)?;
-    let end = utc_parts(to)?;
-    let same_day = start.0 == end.0 && start.1 == end.1 && start.2 == end.2;
-    let same_year = start.0 == end.0;
-    let same_month = same_day || (same_year && start.1 == end.1);
-    let date = if same_day {
-        format!("{} {} {}", start.2, MONTHS[(start.1 - 1) as usize], start.0)
-    } else if same_month {
-        format!(
-            "{}–{} {} {}",
-            start.2,
-            end.2,
-            MONTHS[(start.1 - 1) as usize],
-            start.0
-        )
-    } else if same_year {
-        format!(
-            "{} {}–{} {} {}",
-            start.2,
-            MONTHS[(start.1 - 1) as usize],
-            end.2,
-            MONTHS[(end.1 - 1) as usize],
-            start.0
-        )
-    } else {
-        let start_text = format_taken(Some(from))?;
-        let end_text = format_taken(Some(to))?;
-        return Some(format!("{start_text} → {end_text}"));
-    };
-    Some(format!(
-        "{date} · {:02}:{:02}–{:02}:{:02}",
-        start.3, start.4, end.3, end.4
-    ))
-}
-
-/// The "Matched LR picks" tile, present only when an import filled `catalog_match`.
-pub fn catalog_tile(stats: Option<&ShootStats>) -> Option<StatsTile> {
-    let stats = stats?;
-    let matched = stats.catalog_match.as_ref()?;
-    let compared = num(Some(matched.compared as f64))?;
-    if compared <= 0.0 {
-        return None;
-    }
-    let percent = share_percent(Some(matched.matched as f64), Some(compared));
-    Some(StatsTile {
-        key: "catalog".to_string(),
-        label: tx("Matched LR picks").to_string(),
-        value: percent
-            .map(|percent| format!("{percent}%"))
-            .unwrap_or_else(|| "None".to_string()),
-        sub: Some(format!(
-            "{} / {}",
-            fmt_number(matched.matched as f64),
-            fmt_number(compared)
-        )),
-    })
-}
-
-/// The hero tiles: frames, size, duration and keepers, plus the catalog tile.
-pub fn shoot_tiles(stats: Option<&ShootStats>) -> Vec<StatsTile> {
-    let Some(stats) = stats else {
-        return Vec::new();
-    };
-    let mut tiles = Vec::new();
-    let frames = num(stats.frames.map(|frames| frames as f64));
-
-    if let Some(frames) = frames.filter(|frames| *frames > 0.0) {
-        let hidden = num(stats.copies_hidden.map(|hidden| hidden as f64));
-        tiles.push(StatsTile {
-            key: "frames".to_string(),
-            label: tx("Photos").to_string(),
-            value: count(Some(frames)).unwrap_or_default(),
-            sub: hidden
-                .filter(|hidden| *hidden > 0.0)
-                .and_then(|hidden| count(Some(hidden)))
-                .map(|hidden| format!("{hidden} hidden")),
-        });
-    }
-
-    if let Some(size) = format_bytes(stats.size_bytes.map(|size| size as f64)) {
-        let average = average_bytes(stats.size_bytes.map(|size| size as f64), frames);
-        tiles.push(StatsTile {
-            key: "size".to_string(),
-            label: tx("Size").to_string(),
-            value: size,
-            sub: average
-                .and_then(|average| format_bytes(Some(average as f64)))
-                .map(|average| format!("{average} average")),
-        });
-    }
-
-    let from = num(stats.taken_from);
-    let to = num(stats.taken_to);
-    if let (Some(from), Some(to)) = (from, to) {
-        if from > 0.0 && to > from {
-            tiles.push(StatsTile {
-                key: "duration".to_string(),
-                label: tx("Duration").to_string(),
-                value: format_duration(Some(to - from)).unwrap_or_default(),
-                sub: taken_range(Some(from), Some(to)),
-            });
-        }
-    }
-
-    if let Some(keepers) = stats.keepers {
-        let mut sub = Vec::new();
-        if let Some(rejected) = stats.rejected {
-            sub.push(format!("{} rejected", fmt_number(rejected as f64)));
-        }
-        if let Some(bursts) = stats.bursts.filter(|bursts| *bursts > 0) {
-            sub.push(format!("{} bursts", fmt_number(bursts as f64)));
-        }
-        tiles.push(StatsTile {
-            key: "keepers".to_string(),
-            label: tx("Keepers").to_string(),
-            value: count(Some(keepers as f64)).unwrap_or_default(),
-            sub: (!sub.is_empty()).then(|| sub.join(" · ")),
-        });
-    }
-
-    if let Some(catalog) = catalog_tile(Some(stats)) {
-        tiles.push(catalog);
-    }
-
-    tiles
-}
-
-/// One camera or lens row set; `more` is the tail the layout hides.
-fn gear_rows<T: Counted + Named>(
-    items: &[T],
-    most_used: Option<&str>,
-    total: Option<f64>,
-    limit: usize,
-) -> GearRows {
-    let (rows, more) = top_n(items, limit);
-    let most = most_used.map(str::trim).filter(|name| !name.is_empty());
-    GearRows {
+fn list(title: &str, note: String, rows: Vec<(String, i64)>) -> Option<StatsList> {
+    let most = rows.iter().map(|(_, count)| *count).max().filter(|most| *most > 0)?;
+    Some(StatsList {
+        title: t(title, None, None),
+        note,
         rows: rows
-            .iter()
-            .filter_map(|item| {
-                let name = item.name().trim();
-                if name.is_empty() {
-                    return None;
-                }
-                Some(GearRow {
-                    name: name.to_string(),
-                    count: item.count(),
-                    count_label: fmt_number(item.count() as f64),
-                    share: share_percent(Some(item.count() as f64), total),
-                    most_used: most == Some(name),
-                })
+            .into_iter()
+            .map(|(label, count)| StatsRow {
+                label,
+                count: number(count),
+                bar: count as f64 / most as f64,
             })
             .collect(),
-        more,
-    }
+    })
 }
 
-/// The camera rows, biggest first; usually one, but a shoot can span two bodies.
-pub fn camera_rows(stats: Option<&ShootStats>) -> Vec<GearRow> {
-    let Some(stats) = stats else {
-        return Vec::new();
+/// Cameras or lenses.
+fn names(title: &str, items: &[StatName]) -> Option<StatsList> {
+    let (rows, more) = top(items, |item| item.count);
+    let note = if more > 0 {
+        t("{count} more", Some(&[("count", number(more as i64))]), None)
+    } else {
+        String::new()
     };
-    let mut rows = gear_rows(
-        &stats.cameras,
-        stats.most_used.camera.as_deref(),
-        num(stats.frames.map(|frames| frames as f64)),
-        stats.cameras.len(),
-    )
-    .rows;
-    // The body's name, without the serial some files append to it.
-    for row in &mut rows {
-        row.name = crate::inspector::without_serial(&row.name);
-    }
-    rows
+    list(title, note, rows.iter().map(|item| (item.name.trim().to_string(), item.count)).collect())
 }
 
-/// The lens rows, biggest first, each with its share of the frames.
-pub fn lens_rows(stats: Option<&ShootStats>, limit: usize) -> GearRows {
-    let Some(stats) = stats else {
-        return GearRows::default();
+/// What one setting was put to, and its ends.
+fn values(
+    title: &str,
+    items: &[StatValue],
+    words: impl Fn(Option<f64>) -> Option<String>,
+) -> Option<StatsList> {
+    let (rows, _) = top(items, |item| item.count);
+    let used = || {
+        items
+            .iter()
+            .filter(|item| item.count > 0)
+            .filter_map(|item| item.value.filter(|value| value.is_finite() && *value > 0.0))
     };
-    gear_rows(
-        &stats.lenses,
-        stats.most_used.lens.as_deref(),
-        num(stats.frames.map(|frames| frames as f64)),
-        limit,
-    )
+    let note = match (used().reduce(f64::min), used().reduce(f64::max)) {
+        (Some(low), Some(high)) if low < high => ends(words(Some(low))?, &words(Some(high))?),
+        _ => String::new(),
+    };
+    let rows = rows
+        .iter()
+        .filter_map(|item| Some((words(item.value)?, item.count)))
+        .collect();
+    list(title, note, rows)
 }
 
-/// The most-used exposure values as tiles: aperture, shutter, ISO and focal length.
-pub fn exposure_tiles(stats: Option<&ShootStats>) -> Vec<StatsTile> {
-    fn push(tiles: &mut Vec<StatsTile>, key: &str, label: &str, value: Option<String>) {
-        if let Some(value) = value {
-            tiles.push(StatsTile {
-                key: key.to_string(),
-                label: label.to_string(),
-                value,
-                sub: None,
-            });
-        }
-    }
-    let used = stats
-        .map(|stats| &stats.most_used)
-        .cloned()
-        .unwrap_or_default();
-    let mut tiles = Vec::new();
-    push(
-        &mut tiles,
-        "aperture",
-        "Aperture",
-        format_aperture(used.f_number),
-    );
-    push(
-        &mut tiles,
-        "shutter",
-        "Shutter",
-        format_shutter(used.shutter),
-    );
-    push(
-        &mut tiles,
-        "iso",
-        "ISO",
-        used.iso.map(|iso| fmt_number(iso.round())),
-    );
-    push(
-        &mut tiles,
-        "focal",
-        "Focal length",
-        format_focal(used.focal_length),
-    );
-    tiles
+/// "100–4,000", "ƒ/1.8–ƒ/11", "18–600 mm": a unit both have is said once.
+fn ends(low: String, high: &str) -> String {
+    let unit = high.find(' ').map_or("", |at| &high[at..]);
+    format!("{}–{high}", low.strip_suffix(unit).unwrap_or(&low))
 }
 
-/// The top values of one bucket as labelled rows with a share bar each.
-pub fn bucket_rows<T: Counted + Valued>(
-    items: &[T],
-    format: impl Fn(Option<f64>) -> Option<String>,
-    total: Option<f64>,
-    limit: usize,
-) -> Vec<BucketRow> {
-    let (rows, _) = top_n(items, limit);
-    let top = rows.first().map(|row| row.count() as f64);
-    rows.iter()
-        .filter_map(|item| {
-            let value = item.value().filter(|value| value.is_finite())?;
-            let label = format(Some(value))?;
-            Some(BucketRow {
-                value,
-                label,
-                count: item.count(),
-                count_label: fmt_number(item.count() as f64),
-                share: share_percent(Some(item.count() as f64), total),
-                bar: share_percent(Some(item.count() as f64), top),
-            })
+/// The cameras by the name of the body, without the serial number some files
+/// add, unless it is what tells two of them apart.
+pub(crate) fn cameras(items: &[StatName]) -> Vec<StatName> {
+    let short: Vec<String> =
+        items.iter().map(|item| crate::inspector::without_serial(item.name.trim())).collect();
+    items
+        .iter()
+        .zip(&short)
+        .filter(|(item, _)| item.count > 0)
+        .map(|(item, name)| StatName {
+            name: if short.iter().filter(|other| *other == name).count() > 1 {
+                item.name.trim().to_string()
+            } else {
+                name.clone()
+            },
+            count: item.count,
         })
         .collect()
 }
 
-/// "100–6,400" across a bucket list's values, or the one value they all share.
-pub fn range_chip<T: Valued>(items: &[T], format: impl Fn(f64) -> String) -> Option<String> {
-    let mut values: Vec<f64> = items
-        .iter()
-        .filter_map(Valued::value)
-        .filter(|value| value.is_finite() && *value > 0.0)
-        .collect();
-    values.sort_by(|a, b| a.total_cmp(b));
-    values.dedup_by(|a, b| a == b);
-    if values.is_empty() {
-        return None;
+/// What the sheet is about: the album or how many of them, and the camera when
+/// there was one.
+pub fn lede(about: &str, stats: &ShootStats) -> String {
+    match cameras(&stats.cameras).as_slice() {
+        [only] => format!("{about} · {}", only.name),
+        _ => about.to_string(),
     }
-    if values.len() == 1 {
-        return Some(format(values[0]));
-    }
-    Some(format!(
-        "{}–{}",
-        format(values[0]),
-        format(values[values.len() - 1])
-    ))
 }
 
-/// The small muted chips under the exposure rows: "ISO 100–6,400", "100–400 mm".
-pub fn exposure_chips(stats: Option<&ShootStats>) -> Vec<String> {
-    let Some(stats) = stats else {
-        return Vec::new();
-    };
-    let mut chips = Vec::new();
-    if let Some(iso) = range_chip(&stats.isos, |value| fmt_number(value.round())) {
-        chips.push(format!("ISO {iso}"));
-    }
-    if let Some(focal) = range_chip(&stats.focal_lengths, trim1) {
-        chips.push(format!("{focal} mm"));
-    }
-    chips
-}
-
-/// Sharp, soft and blurred subjects as stacked segments, biggest story first.
-pub fn quality_parts(stats: Option<&ShootStats>) -> Vec<QualitySegment> {
-    let stats = stats.cloned().unwrap_or_default();
-    stacked_segments(Some(&[
-        SegmentPart {
-            key: "sharp".to_string(),
-            label: Some(tx("Sharp").to_string()),
-            tone: Some("good".to_string()),
-            count: stats.sharp.map(|count| count as f64),
-        },
-        SegmentPart {
-            key: "soft".to_string(),
-            label: Some(tx("Soft").to_string()),
-            tone: Some("warn".to_string()),
-            count: stats.soft.map(|count| count as f64),
-        },
-        SegmentPart {
-            key: "blurred".to_string(),
-            label: Some(tx("Blurred").to_string()),
-            tone: Some("bad".to_string()),
-            count: stats.blurred.map(|count| count as f64),
-        },
-    ]))
-}
-
-/// The AF misses split the way the detector records them; `None` without an AF pass.
-pub fn af_parts(stats: Option<&ShootStats>) -> Option<AfParts> {
-    let af = stats?.af.as_ref()?;
-    if af.frames <= 0 {
-        return None;
-    }
-    let items: Vec<AfItem> = [
-        ("off", tx("off subject"), af.off_subject),
-        ("no-subject", tx("no subject"), af.no_subject),
-        ("missing", tx("no AF"), af.missing),
-        ("soft", tx("soft"), af.soft),
+/// What the camera's focus point and the panning say about the photos.
+fn focus(stats: &ShootStats) -> Option<StatsList> {
+    let af = stats.af.clone().unwrap_or_default();
+    let mut rows: Vec<(String, i64)> = [
+        ("Panning shots", stats.pans.unwrap_or(0)),
+        ("Focus point beside the subject", af.off_subject),
+        ("No subject found", af.no_subject),
+        ("Soft where the camera focused", af.soft),
+        ("No focus point in the file", af.missing),
     ]
     .into_iter()
-    .filter(|(_, _, count)| *count > 0)
-    .map(|(key, label, count)| AfItem {
-        key: key.to_string(),
-        label: label.to_string(),
-        count,
-        count_label: fmt_number(count as f64),
-    })
+    .filter(|(_, count)| *count > 0)
+    .map(|(words, count)| (t(words, None, None), count))
     .collect();
-    let misses = af.missing + af.off_subject + af.no_subject;
-    Some(AfParts {
-        misses,
-        misses_label: fmt_number(misses as f64),
-        items,
-    })
+    rows.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
+    list("Focus", String::new(), rows)
 }
 
-/// Pans, bursts and AF misses as small stats under the quality bar.
-pub fn shoot_mini_stats(stats: Option<&ShootStats>) -> Vec<MiniStat> {
-    let Some(stats) = stats else {
-        return Vec::new();
-    };
-    let mut items = Vec::new();
-    if let Some(pans) = stats.pans.filter(|pans| *pans > 0) {
-        items.push(MiniStat {
-            key: "pans".to_string(),
-            label: tx("Pans").to_string(),
-            value: fmt_number(pans as f64),
-        });
+/// The lists, in reading order. One camera needs none: [`lede`] names it.
+pub fn lists(stats: &ShootStats) -> Vec<StatsList> {
+    let cameras = cameras(&stats.cameras);
+    [
+        (cameras.len() > 1).then(|| names("Cameras", &cameras)).flatten(),
+        names("Lenses", &stats.lenses),
+        values("Focal length", &stats.focal_lengths, format_focal),
+        values("Aperture", &stats.f_numbers, format_aperture),
+        values("Shutter speed", &stats.shutters, format_shutter),
+        values("ISO", &stats.isos, |iso| Some(number(iso?.round() as i64))),
+        focus(stats),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+/// The subjects somebody or something measured the sharpness of.
+pub(crate) fn measured(stats: &ShootStats) -> i64 {
+    [stats.sharp, stats.soft, stats.blurred].iter().flatten().map(|count| count.max(&0)).sum()
+}
+
+/// The sharpness bar: how many subjects are sharp, soft and blurred.
+pub fn sharpness(stats: &ShootStats) -> Vec<QualitySegment> {
+    let all = measured(stats);
+    [
+        ("sharp", tx("Sharp"), "good", stats.sharp),
+        ("soft", tx("Soft"), "warn", stats.soft),
+        ("blurred", tx("Blurred"), "bad", stats.blurred),
+    ]
+    .into_iter()
+    .filter_map(|(key, label, tone, count)| {
+        let count = count.filter(|count| *count > 0)?;
+        Some(QualitySegment {
+            key,
+            label: label.to_string(),
+            tone,
+            count: number(count),
+            percent: share_percent(count, all)?,
+        })
+    })
+    .collect()
+}
+
+/// What the bar is a share of.
+pub fn sharpness_note(stats: &ShootStats) -> String {
+    match measured(stats) {
+        0 => String::new(),
+        1 => t("1 subject", None, None),
+        count => t("{count} subjects", Some(&[("count", number(count))]), None),
     }
-    if let Some(bursts) = stats.bursts.filter(|bursts| *bursts > 0) {
-        items.push(MiniStat {
-            key: "bursts".to_string(),
-            label: tx("Bursts").to_string(),
-            value: fmt_number(bursts as f64),
-        });
-    }
-    if let Some(af) = af_parts(Some(stats)) {
-        if af.misses > 0 {
-            items.push(MiniStat {
-                key: "af-misses".to_string(),
-                label: tx("AF misses").to_string(),
-                value: af.misses_label,
-            });
-        }
-    }
-    items
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::i18n::__reset_for_tests;
-    use crate::shot::{format_aperture, format_bytes, format_shutter};
-    use crate::types::AfCounts;
+    use crate::types::{AfCounts, CatalogMatch};
+
+    fn name(name: &str, count: i64) -> StatName {
+        StatName { name: name.to_string(), count }
+    }
+
+    fn value(value: f64, count: i64) -> StatValue {
+        StatValue { value: Some(value), count }
+    }
 
     fn stats() -> ShootStats {
         ShootStats {
             frames: Some(6912),
-            copies_hidden: Some(2437),
-            size_bytes: Some((24.3 * 1024.0f64.powi(2)).round() as i64),
-            backfilled: Some(0),
-            cameras: vec![
-                StatName {
-                    name: "Canon EOS R7".to_string(),
-                    count: 5000,
-                },
-                StatName {
-                    name: "Canon EOS R5".to_string(),
-                    count: 1000,
-                },
-                StatName {
-                    name: "Canon EOS 5D".to_string(),
-                    count: 600,
-                },
-                StatName {
-                    name: "Canon EOS M50".to_string(),
-                    count: 312,
-                },
-            ],
-            lenses: vec![
-                StatName {
-                    name: "EF100-400mm".to_string(),
-                    count: 5000,
-                },
-                StatName {
-                    name: "RF24-70mm".to_string(),
-                    count: 1912,
-                },
-            ],
-            most_used: crate::types::MostUsed {
-                camera: Some("Canon EOS R7".to_string()),
-                lens: Some("EF100-400mm".to_string()),
-                f_number: Some(5.6),
-                shutter: Some(0.001),
-                iso: Some(400.0),
-                focal_length: Some(400.0),
-            },
-            f_numbers: vec![
-                StatValue {
-                    value: Some(5.6),
-                    count: 3120,
-                },
-                StatValue {
-                    value: Some(4.0),
-                    count: 2010,
-                },
-            ],
-            shutters: vec![
-                StatValue {
-                    value: Some(0.001),
-                    count: 2400,
-                },
-                StatValue {
-                    value: Some(0.00125),
-                    count: 1200,
-                },
-            ],
-            isos: vec![
-                StatValue {
-                    value: Some(100.0),
-                    count: 3000,
-                },
-                StatValue {
-                    value: Some(6400.0),
-                    count: 900,
-                },
-                StatValue {
-                    value: Some(400.0),
-                    count: 3012,
-                },
-            ],
-            focal_lengths: vec![
-                StatValue {
-                    value: Some(100.0),
-                    count: 1000,
-                },
-                StatValue {
-                    value: Some(400.0),
-                    count: 5000,
-                },
-            ],
+            size_bytes: Some(6912 * 20 * 1024 * 1024),
+            cameras: vec![name("Canon EOS R7", 6912)],
+            lenses: vec![name("RF24-70mm", 1912), name("EF100-400mm", 5000)],
+            f_numbers: vec![value(5.6, 3120), value(4.0, 2010)],
+            shutters: vec![value(0.001, 2400), value(0.00125, 1200), value(0.05, 12)],
+            isos: vec![value(100.0, 3000), value(6400.0, 900), value(400.0, 3012)],
+            focal_lengths: vec![value(100.0, 1000), value(400.0, 5000)],
             pans: Some(12),
             bursts: Some(824),
             blurred: Some(246),
@@ -698,543 +388,171 @@ mod tests {
             }),
             keepers: Some(1023),
             rejected: Some(123),
-            stars: vec![
-                StatValue {
-                    value: Some(0.0),
-                    count: 500,
-                },
-                StatValue {
-                    value: Some(3.0),
-                    count: 120,
-                },
-            ],
             taken_from: Some(1_759_914_720.0),
-            taken_to: Some(1_759_921_920.0),
+            taken_to: Some(1_759_938_660.0),
+            shooting_seconds: Some(23_940.0),
             ..ShootStats::default()
         }
     }
 
-    #[test]
-    fn a_share_is_a_whole_percent_of_the_frames_and_nothing_when_the_whole_is_empty() {
-        __reset_for_tests();
-        assert_eq!(share_percent(Some(3150.0), Some(6912.0)), Some(46));
-        assert_eq!(share_percent(Some(0.0), Some(6912.0)), Some(0));
-        assert_eq!(share_percent(Some(9000.0), Some(6912.0)), Some(100));
-        assert_eq!(share_percent(Some(-2.0), Some(6912.0)), Some(0));
-        assert_eq!(share_percent(Some(10.0), Some(0.0)), None);
-        assert_eq!(share_percent(None, Some(6912.0)), None);
-        assert_eq!(share_percent(Some(10.0), None), None);
+    fn named<'a>(lists: &'a [StatsList], title: &str) -> &'a StatsList {
+        lists.iter().find(|list| list.title == title).unwrap()
+    }
+
+    fn labels(list: &StatsList) -> Vec<&str> {
+        list.rows.iter().map(|row| row.label.as_str()).collect()
     }
 
     #[test]
-    fn the_average_frame_size_is_the_album_bytes_over_its_frames() {
-        __reset_for_tests();
-        assert_eq!(
-            average_bytes(Some(24.0 * 1024.0 * 1024.0), Some(24.0)),
-            Some(1_048_576)
-        );
-        let stats = stats();
-        assert_eq!(
-            average_bytes(
-                stats.size_bytes.map(|size| size as f64),
-                stats.frames.map(|frames| frames as f64)
-            ),
-            Some((stats.size_bytes.unwrap() as f64 / stats.frames.unwrap() as f64).round() as i64)
-        );
-        assert_eq!(average_bytes(Some(1024.0), Some(0.0)), None);
-        assert_eq!(average_bytes(Some(-1.0), Some(10.0)), None);
-        assert_eq!(average_bytes(None, Some(10.0)), None);
+    fn a_share_is_a_whole_percent_and_nothing_when_the_whole_is_empty() {
+        assert_eq!(share_percent(3150, 6912), Some(46));
+        assert_eq!(share_percent(9000, 6912), Some(100));
+        assert_eq!(share_percent(-2, 6912), Some(0));
+        assert_eq!(share_percent(10, 0), None);
     }
 
     #[test]
-    fn the_top_entries_are_sorted_by_count_with_the_tail_measured_not_shown() {
-        __reset_for_tests();
-        let stats = stats();
-        let (rows, more) = top_n(&stats.cameras, 2);
-        assert_eq!(
-            rows.iter().map(|row| row.name.as_str()).collect::<Vec<_>>(),
-            ["Canon EOS R7", "Canon EOS R5"]
-        );
-        assert_eq!(more, 2);
-        assert_eq!(top_n(&stats.cameras, 10).1, 0);
-        let shuffled = [
-            StatName {
-                name: "b".to_string(),
-                count: 2,
-            },
-            StatName {
-                name: "none".to_string(),
-                count: 0,
-            },
-            StatName {
-                name: "a".to_string(),
-                count: 9,
-            },
-        ];
-        assert_eq!(
-            top_n(&shuffled, 2)
-                .0
-                .iter()
-                .map(|row| row.name.as_str())
-                .collect::<Vec<_>>(),
-            ["a", "b"]
-        );
+    fn a_time_is_short_enough_for_a_figure() {
+        for (seconds, words) in [
+            (45.0 * 60.0, "45 min"),
+            (3600.0, "1 h"),
+            (20_340.0, "5 h 39 min"),
+            (39_000.0, "11 h"),
+            (147_000.0, "41 h"),
+        ] {
+            assert_eq!(shooting_time(Some(seconds)).as_deref(), Some(words));
+        }
+        assert_eq!(shooting_time(Some(0.0)), None);
+        assert_eq!(shooting_time(None), None);
     }
 
     #[test]
-    fn stacked_parts_drop_the_zeros_and_read_as_whole_percentages_of_what_is_left() {
-        __reset_for_tests();
-        let segments = stacked_segments(Some(&[
-            SegmentPart {
-                key: "sharp".to_string(),
-                label: Some("Sharp".to_string()),
-                tone: Some("good".to_string()),
-                count: Some(100.0),
-            },
-            SegmentPart {
-                key: "soft".to_string(),
-                label: Some("Soft".to_string()),
-                tone: Some("warn".to_string()),
-                count: Some(50.0),
-            },
-            SegmentPart {
-                key: "blurred".to_string(),
-                label: Some("Blurred".to_string()),
-                tone: Some("bad".to_string()),
-                count: Some(0.0),
-            },
-        ]));
-        assert_eq!(
-            segments
-                .iter()
-                .map(|segment| segment.key.as_str())
-                .collect::<Vec<_>>(),
-            ["sharp", "soft"]
-        );
-        assert_eq!(
-            segments
-                .iter()
-                .map(|segment| segment.percent)
-                .collect::<Vec<_>>(),
-            [Some(67), Some(33)]
-        );
-        assert_eq!(segments[0].count_label, "100");
-        assert!(stacked_segments(None).is_empty());
+    fn one_day_has_its_hours_and_several_have_their_dates() {
+        let day = 86_400.0;
+        let at = 1_759_914_720.0;
+        let when = |to: f64| taken_when(Some(at), Some(to)).unwrap();
+        assert_eq!(when(1_759_938_660.0), "8 Oct 2025\n09:12–15:51");
+        assert_eq!(when(at + 3.0 * day), "8–11 Oct 2025");
+        assert_eq!(when(at + 30.0 * day), "8 Oct–7 Nov 2025");
+        assert_eq!(when(at + 100.0 * day), "8 Oct 2025–16 Jan 2026");
+        assert_eq!(taken_when(None, Some(at)), None);
     }
 
     #[test]
-    fn the_hero_tiles_carry_the_numbers_and_their_one_line_subs() {
+    fn an_album_has_its_figures_with_a_line_on_each() {
         __reset_for_tests();
-        let stats = stats();
-        let tiles = shoot_tiles(Some(&stats));
+        let tiles = shoot_tiles(&stats());
+        let row: Vec<(&str, &str, &str)> = tiles
+            .iter()
+            .map(|tile| {
+                (tile.label.as_str(), tile.value.as_str(), tile.sub.as_deref().unwrap_or(""))
+            })
+            .collect();
         assert_eq!(
-            tiles
-                .iter()
-                .map(|tile| tile.label.as_str())
-                .collect::<Vec<_>>(),
-            ["Photos", "Size", "Duration", "Keepers"]
-        );
-        assert_eq!(tiles[0].value, "6,912");
-        assert_eq!(tiles[0].sub.as_deref(), Some("2,437 hidden"));
-        assert_eq!(tiles[1].value, "24.3 MB");
-        assert_eq!(
-            tiles[1].sub,
-            Some(format!(
-                "{} average",
-                format_bytes(Some(
-                    (stats.size_bytes.unwrap() as f64 / stats.frames.unwrap() as f64).round()
-                ))
-                .unwrap()
-            ))
-        );
-        assert_eq!(tiles[2].value, "2 h");
-        let sub = tiles[2].sub.as_deref().unwrap();
-        assert!(sub.contains("· "));
-        assert!(sub.contains('–'));
-        assert_eq!(tiles[3].value, "1,023");
-        assert_eq!(tiles[3].sub.as_deref(), Some("123 rejected · 824 bursts"));
-        assert!(shoot_tiles(None).is_empty());
-        assert_eq!(
-            shoot_tiles(Some(&ShootStats {
-                frames: Some(4),
-                copies_hidden: Some(0),
-                ..ShootStats::default()
-            }))[0]
-                .sub,
-            None
-        );
-    }
-
-    #[test]
-    fn the_catalog_tile_appears_only_when_a_catalog_import_filled_catalog_match() {
-        __reset_for_tests();
-        let stats = stats();
-        assert!(catalog_tile(Some(&stats)).is_none());
-        assert_eq!(
-            shoot_tiles(Some(&stats))
-                .iter()
-                .map(|tile| tile.key.as_str())
-                .collect::<Vec<_>>(),
-            ["frames", "size", "duration", "keepers"]
-        );
-        let with_catalog = ShootStats {
-            catalog_match: Some(crate::types::CatalogMatch {
-                matched: 52,
-                compared: 72,
-                percent: Some(72.0),
-            }),
-            ..stats
-        };
-        let tile = catalog_tile(Some(&with_catalog)).unwrap();
-        assert_eq!(
-            tile,
-            StatsTile {
-                key: "catalog".to_string(),
-                label: "Matched LR picks".to_string(),
-                value: "72%".to_string(),
-                sub: Some("52 / 72".to_string()),
-            }
-        );
-        assert_eq!(
-            shoot_tiles(Some(&with_catalog)).last().unwrap().key,
-            "catalog"
-        );
-        assert!(catalog_tile(Some(&ShootStats {
-            catalog_match: Some(crate::types::CatalogMatch {
-                matched: 0,
-                compared: 0,
-                percent: None
-            }),
-            ..ShootStats::default()
-        }))
-        .is_none());
-        assert_eq!(
-            catalog_tile(Some(&ShootStats {
-                catalog_match: Some(crate::types::CatalogMatch {
-                    matched: 3,
-                    compared: 4,
-                    percent: None
-                }),
-                ..ShootStats::default()
-            }))
-            .unwrap()
-            .value,
-            "75%"
-        );
-        assert_eq!(
-            catalog_tile(Some(&ShootStats {
-                catalog_match: Some(crate::types::CatalogMatch {
-                    matched: 3,
-                    compared: 4,
-                    percent: Some(60.0)
-                }),
-                ..ShootStats::default()
-            }))
-            .unwrap()
-            .value,
-            "75%"
-        );
-    }
-
-    #[test]
-    fn a_one_day_shoot_reads_as_a_compact_date_and_clock_range() {
-        __reset_for_tests();
-        let from = 1_759_914_720.0;
-        let to = 1_759_938_660.0;
-        let sub = taken_range(Some(from), Some(to)).unwrap();
-        assert!(sub.contains("8 Oct 2025"));
-        assert!(sub.contains("09:12–15:51"));
-        assert!(sub.contains("· "));
-        assert!(sub.contains('–'));
-        let overnight = taken_range(Some(1_759_964_400.0), Some(1_759_971_600.0)).unwrap();
-        assert!(overnight.contains("8–9 Oct 2025"));
-        assert!(!overnight.contains('→'));
-        assert_eq!(taken_range(None, Some(1.0)), None);
-        assert_eq!(taken_range(Some(10.0), Some(10.0)), None);
-    }
-
-    #[test]
-    fn camera_and_lens_rows_name_the_biggest_first_and_flag_the_most_used_lens() {
-        __reset_for_tests();
-        let stats = stats();
-        let cameras = camera_rows(Some(&stats));
-        assert_eq!(
-            cameras
-                .iter()
-                .map(|row| row.name.as_str())
-                .collect::<Vec<_>>(),
+            row,
             [
-                "Canon EOS R7",
-                "Canon EOS R5",
-                "Canon EOS 5D",
-                "Canon EOS M50"
+                ("Photos", "6,912", "in 824 bursts"),
+                ("Size", "135 GB", "20 MB a photo"),
+                ("Time shooting", "6 h 39 min", "8 Oct 2025\n09:12–15:51"),
+                ("Keepers", "1,023", "15% of photos\n123 rejected"),
             ]
         );
-        assert_eq!(cameras[0].count_label, "5,000");
-        assert_eq!(cameras[0].share, Some(72));
-        let lenses = lens_rows(Some(&stats), 5);
-        assert_eq!(
-            lenses
-                .rows
-                .iter()
-                .map(|row| row.name.as_str())
-                .collect::<Vec<_>>(),
-            ["EF100-400mm", "RF24-70mm"]
-        );
-        assert!(lenses.rows[0].most_used);
-        assert!(!lenses.rows[1].most_used);
-        assert_eq!(lenses.rows[1].share, Some(28));
-        assert_eq!(lenses.more, 0);
-        let six = ShootStats {
-            lenses: vec![
-                StatName {
-                    name: "EF100-400mm".to_string(),
-                    count: 5000,
-                },
-                StatName {
-                    name: "RF24-70mm".to_string(),
-                    count: 1912,
-                },
-                StatName {
-                    name: "50mm".to_string(),
-                    count: 100,
-                },
-                StatName {
-                    name: "85mm".to_string(),
-                    count: 90,
-                },
-                StatName {
-                    name: "24mm".to_string(),
-                    count: 80,
-                },
-                StatName {
-                    name: "135mm".to_string(),
-                    count: 70,
-                },
-            ],
-            ..stats.clone()
+        assert!(shoot_tiles(&ShootStats::default()).is_empty());
+    }
+
+    #[test]
+    fn lightroom_has_a_figure_only_once_it_was_read() {
+        __reset_for_tests();
+        let with = |matched, compared| ShootStats {
+            catalog_match: Some(CatalogMatch { matched, compared, percent: None }),
+            ..stats()
         };
-        let six = lens_rows(Some(&six), 5);
-        assert_eq!(six.rows.len(), 5);
-        assert_eq!(six.more, 1);
+        assert_eq!(shoot_tiles(&with(0, 0)).len(), 4);
+        let tiles = shoot_tiles(&with(52, 72));
+        assert_eq!(tiles.len(), 5);
+        assert_eq!(tiles[4].value, "72%");
+        assert_eq!(tiles[4].sub.as_deref(), Some("52 of 72 keepers"));
     }
 
     #[test]
-    fn exposure_tiles_read_the_most_used_aperture_shutter_iso_and_focal_length() {
+    fn the_lists_are_longest_first_with_the_ends_of_what_was_used() {
         __reset_for_tests();
-        let stats = stats();
+        let lists = lists(&stats());
+        let titles: Vec<&str> = lists.iter().map(|list| list.title.as_str()).collect();
         assert_eq!(
-            exposure_tiles(Some(&stats))
-                .iter()
-                .map(|tile| tile.label.as_str())
-                .collect::<Vec<_>>(),
-            ["Aperture", "Shutter", "ISO", "Focal length"]
+            titles,
+            ["Lenses", "Focal length", "Aperture", "Shutter speed", "ISO", "Focus"],
+            "one camera is named above, not listed"
         );
+        let lenses = named(&lists, "Lenses");
+        assert_eq!(labels(lenses), ["EF100-400mm", "RF24-70mm"]);
+        assert_eq!(lenses.rows[0].count, "5,000");
+        assert_eq!(lenses.rows[0].bar, 1.0);
+        assert!((lenses.rows[1].bar - 0.3824).abs() < 1e-9);
+        let note = |title: &str| named(&lists, title).note.clone();
+        assert_eq!(note("Focal length"), "100–400 mm");
+        assert_eq!(note("Aperture"), "ƒ/4–ƒ/5.6");
+        assert_eq!(note("Shutter speed"), "1/1000–1/20 s");
+        assert_eq!(note("ISO"), "100–6,400");
+        assert_eq!(labels(named(&lists, "ISO")), ["400", "100", "6,400"]);
         assert_eq!(
-            exposure_tiles(Some(&stats))
-                .iter()
-                .map(|tile| tile.value.as_str())
-                .collect::<Vec<_>>(),
-            ["ƒ/5.6", "1/1000 s", "400", "400 mm"]
-        );
-        assert!(exposure_tiles(Some(&ShootStats {
-            most_used: crate::types::MostUsed {
-                iso: None,
-                ..crate::types::MostUsed::default()
-            },
-            ..ShootStats::default()
-        }))
-        .is_empty());
-    }
-
-    #[test]
-    fn bucket_rows_label_the_top_values_with_bars_against_the_top_and_shares_of_the_frames() {
-        __reset_for_tests();
-        let stats = stats();
-        let apertures = bucket_rows(
-            &stats.f_numbers,
-            format_aperture,
-            stats.frames.map(|frames| frames as f64),
-            3,
-        );
-        assert_eq!(
-            apertures
-                .iter()
-                .map(|row| row.label.as_str())
-                .collect::<Vec<_>>(),
-            ["ƒ/5.6", "ƒ/4"]
-        );
-        assert_eq!(
-            apertures
-                .iter()
-                .map(|row| row.count_label.as_str())
-                .collect::<Vec<_>>(),
-            ["3,120", "2,010"]
-        );
-        assert_eq!(
-            apertures.iter().map(|row| row.share).collect::<Vec<_>>(),
-            [Some(45), Some(29)]
-        );
-        assert_eq!(
-            apertures.iter().map(|row| row.bar).collect::<Vec<_>>(),
-            [Some(100), Some(64)]
-        );
-        let shutters = bucket_rows(
-            &stats.shutters,
-            format_shutter,
-            stats.frames.map(|frames| frames as f64),
-            1,
-        );
-        assert_eq!(shutters[0].label, "1/1000 s");
-        assert_eq!(shutters[0].share, Some(35));
-        assert_eq!(shutters[0].bar, Some(100));
-        assert!(bucket_rows(
-            &[StatValue {
-                value: None,
-                count: 2
-            }],
-            format_aperture,
-            Some(4.0),
-            3
-        )
-        .is_empty());
-    }
-
-    #[test]
-    fn the_ranges_become_small_chips_one_value_when_the_shoot_never_changed_it() {
-        __reset_for_tests();
-        let stats = stats();
-        assert_eq!(
-            range_chip(&stats.focal_lengths, |value| value.to_string()).as_deref(),
-            Some("100–400")
-        );
-        assert_eq!(
-            range_chip(
-                &[StatValue {
-                    value: Some(100.0),
-                    count: 1
-                }],
-                |value| value.to_string()
-            )
-            .as_deref(),
-            Some("100")
-        );
-        assert_eq!(
-            range_chip::<StatValue>(&[], |value| value.to_string()),
-            None
-        );
-        assert_eq!(
-            exposure_chips(Some(&stats)),
-            ["ISO 100–6,400", "100–400 mm"]
-        );
-        assert_eq!(
-            exposure_chips(Some(&ShootStats {
-                isos: vec![StatValue {
-                    value: Some(400.0),
-                    count: 3
-                }],
-                ..ShootStats::default()
-            })),
-            ["ISO 400"]
-        );
-    }
-
-    #[test]
-    fn quality_reads_green_amber_and_red_and_the_af_split_only_lists_real_causes() {
-        __reset_for_tests();
-        let stats = stats();
-        let quality = quality_parts(Some(&stats));
-        assert_eq!(
-            quality
-                .iter()
-                .map(|segment| segment.key.as_str())
-                .collect::<Vec<_>>(),
-            ["sharp", "soft", "blurred"]
-        );
-        assert_eq!(
-            quality
-                .iter()
-                .map(|segment| segment.tone.as_str())
-                .collect::<Vec<_>>(),
-            ["good", "warn", "bad"]
-        );
-        assert_eq!(
-            quality
-                .iter()
-                .map(|segment| segment.count_label.as_str())
-                .collect::<Vec<_>>(),
-            ["3,284", "5,204", "246"]
-        );
-        assert_eq!(quality[0].percent, Some(38));
-        let af = af_parts(Some(&stats)).unwrap();
-        assert_eq!(af.misses, 213);
-        assert_eq!(af.misses_label, "213");
-        assert_eq!(
-            af.items
-                .iter()
-                .map(|item| item.label.as_str())
-                .collect::<Vec<_>>(),
-            ["off subject", "no subject", "no AF"]
-        );
-        assert_eq!(
-            af.items
-                .iter()
-                .map(|item| item.count_label.as_str())
-                .collect::<Vec<_>>(),
-            ["123", "80", "10"]
-        );
-        assert!(af_parts(Some(&ShootStats {
-            af: Some(AfCounts {
-                frames: 0,
-                missing: 3,
-                ..AfCounts::default()
-            }),
-            ..ShootStats::default()
-        }))
-        .is_none());
-        assert!(af_parts(None).is_none());
-        assert_eq!(
-            shoot_mini_stats(Some(&stats)),
+            labels(named(&lists, "Focus")),
             [
-                MiniStat {
-                    key: "pans".to_string(),
-                    label: "Pans".to_string(),
-                    value: "12".to_string()
-                },
-                MiniStat {
-                    key: "bursts".to_string(),
-                    label: "Bursts".to_string(),
-                    value: "824".to_string()
-                },
-                MiniStat {
-                    key: "af-misses".to_string(),
-                    label: "AF misses".to_string(),
-                    value: "213".to_string()
-                },
+                "Focus point beside the subject",
+                "No subject found",
+                "Panning shots",
+                "No focus point in the file"
             ]
         );
     }
 
     #[test]
-    fn partially_filled_statistics_leave_the_empty_sections_empty() {
+    fn a_long_list_says_how_many_it_leaves_out() {
         __reset_for_tests();
-        let empty = Some(&ShootStats::default());
-        assert!(shoot_tiles(empty).is_empty());
-        assert!(camera_rows(empty).is_empty());
-        assert!(exposure_tiles(empty).is_empty());
-        assert!(quality_parts(empty).is_empty());
-        assert!(shoot_mini_stats(empty).is_empty());
-        assert!(lens_rows(
-            Some(&ShootStats {
-                lenses: vec![StatName {
-                    name: "  ".to_string(),
-                    count: 3
-                }],
-                ..ShootStats::default()
-            }),
-            5
-        )
-        .rows
-        .is_empty());
+        let lenses = (1..=6).map(|n| name(&format!("Lens {n}"), n)).collect();
+        let lists = lists(&ShootStats { lenses, ..ShootStats::default() });
+        assert_eq!(labels(&lists[0]), ["Lens 6", "Lens 5", "Lens 4", "Lens 3"]);
+        assert_eq!(lists[0].note, "2 more");
+    }
+
+    #[test]
+    fn a_value_everybody_used_has_no_ends() {
+        __reset_for_tests();
+        let lists = lists(&ShootStats { isos: vec![value(100.0, 9)], ..ShootStats::default() });
+        assert_eq!(lists[0].note, "");
+    }
+
+    #[test]
+    fn two_cameras_are_listed_and_one_is_named_above() {
+        __reset_for_tests();
+        assert_eq!(lede("Sunday", &stats()), "Sunday · Canon EOS R7");
+        let two = |a: &str, b: &str| ShootStats {
+            cameras: vec![name(a, 30), name(b, 10)],
+            ..ShootStats::default()
+        };
+        let mixed = two("Canon EOS R7 033021001234", "Nikon Z9");
+        assert_eq!(lede("Sunday", &mixed), "Sunday");
+        assert_eq!(labels(&lists(&mixed)[0]), ["Canon EOS R7", "Nikon Z9"]);
+        let twins = two("Canon EOS R7 033021001234", "Canon EOS R7 033021005678");
+        assert_eq!(
+            labels(&lists(&twins)[0]),
+            ["Canon EOS R7 033021001234", "Canon EOS R7 033021005678"],
+            "the serial number is all that tells them apart"
+        );
+    }
+
+    #[test]
+    fn the_sharpness_is_a_share_of_the_measured_subjects() {
+        __reset_for_tests();
+        let bar = sharpness(&stats());
+        let row: Vec<(&str, &str, i64)> = bar
+            .iter()
+            .map(|part| (part.label.as_str(), part.count.as_str(), part.percent))
+            .collect();
+        assert_eq!(row, [("Sharp", "3,284", 38), ("Soft", "5,204", 60), ("Blurred", "246", 3)]);
+        assert_eq!(sharpness_note(&stats()), "8,734 subjects");
+        let none = ShootStats { sharp: Some(0), ..ShootStats::default() };
+        assert!(sharpness(&none).is_empty());
+        assert_eq!(sharpness_note(&none), "");
     }
 }

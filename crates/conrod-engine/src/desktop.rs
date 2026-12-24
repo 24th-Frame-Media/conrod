@@ -2,6 +2,7 @@
 //! scans stay here; the frontend receives data, never arbitrary SQL or paths.
 use crate::commands::{Command, KnownArgs, MarkArgs, ScanArgs};
 use crate::err;
+use crate::lightroom::KEEPER;
 use crate::lock;
 use crate::now;
 use crate::review_types::{
@@ -26,6 +27,20 @@ pub type Result<T> = std::result::Result<T, String>;
 fn scalar(db: &Connection, sql: &str, args: impl rusqlite::Params) -> Result<i64> {
     db.query_row(sql, args, |row| row.get(0)).map_err(err)
 }
+/// The seconds spent shooting, for each album with two timed photos or more:
+/// from its first photo to its last without the breaks of four hours and longer.
+/// A night between two days is not time at the track.
+fn shooting_times(db: &Connection, visible: &str, args: impl rusqlite::Params) -> Result<Vec<f64>> {
+    let sql = format!(
+        "SELECT SUM(CASE WHEN gap<14400 THEN gap ELSE 0 END) AS seconds FROM (
+             SELECT i.job_id AS job, i.taken_at - LAG(i.taken_at)
+                    OVER (PARTITION BY i.job_id ORDER BY i.taken_at) AS gap
+               FROM images i WHERE {visible} AND i.taken_at IS NOT NULL
+         ) WHERE gap IS NOT NULL GROUP BY job"
+    );
+    Ok(rows(db, &sql, args)?.iter().filter_map(|row| row["seconds"].as_f64()).collect())
+}
+
 /// Does `subject` contain the centre of `af`? Both are fractions of the frame.
 /// The same rule as `rescore::holds_middle`, which decides whether the camera
 /// focused on a stored subject.
@@ -3027,12 +3042,7 @@ impl Desktop {
             .count() as i64;
         let keepers = scalar(
             &db,
-            &format!(
-                "SELECT COUNT(*) FROM images i WHERE {VISIBLE}
-                    AND (COALESCE(i.burst_pick,0)=1
-                     OR EXISTS (SELECT 1 FROM detections d
-                                 WHERE d.image_id=i.id AND COALESCE(d.burst_pick,0)=1))"
-            ),
+            &format!("SELECT COUNT(*) FROM images i WHERE {VISIBLE} AND {KEEPER}"),
             [job],
         )?;
         let rejected = scalar(
@@ -3090,6 +3100,7 @@ impl Desktop {
             "stars": stars,
             "taken_from": totals["taken_from"].clone(),
             "taken_to": totals["taken_to"].clone(),
+            "shooting_seconds": shooting_times(&db, VISIBLE, [job])?.iter().sum::<f64>().round() as i64,
             "catalog_match": crate::lightroom::catalog_match(&db, job)?,
         }))
     }
@@ -3356,23 +3367,9 @@ impl Desktop {
             .values()
             .filter(|(detected, holds)| *detected && !holds)
             .count() as i64;
-        // The effective keeper, as identification reads it: a hand pick, or --
-        // when no frame of its burst was picked by hand -- the engine's
-        // suggestion. A NULL burst key matches no other NULL, so burstless
-        // frames never suppress each other.
         let keepers = scalar(
             &db,
-            &format!(
-                "SELECT COUNT(*) FROM images i WHERE {VISIBLE}
-                    AND (COALESCE(i.picked,0)=1
-                     OR (NOT EXISTS (SELECT 1 FROM images p
-                                      WHERE p.job_id=i.job_id AND p.burst_key=i.burst_key
-                                        AND COALESCE(p.picked,0)=1)
-                         AND (COALESCE(i.burst_pick,0)=1
-                           OR EXISTS (SELECT 1 FROM detections d
-                                       WHERE d.image_id=i.id
-                                         AND COALESCE(d.burst_pick,0)=1))))"
-            ),
+            &format!("SELECT COUNT(*) FROM images i WHERE {VISIBLE} AND {KEEPER}"),
             [],
         )?;
         let rejected = scalar(
@@ -3380,27 +3377,7 @@ impl Desktop {
             &format!("SELECT COUNT(*) FROM images i WHERE {VISIBLE} AND COALESCE(i.rejected,0)=1"),
             [],
         )?;
-        // Time in the field: the span from a job's first to its last frame,
-        // for the jobs that have at least two timed frames. `taken_at` is wall
-        // clock encoded as an epoch, and only differences are used.
-        let spans: Vec<f64> = rows(
-            &db,
-            &format!(
-                "SELECT i.job_id AS job, COUNT(i.taken_at) AS timed,
-                        MIN(i.taken_at) AS first, MAX(i.taken_at) AS last
-                   FROM images i WHERE {VISIBLE} AND i.taken_at IS NOT NULL
-                  GROUP BY i.job_id"
-            ),
-            [],
-        )?
-        .iter()
-        .filter_map(|row| {
-            if row["timed"].as_i64().unwrap_or_default() < 2 {
-                return None;
-            }
-            Some(row["last"].as_f64()? - row["first"].as_f64()?)
-        })
-        .collect();
+        let spans = shooting_times(&db, VISIBLE, [])?;
         let total_span: f64 = spans.iter().sum();
         let timed_albums = spans.len() as i64;
         Ok(json!({
@@ -6207,6 +6184,8 @@ mod tests {
         );
         assert_eq!(out["taken_from"].as_f64(), Some(100.0));
         assert_eq!(out["taken_to"].as_f64(), Some(200.0));
+        assert_eq!(out["shooting_seconds"], 100);
+        assert_eq!(out["catalog_match"]["compared"], 0, "Lightroom was never asked");
 
         // The old row now knows its size, and a second call has nothing to do.
         let (size, lens, iso): (i64, Option<String>, Option<i64>) = lib
@@ -6397,6 +6376,22 @@ mod tests {
                 "timed_albums": 2
             })
         );
+    }
+
+    #[test]
+    fn a_night_between_two_days_is_not_time_spent_shooting() {
+        use crate::testkit::Lib;
+        let lib = Lib::new("shooting-time");
+        for (name, at) in [("1", 1000), ("2", 4600), ("3", 90_000), ("4", 90_600)] {
+            let photo = lib.frame(name, None);
+            lib.sql("UPDATE images SET taken_at=? WHERE id=?", params![at, photo]);
+        }
+        let album = lib.run("shoot_stats", json!({"jobId": lib.job})).unwrap();
+        assert_eq!(album["shooting_seconds"], 3600 + 600);
+        let library = lib.run("global_stats", json!({})).unwrap();
+        assert_eq!(library["shooting_seconds"], 3600 + 600);
+        assert_eq!(library["longest_shoot_seconds"], 3600 + 600);
+        assert_eq!(library["timed_albums"], 1);
     }
 
     #[test]

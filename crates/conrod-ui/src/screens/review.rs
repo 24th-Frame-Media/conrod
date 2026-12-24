@@ -3334,6 +3334,26 @@ pub(super) fn unaccepted(album: i64) -> Vec<i64> {
         .unwrap_or_default()
 }
 
+pub(super) struct AlbumCounts {
+    pub keepers: i64,
+    pub rejected: i64,
+    pub bursts: i64,
+}
+
+/// The keepers, rejected photos and bursts of `album`, as the sidebar and the
+/// bar count them; nothing while Review has another one.
+pub(super) fn album_counts(album: i64) -> Option<AlbumCounts> {
+    let ctl = live().filter(|ctl| ctl.album.get() == album)?;
+    let model = ctl.model.borrow();
+    let photos = &model.review.frames;
+    let decided = decisions::decision_counts(photos, Some(&model.keepers), Some(&model.facts));
+    (!photos.is_empty()).then(|| AlbumCounts {
+        keepers: decided.keepers,
+        rejected: decided.rejected,
+        bursts: model.tally().bursts,
+    })
+}
+
 /// The job board was written: the album's own settings may be others.
 pub fn board_changed() {
     if let Some(ctl) = live() {

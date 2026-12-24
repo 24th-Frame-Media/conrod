@@ -177,6 +177,8 @@ pub struct ShootStats {
     /// Epoch seconds of the album's first and last frame.
     pub taken_from: Option<f64>,
     pub taken_to: Option<f64>,
+    /// The time from first to last without the long breaks.
+    pub shooting_seconds: Option<f64>,
 }
 
 /// The `global_stats` command's payload: the whole library's totals and gear.
@@ -205,7 +207,7 @@ pub struct GlobalStats {
     pub af: Option<AfCounts>,
     pub keepers: Option<i64>,
     pub rejected: Option<i64>,
-    /// Sum of every timed album's first-to-last frame span, in seconds.
+    /// The sum of the albums' [`ShootStats::shooting_seconds`].
     pub shooting_seconds: Option<f64>,
     pub average_shoot_seconds: Option<f64>,
     pub longest_shoot_seconds: Option<f64>,

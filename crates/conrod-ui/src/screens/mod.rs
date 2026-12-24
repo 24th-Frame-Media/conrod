@@ -36,4 +36,5 @@ pub mod settings_extra;
 pub mod shoot_settings;
 pub mod shoot_stats;
 pub mod stacks_ctl;
+mod stats_parts;
 pub mod wizard;

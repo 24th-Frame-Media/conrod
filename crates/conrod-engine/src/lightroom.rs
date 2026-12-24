@@ -425,7 +425,7 @@ fn album_frames(d: &Desktop, job: i64) -> Result<Vec<AlbumFrame>> {
 /// The effective keeper rule the review grid shows (`keepersOf`): a hand pick
 /// wins its burst, otherwise the engine's suggested pick. A rejected frame is
 /// never a keeper. `i` is the `images` alias.
-const KEEPER: &str = "((COALESCE(i.picked,0)=1 AND COALESCE(i.rejected,0)=0)
+pub(crate) const KEEPER: &str = "((COALESCE(i.picked,0)=1 AND COALESCE(i.rejected,0)=0)
     OR (COALESCE(i.rejected,0)=0
         AND NOT EXISTS (SELECT 1 FROM images p
                          WHERE p.job_id=i.job_id AND p.burst_key=i.burst_key
@@ -825,15 +825,15 @@ fn missing_entries(d: &Desktop, job: i64) -> Result<i64> {
     Ok(rows.first().and_then(|row| row["n"].as_i64()).unwrap_or(0))
 }
 
-/// Share of the album's effective keepers that Lightroom also picked. The
-/// shoot statistics card shows it as "matched your picks".
+/// Share of the album's effective keepers that Lightroom also picked, among
+/// those an import has found in Lightroom. The album's statistics show it.
 pub(crate) fn catalog_match(db: &Connection, job: i64) -> Result<Value> {
     let sql = format!(
         "SELECT COUNT(*) AS compared,
                 COALESCE(SUM(CASE WHEN COALESCE(i.catalog_pick,0)=1 THEN 1 ELSE 0 END),0) AS matched
            FROM images i
           WHERE i.job_id=? AND i.status='done' AND COALESCE(i.copy_of,0)=0
-            AND {KEEPER}"
+            AND i.catalog_at IS NOT NULL AND {KEEPER}"
     );
     let row = db
         .query_row(&sql, [job], |row| {
@@ -1905,6 +1905,9 @@ mod tests {
         let picked = lib.frame("a.CR3", Some(1));
         let unpicked = lib.frame("b.CR3", Some(1));
         lib.sql("UPDATE images SET picked=1 WHERE id=?", params![picked]);
+        let value = catalog_match(&lib.db(), lib.job).unwrap();
+        assert_eq!(value["compared"], 0, "nothing was read from Lightroom yet");
+        lib.sql("UPDATE images SET catalog_at=1", []);
         lib.sql(
             "UPDATE images SET catalog_pick=1 WHERE id=?",
             params![picked],

@@ -1,0 +1,255 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// What the statistics of an album and of the whole library are made of: figures,
+// the sharpness of the subjects, and short lists in pairs. The words come
+// finished from `src/screens/stats_parts.rs`.
+
+import { Theme } from "../theme.slint";
+import { Loading, LoadingSize, TipArea } from "../controls.slint";
+
+/// One figure with a line or two on it.
+export struct StatsTileView {
+    label: string,
+    value: string,
+    sub: string,
+}
+
+/// One row of a list; `bar` is 0..1 of the list's longest.
+export struct StatsRowView {
+    label: string,
+    count: string,
+    bar: float,
+}
+
+/// One list, with a quiet word at the right of its title.
+export struct StatsListView {
+    title: string,
+    note: string,
+    rows: [StatsRowView],
+}
+
+/// Two lists side by side.
+export struct StatsPairView {
+    lists: [StatsListView],
+}
+
+/// One part of the sharpness bar.
+export struct StatsShareView {
+    label: string,
+    /// "good", "warn" or "bad".
+    tone: string,
+    count: string,
+    percent: int,
+}
+
+export struct StatsView {
+    /// What the numbers are about.
+    lede: string,
+    /// What they leave out, or that there are none.
+    note: string,
+    tiles: [StatsTileView],
+    sharpness: [StatsShareView],
+    sharpness-note: string,
+    pairs: [StatsPairView],
+}
+
+component Small inherits Text {
+    accessible-role: none;
+    color: Theme.text-muted;
+    font-size: Theme.font-xs;
+}
+
+component Head inherits HorizontalLayout {
+    in property <string> title;
+    in property <string> note;
+    spacing: Theme.space-3;
+    Text {
+        accessible-role: none;
+        text: root.title;
+        color: Theme.text;
+        font-size: Theme.font-sm;
+        font-weight: Theme.weight-medium;
+    }
+    Small {
+        horizontal-stretch: 1;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+        text: root.note;
+        overflow: elide;
+    }
+}
+
+component List inherits VerticalLayout {
+    in property <StatsListView> list;
+    alignment: start;
+    spacing: Theme.space-2;
+    Head {
+        title: root.list.title;
+        note: root.list.note;
+    }
+    for row in root.list.rows: VerticalLayout {
+        spacing: 3px;
+        HorizontalLayout {
+            spacing: Theme.space-3;
+            Text {
+                accessible-role: none;
+                horizontal-stretch: 1;
+                text: row.label;
+                color: Theme.text-secondary;
+                font-size: Theme.font-xs;
+                overflow: elide;
+            }
+            Small { text: row.count; }
+        }
+        Rectangle {
+            height: 3px;
+            border-radius: 1.5px;
+            background: Theme.raised;
+            Rectangle {
+                x: 0px;
+                width: max(3px, parent.width * row.bar);
+                border-radius: 1.5px;
+                background: Theme.text-dim;
+            }
+        }
+    }
+}
+
+export component StatsBody inherits VerticalLayout {
+    in property <StatsView> stats;
+    in property <bool> loading;
+    in property <string> loading-words;
+    /// Why there are no numbers; empty when nothing went wrong.
+    in property <string> error;
+    in property <string> error-words;
+    pure function tint(tone: string) -> color {
+        return tone == "good" ? Theme.ok-green : tone == "warn" ? Theme.warn-yellow : Theme.warn-red;
+    }
+    spacing: Theme.space-4;
+
+    Text {
+        accessible-role: none;
+        text: root.stats.lede;
+        color: Theme.text-muted;
+        font-size: Theme.font-sm;
+        overflow: elide;
+    }
+
+    if root.loading: Loading {
+        height: 64px;
+        loading: true;
+        size: LoadingSize.card;
+        label: root.loading-words;
+    }
+
+    if root.error != "": Text {
+        text: root.error-words;
+        color: Theme.warn-red;
+        font-size: Theme.font-sm;
+        wrap: word-wrap;
+        TipArea {
+            width: 100%;
+            height: 100%;
+            words: root.error;
+        }
+    }
+
+    if root.stats.tiles.length > 0: HorizontalLayout {
+        spacing: Theme.space-4;
+        for tile in root.stats.tiles: VerticalLayout {
+            horizontal-stretch: 1;
+            preferred-width: 0px;
+            min-width: 0px;
+            alignment: start;
+            Small {
+                text: tile.label;
+                overflow: elide;
+            }
+            Text {
+                accessible-role: none;
+                height: 30px;
+                vertical-alignment: center;
+                text: tile.value;
+                color: Theme.text;
+                font-size: 22px;
+                font-weight: Theme.weight-medium;
+                overflow: elide;
+            }
+            // Room for two lines on every one, so the figures share a line.
+            Small {
+                height: 32px;
+                text: tile.sub;
+                wrap: word-wrap;
+                overflow: elide;
+            }
+        }
+    }
+
+    if root.stats.note != "": Text {
+        text: root.stats.note;
+        color: Theme.text-muted;
+        font-size: Theme.font-sm;
+        wrap: word-wrap;
+    }
+
+    if root.stats.sharpness.length > 0: VerticalLayout {
+        spacing: Theme.space-2;
+        padding-bottom: Theme.space-2;
+        Head {
+            title: @tr("Sharpness");
+            note: root.stats.sharpness-note;
+        }
+        Rectangle {
+            height: 8px;
+            border-radius: 4px;
+            clip: true;
+            accessible-role: image;
+            accessible-label: @tr("Sharpness");
+            HorizontalLayout {
+                spacing: 2px;
+                for part in root.stats.sharpness: Rectangle {
+                    horizontal-stretch: part.percent;
+                    min-width: 3px;
+                    background: root.tint(part.tone);
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: Theme.space-4;
+            alignment: start;
+            for part in root.stats.sharpness: HorizontalLayout {
+                spacing: 6px;
+                cross-axis-alignment: center;
+                Rectangle {
+                    width: 7px;
+                    height: 7px;
+                    border-radius: 2px;
+                    background: root.tint(part.tone);
+                }
+                Text {
+                    accessible-role: none;
+                    text: part.label;
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-xs;
+                }
+                Small { text: @tr("{} · {}%", part.count, part.percent); }
+            }
+        }
+    }
+
+    for pair in root.stats.pairs: HorizontalLayout {
+        spacing: Theme.space-6;
+        padding-bottom: Theme.space-2;
+        for list in pair.lists: List {
+            horizontal-stretch: 1;
+            preferred-width: 0px;
+            min-width: 0px;
+            list: list;
+        }
+        // A list with nobody beside it keeps its half.
+        if pair.lists.length == 1: Rectangle {
+            horizontal-stretch: 1;
+            preferred-width: 0px;
+        }
+    }
+}
