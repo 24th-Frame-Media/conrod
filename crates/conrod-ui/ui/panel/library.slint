@@ -453,14 +453,17 @@ component AlbumCard inherits Rectangle {
             height: 100%;
             alignment: center;
             spacing: Theme.space-3;
-            Icon {
-                source: @image-url("../icons/folder.svg");
-                icon-size: 30px;
-                tint: Theme.text-muted;
+            HorizontalLayout {
+                alignment: center;
+                Icon {
+                    source: @image-url("../icons/folder.svg");
+                    icon-size: 30px;
+                    tint: Theme.overlay-dim;
+                }
             }
             Text {
                 text: @tr("No preview yet");
-                color: Theme.text-muted;
+                color: Theme.overlay-dim;
                 font-size: Theme.font-xs;
                 horizontal-alignment: center;
             }
