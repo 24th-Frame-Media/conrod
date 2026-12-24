@@ -1157,7 +1157,9 @@ mod window_tests {
         let fix = fixture("escape-pane", Page::Review, "grid");
         let app = &fix.app;
         let shell = app.global::<Shell>();
+        app.window().set_size(slint::LogicalSize::new(900.0, 700.0));
         shell.set_window_width(900.0);
+        settle(app);
         for pane in ["side", "insp"] {
             shell.invoke_toggle_panel(pane.into());
             assert!(shell.get_side_out() || shell.get_insp_out());

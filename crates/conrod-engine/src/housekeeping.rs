@@ -855,7 +855,11 @@ mod tests {
             .unwrap_err()
             .contains("jobId"));
 
+        let log = || crate::lock(&lib.d().worklog).has(lib.job, &crate::worklog::Kind::ALL);
+        crate::lock(&lib.d().worklog).note(lib.job, crate::worklog::Kind::Photo, image, serde_json::Value::Null);
+        assert!(log());
         let out = lib.run("reset_album", json!({"jobId": lib.job})).unwrap();
+        assert!(!log(), "the old run's results are off the Scan page's wall");
         assert_eq!(
             out,
             json!({
