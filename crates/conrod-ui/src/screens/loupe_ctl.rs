@@ -777,21 +777,23 @@ pub(crate) fn signature(rows: &[FrameRow], folds: bool) -> u64 {
 }
 
 /// The rows of the window's strip, as the strip model draws them. Where the
-/// strip folds, each row says how many frames its burst has.
+/// strip folds, each row says how many frames its burst has. As on the wall, a
+/// photo without a burst is not marked as the suggested one: there is no choice.
 fn frame_model(rows: &[FrameRow], folds: bool) -> Vec<FilmFrame> {
     let mut sizes = std::collections::HashMap::new();
-    for row in rows.iter().filter(|_| folds) {
+    for row in rows.iter().filter(|row| row.burst.is_some()) {
         *sizes.entry(row.burst).or_insert(0) += 1;
     }
+    let size = |row: &FrameRow| sizes.get(&row.burst).copied().unwrap_or(0);
     rows.iter()
         .map(|row| FilmFrame {
             burst: row.burst.map(|(number, _)| number as i32).unwrap_or(0),
-            burst_count: row.burst.and_then(|_| sizes.get(&row.burst)).copied().unwrap_or(0),
+            burst_count: if folds { size(row) } else { 0 },
             id: row.id as i32,
             name: row.name.clone().into(),
             image: slint::Image::default(),
             failed: false,
-            kept: row.kept,
+            kept: row.kept && (row.picked || size(row) > 1),
             picked: row.picked,
             culled: row.culled,
             stars: row.stars,
@@ -2775,6 +2777,21 @@ mod tests {
         assert!(feed(&app, &album, album[6].id, true));
         assert_eq!(state.get_strip_indices().iter().collect::<Vec<_>>(), [1, 5, 6, 7, 8, 9, 11]);
         assert_eq!(state.get_position(), "Frame 2 of 5 · burst 2 of 3");
+    }
+
+    /// The strip marks a suggested photo only where its burst gave a choice.
+    #[test]
+    fn a_photo_without_a_burst_is_not_marked_as_the_suggested_one() {
+        let library = Library::new(std::env::temp_dir().join("conrod-loupe-single"), FIRST_ID, 0);
+        let mut album = rows(&library, 4);
+        for (row, burst) in album.iter_mut().zip([Some((1, 2)), Some((1, 2)), None, None]) {
+            row.burst = burst;
+            row.kept = true;
+            row.picked = false;
+        }
+        album[3].picked = true;
+        let kept: Vec<_> = frame_model(&album, true).iter().map(|row| row.kept).collect();
+        assert_eq!(kept, [true, true, false, true]);
     }
 
     #[test]
