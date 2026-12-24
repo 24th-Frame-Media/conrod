@@ -5,6 +5,7 @@
 //! frame's own shot rows.
 
 use crate::category::{get_category, Category};
+use crate::format::capitalised;
 use crate::i18n::{fmt_number, t, tx};
 use crate::review::ReviewFrameFacts;
 use crate::shot::shot_rows;
@@ -58,8 +59,9 @@ pub fn car_detail(facts: Option<&ReviewFrameFacts>) -> String {
 /// The car's colour as the swatch before its words: `None` when no colour was
 /// read, so the head shows no square at all.
 pub fn car_colour(facts: Option<&ReviewFrameFacts>) -> Option<crate::swatch::Swatch> {
-    let words = text(facts?.colour.as_deref())?;
-    Some(crate::swatch::swatch_of(words))
+    let mut swatch = crate::swatch::swatch_of(text(facts?.colour.as_deref())?);
+    swatch.label = capitalised(&swatch.label);
+    Some(swatch)
 }
 
 /// "Frame 2 of 5" inside a burst, "Burst 3 of 13" for where the burst sits;
@@ -234,12 +236,12 @@ pub fn people_boxes_only(kind: ReviewKind, detections: &[Detection]) -> bool {
             .any(|detection| get_category(detection) == Category::Person)
 }
 
-/// The classifier line above Details (`Inspector.tsx:176-180`): the local
-/// classifier's label and how sure it was, only when the facts kept it (the
-/// engine sends it only when its make agrees with the read make).
+/// What the car looks like to the local classifier, and how sure it was: only
+/// when the facts kept it (the engine sends it only when its make agrees with
+/// the read make).
 pub fn classifier_line(facts: Option<&ReviewFrameFacts>) -> Option<String> {
     let classifier = facts.and_then(|facts| facts.classifier.as_ref())?;
-    let mut line = format!("{}: {}", t("Classifier", None, None), classifier.label);
+    let mut line = t("Looks like {car}", Some(&[("car", classifier.label.clone())]), None);
     if let Some(confidence) = classifier.confidence {
         line.push_str(&format!(" · {}%", (confidence * 100.0).round() as i64));
     }
@@ -431,7 +433,7 @@ mod tests {
                 Some("white, red")
             )))
             .map(|swatch| (swatch.parts.len(), swatch.label)),
-            Some((2, "white / red".to_string()))
+            Some((2, "White / red".to_string()))
         );
         assert!(car_colour(Some(&facts(None, None, None, None, None))).is_none());
         assert_eq!(
@@ -585,12 +587,12 @@ mod tests {
         });
         assert_eq!(
             classifier_line(Some(&with)).as_deref(),
-            Some("Classifier: Ford Falcon FG · 91%")
+            Some("Looks like Ford Falcon FG · 91%")
         );
         with.classifier.as_mut().unwrap().confidence = None;
         assert_eq!(
             classifier_line(Some(&with)).as_deref(),
-            Some("Classifier: Ford Falcon FG")
+            Some("Looks like Ford Falcon FG")
         );
         assert_eq!(
             classifier_line(Some(&facts(None, None, None, None, None))),

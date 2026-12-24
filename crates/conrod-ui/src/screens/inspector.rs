@@ -1579,6 +1579,22 @@ pub(super) fn settings_saved(settings: &Value) {
     }
 }
 
+/// Bring the pane on screen with one subject of the photo open in it.
+pub(super) fn show_subject(app: &App, id: i64) {
+    let shell = app.global::<Shell>();
+    let away = if shell.get_floating() { !shell.get_insp_out() } else { shell.get_insp_hidden() };
+    if away {
+        shell.invoke_toggle_panel("insp".into());
+    }
+    app.global::<InspectorState>().invoke_tab_picked("subjects".into());
+    let subjects = app.global::<DetectionsState>();
+    subjects.invoke_filter_changed("all".into());
+    // A press on the card that is open would close it.
+    if i64::from(subjects.get_selected()) != id {
+        subjects.invoke_select(id as i32);
+    }
+}
+
 /// Review changed marks (a key, a pill, an undo) on these frames, each with its
 /// subjects: put them on the pane's own copies at once, so its stars, its
 /// buttons and its words agree with the cards instead of waiting for the next
@@ -1854,7 +1870,7 @@ mod tests {
         assert!(ui.get_has_frame());
         assert_eq!(ui.get_title().as_str(), "#17 Ford Mustang GT");
         assert_eq!(ui.get_detail().as_str(), "Trackside Motorsport · TSM501");
-        assert_eq!(ui.get_colour().as_str(), "red");
+        assert_eq!(ui.get_colour().as_str(), "Red");
         assert_eq!(ui.get_colour_parts().row_count(), 1);
         assert!(!ui.get_colour_unknown());
         assert!(ui

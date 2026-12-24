@@ -1378,14 +1378,14 @@ export component ReviewTop inherits Rectangle {
             spacing: Theme.space-2;
             Text {
                 accessible-role: none;
-                text: @tr("Rename album to:");
+                text: @tr("Rename album");
                 color: Theme.text;
                 font-size: Theme.font-md;
                 font-weight: Theme.weight-medium;
             }
             TextField {
                 text <=> ReviewTopState.rename-draft;
-                label: @tr("Rename album to:");
+                label: @tr("Album name");
                 edited(text) => { ReviewTopState.rename-edited(text); }
                 accepted(text) => {
                     ReviewTopState.rename-edited(text);

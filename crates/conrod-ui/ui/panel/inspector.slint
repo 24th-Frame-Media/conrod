@@ -726,7 +726,8 @@ export component InspectorPanel inherits Rectangle {
                                 text: InspectorState.path;
                                 color: Theme.text-dim;
                                 font-size: Theme.font-xs;
-                                wrap: word-wrap;
+                                // A path has no words to keep whole.
+                                wrap: char-wrap;
                             }
                             TipArea {
                                 words: InspectorState.path;

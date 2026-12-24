@@ -1126,12 +1126,10 @@ impl LibraryCtl {
         };
         self.prompt_job.set(job.id);
         app.global::<LibraryState>().set_menu_for(-1);
-        // React's `window.prompt('Rename album to:', job.label)` (`Library.tsx:91`):
-        // the shell's prompt sheet carries it now (L36a).
         let ctl = self.clone();
         crate::dialogs::prompt(
             &app,
-            &i18n::t("Rename album to:", None, None),
+            &i18n::t("Rename album", None, None),
             &i18n::t("Album name", None, None),
             &job.label,
             &i18n::t("Rename", None, None),
@@ -2615,10 +2613,10 @@ mod tests {
     fn the_overflow_menu_renames_an_album_and_says_so() {
         let app = page(None);
         click_label(&app, "Album options");
-        assert!(count(&app, "Rename album") > 0, "the menu is open");
-        click_label(&app, "Rename album");
+        assert!(count(&app, "Rename album…") > 0, "the menu is open");
+        click_label(&app, "Rename album…");
         assert!(
-            count(&app, "Rename album to:") > 0,
+            count(&app, "Rename album") > 0,
             "the prompt sheet is up"
         );
         assert!(count(&app, "Album name") > 0, "the field is named");
@@ -2631,14 +2629,14 @@ mod tests {
             "the card carries the new name"
         );
         assert!(count(&app, "Album renamed.") > 0, "the toast says so");
-        assert_eq!(count(&app, "Rename album to:"), 0, "the sheet closed");
+        assert_eq!(count(&app, "Rename album"), 0, "the sheet closed");
     }
 
     #[test]
     fn the_overflow_menu_forgets_an_album_after_the_confirm() {
         let app = page(None);
         click_label(&app, "Album options");
-        click_label(&app, "Forget album");
+        click_label(&app, "Forget album…");
         assert!(
             count(&app, "Forget this album?") > 0,
             "the confirm sheet names the album's fate"
@@ -2703,7 +2701,7 @@ mod tests {
         let app = page(None);
         let (button, size) = at(&app, "Album options").unwrap();
         click_label(&app, "Album options");
-        let (first, _) = at(&app, "Rename album").expect("the menu is up");
+        let (first, _) = at(&app, "Rename album…").expect("the menu is up");
         assert!(
             first.y > button.y + size.height && first.y < button.y + 100.0,
             "under its button: {button:?} {first:?}"
@@ -2715,9 +2713,9 @@ mod tests {
         for down in [60.0, size.height - 6.0] {
             click_with(&app, card.x + 40.0, card.y + down, PointerEventButton::Right);
             settle(&app);
-            let (first, _) = at(&app, "Rename album").expect("the menu is up");
+            let (first, _) = at(&app, "Rename album…").expect("the menu is up");
             assert!(first.x < card.x + 60.0, "at the pointer: {first:?}");
-            let (last, row) = at(&app, "Forget album").unwrap();
+            let (last, row) = at(&app, "Forget album…").unwrap();
             assert!(
                 last.y + row.height <= card.y + size.height,
                 "all of it inside the card: {last:?}"
@@ -2743,10 +2741,10 @@ mod tests {
         let app = page(None);
         click_label(&app, "Album options");
         settle(&app);
-        assert!(count(&app, "Forget album") > 0, "the menu is up");
+        assert!(count(&app, "Forget album…") > 0, "the menu is up");
         press(&app, Key::Escape);
         settle(&app);
-        assert_eq!(count(&app, "Forget album"), 0, "Escape closed it");
+        assert_eq!(count(&app, "Forget album…"), 0, "Escape closed it");
         assert_eq!(app.global::<LibraryState>().get_menu_for(), -1);
     }
 
@@ -2755,13 +2753,13 @@ mod tests {
         let app = page(None);
         click_label(&app, "Album options");
         settle(&app);
-        assert!(count(&app, "Forget album") > 0, "the menu is up");
+        assert!(count(&app, "Forget album…") > 0, "the menu is up");
         // The next card in the same row: the press lands on the menu's
         // outside plate (the open card draws over the wall), so the menu
         // closes and the card does not open.
         click_label(&app, "Summer Twilight Meet");
         settle(&app);
-        assert_eq!(count(&app, "Forget album"), 0, "the outside press closed it");
+        assert_eq!(count(&app, "Forget album…"), 0, "the outside press closed it");
         assert_eq!(app.global::<LibraryState>().get_menu_for(), -1);
         assert_eq!(
             app.global::<crate::AppState>().get_page(),

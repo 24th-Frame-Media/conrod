@@ -1396,7 +1396,7 @@ mod window_tests {
         let got = answers.clone();
         crate::dialogs::prompt(
             app,
-            "Rename album to:",
+            "Rename album",
             "Album name",
             "old",
             "Rename",

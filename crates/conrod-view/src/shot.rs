@@ -98,16 +98,20 @@ pub fn format_bytes(bytes: Option<f64>) -> Option<String> {
     Some(format!("{number} {}", BYTE_UNITS[unit]))
 }
 
-/// "+0.3 EV", "0.0 EV", "-0.7 EV"; the sign is explicit except at zero.
+/// "+0.3 EV", "0.0 EV", "−0.7 EV"; the sign is explicit except at zero.
 pub fn format_ev(ev: Option<f64>) -> Option<String> {
     let value = ev?;
     if !value.is_finite() {
         return None;
     }
-    // Keep negative zero from printing "-0.0": the JS formatter shows "0.0".
-    let value = if value == 0.0 { 0.0 } else { value };
-    let sign = if value > 0.0 { "+" } else { "" };
-    Some(format!("{sign}{value:.1} EV"))
+    let sign = if value > 0.0 {
+        "+"
+    } else if value < 0.0 {
+        "−"
+    } else {
+        ""
+    };
+    Some(format!("{sign}{:.1} EV", value.abs()))
 }
 
 /// "12.5 m", "3 m", "1.2 km" past a kilometre; `None` without a distance.
@@ -256,7 +260,8 @@ mod tests {
         __reset_for_tests();
         assert_eq!(format_ev(Some(0.3)).as_deref(), Some("+0.3 EV"));
         assert_eq!(format_ev(Some(0.0)).as_deref(), Some("0.0 EV"));
-        assert_eq!(format_ev(Some(-0.7)).as_deref(), Some("-0.7 EV"));
+        assert_eq!(format_ev(Some(-0.7)).as_deref(), Some("−0.7 EV"));
+        assert_eq!(format_ev(Some(-0.0)).as_deref(), Some("0.0 EV"));
         assert_eq!(format_ev(None), None);
         assert_eq!(format_distance(Some(12.5)).as_deref(), Some("12.5 m"));
         assert_eq!(format_distance(Some(3.0)).as_deref(), Some("3 m"));

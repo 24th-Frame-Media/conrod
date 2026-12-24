@@ -693,7 +693,7 @@ pub fn album_menu(job: &Job, ctx: &LibraryContext) -> Vec<AlbumMenuItem> {
         },
         AlbumMenuItem {
             id: "rename",
-            label: t("Rename album", None, None),
+            label: t("Rename album…", None, None),
             danger: false,
             disabled: false,
         },
@@ -705,7 +705,7 @@ pub fn album_menu(job: &Job, ctx: &LibraryContext) -> Vec<AlbumMenuItem> {
         },
         AlbumMenuItem {
             id: "forget",
-            label: t("Forget album", None, None),
+            label: t("Forget album…", None, None),
             danger: true,
             disabled: false,
         },
@@ -1590,9 +1590,9 @@ mod tests {
         };
         let expected = vec![
             "Open review".to_string(),
-            "Rename album".to_string(),
+            "Rename album…".to_string(),
             "Scan again".to_string(),
-            "Forget album".to_string(),
+            "Forget album…".to_string(),
         ];
         assert_eq!(labels(&done(), &ctx()), expected);
         assert_eq!(labels(&indexed(), &ctx()), expected);

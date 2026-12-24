@@ -12,6 +12,15 @@ pub fn words(key: &str) -> String {
     key.replace('_', " ")
 }
 
+/// "red and white" at the start of a line: "Red and white".
+pub fn capitalised(words: &str) -> String {
+    let mut letters = words.chars();
+    letters
+        .next()
+        .map(|first| first.to_uppercase().chain(letters).collect())
+        .unwrap_or_default()
+}
+
 /// A whole percent, clamped to 0..100; zero for an empty whole.
 pub fn pct(done: i64, total: i64) -> i64 {
     if total > 0 {
