@@ -1493,6 +1493,7 @@ impl ReviewCtl {
                     move |app, ctl, _| {
                         if reset == "reset_album" {
                             super::review::album_reset(app, album);
+                            crate::job_board::note_reset(album);
                             ctl.state().tally = Tally::default();
                             app.global::<Shell>().invoke_open_scan(album as i32);
                         } else {

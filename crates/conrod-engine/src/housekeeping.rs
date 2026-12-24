@@ -452,6 +452,8 @@ pub fn reset_album(d: &Desktop, job: i64) -> Result<Value> {
         (gone, frames)
     };
     lock(&d.stage_controls).remove(&job);
+    // What the last run found is no news of the next one's.
+    lock(&d.worklog).begin(job);
     let crops_removed = remove_crops(d, &crops);
     let thumbs_removed = remove_crops(d, &thumbs);
     task.finish();

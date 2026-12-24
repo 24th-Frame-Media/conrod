@@ -51,6 +51,7 @@ const STARTING_FOR: Duration = Duration::from_secs(3);
 /// A start (`scan`, `rescan`) the engine just accepted for this album: it reads
 /// as running until the engine's own view says so (or a few seconds pass).
 pub fn note_starting(id: i64) {
+    crate::scan_live::forget(id);
     STARTING.with(|starting| {
         let mut starting = starting.borrow_mut();
         starting.retain(|(album, _)| *album != id);
@@ -63,6 +64,18 @@ pub fn note_starting(id: i64) {
 pub fn rescan_started(app: &App, id: i64) {
     note_starting(id);
     app.global::<Shell>().invoke_open_scan(id as i32);
+}
+
+/// The engine reset this album: it is as it was before its first scan.
+pub fn note_reset(id: i64) {
+    crate::scan_live::forget(id);
+    ROWS.with(|rows| {
+        if let Some(job) = rows.borrow_mut().iter_mut().find(|job| job.id == id) {
+            job.status = "indexed".into();
+            (job.done, job.errors) = (0, None);
+        }
+    });
+    read_soon();
 }
 
 /// The start did not happen (the engine refused it).
@@ -418,6 +431,70 @@ pub(crate) mod tests {
         assert_eq!(row(&app, 4).status, "running");
         assert_eq!(row(&app, 4).note, "12%", "the whole run's share, not the step's");
         assert_eq!(row(&app, 3).status, "done");
+    }
+
+    #[test]
+    fn an_album_that_was_reset_is_not_done_because_its_last_scan_was() {
+        let app = window();
+        set_rows(vec![album(3, "Hillclimb", "done", 120, 120)]);
+        let last = ScanProgress {
+            job_id: 3,
+            state: "done".into(),
+            ..Default::default()
+        };
+        crate::scan_live::set(last.clone());
+        note_reset(3);
+        publish(&app);
+        let status = |app: &App| states(app)[0].status;
+        assert_eq!(status(&app), conrod_view::job_state::JobStatus::Indexed);
+        // Scanned once more: neither the row nor the slot has caught up yet.
+        crate::scan_live::set(last);
+        note_starting(3);
+        assert_eq!(status(&app), conrod_view::job_state::JobStatus::Running);
+        clear_starting(3);
+        assert_eq!(status(&app), conrod_view::job_state::JobStatus::Indexed);
+        // What is going on is never forgotten.
+        crate::scan_live::set(ScanProgress {
+            job_id: 3,
+            state: "running".into(),
+            ..Default::default()
+        });
+        note_starting(3);
+        assert_eq!(crate::scan_live::get().state, "running");
+        clear_starting(3);
+    }
+
+    #[test]
+    fn an_album_read_by_itself_has_its_share_and_stays_open() {
+        let app = window();
+        set_rows(vec![
+            album(3, "Hillclimb", "scanning", 120, 0),
+            album(4, "Summer", "done", 50, 50),
+        ]);
+        let status = app.global::<Status>();
+        status.set_active_job(3);
+        status.set_operations(model_of(vec!["Identifying:4".into()]));
+        crate::scan_live::set_readings(vec![ScanProgress {
+            job_id: 4,
+            state: "running".into(),
+            reading: true,
+            stage: "identify:ocr".into(),
+            done: 10,
+            total: 50,
+            overall: ScanOverall {
+                fraction: 0.31,
+                ..Default::default()
+            },
+            ..Default::default()
+        }]);
+        publish(&app);
+        let summer = row(&app, 4);
+        assert_eq!((summer.status.as_str(), summer.note.as_str()), ("running", "31%"));
+        assert!(!summer.locked && row(&app, 3).locked);
+        assert!(crate::scan_live::busy());
+        status.set_operations(model_of(Vec::new()));
+        publish(&app);
+        assert_eq!(row(&app, 4).status, "done", "its last snapshot stays behind");
     }
 
     #[test]

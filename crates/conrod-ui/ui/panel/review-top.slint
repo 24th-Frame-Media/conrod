@@ -233,7 +233,7 @@ component StepsPill inherits Rectangle {
         alignment: center;
         if root.running: HorizontalLayout {
             spacing: 5px;
-            Spinner { size: 12px; }
+            Spinner { size: 12px; y: (parent.height - self.height) / 2; }
             if !root.tight: Text {
                 accessible-role: none;
                 text: root.running-label + "…";
@@ -260,7 +260,7 @@ component StepsPill inherits Rectangle {
                 tint: Theme.text;
                 y: (parent.height - self.height) / 2;
             }
-            if !root.running && seg.state == "active": Spinner { size: 12px; }
+            if !root.running && seg.state == "active": Spinner { size: 12px; y: (parent.height - self.height) / 2; }
             if !root.running && seg.state == "open": Rectangle {
                 width: 10px;
                 height: 10px;
@@ -638,6 +638,7 @@ component MenuPlate inherits Rectangle {
 
 /// A danger button that requires pressing and holding for 1.2 s to confirm.
 /// Sweeps a red fill left-to-right while held; releasing early resets to 0.
+/// It goes by the clock: a busy computer draws fewer steps, not a longer hold.
 component HoldConfirmButton inherits Rectangle {
     in property <string> text;
     in property <bool> active: true;
@@ -645,6 +646,7 @@ component HoldConfirmButton inherits Rectangle {
     callback confirmed();
     callback canceled();
 
+    property <duration> since;
     property <bool> key-held: false;
     property <bool> fired: false;
     property <bool> holding: root.active && !root.fired && (ta.pressed || root.key-held);
@@ -710,7 +712,10 @@ component HoldConfirmButton inherits Rectangle {
         interval: 20ms;
         running: root.holding;
         triggered => {
-            root.hold-progress = min(1.0, root.hold-progress + 20.0 / 1200.0);
+            if (root.hold-progress <= 0.0) {
+                root.since = animation-tick() - 20ms;
+            }
+            root.hold-progress = min(1.0, (animation-tick() - root.since) / 1200ms);
             if (root.hold-progress >= 1.0) {
                 root.hold-progress = 0.0;
                 root.fired = true;
@@ -1180,7 +1185,7 @@ export component ReviewTop inherits Rectangle {
         width: min(400px, max(280px, root.width - 16px));
         property <length> head-h: ReviewTopState.step-status == "" ? 0px
             : status-text.preferred-height + 2 * Theme.space-2 + 1px;
-        property <length> wanted: self.head-h + steps-list.wanted + 2 * Theme.space-1;
+        property <length> wanted: 1px + self.head-h + steps-list.wanted + 2 * Theme.space-1;
         x: root.panel-x(steps-btn.x, self.width, false);
         y: root.panel-y(self.wanted);
         height: root.panel-h(self.wanted, self.y);
