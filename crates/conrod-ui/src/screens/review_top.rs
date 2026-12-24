@@ -36,6 +36,7 @@ use crate::bridge::api::Api;
 use crate::bridge::exec::Exec;
 use crate::models::write_rows;
 use crate::prefs::Prefs;
+use crate::screens::programs;
 use crate::EngineApi;
 use crate::{App, ReviewBodyState, ReviewMenuRow, ReviewStepSeg, ReviewTopState, Shell, Status};
 
@@ -686,7 +687,8 @@ fn action_items(state: &State) -> Vec<ReviewMenuRow> {
 /// The Shoot menu (`Review.tsx:976-1054`).
 fn manage_items(state: &State) -> Vec<ReviewMenuRow> {
     let profile = profile_label(&preset_of(state));
-    vec![
+    let programs = programs::known();
+    let mut rows = vec![
         item(
             "shoot_settings",
             t("Shoot type and settings…", None, None),
@@ -704,7 +706,19 @@ fn manage_items(state: &State) -> Vec<ReviewMenuRow> {
             true,
             false,
         ),
-        item(
+    ];
+    if programs.greycard.ui_found {
+        rows.push(item(
+            "greycard",
+            t("Open in Greycard", None, None),
+            t("The album's folder, to work on its photos there", None, None),
+            "",
+            true,
+            false,
+        ));
+    }
+    if programs.lightroom.used() {
+        rows.push(item(
             "lightroom_import",
             t("Import from Lightroom…", None, None),
             t(
@@ -715,7 +729,9 @@ fn manage_items(state: &State) -> Vec<ReviewMenuRow> {
             "",
             true,
             false,
-        ),
+        ));
+    }
+    rows.extend([
         divider(),
         header(t("While you review", None, None)),
         choice(
@@ -778,7 +794,8 @@ fn manage_items(state: &State) -> Vec<ReviewMenuRow> {
             true,
             true,
         ),
-    ]
+    ]);
+    rows
 }
 
 fn group_choices(state: &State) -> Vec<(&'static str, String)> {
@@ -1396,6 +1413,7 @@ impl ReviewCtl {
             "shoot_settings" => crate::open_sheet(app, "shoot-settings"),
             "stats" => crate::open_sheet(app, "shoot-stats"),
             "lightroom_import" => crate::open_sheet(app, "lightroom-import"),
+            "greycard" => programs::open_album(app, album),
             "group" => self.ask(
                 app,
                 id,
@@ -1649,6 +1667,13 @@ pub(super) fn counted(album: i64, tally: Tally) {
 pub fn board_changed(app: &App) {
     if let Some(ctl) = live() {
         ctl.look(app);
+    }
+}
+
+/// Another photo program is known to be here, or none is any more.
+pub(super) fn programs_changed() {
+    if let Some(ctl) = live() {
+        ctl.push();
     }
 }
 

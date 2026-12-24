@@ -62,6 +62,7 @@ pub mod panes;
 pub mod pc_card;
 pub mod preset_policy;
 pub mod progress_cache;
+pub mod programs;
 pub mod progress_words;
 pub mod reject_line;
 pub mod rerun;

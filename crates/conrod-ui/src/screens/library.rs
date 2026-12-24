@@ -1524,6 +1524,11 @@ impl LibraryCtl {
                                 app.global::<crate::Shell>().invoke_open_job(id as i32);
                             }
                         }
+                        "greycard" => {
+                            if let Some(app) = ctl.app.upgrade() {
+                                super::programs::open_album(&app, id);
+                            }
+                        }
                         "rename" => ctl.ask_rename(id),
                         "rescan" => ctl.rescan(id),
                         "forget" => ctl.ask_forget(id),

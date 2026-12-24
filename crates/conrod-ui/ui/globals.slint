@@ -12,6 +12,22 @@ export global AppState {
     in-out property <bool> dev: false;
 }
 
+/// The photo programs beside Conrod. The window speaks only of those this
+/// computer has, or that the photographer said they use; `screens/programs.rs`
+/// asks the engine and writes this.
+export global Programs {
+    in-out property <bool> lightroom: false;
+    /// It is on this computer, so nobody needs to say that they use it.
+    in-out property <bool> lightroom-found: false;
+    /// Greycard's window is here: photos and folders can be opened in it.
+    in-out property <bool> greycard: false;
+    in-out property <bool> greycard-found: false;
+    /// What of Greycard is here, as its card in the settings says it.
+    in-out property <string> greycard-line: @tr("Checking…");
+    /// Greycard's own page.
+    callback get-greycard();
+}
+
 /// The keyboard's scope, from `frontend/src/lib/hotkeyScope.mjs`: while a text
 /// field has focus the window's shortcuts stay out, exactly as `useHotkeys`
 /// returns on an editable target. The fields keep it true while they hold the

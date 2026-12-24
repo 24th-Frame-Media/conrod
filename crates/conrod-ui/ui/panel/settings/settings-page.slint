@@ -7,13 +7,13 @@
 // answers every action; the defaults here keep the page whole before it runs.
 
 import { Theme } from "../../theme.slint";
-import { AppState, Keys } from "../../globals.slint";
+import { AppState, Keys, Programs } from "../../globals.slint";
 import { AiSettingsCardView } from "ai.slint";
 import { FormHeading, TabRow } from "tab-rows.slint";
 import { MaintenanceState } from "maintenance.slint";
 import { AboutState, AboutTab, LanguageCard } from "about.slint";
 import { AdvancedState, AdvancedTab, DisplayCard } from "advanced.slint";
-import { LightroomPluginCard, LightroomState } from "../lightroom.slint";
+import { LightroomPluginCard } from "../lightroom.slint";
 import {
     Button, ButtonKind, ConfirmSheet, Icon, IconButton, Segmented, Select,
     Switch, TextField, NumberField, ScrollPane, TipArea,
@@ -79,8 +79,8 @@ export global SettingsState {
         { id: "general", label: @tr("General"), hint: @tr("Display, language, new albums and desktop"), dirty: 0, selected: true },
         { id: "culling", label: @tr("Culling"), hint: @tr("What counts as a keeper"), dirty: 0, selected: false },
         { id: "photo-reading", label: @tr("AI models"), hint: @tr("What reads your photos, and what it reads"), dirty: 0, selected: false },
-        { id: "files", label: @tr("Files and metadata"), hint: @tr("What is written next to your files"), dirty: 0, selected: false },
-        { id: "lightroom", label: @tr("External"), hint: @tr("Lightroom, Greycard and stars/labels in your files"), dirty: 0, selected: false },
+        { id: "files", label: @tr("Files and metadata"), hint: @tr("What is written into your files, and when"), dirty: 0, selected: false },
+        { id: "lightroom", label: @tr("External"), hint: @tr("Greycard and other photo programs"), dirty: 0, selected: false },
         { id: "advanced", label: @tr("Advanced"), hint: @tr("Reading order, maintenance and developer options"), dirty: 0, selected: false },
         { id: "about", label: @tr("About Conrod"), hint: @tr("Updates, this library and album overrides"), dirty: 0, selected: false },
     ];
@@ -331,9 +331,12 @@ component SettingRow inherits TabRow {
 
 component SettingsCard inherits Rectangle {
     in property <SettingsCardData> data;
-    /// A last row with no control: how things stand on this computer.
+    /// A last row that sets nothing: how things stand on this computer, and
+    /// what can be done about it.
     in property <string> foot-label;
     in property <string> foot;
+    in property <string> foot-action;
+    callback foot-pressed();
     callback folded(string);
     callback edited(string, string);
     callback numbered(string, float);
@@ -446,8 +449,13 @@ component SettingsCard inherits Rectangle {
             }
         }
         if root.foot != "": TabRow {
+            first: root.data.rows.length == 0;
             label: root.foot-label;
             hint: root.foot;
+            if root.foot-action != "": Button {
+                text: root.foot-action;
+                clicked => { root.foot-pressed(); }
+            }
         }
     }
 }
@@ -464,7 +472,16 @@ component BoundCard inherits SettingsCard {
 /// Greycard's card says what of it this computer has.
 component GreycardCard inherits BoundCard {
     foot-label: @tr("On this computer");
-    foot: LightroomState.greycard-line;
+    foot: Programs.greycard-line;
+    foot-action: Programs.greycard-found || Programs.greycard-line == @tr("Checking…") ? "" : @tr("Get Greycard");
+    foot-pressed => { Programs.get-greycard(); }
+}
+
+/// One card of the External tab.
+component ExternalCard inherits VerticalLayout {
+    in property <SettingsCardData> data;
+    if root.data.id == "greycard": GreycardCard { data: root.data; }
+    if root.data.id != "greycard": BoundCard { data: root.data; }
 }
 
 // ── save bar and dev banner ─────────────────────────────────────────
@@ -758,37 +775,26 @@ export component SettingsPage inherits Rectangle {
                             }
                         }
 
-                        // External pairs Lightroom's cards on the left with
-                        // Greycard's on the right.
+                        // External pairs Greycard on the left with Lightroom on
+                        // the right: its plug-in where it is on this computer,
+                        // else only the question whether it is used.
                         if SettingsState.active == "lightroom" && !SettingsState.searching && root.cols < 2: VerticalLayout {
                             spacing: Theme.space-4;
-                            if SettingsState.cards.length > 0: BoundCard {
-                                data: SettingsState.cards[0];
-                            }
-                            LightroomPluginCard { }
-                            if SettingsState.cards.length > 1: GreycardCard {
-                                data: SettingsState.cards[1];
-                            }
+                            for card in SettingsState.cards: ExternalCard { data: card; }
+                            if Programs.lightroom-found: LightroomPluginCard { }
                         }
                         if SettingsState.active == "lightroom" && !SettingsState.searching && root.cols >= 2: HorizontalLayout {
                             spacing: root.gutter;
                             alignment: start;
-                            VerticalLayout {
+                            for card in SettingsState.cards: VerticalLayout {
                                 width: root.col-w;
-                                spacing: Theme.space-4;
                                 alignment: start;
-                                if SettingsState.cards.length > 0: BoundCard {
-                                    data: SettingsState.cards[0];
-                                }
-                                LightroomPluginCard { }
+                                ExternalCard { data: card; }
                             }
-                            VerticalLayout {
+                            if Programs.lightroom-found: VerticalLayout {
                                 width: root.col-w;
-                                spacing: Theme.space-4;
                                 alignment: start;
-                                if SettingsState.cards.length > 1: GreycardCard {
-                                    data: SettingsState.cards[1];
-                                }
+                                LightroomPluginCard { }
                             }
                         }
 

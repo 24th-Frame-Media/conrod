@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Settings → External: the optional Conrod Bridge plug-in card, and what of
-// Greycard is here. The status words are `conrod_view::lightroom_plugin`'s, and
-// `src/screens/lightroom.rs` asks the bridge and answers the buttons. The tab's
-// plain rows stay the Settings page's own cards.
+// Settings → External: the optional Conrod Bridge plug-in card, for a computer
+// with Lightroom Classic. The status words are `conrod_view::lightroom_plugin`'s,
+// and `src/screens/lightroom.rs` asks the bridge and answers the buttons.
 
 import { Theme } from "../theme.slint";
 import { Button, ButtonKind } from "../controls.slint";
@@ -19,9 +18,6 @@ export global LightroomState {
     /// This build has a plug-in to install; a missing one disables Install.
     in-out property <bool> bundled: true;
     in-out property <bool> busy: false;
-
-    /// What of Greycard is on this computer, for the foot of its card.
-    in-out property <string> greycard-line: @tr("Checking…");
 
     callback install-asked();
     /// Remove asks through the shell's confirm sheet (`dialogs.rs`), as

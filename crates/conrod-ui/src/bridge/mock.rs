@@ -2641,10 +2641,15 @@ impl EngineApi for Mock {
                     "percent": (matched as f64 / compared.max(1) as f64 * 100.0).round() as i64,
                 })
             }
-            "greycard_status" => json!({
-                "cli_found": false,
-                "cli_version": "",
-                "ui_found": false,
+            "programs" => json!({
+                "lightroom": {
+                    "found": false,
+                    "asked": inner.db.settings["use_lightroom"] == json!(true),
+                    "plugin": false,
+                },
+                "greycard": {
+                    "cli_found": true, "cli_version": "greycard 0.13.1", "ui_found": true,
+                },
             }),
             "open_in_greycard" => json!({ "ok": true }),
             "rename_job" => {

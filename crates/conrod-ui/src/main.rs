@@ -280,6 +280,7 @@ fn run() -> Result<(), String> {
         // shell has one too and both merge on write.
         std::rc::Rc::new(std::cell::RefCell::new(prefs::Prefs::in_root(&root))),
     );
+    screens::programs::install(&app, exec.clone());
     // The wizard is a sheet: `--sheet wizard` (or `--page wizard`) opens it over
     // the page the shell routes to, on the mock's settings and card. Install
     // it now, before the window shows, so the sheet is whole on the first
@@ -718,6 +719,7 @@ fn run() -> Result<(), String> {
                         if let Some(exec) = exec.borrow().as_ref() {
                             settings.load(&app, exec);
                         }
+                        screens::programs::look(&app);
                         // The same bootstrap `settings.load` asks for
                         // asynchronously: take the engine-opening worker's
                         // shared read (one `bootstrap` and the first album's

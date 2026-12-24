@@ -40,13 +40,13 @@ pub static TABS: [Tab; 7] = [
     Tab {
         id: "metadata",
         label: "Metadata",
-        hint: "What is written next to your files",
+        hint: "What is written into your files, and when",
         hidden: false,
     },
     Tab {
         id: "lightroom",
         label: "External",
-        hint: "Lightroom, Greycard and stars/labels in your files",
+        hint: "Greycard and other photo programs",
         hidden: false,
     },
     Tab {
@@ -100,13 +100,13 @@ pub static NAV: [Nav; 7] = [
     Nav {
         id: "files",
         label: "Files and metadata",
-        hint: "What is written next to your files",
+        hint: "What is written into your files, and when",
         aliases: &["files", "metadata"],
     },
     Nav {
         id: "lightroom",
         label: "External",
-        hint: "Lightroom, Greycard and stars/labels in your files",
+        hint: "Greycard and other photo programs",
         aliases: &["lightroom", "external"],
     },
     Nav {
@@ -731,11 +731,12 @@ pub static FIELDS: [Field; 68] = [
     ),
     // ── metadata ──
     field(
-        "write_rating",
-        "Write star rating",
+        "auto_apply",
+        "Write the files after each scan",
         FieldKind::Toggle,
-        Some("An XMP rating that Lightroom reads."),
+        Some("Off, they are only written when you export."),
     ),
+    field("write_rating", "Write star rating", FieldKind::Toggle, None),
     field("write_label", "Write colour label", FieldKind::Toggle, None),
     field("write_caption", "Write caption", FieldKind::Toggle, None),
     field("write_plate_keyword", "Write plate as a keyword", FieldKind::Toggle, None),
@@ -743,7 +744,7 @@ pub static FIELDS: [Field; 68] = [
         "write_sidecar_for_raw",
         "Write sidecars next to RAW files",
         FieldKind::Toggle,
-        None,
+        Some("Off, it goes inside the RAW file."),
     ),
     field(
         "keyword_prefix",
@@ -771,13 +772,7 @@ pub static FIELDS: [Field; 68] = [
         FieldKind::Toggle,
         Some("Conrod only asks huggingface.co, where its models come from, for the list of model files. Nothing about you or your photos is sent. Check now works even when this is off."),
     ),
-    // ── applied automatically ──
-    field(
-        "auto_apply",
-        "Apply stars and picks automatically",
-        FieldKind::Toggle,
-        Some("Stars and suggested picks go into the files as soon as an album is scanned, not only on export. A file holds no pick flag, so a pick becomes a colour label: blue, unless you choose another under Culling. Photos already in Lightroom show it after Metadata, Read Metadata from Files."),
-    ),
+    // ── colour labels ──
     options(
         field(
             "pick_label",
@@ -814,18 +809,18 @@ pub static FIELDS: [Field; 68] = [
         ),
         &PICK_LABEL_OPTIONS,
     ),
-    // ── lightroom / external ──
-    field(
-        "lightroom_bridge",
-        "Install the Conrod Bridge plug-in",
-        FieldKind::Toggle,
-        Some("Copies the plug-in into Lightroom Classic and keeps it current. Optional: Conrod reads and writes the files without it."),
-    ),
+    // ── other photo programs ──
     field(
         "greycard_sync",
         "Keep the Greycard library up to date",
         FieldKind::Toggle,
-        Some("When Conrod has written to an album's files, Greycard reads that folder again."),
+        Some("Greycard reads an album's files as soon as Conrod has written them. Off, it does so when it next looks at the folder."),
+    ),
+    field(
+        "use_lightroom",
+        "I use Lightroom Classic",
+        FieldKind::Toggle,
+        Some("On another computer. Conrod then reads your picks from its catalog, and says what to do there after an export."),
     ),
 ];
 
@@ -867,7 +862,7 @@ const fn advanced(mut s: Section) -> Section {
 }
 
 /// Page order. `advanced` sections are folded until opened.
-pub static SECTIONS: [Section; 16] = [
+pub static SECTIONS: [Section; 15] = [
     section(
         "culling",
         "culling",
@@ -886,7 +881,7 @@ pub static SECTIONS: [Section; 16] = [
         "colour-labels",
         "culling",
         "Colour labels",
-        "The label each photo gets, here and in Lightroom. None leaves its label alone.",
+        "The label each photo gets, here and in its file. None leaves its label alone.",
         &[
             "pick_label",
             "high_star_label",
@@ -981,8 +976,9 @@ pub static SECTIONS: [Section; 16] = [
         "metadata-write",
         "metadata",
         "What Conrod writes",
-        "Stars, labels and captions go into XMP sidecars, or into the file, during a scan and on export. Your originals are never modified.",
+        "It goes into an .xmp file beside each photo, a JPEG carries it inside. The pictures are never changed.",
         &[
+            "auto_apply",
             "write_rating",
             "write_label",
             "write_caption",
@@ -1007,26 +1003,19 @@ pub static SECTIONS: [Section; 16] = [
         keys: &["close_to_tray"],
     },
     section(
-        "auto-apply",
-        "lightroom",
-        "Write stars, picks and colour labels to your photos",
-        "Conrod writes its stars and its suggested picks into the files you already have, so Lightroom sees them with or without the plug-in. Never over your own stars or labels.",
-        &["auto_apply"],
-    ),
-    section(
-        "lightroom",
-        "lightroom",
-        "Lightroom plug-in",
-        "Optional. Flags and labels show in Lightroom Classic at once, without reading the metadata again.",
-        &["lightroom_bridge"],
-    ),
-    section(
         "greycard",
         "lightroom",
         "Greycard",
-        "Optional. Photos can be opened in Greycard, and its library follows what Conrod writes.",
+        "Opens Conrod's photos and albums, and reads the stars, labels, picks and keywords from their files.",
         &["greycard_sync"],
     ),
+    advanced(section(
+        "lightroom",
+        "lightroom",
+        "Other photo programs",
+        "They read the same files. There is nothing to set up for them here.",
+        &["use_lightroom"],
+    )),
 ];
 
 /// Settings an album can carry its own value for, in sidebar order.
@@ -1449,7 +1438,7 @@ mod tests {
         assert!(key_tab("vlm_services").is_some());
         assert_eq!(
             SECTIONS.len(),
-            16,
+            15,
             "includes the Workflow tab, colour-labels, greycard and Advanced folds"
         );
         assert_eq!(

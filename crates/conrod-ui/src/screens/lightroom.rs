@@ -1,10 +1,11 @@
-//! The Settings page's Lightroom tab (L53b): the Conrod Bridge plug-in card.
+//! The Conrod Bridge plug-in card of Settings → External (L53b), shown where
+//! Lightroom Classic is on this computer.
 //!
 //! React's `LightroomBridge.tsx`. The words are `conrod_view::lightroom_plugin`'s
 //! (`plugin_status_line`, `plugin_bundle_line`), and the commands are the bridge's
 //! (`lightroom_plugin_status`, `install_lightroom_plugin`,
-//! `remove_lightroom_plugin`). The tab's plain rows are still the Settings
-//! page's generic cards, as React renders them with `SettingsSection`.
+//! `remove_lightroom_plugin`). A plug-in that is put in or taken out is the
+//! setting `lightroom_bridge` too, saved with it.
 //!
 //! `window.confirm` in the remove path is the shell's confirm sheet
 //! (`dialogs::confirm`, L36a), with React's same sentence.
@@ -20,7 +21,8 @@ use serde_json::{json, Value};
 use slint::ComponentHandle;
 
 use crate::bridge::exec::Exec;
-use crate::{App, LightroomState, SettingsState};
+use crate::screens::{programs, settings};
+use crate::{App, LightroomState};
 
 /// What stays alive between the card's callbacks.
 struct Lightroom {
@@ -93,10 +95,11 @@ pub fn install(app: &App, exec: Rc<RefCell<Option<Exec>>>) {
     }
 }
 
-/// Ask the bridge for the plug-in's state and put it on the card. Called when
-/// the engine opens and whenever the Lightroom tab is picked.
+/// The tab came up: ask the bridge for the plug-in's state.
 pub fn load(app: &App) {
-    refresh(app);
+    if programs::known().lightroom.found {
+        refresh(app);
+    }
 }
 
 fn refresh(app: &App) {
@@ -108,67 +111,16 @@ fn refresh(app: &App) {
                     fill(app, status.as_ref());
                 }
                 Err(error) => {
-                    // The error is the row's line. Install stays usable, where
-                    // there can be a Lightroom to put the plug-in in.
+                    // The error is the row's line. Install stays usable.
                     let state = app.global::<LightroomState>();
                     state.set_installed(false);
-                    state.set_bundled(cfg!(any(target_os = "windows", target_os = "macos")));
+                    state.set_bundled(true);
                     state.set_status_line(lightroom_error(&error.to_string()).into());
                     state.set_bundle_line("".into());
                 }
             }
         });
-        exec.call(app, "greycard_status", json!({}), |app, result| {
-            match result {
-                Ok(value) => fill_greycard(app, Some(&value)),
-                Err(error) => app.global::<LightroomState>().set_greycard_line(
-                    t(
-                        "Could not look for Greycard: {error}",
-                        Some(&[("error", error.to_string())]),
-                        None,
-                    )
-                    .into(),
-                ),
-            }
-        });
     });
-}
-
-/// What of Greycard is on this computer, as the foot of its card says it.
-fn greycard_words(value: Option<&Value>) -> String {
-    let Some(value) = value else {
-        return words("Checking…");
-    };
-    let found = |key: &str| value.get(key).and_then(Value::as_bool).unwrap_or(false);
-    let version = value
-        .get("cli_version")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .trim();
-    let version = version.strip_prefix("greycard ").unwrap_or(version).trim();
-    let installed = if version.is_empty() {
-        words("Greycard is installed.")
-    } else {
-        t(
-            "Greycard {version} is installed.",
-            Some(&[("version", version.to_string())]),
-            None,
-        )
-    };
-    let missing = match (found("cli_found"), found("ui_found")) {
-        (true, true) => return installed,
-        (true, false) => "Its window (greycard-ui) was not found, so photos cannot open in it.",
-        (false, true) => {
-            "Its command (greycard) was not found, so its library cannot be kept up to date."
-        }
-        (false, false) => return words("Greycard is not installed."),
-    };
-    format!("{installed} {}", words(missing))
-}
-
-fn fill_greycard(app: &App, value: Option<&Value>) {
-    app.global::<LightroomState>()
-        .set_greycard_line(greycard_words(value).into());
 }
 
 /// Put a status (or none, while checking) on the card's row and note.
@@ -180,71 +132,60 @@ fn fill(app: &App, status: Option<&LightroomPluginStatus>) {
     state.set_bundle_line(plugin_bundle_line(status).unwrap_or_default().into());
 }
 
-fn install_plugin(app: &App) {
-    let busy = app.global::<LightroomState>().get_busy();
-    if busy {
+/// Put the plug-in in or take it out, and save that it is so: the engine keeps
+/// an installed one current and has a package ready for it after every write.
+fn carry_out(app: &App, install: bool, done: fn(&App, Value)) {
+    if app.global::<LightroomState>().get_busy() {
         return;
     }
+    let action = if install { "install_lightroom_plugin" } else { "remove_lightroom_plugin" };
     with_exec(|exec| {
         app.global::<LightroomState>().set_busy(true);
-        exec.call(app, "install_lightroom_plugin", json!({}), |app, result| {
-            app.global::<LightroomState>().set_busy(false);
-            match result {
-                Ok(value) => {
-                    let action: LightroomPluginAction =
-                        serde_json::from_value(value).unwrap_or_default();
-                    let updated = action.updated.unwrap_or(false);
-                    crate::toast(
-                        app,
-                        &words(if updated {
-                            "Plug-in installed in Lightroom Classic."
-                        } else {
-                            "The plug-in is already up to date."
-                        }),
-                        false,
-                    );
-                    // React's `onChange(true)`: the setting is part of the draft,
-                    // so the save bar counts it like any other edit.
-                    app.global::<SettingsState>()
-                        .invoke_toggled("lightroom_bridge".into(), true);
-                    refresh(app);
+        exec.run_or(
+            app,
+            move |engine| -> anyhow::Result<(Value, Value)> {
+                let reply = engine.call(action, json!({}))?;
+                let saved = engine.call("save_settings", json!({ "lightroom_bridge": install }))?;
+                Ok((reply, saved))
+            },
+            move |app, result| {
+                app.global::<LightroomState>().set_busy(false);
+                match result {
+                    Ok((reply, saved)) => {
+                        settings::saved(app, &saved);
+                        done(app, reply);
+                        refresh(app);
+                    }
+                    Err(error) => crate::toast(app, &lightroom_error(&error.to_string()), true),
                 }
-                Err(error) => crate::toast(app, &lightroom_error(&error.to_string()), true),
-            }
-        });
+            },
+            |app| app.global::<LightroomState>().set_busy(false),
+        );
+    });
+}
+
+fn install_plugin(app: &App) {
+    carry_out(app, true, |app, reply| {
+        let action: LightroomPluginAction = serde_json::from_value(reply).unwrap_or_default();
+        let said = if action.updated.unwrap_or(false) {
+            "Plug-in installed in Lightroom Classic."
+        } else {
+            "The plug-in is already up to date."
+        };
+        crate::toast(app, &words(said), false);
     });
 }
 
 fn remove_plugin(app: &App) {
-    let busy = app.global::<LightroomState>().get_busy();
-    if busy {
-        return;
-    }
-    with_exec(|exec| {
-        app.global::<LightroomState>().set_busy(true);
-        exec.call(app, "remove_lightroom_plugin", json!({}), |app, result| {
-            app.global::<LightroomState>().set_busy(false);
-            match result {
-                Ok(_) => {
-                    crate::toast(
-                        app,
-                        &words("Plug-in removed from Lightroom Classic."),
-                        false,
-                    );
-                    app.global::<SettingsState>()
-                        .invoke_toggled("lightroom_bridge".into(), false);
-                    refresh(app);
-                }
-                Err(error) => crate::toast(app, &lightroom_error(&error.to_string()), true),
-            }
-        });
+    carry_out(app, false, |app, _| {
+        crate::toast(app, &words("Plug-in removed from Lightroom Classic."), false);
     });
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing;
+    use crate::{testing, SettingsState};
     use slint::LogicalSize;
 
     fn page(tab: &str, name: &str, height: f32) -> crate::App {
@@ -260,17 +201,23 @@ mod tests {
         crate::screens::settings::install(
             &app,
             Some(tab),
-            Some(json!({
-                "lightroom_bridge": false,
-                "auto_apply": true,
-                "pick_label": "Blue",
-                "greycard_sync": true,
-            })),
+            Some(json!({ "greycard_sync": true, "use_lightroom": false })),
             Rc::new(RefCell::new(None)),
             Rc::new(RefCell::new(prefs)),
         );
+        found(&app, true, true);
         settle(&app);
         app
+    }
+
+    /// What of the other photo programs is on this computer.
+    fn found(app: &crate::App, lightroom: bool, greycard: bool) {
+        let mut here = conrod_view::programs::Programs::default();
+        here.lightroom.found = lightroom;
+        here.lightroom.plugin = lightroom;
+        here.greycard.cli_found = greycard;
+        here.greycard.ui_found = greycard;
+        programs::set(app, here);
     }
 
     fn settle(app: &crate::App) {
@@ -336,19 +283,27 @@ mod tests {
     }
 
     #[test]
-    fn the_lightroom_tab_shows_the_plugin_card_after_the_plain_rows() {
+    fn the_tab_speaks_of_the_programs_that_are_here() {
         let app = page("lightroom", "mount", 920.0);
         assert_eq!(app.global::<SettingsState>().get_active(), "lightroom");
-        // The auto-apply card is still the page's generic row card.
-        assert!(at_control(&app, "Apply stars and picks automatically").is_some());
-        // The plug-in card: the row's action, and the checking line while the
-        // bridge has not answered (the mock answers null, as mock.ts does).
+        // Lightroom is here: its plug-in's card, with the checking line while
+        // the bridge has not answered, and nobody is asked whether they use it.
         assert!(at_control(&app, "Install plug-in").is_some());
-        assert_eq!(
-            app.global::<LightroomState>().get_status_line(),
-            "Checking…"
-        );
-        assert_eq!(app.global::<LightroomState>().get_bundle_line(), "");
+        assert!(at_control(&app, "I use Lightroom Classic").is_none());
+        assert!(at_control(&app, "Keep the Greycard library up to date").is_some());
+        assert!(at_control(&app, "Get Greycard").is_none());
+        let state = app.global::<LightroomState>();
+        assert_eq!(state.get_status_line(), "Checking…");
+        assert_eq!(state.get_bundle_line(), "");
+
+        found(&app, false, false);
+        assert!(at_control(&app, "Install plug-in").is_none());
+        assert!(at_control(&app, "Keep the Greycard library up to date").is_none());
+        assert!(at_control(&app, "Get Greycard").is_some());
+        // Without Lightroom its name is read only by those who open the fold.
+        assert!(at_control(&app, "I use Lightroom Classic").is_none());
+        app.global::<SettingsState>().invoke_fold_section("lightroom".into());
+        assert!(at_control(&app, "I use Lightroom Classic").is_some());
     }
 
     #[test]
@@ -406,25 +361,5 @@ mod tests {
         settle(&app);
         assert!(!app.global::<LightroomState>().get_busy());
         assert!(!app.global::<SettingsState>().get_dirty());
-    }
-
-    #[test]
-    fn the_greycard_card_says_what_of_it_is_here() {
-        let app = page("lightroom", "greycard", 920.0);
-        let line = |cli: bool, version: &str, ui: bool| {
-            fill_greycard(
-                &app,
-                Some(&json!({ "cli_found": cli, "cli_version": version, "ui_found": ui })),
-            );
-            app.global::<LightroomState>().get_greycard_line().to_string()
-        };
-        assert_eq!(line(true, "greycard 0.13.1", true), "Greycard 0.13.1 is installed.");
-        assert!(line(true, "", false).starts_with("Greycard is installed. Its window"));
-        assert!(line(false, "", true).contains("Its command (greycard) was not found"));
-        assert_eq!(line(false, "", false), "Greycard is not installed.");
-        // It stands in the card with the switch it is about.
-        assert!(at_control(&app, "Keep the Greycard library up to date").is_some());
-        fill_greycard(&app, None);
-        assert_eq!(app.global::<LightroomState>().get_greycard_line(), "Checking…");
     }
 }

@@ -599,14 +599,15 @@ impl Api {
         self.call("remove_lightroom_plugin", json!({}))
     }
 
-    // ---- Greycard -------------------------------------------------------
+    // ---- the photo programs beside Conrod -------------------------------
 
-    /// Is Greycard (`greycard` CLI and `greycard-ui`) available on `PATH`?
-    pub fn greycard_status(&self) -> anyhow::Result<Value> {
-        self.call("greycard_status", json!({}))
+    /// Which of them this computer has: Lightroom Classic, Greycard's command
+    /// and Greycard's window.
+    pub fn programs(&self) -> anyhow::Result<Value> {
+        self.call("programs", json!({}))
     }
 
-    /// Launch `greycard-ui <path>` detached.
+    /// Open a photo or a folder in Greycard's window.
     pub fn open_in_greycard(&self, path: &str) -> anyhow::Result<Value> {
         self.call("open_in_greycard", json!({ "path": path }))
     }
@@ -801,7 +802,7 @@ mod tests {
         "lightroom_plugin_status",
         "install_lightroom_plugin",
         "remove_lightroom_plugin",
-        "greycard_status",
+        "programs",
         "open_in_greycard",
         "choose_folder",
     ];
@@ -919,7 +920,7 @@ mod tests {
         ("lightroom_plugin_status", Api::lightroom_plugin_status),
         ("install_lightroom_plugin", Api::install_lightroom_plugin),
         ("remove_lightroom_plugin", Api::remove_lightroom_plugin),
-        ("greycard_status", Api::greycard_status),
+        ("programs", Api::programs),
         ("open_in_greycard", |api| api.open_in_greycard("")),
         ("choose_folder", |api| {
             api.choose_folder().map(|path| json!(path))

@@ -589,25 +589,13 @@ impl InspectorCtl {
         self.burst_action(true);
     }
 
-    /// Open the currently inspected frame in `greycard-ui`.
+    /// Open the currently inspected photo in Greycard.
     fn open_in_greycard(&self) {
         let Some(frame) = self.frame(self.state().selected) else {
             return;
         };
-        if frame.path.is_empty() {
-            return;
-        }
-        if let (Some(exec), Some(app)) = (&self.exec, self.app.upgrade()) {
-            exec.call(
-                &app,
-                "open_in_greycard",
-                json!({ "path": frame.path }),
-                |app, result| {
-                    if let Err(error) = result {
-                        crate::toast(app, &error.to_string(), true);
-                    }
-                },
-            );
+        if let Some(app) = self.app.upgrade().filter(|_| !frame.path.is_empty()) {
+            super::programs::open(&app, &frame.path);
         }
     }
 
@@ -1536,16 +1524,6 @@ fn wire(ctl: &Rc<InspectorCtl>) {
     {
         let ctl = ctl.clone();
         ui.on_open_in_greycard(move || ctl.open_in_greycard());
-    }
-    if let Some(exec) = &ctl.exec {
-        exec.call(&app, "greycard_status", json!({}), |app, result| {
-            let available = result
-                .ok()
-                .and_then(|value| value.get("ui_found").and_then(Value::as_bool))
-                .unwrap_or(false);
-            app.global::<InspectorState>()
-                .set_greycard_available(available);
-        });
     }
     {
         let ctl = ctl.clone();

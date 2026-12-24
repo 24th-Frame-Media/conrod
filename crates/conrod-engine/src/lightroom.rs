@@ -1029,6 +1029,22 @@ pub fn modules_dir() -> Option<PathBuf> {
     }
 }
 
+/// What Lightroom has to do with this app. The interface speaks of it only
+/// where it was found, or where somebody said that they use it.
+pub fn presence(d: &Desktop) -> Value {
+    let modules = modules_dir();
+    json!({
+        "found": is_installed(modules.as_deref()),
+        "asked": lock(&d.settings).use_lightroom,
+        "plugin": modules.is_some(),
+    })
+}
+
+/// Lightroom Classic makes the folder its plug-ins go in when it first runs.
+fn is_installed(modules: Option<&Path>) -> bool {
+    modules.and_then(Path::parent).is_some_and(Path::is_dir)
+}
+
 fn modules_or(modules: Option<&Path>) -> Result<PathBuf> {
     modules
         .map(Path::to_path_buf)
@@ -1927,6 +1943,20 @@ mod tests {
             false,
             "a second remove is a no-op"
         );
+    }
+
+    #[test]
+    fn lightroom_is_spoken_of_where_it_is_found_or_said_to_be_used() {
+        let lib = Lib::new("lightroom-here");
+        let adobe = lib.root.join("Adobe/Lightroom");
+        assert!(!is_installed(None));
+        assert!(!is_installed(Some(&adobe.join("Modules"))));
+        fs::create_dir_all(&adobe).unwrap();
+        // The plug-ins' own folder is only there once one was installed.
+        assert!(is_installed(Some(&adobe.join("Modules"))));
+        assert_eq!(presence(lib.d())["asked"], false);
+        lock(&lib.d().settings).use_lightroom = true;
+        assert_eq!(presence(lib.d())["asked"], true);
     }
 
     #[test]

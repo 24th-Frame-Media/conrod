@@ -19,6 +19,7 @@
 // Subjects list never scrolls the Keeper button away. At the sizes the
 // snapshots take the two read the same.
 
+import { Programs } from "../globals.slint";
 import { ScrollBars, Theme } from "../theme.slint";
 import {
     Button, ButtonKind, Icon, Keycap, Loading, LoadingSize, Pill, PillKind, ScrollPane, Stars, TipArea,
@@ -111,7 +112,6 @@ export global InspectorState {
     in-out property <string> label-name: "";
     in-out property <string> taste-line: "";
     in-out property <string> path: "";
-    in-out property <bool> greycard-available: false;
     in-out property <string> error: "";
     // Subjects tab.
     in-out property <bool> show-identify: true;
@@ -732,7 +732,7 @@ export component InspectorPanel inherits Rectangle {
                                 words: InspectorState.path;
                             }
                         }
-                        if InspectorState.greycard-available && InspectorState.path != "": HorizontalLayout {
+                        if Programs.greycard && InspectorState.path != "": HorizontalLayout {
                             alignment: start;
                             Button {
                                 horizontal-stretch: 0;

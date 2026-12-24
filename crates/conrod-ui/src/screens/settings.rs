@@ -20,7 +20,7 @@ use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use crate::bridge::exec::Exec;
 use crate::models::{kept, kept_by, kept_list};
 use crate::prefs::Prefs;
-use crate::screens::{ai_settings, lightroom, settings_extra};
+use crate::screens::{ai_settings, lightroom, programs, settings_extra};
 use crate::{
     App, AppState, SettingsCardCol, SettingsCardData, SettingsNavRow, SettingsRowData,
     SettingsState,
@@ -330,6 +330,7 @@ pub fn shown(app: &App) {
         (ctl.active.clone(), ctl.saved.clone())
     };
     if active == "lightroom" {
+        programs::look(app);
         lightroom::load(app);
     } else {
         settings_extra::shown(app, &active, &saved);
@@ -360,7 +361,31 @@ fn settled(app: &App, settings: &Value, sent: Option<&Map<String, Value>>) {
         drop(ctl);
         ai_settings::adopt_settings(app, &draft);
     }
+    programs::settings_saved(app, settings);
     crate::screens::review::settings_saved(settings);
+}
+
+/// Another photo program is known to be here, or none is any more.
+pub(super) fn programs_changed(app: &App) {
+    let Some(ctl) = LIVE.with(|live| live.borrow().upgrade()) else {
+        return;
+    };
+    let ctl = ctl.lock().unwrap_or_else(|e| e.into_inner());
+    ctl.push(app);
+    if ctl.active == "lightroom" {
+        lightroom::load(app);
+    }
+}
+
+/// Whether a setting is about something this computer has. Lightroom that is
+/// found here needs nobody to say that it is used.
+fn applies(key: &str) -> bool {
+    let programs = programs::known();
+    match key {
+        "greycard_sync" => programs.greycard.cli_found,
+        "use_lightroom" => !programs.lightroom.found,
+        _ => true,
+    }
 }
 
 impl SettingsScreen {
@@ -499,12 +524,16 @@ impl Controller {
             .collect()
     }
 
-    /// Sections this lane draws. The AI models card is L52's, the Lightroom
-    /// bridge card is L53's; both are left to their owners. The identify
+    /// Sections this lane draws. The AI models card is L52's. The identify
     /// workflow is drawn by the Advanced tab itself (L51b), with the stage
-    /// list React has, so it is not one of the generic cards.
+    /// list React has, so it is not one of the generic cards. Lightroom has the
+    /// plug-in's card (L53) where it is on this computer.
     fn shown(&self, section: &str) -> bool {
-        !matches!(section, "ai-models" | "lightroom" | "identify-workflow")
+        match section {
+            "ai-models" | "identify-workflow" => false,
+            "lightroom" => applies("use_lightroom"),
+            _ => true,
+        }
     }
 
     fn search_hits(&self) -> Vec<catalog::SearchHit> {
@@ -514,6 +543,7 @@ impl Controller {
             .filter(|hit| {
                 catalog::field_of(hit.key).is_some_and(|field| field.is_in(&self.draft))
                     && ai_settings::offers(hit.key)
+                    && applies(hit.key)
             })
             .collect()
     }
@@ -550,7 +580,7 @@ impl Controller {
     fn card(&self, section: &catalog::Section, hint: Option<&str>) -> SettingsCardData {
         let fields = catalog::fields_of(section.id)
             .into_iter()
-            .filter(|field| field.is_in(&self.draft))
+            .filter(|field| field.is_in(&self.draft) && applies(field.key))
             .collect::<Vec<_>>();
         let changed = fields
             .iter()
@@ -883,7 +913,7 @@ mod tests {
                 "keyword_prefix": "conrod", "overwrite_rating": false,
                 "overwrite_label": false, "overwrite_caption": false,
                 "close_to_tray": false, "auto_apply": false, "pick_label": "Blue",
-                "lightroom_bridge": false,
+                "greycard_sync": false, "use_lightroom": false,
             }),
         ];
         let mut map = Map::new();
@@ -1384,13 +1414,7 @@ mod tests {
             ["What Conrod writes", "Overwrite existing metadata"]
         );
         state.invoke_pick_section("lightroom".into());
-        assert_eq!(
-            titles(&app),
-            [
-                "Write stars, picks and colour labels to your photos",
-                "Greycard"
-            ]
-        );
+        assert_eq!(titles(&app), ["Greycard", "Other photo programs"]);
         state.invoke_pick_section("photo-reading".into());
         let photo = titles(&app);
         assert!(photo.contains(&"Known vehicles and names".to_string()));

@@ -1495,9 +1495,10 @@ impl Desktop {
             Command::LightroomPluginStatus {} => crate::lightroom::status(self, None, None),
             Command::InstallLightroomPlugin {} => crate::lightroom::install(None, None),
             Command::RemoveLightroomPlugin {} => crate::lightroom::remove(None),
-            Command::GreycardStatus {} => {
-                serde_json::to_value(crate::greycard::status()).map_err(err)
-            }
+            Command::Programs {} => Ok(json!({
+                "lightroom": crate::lightroom::presence(self),
+                "greycard": crate::greycard::status(),
+            })),
             Command::OpenInGreycard { path } => {
                 crate::greycard::open_in_ui(Path::new(&path))?;
                 Ok(json!({ "ok": true }))

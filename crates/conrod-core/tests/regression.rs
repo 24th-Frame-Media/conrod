@@ -1303,6 +1303,7 @@ fn settings_match_snapshot() {
         m.remove("blur_explicit");
         m.remove("cull_exposure"); // Rust-only: blown / crushed frames are culled
         m.remove("lightroom_bridge"); // Rust-only: the plug-in installer
+        m.remove("use_lightroom"); // Rust-only: Lightroom on another computer
         m.remove("auto_apply"); // Rust-only: stars and picks applied at album finish
         m.remove("check_model_updates"); // Rust-only: the daily model update check
         m.remove("model_size"); // Rust-only: Best, Smaller or Automatic for the built-in models

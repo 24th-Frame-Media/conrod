@@ -773,9 +773,10 @@ pub enum Command {
     InstallLightroomPlugin {},
     /// Remove only Conrod's plug-in folder from Lightroom's Modules folder.
     RemoveLightroomPlugin {},
-    /// Is Greycard (`greycard` CLI and `greycard-ui`) available on `PATH`?
-    GreycardStatus {},
-    /// Launch `greycard-ui <path>` detached.
+    /// What is here of the photo programs Conrod works with: Lightroom found or
+    /// asked for in the settings, and the parts of Greycard.
+    Programs {},
+    /// Open a photo or a folder in Greycard.
     OpenInGreycard {
         path: String,
     },
@@ -1290,12 +1291,8 @@ mod tests {
     #[test]
     fn greycard_commands_parse_cleanly() {
         assert!(matches!(
-            Command::parse("greycard_status", json!({})),
-            Ok(Command::GreycardStatus {})
-        ));
-        assert!(matches!(
-            Command::parse("greycard_status", Value::Null),
-            Ok(Command::GreycardStatus {})
+            Command::parse("programs", Value::Null),
+            Ok(Command::Programs {})
         ));
         let Ok(Command::OpenInGreycard { path }) =
             Command::parse("open_in_greycard", json!({"path": "/photos/IMG_0001.CR3"}))

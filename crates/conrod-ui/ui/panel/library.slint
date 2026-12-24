@@ -16,7 +16,7 @@
 // this file is the page body alone. The global statistics sheet is L49b, so
 // the Statistics button only raises its callback here.
 
-import { AppState, ChromeKeys, Keys } from "../globals.slint";
+import { AppState, ChromeKeys, Keys, Programs } from "../globals.slint";
 import { Theme, ScrollBars } from "../theme.slint";
 import {
     Button, ButtonKind, EmptyState, Icon, Loading, LoadingSize, ScrollPane,
@@ -634,6 +634,13 @@ component AlbumCard inherits Rectangle {
                 picked => {
                     LibraryState.menu-for = -1;
                     root.menu(root.card.id, "open");
+                }
+            }
+            if Programs.greycard: AlbumMenuItem {
+                text: @tr("Open in Greycard");
+                picked => {
+                    LibraryState.menu-for = -1;
+                    root.menu(root.card.id, "greycard");
                 }
             }
             AlbumMenuItem {

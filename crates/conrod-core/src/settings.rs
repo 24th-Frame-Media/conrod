@@ -703,6 +703,9 @@ pub struct Settings {
     /// default; Conrod writes stars, picks and colour labels to the files
     /// without it.
     pub lightroom_bridge: bool,
+    /// Lightroom is on another computer: show what Conrod can do with it here
+    /// too. Where Lightroom is found that needs no asking.
+    pub use_lightroom: bool,
     /// Run `greycard library index <folder>` in the background after writing XMP sidecars.
     #[serde(default)]
     pub greycard_sync: bool,
@@ -923,6 +926,7 @@ impl Default for Settings {
             write_plate_keyword: true,
             write_caption: false,
             lightroom_bridge: false,
+            use_lightroom: false,
             greycard_sync: false,
             auto_apply: true,
             analysis_workers: 3,
