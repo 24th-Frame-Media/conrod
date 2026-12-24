@@ -212,9 +212,9 @@ component ImportFields inherits VerticalLayout {
             }
         }
 
-        // What the scan writes into the files, and the tick that has it do so.
+        // What goes into the files, and the tick that has the scan end with it.
         CheckLine {
-            label: @tr("Write ratings and picks to XMP as it scans");
+            label: @tr("Write the files after the scan");
             hint: ImportState.write-promise;
             checked: ImportState.write-xmp;
             toggled(on) => { ImportState.xmp-toggled(on); }

@@ -38,7 +38,7 @@ use conrod_view::i18n::t;
 use conrod_view::identify::{identify_scope_of, IDENTIFY_SCOPE_OPTIONS};
 use conrod_view::import_sheet::{
     import_action_label, import_blocked_reason, policy_sentence, write_promise, writes_on_import,
-    Folder, WriteTargets,
+    Folder,
 };
 use conrod_view::import_wall::{Place, Wall};
 use conrod_view::preset_policy::{
@@ -129,21 +129,6 @@ impl Draft {
 
     fn gap_ok(&self) -> bool {
         self.burst_gap.is_finite() && self.burst_gap > 0.0 && self.burst_gap <= 60.0
-    }
-
-    fn targets(&self) -> WriteTargets {
-        WriteTargets {
-            auto_apply: self.write_xmp,
-            rating: self.write_xmp,
-            label: self.write_xmp,
-            picks: self.write_xmp,
-            colour: self
-                .settings
-                .get("pick_label")
-                .and_then(Value::as_str)
-                .unwrap_or("Blue")
-                .to_string(),
-        }
     }
 
     /// Why there is nothing to press yet. `ticked` is how many photos would come
@@ -483,7 +468,7 @@ impl ImportCtl {
         state.set_strictness_hint(reason.into());
 
         state.set_write_xmp(draft.write_xmp);
-        state.set_write_promise(write_promise(Some(&draft.targets())).into());
+        state.set_write_promise(write_promise(draft.write_xmp, Some(&draft.settings)).into());
 
         // The Advanced block: the fold, its two fields, and the entry list only
         // while the shoot type reads numbers.
@@ -997,9 +982,6 @@ impl ImportCtl {
             "groupingMerge": grouping.merge,
             "workflowMode": draft.workflow,
             "identifyScope": draft.scope,
-            "writeRating": draft.write_xmp,
-            "writeLabel": draft.write_xmp,
-            "markBurstPicks": draft.write_xmp,
             "autoApply": draft.write_xmp,
         });
         // The strictness travels only when the photographer chose one.
@@ -1266,7 +1248,7 @@ mod tests {
             "Workflow",
             "Identify",
             "Blur strictness",
-            "Write ratings and picks to XMP as it scans",
+            "Write the files after the scan",
             "Browse…",
             "Cancel",
             "Close",
@@ -1393,14 +1375,14 @@ mod tests {
         assert!(state.get_write_xmp());
         assert!(state
             .get_write_promise()
-            .starts_with("Conrod will write a star rating and a blue pick label"));
-        click_label(&app, "Write ratings and picks to XMP as it scans");
+            .starts_with("Stars, colour labels and keywords go into"));
+        click_label(&app, "Write the files after the scan");
         assert!(!state.get_write_xmp());
         assert_eq!(
             state.get_write_promise(),
-            "Conrod will not write anything to your files as it scans. Your RAW files are never changed."
+            "Nothing goes into the files until you export."
         );
-        click_label(&app, "Write ratings and picks to XMP as it scans");
+        click_label(&app, "Write the files after the scan");
         assert!(state.get_write_xmp());
     }
 

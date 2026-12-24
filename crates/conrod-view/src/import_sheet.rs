@@ -10,11 +10,9 @@ use regex::Regex;
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::album::album_setting;
 use crate::i18n::{fmt_number, get_locale, list_format, t};
 use crate::import_wall::FoundFolder;
 use crate::preset_policy::{is_on, Row, Summary};
-use crate::types::Job;
 
 /// "Import 1 photo", "Import 1,284 photos", or plain "Import photos" before the
 /// count is known.
@@ -258,119 +256,44 @@ pub fn newly_looked_for(before: &Summary, now: &Summary) -> String {
     list_of(&fresh)
 }
 
-/// What a scan will write into the files while it runs.
-///
-/// `auto_apply` is the gate the engine uses before it starts the write pass;
-/// `rating`, `label` and `picks` are the three switches the import sheet offers
-/// as one tick box. `colour` is the pick label's colour from Settings.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WriteTargets {
-    pub auto_apply: bool,
-    pub rating: bool,
-    pub label: bool,
-    pub picks: bool,
-    pub colour: String,
-}
-
-impl Default for WriteTargets {
-    fn default() -> Self {
-        WriteTargets {
-            auto_apply: true,
-            rating: true,
-            label: true,
-            picks: true,
-            colour: "Blue".to_string(),
-        }
+/// What a scan puts into the files when it is done, for the tick that has it do
+/// so (`on`), by the library's settings.
+pub fn write_promise(on: bool, settings: Option<&Value>) -> String {
+    if !on {
+        return t("Nothing goes into the files until you export.", None, None);
     }
-}
-
-/// The targets with the colour normalised to the label's own lowercase word.
-pub fn write_targets(options: Option<&WriteTargets>) -> WriteTargets {
-    let options = options.cloned().unwrap_or_default();
-    let colour = if options.colour.is_empty() {
-        "Blue".to_string()
-    } else {
-        options.colour.to_lowercase()
-    };
-    WriteTargets { colour, ..options }
-}
-
-/// The honest promise printed before a scan and after it finishes.
-///
-/// It names exactly what lands in the XMP sidecar, and says nothing is written
-/// when the switches or the auto-apply gate are off. Translated here, so callers
-/// render it directly instead of wrapping it in `t()`.
-pub fn write_promise(options: Option<&WriteTargets>) -> String {
-    let WriteTargets {
-        auto_apply,
-        rating,
-        label,
-        picks,
-        colour,
-    } = write_targets(options);
-    if !auto_apply || (!rating && !label && !picks) {
-        return t(
-            "Conrod will not write anything to your files as it scans. Your RAW files are never changed.",
-            None,
-            None,
-        );
-    }
-    if rating && label {
-        return t(
-            "Conrod will write a star rating and a {colour} pick label into each file's XMP sidecar as it scans. Your RAW files are never changed.",
-            Some(&[("colour", colour)]),
-            None,
-        );
-    }
-    if rating {
-        return t(
-            "Conrod will write a star rating into each file's XMP sidecar as it scans. Your RAW files are never changed.",
-            None,
-            None,
-        );
-    }
-    if label {
-        return t(
-            "Conrod will write a {colour} pick label into each file's XMP sidecar as it scans. Your RAW files are never changed.",
-            Some(&[("colour", colour)]),
-            None,
-        );
-    }
-    t(
-        "Conrod will write a pick keyword into each file's XMP sidecar as it scans. Your RAW files are never changed.",
-        None,
-        None,
-    )
-}
-
-/// The same promise for an album that already exists, from its own settings
-/// then the global defaults.
-pub fn write_promise_for(job: Option<&Job>, globals: Option<&Value>) -> String {
-    let flag = |key: &str| {
-        album_setting(job, key, globals).and_then(|value| value.as_bool()) != Some(false)
-    };
-    let colour = album_setting(job, "pick_label", globals)
-        .and_then(|value| value.as_str().map(str::to_string))
-        .unwrap_or_else(|| "Blue".to_string());
-    write_promise(Some(&WriteTargets {
-        auto_apply: flag("auto_apply"),
-        rating: flag("write_rating"),
-        label: flag("write_label"),
-        picks: flag("mark_burst_picks"),
-        colour,
-    }))
-}
-
-/// The import sheet's one tick starts on only when the saved defaults would
-/// write all three.
-pub fn writes_on_import(settings: Option<&Value>) -> bool {
-    let on = |key: &str| {
+    let set = |key: &str| {
         settings
             .and_then(|settings| settings.get(key))
             .and_then(Value::as_bool)
             != Some(false)
     };
-    on("auto_apply") && on("write_rating") && on("write_label") && on("mark_burst_picks")
+    let mut what = Vec::new();
+    if set("write_rating") {
+        what.push("Stars");
+    }
+    if set("write_label") {
+        what.push("Colour labels");
+    }
+    what.push("Keywords");
+    let what = ("what", spoken_list(&what));
+    if set("write_sidecar_for_raw") {
+        t(
+            "{what} go into an .xmp file beside each photo. JPEGs carry them inside.",
+            Some(&[what]),
+            None,
+        )
+    } else {
+        t("{what} go into the photos' own files.", Some(&[what]), None)
+    }
+}
+
+/// Whether that tick starts on.
+pub fn writes_on_import(settings: Option<&Value>) -> bool {
+    settings
+        .and_then(|settings| settings.get("auto_apply"))
+        .and_then(Value::as_bool)
+        != Some(false)
 }
 
 #[cfg(test)]
@@ -519,100 +442,29 @@ mod tests {
     }
 
     #[test]
-    fn the_scan_promise_names_exactly_what_lands_in_the_xmp_sidecar_for_every_write_switch() {
+    fn the_tick_says_what_goes_into_the_files_by_the_librarys_settings() {
+        let said = |settings: Value| write_promise(true, Some(&settings));
         assert_eq!(
-            write_promise(None),
-            "Conrod will write a star rating and a blue pick label into each file's XMP sidecar as it scans. Your RAW files are never changed.",
+            write_promise(true, None),
+            "Stars, colour labels and keywords go into an .xmp file beside each photo. JPEGs carry them inside."
+        );
+        assert!(said(json!({ "write_label": false })).starts_with("Stars and keywords go into"));
+        assert!(said(json!({ "write_label": false, "write_rating": false }))
+            .starts_with("Keywords go into an .xmp file"));
+        assert_eq!(
+            said(json!({ "write_sidecar_for_raw": false })),
+            "Stars, colour labels and keywords go into the photos' own files."
         );
         assert_eq!(
-            write_promise(Some(&WriteTargets {
-                label: false,
-                ..WriteTargets::default()
-            })),
-            "Conrod will write a star rating into each file's XMP sidecar as it scans. Your RAW files are never changed.",
-        );
-        assert_eq!(
-            write_promise(Some(&WriteTargets {
-                rating: false,
-                ..WriteTargets::default()
-            })),
-            "Conrod will write a blue pick label into each file's XMP sidecar as it scans. Your RAW files are never changed.",
-        );
-        assert_eq!(
-            write_promise(Some(&WriteTargets {
-                rating: false,
-                label: false,
-                ..WriteTargets::default()
-            })),
-            "Conrod will write a pick keyword into each file's XMP sidecar as it scans. Your RAW files are never changed.",
-        );
-        assert_eq!(
-            write_promise(Some(&WriteTargets {
-                rating: false,
-                label: false,
-                picks: false,
-                ..WriteTargets::default()
-            })),
-            "Conrod will not write anything to your files as it scans. Your RAW files are never changed.",
-        );
-        // The engine's auto-apply gate is part of the truth, even when all three
-        // switches are on.
-        assert_eq!(
-            write_promise(Some(&WriteTargets {
-                auto_apply: false,
-                ..WriteTargets::default()
-            })),
-            "Conrod will not write anything to your files as it scans. Your RAW files are never changed.",
-        );
-        // The colour comes from Settings, not a hardcoded blue.
-        assert!(write_promise(Some(&WriteTargets {
-            colour: "Red".to_string(),
-            ..WriteTargets::default()
-        }))
-        .contains("a red pick label"));
-    }
-
-    #[test]
-    fn an_album_promise_reads_its_own_stored_switches_before_the_global_defaults() {
-        let globals = json!({
-            "write_rating": true,
-            "write_label": true,
-            "mark_burst_picks": true,
-            "auto_apply": true,
-            "pick_label": "Blue"
-        });
-        let off = Job {
-            settings_json: Some("{\"auto_apply\":false}".to_string()),
-            ..Job::default()
-        };
-        assert_eq!(
-            write_promise_for(Some(&off), Some(&globals)),
-            "Conrod will not write anything to your files as it scans. Your RAW files are never changed.",
-        );
-        let batch = Job {
-            settings_json: Some("{\"write_label\":false,\"pick_label\":\"Green\"}".to_string()),
-            ..Job::default()
-        };
-        assert!(write_promise_for(Some(&batch), Some(&globals))
-            .contains("Conrod will write a star rating into each file's XMP sidecar"));
-        assert_eq!(
-            write_promise_for(
-                Some(&Job {
-                    settings_json: None,
-                    ..Job::default()
-                }),
-                Some(&globals)
-            ),
-            write_promise(None)
+            write_promise(false, None),
+            "Nothing goes into the files until you export."
         );
     }
 
     #[test]
-    fn the_import_tick_starts_on_only_when_every_write_switch_and_the_gate_are_on() {
-        assert!(writes_on_import(Some(&json!({}))));
-        assert!(!writes_on_import(Some(&json!({"auto_apply": false}))));
-        assert!(!writes_on_import(Some(&json!({"write_rating": false}))));
-        assert!(!writes_on_import(Some(&json!({"write_label": false}))));
-        assert!(!writes_on_import(Some(&json!({"mark_burst_picks": false}))));
+    fn the_import_tick_starts_as_the_library_has_it() {
+        assert!(writes_on_import(None));
+        assert!(writes_on_import(Some(&json!({ "write_label": false }))));
+        assert!(!writes_on_import(Some(&json!({ "auto_apply": false }))));
     }
 }
