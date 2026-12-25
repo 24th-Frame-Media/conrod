@@ -85,7 +85,7 @@ Two switches per album:
 - **Local (this PC)**: force the on-device model.
 - **OpenRouter**: force the OpenRouter transport.
 
-The decision model sees the whole frame and the car crop, and it runs live during identify. What it saw in a photo shows on the [Scan page](Albums-and-scanning#the-scan-page) while that step runs.
+The built-in model looks at the whole photo. A cloud service also gets a close-up of the car. It runs live during identify. What it saw in a photo shows on the [Scan page](Albums-and-scanning#the-scan-page) while that step runs.
 
 A missing key, a timeout, or a broken reply leaves the frame unjudged. Nothing is demoted and the scan does not wait.
 

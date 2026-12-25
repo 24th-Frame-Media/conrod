@@ -519,11 +519,13 @@ impl ServiceJudge {
 
     /// One request down the failover order: local once, then each cloud
     /// service once from a rotated start. `Err` keeps the last reason for the
-    /// fallback and the log.
-    fn decide_with(&self, request: &Request) -> Result<Response, String> {
+    /// fallback and the log. `pair` is the request with the subject's close-up,
+    /// for the services alone: the built-in model learned from whole photos, and
+    /// a second picture costs it time without a better answer.
+    fn decide_with(&self, whole: &Request, pair: Option<&Request>) -> Result<Response, String> {
         let mut last = "No moment service answered".to_string();
         if let Some(local) = &self.local {
-            match local.decide(request) {
+            match local.decide(whole) {
                 Ok(response) => return Ok(response),
                 Err(why) => last = why,
             }
@@ -546,7 +548,7 @@ impl ServiceJudge {
             drop(held);
             for step in 0..ids.len() {
                 let service = &self.cloud[(start + step) % self.cloud.len()];
-                match service.transport.decide(request) {
+                match service.transport.decide(pair.unwrap_or(whole)) {
                     Ok(response) => return Ok(response),
                     Err(why) => last = why,
                 }
@@ -563,7 +565,7 @@ impl MomentJudge for ServiceJudge {
 
     fn judge(&self, context: &str, vocab: &[Moment], image: &str) -> Result<MomentVerdict, String> {
         let request = decision::moment_request(context, vocab, vec![image.to_string()]);
-        match self.decide_with(&request) {
+        match self.decide_with(&request, None) {
             Ok(response) => Ok(decision::read_moments(&response, vocab)),
             Err(why) => match &self.fallback {
                 Some(fallback) => fallback.judge(context, vocab, image),
@@ -579,12 +581,11 @@ impl MomentJudge for ServiceJudge {
         frame: &str,
         crop: Option<&str>,
     ) -> Result<MomentVerdict, String> {
-        let mut images = vec![frame.to_string()];
-        if let Some(crop) = crop {
-            images.push(crop.to_string());
-        }
-        let request = decision::moment_request(context, vocab, images);
-        match self.decide_with(&request) {
+        let whole = decision::moment_request(context, vocab, vec![frame.to_string()]);
+        let pair = crop.map(|crop| {
+            decision::moment_request(context, vocab, vec![frame.to_string(), crop.to_string()])
+        });
+        match self.decide_with(&whole, pair.as_ref()) {
             Ok(response) => Ok(decision::read_moments(&response, vocab)),
             Err(why) => match &self.fallback {
                 Some(fallback) => fallback.judge_pair(context, vocab, frame, crop),
@@ -598,7 +599,7 @@ impl MomentJudge for ServiceJudge {
             return Ok(None);
         }
         let request = decision::peak_request(context, images.to_vec());
-        match self.decide_with(&request) {
+        match self.decide_with(&request, None) {
             Ok(response) => Ok(decision::read_peak(&response, images.len())),
             Err(why) => match &self.fallback {
                 Some(fallback) => fallback.peak(context, images),
@@ -614,7 +615,7 @@ impl MomentJudge for ServiceJudge {
         images: &[String],
     ) -> Result<Option<(String, f64)>, String> {
         let request = decision::type_request(context, options, images.to_vec());
-        match self.decide_with(&request) {
+        match self.decide_with(&request, None) {
             Ok(response) => Ok(decision::read_type(&response)),
             // The car reader cannot answer a choice question: no suggestion.
             Err(_) => Ok(None),
@@ -1147,6 +1148,31 @@ mod tests {
         );
         assert_eq!(ask(&judge).unwrap().backend, "decider");
         assert_eq!(*seen.lock().unwrap(), ["local"], "the cloud is not touched");
+    }
+
+    #[test]
+    fn only_a_service_gets_the_close_up_beside_the_photo() {
+        struct Counts(bool, Arc<std::sync::Mutex<Vec<usize>>>);
+        impl DecisionTransport for Counts {
+            fn name(&self) -> &'static str {
+                "mock"
+            }
+            fn decide(&self, request: &Request) -> Result<Response, String> {
+                self.1.lock().unwrap().push(request.images.len());
+                if self.0 { Err("down".into()) } else { Ok(Response::default()) }
+            }
+        }
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let judge = judge_with(
+            Some(Arc::new(Counts(true, seen.clone()))),
+            vec![("a", Arc::new(Counts(false, seen.clone())))],
+            "least_busy",
+            None,
+        );
+        judge
+            .judge_pair("Track day.", vocabulary(ShootPreset::Wedding), "FRAME", Some("CROP"))
+            .unwrap();
+        assert_eq!(*seen.lock().unwrap(), [1, 2], "the built-in model, then the service");
     }
 
     #[test]
