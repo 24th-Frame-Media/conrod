@@ -62,6 +62,8 @@ same two resources, `nsis installMode currentUser`.
 
 5. **Uninstaller signing and icon.** Not patched: Tauri signs the uninstaller with `!uninstfinalize` (Authenticode) — not used here (D3: Authenticode is deferred, see the plan's decisions). The uninstaller icon is not set by cargo-packager's template (cosmetic only).
 
+6. **Empty parent directory on uninstall.** The template removes the resource dirs it lists, which are leaf dirs (`lightroom-plugin\ConrodBridge.lrplugin\`), so the empty parent `lightroom-plugin\` stayed behind and `$INSTDIR` was never removed. **Patch:** one `RMDir "$INSTDIR\lightroom-plugin"` before the final `RMDir "$INSTDIR"` in the uninstall section. Found by `.github/workflows/packages.yml`.
+
 ## Data and uninstall
 
 Tauri's uninstaller offers a "delete app data" checkbox (unchecked by default) and then removes `%APPDATA%\com.kapsikkum.conrod` and `%LOCALAPPDATA%\com.kapsikkum.conrod` — WebView2's localStorage, which the Slint build no longer uses. cargo-packager only offers that checkbox when `nsis.appdata-paths` is configured; it is not, so **the Slint uninstaller never deletes user data**. The library and settings live in the data root (`~/.conrod`, or `CONROD_HOME`), which neither installer has ever touched. A machine that once ran the Tauri build may be left with `%APPDATA%\com.kapsikkum.conrod`, a WebView2 profile directory with no reader; it is safe to delete by hand and the upgrade test notes it.

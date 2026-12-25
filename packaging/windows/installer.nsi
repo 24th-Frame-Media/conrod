@@ -6,7 +6,9 @@
 ;   - a passive install (/P) uninstalls the previous version first, like Tauri's
 ;     installer, instead of overwriting its files in place;
 ;   - the uninstaller keeps shortcuts and data when it runs as half of an update;
-;   - /ARGS is handed to the relaunched app.
+;   - /ARGS is handed to the relaunched app;
+;   - the uninstaller also removes lightroom-plugin\, the parent of a resource
+;     dir, which the template's dir list does not name.
 ; docs/dev/installer-compat.md records the full diff and why each line is here.
 
 ; Set the compression algorithm.
@@ -687,6 +689,9 @@ Section Uninstall
   {{#each resources_dirs}}
   RMDir /REBOOTOK "$INSTDIR\\{{this}}"
   {{/each}}
+  ; resources_dirs lists leaf dirs only: lightroom-plugin\ (parent of
+  ; ConrodBridge.lrplugin\) would stay behind and keep $INSTDIR alive.
+  RMDir "$INSTDIR\lightroom-plugin"
   RMDir "$INSTDIR"
 
   ; Remove shortcuts unless this uninstaller is the first half of an update:

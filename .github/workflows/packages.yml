@@ -1,0 +1,79 @@
+name: Packages
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'packaging/**'
+      - 'scripts/package-linux.sh'
+      - 'scripts/check-package-linux.sh'
+      - 'scripts/check-installer.ps1'
+      - 'scripts/assets.json'
+      - 'crates/conrod-ui/Cargo.toml'
+      - 'crates/conrod-ui/icons/**'
+      - '.github/workflows/**'
+  pull_request:
+    paths:
+      - 'packaging/**'
+      - 'scripts/package-linux.sh'
+      - 'scripts/check-package-linux.sh'
+      - 'scripts/check-installer.ps1'
+      - 'scripts/assets.json'
+      - 'crates/conrod-ui/Cargo.toml'
+      - 'crates/conrod-ui/icons/**'
+      - '.github/workflows/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # The installer cargo-packager builds from packaging/windows/installer.nsi,
+  # driven through the updates an installed app runs (see
+  # scripts/check-installer.ps1): over the real 1.0.7, then twice more, then
+  # out. Built around a stand-in exe, so no app build is needed.
+  installer:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+      # cargo-packager takes minutes to compile and never changes, so the
+      # installed tool is cached whole.
+      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        id: cargo-packager
+        with:
+          path: ${{ runner.temp }}/cargo-packager-0.11.8
+          key: ${{ runner.os }}-cargo-packager-0.11.8-v1
+      - name: Install cargo-packager
+        if: steps.cargo-packager.outputs.cache-hit != 'true'
+        run: cargo install cargo-packager --locked --version 0.11.8 --root "$env:RUNNER_TEMP/cargo-packager-0.11.8"
+      - name: Put cargo-packager on the PATH
+        shell: powershell
+        run: |
+          "$env:RUNNER_TEMP/cargo-packager-0.11.8/bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding ascii
+          $env:PATH = "$env:RUNNER_TEMP/cargo-packager-0.11.8/bin;$env:PATH"
+          $v = & cargo packager --version
+          if ($v -notmatch '0\.11\.8') { throw "cargo packager is '$v', expected 0.11.8" }
+      - name: Run the installer check
+        shell: powershell
+        run: powershell -NoProfile -File scripts/check-installer.ps1
+
+  # The Linux tarball packaging script, run around stand-in binaries (see
+  # scripts/check-package-linux.sh), plus the Flatpak manifest lints.
+  tarball:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Install the packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc binutils patchelf zstd imagemagick desktop-file-utils \
+            appstream flatpak-builder shellcheck python3
+      - name: Run the Linux packaging check
+        run: bash scripts/check-package-linux.sh
