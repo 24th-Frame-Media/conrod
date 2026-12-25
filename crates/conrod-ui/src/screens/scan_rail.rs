@@ -622,10 +622,11 @@ mod tests {
         let found = app.global::<ScanRailState>().get_found();
         let value = |label: &str| {
             let row = found.iter().find(|row| row.label == label);
-            row.unwrap_or_else(|| panic!("no {label}")).value.to_string()
+            row.map(|row| row.value.to_string())
         };
-        assert_eq!((value("Vehicles"), value("People")), ("41".into(), "0".into()));
-        assert_eq!(value("Bursts"), "—", "nothing was grouped yet");
+        let words = |text: &str| Some(text.to_string());
+        assert_eq!((value("Vehicles"), value("People")), (words("41"), words("0")));
+        assert_eq!(value("Bursts"), None, "nothing was grouped yet");
     }
 
     #[test]

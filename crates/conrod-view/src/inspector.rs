@@ -263,27 +263,22 @@ pub fn detail_rows(frame: Option<&Frame>, all_frames: &[Frame]) -> Vec<DetailRow
     let Some(frame) = frame else {
         return Vec::new();
     };
-    // Unknown reads as a dash, never a made-up value or the word "None".
-    let none = || "—".to_string();
-    let mut rows = vec![
-        DetailRow {
+    // What is not known has no row, never a made-up value or a dash.
+    let mut rows = Vec::new();
+    if let (Some(width), Some(height)) = (frame.width, frame.height) {
+        rows.push(DetailRow {
             label: tx("Size").to_string(),
-            value: match (frame.width, frame.height) {
-                (Some(width), Some(height)) => format!("{width} × {height}"),
-                _ => none(),
-            },
+            value: format!("{width} × {height}"),
             tip: String::new(),
-        },
-        DetailRow {
+        });
+    }
+    if let Some(rating) = frame.rating.filter(|rating| rating.is_finite()) {
+        rows.push(DetailRow {
             label: tx("Focus").to_string(),
-            value: frame
-                .rating
-                .filter(|rating| rating.is_finite())
-                .map(|rating| format!("{rating:.3}"))
-                .unwrap_or_else(none),
+            value: format!("{rating:.3}"),
             tip: String::new(),
-        },
-    ];
+        });
+    }
     // The head says where the burst sits ("Burst 3 of 281"); this row says
     // how big it is. A key no other frame shares is a single frame.
     let burst_size = match frame.burst_key {
@@ -627,9 +622,8 @@ mod tests {
         let rows = detail_rows(Some(&frame), &[frame.clone(), frame.clone()]);
         assert_eq!(rows[2].value, "2 photos");
         let bare = detail_rows(Some(&Frame::default()), &[]);
-        assert_eq!(bare[0].value, "—");
-        assert_eq!(bare[1].value, "—");
-        assert_eq!(bare[2].value, "Single photo");
+        assert_eq!(bare[0].value, "Single photo", "nothing is said of what is not known");
+        assert!(bare.iter().all(|row| row.value != "—"));
         assert!(detail_rows(None, &[]).is_empty());
     }
 }

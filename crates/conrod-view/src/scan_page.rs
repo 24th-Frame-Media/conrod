@@ -868,12 +868,12 @@ pub fn worker_rows(id: &str, progress: &ScanProgress) -> Vec<WorkerRow> {
 pub struct FoundRow {
     pub label: String,
     pub value: String,
-    /// Nothing to say yet, or nothing found.
+    /// Nothing found.
     pub quiet: bool,
 }
 
-/// What the run has found so far. A line stays "—" until the step that fills
-/// it has done something: a zero there would be a claim.
+/// What the run has found so far. A line comes with the step that fills it: a
+/// zero before that would be a claim.
 pub fn found_rows(progress: &ScanProgress, album: Option<&Job>) -> Vec<FoundRow> {
     let found = &progress.found;
     let begun = |id: &str| {
@@ -903,13 +903,10 @@ pub fn found_rows(progress: &ScanProgress, album: Option<&Job>) -> Vec<FoundRow>
     };
     rows.into_iter()
     .skip(from)
-    .map(|(label, value, known)| FoundRow {
+    .filter(|(_, value, known)| *known || *value > 0)
+    .map(|(label, value, _)| FoundRow {
         label: t(label, None, None),
-        value: if known || value > 0 {
-            fmt_number(value as f64)
-        } else {
-            "—".to_string()
-        },
+        value: fmt_number(value as f64),
         quiet: value == 0,
     })
     .collect()
@@ -1418,7 +1415,7 @@ mod tests {
     }
 
     #[test]
-    fn a_figure_is_a_dash_until_its_step_has_something_to_say() {
+    fn a_figure_comes_with_the_step_that_fills_it() {
         let mut progress = cull();
         progress.found = ScanFound {
             cars: 41,
@@ -1430,12 +1427,11 @@ mod tests {
             rows.iter()
                 .find(|row| row.label == label)
                 .map(|row| row.value.as_str())
-                .unwrap()
         };
-        assert_eq!(value("Vehicles"), "41");
-        assert_eq!(value("People"), "0", "looked for and not there");
-        assert_eq!(value("Bursts"), "—");
-        assert_eq!(value("Numbers"), "—");
+        assert_eq!(value("Vehicles"), Some("41"));
+        assert_eq!(value("People"), Some("0"), "looked for and not there");
+        assert_eq!(value("Bursts"), None);
+        assert_eq!(value("Numbers"), None);
         progress.pipeline.stages[6] = stage("group", "done", 60, 60);
         assert_eq!(found_rows(&progress, None)[3].value, "0");
     }
