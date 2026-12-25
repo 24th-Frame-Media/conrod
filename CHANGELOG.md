@@ -5,6 +5,29 @@ What changed in Conrod, release by release, in plain language. Generated from th
 
 Installers and checksums are on the [releases page](https://github.com/24th-Frame-Media/conrod/releases).
 
+## 2.0.0-beta.1 - 2026-12-25
+
+Conrod is rebuilt from the ground up for Linux and Windows. This is a beta: keep a backup of your .conrod folder before you install it.
+
+### New
+
+- A new Library, Scan and Review, made as one app instead of web pages in a window.
+- The Scan page shows your photos as they are read, what each step finds in them, and how long is left.
+- Albums wait in line. Add a whole weekend, and Conrod scans one album after another.
+- Review keeps each burst together with the suggested photo in front, and Accept all takes every suggestion at once.
+- Greycard works beside Conrod: open your albums there with their stars, picks and colour labels.
+
+### Improved
+
+- Stars that Conrod wrote are no longer mistaken for yours, also after you reset an album.
+- A photo of the empty track no longer gets five stars or the pick.
+- Close racing, overtakes and tandem drifts need at least two vehicles in the photo. Albums you scanned before keep their old tags until you run moments again.
+- Small windows keep every button: side panes slide away and the Review bar stays on one row.
+
+### Fixed
+
+- Bursts that a stopped scan had not reached no longer look rejected.
+
 ## 1.0.7 - 2026-12-06
 
 The built-in Conrod Decider now judges moments out of the box, so its maybes and sure moments appear in Review.

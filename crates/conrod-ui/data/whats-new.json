@@ -1,5 +1,37 @@
 [
   {
+    "version": "2.0.0-beta.1",
+    "date": "2026-12-25",
+    "highlights": "Conrod is rebuilt from the ground up for Linux and Windows. This is a beta: keep a backup of your .conrod folder before you install it.",
+    "sections": [
+      {
+        "title": "New",
+        "items": [
+          "A new Library, Scan and Review, made as one app instead of web pages in a window.",
+          "The Scan page shows your photos as they are read, what each step finds in them, and how long is left.",
+          "Albums wait in line. Add a whole weekend, and Conrod scans one album after another.",
+          "Review keeps each burst together with the suggested photo in front, and Accept all takes every suggestion at once.",
+          "Greycard works beside Conrod: open your albums there with their stars, picks and colour labels."
+        ]
+      },
+      {
+        "title": "Improved",
+        "items": [
+          "Stars that Conrod wrote are no longer mistaken for yours, also after you reset an album.",
+          "A photo of the empty track no longer gets five stars or the pick.",
+          "Close racing, overtakes and tandem drifts need at least two vehicles in the photo. Albums you scanned before keep their old tags until you run moments again.",
+          "Small windows keep every button: side panes slide away and the Review bar stays on one row."
+        ]
+      },
+      {
+        "title": "Fixed",
+        "items": [
+          "Bursts that a stopped scan had not reached no longer look rejected."
+        ]
+      }
+    ]
+  },
+  {
     "version": "1.0.7",
     "date": "2026-12-06",
     "highlights": "The built-in Conrod Decider now judges moments out of the box, so its maybes and sure moments appear in Review.",
@@ -176,7 +208,7 @@
           "Moments can run through an online helper, with a fallback if one is busy.",
           "The AI services page is rebuilt: add the services you use, pick each model, and see what each photo costs.",
           "Each AI service in Settings has its own thinking switch, so one service can reason before it answers while another replies straight away.",
-          "Open any album and see what Conrod is doing with it — the work screen is always there: scanning, waiting its turn, stopped, or finished with its summary.",
+          "Open any album and see what Conrod is doing with it \u2014 the work screen is always there: scanning, waiting its turn, stopped, or finished with its summary.",
           "A new layout: albums and filters in a left sidebar, the photo large in the middle, details on the right and a filmstrip underneath. Every panel folds away and is remembered.",
           "Keepers are blue, matching the Blue label your photos get in Lightroom.",
           "Two AI models that run on this PC: one reads the photo (cars, bikes, trucks and buses, plates, race numbers and captions), one judges moments and shoot types. Both download from inside Conrod.",
@@ -217,7 +249,7 @@
           "The moments job says who is actually doing the work: when a cloud service like OpenCode JEV judges your photos, the AI services card and the live DECIDER step name that service and its model, instead of claiming the local decision model is not installed.",
           "Conrod refuses to send your key to anything but a secure or local address. A service on your own machine or network keeps working; a plain-http address on the internet is turned away with a note saying which setting to change, and the Ollama model list shows that note instead of an answer.",
           "The Test button tells the truth: it checks the key or host with the real service, and when the service refuses it says plainly why it is not ready instead of claiming it is ready.",
-          "After the last car is read, Conrod says what it is still doing — comparing your bursts, with a count — instead of sitting silently at a full bar.",
+          "After the last car is read, Conrod says what it is still doing \u2014 comparing your bursts, with a count \u2014 instead of sitting silently at a full bar.",
           "Editing a car by hand no longer splits it off from its frames: regrouping still groups it with the right car.",
           "A car you fill in by hand is treated as read: Identify no longer offers it again or counts it among the new cars.",
           "Settings are saved safely, and an unreadable settings file is kept aside and reported instead of being replaced with the defaults.",
