@@ -385,8 +385,7 @@ fn there(now: &Packet, kind: Kind) -> String {
 /// Greycard changes a star in place and leaves every other byte.
 fn all_ours(text: &str, now: &Packet, at: Option<f64>, modified: Option<f64>) -> Option<Written> {
     let untouched = at.zip(modified).is_some_and(|(at, modified)| modified <= at + 2.0);
-    let looks_ours = now.toolkit.starts_with("Image::ExifTool") || now.text() == text;
-    if now.has_others() || !untouched || !looks_ours {
+    if !untouched || !looks_ours(text, now) {
         return None;
     }
     let mut said = Values {
@@ -400,6 +399,42 @@ fn all_ours(text: &str, now: &Packet, at: Option<f64>, modified: Option<f64>) ->
         said,
         ..Written::default()
     })
+}
+
+fn looks_ours(text: &str, now: &Packet) -> bool {
+    !now.has_others() && (now.toolkit.starts_with("Image::ExifTool") || now.text() == text)
+}
+
+/// Whether the stars a scan found on a photo are Conrod's own measurement, read
+/// back, and not the photographer's word. Then: what is to be known of the file
+/// from now on.
+pub fn own_stars(image: &Path, star: i64, before: &Before) -> Option<Written> {
+    let sidecar = || {
+        let target = sidecar_there(image)?;
+        let text = fs::read_to_string(&target).ok()?;
+        let now = xmp::read(&text).ok()?;
+        Some((target, text, now))
+    };
+    let Some(last) = &before.written else {
+        before.at?;
+        let (target, text, now) = sidecar()?;
+        return all_ours(&text, &now, before.at, modified(&target))
+            .filter(|own| own.said.rating == Some(star));
+    };
+    if last.said.by_hand || last.said.rating != Some(star) {
+        return None;
+    }
+    let mut own = last.clone();
+    if own.kept.contains(&Kind::Rating) {
+        // Stars that an older Conrod wrote, which kept no record, passed for
+        // somebody else's at the first write after a reset.
+        let (_, text, now) = sidecar()?;
+        if !looks_ours(&text, &now) {
+            return None;
+        }
+        own.kept.retain(|kind| there(&now, *kind) != own.said.of(*kind));
+    }
+    Some(own)
 }
 
 /// What a look at the file's time alone can say: it is as the last write left
@@ -1019,6 +1054,40 @@ mod tests {
         assert!(!shot.write(&said, &FILL, Some(&out.written)).changed);
         assert!(out.written.stands(&said, &FILL));
         assert!(!out.written.stands(&values(5, "Blue", &["Porsche", "Pick"], "pick"), &FILL));
+    }
+
+    #[test]
+    fn conrods_own_stars_are_told_from_the_photographers() {
+        let mut shot = Shot::new("own-stars");
+        let mine = values(4, "Blue", &["Pick"], "");
+        let first = shot.write(&mine, &FILL, None).written;
+        let known = |written: &Written| Before { written: Some(written.clone()), ..Before::default() };
+        assert_eq!(own_stars(&shot.image, 4, &known(&first)), Some(first.clone()));
+        assert_eq!(own_stars(&shot.image, 5, &known(&first)), None, "changed since");
+        let mut hand = first.clone();
+        hand.said.by_hand = true;
+        assert_eq!(own_stars(&shot.image, 4, &known(&hand)), None, "given in Conrod by hand");
+
+        // An older Conrod's file whose proof a reset took: the next write took
+        // the stars for somebody else's.
+        let taken = shot.write(&mine, &FILL, None).written;
+        assert!(taken.kept.contains(&Kind::Rating));
+        let own = own_stars(&shot.image, 4, &known(&taken)).expect("Conrod's own look");
+        assert!(!own.kept.contains(&Kind::Rating));
+        let next = shot.write(&values(2, "Red", &["Pick"], ""), &FILL, Some(&own));
+        assert!(next.changed, "and a new measurement gets into the file again");
+        assert_eq!(shot.packet().rating.as_deref(), Some("2"));
+
+        // The same stars in another program's sidecar are the photographer's.
+        let sidecar = sidecar_for(&shot.image);
+        let text = fs::read_to_string(&sidecar).unwrap().replace(
+            "xmlns:x=\"adobe:ns:meta/\"",
+            "xmlns:x=\"adobe:ns:meta/\" x:xmptk=\"Adobe XMP Core 9.1\"",
+        );
+        fs::write(&sidecar, text).unwrap();
+        let theirs = shot.write(&values(2, "Red", &["Pick"], ""), &FILL, None).written;
+        assert_eq!(own_stars(&shot.image, 2, &known(&theirs)), None);
+        assert_eq!(own_stars(&shot.image, 2, &Before::default()), None, "nothing is known");
     }
 
     #[test]

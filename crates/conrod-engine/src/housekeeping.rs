@@ -366,6 +366,9 @@ pub fn reset_album(d: &Desktop, job: i64) -> Result<Value> {
     ensure_idle(d, Some(job))?;
     require_job(d, job)?;
     let task = d.hub.start("Resetting album", 0);
+    // What tells Conrod's own stars in the files from the photographer's goes
+    // with the rows: settle it first.
+    crate::seed::disown_measured_stars(d, job).map_err(err)?;
     let crops = crop_paths(d, Some(job))?;
     // Thumbnails are named `thumb-<image id>.jpg`; the column is the record,
     // and the canonical name is a fallback for a file whose row was cleared.
