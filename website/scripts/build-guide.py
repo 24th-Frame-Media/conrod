@@ -116,38 +116,6 @@ def drop_top_nav_line(text):
     return "\n".join(lines) + ("\n" if text.endswith("\n") else "")
 
 
-def first_sentence_of(text):
-    """First sentence of the first body paragraph, as plain text."""
-    paragraph = []
-    for line in text.splitlines():
-        stripped = line.strip()
-        if not paragraph:
-            if (not stripped or stripped.startswith(("#", ">", "-", "*", "+", "|", "`"))
-                    or re.fullmatch(r"\[Home\]\(Home(?:\.md)?\)(?:\s*·\s*(?:Previous|Next):\s*\[[^\]]+\]\([^)]+\))*\s*", stripped)
-                    or re.fullmatch(r"(=+|-+)", stripped)):
-                continue
-            if re.match(r"\d+[.)]\s", stripped):
-                continue
-        if not stripped or stripped.startswith("#"):
-            break
-        paragraph.append(stripped)
-    if not paragraph:
-        return ""
-    joined = " ".join(paragraph)
-    joined = re.sub(r"!\[([^\]]*)\]\([^)]*\)", r"\1", joined)
-    joined = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", joined)
-    joined = re.sub(r"<[^>]+>", "", joined)
-    joined = joined.replace("**", "").replace("__", "").replace("`", "")
-    joined = re.sub(r"(?<![\w*])\*([^*\n]+)\*(?![\w*])", r"\1", joined)
-    joined = re.sub(r"\s+", " ", joined).strip()
-    for m in re.finditer(r"[.!?](?=\s|$)", joined):
-        end = m.end()
-        rest = joined[end:].lstrip()
-        if end >= len(joined) or rest[:1].isupper() or rest[:1].isdigit() or rest[:1] in "\"“'":
-            if end >= 12:
-                return joined[:end].strip()
-    return joined
-
 
 def image_size(path):
     """(width, height) of a WebP, PNG, GIF or JPEG file, from its header."""
@@ -206,7 +174,7 @@ class Page:
         self.actual_ids = set()
         self.headings = []              # (level, id, text)
         self.h2s = []
-        self.first_sentence = ""
+        self.summary = entry.get("summary", "")
         self.prev = None
         self.next = None
 
@@ -220,7 +188,6 @@ def render_page(page, text):
     page.actual_ids = {hid for _, hid, _ in found}
     gh = github_slugs([t for _, _, t in found])
     page.anchor_map = {g: hid for g, (_, hid, _) in zip(gh, found)}
-    page.first_sentence = first_sentence_of(text) or page.title
     # One h1 per page: drop in the menu title if missing, demote extras to h2.
     h1_count = sum(1 for level, _, _ in found if level == 1)
     if h1_count == 0:
@@ -295,11 +262,110 @@ def transform_notes(body):
     return pattern.sub(repl, body)
 
 
+KEY_ATOM = r"(?:[A-Za-z0-9]|[?+\-\\]|Enter|Escape|Esc|Space|Tab|F(?:[1-9]|1[0-2]))"
+KEY_COMBO = r"(?:(?:Ctrl|Alt|Shift|Meta|Command|Cmd)(?:\+[A-Za-z0-9]+)+)"
+KEY_SLASH = KEY_ATOM + r"(?:\s*/\s*" + KEY_ATOM + r")+"
+
+
+def _kbd_part(part):
+    return f"<kbd>{html_mod.escape(part)}</kbd>"
+
+
+def _keyify_atom(atom):
+    if "+" in atom:
+        return "".join(_kbd_part(p) for p in atom.split("+"))
+    return _kbd_part(atom)
+
+
+def transform_keys(body):
+    """Bold key names become <kbd>; so does the shortcut table's first column."""
+    def strong_repl(m):
+        text = m.group(1)
+        if "/" in text:
+            return " / ".join(_keyify_atom(p.strip()) for p in text.split("/"))
+        return _keyify_atom(text)
+    body = re.sub(r"<strong>(" + KEY_COMBO + "|" + KEY_SLASH + "|" + KEY_ATOM + r")</strong>",
+                  strong_repl, body)
+
+    def keyify_cell_text(text):
+        parts = []
+        for chunk in text.split(", "):
+            atoms = []
+            for atom in chunk.split(" / "):
+                if " to " in atom and all(len(p.strip()) <= 12 and " " not in p.strip() for p in atom.split(" to ")):
+                    atoms.append(" to ".join(_keyify_atom(p.strip()) for p in atom.split(" to ")))
+                elif "+" in atom:
+                    atoms.append(_keyify_atom(atom))
+                elif " " not in atom:
+                    atoms.append(_kbd_part(atom))
+                else:
+                    atoms.append(html_mod.escape(atom))
+            parts.append(" / ".join(atoms))
+        return ", ".join(parts)
+
+    def table_repl(m):
+        table = m.group(0)
+        head = re.search(r"<thead>.*?<tr[^>]*>(.*?)</tr>", table, re.S)
+        if not head:
+            return table
+        cells = re.findall(r"<t[hd]\b[^>]*>(.*?)</t[hd]>", head.group(1), re.S)
+        if not cells or strip_tags(cells[0]) != "Key":
+            return table
+        tbody_m = re.search(r"(<tbody>)(.*?)(</tbody>)", table, re.S)
+        if not tbody_m:
+            return table
+        def row_repl(rm):
+            inner = rm.group(1)
+            done = [False]
+            def cell_repl(cm):
+                if done[0]:
+                    return cm.group(0)
+                done[0] = True
+                text = html_mod.unescape(strip_tags(cm.group(3)))
+                return f"<td{cm.group(2)}>{keyify_cell_text(text)}</td>"
+            inner = re.sub(r"<(td)\b([^>]*)>(.*?)</td>", lambda cm: cell_repl(cm) if not done[0] else cm.group(0), inner, flags=re.S)
+            return f"<tr>{inner}</tr>"
+        new_tbody = re.sub(r"<tr[^>]*>(.*?)</tr>", row_repl, tbody_m.group(2), flags=re.S)
+        return table[:tbody_m.start()] + tbody_m.group(1) + new_tbody + tbody_m.group(3) + table[tbody_m.end():]
+    body = re.sub(r"<table\b[^>]*>.*?</table>", table_repl, body, flags=re.S)
+    return body
+
+
 def wrap_tables(body):
-    return re.sub(r"<table\b[^>]*>.*?</table>",
-                  lambda m: ('<div class="tscroll gtable" tabindex="0" role="region" '
-                             f'aria-label="Scrollable table">{m.group(0)}</div>'),
-                  body, flags=re.S)
+    def repl(m):
+        table = m.group(0)
+        headers = []
+        head_m = re.search(r"<thead>(.*?)</thead>", table, re.S)
+        if head_m:
+            first_tr = re.search(r"<tr[^>]*>(.*?)</tr>", head_m.group(1), re.S)
+            if first_tr:
+                headers = [strip_tags(c) for c in
+                           re.findall(r"<t[hd]\b[^>]*>(.*?)</t[hd]>", first_tr.group(1), re.S)]
+        if len(headers) >= 3:
+            table = re.sub(r"<table\b([^>]*)>", r'<table role="table" class="gtab-stack"\1>', table, count=1)
+            table = re.sub(r"<thead\b([^>]*)>", r'<thead role="rowgroup"\1>', table, count=1)
+            table = re.sub(r"<tbody\b([^>]*)>", r'<tbody role="rowgroup"\1>', table, count=1)
+            table = re.sub(r"<tr\b[^>]*>", '<tr role="row">', table)
+            table = re.sub(r"(<th)\b([^>]*)>", r'\1 role="columnheader"\2>', table)
+            # thead rows already got role="row" above; label only body cells, row by row
+            tbody_m = re.search(r"(<tbody[^>]*>)(.*?)(</tbody>)", table, re.S)
+            if tbody_m:
+                inner = tbody_m.group(2)
+                def row_repl2(rm):
+                    done = [0]
+                    def cell_repl2(cm):
+                        i = done[0]
+                        done[0] += 1
+                        label = headers[i] if i < len(headers) else ""
+                        lab = f' data-label="{html_mod.escape(label, quote=True)}"' if label else ""
+                        return f'<td role="cell"{lab}{cm.group(1)}>{cm.group(2)}</td>'
+                    cells = re.sub(r"<td\b([^>]*)>(.*?)</td>", cell_repl2, rm.group(1), flags=re.S)
+                    return f'<tr role="row">{cells}</tr>'
+                inner = re.sub(r"<tr[^>]*>(.*?)</tr>", row_repl2, inner, flags=re.S)
+                table = table[:tbody_m.start()] + tbody_m.group(1) + inner + tbody_m.group(3) + table[tbody_m.end():]
+        return ('<div class="tscroll gtable" tabindex="0" role="region" '
+                f'aria-label="Scrollable table">{table}</div>')
+    return re.sub(r"<table\b[^>]*>.*?</table>", repl, body, flags=re.S)
 
 
 # -- link and picture rewriting ----------------------------------------------
@@ -471,13 +537,6 @@ GITHUB_ICON = ('<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 2
                '0 4.41-2.69 5.38-5.25 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.68.8.56A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5z"/></svg>')
 
 
-def first_sentence_truncated(text, limit=155):
-    if len(text) <= limit:
-        return text
-    cut = text[:limit].rsplit(" ", 1)[0].rstrip(" ,;:") + "…"
-    return cut
-
-
 def nav_lists(groups_present, current_url_dir, current_page, rel):
     out = []
     for group, pages in groups_present:
@@ -500,8 +559,6 @@ def search_form(url_dir, rel, index):
         f'<span class="gsearch-row"><input id="gsearch-q-{index}" name="q" type="search" '
         f'placeholder="Search pages" autocomplete="off">'
         f'<button type="submit" class="btn ghost btn-sm">Search</button></span>'
-        f'<p class="gsearch-status" aria-live="polite"></p>'
-        f'<ul class="gsearch-results"></ul>'
         f'<noscript><p class="gsearch-status">Search needs JavaScript.</p></noscript>'
         f'</form>'
     )
@@ -524,10 +581,11 @@ def render_document(*, url_dir, title, description, body_html, groups_present, c
     mobile_menu = (
         '<details class="gmenu-m"><summary>Menu</summary><div class="gmenu-in">'
         f'<p class="ghome-link"><a href="{rel("guide/")}"{home_current}>Guide</a></p>'
-        + search_form(url_dir, rel, 2)
         + f'<nav aria-label="Guide and reference">{lists}</nav>'
         + '</div></details>'
     )
+    # On phones the search field sits above the Menu, not inside it.
+    top_search = f'<div class="gsearch-top">{search_form(url_dir, rel, 2)}</div>'
     onpage_d = onpage_m = ""
     if len(h2s) >= 3:
         items = "".join(f'<li><a href="#{html_mod.escape(hid, quote=True)}">{html_mod.escape(t)}</a></li>'
@@ -555,15 +613,16 @@ def render_document(*, url_dir, title, description, body_html, groups_present, c
                    f'Improve this page</a></p>')
     wrap_class = "wrap gwrap" + (" gwrap-rail" if onpage_d else "")
     top_guide_current = ' aria-current="page"' if is_start else ""
+    doc_title = title if title == "Conrod guide" else f"{title} · Conrod"
     doc = f"""<!doctype html>
 <html lang="en-AU">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{html_mod.escape(title)} · Conrod</title>
+<title>{html_mod.escape(doc_title)}</title>
 <meta name="description" content="{html_mod.escape(description, quote=True)}">
 <meta property="og:type" content="website">
-<meta property="og:title" content="{html_mod.escape(title)} · Conrod">
+<meta property="og:title" content="{html_mod.escape(doc_title)}">
 <meta property="og:description" content="{html_mod.escape(description, quote=True)}">
 <meta property="og:url" content="{SITE_URL}{url_dir}">
 <meta name="theme-color" content="#1e1e1e">
@@ -588,8 +647,13 @@ def render_document(*, url_dir, title, description, body_html, groups_present, c
 <div class="{wrap_class}">
   {sidebar}
   <div class="gmaincol">
+    {top_search}
     {mobile_menu}
     <main id="main" tabindex="-1">
+      <section class="gsearch-panel" hidden aria-label="Search results">
+        <p class="gsearch-status" aria-live="polite"></p>
+        <ul class="gsearch-results"></ul>
+      </section>
       {onpage_m}
       <article class="prose">
 {body_html}
@@ -647,6 +711,11 @@ def main(argv=None):
             if not re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", entry.get("slug", "")):
                 print(f"error: {nav_path}: bad slug {entry.get('slug')!r}", file=sys.stderr)
                 return 1
+            if not str(entry.get("summary", "")).strip():
+                print(f"error: {nav_path}: page {entry.get('slug')!r} has no summary; "
+                      "every page needs one (used on the start page and as its description)",
+                      file=sys.stderr)
+                return 1
             page = Page(group, entry)
             if guide_override is not None and posixpath.dirname(page.source) == "docs/guide":
                 page.actual = guide_override / Path(page.source).name
@@ -688,7 +757,7 @@ def main(argv=None):
         render_page(p, text)
 
     for p in present:
-        body = wrap_tables(transform_notes(p.html))
+        body = wrap_tables(transform_keys(transform_notes(p.html)))
         p.final_html = re.sub(r'(<a\b[^>]*\bhref=")([^"]*)(")',
                               lambda m: m.group(1) + html_mod.escape(
                                   rewriter.rewrite_href(p, html_mod.unescape(m.group(2))), quote=True) + m.group(3),
@@ -707,33 +776,49 @@ def main(argv=None):
         if members:
             groups_present.append((group, members))
 
-    # Guide start page, made from the nav.
-    start_bits = ["<h1>Guide</h1>",
-                  "<p>Short guides for the shoot day, and reference for every setting in Conrod.</p>"]
+    # Guide start page, made from the nav and its summaries.
+    start_bits = ["<h1>Conrod guide</h1>",
+                  "<p class=\"ghome-intro\">Pick the job you're doing, or look something up.</p>"]
     for group, members in groups_present:
-        start_bits.append(f"<h2>{html_mod.escape(group['title'])}</h2><ul class=\"ghome-list\">")
-        for p in members:
-            start_bits.append(
-                f'<li><a href="{rel_url("guide/", p.url_dir)}">{html_mod.escape(p.title)}</a>: '
-                f'{html_mod.escape(p.first_sentence)}</li>')
-        start_bits.append("</ul>")
+        if group.get("prefix"):
+            start_bits.append("<h2>Look something up</h2><ul class=\"gref-list\">")
+            for p in members:
+                start_bits.append(
+                    f'<li><a href="{rel_url("guide/", p.url_dir)}">{html_mod.escape(p.title)}</a>'
+                    f'<span class="gref-summary">{html_mod.escape(p.summary)}</span></li>')
+            start_bits.append("</ul>")
+        else:
+            start_bits.append(f"<h2>{html_mod.escape(group['title'])}</h2><ul class=\"gjob-grid\">")
+            for p in members:
+                start_bits.append(
+                    f'<li><a class="gjob-card" href="{rel_url("guide/", p.url_dir)}">'
+                    f'<span class="gjob-title">{html_mod.escape(p.title)}</span>'
+                    f'<span class="gjob-summary">{html_mod.escape(p.summary)}</span></a></li>')
+            start_bits.append("</ul>")
     start_html = "\n".join(start_bits)
 
-    # Search index (fetched by the pages only when search is used).
-    index_entries = [{
-        "title": "Guide",
-        "url": "guide/",
-        "headings": [g["title"] for g, _ in groups_present],
-        "text": "Short guides for the shoot day, and reference for every setting in Conrod. "
-                + " ".join(p.title + " " + p.first_sentence for p in present),
-    }]
+    # Search index, one entry per H2 section (fetched only when search is used).
+    # The start page itself is not a result.
+    index_entries = []
     for p in present:
-        index_entries.append({
-            "title": p.title,
-            "url": p.url_dir,
-            "headings": [t for _, _, t in p.headings if t],
-            "text": strip_tags(p.final_html)[:6000],
-        })
+        h1_id = next((hid for level, hid, _ in p.headings if level == 1), "")
+        bounds = []
+        for m in re.finditer(r'<h2\s+id="([^"]+)"[^>]*>(.*?)</h2>', p.final_html, re.S):
+            bounds.append((m.start(), m.end(), m.group(1), strip_tags(m.group(2))))
+        sections = [(None, h1_id, p.final_html[:bounds[0][0]] if bounds else p.final_html)]
+        for i, (start, end, hid, htext) in enumerate(bounds):
+            stop = bounds[i + 1][0] if i + 1 < len(bounds) else len(p.final_html)
+            sections.append((htext, hid, p.final_html[end:stop]))
+        for heading, anchor, fragment in sections:
+            text = strip_tags(fragment)
+            if not text:
+                continue
+            index_entries.append({
+                "title": p.title,
+                "heading": heading or "",
+                "url": p.url_dir + (f"#{anchor}" if anchor else ""),
+                "text": text,
+            })
 
     guide_css = website_dir / "guide.css"
     guide_js = website_dir / "guide-search.js"
@@ -759,7 +844,7 @@ def main(argv=None):
     for p in present:
         doc = render_document(
             url_dir=p.url_dir, title=p.title,
-            description=first_sentence_truncated(p.first_sentence),
+            description=p.summary,
             body_html=p.final_html, groups_present=groups_present, current_page=p,
             is_start=False, h2s=p.h2s, prev_page=p.prev, next_page=p.next,
             source_logical=p.source)
@@ -768,8 +853,8 @@ def main(argv=None):
         dest.write_text(doc, encoding="utf-8")
 
     start_doc = render_document(
-        url_dir="guide/", title="Guide",
-        description="Short guides for the shoot day, and reference for every setting in Conrod.",
+        url_dir="guide/", title="Conrod guide",
+        description="Pick the job you're doing, or look something up.",
         body_html=start_html, groups_present=groups_present, current_page=None,
         is_start=True, h2s=[], prev_page=None, next_page=None, source_logical=None)
     (out_guide / "index.html").write_text(start_doc, encoding="utf-8")
