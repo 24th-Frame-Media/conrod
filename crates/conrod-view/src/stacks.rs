@@ -203,7 +203,9 @@ pub fn soft_bursts_with_min_stars<F: FrameFact>(
             .copied()
             .filter(|frame| decision_of(frame, facts.get(&frame.id)) != "rejected")
             .collect();
-        if live.is_empty() {
+        // A photo the scan has not reached has no stars yet, which is not the
+        // same as none worth keeping.
+        if live.is_empty() || live.iter().any(|frame| frame.status == "pending") {
             continue;
         }
         let best = live
@@ -951,6 +953,16 @@ mod tests {
             .len(),
             0
         );
+        // A scan that was stopped half way has not judged this burst yet.
+        let unread = [
+            soft[0].clone(),
+            Frame {
+                rating: None,
+                status: "pending".into(),
+                ..f(2, Some(9))
+            },
+        ];
+        assert_eq!(soft_bursts(&unread, &no_facts()).len(), 0);
         // Custom star floor: 0 disables the floor, 4 marks a 3-star burst as soft.
         assert!(soft_bursts_with_min_stars(&soft, &no_facts(), 0).is_empty());
         assert_eq!(
