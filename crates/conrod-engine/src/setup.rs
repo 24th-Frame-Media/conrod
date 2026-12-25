@@ -809,6 +809,7 @@ mod tests {
     // (`cargo test -p conrod-engine --lib setup::tests -- --test-threads=1`,
     // the main pass skips `setup::tests`). HOME_LOCK serialises them against
     // the decider row test, which moves the same variables.
+    use crate::testkit::PinBestSize;
     use crate::HOME_LOCK;
 
     struct Home {
@@ -848,26 +849,6 @@ mod tests {
                 None => std::env::remove_var("CONROD_ASSETS_URL"),
             }
             let _ = std::fs::remove_dir_all(&self.dir);
-        }
-    }
-
-    /// Pin the model-size choice to Best for one test, restoring it after.
-    /// `current_variant` otherwise follows the host's free VRAM once another
-    /// test has registered the probe, which made the pack tests expect the
-    /// Best pair on one machine and the Smaller pair on another.
-    struct PinBestSize(model_size::SizeChoice);
-
-    impl PinBestSize {
-        fn new() -> PinBestSize {
-            let prev = models::size_choice();
-            models::set_size_choice(model_size::SizeChoice::Fixed(model_size::ModelSize::Best));
-            PinBestSize(prev)
-        }
-    }
-
-    impl Drop for PinBestSize {
-        fn drop(&mut self) {
-            models::set_size_choice(self.0);
         }
     }
 

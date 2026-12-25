@@ -813,6 +813,7 @@ mod tests {
 
     #[test]
     fn the_fit_reserves_the_pack_the_shoot_type_will_use_at_every_card_size() {
+        let _best_size = crate::testkit::PinBestSize::new();
         let settings = Settings {
             use_vlm: true,
             use_decider: false,
