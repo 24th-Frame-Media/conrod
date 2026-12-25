@@ -50,6 +50,7 @@ main:focus{outline:none}
 .gsearch-result-title{display:block;font-size:17px;font-weight:600;line-height:1.4}
 .gsearch-snippet{display:block;color:var(--secondary);font-size:15px;line-height:1.55;margin-top:4px}
 .gsearch-results mark{background:rgba(227,168,58,.28);color:var(--text);border-radius:2px;padding:0 1px}
+.guide:has(.gmaincol.searching) .gonpage-d{visibility:hidden}
 .gmaincol.searching .prose,.gmaincol.searching .gimprove,.gmaincol.searching .gpn{display:none}
 
 .prose{max-width:35rem;font-size:16.5px;line-height:1.65;color:var(--text)}
@@ -75,7 +76,7 @@ main:focus{outline:none}
 .prose figure{margin:24px 0}
 .prose figcaption{font-size:14px;color:var(--muted);margin-top:8px}
 .prose code{font-family:var(--mono);font-size:.88em;background:var(--raised);border:1px solid var(--border);border-radius:4px;padding:1px 6px;color:var(--text)}
-.prose pre{overflow-x:auto;background:var(--base);border:1px solid var(--border);border-radius:6px;padding:16px 18px;margin:16px 0 24px;scrollbar-width:thin}
+.prose pre{overflow-x:auto;background:var(--base);border:1px solid var(--border);border-radius:6px;padding:16px 18px;margin:16px 0 24px;scrollbar-width:thin;scrollbar-color:var(--border-strong) transparent}
 .prose pre code{background:none;border:0;padding:0;font-size:14px;line-height:1.55;white-space:pre}
 .prose kbd{font-family:var(--mono)}
 .kcombo{white-space:nowrap}
@@ -98,6 +99,7 @@ main:focus{outline:none}
 
 .gintro{font-size:18px}
 .prose .gjob-grid{list-style:none;margin:32px 0 0;padding:0;display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.gjob-grid>:last-child:nth-child(odd){grid-column:1/-1}
 .prose .gjob-grid li{margin:0;padding:0}
 .prose a.gjob-card{display:flex;flex-direction:column;gap:6px;height:100%;border:1px solid var(--border);border-radius:6px;background:var(--surface);padding:20px 24px;color:var(--text);text-decoration:none}
 .prose a.gjob-card:hover{border-color:var(--border-strong);background:var(--raised)}
