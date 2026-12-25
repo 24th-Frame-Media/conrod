@@ -143,11 +143,12 @@ jobs:
             echo "---"
             echo
             echo "**Installer** (\`-setup.exe\`, per-user, no admin) or **portable** (unzip, run \`Conrod.exe\`)."
-            echo "ExifTool is bundled; the AI models (~97 MB) download and verify themselves on first"
-            echo "run. An existing \`~/.conrod\` library, settings and trained models are used as they are."
+            echo "On first run Conrod downloads what it needs to cull, about 225 MB. An existing library in"
+            echo "\`.conrod\` in your user folder is used as it is."
             echo
-            echo "Optional: **Ollama** plus \`ollama pull qwen3-vl:8b-instruct-q4_K_M\` (~6 GB) names make, model,"
-            echo "colour and team. Without it Conrod still culls, reads plates, numbers and livery text."
+            echo "Optional: **Conrod Spotter** names make, model, colour and team. Get it in Settings > AI models"
+            echo "(2 to 3 GB, needs a graphics card). Ollama and online services work too. Without any of them"
+            echo "Conrod still culls and reads plates and numbers."
             echo
             echo "The installer is not code-signed, so Windows SmartScreen will ask you to confirm."
           } > dist/release-body.md
@@ -388,8 +389,10 @@ jobs:
           cat SHA256SUMS.txt
           {
             echo
-            echo "**Linux:** the Flatpak (\`Conrod-$VERSION-x86_64.flatpak\`, GNOME 51 runtime) installs from"
-            echo "the kapsikkum-apps Flatpak repo or by itself with \`flatpak install --user Conrod-$VERSION-x86_64.flatpak\`."
+            echo "**Linux:** \`flatpak install --user Conrod-$VERSION-x86_64.flatpak\` (GNOME 51 runtime)."
+            if [[ "$VERSION" != *-* ]]; then
+              echo "The kapsikkum-apps Flatpak repo has it too."
+            fi
             echo "The tarball (\`conrod-$VERSION-x86_64-linux.tar.zst\`) needs glibc 2.44 or newer."
           } >> release-body.md
 
