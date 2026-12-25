@@ -397,7 +397,9 @@ impl LibraryCtl {
         };
         let state = app.global::<LibraryState>();
         state.set_narrow(self.width.get() < 1000.0);
-        state.set_cramped(self.width.get() < 760.0);
+        // Under this the bar's controls do not fit beside its words, with some
+        // room for longer languages, and they get a row of their own.
+        state.set_cramped(self.width.get() < 860.0);
         state.set_cell(self.cell.get() as i32);
         state.set_cell_index(view::cell_index(self.cell.get()) as i32);
         state.set_card_width(self.card_width() as f32);
@@ -2573,6 +2575,25 @@ mod tests {
         *ctl.search.borrow_mut() = "island".into();
         ctl.publish();
         assert!(state.get_ready() != shown.1, "other albums, other cards");
+    }
+
+    /// Between two widths the controls had wrapped out of a one-row bar.
+    #[test]
+    fn the_bars_controls_stay_inside_it_at_every_width() {
+        for width in (780..=1300).step_by(40) {
+            let app = page_sized(width as f32, 720.0);
+            for label in ["Search albums", "Sort albums", "Statistics", "Import photos"] {
+                let inside = i_slint_backend_testing::ElementHandle::find_by_accessible_label(&app, label)
+                    .any(|found| {
+                        let (at, size) = (found.absolute_position(), found.size());
+                        size.height > 0.0
+                            && at.y >= 0.0
+                            && at.y + size.height <= 130.0
+                            && at.x + size.width <= width as f32
+                    });
+                assert!(inside, "{label} at {width}");
+            }
+        }
     }
 
     #[test]
