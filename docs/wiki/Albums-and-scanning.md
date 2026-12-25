@@ -1,89 +1,75 @@
 # Albums and scanning
 
-**November 2026**
-
 [Home](Home) · Previous: [Getting started](Getting-started) · Next: [How culling works](How-culling-works)
 
 ## An album is a folder
 
-Each album points to one folder tree. Its name starts as the folder name; renaming the album does not rename the folder. The album stores its shoot type, switches, grouping choices, and results. Conrod never moves or changes the original photographs.
+Each album points to one folder tree. Its name starts as the folder name. The album stores its shoot type, its switches, its grouping choices and its results. Conrod never moves or changes your original photographs.
 
-**Import photos** creates an album and starts its scan. Everything after that — a scan of the photos you added, one step again, a write — works on the same album; nothing is imported twice.
+**Import photos** creates an album and starts its scan. Importing the same folder again adds only its new photos.
 
 ## Shoot types
 
-The shoot type decides:
+The shoot type decides what Conrod looks for, what it reads, which moments it understands, and how strictly blur is judged. The picker groups types under Motorsport, Vehicles, Portraits, Events & sport, and Mixed. The full table is in [Shoot types](../shoot-types.md).
 
-- what Conrod looks for (cars, bikes, people, faces, animals);
-- what it reads (race numbers, plates, make/model, livery, names);
-- which moments matter (tyre smoke, a first kiss, a jump apex);
-- how strictly blur is judged and whether panning is forgiven.
+Motorsport types look for cars and people. People stay on for crowds, pit lane and paddock. Faces stay off until you ask, because helmets hide drivers. Field and court sports read jersey numbers from people. You can switch any of these for one album, or clear the switch to follow the type again.
 
-See the full table in [Shoot types](../shoot-types.md). Key defaults:
+## The queue
 
-- **Motorsport** types look for cars and people. Faces are off until you ask, because helmets hide drivers. People stay on: crowds, pit lane, paddock.
-- **Field and court sports** read jersey numbers from person boxes. Court sports also read names from faces.
-- **Shows, events, parties, portraits, weddings, concerts, rodeo, equestrian, wildlife, property, landscape, and astro** leave vehicles off by default. Switch cars on for a car-heavy event.
+Only one album scans at a time. Add a whole race weekend, and the albums scan one after another.
 
-You can change any switch for one album, or clear it to follow the shoot type again.
+The Library groups albums under **Needs attention** and **Ready to review**. A waiting album shows its place in line. Press **Remove from queue** on its card to take it out of the line. It keeps its photos and results, and goes back to stopped.
 
-## The scan queue
-
-Only one album scans at a time. Other albums wait in the queue:
-
-- The Library shows each album's status: *queued*, *scanning*, *stopped*, or *done*.
-- The queue runs first come, first served.
-- **Remove from queue** takes a waiting album out of the line. It keeps its photos and results and goes back to *stopped*, ready to start by hand.
-- Asking again for an album already in the queue keeps its place; it does not jump the line.
-- If an album in the queue is deleted before its turn, it is skipped.
-
-The same queue is visible in `status.queue` for scripts and the CLI.
+An album that is scanning, paused or waiting is locked. Opening it shows the Scan page. Its button reads **View progress**, and Review opens when the run finishes. The running album can be paused, resumed and stopped on the Scan page, and from the activity button at the top of the window.
 
 ## The Scan page
 
-While an album scans, opening it shows the scan. When the scan is done, opening it shows Review.
+The header line says which step is running and how many photos it has done, how much time is left, and the share of the whole run.
 
-- **The bar** says what is being done, how much of the whole scan is behind you, and how long the rest takes. Its share is counted in time: a minute of naming cars weighs as much as a minute of reading photos.
-- **The wall** shows the newest photos with what was just found in them: the subject that was boxed, the number or plate that was read, what was seen happening, the car that was named.
-- **The steps** stand at the right (**Steps** brings them out in a small window), each with its count, its speed and the time it took. Press one to hold the wall to that step and to see what each of its workers has in hand.
+The wall shows the newest results as they arrive: the boxed subject, the number or plate that was read, what was seen happening, the car that was named, and its stars.
 
-The steps are: reading the photos, finding subjects, checking sharpness, grouping bursts, picking keepers, reading numbers, spotting moments and naming subjects.
+The steps stand at the right. In a narrow window, press **Steps** to bring them out. Press a step to see what its workers have in hand. A step can be held with **Pause this step**, left out of this run with **Skip it**, or given more or fewer workers. If a step stops by itself, its line stays at the top of the page so you can see why.
 
-- **Pause** holds every step at the photo it is on. **Resume** goes on from there.
-- **Stop** ends the run. What was done stays; **Resume** does the rest later.
-- A step can be paused on its own, left out of this run, or given another number of workers. The number of workers holds from the next scan on.
+The eight steps, in order, are: **Reading photos**, **Finding subjects**, **Checking sharpness**, **Grouping bursts**, **Picking keepers**, **Reading numbers**, **Spotting moments**, and **Naming subjects**. Steps this album does not run say so instead of counting.
 
-A rescan has the same page, without the steps.
+**Pause** holds the run. **Resume** goes on from there. **Stop** ends the run, and what was done stays.
+
+When Conrod is only reading a finished album, an **Open Review** button stays on the page, so you can go on with the album while it is read.
+
+A run that measures every photo again has the same wall, without the list of steps.
 
 ## Unfinished scans
 
-If Conrod closes or crashes mid-scan, the next start finds unfinished albums and returns them to *stopped*. Open one and press **Resume** to finish it.
-
-## Folder watch
-
-**Folder watch** scans new frames as they settle while cards copy. It uses the album's selected stage: a cull album stays cull-only, an identify album stays identify-only. Disabling the watch removes its saved configuration.
-
-## Copies and re-imports
-
-The same frame can arrive twice under different names. **Collapse copies** hides the duplicate; bursts, picks, counts, and writes ignore it. **Restore copies** shows it again and regroups.
+If Conrod closes or crashes mid-scan, the next start checks for unfinished scans and puts those albums back to stopped. Open the album and press **Resume** to finish it. Nothing already measured is lost.
 
 ## Doing it again
 
-The status button in Review's bar has everything that can be run again. Your stars, picks and edits stay.
+The status button in Review's bar opens a menu with everything that can run again:
 
-- **Scan again** measures and rates every photo again.
 - **Read the new ones** reads the subjects nobody has read yet.
-- **Run one step again**: find the cars, check sharpness, read the cars, judge the moments, or pick the best of each burst.
-- **Regroup** works out which photos show the same car, across bursts.
+- **Skip** reads nothing new. What was read so far stays as it is.
+- **Scan again** measures and rates every photo again. Your stars, picks and edits stay.
+- **Run one step again** runs one step at a time: find the cars again, check sharpness again, read the cars again, judge moments again, or pick the best of each burst again. A hand pick always wins.
 
-**Shoot** > **Album resets** clears results instead: your ratings, the identifications, the detections with their crops, or all of it. The photographs and their sidecars are not touched.
+In Review, **Group** can also show **Duplicates** when the album has copies of the same photo.
+
+The **Shoot** menu holds the resets. Each one asks you to confirm first:
+
+- **Remove all ratings…** clears the stars you gave. Conrod's measured stars come back.
+- **Remove all identifications…** clears plates, numbers and detected subject names.
+- **Reset detections & crops…** removes the boxes and saved crops.
+- **Reset all…** puts the album back to the moment it was created.
+
+Your photographs and their sidecar files are not touched by a reset.
 
 ## Album settings worth knowing
 
-- **Blur strictness**: per album, from lenient to critical.
-- **Burst gap**: seconds between frames of one camera that still belong to one burst (default 1.5).
-- **Grouping sensitivity**: off, gentle, normal, or eager — how readily one time burst is split into moments.
-- **Workflow**: Identify + cull, cull only, or identify only.
-- **Identify scope**: keepers or everything.
+Open an album in Review, then **Shoot > Shoot type and settings…**. The album can have its own:
 
-The exact defaults and meanings are in the [settings reference](Settings-reference) and [shoot types](../shoot-types.md).
+- **Shoot type**, **Workflow** and **Identify** choice.
+- **Blur strictness**: Critical, Strict, Moderate or Lenient.
+- **Reject line**: photos below it are rejected.
+- **Moment confidence**: 0.85 unless you change it.
+- **Reading and moments** switches, and the [burst grouping](How-culling-works#bursts-and-stacks) choices.
+
+Changing the shoot type, the reject line or how bursts are grouped rates or groups the album again. Changing what is read applies to the next run. The defaults for new albums are in the [settings reference](Settings-reference).

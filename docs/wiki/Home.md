@@ -1,38 +1,25 @@
 # Conrod wiki
 
-**November 2026**
+These pages describe Conrod 2.0, the native app for Windows and Linux. Version 2.0.0-beta.1 is a public test version. Version 1.0.7 is the current normal version. Copy your `.conrod` folder before you try a beta. Mac support is coming soon.
 
-Conrod is a Windows and Linux app for culling and keywording motorsport, automotive, and event photos. It scans RAW or JPEG folders, finds cars and people, measures sharpness, groups bursts, suggests keepers, reads race numbers and plates, and can identify make, model, colour, team, and names. It writes metadata to `.xmp` files beside your RAW files, which stay as they are.
+Conrod scans a folder of RAW or JPEG photos, finds the cars and people in them, measures sharpness, groups bursts, suggests keepers, and reads race numbers and plates. It can also name the make, model, colour and team. Stars, picks, colour labels and keywords go into your files. Your RAW files stay as they are.
 
-Conrod works without AI models. Detection, sharpness, bursts, and suggested keepers run on the PC. The vision model adds make, model, colour, and better race-number reads; the decision model adds calibrated moments.
+Conrod works without a reading model. Finding cars, sharpness, bursts and suggested keepers run on your PC. The built-in reader on this PC adds make, model, colour and team. The moment judge adds moments such as tyre smoke. See [Identify](Identify).
 
 ## Start here
 
-- [Getting started](Getting-started) — install, first launch, the wizard, your first scan.
-- [Albums and scanning](Albums-and-scanning) — shoot types, the scan queue, stop and resume, unfinished scans.
-- [How culling works](How-culling-works) — sharpness, the autofocus subject, background cars, bursts, moments.
-- [Identify](Identify) — vision services, OCR, race numbers, skip identify.
-- [Lightroom integration](Lightroom-integration) — stars/picks/labels in your files, the optional plug-in, folder layout, TO-IMPORT.
-- [Settings reference](Settings-reference) — every tab, and what an album can set for itself.
-- [Recommended setups](Recommended-setups) — local, cloud, and mixed.
-- [Troubleshooting](Troubleshooting) — what the common messages mean.
-- [Roadmap](Roadmap) — what is built and what is planned.
+- [Getting started](Getting-started): install, first launch, the setup questions, your first album.
+- [Albums and scanning](Albums-and-scanning): shoot types, the queue, the Scan page, doing a step again.
+- [How culling works](How-culling-works): sharpness, the main subject, bursts, moments.
+- [Identify](Identify): race numbers, plates, names, and reading with vision off.
+- [Lightroom integration](Lightroom-integration): what goes into your files, the optional plug-in, Greycard.
+- [Settings reference](Settings-reference): every tab in Settings, and what an album can set for itself.
+- [Recommended setups](Recommended-setups): this PC, cloud, or mixed.
+- [Troubleshooting](Troubleshooting): what the common messages mean.
+- [Roadmap](Roadmap): what 2.0 brings, and what is planned next.
 
-## What is new in this build
-
-- Scan queue: start several albums; they scan one at a time. **Remove from queue** takes a waiting album out.
-- Start-up splash with real steps: library, unfinished albums, models, ExifTool, graphics card.
-- AI models card in Settings, with vision and decision model rows.
-- Vision inheritance and an explicit reason when vision is off.
-- OpenRouter and OpenCode Go vision providers; OpenRouter decision-model transport.
-- OCR demoted behind the vision model, with a race-number tiebreak across panels and a burst.
-- An album's unread subjects can be skipped, or read on their own with **Read the new ones**.
-- Detector fixes: sharp autofocus frames kept, cars/trucks/buses as one vehicle class, a confidence floor for big cars, AF-selected main subject, dimmed background cars, composition never culls.
-- The decision model sees the whole frame and the crop, and runs live during identify.
-- Conrod writes stars, picks and colour labels to your files, for Greycard, Lightroom and other photo programs. The Lightroom plug-in is optional.
-
-Detailed model guidance, prices, and provider steps are in [AI models in Conrod](../user/ai-models.md).
+Model choices, keys and prices are in [AI models in Conrod](../user/ai-models.md).
 
 ## Requirements
 
-Windows 10 or 11, or Linux, 64-bit. A graphics card is optional but makes detection much faster. A vision model needs either Ollama on the same PC or a cloud key.
+Windows 10 or 11, or Linux, 64 bit. No graphics card is needed. Without one, detection runs on the processor. Internet is needed only for downloads and for cloud services you choose.
