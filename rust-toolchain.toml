@@ -1,0 +1,5 @@
+# The one Rust version for this repo: rustup follows this file (GitHub, Windows)
+# and flake.nix reads it, so a new Rust release cannot break a build by surprise.
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]

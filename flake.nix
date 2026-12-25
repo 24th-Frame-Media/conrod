@@ -19,7 +19,8 @@
         inherit system;
         overlays = [ (import rust-overlay) ];
       };
-      rust = rustPkgs.rust-bin.stable.latest.default.override {
+      toolchain = (builtins.fromTOML (builtins.readFile ./rust-toolchain.toml)).toolchain;
+      rust = rustPkgs.rust-bin.stable.${toolchain.channel}.default.override {
         targets = [
           "x86_64-unknown-linux-gnu"
           "x86_64-pc-windows-msvc"

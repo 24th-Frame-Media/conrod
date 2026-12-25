@@ -857,7 +857,7 @@ impl Desktop {
             progress.job() == job && !progress.finished()
         };
         self.progress()
-            .filter(&going)
+            .filter(going)
             .or_else(|| lock(&self.readings).iter().find(|p| going(p)).cloned())
     }
 

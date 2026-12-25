@@ -84,7 +84,7 @@ const WHATS_NEW_SEEN: &str = conrod_view::whats_new::SEEN_KEY;
 
 /// Set by the Unix `SIGTERM`/`SIGINT` handler so the event loop exits
 /// cleanly through `slint::quit_event_loop()` instead of dying mid-present.
-#[cfg(any(unix, test))]
+#[cfg(unix)]
 static SHUTDOWN_REQUESTED: AtomicBool = AtomicBool::new(false);
 
 /// Marks shutdown as requested and reports whether a shutdown signal had

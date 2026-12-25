@@ -394,12 +394,14 @@ mod win {
     /// `None` when DisplayConfig has no active path for the name.
     fn advanced_colour_info(device: &str) -> Option<bool> {
         let source = source_for(device)?;
-        let mut info = DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO::default();
-        info.header = header(
-            DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO,
-            std::mem::size_of::<DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO>(),
-            &source,
-        );
+        let mut info = DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO {
+            header: header(
+                DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO,
+                std::mem::size_of::<DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO>(),
+                &source,
+            ),
+            ..Default::default()
+        };
         // SAFETY: `info` is a whole `DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO`,
         // the size its header says, and the request type names that struct.
         let status = unsafe { DisplayConfigGetDeviceInfo(&mut info.header) };
@@ -449,12 +451,14 @@ mod win {
     /// The GDI device name (`\\.\DISPLAY1`) a DisplayConfig source reports,
     /// the name `GetMonitorInfoW` gives for the same monitor.
     fn gdi_name(source: &DISPLAYCONFIG_PATH_SOURCE_INFO) -> Option<String> {
-        let mut name = DISPLAYCONFIG_SOURCE_DEVICE_NAME::default();
-        name.header = header(
-            DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME,
-            std::mem::size_of::<DISPLAYCONFIG_SOURCE_DEVICE_NAME>(),
-            source,
-        );
+        let mut name = DISPLAYCONFIG_SOURCE_DEVICE_NAME {
+            header: header(
+                DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME,
+                std::mem::size_of::<DISPLAYCONFIG_SOURCE_DEVICE_NAME>(),
+                source,
+            ),
+            ..Default::default()
+        };
         // SAFETY: `name` is a whole `DISPLAYCONFIG_SOURCE_DEVICE_NAME`, the
         // size its header says, and the request type names that struct.
         let status = unsafe { DisplayConfigGetDeviceInfo(&mut name.header) };

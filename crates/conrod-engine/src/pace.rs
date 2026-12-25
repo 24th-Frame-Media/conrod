@@ -180,7 +180,7 @@ impl Meter {
     pub fn pace(&self) -> Option<(f64, f64)> {
         let (first, last) = (self.marks.front()?, self.marks.back()?);
         let (seconds, items) = (last.0 - first.0, last.1 - first.1);
-        (seconds > 0.0 && items > 0.0).then(|| (seconds / items, items))
+        (seconds > 0.0 && items > 0.0).then_some((seconds / items, items))
     }
 }
 

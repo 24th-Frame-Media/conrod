@@ -128,7 +128,7 @@ pub fn claim(root: &Path) -> Result<Claim, String> {
     #[cfg(windows)]
     {
         let _ = root;
-        return win32::claim(key);
+        win32::claim(key)
     }
     #[cfg(not(any(unix, windows)))]
     {
