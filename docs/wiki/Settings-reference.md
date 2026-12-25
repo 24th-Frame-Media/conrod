@@ -1,10 +1,10 @@
 # Settings reference
 
-[Home](Home) · Previous: [Lightroom integration](Lightroom-integration) · Next: [Recommended setups](Recommended-setups)
+[Home](Home.md) · Previous: [Lightroom integration](Lightroom-integration.md) · Next: [Recommended setups](Recommended-setups.md)
 
 Settings opens from the foot of the sidebar. It has seven tabs: **General**, **Culling**, **AI models**, **Files and metadata**, **External**, **Advanced** and **About Conrod**. **Find a setting…** above them searches all of them at once.
 
-A change waits until you press **Save changes**. **Discard** puts back what was saved. A setting marked **per album** can have another value in an album. See [Per-album settings](#per-album-settings).
+A change waits until you press **Save changes**. **Discard** puts back what was saved. A setting marked **per album** can have another value in an album. See [Per-album settings](Settings-reference.md#per-album-settings).
 
 ## General
 
@@ -92,7 +92,7 @@ Scores and fractions for rare cases: **Sharp at**, **Blurred below**, **Detectio
 
 - **Keep the Greycard library up to date**: when Conrod has written to an album's files, Greycard reads those folders again. Off unless you turn it on.
 
-**Other photo programs** (folded) holds **I use Lightroom Classic**, for a Lightroom on another computer. On a computer with Lightroom Classic, this tab also shows its plug-in card. See [Lightroom integration](Lightroom-integration).
+**Other photo programs** (folded) holds **I use Lightroom Classic**, for a Lightroom on another computer. On a computer with Lightroom Classic, this tab also shows its plug-in card. See [Lightroom integration](Lightroom-integration.md).
 
 ## Advanced
 

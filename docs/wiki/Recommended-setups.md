@@ -1,6 +1,6 @@
 # Recommended setups
 
-[Home](Home) · Previous: [Settings reference](Settings-reference) · Next: [Troubleshooting](Troubleshooting)
+[Home](Home.md) · Previous: [Settings reference](Settings-reference.md) · Next: [Troubleshooting](Troubleshooting.md)
 
 For keys, prices and limits, see [AI models in Conrod](../user/ai-models.md). Check prices on the provider's page before you add money.
 

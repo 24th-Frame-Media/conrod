@@ -1,6 +1,6 @@
 # Roadmap
 
-[Home](Home) · Previous: [Troubleshooting](Troubleshooting)
+[Home](Home.md) · Previous: [Troubleshooting](Troubleshooting.md)
 
 Version 2.0.0-beta.1 is out as a public test version, for Windows and Linux. Version 1.0.7 is the current normal version. No dates are promised.
 
@@ -29,13 +29,7 @@ The full notes are with the [release](https://github.com/24th-Frame-Media/conrod
 
 ## Then: version 2.0
 
-- [Test beta 1 on Windows, installed over 1.0.7](https://github.com/24th-Frame-Media/conrod/issues/3)
-- [Publish the new website with version 2.0](https://github.com/24th-Frame-Media/conrod/issues/4)
-- [Finish the move to version 2.0](https://github.com/24th-Frame-Media/conrod/issues/5)
-- [Bring the wiki up to date with 2.0](https://github.com/24th-Frame-Media/conrod/issues/6)
 - [Fix the percentage shown when a scan resumes](https://github.com/24th-Frame-Media/conrod/issues/7)
-- [Check small windows and the light theme](https://github.com/24th-Frame-Media/conrod/issues/8)
-- [Check the installer and packages before a release](https://github.com/24th-Frame-Media/conrod/issues/28)
 
 ## Later
 

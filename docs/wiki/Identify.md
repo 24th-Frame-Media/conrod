@@ -1,6 +1,6 @@
 # Identify
 
-[Home](Home) · Previous: [How culling works](How-culling-works) · Next: [Lightroom integration](Lightroom-integration)
+[Home](Home.md) · Previous: [How culling works](How-culling-works.md) · Next: [Lightroom integration](Lightroom-integration.md)
 
 Identify reads the subjects found during culling. It runs as part of a scan, on its own for an album scanned with **Cull only**, or from Review.
 
@@ -34,7 +34,7 @@ An album can follow the global switch or set its own. The album's own choice win
 
 In **Settings > AI models**, **External Inference** holds the services you add: OpenCode, OpenRouter, a local Ollama server, Gemini, Anthropic or OpenAI. Each service can be tested, edited and switched off. **Test** checks the key or address without reading a photo.
 
-You can switch on more than one service. **How work is shared** chooses Least busy, Round robin or Random. Online services charge per photo. Set-up steps, prices and privacy are in [AI models in Conrod](../user/ai-models.md), and [Recommended setups](Recommended-setups) says which pattern fits which computer.
+You can switch on more than one service. **How work is shared** chooses Least busy, Round robin or Random. Online services charge per photo. Set-up steps, prices and privacy are in [AI models in Conrod](../user/ai-models.md), and [Recommended setups](Recommended-setups.md) says which pattern fits which computer.
 
 ## Race numbers and the entry list
 
@@ -57,4 +57,4 @@ While an album is being read, its Scan page shows the steps that name subjects: 
 
 ## Reset
 
-The resets live in Review's **Shoot** menu. See [Doing it again](Albums-and-scanning#doing-it-again).
+The resets live in Review's **Shoot** menu. See [Doing it again](Albums-and-scanning.md#doing-it-again).

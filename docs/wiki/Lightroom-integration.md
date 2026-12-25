@@ -1,6 +1,6 @@
 # Lightroom integration
 
-[Home](Home) · Previous: [Identify](Identify) · Next: [Settings reference](Settings-reference)
+[Home](Home.md) · Previous: [Identify](Identify.md) · Next: [Settings reference](Settings-reference.md)
 
 Conrod puts stars, colour labels and keywords into your files. It does this after each scan, unless you turn that off, and whenever you press **Export** in Review. Lightroom reads them on import, or with **Metadata > Read Metadata from Files** for photos it already has. Nothing needs installing for that.
 
