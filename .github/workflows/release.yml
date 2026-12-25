@@ -87,10 +87,10 @@ jobs:
       - name: Test the workspace
         run: |
           # Build first, then point the loader at every copy of the WebGPU
-          # provider ort-sys left in the release tree. The conrod-cli test
+          # provider ort-sys left in the target tree. The conrod-cli test
           # binary is run from a build directory, not deps.
           cargo test --workspace --no-run --config 'profile.dev.package.conrod-ui.opt-level=1' --config 'profile.dev.package.conrod-ui.codegen-units=64'
-          libs=$(find "$PWD/target/release" -name 'libwebgpu_dawn.so' -printf '%h\n' | sort -u | paste -sd:)
+          libs=$(find "$PWD/target" -name 'libwebgpu_dawn.so' -printf '%h\n' | sort -u | paste -sd:)
           echo "WebGPU provider: $libs"
           export LD_LIBRARY_PATH="$libs:${LD_LIBRARY_PATH:-}"
           cargo test --workspace --no-fail-fast --config 'profile.dev.package.conrod-ui.opt-level=1' --config 'profile.dev.package.conrod-ui.codegen-units=64'
