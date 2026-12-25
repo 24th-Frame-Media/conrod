@@ -156,7 +156,8 @@ def build_entry(version, date, commits, overrides=None):
         seen.add(key)
         by_section[note["section"]].append(line)
 
-    for commit in commits:
+    # A release told by hand says only what 'add' holds.
+    for commit in [] if extra.get("handwritten") else commits:
         for note in classify(commit, overrides):
             add(note)
     for note in normalise(extra.get("add"), "Improved") if extra.get("add") is not None else []:
