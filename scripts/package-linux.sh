@@ -36,9 +36,15 @@ stage=$out/stage/$name
 if [ -z "${SKIP_BUILD:-}" ]; then
   cargo build --release -p conrod-ui -p conrod-cli
 fi
-for f in Conrod conrod-cli libwebgpu_dawn.so; do
+for f in Conrod conrod-cli; do
   [ -e "$target/release/$f" ] || { echo "missing $target/release/$f" >&2; exit 1; }
 done
+# ort-sys leaves its library in release/ or, from Cargo 1.90 on, release/build/.
+webgpu=
+for d in "$target/release/build" "$target/release"; do
+  [ ! -e "$d/libwebgpu_dawn.so" ] || { webgpu=$(readlink -f "$d/libwebgpu_dawn.so"); break; }
+done
+[ -n "$webgpu" ] || { echo "no libwebgpu_dawn.so under $target/release" >&2; exit 1; }
 
 rm -rf "$stage"
 mkdir -p "$stage"/{bin,lib/conrod/models,share/applications,share/licenses/conrod}
@@ -49,7 +55,7 @@ for exe in Conrod conrod-cli; do
   patchelf --set-interpreter /lib64/ld-linux-x86-64.so.2 \
            --set-rpath '$ORIGIN/../lib/conrod' "$stage/bin/$exe"
 done
-install -m755 "$(readlink -f "$target/release/libwebgpu_dawn.so")" "$stage/lib/conrod/libwebgpu_dawn.so"
+install -m755 "$webgpu" "$stage/lib/conrod/libwebgpu_dawn.so"
 patchelf --set-rpath '$ORIGIN' "$stage/lib/conrod/libwebgpu_dawn.so"
 
 # llama.cpp runtime: the pinned official Ubuntu Vulkan build, minus the CLI tools.
