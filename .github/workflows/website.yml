@@ -1,0 +1,106 @@
+name: Website
+
+on:
+  push:
+    branches: [main]
+    paths: ['website/**', '.github/workflows/website.yml']
+  pull_request:
+    paths: ['website/**', '.github/workflows/website.yml']
+  release:
+    types: [published]
+  # Daily refresh so the deployed version tracks new Conrod releases.
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Check JavaScript syntax
+        working-directory: website
+        run: |
+          node --check script.js
+          python3 -m py_compile scripts/update-version.py
+      - name: Build a copy with the latest release version injected
+        working-directory: website
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/update-version.py --out "$RUNNER_TEMP/site"
+      - name: Smoke test the built site
+        run: |
+          python3 -m http.server 4173 --directory "$RUNNER_TEMP/site" &
+          trap 'kill %1' EXIT
+          for i in 1 2 3 4 5; do curl -fsS http://localhost:4173/ >/dev/null && break || sleep 1; done
+          curl -fsS http://localhost:4173/ -o /tmp/built.html
+          curl -fsS http://localhost:4173/style.css >/dev/null
+          curl -fsS http://localhost:4173/script.js >/dev/null
+          grep -q 'id="platformToggle"' /tmp/built.html
+          grep -o 'data-version>[^<]*' /tmp/built.html | head -1
+
+  update-version:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Inject the latest Conrod release version
+        working-directory: website
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/update-version.py
+      - name: Commit the version bump, if any
+        working-directory: website
+        run: |
+          node --check script.js
+          if git diff --quiet -- index.html; then
+            echo "Already current, nothing to commit."
+            exit 0
+          fi
+          VERSION=$(grep -o 'data-version>[^<]*' index.html | head -1 | sed 's/data-version>//')
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add index.html
+          git commit -m "website: update displayed Conrod version to $VERSION"
+          git push
+
+  deploy:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Build site with the latest release version injected
+        working-directory: website
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/update-version.py --out "$RUNNER_TEMP/site"
+      - name: Upload artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: ${{ runner.temp }}/site
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
