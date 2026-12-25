@@ -1010,8 +1010,17 @@ mod tests {
         fn edit(&self, from: &str, to: &str) {
             let text = self.text();
             assert!(text.contains(from), "{from} is in it:\n{text}");
-            fs::write(sidecar_for(&self.image), text.replace(from, to)).unwrap();
+            save_later(&sidecar_for(&self.image), &text.replace(from, to));
         }
+    }
+
+    /// Another program saves the file, a minute after the last write: the
+    /// clock on Windows can give two writes in a row the same time.
+    fn save_later(path: &Path, text: &str) {
+        let time = fs::metadata(path).unwrap().modified().unwrap();
+        fs::write(path, text).unwrap();
+        let file = OpenOptions::new().write(true).open(path).unwrap();
+        file.set_modified(time + Duration::from_secs(60)).unwrap();
     }
 
     impl Drop for Shot {
@@ -1359,7 +1368,7 @@ mod tests {
             .writer
             .write(&shot.image, &other, &FILL, &before)
             .is_err());
-        fs::write(&sidecar, "cannot be read").unwrap();
+        save_later(&sidecar, "cannot be read");
         assert!(shot
             .writer
             .write(&shot.image, &wanted, &FILL, &before)
