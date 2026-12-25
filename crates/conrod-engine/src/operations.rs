@@ -1650,6 +1650,20 @@ pub(crate) fn identify_stage(
         // The Vision stage's own seats: the album's preference when both models
         // run locally, else today's identify count. OCR keeps `workers`.
         let vision_workers = seats.vision.min(frames.len().max(1)).max(1);
+        // Each identify worker carries its own readers: little memory to
+        // spare means fewer of them, said in the activity log.
+        let (workers, shrunk) = crate::memory::shrink(workers, 2);
+        let (vision_workers, shrunk_vision) = crate::memory::shrink(vision_workers, 2);
+        if let Some(from) = shrunk {
+            d.hub.note(format!(
+                "Low memory: {from} identify workers became {workers}"
+            ));
+        }
+        if let Some(from) = shrunk_vision {
+            d.hub.note(format!(
+                "Low memory: {from} vision workers became {vision_workers}"
+            ));
+        }
         live.set_workers(workers);
         let passes: Mutex<HashMap<i64, analyze::OcrPass>> = Mutex::new(HashMap::new());
         let stage_order = settings.identify_stage_order();
