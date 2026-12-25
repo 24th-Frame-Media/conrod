@@ -10,7 +10,7 @@ body.guide{background:var(--canvas)}
 .gwrap{display:grid;grid-template-columns:248px minmax(0,1fr);gap:48px;padding:36px 24px 72px;align-items:start}
 .gwrap-rail{grid-template-columns:248px minmax(0,1fr) 208px}
 .gmaincol{min-width:0}
-.gside{position:sticky;top:80px;font-size:15px;max-height:calc(100vh - 104px);overflow-y:auto;padding-bottom:16px;scrollbar-width:thin}
+.gside{position:sticky;top:80px;font-size:15px;max-height:calc(100vh - 104px);overflow-y:auto;padding-bottom:16px;scrollbar-width:thin;scrollbar-color:var(--border-strong) transparent}
 .ghome-link{margin:0 0 20px}
 .ghome-link a{display:block;border-left:3px solid transparent;padding:4px 0 4px 10px;color:var(--text);font-weight:600}
 .ghome-link a[aria-current="page"]{border-left-color:var(--accent)}
