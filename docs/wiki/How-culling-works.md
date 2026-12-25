@@ -63,6 +63,8 @@ Two switches per album:
 
 **Threshold**: a moment at or above **0.85** (album setting) is *sure* and may lift a frame. Between 0.5 and the threshold it shows as **Maybe** and changes no ranking.
 
+Moments that take two vehicles (close racing, an overtake, a tandem drift) count only when Conrod found at least two vehicles in the photo.
+
 **What a moment can do**
 
 - Break ties inside the same sharpness band.

@@ -436,6 +436,31 @@ fn add_detector_actions(d: &Desktop, image: i64, vocab: &[Moment], verdict: &mut
     }
 }
 
+/// Moments that take two vehicles.
+const NEEDS_TWO: [&str; 3] = ["close_racing", "overtake", "drift_tandem"];
+
+/// Models like to see racing in a photo of one car. A moment that takes two
+/// vehicles needs two of them found in the photo; without them it is dropped,
+/// and with it the strength it may have given the frame.
+fn drop_lone_car_moments(d: &Desktop, image: i64, verdict: &mut MomentVerdict) {
+    let needs_two = |reading: &MomentReading| NEEDS_TWO.contains(&reading.tag.as_str());
+    if !verdict.readings.iter().any(needs_two) {
+        return;
+    }
+    let found: rusqlite::Result<i64> = lock(&d.reader).query_row(
+        "SELECT COUNT(*) FROM detections WHERE image_id=? AND region_type='vehicle' AND COALESCE(rejected,0)=0",
+        [image],
+        |row| row.get(0),
+    );
+    if found.map_or(true, |vehicles| vehicles >= 2) {
+        return;
+    }
+    verdict.readings.retain(|reading| !needs_two(reading));
+    if verdict.readings.is_empty() {
+        verdict.strength = None;
+    }
+}
+
 /// Judge the album's frames. Returns how many frames were judged. `rejudge`
 /// looks at frames that already carry a verdict too (a manual "judge again");
 /// otherwise only frames nobody has judged are asked.
@@ -665,6 +690,7 @@ fn run_with(
                 });
                 if let Ok(mut verdict) = verdict {
                     add_detector_actions(d, id, vocab, &mut verdict);
+                    drop_lone_car_moments(d, id, &mut verdict);
                     // The burst pass owns `peak`: reading a frame again (a
                     // rejudge) must not wipe the peak an earlier pass stored.
                     if verdict.peak.is_none() {
@@ -795,6 +821,7 @@ pub(crate) fn run_type_round(
             });
             if let Ok(mut verdict) = verdict {
                 add_detector_actions(d, id, vocab, &mut verdict);
+                drop_lone_car_moments(d, id, &mut verdict);
                 if store(d, id, &verdict).is_ok() {
                     d.finished(job, Kind::Moment, id, Value::Null);
                 }
@@ -1257,6 +1284,42 @@ mod tests {
         );
         assert_eq!(task["detail"], "Compared 0 bursts for their peak");
         assert_eq!(feed.snapshot()["phase"]["total"], 0);
+    }
+
+    #[test]
+    fn a_moment_that_takes_two_vehicles_needs_two_in_the_photo() {
+        use crate::testkit::Lib;
+
+        let lib = Lib::new("moments-two-cars");
+        let frame = lib.frame("racing.jpg", Some(1));
+        let reading = |tag: &str| MomentReading {
+            tag: tag.into(),
+            p: 0.9,
+            calibrated: false,
+        };
+        let judged = |tags: &[&str]| {
+            let mut verdict = MomentVerdict {
+                backend: "vlm".into(),
+                readings: tags.iter().map(|tag| reading(tag)).collect(),
+                strength: Some(0.8),
+                ..MomentVerdict::default()
+            };
+            drop_lone_car_moments(lib.d(), frame, &mut verdict);
+            let left: Vec<String> = verdict.readings.into_iter().map(|r| r.tag).collect();
+            (left, verdict.strength)
+        };
+        lib.detection(frame, "vehicle", 0.9);
+        lib.detection(frame, "person", 0.9);
+        assert_eq!(judged(&["close_racing", "overtake"]), (vec![], None));
+        assert_eq!(
+            judged(&["overtake", "tyre_smoke"]),
+            (vec!["tyre_smoke".to_string()], Some(0.8)),
+            "what one car can do stays"
+        );
+        let second = lib.detection(frame, "vehicle", 0.9);
+        assert_eq!(judged(&["close_racing"]).0, ["close_racing"]);
+        lib.sql("UPDATE detections SET rejected=1 WHERE id=?", [second]);
+        assert_eq!(judged(&["close_racing"]).0, Vec::<String>::new());
     }
 
     #[test]
