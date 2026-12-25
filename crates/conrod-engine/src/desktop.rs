@@ -5176,6 +5176,27 @@ mod tests {
         assert_eq!(paths, vec![lib.root.join("waiting.jpg")]);
     }
 
+    /// An album whose scan was cut off mid-cull (status still `scanning`:
+    /// the process died, or the window ended in an error before the engine
+    /// could stop it) is marked `stopped` at the next open, so the album
+    /// is offered its resume instead of looking running forever.
+    #[test]
+    fn a_scan_left_scanning_is_stopped_and_resumable_at_the_next_open() {
+        use crate::testkit::Lib;
+        let lib = Lib::new("left-scanning");
+        lib.frame("seeded.jpg", None);
+        lib.sql("UPDATE jobs SET status='scanning' WHERE id=?", [lib.job]);
+        lib.sql("UPDATE images SET visible=0 WHERE job_id=?", [lib.job]);
+        assert_eq!(lib.d().reconcile_interrupted().unwrap(), 1);
+        let st: String = lib.one("SELECT status FROM jobs WHERE id=?", [lib.job]);
+        assert_eq!(st, "stopped");
+        let visible: i64 = lib.one(
+            "SELECT visible FROM images WHERE job_id=? LIMIT 1",
+            [lib.job],
+        );
+        assert_eq!(visible, 1, "what the scan seeded is shown, not hidden");
+    }
+
     #[test]
     fn hardening_reconcile_queued_delete_precedence_and_finishing_status() {
         use crate::testkit::Lib;

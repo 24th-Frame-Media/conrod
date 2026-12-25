@@ -209,7 +209,7 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// The preview decoders.
 pub struct PreviewService {
     inner: Arc<Inner>,
-    threads: Vec<std::thread::JoinHandle<()>>,
+    threads: Mutex<Vec<std::thread::JoinHandle<()>>>,
 }
 
 impl PreviewService {
@@ -247,7 +247,10 @@ impl PreviewService {
                 .expect("a preview thread");
             threads.push(handle);
         }
-        Arc::new(PreviewService { inner, threads })
+        Arc::new(PreviewService {
+            inner,
+            threads: Mutex::new(threads),
+        })
     }
 
     /// Open frame `id`. A fit picture in hand is the answer; otherwise
@@ -531,13 +534,28 @@ impl Inner {
     }
 }
 
-impl Drop for PreviewService {
-    fn drop(&mut self) {
+impl PreviewService {
+    /// Close the work queue and wake the decoders, without joining them.
+    fn close(&self) {
         lock(&self.inner.work).closed = true;
         self.inner.wake.notify_all();
-        for thread in std::mem::take(&mut self.threads) {
+    }
+
+    /// Close and join the decoders. The window's teardown calls this; a
+    /// drop (the loupe's live state sits in a thread-local) only closes.
+    pub fn shutdown(&self) {
+        self.close();
+        for thread in std::mem::take(&mut *lock(&self.threads)) {
             let _ = thread.join();
         }
+    }
+}
+
+impl Drop for PreviewService {
+    fn drop(&mut self) {
+        // Close only, never join (see `Warmer`).
+        self.close();
+        drop(std::mem::take(&mut *lock(&self.threads)));
     }
 }
 

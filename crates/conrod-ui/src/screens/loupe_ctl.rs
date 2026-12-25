@@ -60,6 +60,17 @@ pub struct Services {
     _preview: Arc<PreviewService>,
 }
 
+impl Services {
+    /// Stop and join both decoders, as the window's teardown does before
+    /// the engine goes. A plain drop only closes them: the live state in
+    /// the thread-local below holds the same services, and its late drop
+    /// must not join.
+    pub fn shutdown(&self) {
+        self._thumbs.shutdown();
+        self._preview.shutdown();
+    }
+}
+
 /// The zoom state of the stage: the photo's fit size, its own size, the
 /// scale that shows it at 1:1, and the view in hand.
 #[derive(Debug, Clone, Copy, PartialEq)]

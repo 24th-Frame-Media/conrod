@@ -244,7 +244,7 @@ impl Inner {
 /// The thumbnail decoders, owned by whoever draws the grid.
 pub struct ThumbService {
     inner: Arc<Inner>,
-    threads: Vec<std::thread::JoinHandle<()>>,
+    threads: Mutex<Vec<std::thread::JoinHandle<()>>>,
 }
 
 impl ThumbService {
@@ -276,7 +276,10 @@ impl ThumbService {
                 .expect("a thumbnail thread");
             threads.push(handle);
         }
-        Arc::new(ThumbService { inner, threads })
+        Arc::new(ThumbService {
+            inner,
+            threads: Mutex::new(threads),
+        })
     }
 
     /// Ask for frame `id`'s picture at `px` on its long edge.
@@ -321,8 +324,9 @@ impl ThumbService {
     }
 }
 
-impl Drop for ThumbService {
-    fn drop(&mut self) {
+impl ThumbService {
+    /// Close the queues and wake the decoders, without joining them.
+    fn close(&self) {
         {
             // Under the queue's lock: a decoder about to wait has seen it, or
             // will be woken by it.
@@ -330,9 +334,24 @@ impl Drop for ThumbService {
             self.inner.closed.store(true, Ordering::Relaxed);
         }
         self.inner.wake.notify_all();
-        for thread in std::mem::take(&mut self.threads) {
+    }
+
+    /// Close and join the decoders. The window's teardown calls this; a
+    /// drop (a controller may sit in a thread-local) only closes.
+    pub fn shutdown(&self) {
+        self.close();
+        for thread in std::mem::take(&mut *lock(&self.threads)) {
             let _ = thread.join();
         }
+    }
+}
+
+impl Drop for ThumbService {
+    fn drop(&mut self) {
+        // Close only, never join: a drop must not join a thread that may
+        // already be gone (see `Warmer`).
+        self.close();
+        drop(std::mem::take(&mut *lock(&self.threads)));
     }
 }
 

@@ -30,6 +30,7 @@ mod hotkeys;
 mod idle;
 mod images;
 mod job_board;
+mod logfile;
 mod models;
 mod navigation;
 #[path = "shell/open.rs"]
@@ -133,6 +134,14 @@ mod unix_shutdown {
     }
 }
 
+/// The window was shown: an error from here on is told to the person (a
+/// box on Windows, where the release app has no console), not only logged.
+static WINDOW_SHOWN: AtomicBool = AtomicBool::new(false);
+
+/// Little commit was left when the event loop failed, before teardown
+/// freed any: the notice may then name memory.
+static LOW_MEMORY: AtomicBool = AtomicBool::new(false);
+
 fn main() -> std::process::ExitCode {
     match run() {
         Ok(()) => std::process::ExitCode::SUCCESS,
@@ -144,6 +153,55 @@ fn main() -> std::process::ExitCode {
 }
 
 fn run() -> Result<(), String> {
+    let result = run_inner();
+    match &result {
+        Ok(()) => logfile::finish(),
+        Err(message) => {
+            logfile::ensure_installed();
+            logfile::error(message);
+            logfile::finish();
+            if WINDOW_SHOWN.load(Ordering::Relaxed) {
+                logfile::show_notice(message, LOW_MEMORY.load(Ordering::Relaxed));
+            }
+        }
+    }
+    result
+}
+
+/// Run the event loop, trying again after a failure: the winit backend
+/// keeps its loop for the next `run_event_loop()` and hands it fresh
+/// state, so a renderer that failed once (out of memory, say) may run
+/// again. At most twice, and only within a minute of the first failure.
+fn run_event_loop_with_retries() -> Option<String> {
+    let mut failures = 0u32;
+    let mut first: Option<Instant> = None;
+    loop {
+        match slint::run_event_loop() {
+            Ok(()) => return None,
+            Err(error) => {
+                let message = format!("the event loop: {error}");
+                if logfile::low_commit_left() {
+                    LOW_MEMORY.store(true, Ordering::Relaxed);
+                }
+                let now = Instant::now();
+                let first = *first.get_or_insert(now);
+                if !should_retry(failures, first, now) {
+                    return Some(message);
+                }
+                failures += 1;
+                logfile::write_line(&format!(
+                    "event loop failed, trying again ({failures} of 2): {message}"
+                ));
+            }
+        }
+    }
+}
+
+fn should_retry(failures: u32, first: Instant, now: Instant) -> bool {
+    failures < 2 && now.duration_since(first) < Duration::from_secs(60)
+}
+
+fn run_inner() -> Result<(), String> {
     let cli = Cli::parse()?;
 
     // The isolated development instance, exactly as `conrod-app` resolved it:
@@ -156,6 +214,7 @@ fn run() -> Result<(), String> {
         unsafe { std::env::set_var("CONROD_HOME", &root) };
     }
     let root = conrod_core::settings::data_root();
+    logfile::install(&root);
     // One window per data folder: a second launch asks the first to focus and
     // leaves (Tauri's single-instance plugin, kept by hand). A snapshot run
     // says so instead of exiting with no PNG.
@@ -349,6 +408,7 @@ fn run() -> Result<(), String> {
 
     app.show()
         .map_err(|error| format!("showing the window: {error}"))?;
+    WINDOW_SHOWN.store(true, Ordering::Relaxed);
     // The title strip's drag, the resize border, the window buttons, the
     // breadcrumbs and the theme toggle. After `show` so the winit window exists
     // and the first maximize state is the real one.
@@ -399,7 +459,7 @@ fn run() -> Result<(), String> {
     // Only a real run has a `Desktop` to stop at exit; `--mock` has none.
     let desktop_slot: Arc<Mutex<Option<Arc<Desktop>>>> = Arc::new(Mutex::new(None));
     let closing = Arc::new(AtomicBool::new(false));
-    let open_handle = {
+    let open_handle_result = {
         let startup_slot = startup_slot.clone();
         let error_slot = error_slot.clone();
         let engine_slot = engine_slot.clone();
@@ -478,7 +538,24 @@ fn run() -> Result<(), String> {
                     }
                 }
             })
-            .map_err(|error| format!("starting the engine thread: {error}"))?
+            .map_err(|error| format!("starting the engine thread: {error}"))
+    };
+    let open_handle = match open_handle_result {
+        Ok(handle) => handle,
+        Err(error) => {
+            // The pump, timers and engine slots have not started: stop what
+            // has (the loupe's services, the warmer) and save the prefs
+            // before the error goes back, as the teardown below does.
+            closing.store(true, Ordering::Release);
+            images::warm::shutdown();
+            if let Some(services) = loupe.take() {
+                services.shutdown();
+            }
+            if let Err(flush) = shell.borrow_mut().prefs.flush() {
+                eprintln!("Conrod: {flush}");
+            }
+            return Err(error);
+        }
     };
 
     // The engine is open: start the pump once and keep it for the run's life.
@@ -1070,14 +1147,21 @@ fn run() -> Result<(), String> {
         timer
     };
 
-    slint::run_event_loop().map_err(|error| format!("the event loop: {error}"))?;
+    // The teardown below runs whatever the loop returned: its error goes
+    // back only after the pump, the pool, the warmer, the prefs and the
+    // engine have stopped in order.
+    let loop_error = run_event_loop_with_retries();
 
     // Signal the engine-open worker before tearing down so an early close
     // skips post-open background work and stops `Desktop` immediately.
     closing.store(true, Ordering::Release);
-    // Drop the pump before the engine, so no thread reads it mid-stop.
-    drop(pump.borrow_mut().take());
-    drop(exec.borrow_mut().take());
+    // Stop the pump before the engine, so no thread reads it mid-stop.
+    if let Some(mut pump) = pump.borrow_mut().take() {
+        pump.shutdown();
+    }
+    if let Some(mut exec) = exec.borrow_mut().take() {
+        exec.shutdown();
+    }
     drop(adopt);
     drop(tick);
     #[cfg(unix)]
@@ -1088,8 +1172,10 @@ fn run() -> Result<(), String> {
     // re-opens go: its worker can be inside a RAW decode.
     images::warm::shutdown();
     drop(_os_pieces);
-    // The loupe's image thread stops with the window's services.
-    drop(loupe);
+    // The loupe's image threads stop with the window's services.
+    if let Some(services) = loupe.take() {
+        services.shutdown();
+    }
 
     // The last choices a drag made, written whole.
     if let Err(error) = shell.borrow_mut().prefs.flush() {
@@ -1108,6 +1194,9 @@ fn run() -> Result<(), String> {
     if let Some(desktop) = desktop {
         conrod_engine::builtin_vlm::service().shutdown();
         let _ = desktop.run(Command::Stop {});
+    }
+    if let Some(error) = loop_error {
+        return Err(error);
     }
     if capture::FAILED.load(std::sync::atomic::Ordering::Relaxed) {
         return Err("the snapshot was not written".into());
@@ -3146,6 +3235,17 @@ mod tests {
     use crate::bridge::{EngineApi, Snapshots};
     use slint::platform::{Key, PointerEventButton, WindowEvent};
     use slint::{LogicalPosition, LogicalSize, SharedString};
+
+    /// The event loop may be tried again at most twice, and only within a
+    /// minute of its first failure.
+    #[test]
+    fn the_loop_retry_is_bounded_in_count_and_time() {
+        let first = Instant::now();
+        assert!(should_retry(0, first, first));
+        assert!(should_retry(1, first, first + Duration::from_secs(59)));
+        assert!(!should_retry(2, first, first + Duration::from_secs(1)));
+        assert!(!should_retry(1, first, first + Duration::from_secs(61)));
+    }
 
     fn shell_window() -> App {
         let app = testing::window();

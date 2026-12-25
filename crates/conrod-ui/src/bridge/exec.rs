@@ -162,13 +162,26 @@ fn settle<T>(outcome: std::thread::Result<T>, ok: impl FnOnce(T), failed: impl F
     }
 }
 
-impl Drop for Exec {
-    fn drop(&mut self) {
+impl Exec {
+    /// Close the pool and join its workers. The window's teardown calls
+    /// this; a drop only closes it (below).
+    pub fn shutdown(&mut self) {
         // No sender, so each worker finishes its current job and ends.
         drop(self.jobs.take());
         for worker in self.workers.drain(..) {
             let _ = worker.join();
         }
+    }
+}
+
+impl Drop for Exec {
+    fn drop(&mut self) {
+        // No sender, so each worker finishes its current job and ends.
+        // The handles are dropped, not joined: a drop must not join a
+        // thread that may already be gone, and this pool is reachable
+        // from thread-locals. Joining is [`Exec::shutdown`]'s job.
+        drop(self.jobs.take());
+        self.workers.clear();
     }
 }
 
