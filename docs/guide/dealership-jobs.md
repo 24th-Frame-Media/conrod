@@ -20,26 +20,25 @@ If several cars must share one album, import the parent folder instead, with **I
 ## What Dealership stock really does
 
 - Looks for one car at a time. People are off: a salesperson in the frame is not a subject.
-- Reads the number plate, and make and model. It does not read race numbers or sponsor livery.
-- Bright studio shots are not counted against the frame for exposure. White walls and bright yards are the look here.
-- Groups the shots of each angle as one unit, so the front views stand together, the rear views stand together, and so on.
+- Reads the number plate, and make and model. It does not read race numbers or sponsor livery. The built-in reader names the exact model only when a badge or model name can be read in the photo. A side view alone often leaves it blank, so include a shot of the badge.
+- Does not mark a photo down for bright white areas. White walls and bright yards are normal here.
+- Stacks photos taken within about a second and a half of each other. It does not know which angle a photo shows, so if you walk around the car quickly, two angles can land in one stack.
 - Has no moments. There is no tyre smoke to spot on a stock shoot, and no moment lifts a frame here.
-- Judges blur at the usual **Moderate** level. Pans are not forgiven. A blurred walk-around frame reads as blurred.
-
-The full table is in [Shoot types](../shoot-types.md).
+- Judges blur at the usual **Moderate** level. Pans are not forgiven.
 
 ## Check one car in Review
 
-1. Review opens when the scan finishes. Open a burst with **Enter**, and move through the angles with **Tab**.
+1. Review opens when the scan finishes. Open a burst with **Enter**, and move to the next stack with **Tab**.
+   If one stack holds two angles, set **Group** in Review's bar to **Individual photos** and choose the keepers yourself.
 2. Press **Space** for the large view. Press **F** for the subject, and check the plate letters and the badge details.
 3. In the **Subjects** panel, check the plate, make and model. Click a wrong field, type the correction, and press **Save (Enter)**.
-4. Star the keeper for each angle with **1** to **5**, or press **P** for a pick. Reject the blurred frame of that angle with **X**. The sharpest frame of the angle is the suggested keeper.
+4. Star the keeper for each angle with **1** to **5**, or press **P** for a pick. Reject a blurred one with **X**. Conrod suggests one keeper per stack, not one per angle.
 5. In a shared album, type the plate into **Search photos** in Review's bar to pull up only this car's photos. Search matches plates, make and model, colour and file names.
 
 ## Finish
 
 Press **Export** in Review. Stars, colour labels and keywords go into the car's files. The plate goes in as a keyword when **Write plate as a keyword** is on in Settings, which is the usual setting. See [Settings reference](../wiki/Settings-reference.md) and [Using Conrod with Greycard or Lightroom](hand-over.md).
 
-> **Not in Conrod yet.** A shot list that ticks off angles as you shoot, and warns you a driver-side rear view is still missing, is live-helper work ([issue 25](https://github.com/24th-Frame-Media/conrod/issues/25)). Keep your own list beside the camera for now, and work angle by angle so nothing is missed.
+> **Not in Conrod yet.** Conrod cannot tell a front view from a rear view. A shot list that ticks off angles as you shoot, and warns you a driver-side rear view is still missing, is live-helper work ([issue 25](https://github.com/24th-Frame-Media/conrod/issues/25)). Keep your own list beside the camera for now, and work angle by angle so nothing is missed.
 
 > **Not in Conrod yet.** Applying one photo preset to all the picked photos from inside Conrod is planned ([issue 12](https://github.com/24th-Frame-Media/conrod/issues/12)). Edit the picks in your RAW editor for now.

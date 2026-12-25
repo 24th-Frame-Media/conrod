@@ -14,7 +14,7 @@ In Review, a frame Conrod took for a pan carries a `panned` mark on its detectio
 
 ## Blur strictness is yours to set
 
-Each album has a blur bar: **Lenient**, **Moderate**, **Strict** or **Critical**. Most race types start strict, because a soft car at a race meeting is usually a missed frame. A pan-heavy day is different. If good pans keep landing below the bar, the bar is too high for that day's shutter speeds.
+Each album has a blur bar: **Lenient**, **Moderate**, **Strict** or **Critical**. Circuit racing, track days and drifting start on **Critical**. Rallies and burnouts start on **Lenient**. A pan-heavy day is different. If good pans keep landing below the bar, the bar is too high for that day's shutter speeds.
 
 1. Open the album in Review.
 2. Choose **Shoot > Shoot type and settings…**.
@@ -39,6 +39,6 @@ Your marks win, and they stay won:
 - If many pans came out wrong the same way, soften **Blur strictness** for the album as above, then use the status button menu in Review's bar: **Run one step again > Check sharpness again**. It re-measures from the pixels. A hand star is never lowered by it.
 - If one frame only is wrong, just mark it. Do not re-rate the whole album for one frame.
 
-> **Being built.** Telling a good pan from plain motion blur is a known weakness. Conrod's pan picks have not been tested enough to promise. A second round of testing, against photographers' own picks, is planned ([issue 18](https://github.com/24th-Frame-Media/conrod/issues/18)). Until then, check pans at full size before you export.
+> **Little tested.** Telling a good pan from plain motion blur is a known weakness. A second round of testing, against photographers' own picks, is planned ([issue 18](https://github.com/24th-Frame-Media/conrod/issues/18)). Until then, check pans at full size before you export.
 
 How bursts and keepers are picked is explained in [How culling works](../wiki/How-culling-works.md).

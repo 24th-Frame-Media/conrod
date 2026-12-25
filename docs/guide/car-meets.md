@@ -17,11 +17,9 @@ The picker choice is the album's majority. Each frame is then read with the type
 ## What it really does
 
 - Looks for cars, bikes and people. Faces and eyes are on, because owners with their cars are part of the shot.
-- Reads number plates, and make and model. It does not read race numbers, and it does not read sponsor livery. A show board with a race number on it is not treated as a race entry.
-- Forgets nothing about blur: the usual level for meets is **Moderate**. Pans are not forgiven, because parked vehicles are the subject. A walking shot past a row of cars is judged like any other frame.
+- Reads number plates, and make and model. It does not read race numbers, and it does not read sponsor livery. The built-in reader names the exact model only when a badge or model name can be read in the photo. A side view alone often leaves it blank, so include a shot of the badge.
+- Judges blur at the **Moderate** level. Pans are not forgiven, because parked vehicles are the subject.
 - Spots meet moments: owner with car, badge detail, engine bay, interior, wheel detail, night headlights and driver waving. Bike frames add bike detail, pit or paddock, crowd reaction and rider waving. A sure moment can break a tie between two sharp frames of the same car. It never rescues a soft frame.
-
-The full table is in [Shoot types](../shoot-types.md).
 
 ## Go through one car at a time
 
@@ -41,6 +39,6 @@ If bursts split one parked car into odd stacks, set **Group** in Review's bar to
 
 Press **Export** in Review. Stars, colour labels and keywords go into your files. Picks go in as a keyword and a colour label. See [Using Conrod with Greycard or Lightroom](hand-over.md).
 
-> **Not in Conrod yet.** Counting different cars at a meet, with the same car counted once from its plate and look, is live-helper work ([issue 24](https://github.com/24th-Frame-Media/conrod/issues/24)). Today the count is your plate search in step 3 above. Background cars are not counted either way.
+> **Not in Conrod yet.** Counting different cars at a meet, with the same car counted once from its plate and look, is live-helper work ([issue 24](https://github.com/24th-Frame-Media/conrod/issues/24)). For now you have to count them yourself.
 
 > **Not in Conrod yet.** Applying one photo preset to all your picked photos from inside Conrod is planned ([issue 12](https://github.com/24th-Frame-Media/conrod/issues/12)). Edit the picks in your RAW editor for now.

@@ -11,7 +11,7 @@ There are two roads. The files road needs nothing installed. The plug-in road is
 1. In Review, make sure your picks and stars are as you want them. Press **Space** on a photo to check it large before it goes.
 2. Press **Export**. The sheet lists the photos and what will be written: stars, colour labels and keywords.
 3. Press **Export** again. If the sheet says every file is up to date, nothing needed writing.
-4. Open the album folder in Greycard or Lightroom. Both read the same sidecar files beside RAW photos, and the writing inside JPEGs.
+4. Open the album folder in Greycard or Lightroom. Both read the sidecar files beside your RAW photos, and the details inside JPEGs. If the photos are already in Lightroom, select them and choose **Metadata > Read Metadata from Files**.
 
 Writing happens by default after each scan as well, unless **Write the files after each scan** is off in **Settings > Files and metadata**. Export still works with it off. See [Settings reference](../wiki/Settings-reference.md).
 
@@ -35,7 +35,7 @@ Conrod only shows Lightroom items where Lightroom Classic is on this computer. I
 4. Back in Conrod, finish your cull and press **Export**. The Export sheet gives you the last step in Lightroom.
 5. In Lightroom Classic, choose **Library > Plug-in Extras > Apply verdicts from Conrod**.
 
-Your RAW and JPEG files are not moved or deleted by this. Lightroom reads the catalog you used at export time.
+Your RAW and JPEG files are not moved or deleted by this.
 
 ## Bring Lightroom flags back into Conrod
 
