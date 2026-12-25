@@ -59,8 +59,13 @@ def rel_url(current_dir, target):
     return rel
 
 
+INLINE_TAGS = r"(?:a|abbr|b|code|em|i|kbd|mark|small|span|strong|sub|sup)"
+
+
 def strip_tags(fragment):
-    text = re.sub(r"<[^>]+>", " ", fragment)
+    """Plain text of an HTML fragment; inline tags leave no gap, block tags do."""
+    text = re.sub(r"</?" + INLINE_TAGS + r"\b[^>]*>", "", fragment)
+    text = re.sub(r"<[^>]+>", " ", text)
     return re.sub(r"\s+", " ", html_mod.unescape(text)).strip()
 
 
@@ -188,36 +193,13 @@ def render_page(page, text):
     page.actual_ids = {hid for _, hid, _ in found}
     gh = github_slugs([t for _, _, t in found])
     page.anchor_map = {g: hid for g, (_, hid, _) in zip(gh, found)}
-    # One h1 per page: drop in the menu title if missing, demote extras to h2.
+    # One h1 per page: add the menu title if the page has none.
     h1_count = sum(1 for level, _, _ in found if level == 1)
+    if h1_count > 1:
+        raise SystemExit(f"error: {page.source}: more than one top-level heading")
     if h1_count == 0:
         body = f"<h1>{html_mod.escape(page.title)}</h1>\n" + body
-        page.h2s = [(hid, t) for level, hid, t in found if level == 2]
-    elif h1_count == 1:
-        page.h2s = [(hid, t) for level, hid, t in found if level == 2]
-    else:
-        page.h2s = []
-        seen_h1 = False
-        for level, hid, t in found:
-            if level == 1:
-                if seen_h1:
-                    page.h2s.append((hid, t))
-                seen_h1 = True
-            elif level == 2:
-                page.h2s.append((hid, t))
-        state = {"open_seen": False, "close_seen": False}
-        def demote(m):
-            if m.group(1):  # closing tag
-                if state["close_seen"]:
-                    return "</h2>"
-                state["close_seen"] = True
-                return m.group(0)
-            if state["open_seen"]:
-                return "<h2" + m.group(2) + ">"
-            state["open_seen"] = True
-            state["close_seen"] = False
-            return m.group(0)
-        body = re.sub(r'<(/?)h1(\s[^>]*)?>', demote, body)
+    page.h2s = [(hid, t) for level, hid, t in found if level == 2]
     page.html = body
 
 
@@ -272,8 +254,9 @@ def _kbd_part(part):
 
 
 def _keyify_atom(atom):
-    if "+" in atom:
-        return "".join(_kbd_part(p) for p in atom.split("+"))
+    if "+" in atom and atom != "+":
+        keys = '<span class="kplus">+</span>'.join(_kbd_part(p) for p in atom.split("+"))
+        return f'<span class="kcombo">{keys}</span>'
     return _kbd_part(atom)
 
 
@@ -363,8 +346,7 @@ def wrap_tables(body):
                     return f'<tr role="row">{cells}</tr>'
                 inner = re.sub(r"<tr[^>]*>(.*?)</tr>", row_repl2, inner, flags=re.S)
                 table = table[:tbody_m.start()] + tbody_m.group(1) + inner + tbody_m.group(3) + table[tbody_m.end():]
-        return ('<div class="tscroll gtable" tabindex="0" role="region" '
-                f'aria-label="Scrollable table">{table}</div>')
+        return f'<div class="gtable">{table}</div>'
     return re.sub(r"<table\b[^>]*>.*?</table>", repl, body, flags=re.S)
 
 
@@ -611,8 +593,15 @@ def render_document(*, url_dir, title, description, body_html, groups_present, c
     if source_logical:
         improve = (f'<p class="gimprove"><a href="{BLOB_URL}{html_mod.escape(source_logical, quote=True)}">'
                    f'Improve this page</a></p>')
-    wrap_class = "wrap gwrap" + (" gwrap-rail" if onpage_d else "")
-    top_guide_current = ' aria-current="page"' if is_start else ""
+    if onpage_m:
+        # On phones the list opens the first section, after the intro, not above the title.
+        first_h2 = body_html.find("<h2")
+        end_p = body_html.find("</p>") + len("</p>")
+        at = end_p if 0 < end_p <= first_h2 else first_h2
+        body_html = body_html[:at] + onpage_m + body_html[at:]
+    wrap_class = "wrap gwrap" + (" gwrap-rail" if onpage_d else "") + (" gwrap-start" if is_start else "")
+    article_class = "prose gstart" if is_start else "prose"
+    top_guide_current = ' aria-current="page"' if is_start else ' aria-current="true"'
     doc_title = title if title == "Conrod guide" else f"{title} · Conrod"
     doc = f"""<!doctype html>
 <html lang="en-AU">
@@ -650,12 +639,12 @@ def render_document(*, url_dir, title, description, body_html, groups_present, c
     {top_search}
     {mobile_menu}
     <main id="main" tabindex="-1">
-      <section class="gsearch-panel" hidden aria-label="Search results">
-        <p class="gsearch-status" aria-live="polite"></p>
+      <section class="gsearch-panel" hidden>
+        <h1>Search results</h1>
+        <p class="gsearch-status" role="status"></p>
         <ul class="gsearch-results"></ul>
       </section>
-      {onpage_m}
-      <article class="prose">
+      <article class="{article_class}">
 {body_html}
       </article>
       {improve}
@@ -778,23 +767,20 @@ def main(argv=None):
 
     # Guide start page, made from the nav and its summaries.
     start_bits = ["<h1>Conrod guide</h1>",
-                  "<p class=\"ghome-intro\">Pick the job you're doing, or look something up.</p>"]
+                  '<p class="gintro">Pick the job you are doing, or look something up.</p>']
     for group, members in groups_present:
-        if group.get("prefix"):
-            start_bits.append("<h2>Look something up</h2><ul class=\"gref-list\">")
-            for p in members:
-                start_bits.append(
-                    f'<li><a href="{rel_url("guide/", p.url_dir)}">{html_mod.escape(p.title)}</a>'
-                    f'<span class="gref-summary">{html_mod.escape(p.summary)}</span></li>')
-            start_bits.append("</ul>")
-        else:
-            start_bits.append(f"<h2>{html_mod.escape(group['title'])}</h2><ul class=\"gjob-grid\">")
-            for p in members:
-                start_bits.append(
-                    f'<li><a class="gjob-card" href="{rel_url("guide/", p.url_dir)}">'
-                    f'<span class="gjob-title">{html_mod.escape(p.title)}</span>'
-                    f'<span class="gjob-summary">{html_mod.escape(p.summary)}</span></a></li>')
-            start_bits.append("</ul>")
+        reference = bool(group.get("prefix"))
+        start_bits.append('<h2>Look something up</h2>' if reference else "")
+        start_bits.append(f'<ul class="{"gref-list" if reference else "gjob-grid"}">')
+        for p in members:
+            href = rel_url("guide/", p.url_dir)
+            title, summary = html_mod.escape(p.title), html_mod.escape(p.summary)
+            if reference:
+                start_bits.append(f'<li><a href="{href}">{title}</a><span class="gref-summary">{summary}</span></li>')
+            else:
+                start_bits.append(f'<li><a class="gjob-card" href="{href}"><span class="gjob-title">{title}</span>'
+                                  f'<span class="gjob-summary">{summary}</span></a></li>')
+        start_bits.append("</ul>")
     start_html = "\n".join(start_bits)
 
     # Search index, one entry per H2 section (fetched only when search is used).
@@ -805,7 +791,8 @@ def main(argv=None):
         bounds = []
         for m in re.finditer(r'<h2\s+id="([^"]+)"[^>]*>(.*?)</h2>', p.final_html, re.S):
             bounds.append((m.start(), m.end(), m.group(1), strip_tags(m.group(2))))
-        sections = [(None, h1_id, p.final_html[:bounds[0][0]] if bounds else p.final_html)]
+        intro = re.sub(r"<h1\b.*?</h1>", "", p.final_html[:bounds[0][0]] if bounds else p.final_html, flags=re.S)
+        sections = [(None, h1_id, intro)]
         for i, (start, end, hid, htext) in enumerate(bounds):
             stop = bounds[i + 1][0] if i + 1 < len(bounds) else len(p.final_html)
             sections.append((htext, hid, p.final_html[end:stop]))
@@ -854,7 +841,7 @@ def main(argv=None):
 
     start_doc = render_document(
         url_dir="guide/", title="Conrod guide",
-        description="Pick the job you're doing, or look something up.",
+        description="Pick the job you are doing, or look something up.",
         body_html=start_html, groups_present=groups_present, current_page=None,
         is_start=True, h2s=[], prev_page=None, next_page=None, source_logical=None)
     (out_guide / "index.html").write_text(start_doc, encoding="utf-8")

@@ -1,6 +1,6 @@
 /* Guide search. The index is fetched only when a search box is used.
    Pages work without this script; search is the only part that needs it.
-   The matching helpers are exported for the node unit test. */
+   The matching helpers are exported so they can be tried in node. */
 (function () {
   "use strict";
 
@@ -37,7 +37,7 @@
 
   function searchEntries(entries, query) {
     var tokens = wordsOf(query);
-    if (!tokens.length) return [];
+    if (!tokens.length) return { total: 0, shown: [] };
     var results = [];
     entries.forEach(function (entry) {
       var score = scoreEntry(entry, tokens);
@@ -58,12 +58,13 @@
     results.forEach(function (r) { r.occurrences = occurrences(r.entry); });
     results.sort(function (a, b) {
       if (b.score !== a.score) return b.score - a.score;
+      if (a.score >= 10 && !a.entry.heading !== !b.entry.heading) return a.entry.heading ? 1 : -1;
       if (b.occurrences !== a.occurrences) return b.occurrences - a.occurrences;
       var byTitle = a.entry.title.localeCompare(b.entry.title);
       if (byTitle) return byTitle;
       return (a.entry.heading || "").localeCompare(b.entry.heading || "");
     });
-    return results.slice(0, MAX_RESULTS);
+    return { total: results.length, shown: results.slice(0, MAX_RESULTS) };
   }
 
   function displayTitle(entry) {
@@ -91,10 +92,12 @@
     var start = Math.max(0, at - 7);
     var end = Math.min(words.length, at + 13);
     var parts = words.slice(start, end).map(function (word) {
-      var cleaned = cleanWord(word);
-      var hit = tokens.some(function (t) { return cleaned.indexOf(t) === 0; });
-      var escaped = escapeHtml(word);
-      return hit ? "<mark>" + escaped + "</mark>" : escaped;
+      var m = /^([^\p{L}\p{N}]*)(.*?)([^\p{L}\p{N}]*)$/u.exec(word);
+      var core = m[2];
+      var hit = core && tokens.some(function (t) { return core.toLowerCase().indexOf(t) === 0; });
+      return hit
+        ? escapeHtml(m[1]) + "<mark>" + escapeHtml(core) + "</mark>" + escapeHtml(m[3])
+        : escapeHtml(word);
     });
     return (start > 0 ? "… " : "") + parts.join(" ") + (end < words.length ? " …" : "");
   }
@@ -132,63 +135,75 @@
   var statusEl = panel ? panel.querySelector(".gsearch-status") : null;
   var listEl = panel ? panel.querySelector(".gsearch-results") : null;
   var mainCol = document.querySelector(".gmaincol");
+  var inputs = document.querySelectorAll('form.gsearch input[name="q"]');
+  var latest = 0;
 
   function restoreArticle() {
+    latest += 1;
     if (panel) panel.hidden = true;
     if (mainCol) mainCol.classList.remove("searching");
     if (listEl) listEl.textContent = "";
     if (statusEl) statusEl.textContent = "";
   }
 
-  function runSearch(form) {
-    var input = form.querySelector('input[name="q"]');
-    var query = input.value.trim();
-    document.querySelectorAll('input[name="q"]').forEach(function (other) {
-      if (other !== input) other.value = query;
+  function clearSearch() {
+    inputs.forEach(function (i) { i.value = ""; });
+    restoreArticle();
+  }
+
+  function showResults(entries, query, base) {
+    var found = searchEntries(entries, query);
+    listEl.textContent = "";
+    if (!found.total) {
+      statusEl.textContent = "No results for \u201c" + query + "\u201d. Try a shorter word.";
+    } else {
+      statusEl.textContent = found.total === 1 ? "1 result"
+        : found.total > found.shown.length
+          ? "Showing the best " + found.shown.length + " of " + found.total + " results"
+          : found.total + " results";
+    }
+    found.shown.forEach(function (r) {
+      var li = document.createElement("li");
+      var a = document.createElement("a");
+      a.href = base + r.entry.url;
+      var title = document.createElement("span");
+      title.className = "gsearch-result-title";
+      title.textContent = displayTitle(r.entry);
+      var snippet = document.createElement("span");
+      snippet.className = "gsearch-snippet";
+      snippet.innerHTML = snippetHtml(r.entry, query);
+      a.appendChild(title);
+      a.appendChild(snippet);
+      li.appendChild(a);
+      listEl.appendChild(li);
     });
+    panel.hidden = false;
+    mainCol.classList.add("searching");
+  }
+
+  function runSearch(form) {
+    var query = form.querySelector('input[name="q"]').value.trim();
+    inputs.forEach(function (other) { other.value = query; });
     if (!query || !panel) {
       restoreArticle();
       return;
     }
+    var mine = ++latest;
     loadIndex(form).then(function (entries) {
-      var results = searchEntries(entries, query);
-      listEl.textContent = "";
-      if (!results.length) {
-        statusEl.textContent = "No results for " + query + ".";
-        panel.hidden = false;
-        if (mainCol) mainCol.classList.remove("searching");
-        return;
-      }
-      statusEl.textContent = results.length === 1 ? "1 result" : results.length + " results";
-      var base = form.dataset.base || "";
-      results.forEach(function (r) {
-        var li = document.createElement("li");
-        var a = document.createElement("a");
-        a.href = base + r.entry.url;
-        var title = document.createElement("span");
-        title.className = "gsearch-result-title";
-        title.textContent = displayTitle(r.entry);
-        a.appendChild(title);
-        var snippet = document.createElement("span");
-        snippet.className = "gsearch-snippet";
-        snippet.innerHTML = snippetHtml(r.entry, query);
-        a.appendChild(snippet);
-        li.appendChild(a);
-        listEl.appendChild(li);
-      });
-      panel.hidden = false;
-      if (mainCol) mainCol.classList.add("searching");
+      if (mine === latest) showResults(entries, query, form.dataset.base || "");
     }).catch(function () {
+      if (mine !== latest) return;
       statusEl.textContent = "Search could not load. Try again in a moment.";
       panel.hidden = false;
+      mainCol.classList.add("searching");
     });
   }
 
   document.querySelectorAll("form.gsearch").forEach(function (form) {
-    var input = form.querySelector('input[name="q"]');
     var timer = null;
     form.addEventListener("submit", function (event) {
       event.preventDefault();
+      clearTimeout(timer);
       runSearch(form);
     });
     form.addEventListener("input", function () {
@@ -196,25 +211,26 @@
       timer = setTimeout(function () { runSearch(form); }, 250);
     });
     form.addEventListener("keydown", function (event) {
-      if (event.key === "Escape") {
-        input.value = "";
-        runSearch(form);
-      }
+      if (event.key === "Escape") clearSearch();
     });
-    var params = new URLSearchParams(window.location.search);
-    var q = params.get("q");
-    if (q) {
-      input.value = q;
-      runSearch(form);
-    }
   });
 
   if (panel) {
     panel.addEventListener("keydown", function (event) {
-      if (event.key === "Escape") {
-        document.querySelectorAll('input[name="q"]').forEach(function (i) { i.value = ""; });
-        restoreArticle();
-      }
+      if (event.key === "Escape") clearSearch();
     });
+    // A result on the page already open only changes the address bar's
+    // anchor, so bring the article back before the browser jumps to it.
+    panel.addEventListener("click", function (event) {
+      var a = event.target.closest("a");
+      if (a && a.pathname === window.location.pathname) clearSearch();
+    });
+  }
+
+  var firstQuery = new URLSearchParams(window.location.search).get("q");
+  var firstForm = document.querySelector("form.gsearch");
+  if (firstQuery && firstForm) {
+    firstForm.querySelector('input[name="q"]').value = firstQuery;
+    runSearch(firstForm);
   }
 })();

@@ -58,6 +58,7 @@ jobs:
           curl -fsS http://localhost:4173/script.js >/dev/null
           curl -fsS http://localhost:4173/guide/ >/dev/null
           curl -fsS http://localhost:4173/guide/guide.css >/dev/null
+          curl -fsS http://localhost:4173/guide/guide-search.js >/dev/null
           curl -fsS http://localhost:4173/guide/search-index.json >/dev/null
           curl -fsS http://localhost:4173/guide/reference/settings/ >/dev/null
           grep -q 'id="platformToggle"' /tmp/built.html

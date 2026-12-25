@@ -2,18 +2,22 @@
    everything here is scoped to the guide layout (.prose, .gside, and so on). */
 
 body.guide{background:var(--canvas)}
+html:has(body.guide){scroll-padding-top:88px}
+main:focus{outline:none}
 .gnav-top{display:flex;align-items:center;gap:24px;font-size:15px}
 .gnav-top a:not(.btn):not(.gh){color:var(--secondary)}
 .gnav-top a:not(.btn):not(.gh):hover{color:var(--text);text-decoration:none}
-.gnav-top a[aria-current="page"]{color:var(--text);font-weight:600}
+.gnav-top a[aria-current]{color:var(--text);font-weight:600}
 
 .gwrap{display:grid;grid-template-columns:248px minmax(0,35rem);gap:48px;padding:36px 24px 72px;align-items:start}
 .gwrap-rail{grid-template-columns:248px minmax(0,35rem) 208px}
+.gwrap-start{grid-template-columns:248px minmax(0,46rem)}
 .gmaincol{min-width:0}
 .gside{position:sticky;top:80px;font-size:15px;max-height:calc(100vh - 104px);overflow-y:auto;padding-bottom:16px;scrollbar-width:thin;scrollbar-color:var(--border-strong) transparent}
 .ghome-link{margin:0 0 20px}
-.ghome-link a{display:block;border-left:3px solid transparent;padding:4px 0 4px 10px;color:var(--text);font-weight:600}
-.ghome-link a[aria-current="page"]{border-left-color:var(--accent)}
+.ghome-link a{display:block;border-left:3px solid transparent;padding:5px 0 5px 10px;color:var(--secondary)}
+.ghome-link a:hover{color:var(--text);text-decoration:none}
+.ghome-link a[aria-current="page"]{border-left-color:var(--accent);color:var(--text);font-weight:600}
 .gnav-group{font-size:14px;color:var(--muted);margin:24px 0 6px}
 .gnav-list{list-style:none;margin:0;padding:0}
 .gnav-list a{display:block;border-left:3px solid transparent;padding:5px 0 5px 10px;color:var(--secondary)}
@@ -31,24 +35,25 @@ body.guide{background:var(--canvas)}
 .gsearch{margin:0 0 8px}
 .gsearch-label{display:block;font-size:14px;color:var(--muted);margin-bottom:8px}
 .gsearch-row{display:flex;gap:8px}
-.gsearch input[type="search"]{flex:1 1 auto;min-width:0;min-height:40px;padding:0 12px;background:var(--raised);border:1px solid var(--border-strong);border-radius:4px;color:var(--text);font:400 15px var(--sans)}
+.gsearch input[type="search"]{flex:1 1 auto;min-width:0;min-height:44px;padding:0 12px;background:var(--raised);border:1px solid var(--border-strong);border-radius:4px;color:var(--text);font:400 16px var(--sans)}
 .gsearch input[type="search"]::placeholder{color:var(--muted)}
-.gsearch .btn{min-height:40px}
-.gsearch-status{font-size:14px;color:var(--muted);margin:0 0 12px;min-height:1.2em}
+.gsearch .btn{min-height:44px}
 .gsearch-top{display:none}
-.gsearch-panel{margin:0 0 32px;border:1px solid var(--border);border-radius:6px;background:var(--surface);padding:20px}
-.gsearch-panel[hidden]{display:none}
+.gsearch-panel h1{font-size:clamp(30px,4vw,38px);letter-spacing:-.015em;margin:0 0 12px}
+.gsearch-status{font-size:16px;color:var(--secondary);margin:0 0 20px}
 .gsearch-results{list-style:none;margin:0;padding:0}
-.gsearch-results li{margin:0 0 8px}
-.gsearch-results li:last-child{margin-bottom:0}
-.gsearch-results a{display:block;padding:10px 14px;border:1px solid var(--border);border-radius:4px;background:var(--base);color:var(--text);font-size:15px}
-.gsearch-results a:hover{text-decoration:none;border-color:var(--border-strong)}
-.gsearch-result-title{display:block;font-weight:600}
-.gsearch-results .gsearch-snippet{display:block;color:var(--secondary);font-size:14px;margin-top:3px;line-height:1.5}
-.gsearch-results mark{background:var(--accent);color:var(--on-accent);border-radius:2px;padding:0 2px}
-.gmaincol.searching .prose,.gmaincol.searching .gonpage-m,.gmaincol.searching .gimprove,.gmaincol.searching .gpn{display:none}
+.gsearch-results li{border-top:1px solid var(--border)}
+.gsearch-results li:last-child{border-bottom:1px solid var(--border)}
+.gsearch-results a{display:block;padding:14px 0;color:var(--text)}
+.gsearch-results a:hover{text-decoration:none}
+.gsearch-results a:hover .gsearch-result-title{text-decoration:underline;text-decoration-color:var(--accent);text-underline-offset:.18em}
+.gsearch-result-title{display:block;font-size:17px;font-weight:600;line-height:1.4}
+.gsearch-snippet{display:block;color:var(--secondary);font-size:15px;line-height:1.55;margin-top:4px}
+.gsearch-results mark{background:rgba(227,168,58,.28);color:var(--text);border-radius:2px;padding:0 1px}
+.gmaincol.searching .prose,.gmaincol.searching .gimprove,.gmaincol.searching .gpn{display:none}
 
 .prose{max-width:35rem;font-size:16.5px;line-height:1.65;color:var(--text)}
+.prose.gstart{max-width:46rem}
 .prose>*:first-child{margin-top:0}
 .prose h1{font-size:clamp(30px,4vw,38px);letter-spacing:-.015em;margin:0 0 20px}
 .prose h2{font-size:25px;margin:44px 0 14px;max-width:none}
@@ -73,95 +78,105 @@ body.guide{background:var(--canvas)}
 .prose pre{overflow-x:auto;background:var(--base);border:1px solid var(--border);border-radius:6px;padding:16px 18px;margin:16px 0 24px;scrollbar-width:thin}
 .prose pre code{background:none;border:0;padding:0;font-size:14px;line-height:1.55;white-space:pre}
 .prose kbd{font-family:var(--mono)}
-.prose .gtable{overflow-x:auto;border:1px solid var(--border);border-radius:6px;margin:16px 0 24px;background:var(--base);scrollbar-width:thin;tab-size:4}
-.prose .gtable table{min-width:0;margin:0}
-@media (max-width:639px){.prose .gtable table{min-width:620px}}
-.prose .gtable th,.prose .gtable td{padding:11px 18px 11px 18px;border-bottom:1px solid var(--border);white-space:normal;vertical-align:top}
+.kcombo{white-space:nowrap}
+.kplus{color:var(--muted);margin:0 3px}
+.prose .gtable{overflow-x:auto;border:1px solid var(--border);border-radius:6px;margin:16px 0 24px;background:var(--base)}
+.prose .gtable table{width:100%;min-width:0;border-collapse:collapse;margin:0;font-size:15px}
+.prose .gtable th,.prose .gtable td{padding:12px 16px;border-bottom:1px solid var(--border);text-align:left;vertical-align:top;white-space:normal;overflow-wrap:break-word}
+.prose .gtable td em{font-style:italic;font-size:inherit;color:inherit;margin:0}
 .prose .gtable thead th{color:var(--muted);font-size:14px;font-weight:400}
 .prose .gtable tbody td{color:var(--secondary)}
 .prose .gtable tbody td:first-child{color:var(--text)}
 .prose .gtable tr:last-child td{border-bottom:0}
-.prose .gtable tbody td em{margin-left:0}
 
-/* Status notes. The words carry the meaning; the border shape and the
-   ground change as well, so they differ without relying on colour. */
-.prose blockquote.note{margin:24px 0;padding:14px 18px;border:1px solid var(--border);border-radius:6px;background:var(--surface);font-size:15.5px}
-.prose blockquote.note-little{border-left:4px dashed var(--muted);background:transparent}
-.prose blockquote.note-building{border-left:4px dotted var(--accent);background:var(--raised)}
-.prose blockquote.note-notyet{border-left:6px double var(--secondary);background:var(--base)}
+/* Status notes. The first words say which kind it is; the bar on the left
+   is only a quiet extra, so the meaning never depends on it. */
+.prose blockquote.note{margin:24px 0;padding:14px 18px;border:1px solid var(--border);border-radius:6px;background:var(--surface);font-size:15.5px;box-shadow:inset 3px 0 0 var(--muted)}
+.prose blockquote.note-building{box-shadow:inset 3px 0 0 var(--accent)}
+.prose blockquote.note-notyet{box-shadow:inset 3px 0 0 var(--border-strong);background:var(--base)}
 .prose blockquote.note strong{color:var(--text)}
 
-.ghome-intro{font-size:17px}
-.gjob-grid{list-style:none;margin:0 0 8px;padding:0;display:grid;grid-template-columns:1fr 1fr;gap:16px}
-.gjob-card{display:flex;flex-direction:column;gap:8px;height:100%;border:1px solid var(--border);border-radius:6px;background:var(--surface);padding:24px;color:var(--text)}
-.gjob-card:hover{text-decoration:none;border-color:var(--border-strong)}
+.gintro{font-size:18px}
+.prose .gjob-grid{list-style:none;margin:32px 0 0;padding:0;display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.prose .gjob-grid li{margin:0;padding:0}
+.prose a.gjob-card{display:flex;flex-direction:column;gap:6px;height:100%;border:1px solid var(--border);border-radius:6px;background:var(--surface);padding:20px 24px;color:var(--text);text-decoration:none}
+.prose a.gjob-card:hover{border-color:var(--border-strong);background:var(--raised)}
 .gjob-title{font-size:17px;font-weight:600;line-height:1.35}
+.gjob-card:hover .gjob-title{text-decoration:underline;text-decoration-color:var(--accent);text-underline-offset:.18em}
 .gjob-summary{color:var(--secondary);font-size:15px;line-height:1.5}
-.gref-list{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:1fr 1fr;gap:0 32px}
-.gref-list li{border-top:1px solid var(--border);padding:10px 0}
-.gref-list a{font-weight:600}
+.prose.gstart h2{margin-top:56px}
+.prose .gref-list{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:1fr 1fr;gap:0 32px}
+.prose .gref-list li{border-top:1px solid var(--border);padding:12px 0;margin:0}
+.prose .gref-list a{font-weight:600;text-decoration:none}
+.prose .gref-list a:hover{text-decoration:underline;text-decoration-color:var(--accent)}
 .gref-summary{display:block;color:var(--secondary);font-size:14.5px;margin-top:2px;line-height:1.45}
 
-.gimprove{margin:36px 0 0;font-size:14px;color:var(--muted)}
+.gimprove{margin:28px 0 0;font-size:14px;color:var(--muted)}
+.gimprove a{display:inline-block;padding:8px 0}
 .gimprove a{color:var(--secondary);text-decoration:underline;text-decoration-color:rgba(236,236,236,.35);text-underline-offset:.18em}
 .gimprove a:hover{color:var(--text)}
 
 .gpn{display:flex;justify-content:space-between;gap:20px;border-top:1px solid var(--border);margin-top:28px;padding-top:20px}
-.gpn-link{display:flex;flex-direction:column;gap:2px;max-width:46%}
+.gpn-link{display:flex;flex-direction:column;gap:2px;max-width:46%;min-height:44px}
 .gpn-next{text-align:right;align-self:flex-start;margin-left:auto}
 .gpn-label{font-size:13.5px;color:var(--muted)}
 .gpn-title{color:var(--text);font-weight:500;text-decoration:underline;text-decoration-color:rgba(236,236,236,.35);text-underline-offset:.18em}
 .gpn-link:hover .gpn-title{text-decoration-color:var(--accent)}
 
 .gfoot-in{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px 24px;font-size:13.5px;color:var(--muted);padding-top:4px;padding-bottom:20px}
-.gfoot-in a{color:var(--secondary);text-decoration:underline;text-decoration-color:rgba(236,236,236,.3);text-underline-offset:.18em}
+.gfoot-in a{display:inline-block;padding:6px 0;color:var(--secondary);text-decoration:underline;text-decoration-color:rgba(236,236,236,.3);text-underline-offset:.18em}
 .gfoot-in a:hover{color:var(--text)}
 
 @media (max-width:1100px){
   .gwrap-rail{grid-template-columns:248px minmax(0,35rem)}
   .gonpage-d{display:none}
   .gonpage-m{display:block;margin:0 0 28px;border:1px solid var(--border);border-radius:6px;background:var(--surface)}
-  .gonpage-m summary{cursor:pointer;padding:12px 16px;font-weight:500}
+  .gonpage-m summary{cursor:pointer;padding:12px 16px;min-height:44px;font-weight:500}
   .gonpage-m nav{padding:0 16px 12px}
-  .gonpage-m a{display:block;padding:5px 0;color:var(--secondary)}
+  .gonpage-m a{display:block;padding:10px 0;color:var(--secondary)}
 }
 @media (max-width:880px){
-  .gwrap,.gwrap-rail{grid-template-columns:minmax(0,1fr);gap:0;padding-top:20px}
+  .gwrap,.gwrap-rail,.gwrap-start{grid-template-columns:minmax(0,1fr);gap:0;padding-top:20px}
+  .prose.gstart{max-width:35rem}
   .gside{display:none}
-  .gsearch-top{display:block;margin-bottom:16px}
-  .gmenu-m{display:block;margin-bottom:24px;border:1px solid var(--border);border-radius:6px;background:var(--surface)}
-  .gmenu-m summary{cursor:pointer;padding:12px 16px;font-weight:500;list-style:none}
+  .gsearch-top{display:block;margin-bottom:12px}
+  .gsearch-top .gsearch-label{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+  .gmenu-m{display:block;margin-bottom:28px;border:1px solid var(--border);border-radius:6px;background:var(--surface)}
+  .gmenu-m summary{cursor:pointer;padding:12px 16px;min-height:44px;font-weight:500;list-style:none}
   .gmenu-m summary::-webkit-details-marker{display:none}
-  .gmenu-in{padding:4px 16px 16px;border-top:1px solid var(--border)}
-  .gmenu-in .gsearch{margin-top:12px}
+  .gmenu-m[open] summary{border-bottom:1px solid var(--border)}
+  .gmenu-in{padding:4px 16px 12px}
+  .gmenu-in .ghome-link{margin:0}
+  .gmenu-in a{padding-top:10px;padding-bottom:10px}
+  .gmenu-in .gnav-group{margin:16px 0 4px}
   .prose{font-size:16px}
 }
 @media (max-width:640px){
-  .gjob-grid{grid-template-columns:1fr}
-  .gref-list{grid-template-columns:1fr}
+  .prose .gjob-grid{grid-template-columns:1fr}
+  .prose .gref-list{grid-template-columns:1fr}
+  .gfoot-in a{padding:10px 0}
 }
 @media (max-width:560px){
   .gwrap{padding-left:16px;padding-right:16px}
-  .prose h1{font-size:29px}
+  .prose h1,.gsearch-panel h1{font-size:29px}
   .prose h2{font-size:22px}
   .prose pre{padding:12px 14px}
   .prose pre code{font-size:13px}
   .gpn-link{max-width:48%}
 }
 
-/* Tables with three or more columns stack on narrow screens.
-   The elements keep table roles (set by the builder) so the structure
-   still reads as a table; the header row stays available off-screen. */
+/* Tables with three or more columns stack on narrow screens. The builder
+   gives their parts table roles, so they still read as tables, and the header
+   row stays available to screen readers while it is hidden from view. */
 @media (max-width:639px){
   .prose .gtable:has(table.gtab-stack){overflow-x:visible}
-  .prose table.gtab-stack{min-width:0;width:100%}
   .prose table.gtab-stack thead{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
-  .prose table.gtab-stack thead,.prose table.gtab-stack tbody,.prose table.gtab-stack tr,
-  .prose table.gtab-stack th,.prose table.gtab-stack td{display:block;width:100%}
-  .prose table.gtab-stack tr{border-bottom:1px solid var(--border);padding:12px 16px}
+  .prose table.gtab-stack,.prose table.gtab-stack tbody,.prose table.gtab-stack tr,
+  .prose table.gtab-stack td{display:block;width:100%}
+  .prose table.gtab-stack tr{border-bottom:1px solid var(--border);padding:14px 16px}
   .prose table.gtab-stack tr:last-child{border-bottom:0}
-  .prose table.gtab-stack td{border-bottom:0;padding:4px 0}
-  .prose table.gtab-stack td[data-label]::before{content:attr(data-label);display:block;font-size:13px;color:var(--muted);margin-bottom:2px}
-  .prose table.gtab-stack td:first-child{font-size:16px;font-weight:600;color:var(--text);padding-bottom:6px}
+  .prose table.gtab-stack td{border-bottom:0;padding:5px 0}
+  .prose table.gtab-stack td[data-label]::before{content:attr(data-label);display:block;font-size:13px;color:var(--muted);margin-bottom:1px}
+  .prose table.gtab-stack td:first-child{font-size:16px;font-weight:600;color:var(--text);padding-top:0;padding-bottom:6px}
   .prose table.gtab-stack td:first-child::before{display:none}
 }
