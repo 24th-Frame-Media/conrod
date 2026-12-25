@@ -36,7 +36,7 @@ same two resources, `nsis installMode currentUser`.
 | Uninstall registry key | `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\Conrod` (`SetShellVarContext current`, `SetRegView 64`) | identical (`SHCTX` + `SetContext`) |
 | `Software\<publisher>\<product>` | `Software\kapsikkum\Conrod`, value `""` = `$INSTDIR`, value `Installer Language` | identical, written by both |
 | Add/Remove Programs values | `DisplayName`, `DisplayIcon`, `DisplayVersion`, `Publisher`, `InstallLocation`, `UninstallString`, `NoModify`, `NoRepair`, `EstimatedSize` | identical set |
-| Shortcut names | `$SMPROGRAMS\$AppStartMenuFolder\Conrod.lnk`, `$DESKTOP\Conrod.lnk` | identical, and the default start-menu folder is empty in both, so the file lands in the root of the Start menu |
+| Shortcut names | `$SMPROGRAMS\Conrod.lnk`, `$DESKTOP\Conrod.lnk` | identical. **Patch:** cargo-packager's start-menu page is gone, because its default folder is `Conrod` and an upgrade then left two shortcuts |
 | Shortcut app id | `SetLnkAppUserModelId` (nsis-tauri-utils) | `ApplicationID::Set` (ApplicationID plugin) — same shell property, so taskbar pins survive |
 | `/P` passive | parsed in `.onInit`, pages skipped, auto-close | parsed in `.onInit`, pages skipped, auto-close |
 | `/NS` no shortcuts | only for silent/passive; shortcuts created otherwise | identical rule |
@@ -55,6 +55,7 @@ same two resources, `nsis installMode currentUser`.
 
 3. **Passive install over an existing version.** cargo-packager's `PageReinstall` ends with `Call SkipIfPassive`, so in `/P` mode the page aborts and **the previous version is never uninstalled**: the new files are copied over the old ones and anything the release dropped stays behind. Tauri calls `PageLeaveReinstall` from the passive path instead.
    **Patch:** in `PageReinstall`, a passive install runs `PageLeaveReinstall` (which now always takes the "uninstall before installing" branch when `$PassiveMode = 1`) and then skips the dialog. The previous uninstaller runs as `<uninstall.exe> /UPDATE /P _?=<install dir>`, deletes the old files (including `uninstall.exe`, which `PageLeaveReinstall` then removes from the directory), and the install section writes a fresh one. Shortcuts and data survive because of `/UPDATE`. This is also what the cargo-packager updater relies on: it passes `/P /R` and no `/UPDATE`, and the installer turns that into an update.
+   The same two flags go to the previous uninstaller when a person upgrades by hand, so no second wizard opens in the middle. The uninstaller skips its own question in `/P` mode (`un.SkipIfPassive`); without that every update from one 2.x version to the next would wait for a click nobody can see.
 
 4. **`/ARGS` on relaunch.** Tauri's updater relaunches with the app's own command line (`/R /ARGS ...`) and its installer hands them to `nsis_tauri_utils::RunAsUser`. cargo-packager's template relaunches with no arguments.
    **Patch:** `.onInstSuccess` reads `/ARGS` and passes it to `Exec '"$INSTDIR\Conrod.exe" $ARGS'`. A per-user install needs no `RunAsUser` de-elevation.

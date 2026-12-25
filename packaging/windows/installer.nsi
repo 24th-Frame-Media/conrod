@@ -146,6 +146,9 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 ; 4. Custom page to ask user if he wants to reinstall/uninstall
 ;    only if a previous installtion was detected
 Var ReinstallPageCheck
+; Declared here because PageReinstall below uses them: NSIS reads top to bottom.
+Var PassiveMode
+Var UpdateMode
 Page custom PageReinstall PageLeaveReinstall
 Function PageReinstall
   ; Uninstall previous WiX installation if exists.
@@ -301,10 +304,18 @@ Function PageLeaveReinstall
     ${Else}
       ReadRegStr $4 SHCTX "${MANUPRODUCTKEY}" ""
       ReadRegStr $R1 SHCTX "${UNINSTKEY}" "UninstallString"
-      ; /UPDATE keeps the shortcuts and the data; /P keeps the previous
-      ; uninstaller passive. Both are what Tauri's installer passes here.
-      ${IfThen} $UpdateMode = 1 ${|} StrCpy $R1 "$R1 /UPDATE" ${|}
-      ${IfThen} $PassiveMode = 1 ${|} StrCpy $R1 "$R1 /P" ${|}
+      ; /UPDATE keeps the shortcuts and the data; /P asks nothing. Replacing
+      ; another version always passes both: a second wizard, with a box to delete
+      ; the application data, has no place in an upgrade. Only removing this same
+      ; version ($R5 == "2") shows the uninstaller's own pages.
+      ${If} $R5 == "1"
+      ${OrIf} $UpdateMode = 1
+        StrCpy $R1 "$R1 /UPDATE"
+      ${EndIf}
+      ${If} $R5 == "1"
+      ${OrIf} $PassiveMode = 1
+        StrCpy $R1 "$R1 /P"
+      ${EndIf}
       ExecWait '$R1 _?=$4' $0
     ${EndIf}
 
@@ -339,10 +350,8 @@ FunctionEnd
 !define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfPassive
 !insertmacro MUI_PAGE_DIRECTORY
 
-; 6. Start menu shortcut page
-!define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfPassive
-Var AppStartMenuFolder
-!insertmacro MUI_PAGE_STARTMENU Application $AppStartMenuFolder
+; 6. No start menu page: the shortcut goes in the root of the Start menu, where
+; the Tauri installer put it. A folder of its own would leave two of them.
 
 ; 7. Installation page
 !insertmacro MUI_PAGE_INSTFILES
@@ -384,6 +393,8 @@ Function un.ConfirmLeave
     SendMessage $DeleteAppDataCheckbox ${BM_GETCHECK} 0 0 $DeleteAppDataCheckboxState
 FunctionEnd
 {{/if}}
+; An update runs this uninstaller with /P and nobody to click: no question then.
+!define MUI_PAGE_CUSTOMFUNCTION_PRE un.SkipIfPassive
 !insertmacro MUI_UNPAGE_CONFIRM
 
 ; 2. Uninstalling Page
@@ -416,8 +427,6 @@ FunctionEnd
   ${EndIf}
 !macroend
 
-Var PassiveMode
-Var UpdateMode
 Function .onInit
   ${GetOptions} $CMDLINE "/P" $PassiveMode
   IfErrors +2 0
@@ -580,9 +589,7 @@ Section Install
   WriteRegDWORD SHCTX "${UNINSTKEY}" "EstimatedSize" "${ESTIMATEDSIZE}"
 
   ; Create start menu shortcut (GUI)
-  !insertmacro MUI_STARTMENU_WRITE_BEGIN Application
-    Call CreateStartMenuShortcut
-  !insertmacro MUI_STARTMENU_WRITE_END
+  Call CreateStartMenuShortcut
 
   ; Create shortcuts for silent and passive installers, which
   ; can be disabled by passing `/NS` flag
@@ -593,8 +600,10 @@ Section Install
   check_ns_flag:
     ${GetOptions} $CMDLINE "/NS" $R0
     IfErrors 0 shortcuts_done
-      Call CreateDesktopShortcut
-      Call CreateStartMenuShortcut
+      ; An update brings back no icon the person has thrown away.
+      ${If} $UpdateMode <> 1
+        Call CreateDesktopShortcut
+      ${EndIf}
   shortcuts_done:
 
   ; Auto close this page for passive mode
@@ -685,9 +694,7 @@ Section Uninstall
   ; the target anyway.
   ${If} $UpdateMode <> 1
     ; Remove start menu shortcut
-    !insertmacro MUI_STARTMENU_GETFOLDER Application $AppStartMenuFolder
-    Delete "$SMPROGRAMS\$AppStartMenuFolder\${PRODUCTNAME}.lnk"
-    RMDir "$SMPROGRAMS\$AppStartMenuFolder"
+    Delete "$SMPROGRAMS\${PRODUCTNAME}.lnk"
 
     ; Remove desktop shortcuts
     Delete "$DESKTOP\${PRODUCTNAME}.lnk"
@@ -733,13 +740,16 @@ Function SkipIfPassive
   ${IfThen} $PassiveMode == 1  ${|} Abort ${|}
 FunctionEnd
 
+Function un.SkipIfPassive
+  ${IfThen} $PassiveMode == 1  ${|} Abort ${|}
+FunctionEnd
+
 Function CreateDesktopShortcut
   CreateShortcut "$DESKTOP\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
   ApplicationID::Set "$DESKTOP\${PRODUCTNAME}.lnk" "${IDENTIFIER}"
 FunctionEnd
 
 Function CreateStartMenuShortcut
-  CreateDirectory "$SMPROGRAMS\$AppStartMenuFolder"
-  CreateShortcut "$SMPROGRAMS\$AppStartMenuFolder\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
-  ApplicationID::Set "$SMPROGRAMS\$AppStartMenuFolder\${PRODUCTNAME}.lnk" "${IDENTIFIER}"
+  CreateShortcut "$SMPROGRAMS\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
+  ApplicationID::Set "$SMPROGRAMS\${PRODUCTNAME}.lnk" "${IDENTIFIER}"
 FunctionEnd
