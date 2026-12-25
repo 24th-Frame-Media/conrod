@@ -3,9 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Conrod: Shoot all day. Cull in minutes.</title>
-<meta name="description" content="Conrod is a native Linux and Windows app for motorsport photographers. It scans RAW folders, finds the cars, measures sharpness on the subject so a held pan stays a keeper, stacks bursts, reads race numbers, and writes keywords to XMP sidecars. Free and open source, AGPL-3.0.">
-<meta name="theme-color" content="#0c0d0e">
+<title>Conrod: Shoot all day. Leave the first cull to Conrod.</title>
+<meta name="description" content="A free Linux and Windows app for motorsport photographers. Conrod finds the cars, bikes and trucks in a shoot, suggests a sharp keeper from each burst, and turns race numbers into keywords your photo editor can read.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Conrod: Shoot all day. Leave the first cull to Conrod.">
+<meta property="og:description" content="Culling and keywording for motorsport photographers. Free, for Linux and Windows.">
+<meta property="og:url" content="https://24th-frame-media.github.io/conrod/">
+<meta name="theme-color" content="#1e1e1e">
 <meta name="color-scheme" content="dark">
 <link rel="icon" href="assets/icons/conrod.svg" type="image/svg+xml">
 <link rel="preload" href="assets/fonts/noto-sans-latin-var.woff2" as="font" type="font/woff2" crossorigin>
@@ -16,19 +20,13 @@
 <a class="skip" href="#main">Skip to content</a>
 
 <svg width="0" height="0" aria-hidden="true" style="position:absolute">
-  <symbol id="car" viewBox="0 0 260 100">
-    <path d="M6 68 L26 60 L64 46 L98 34 L142 30 L178 36 L210 48 L238 56 L254 62 L254 74 L228 74 A19 19 0 0 0 190 74 L90 74 A19 19 0 0 0 52 74 L6 74 Z" fill="currentColor"/>
-    <path d="M98 41 L134 36 L168 42 L192 52 L86 52 Z" fill="#fff" opacity=".22"/>
-    <circle cx="71" cy="74" r="12" fill="#0c0d0e"/><circle cx="71" cy="74" r="5" fill="currentColor"/>
-    <circle cx="209" cy="74" r="12" fill="#0c0d0e"/><circle cx="209" cy="74" r="5" fill="currentColor"/>
-  </symbol>
   <symbol id="gh" viewBox="0 0 24 24"><path fill="currentColor" d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.56v-2.17c-3.2.7-3.87-1.36-3.87-1.36-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.26.45-2.28 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.83 1.19 3.09 0 4.41-2.69 5.38-5.25 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.68.8.56A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5z"/></symbol>
-  <symbol id="arr" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M4 12h15m-6-6 6 6-6 6"/></symbol>
+  <symbol id="arr" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.500" stroke-linecap="round" stroke-linejoin="round" d="M4 12h15m-6-6 6 6-6 6"/></symbol>
 </svg>
 
 <header class="head">
   <div class="wrap head-in">
-    <a class="brand" href="#top"><img src="assets/icons/conrod-mark.svg" alt="" width="28" height="28"><span>Conrod</span><span class="ver" data-version>v1.0.7</span></a>
+    <a class="brand" href="#top"><img src="assets/icons/conrod-mark.svg" alt="" width="28" height="28"><span>Conrod</span></a>
     <nav aria-label="Primary">
       <a href="#how">How it works</a><a href="#culling">Culling</a><a href="#review">Review</a><a href="#identify">Identify</a><a href="#models">Models</a><a href="#custom-ai">Custom AI</a>
       <a class="gh" href="https://github.com/24th-Frame-Media/conrod" aria-label="Conrod on GitHub"><svg aria-hidden="true"><use href="#gh"/></svg></a>
@@ -41,28 +39,23 @@
 
 <!-- HERO -->
 <section class="hero" id="top">
-  <div class="wrap hero-in">
+  <div class="wrap">
     <div class="hero-copy">
-    <a class="pill" data-release-url href="https://github.com/24th-Frame-Media/conrod/releases/tag/v1.0.7"><b data-version>v1.0.7</b> Latest release · What’s new <svg aria-hidden="true"><use href="#arr"/></svg></a>
-    <h1>Shoot all day.<br><span>Cull in minutes.</span></h1>
-    <p class="lede">Point Conrod at the weekend’s folder and it finds every car, bike and truck in it, stacks the bursts, reads race numbers and plates, and lands the keywords in your XMP sidecars while you focus on editing. It only creates or updates those sidecars and never modifies a RAW (JPEGs carry the same metadata inside). Review opens on the keepers.</p>
-    <div class="ctas">
-      <a class="btn" id="heroDownload" href="#download">Download Conrod</a>
-      <a class="btn ghost" href="#how">How it works</a>
-    </div>
-    <p class="spec">Linux · Windows 10/11 · RAW → XMP sidecars · Non-destructive · Local-first · Free &amp; open source</p>
-    </div>
-    <figure class="shot film" data-slot="review" role="img" aria-label="Placeholder for the final Review screenshot: a cull grid of race frames with keepers and culls marked.">
-      <div class="shot-bar"><span class="shot-brand"><img src="assets/icons/conrod-mark.svg" alt="" width="16" height="16">Conrod</span><span class="tabs"><span class="on">Review</span><span>Library</span><span>Scan</span><span>Settings</span></span><span class="shot-note">Screenshot placeholder</span></div>
-      <div class="shot-grid" aria-hidden="true">
-        <div class="tile sel"><svg class="car"><use href="#car"/></svg><span class="tag">#17</span><span class="verdict keep">Keeper</span><span class="fid">IMG_4200.CR3</span></div>
-        <div class="tile"><svg class="car"><use href="#car"/></svg><span class="tag pan">Pan · sharp</span><span class="verdict keep">Keeper</span><span class="fid">IMG_4198.CR3</span></div>
-        <div class="tile"><svg class="car"><use href="#car"/></svg><span class="tag">Tyre smoke</span><span class="verdict sugg">Moment</span><span class="fid">IMG_4215.CR3</span></div>
-        <div class="tile dim"><svg class="car"><use href="#car"/></svg><span class="verdict cull">Soft · cull</span><span class="fid">IMG_4201.CR3</span></div>
-        <div class="tile dim"><svg class="car"><use href="#car"/></svg><span class="verdict cull">Cull</span><span class="fid">IMG_4204.CR3</span></div>
-        <div class="tile"><svg class="car"><use href="#car"/></svg><span class="tag">#88</span><span class="verdict keep">Keeper</span><span class="fid">IMG_4218.CR3</span></div>
+      <h1>Shoot all day.<br>Leave the first cull to Conrod.</h1>
+      <div>
+        <p class="lede">Point Conrod at the weekend’s folder. It finds the cars, bikes and trucks, suggests a sharp keeper from each burst, and turns race numbers into searchable keywords, so you can focus on editing.</p>
+        <div class="ctas">
+          <a class="btn" id="heroDownload" href="#download">Download Conrod</a>
+          <a class="btn ghost" href="#how">How it works</a>
+        </div>
+        <p class="spec">Free and open source, for Linux and Windows. <a data-release-url href="https://github.com/24th-Frame-Media/conrod/releases/tag/v2.0.0-beta.1">What’s new in <span data-version>v2.0.0-beta.1</span></a></p>
       </div>
-      <p class="shot-foot" aria-hidden="true">Final Review screenshot</p>
+    </div>
+    <figure class="shot" data-slot="review">
+      <picture>
+        <source media="(max-width:560px)" srcset="assets/img/review-small.webp" width="900" height="875">
+        <img src="assets/img/review.webp" width="1560" height="1080" fetchpriority="high" alt="Conrod’s Review screen: a wall of Supercars photos from Mount Panorama, one stack per burst, each with its race number and star rating.">
+      </picture>
     </figure>
   </div>
 </section>
@@ -70,79 +63,60 @@
 <!-- HOW IT WORKS -->
 <section class="band" id="how">
   <div class="wrap">
-    <p class="eyebrow">How it works</p>
-    <h2>From a folder of RAWs to a finished, keyworded cull.</h2>
-    <p class="lead">Pick the shoot type, tick the photos, start the scan.</p>
-    <div class="steps">
-      <article><p class="num">01</p><h3>Find the main car</h3><p>Drop a folder in, tick the photos, pick the shoot type. The AF area picks the main car.</p></article>
-      <article><p class="num">02</p><h3>Score it, stack the burst</h3><p>Sharpness is scored on that car. Bursts get one suggested keeper.</p></article>
-      <article><p class="num">03</p><h3>Review, then write</h3><p>Grid or Loupe, from the keyboard. Stars and keywords go to XMP sidecars only. RAWs untouched.</p></article>
-    </div>
+    <h2>From full cards to a finished cull</h2>
+    <ol class="steps">
+      <li><h3>Add the shoot</h3><p>Drop in a folder and say what you shot: track days, rallies, drifting, drag racing, motocross.</p></li>
+      <li><h3>Let it scan</h3><p>Conrod finds the car you focused on, checks that it’s sharp, and suggests one keeper per burst.</p></li>
+      <li><h3>Review and write</h3><p>Go through the picks, change any you disagree with, then write the stars and keywords for your editor.</p></li>
+    </ol>
   </div>
 </section>
 
 <!-- THE PAN PROBLEM -->
 <section class="band alt" id="culling">
-  <div class="wrap split">
+  <div class="wrap split wide-right">
     <div>
-      <p class="eyebrow">Culling</p>
-      <h2>Score the car, not the frame.</h2>
-      <p>A held pan is a sharp car over a streaked background. Whole-frame checkers see the streaks, score it blurred, and bin the best frame of the corner.</p>
-      <p>Conrod scores the car you focused on, at native resolution. The streak stays; the frame keeps. Composition and moments are notes, never culls.</p>
-      <p class="fine">Strictness is per album (lenient–critical). Other cars are background: dimmed, never rated, picked or identified.</p>
+      <h2>It knows a pan from a blurry photo</h2>
+      <p>Hold a good pan and the background streaks while the car stays sharp. Software that checks the whole frame sees the streaks and marks it blurred.</p>
+      <p>Conrod takes the focus point your camera recorded, finds the car under it, and measures sharpness on that car alone. Other cars in the frame don’t affect the rating.</p>
+      <p>You set how strict it is for each album. Framing and moments can settle a tie between sharp frames, but they never reject one. A photo of the empty track gets one star and is never the pick.</p>
       <a class="more" href="https://github.com/24th-Frame-Media/conrod/blob/main/docs/wiki/How-culling-works.md">How culling works <svg aria-hidden="true"><use href="#arr"/></svg></a>
     </div>
-    <div class="panbox" aria-hidden="true">
-      <div class="panrow bad">
-        <div class="panframe streaks"><span class="framebox"></span><svg class="car"><use href="#car"/></svg><span class="chip red">Blurred · culled</span></div>
-        <div><h3>Whole-frame check</h3><p>The streaks average in. Sharp pan scores as blur.</p></div>
-      </div>
-      <p class="vs">Same held pan</p>
-      <div class="panrow good">
-        <div class="panframe streaks"><span class="bracket"></span><svg class="car"><use href="#car"/></svg><span class="chip green">Sharp · keeper</span></div>
-        <div><h3>Conrod · subject check</h3><p>Only the car is scored. The pan survives.</p></div>
-      </div>
-    </div>
+    <figure class="pan">
+      <div class="panframe"><img src="assets/img/pan.webp" width="1620" height="1080" loading="lazy" alt="A black and yellow Camaro panned at 1/200 of a second. The trees behind it are streaks and the car is sharp."><span class="bracket"></span></div>
+      <dl class="readout">
+        <div><dt>Behind the car</dt><dd>Streaked at 1/200 s</dd></div>
+        <div><dt><i></i>The car</dt><dd class="keep">Sharp</dd></div>
+      </dl>
+    </figure>
   </div>
+  <div class="wrap"><p class="fine under">Focus points are read from Canon, Nikon, Sony, Fujifilm, Panasonic and OM System files. Canon has had the most testing. If a photo has no focus point, Conrod goes by the sharpest car.</p></div>
 </section>
 
 <!-- INSIDE THE APP -->
 <section class="band">
   <div class="wrap">
-    <p class="eyebrow">Inside the app</p>
-    <h2>Built for the race weekend, not the studio.</h2>
+    <h2>Watch it work, or walk away</h2>
 
     <div class="row">
       <div>
-        <h3>The scan, live.</h3>
-        <p>Frames arrive with what was found (car boxed, number read, moment judged), plus counts and time left. Pause a step, skip a step, stop the run. Stopped scans resume where they left off.</p>
+        <h3>Follow the scan</h3>
+        <p>The newest photos fill the screen as they’re read, each with what was just found in it. You can see how long is left, pause it, or stop and pick it up later.</p>
         <a class="more" href="https://github.com/24th-Frame-Media/conrod/blob/main/docs/wiki/Albums-and-scanning.md">Albums and scanning <svg aria-hidden="true"><use href="#arr"/></svg></a>
       </div>
-      <figure class="shot sm" data-slot="scan" role="img" aria-label="Placeholder for the final Scan screenshot: a live frame being read, with the main car bracketed.">
-        <div class="shot-bar"><span class="shot-brand"><img src="assets/icons/conrod-mark.svg" alt="" width="16" height="16">Conrod</span><span class="tabs"><span>Review</span><span>Library</span><span class="on">Scan</span><span>Settings</span></span><span class="shot-note">Placeholder</span></div>
-        <div class="scanmain" aria-hidden="true">
-          <div class="scanframe streaks"><span class="bracket big"></span><svg class="car"><use href="#car"/></svg><span class="tag">#17 · main</span><span class="cap">#17 read · sharp</span></div>
-          <ul class="stagelist"><li class="done">Reading <b>412/412</b></li><li class="done">Finding <b>412/412</b></li><li class="done">Sharpness <b>412/412</b></li><li class="done">Grouping <b>412/412</b></li><li class="on">Picking <b>…</b></li><li class="wait">Reading numbers <b>…</b></li><li class="wait">Moments <b>…</b></li><li class="wait">Naming <b>…</b></li></ul>
-        </div>
-        <p class="shot-foot" aria-hidden="true">Final Scan screenshot</p>
+      <figure class="shot" data-slot="scan">
+        <img src="assets/img/scan.webp" width="1560" height="1080" loading="lazy" alt="Conrod’s Scan screen: the newest race photos with a box around each car, beside the eight steps of the scan.">
       </figure>
     </div>
 
     <div class="row flip">
       <div>
-        <h3>Albums in line.</h3>
-        <p>Each album has its own shoot type and settings. Queue several; Conrod scans them in order. Rename, rescan or forget from the card. Stopped scans and stopped identifies resume without starting over.</p>
+        <h3>Queue the whole weekend</h3>
+        <p>Give qualifying, the support races and the main event an album each. Conrod works through them in order, using the shoot type you set for each one.</p>
         <a class="more" href="https://github.com/24th-Frame-Media/conrod/blob/main/docs/wiki/Getting-started.md">Getting started <svg aria-hidden="true"><use href="#arr"/></svg></a>
       </div>
-      <figure class="shot sm" data-slot="library" role="img" aria-label="Placeholder for the final Library screenshot: a list of albums in the scan queue.">
-        <div class="shot-bar"><span class="shot-brand"><img src="assets/icons/conrod-mark.svg" alt="" width="16" height="16">Conrod</span><span class="tabs"><span>Review</span><span class="on">Library</span><span>Scan</span><span>Settings</span></span><span class="shot-note">Placeholder</span></div>
-        <div class="albums" aria-hidden="true">
-          <div class="album live"><span>Race Weekend</span><span class="state">Scanning</span><span class="bar"><i style="width:62%"></i></span></div>
-          <div class="album"><span>Bathurst 12H · Qualifying</span><span class="state">Queued next</span></div>
-          <div class="album"><span>Clubman Sprint</span><span class="state green">Done · Open review</span></div>
-          <div class="album"><span>Winton Test · Day 1</span><span class="state">Stopped · Resume</span></div>
-        </div>
-        <p class="shot-foot" aria-hidden="true">Final Library screenshot</p>
+      <figure class="shot" data-slot="library">
+        <img src="assets/img/library.webp" width="1560" height="1080" loading="lazy" alt="Conrod’s Library: a race weekend as separate albums. One is being scanned, two are waiting and the rest are ready to review.">
       </figure>
     </div>
   </div>
@@ -152,27 +126,22 @@
 <section class="band alt" id="review">
   <div class="wrap split">
     <div>
-      <p class="eyebrow">Review</p>
-      <h2>The cull, at keyboard speed.</h2>
-      <p>Grid for pace, Loupe for close calls. <strong>P</strong> keeps, <strong>X</strong> rejects, <strong>U</strong> clears to the measured rating. <strong>Ctrl+A</strong> marks everything shown.</p>
-      <ul class="ticks">
-        <li><strong>Loupe:</strong> Fit to 2:1 zoom. Boxes (O): detections + dashed AF box. Filmstrip below.</li>
-        <li><strong>Bursts:</strong> Top 3 per burst, or B to keep one and reject the rest. Hand picks win.</li>
-        <li><strong>Explained verdicts:</strong> every frame says why it kept its mark.</li>
-        <li><strong>Colour label</strong> follows your rating automatically. Filter by Stars, label, or Show.</li>
-      </ul>
+      <h2>Review without leaving the keyboard</h2>
+      <p>Each burst is one stack with the suggested keeper on top, and every photo says how it got its stars. Pick a race number to go through one car at a time. If you choose a different frame, your choice wins.</p>
+      <dl class="keys">
+        <div><dt><kbd>P</kbd></dt><dd>Keep</dd></div>
+        <div><dt><kbd>X</kbd></dt><dd>Reject</dd></div>
+        <div><dt><kbd>B</kbd></dt><dd>Keep only this photo of the burst</dd></div>
+        <div><dt><kbd>F</kbd></dt><dd>Zoom in on the car</dd></div>
+        <div><dt><kbd>U</kbd></dt><dd>Back to Conrod’s own rating</dd></div>
+        <div><dt><kbd>Ctrl</kbd><kbd>Z</kbd></dt><dd>Undo</dd></div>
+        <div><dt><kbd>G</kbd><kbd>E</kbd></dt><dd>Switch between the grid and a single photo</dd></div>
+        <div><dt><kbd>O</kbd></dt><dd>Show the car and focus boxes</dd></div>
+      </dl>
     </div>
-    <div class="loupepanel" aria-hidden="true">
-      <p class="idhead"><span>Loupe · IMG_4200.CR3</span><span>Fit</span></p>
-      <div class="loupeframe streaks">
-        <span class="afbox"><em>AF</em></span>
-        <span class="detbox"><em>#17 · Ford Mustang GT</em></span>
-        <svg class="car"><use href="#car"/></svg>
-      </div>
-      <p class="chips zoomchips"><span class="amber">Fit</span><span>1:1</span><span>2:1</span><span>Boxes · O</span><span class="spacer">Grid · G</span><span>Loupe · E</span></p>
-      <div class="filmstrip"><i class="on"></i><i></i><i></i><i></i><i></i><i></i></div>
-      <p class="idfoot">P keep · X reject · U clear · ← → move</p>
-    </div>
+    <figure class="shot" data-slot="loupe">
+      <img src="assets/img/loupe.webp" width="1560" height="1080" loading="lazy" alt="One photo large in Conrod: a Ford Mustang with a box labelled car 38, a dashed box where the camera focused, and the six photos of its burst below.">
+    </figure>
   </div>
 </section>
 
@@ -180,27 +149,24 @@
 <section class="band" id="identify">
   <div class="wrap split">
     <div>
-      <p class="eyebrow">Identify</p>
-      <h2>It reads the race number.</h2>
-      <p>Door, noseboard, windscreen: Conrod reads them all, settles the number across the burst, and checks your entry list. Keywords get the right driver, team, car and sponsors.</p>
-      <ul class="ticks">
-        <li><strong>Plates always work</strong>: dedicated models, vision on or off.</li>
-        <li><strong>Vision off:</strong> OCR still reads numbers (marked OCR-only).</li>
-        <li><strong>Vision on</strong> adds make, model, colour, team and livery.</li>
-        <li><strong>Needs a look:</strong> uncertain reads wait for your accept, each labelled by how it was decided.</li>
-      </ul>
+      <h2>Race numbers become keywords</h2>
+      <p>Conrod reads the number on the car and checks it across the burst. Add the entry list and it fills in the driver and team as well. It all goes into your files as keywords.</p>
+      <dl class="facts">
+        <div><dt>Number plates</dt><dd>Read separately, for rallies and track days.</dd></div>
+        <div><dt>Make, model and colour</dt><dd>Read by a vision model, along with the sponsors. With that turned off you still get numbers and plates.</dd></div>
+        <div><dt>Uncertain reads</dt><dd>Held under “Needs a look” until you check them.</dd></div>
+      </dl>
       <a class="more" href="https://github.com/24th-Frame-Media/conrod/blob/main/docs/wiki/Identify.md">The Identify guide <svg aria-hidden="true"><use href="#arr"/></svg></a>
     </div>
-    <div class="idpanel" aria-hidden="true">
-      <p class="idhead"><span>Entry list → XMP</span><span>IMG_4200.CR3</span></p>
-      <p class="idlabel">1 · Your entry list</p>
-      <pre>number,driver,team,make,model,sponsors
-17,Will Davison,Dick Johnson Racing,Ford,Mustang GT,Shell V-Power</pre>
-      <p class="idlabel">2 · Read on the car</p>
-      <p class="chips"><span>Door 17</span><span>Nose 17</span><span>Windscreen 17</span><span>Plate read</span></p>
-      <p class="idlabel">3 · Written to IMG_4200.xmp</p>
-      <p class="chips"><span class="amber">#17</span><span>Will Davison</span><span>Dick Johnson Racing</span><span>Ford Mustang GT</span><span>Shell V-Power</span></p>
-      <p class="idfoot">RAW untouched · sidecar written</p>
+    <div class="panel">
+      <img class="crop" src="assets/img/number.webp" width="1231" height="572" loading="lazy" alt="A yellow and black Ford Mustang, number 26, with Penrite and Blahst on its side.">
+      <p class="label">What Conrod read in this photo</p>
+      <dl class="entry">
+        <div><dt>Number</dt><dd>26</dd></div>
+        <div><dt>Car</dt><dd>Ford Mustang</dd></div>
+        <div><dt>Colour</dt><dd>Yellow and black</dd></div>
+        <div><dt>Sponsors</dt><dd>Penrite Automotive, Blahst, Ultima, Midea</dd></div>
+      </dl>
     </div>
   </div>
 </section>
@@ -208,27 +174,23 @@
 <!-- MODELS -->
 <section class="band alt" id="models">
   <div class="wrap">
-    <p class="eyebrow">Models</p>
-    <h2>Local by default. AI when you want it.</h2>
-    <p class="lead">The culling core runs locally. Naming the car with a bigger vision model is optional.</p>
-    <div class="steps two">
-      <article><h3>Built in</h3><p>Trained on motorsport shoots: cars, people and plates found automatically. Bursts grouped by look. Uses your graphics card if you have one; it works without.</p></article>
-      <article><h3>Bring your own vision model</h3><p>Best free: <code>qwen3-vl:8b</code> via Ollama ($0). Best paid: <code>gpt-6-luna</code> (~$0.42/1,000 cars).</p></article>
+    <h2>It runs on your own computer</h2>
+    <p class="lead">Finding the cars, checking sharpness, and reading numbers and plates all happen on your machine. If you choose to connect a cloud model, it gets a crop or a small copy, never your original file.</p>
+    <div class="pair">
+      <div><h3>Built in</h3><p>Everything you need to cull and read numbers. A graphics card speeds it up, but you can cull without one.</p></div>
+      <div><h3>Optional</h3><p>You can connect another vision model to read make, model, colour and sponsors: free on your own PC with Ollama, or paid in the cloud. We tested ten, and these three are worth a look.</p></div>
     </div>
-    <div class="bench">
-      <p class="benchhead">Vision model test · 22 Nov 2026 · 3 frames, 10 models</p>
-      <div class="tscroll" tabindex="0" role="region" aria-label="Vision model benchmark summary">
+    <div class="tscroll" tabindex="0" role="region" aria-label="Vision model comparison">
       <table>
-        <thead><tr><th>Model</th><th>Runs on</th><th>Cars right</th><th>Numbers right</th><th>Sponsors /16</th><th>Cost / 1,000 cars</th></tr></thead>
+        <thead><tr><th>Model</th><th>Runs on</th><th class="n">Cars right</th><th class="n">Numbers right</th><th class="n">Sponsors found</th><th class="n">Per 1,000 cars</th></tr></thead>
         <tbody>
-          <tr><td><code>qwen3-vl:8b</code> <em>best free</em></td><td>Your PC (Ollama)</td><td>2/3</td><td>3/3</td><td>11</td><td>$0</td></tr>
-          <tr><td><code>gpt-6-luna</code> <em>best paid value</em></td><td>Cloud</td><td>2/3</td><td>3/3</td><td>8</td><td>$0.42</td></tr>
-          <tr><td><code>glm-5.3-flash</code></td><td>Cloud</td><td>2/3</td><td>3/3</td><td>8</td><td>$1.73</td></tr>
+          <tr><td>qwen3-vl:8b <em>Best free</em></td><td>Your PC</td><td class="n">2 of 3</td><td class="n">3 of 3</td><td class="n">11 of 16</td><td class="n">Free</td></tr>
+          <tr><td>gpt-6-luna <em>Best paid</em></td><td>Cloud</td><td class="n">2 of 3</td><td class="n">3 of 3</td><td class="n">8 of 16</td><td class="n">$0.42</td></tr>
+          <tr><td>glm-5.3-flash</td><td>Cloud</td><td class="n">2 of 3</td><td class="n">3 of 3</td><td class="n">8 of 16</td><td class="n">$1.73</td></tr>
         </tbody>
       </table>
-      </div>
-      <p class="fine">Cars right = make + model. Full results on the <a href="https://github.com/24th-Frame-Media/conrod#benchmark-details">project page</a>; in-app, Settings → Compare models runs it on your photos.</p>
     </div>
+    <p class="fine">Tested 22 November 2026 on three photos, so treat it as a rough guide. Compare models, in Settings, runs the same kind of test on your own photos. <a href="https://github.com/24th-Frame-Media/conrod#benchmark-details">All ten results</a></p>
   </div>
 </section>
 
@@ -236,73 +198,73 @@
 <section class="band" id="custom-ai">
   <div class="wrap split">
     <div>
-      <p class="eyebrow">Custom-trained AI</p>
-      <h2>Trained on race imagery.</h2>
-      <p>Spotter and Decider are fine-tuned on motorsport photos, then run on your own machine. No cloud, no account, no per-photo bill.</p>
-      <ul class="ticks">
-        <li><strong>Spotter reads the car:</strong> race number (door, nose, windscreen), plate, make, model, colour.</li>
-        <li><strong>Decider judges the moment:</strong> tyre smoke, dust, a jump apex. Sure or maybe, and uncertain reads wait in Needs a look.</li>
-        <li><strong>DINO family classifiers</strong> name the car locally, only when confident. Bigger ones are coming.</li>
-      </ul>
+      <h2>Our own models, trained for motorsport</h2>
+      <p>Spotter and Decider download once and cost nothing to use. There’s no account to make.</p>
+      <dl class="facts">
+        <div><dt>Spotter reads the car</dt><dd>Race number, plate, make, model and colour.</dd></div>
+        <div><dt>Decider looks for moments</dt><dd>Close racing, tyre smoke, a car in the air. It tells you whether it’s sure or it’s a maybe.</dd></div>
+        <div><dt>A second opinion on the car</dt><dd>A small classifier says which race car it looks like, and how sure it is.</dd></div>
+      </dl>
+      <p class="fine">Allow about 4.5 GB of free graphics memory.</p>
       <a class="more" href="https://github.com/24th-Frame-Media/conrod/blob/main/docs/user/ai-models.md">AI models guide <svg aria-hidden="true"><use href="#arr"/></svg></a>
     </div>
-    <div class="idpanel" aria-hidden="true">
-      <p class="idhead"><span>Spotter · local</span><span>one car</span></p>
-      <p class="idlabel">Reads</p>
-      <p class="chips"><span class="amber">#17 · door</span><span>Plate read</span><span>Ford Mustang GT</span><span>Red</span></p>
-      <p class="idlabel">Decider · local</p>
-      <p class="chips"><span>Tyre smoke · sure</span><span>Dust · maybe</span></p>
+    <div class="panel">
+      <img class="crop" src="assets/img/moment.webp" width="1620" height="740" loading="lazy" alt="Two Supercars nose to tail under the trees at Mount Panorama.">
+      <p class="label">Spotter</p>
+      <p class="chips"><span>31</span><span>Chevrolet Camaro</span><span>White</span></p>
+      <p class="label">Decider</p>
+      <p class="chips"><span>Close racing, sure</span></p>
     </div>
   </div>
 </section>
 
 <!-- COMPATIBILITY -->
-<section class="band alt tight">
+<section class="band alt" id="editors">
   <div class="wrap">
-    <p class="eyebrow">Compatibility</p>
-    <h2>Use your favourite photo editor.</h2>
-    <p class="lead">Only the <code>.xmp</code> sidecars change: stars, picks, labels, keywords. RAWs never modified; JPEGs carry metadata embedded. Greycard, Lightroom, or whatever you already use: anything that reads XMP sees the same cull.</p>
-    <p class="fine">Lightroom: ratings on import or Metadata → Read Metadata from Files. Optional Bridge plug-in applies verdicts live. Export checks what would be written first. <a href="https://github.com/24th-Frame-Media/conrod/blob/main/docs/wiki/Lightroom-integration.md">Guide</a></p>
+    <h2>Keep using the editor you like</h2>
+    <p class="lead">Stars, picks, colour labels and keywords are saved in XMP sidecars beside your RAWs. Greycard, Lightroom and anything else that reads XMP will pick them up. Unless you choose otherwise in Settings, your RAW files are left alone. JPEGs carry the same details inside the file.</p>
+    <p class="lead">In Lightroom, import as usual, or choose Metadata, then Read Metadata from Files. There’s also an optional plug-in.</p>
+    <a class="more" href="https://github.com/24th-Frame-Media/conrod/blob/main/docs/wiki/Lightroom-integration.md">Lightroom guide <svg aria-hidden="true"><use href="#arr"/></svg></a>
   </div>
 </section>
 
 <!-- DOWNLOAD -->
 <section class="band dl" id="download">
   <div class="wrap">
-    <p class="eyebrow">Download</p>
-    <h2>Cull it the night of the shoot.</h2>
-    <p class="lead">Free and open source. Native apps for Linux and Windows. Fast, and nothing runs in a browser. Mac coming soon.</p>
-    <div class="steps dlgrid" id="dlgrid">
+    <h2>Download Conrod</h2>
+    <p class="lead">A fast native app for Linux and Windows, free and open source. Mac is coming soon.</p>
+    <p class="beta" data-beta><strong>This is a test version.</strong> It’s the new Conrod shown on this page, but expect a few rough edges. If you already use Conrod, copy the <code>.conrod</code> folder in your home folder before you install it. You can also stay on the <a href="https://github.com/24th-Frame-Media/conrod/releases/latest">last finished version</a>, which looks different.</p>
+    <div class="dlgrid" id="dlgrid">
       <article data-platform="linux">
         <div class="dltext">
           <h3>Linux</h3>
-          <p>Flatpak from the <a href="https://kapsikkum.github.io/apps/flatpak/kapsikkum-apps.flatpakrepo">kapsikkum-apps</a> repo, tarballs for Intel and ARM, Arch and Nix packages.</p>
+          <p>A Flatpak that works on most systems, or <a data-asset="-x86_64-linux.tar.zst" href="https://github.com/24th-Frame-Media/conrod/releases/download/v2.0.0-beta.1/conrod-2.0.0-beta.1-x86_64-linux.tar.zst">a tarball</a>. For 64-bit Intel and AMD.</p>
         </div>
         <div class="dlright">
-          <a class="btn ghost" href="https://github.com/24th-Frame-Media/conrod/releases">Linux downloads</a>
+          <a class="btn ghost" data-asset="-x86_64.flatpak" href="https://github.com/24th-Frame-Media/conrod/releases/download/v2.0.0-beta.1/Conrod-2.0.0-beta.1-x86_64.flatpak">Download the Flatpak</a>
           <button id="platformToggle" type="button" hidden>Not Linux?</button>
         </div>
       </article>
       <article data-platform="windows">
         <div class="dltext">
           <h3>Windows</h3>
-          <p>64-bit installer (no admin) or portable zip. Unsigned: SmartScreen asks once.</p>
+          <p>An installer, or <a data-asset="-win64.zip" href="https://github.com/24th-Frame-Media/conrod/releases/download/v2.0.0-beta.1/Conrod-2.0.0-beta.1-win64.zip">a zip</a> that runs without installing. For 64-bit Windows. If Windows warns about an unknown app, choose More info, then Run anyway.</p>
         </div>
         <div class="dlright">
-          <a class="btn ghost" href="https://github.com/24th-Frame-Media/conrod/releases">Windows downloads</a>
+          <a class="btn ghost" data-asset="-win64-setup.exe" href="https://github.com/24th-Frame-Media/conrod/releases/download/v2.0.0-beta.1/Conrod-2.0.0-beta.1-win64-setup.exe">Download the installer</a>
         </div>
       </article>
       <article data-platform="macos">
         <div class="dltext">
           <h3>Mac</h3>
-          <p>In the works. Conrod is Linux and Windows today; Mac follows when it’s ready.</p>
+          <p>There’s no Mac version yet. It’s on the way.</p>
         </div>
         <div class="dlright">
           <span class="btn ghost soon" aria-disabled="true">Coming soon</span>
         </div>
       </article>
     </div>
-    <p class="fine">Latest release <span data-version>v1.0.7</span> · <span data-release-date>6 Dec 2026</span> · <a href="https://github.com/24th-Frame-Media/conrod/releases">All releases</a> · <a href="https://github.com/24th-Frame-Media/conrod/blob/main/CHANGELOG.md">Changelog</a>. GPU optional; models download on first run.</p>
+    <p class="fine"><span data-version>v2.0.0-beta.1</span>, released <span data-release-date>25 Dec 2026</span>. The models download the first time you open Conrod. <a href="https://github.com/24th-Frame-Media/conrod/releases">All releases</a></p>
   </div>
 </section>
 
@@ -312,15 +274,14 @@
   <div class="wrap foot">
     <div>
       <a class="brand" href="#top"><img src="assets/icons/conrod-mark.svg" alt="" width="28" height="28"><span>Conrod</span></a>
-      <p>Shoot all day, cull in minutes. A native Linux and Windows app for motorsport photographers: culling, race numbers and XMP keywords, local-first.</p>
-      <p class="fine">Free &amp; open source · AGPL-3.0</p>
-      <a href="https://www.24thframe.media" aria-label="24th Frame Media website"><img class="brandlogo" src="assets/brand/24th-frame-media.png" alt="24th Frame Media" width="5664" height="960"></a>
+      <p>Culling and keywording for motorsport photographers.</p>
+      <a class="maker" href="https://www.24thframe.media"><img class="brandlogo" src="assets/brand/24th-frame-media.png" alt="24th Frame Media" width="5664" height="960"></a>
     </div>
     <nav aria-label="Product"><h3>Product</h3><a href="#how">How it works</a><a href="#culling">Culling</a><a href="#review">Review</a><a href="#identify">Identify</a><a href="#models">Models</a><a href="#custom-ai">Custom AI</a><a href="#download">Download</a></nav>
-    <nav aria-label="Docs"><h3>Docs</h3><a href="https://github.com/24th-Frame-Media/conrod/blob/main/docs/wiki/Getting-started.md">Getting started</a><a href="https://github.com/24th-Frame-Media/conrod/blob/main/docs/wiki/Albums-and-scanning.md">Albums &amp; scanning</a><a href="https://github.com/24th-Frame-Media/conrod/blob/main/docs/wiki/How-culling-works.md">How culling works</a><a href="https://github.com/24th-Frame-Media/conrod/blob/main/docs/wiki/Identify.md">Identify</a><a href="https://github.com/24th-Frame-Media/conrod/blob/main/docs/user/ai-models.md">AI models</a></nav>
-    <nav aria-label="Project"><h3>Project</h3><a href="https://github.com/24th-Frame-Media/conrod">GitHub</a><a href="https://github.com/24th-Frame-Media/conrod/releases">Releases</a><a href="https://github.com/24th-Frame-Media/conrod/blob/main/CHANGELOG.md">What’s new</a><a href="https://github.com/24th-Frame-Media/conrod/issues">Report a problem</a><a href="https://github.com/24th-Frame-Media/conrod/blob/main/LICENSE">License</a></nav>
+    <nav aria-label="Guides"><h3>Guides</h3><a href="https://github.com/24th-Frame-Media/conrod/blob/main/docs/wiki/Getting-started.md">Getting started</a><a href="https://github.com/24th-Frame-Media/conrod/blob/main/docs/wiki/Albums-and-scanning.md">Albums and scanning</a><a href="https://github.com/24th-Frame-Media/conrod/blob/main/docs/wiki/How-culling-works.md">How culling works</a><a href="https://github.com/24th-Frame-Media/conrod/blob/main/docs/wiki/Identify.md">Identify</a><a href="https://github.com/24th-Frame-Media/conrod/blob/main/docs/user/ai-models.md">AI models</a></nav>
+    <nav aria-label="Project"><h3>Project</h3><a href="https://github.com/24th-Frame-Media/conrod">GitHub</a><a href="https://github.com/24th-Frame-Media/conrod/blob/main/CHANGELOG.md">What’s new</a><a href="https://github.com/24th-Frame-Media/conrod/issues">Report a problem</a><a href="https://github.com/24th-Frame-Media/conrod/blob/main/LICENSE">Licence</a></nav>
   </div>
-  <div class="wrap bottom"><span>Conrod by 24th Frame Media · <span data-version>v1.0.7</span> · AGPL-3.0</span><span>No analytics · no cookies</span></div>
+  <div class="wrap bottom"><span>Conrod <span data-version>v2.0.0-beta.1</span> by <a href="https://www.24thframe.media">24th Frame Media</a>, AGPL-3.0</span><span>No analytics or cookies</span></div>
 </footer>
 </body>
 </html>

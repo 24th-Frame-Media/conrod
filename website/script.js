@@ -5,8 +5,10 @@
   "use strict";
   var ua = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || navigator.userAgent || "";
   var platform = null;
+  /* Android reports itself as Linux; phones get the plain page. */
+  if (/android|iphone|ipad/i.test(navigator.userAgent)) return;
   if (/win/i.test(ua)) platform = "windows";
-  else if (/mac|iphone|ipad/i.test(ua)) platform = "macos";
+  else if (/mac/i.test(ua)) platform = "macos";
   else if (/linux|x11|cros/i.test(ua)) platform = "linux";
   if (!platform) return;
 
