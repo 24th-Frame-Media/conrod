@@ -54,9 +54,9 @@ pub fn album_of(app: &App, jobs: &[Job]) -> (i64, String) {
 pub fn selected_job(app: &App, jobs: &[Value]) -> Option<Value> {
     let wanted = app.global::<crate::Shell>().get_job();
     if wanted >= 0 {
-        let found = jobs.iter().find(|job| {
-            job.get("id").and_then(Value::as_i64) == Some(i64::from(wanted))
-        });
+        let found = jobs
+            .iter()
+            .find(|job| job.get("id").and_then(Value::as_i64) == Some(i64::from(wanted)));
         if let Some(job) = found {
             return Some(job.clone());
         }

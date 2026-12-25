@@ -451,7 +451,11 @@ mod tests {
         let grey = Rgb::new(60, 40, vec![90; 60 * 40 * 3]);
         for name in ["0.jpg", "1.jpg", "2.jpg", "3.jpg", "4.jpg", "crowd.jpg"] {
             crate::desktop::save_jpeg(&grey, &lib.root.join(name)).unwrap();
-            let region = if name == "crowd.jpg" { "person" } else { "vehicle" };
+            let region = if name == "crowd.jpg" {
+                "person"
+            } else {
+                "vehicle"
+            };
             lib.detection(lib.frame(name, None), region, 1.0);
         }
         lib.detection(lib.frame("drive-away.jpg", None), "vehicle", 1.0);
@@ -468,7 +472,10 @@ mod tests {
             assert!(Path::new(photo["thumb"].as_str().unwrap()).is_file());
         }
 
-        let shown: Vec<i64> = picks[..4].iter().map(|p| p["imageId"].as_i64().unwrap()).collect();
+        let shown: Vec<i64> = picks[..4]
+            .iter()
+            .map(|p| p["imageId"].as_i64().unwrap())
+            .collect();
         let other = some(1, &shown);
         assert_eq!(other.len(), 1);
         assert_eq!(other[0]["imageId"], picks[4]["imageId"]);

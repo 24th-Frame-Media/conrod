@@ -460,14 +460,23 @@ mod tests {
         );
         let out = feed(&lib, json!({}));
         let photo = &items(&out)[0];
-        assert_eq!((&photo["kind"], &photo["file"]), (&json!("photo"), &json!("a.jpg")));
+        assert_eq!(
+            (&photo["kind"], &photo["file"]),
+            (&json!("photo"), &json!("a.jpg"))
+        );
         // The tables have no stars until the scan is over; the run does.
-        assert_eq!((&photo["stars"], &photo["verdict"]), (&json!(4), &json!("sharp")));
+        assert_eq!(
+            (&photo["stars"], &photo["verdict"]),
+            (&json!(4), &json!("sharp"))
+        );
         assert_eq!(photo["panning"], true);
         let subjects = photo["subjects"].as_array().unwrap();
         assert_eq!(subjects.len(), 2, "a bystander is not a subject");
         assert_eq!(subjects[0]["id"], car);
-        assert_eq!((&subjects[1]["id"], &subjects[1]["person"]), (&json!(person), &json!(true)));
+        assert_eq!(
+            (&subjects[1]["id"], &subjects[1]["person"]),
+            (&json!(person), &json!(true))
+        );
         // The frame is 6000x4000 and the box 1000,1000..3000,2000.
         let boxed: Vec<f64> = subjects[0]["box"]
             .as_array()
@@ -519,11 +528,12 @@ mod tests {
         assert_eq!(items(&numbers).len(), 1);
         assert_eq!(items(&numbers)[0]["id"], car);
         assert!(lib
-            .run("scan_feed", json!({"jobId": lib.job, "kinds": ["nonsense"]}))
+            .run(
+                "scan_feed",
+                json!({"jobId": lib.job, "kinds": ["nonsense"]})
+            )
             .is_err());
-        assert!(lib
-            .run("scan_feed", json!({"jobId": lib.job + 9}))
-            .is_err());
+        assert!(lib.run("scan_feed", json!({"jobId": lib.job + 9})).is_err());
     }
 
     #[test]
@@ -546,7 +556,10 @@ mod tests {
         assert_eq!(number["number"], "42");
         assert!((number["numberConf"].as_f64().unwrap() - 0.91).abs() < 1e-9);
         assert!(number["plate"].is_null());
-        assert!(number["cropPath"].is_null(), "no close-up yet: the page clips the frame");
+        assert!(
+            number["cropPath"].is_null(),
+            "no close-up yet: the page clips the frame"
+        );
         let crop = lib.root.join(format!("cache/native/crop-{read}.jpg"));
         std::fs::create_dir_all(crop.parent().unwrap()).unwrap();
         std::fs::write(&crop, b"jpeg").unwrap();
@@ -575,7 +588,10 @@ mod tests {
         let out = feed(&lib, json!({}));
         let named = &items(&out)[0];
         assert_eq!(named["title"], "Ford Falcon");
-        assert_eq!((&named["colour"], &named["colourHex"]), (&json!("red"), &json!("#aa0000")));
+        assert_eq!(
+            (&named["colour"], &named["colourHex"]),
+            (&json!("red"), &json!("#aa0000"))
+        );
         assert!(named["team"].is_null());
         assert!(items(&out)[1]["title"].is_null());
         assert_eq!(items(&out)[1]["description"], "A rider on a horse");
@@ -600,7 +616,10 @@ mod tests {
         note(&lib, Kind::Moment, b);
         let out = feed(&lib, json!({}));
         let readings = items(&out)[0]["readings"].as_array().unwrap();
-        let tags: Vec<&str> = readings.iter().map(|r| r["tag"].as_str().unwrap()).collect();
+        let tags: Vec<&str> = readings
+            .iter()
+            .map(|r| r["tag"].as_str().unwrap())
+            .collect();
         assert_eq!(tags, ["airborne", "wheel_lift", "dust"]);
         assert!(!readings[0]["label"].as_str().unwrap().is_empty());
         assert!(items(&out)[1]["readings"].as_array().unwrap().is_empty());
@@ -611,10 +630,7 @@ mod tests {
         let lib = Lib::new("feed-earlier");
         let (a, b) = (lib.frame("a.jpg", None), lib.frame("b.jpg", None));
         let car = lib.detection(b, "vehicle", 0.5);
-        lib.sql(
-            "UPDATE detections SET number='7' WHERE id=?",
-            params![car],
-        );
+        lib.sql("UPDATE detections SET number='7' WHERE id=?", params![car]);
         let out = feed(&lib, json!({}));
         let files: Vec<&Value> = items(&out).iter().map(|item| &item["file"]).collect();
         assert_eq!(files, ["a.jpg", "b.jpg", "b.jpg"]);

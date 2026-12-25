@@ -275,16 +275,26 @@ mod tests {
         // The comment said 440 px while the default was 520 (L70 cleanup).
         let app = crate::testing::window();
         install(&app);
-        app.window().set_size(slint::LogicalSize::new(1440.0, 920.0));
-        confirm(&app, "Reset library data", "This removes albums.", "Reset", true, |_| {});
+        app.window()
+            .set_size(slint::LogicalSize::new(1440.0, 920.0));
+        confirm(
+            &app,
+            "Reset library data",
+            "This removes albums.",
+            "Reset",
+            true,
+            |_| {},
+        );
         app.window()
             .dispatch_event(slint::platform::WindowEvent::PointerMoved {
                 position: slint::LogicalPosition::new(0.0, 0.0),
             });
-        let panel =
-            i_slint_backend_testing::ElementHandle::find_by_accessible_label(&app, "Reset library data")
-                .next()
-                .expect("the confirm plate is named by its title");
+        let panel = i_slint_backend_testing::ElementHandle::find_by_accessible_label(
+            &app,
+            "Reset library data",
+        )
+        .next()
+        .expect("the confirm plate is named by its title");
         assert!(
             (panel.size().width - 440.0).abs() < 0.5,
             "the small dialog is 440 px wide, not {}",
@@ -308,7 +318,10 @@ mod tests {
         );
         assert!(app.global::<crate::Keys>().get_typing());
         dismiss_all(&app);
-        assert!(!app.get_prompt_open(), "the prompt goes down with the sheets");
+        assert!(
+            !app.get_prompt_open(),
+            "the prompt goes down with the sheets"
+        );
         assert!(
             !app.global::<crate::Keys>().get_typing(),
             "the keyboard is handed back with it"

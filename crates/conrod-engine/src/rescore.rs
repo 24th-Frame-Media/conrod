@@ -1444,7 +1444,6 @@ mod tests {
             .contains("No such album"));
     }
 
-
     #[test]
     fn a_missed_frame_is_measured_inside_its_af_box_and_a_detected_one_is_not() {
         let lib = Lib::new("af-measure");

@@ -742,14 +742,12 @@ impl DetectionsCtl {
         }
         let mut crop_paths = HashMap::new();
         for id in &shown {
-            let path = engine
-                .and_then(|engine| engine.crop_path(*id))
-                .or_else(|| {
-                    all.iter()
-                        .find(|detection| detection.id == *id)
-                        .and_then(|detection| detection.crop_path.clone())
-                        .map(PathBuf::from)
-                });
+            let path = engine.and_then(|engine| engine.crop_path(*id)).or_else(|| {
+                all.iter()
+                    .find(|detection| detection.id == *id)
+                    .and_then(|detection| detection.crop_path.clone())
+                    .map(PathBuf::from)
+            });
             if let Some(path) = path {
                 crop_paths.insert(*id, path);
             }
@@ -883,9 +881,7 @@ impl DetectionsCtl {
             .unwrap_or_default();
         state.set_stage_caption(caption.into());
         if fw <= 0.0 || fh <= 0.0 || frame_id < 0 {
-            state.set_stage_boxes(slint::ModelRc::new(VecModel::from(
-                Vec::<StageBox>::new(),
-            )));
+            state.set_stage_boxes(slint::ModelRc::new(VecModel::from(Vec::<StageBox>::new())));
             return;
         }
         let frac = |v: Option<f64>, total: f64| (v.unwrap_or(0.0) / total).clamp(0.0, 1.0) as f32;

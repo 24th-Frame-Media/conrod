@@ -1455,7 +1455,11 @@ mod tests {
         );
         let kept: Photo = serde_json::from_value(photos[0].clone()).unwrap();
         assert_eq!((kept.rating, kept.pick), (Some(4), Some(1)));
-        assert_eq!(kept.label.as_deref(), Some("blue"), "the colour of a keeper");
+        assert_eq!(
+            kept.label.as_deref(),
+            Some("blue"),
+            "the colour of a keeper"
+        );
         assert_eq!(kept.keeper, Some(true));
         assert_eq!(kept.burst, Some(1));
         let keywords = kept.keywords.unwrap();

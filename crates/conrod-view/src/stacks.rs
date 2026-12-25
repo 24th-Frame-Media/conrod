@@ -92,7 +92,11 @@ pub struct Stack {
 /// What a frame is stacked with, in the shape that costs nothing to compare: its
 /// group, or itself when it has none. [`group_key_of`] is the same in words.
 pub(crate) fn unit_of(frame: &Frame, dupes: bool) -> (bool, i64) {
-    let key = if dupes { frame.dupe_key } else { frame.burst_key };
+    let key = if dupes {
+        frame.dupe_key
+    } else {
+        frame.burst_key
+    };
     (key.is_some(), key.unwrap_or(frame.id))
 }
 
@@ -725,7 +729,9 @@ pub fn page_rows(layout: &StackLayout, view_h: f64) -> usize {
     if pitch <= 0.0 {
         return 1;
     }
-    ((view_h - 2.0 * layout.pad + layout.gap) / pitch).floor().max(1.0) as usize
+    ((view_h - 2.0 * layout.pad + layout.gap) / pitch)
+        .floor()
+        .max(1.0) as usize
 }
 
 #[cfg(test)]
@@ -1462,10 +1468,16 @@ mod tests {
     #[test]
     fn a_key_onto_the_first_or_last_row_reaches_the_end_of_the_wall() {
         let layout = wall(-1);
-        assert_eq!(scroll_top_for_step(&layout, 1, 400.0, 600.0, 60.0), Some(0.0));
+        assert_eq!(
+            scroll_top_for_step(&layout, 1, 400.0, 600.0, 60.0),
+            Some(0.0)
+        );
         assert_eq!(scroll_top_for_step(&layout, 1, 0.0, 600.0, 60.0), None);
         let end = layout.height() - 600.0;
-        assert_eq!(scroll_top_for_step(&layout, 97, 0.0, 600.0, 60.0), Some(end));
+        assert_eq!(
+            scroll_top_for_step(&layout, 97, 0.0, 600.0, 60.0),
+            Some(end)
+        );
         assert_eq!(scroll_top_for_step(&layout, 97, end, 600.0, 60.0), None);
     }
 

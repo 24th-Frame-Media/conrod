@@ -555,10 +555,7 @@ pub fn pick_of_pass(
         if primary[&image] != region_of(r) {
             continue;
         }
-        let Some(score) = r["rating"]
-            .as_f64()
-            .or_else(|| r["sharpness"].as_f64())
-        else {
+        let Some(score) = r["rating"].as_f64().or_else(|| r["sharpness"].as_f64()) else {
             continue;
         };
         let set_member = r["set_id"].as_i64().is_some();
@@ -1269,13 +1266,8 @@ pub fn redetect(d: &Arc<Desktop>, job: i64) -> Result<Value> {
         let first_error = std::sync::Mutex::new(None::<String>);
         std::thread::scope(|scope| {
             for detector in detectors.iter().take(lanes) {
-                let (frames, low, profile, models, quality) = (
-                    &frames,
-                    &low,
-                    profile,
-                    &models,
-                    &quality,
-                );
+                let (frames, low, profile, models, quality) =
+                    (&frames, &low, profile, &models, &quality);
                 let (next, done, inserted, empty, unread, failed) =
                     (&next, &done, &inserted, &empty, &unread, &failed);
                 let first_error = &first_error;

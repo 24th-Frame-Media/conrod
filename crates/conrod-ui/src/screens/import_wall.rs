@@ -121,9 +121,9 @@ pub struct ImportWall {
 
 impl ImportWall {
     pub fn new(app: &App, prefs: Option<Rc<RefCell<Prefs>>>) -> Rc<ImportWall> {
-        let width = prefs
-            .as_ref()
-            .map_or(default_cell("import"), |prefs| prefs.borrow().cell("import"));
+        let width = prefs.as_ref().map_or(default_cell("import"), |prefs| {
+            prefs.borrow().cell("import")
+        });
         Rc::new(ImportWall {
             app: app.as_weak(),
             prefs,
@@ -149,7 +149,9 @@ impl ImportWall {
     }
 
     pub fn wire(self: &Rc<Self>) {
-        let Some(app) = self.app.upgrade() else { return };
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
         let state = app.global::<ImportWallState>();
         state.set_tiles(self.tiles.clone().into());
         // Each callback is one method of the wall's.
@@ -166,7 +168,8 @@ impl ImportWall {
         on!(on_scrolled, |wall| wall.fill());
         on!(on_tile_pointed, |wall, row| wall.point_at(row as i64));
         on!(on_tile_ticked, |wall, row, run| wall.tick(row, run));
-        on!(on_tile_opened, |wall, row| wall.look_at(usize::try_from(row).ok(), 1));
+        on!(on_tile_opened, |wall, row| wall
+            .look_at(usize::try_from(row).ok(), 1));
         on!(on_look_stepped, |wall, by| wall.look_on(by as i64));
         on!(on_look_ended, |wall| wall.look_at(None, 0));
         on!(on_all_toggled, |wall| {
@@ -307,7 +310,9 @@ impl ImportWall {
     /// Work out where the tiles stand, with the one in row `top` in the first
     /// line on screen.
     fn lay_out(&self, top: usize) {
-        let Some(app) = self.app.upgrade() else { return };
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
         let state = app.global::<ImportWallState>();
         let (wide, high) = self.room.get();
         let plan = Plan::new(wide, cell_steps("import")[self.step.get()] as f32);
@@ -317,7 +322,11 @@ impl ImportWall {
         state.set_tile_height(plan.height);
         state.set_picture_height(plan.picture);
         state.set_long(long);
-        let down = if top == 0 { 0.0 } else { plan.place(top).1 - grid::GAP };
+        let down = if top == 0 {
+            0.0
+        } else {
+            plan.place(top).1 - grid::GAP
+        };
         state.set_at(-down.min(long - high).max(0.0));
         self.filled.replace(None);
         self.fill();
@@ -432,7 +441,9 @@ impl ImportWall {
             return;
         };
         let root = self.root.borrow();
-        let path = path.split('/').fold(root.clone(), |path, part| path.join(part));
+        let path = path
+            .split('/')
+            .fold(root.clone(), |path, part| path.join(part));
         let mut reader = self.reader.borrow_mut();
         reader
             .get_or_insert_with(|| Reader::new(&root, self.slow.get()))
@@ -485,7 +496,11 @@ impl ImportWall {
             held.failed = image.is_none() && held.image.is_none();
             held.image = image.or(held.image.take());
         }
-        let slot = self.photos.borrow().iter().position(|in_it| *in_it == Some(photo));
+        let slot = self
+            .photos
+            .borrow()
+            .iter()
+            .position(|in_it| *in_it == Some(photo));
         let Some(slot) = slot else { return };
         let row = self.tiles.row_data(slot).map(|tile| tile.row as usize);
         self.tiles.set_row_data(slot, self.tile(row));
@@ -524,7 +539,9 @@ impl ImportWall {
     }
 
     fn tick(&self, row: i32, run: bool) {
-        let Ok(row) = usize::try_from(row) else { return };
+        let Ok(row) = usize::try_from(row) else {
+            return;
+        };
         self.wall.borrow_mut().toggle(row, run);
         if self.look.get().is_none() {
             self.point_at(row as i64);
@@ -554,7 +571,9 @@ impl ImportWall {
     /// Show the photo in `row` as large as the wall allows, or go back to the
     /// wall. `way` is where the next ones are likely to be.
     fn look_at(&self, row: Option<usize>, way: i64) {
-        let Some(app) = self.app.upgrade() else { return };
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
         let state = app.global::<ImportWallState>();
         let photo_at = |row: i64| {
             let wall = self.wall.borrow();
@@ -571,7 +590,11 @@ impl ImportWall {
         };
         self.look.set(Some(row));
         self.point_at(row as i64);
-        let small = self.held.borrow().get(&photo).and_then(|held| held.image.clone());
+        let small = self
+            .held
+            .borrow()
+            .get(&photo)
+            .and_then(|held| held.image.clone());
         state.set_look_picture(small.unwrap_or_default());
         self.epoch.set(self.epoch.get() + 1);
         self.request(photo, LARGE, VISIBLE);
@@ -587,7 +610,9 @@ impl ImportWall {
     }
 
     fn show_large(&self, photo: usize, image: Option<Image>) {
-        let Some(app) = self.app.upgrade() else { return };
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
         let at = self.look.get();
         let shown = at.and_then(|row| self.wall.borrow().tile(row).map(|tile| tile.photo));
         if let Some(image) = image.filter(|_| shown == Some(photo)) {
@@ -601,7 +626,9 @@ impl ImportWall {
     fn chosen(&self) -> Option<usize> {
         let root = self.root.borrow();
         let places = self.places.borrow();
-        places.iter().position(|place| Path::new(&place.path) == *root)
+        places
+            .iter()
+            .position(|place| Path::new(&place.path) == *root)
     }
 
     fn pick_line(&self, line: usize) {
@@ -658,7 +685,9 @@ impl ImportWall {
     }
 
     fn list(&self) {
-        let Some(app) = self.app.upgrade() else { return };
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
         let state = app.global::<ImportWallState>();
         let chosen = self.chosen();
         let rows: Vec<ImportFolderRow> = {
@@ -700,7 +729,12 @@ impl ImportWall {
         let current = folders.iter().position(|at| rows[*at].current);
         // The keys start on the folder the wall shows.
         if !folders.contains(&self.line.get()) {
-            self.line.set(current.or(Some(0)).and_then(|at| folders.get(at).copied()).unwrap_or(0));
+            self.line.set(
+                current
+                    .or(Some(0))
+                    .and_then(|at| folders.get(at).copied())
+                    .unwrap_or(0),
+            );
         }
         state.set_folder_line(self.line.get() as i32);
         state.set_folders(kept(state.get_folders(), rows));
@@ -710,7 +744,9 @@ impl ImportWall {
 
     /// Everything about the wall that is not a tile.
     fn push(&self) {
-        let Some(app) = self.app.upgrade() else { return };
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
         let state = app.global::<ImportWallState>();
         {
             let wall = self.wall.borrow();
@@ -726,19 +762,20 @@ impl ImportWall {
             let label = |words: &str, n: usize| -> SharedString {
                 t(words, Some(&[("n", fmt_number(n as f64))]), None).into()
             };
-            let labels = vec![
-                label("New {n}", here - known),
-                label("All {n}", here),
-            ];
+            let labels = vec![label("New {n}", here - known), label("All {n}", here)];
             state.set_filter_labels(kept(state.get_filter_labels(), labels));
             state.set_size(self.step.get() as f32);
             state.set_cursor(self.cursor.get().map_or(-1, |row| row as i32));
-            if let Some((row, tile)) = self.look.get().and_then(|row| Some((row, wall.tile(row)?))) {
+            if let Some((row, tile)) = self.look.get().and_then(|row| Some((row, wall.tile(row)?)))
+            {
                 state.set_look(row as i32);
                 state.set_look_name(tile.name.into());
                 state.set_look_ticked(tile.mark == Mark::On);
                 state.set_look_known(tile.mark == Mark::Known);
-                let (at, of) = (fmt_number((row + 1) as f64), fmt_number(wall.count() as f64));
+                let (at, of) = (
+                    fmt_number((row + 1) as f64),
+                    fmt_number(wall.count() as f64),
+                );
                 state.set_look_place(format!("{at} / {of}").into());
             }
         }

@@ -57,8 +57,11 @@ fn number(value: i64) -> String {
 
 /// A part of a whole as a whole percent; `None` when the whole is empty.
 pub fn share_percent(part: i64, whole: i64) -> Option<i64> {
-    (whole > 0)
-        .then(|| ((part.max(0) as f64 / whole as f64) * 100.0).round().min(100.0) as i64)
+    (whole > 0).then(|| {
+        ((part.max(0) as f64 / whole as f64) * 100.0)
+            .round()
+            .min(100.0) as i64
+    })
 }
 
 /// "45 min", "5 h 39 min", "41 h".
@@ -81,14 +84,28 @@ pub fn taken_when(from: Option<f64>, to: Option<f64>) -> Option<String> {
     Some(if (a.0, a.1, a.2) == (b.0, b.1, b.2) {
         format!(
             "{} {} {}\n{:02}:{:02}–{:02}:{:02}",
-            a.2, month(a.1), a.0, a.3, a.4, b.3, b.4
+            a.2,
+            month(a.1),
+            a.0,
+            a.3,
+            a.4,
+            b.3,
+            b.4
         )
     } else if (a.0, a.1) == (b.0, b.1) {
         format!("{}–{} {} {}", a.2, b.2, month(b.1), b.0)
     } else if a.0 == b.0 {
         format!("{} {}–{} {} {}", a.2, month(a.1), b.2, month(b.1), b.0)
     } else {
-        format!("{} {} {}–{} {} {}", a.2, month(a.1), a.0, b.2, month(b.1), b.0)
+        format!(
+            "{} {} {}–{} {} {}",
+            a.2,
+            month(a.1),
+            a.0,
+            b.2,
+            month(b.1),
+            b.0
+        )
     })
 }
 
@@ -116,14 +133,22 @@ pub(crate) fn tile(key: &str, label: &str, value: String, sub: Option<String>) -
 pub(crate) fn hidden_copies(count: Option<i64>) -> Option<String> {
     Some(match count.filter(|count| *count > 0)? {
         1 => t("1 hidden copy", None, None),
-        count => t("{count} hidden copies", Some(&[("count", number(count))]), None),
+        count => t(
+            "{count} hidden copies",
+            Some(&[("count", number(count))]),
+            None,
+        ),
     })
 }
 
 /// "35% of photos".
 pub(crate) fn of_photos(count: i64, photos: i64) -> Option<String> {
     let percent = share_percent(count, photos)?;
-    Some(t("{percent}% of photos", Some(&[("percent", percent.to_string())]), None))
+    Some(t(
+        "{percent}% of photos",
+        Some(&[("percent", percent.to_string())]),
+        None,
+    ))
 }
 
 /// The figures of an album.
@@ -131,10 +156,16 @@ pub fn shoot_tiles(stats: &ShootStats) -> Vec<StatsTile> {
     let photos = stats.frames.unwrap_or(0);
     let mut tiles = Vec::new();
     if photos > 0 {
-        let bursts = stats.bursts.filter(|bursts| *bursts > 0 && *bursts < photos);
+        let bursts = stats
+            .bursts
+            .filter(|bursts| *bursts > 0 && *bursts < photos);
         let bursts = bursts.map(|bursts| match bursts {
             1 => t("in 1 burst", None, None),
-            _ => t("in {count} bursts", Some(&[("count", number(bursts))]), None),
+            _ => t(
+                "in {count} bursts",
+                Some(&[("count", number(bursts))]),
+                None,
+            ),
         });
         tiles.push(tile(
             "photos",
@@ -178,7 +209,10 @@ fn lightroom_tile(stats: &ShootStats) -> Option<StatsTile> {
         format!("{percent}%"),
         Some(t(
             "{matched} of {compared} keepers",
-            Some(&[("matched", number(found.matched)), ("compared", number(found.compared))]),
+            Some(&[
+                ("matched", number(found.matched)),
+                ("compared", number(found.compared)),
+            ]),
             None,
         )),
     ))
@@ -194,7 +228,11 @@ fn top<T>(items: &[T], count: impl Fn(&T) -> i64) -> (Vec<&T>, usize) {
 }
 
 fn list(title: &str, note: String, rows: Vec<(String, i64)>) -> Option<StatsList> {
-    let most = rows.iter().map(|(_, count)| *count).max().filter(|most| *most > 0)?;
+    let most = rows
+        .iter()
+        .map(|(_, count)| *count)
+        .max()
+        .filter(|most| *most > 0)?;
     Some(StatsList {
         title: t(title, None, None),
         note,
@@ -213,11 +251,21 @@ fn list(title: &str, note: String, rows: Vec<(String, i64)>) -> Option<StatsList
 fn names(title: &str, items: &[StatName]) -> Option<StatsList> {
     let (rows, more) = top(items, |item| item.count);
     let note = if more > 0 {
-        t("{count} more", Some(&[("count", number(more as i64))]), None)
+        t(
+            "{count} more",
+            Some(&[("count", number(more as i64))]),
+            None,
+        )
     } else {
         String::new()
     };
-    list(title, note, rows.iter().map(|item| (item.name.trim().to_string(), item.count)).collect())
+    list(
+        title,
+        note,
+        rows.iter()
+            .map(|item| (item.name.trim().to_string(), item.count))
+            .collect(),
+    )
 }
 
 /// What one setting was put to, and its ends.
@@ -253,8 +301,10 @@ fn ends(low: String, high: &str) -> String {
 /// The cameras by the name of the body, without the serial number some files
 /// add, unless it is what tells two of them apart.
 pub(crate) fn cameras(items: &[StatName]) -> Vec<StatName> {
-    let short: Vec<String> =
-        items.iter().map(|item| crate::inspector::without_serial(item.name.trim())).collect();
+    let short: Vec<String> = items
+        .iter()
+        .map(|item| crate::inspector::without_serial(item.name.trim()))
+        .collect();
     items
         .iter()
         .zip(&short)
@@ -301,7 +351,9 @@ fn focus(stats: &ShootStats) -> Option<StatsList> {
 pub fn lists(stats: &ShootStats) -> Vec<StatsList> {
     let cameras = cameras(&stats.cameras);
     [
-        (cameras.len() > 1).then(|| names("Cameras", &cameras)).flatten(),
+        (cameras.len() > 1)
+            .then(|| names("Cameras", &cameras))
+            .flatten(),
         names("Lenses", &stats.lenses),
         values("Focal length", &stats.focal_lengths, format_focal),
         values("Aperture", &stats.f_numbers, format_aperture),
@@ -316,7 +368,11 @@ pub fn lists(stats: &ShootStats) -> Vec<StatsList> {
 
 /// The subjects somebody or something measured the sharpness of.
 pub(crate) fn measured(stats: &ShootStats) -> i64 {
-    [stats.sharp, stats.soft, stats.blurred].iter().flatten().map(|count| count.max(&0)).sum()
+    [stats.sharp, stats.soft, stats.blurred]
+        .iter()
+        .flatten()
+        .map(|count| count.max(&0))
+        .sum()
 }
 
 /// The sharpness bar: how many subjects are sharp, soft and blurred.
@@ -357,11 +413,17 @@ mod tests {
     use crate::types::{AfCounts, CatalogMatch};
 
     fn name(name: &str, count: i64) -> StatName {
-        StatName { name: name.to_string(), count }
+        StatName {
+            name: name.to_string(),
+            count,
+        }
     }
 
     fn value(value: f64, count: i64) -> StatValue {
-        StatValue { value: Some(value), count }
+        StatValue {
+            value: Some(value),
+            count,
+        }
     }
 
     fn stats() -> ShootStats {
@@ -445,7 +507,11 @@ mod tests {
         let row: Vec<(&str, &str, &str)> = tiles
             .iter()
             .map(|tile| {
-                (tile.label.as_str(), tile.value.as_str(), tile.sub.as_deref().unwrap_or(""))
+                (
+                    tile.label.as_str(),
+                    tile.value.as_str(),
+                    tile.sub.as_deref().unwrap_or(""),
+                )
             })
             .collect();
         assert_eq!(
@@ -464,7 +530,11 @@ mod tests {
     fn lightroom_has_a_figure_only_once_it_was_read() {
         __reset_for_tests();
         let with = |matched, compared| ShootStats {
-            catalog_match: Some(CatalogMatch { matched, compared, percent: None }),
+            catalog_match: Some(CatalogMatch {
+                matched,
+                compared,
+                percent: None,
+            }),
             ..stats()
         };
         assert_eq!(shoot_tiles(&with(0, 0)).len(), 4);
@@ -481,7 +551,14 @@ mod tests {
         let titles: Vec<&str> = lists.iter().map(|list| list.title.as_str()).collect();
         assert_eq!(
             titles,
-            ["Lenses", "Focal length", "Aperture", "Shutter speed", "ISO", "Focus"],
+            [
+                "Lenses",
+                "Focal length",
+                "Aperture",
+                "Shutter speed",
+                "ISO",
+                "Focus"
+            ],
             "one camera is named above, not listed"
         );
         let lenses = named(&lists, "Lenses");
@@ -510,7 +587,10 @@ mod tests {
     fn a_long_list_says_how_many_it_leaves_out() {
         __reset_for_tests();
         let lenses = (1..=6).map(|n| name(&format!("Lens {n}"), n)).collect();
-        let lists = lists(&ShootStats { lenses, ..ShootStats::default() });
+        let lists = lists(&ShootStats {
+            lenses,
+            ..ShootStats::default()
+        });
         assert_eq!(labels(&lists[0]), ["Lens 6", "Lens 5", "Lens 4", "Lens 3"]);
         assert_eq!(lists[0].note, "2 more");
     }
@@ -518,7 +598,10 @@ mod tests {
     #[test]
     fn a_value_everybody_used_has_no_ends() {
         __reset_for_tests();
-        let lists = lists(&ShootStats { isos: vec![value(100.0, 9)], ..ShootStats::default() });
+        let lists = lists(&ShootStats {
+            isos: vec![value(100.0, 9)],
+            ..ShootStats::default()
+        });
         assert_eq!(lists[0].note, "");
     }
 
@@ -549,9 +632,19 @@ mod tests {
             .iter()
             .map(|part| (part.label.as_str(), part.count.as_str(), part.percent))
             .collect();
-        assert_eq!(row, [("Sharp", "3,284", 38), ("Soft", "5,204", 60), ("Blurred", "246", 3)]);
+        assert_eq!(
+            row,
+            [
+                ("Sharp", "3,284", 38),
+                ("Soft", "5,204", 60),
+                ("Blurred", "246", 3)
+            ]
+        );
         assert_eq!(sharpness_note(&stats()), "8,734 subjects");
-        let none = ShootStats { sharp: Some(0), ..ShootStats::default() };
+        let none = ShootStats {
+            sharp: Some(0),
+            ..ShootStats::default()
+        };
         assert!(sharpness(&none).is_empty());
         assert_eq!(sharpness_note(&none), "");
     }

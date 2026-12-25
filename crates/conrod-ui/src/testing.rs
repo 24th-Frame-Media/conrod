@@ -329,16 +329,24 @@ fn a_click_is_not_spent_on_the_keys() {
                 .take_while(|line| line.trim().is_empty() || indent_of(line) >= indent)
                 .map(|line| line.trim())
                 .collect();
-            let area = under.iter().any(|line| line.ends_with("TouchArea {") || line.ends_with("TipArea {"));
+            let area = under
+                .iter()
+                .any(|line| line.ends_with("TouchArea {") || line.ends_with("TipArea {"));
             let acts = under.iter().any(|line| {
-                ["clicked =>", "pointer-event(", "moved =>"].iter().any(|act| line.starts_with(act))
+                ["clicked =>", "pointer-event(", "moved =>"]
+                    .iter()
+                    .any(|act| line.starts_with(act))
             });
             if area && acts && !lets_go {
                 hits.push(format!("{}:{}", path.display(), at + 1));
             }
         }
     }
-    assert!(hits.is_empty(), "takes the first click:\n{}", hits.join("\n"));
+    assert!(
+        hits.is_empty(),
+        "takes the first click:\n{}",
+        hits.join("\n")
+    );
 }
 
 #[test]
@@ -357,17 +365,22 @@ fn the_burst_strip_omits_empty_headings_and_reserves_a_bar_only_for_overflow() {
 
     let app = window();
     app.window().set_size(LogicalSize::new(1440.0, 920.0));
-    app.global::<crate::AppState>().set_page("stacks-demo".into());
+    app.global::<crate::AppState>()
+        .set_page("stacks-demo".into());
     let stacks = app.global::<crate::StacksState>();
     stacks.set_expanded_shown(true);
     let fill = |count: i32| {
         let frames = (1..=count)
-            .map(|id| crate::FilmFrame { id, ..Default::default() })
+            .map(|id| crate::FilmFrame {
+                id,
+                ..Default::default()
+            })
             .collect::<Vec<_>>();
         stacks.set_strip(ModelRc::new(VecModel::from(frames)));
-        app.window().dispatch_event(slint::platform::WindowEvent::PointerMoved {
-            position: LogicalPosition::new(0.0, 0.0),
-        });
+        app.window()
+            .dispatch_event(slint::platform::WindowEvent::PointerMoved {
+                position: LogicalPosition::new(0.0, 0.0),
+            });
     };
     let find = |label: &str| ElementHandle::find_by_accessible_label(&app, label).next();
 
@@ -397,19 +410,32 @@ fn the_burst_strip_omits_empty_headings_and_reserves_a_bar_only_for_overflow() {
     let first = || find("Frame 1").expect("first card").absolute_position().x;
     let at = strip.absolute_position();
     let over = LogicalPosition::new(at.x + 200.0, at.y + 40.0);
-    app.window().dispatch_event(slint::platform::WindowEvent::PointerMoved { position: over });
+    app.window()
+        .dispatch_event(slint::platform::WindowEvent::PointerMoved { position: over });
     let rest = first();
-    app.window().dispatch_event(slint::platform::WindowEvent::PointerScrolled {
-        position: over, delta_x: 0.0, delta_y: -90.0,
-    });
+    app.window()
+        .dispatch_event(slint::platform::WindowEvent::PointerScrolled {
+            position: over,
+            delta_x: 0.0,
+            delta_y: -90.0,
+        });
     assert_eq!(first(), rest, "a vertical wheel leaves the row to the page");
-    app.window().dispatch_event(slint::platform::WindowEvent::PointerScrolled {
-        position: over, delta_x: -90.0, delta_y: 0.0,
-    });
-    assert!((first() - (rest - 90.0)).abs() < 1.0, "a sideways wheel-down moves the row left");
-    app.window().dispatch_event(slint::platform::WindowEvent::PointerScrolled {
-        position: over, delta_x: 90.0, delta_y: 0.0,
-    });
+    app.window()
+        .dispatch_event(slint::platform::WindowEvent::PointerScrolled {
+            position: over,
+            delta_x: -90.0,
+            delta_y: 0.0,
+        });
+    assert!(
+        (first() - (rest - 90.0)).abs() < 1.0,
+        "a sideways wheel-down moves the row left"
+    );
+    app.window()
+        .dispatch_event(slint::platform::WindowEvent::PointerScrolled {
+            position: over,
+            delta_x: 90.0,
+            delta_y: 0.0,
+        });
     assert!((first() - rest).abs() < 1.0, "and back the other way");
 }
 
@@ -421,7 +447,8 @@ fn the_burst_strip_omits_empty_headings_and_reserves_a_bar_only_for_overflow() {
 fn the_splash_starts_under_the_title_strip() {
     use i_slint_backend_testing::{AccessibleRole, ElementHandle};
     let app = window();
-    app.window().set_size(slint::LogicalSize::new(1440.0, 920.0));
+    app.window()
+        .set_size(slint::LogicalSize::new(1440.0, 920.0));
     app.window()
         .dispatch_event(slint::platform::WindowEvent::PointerMoved {
             position: slint::LogicalPosition::new(0.0, 0.0),
@@ -431,7 +458,11 @@ fn the_splash_starts_under_the_title_strip() {
         .expect("the splash is up");
     let at = splash.absolute_position();
     let size = splash.size();
-    assert!((at.y - 40.0).abs() < 0.5, "the splash starts below the strip: y {}", at.y);
+    assert!(
+        (at.y - 40.0).abs() < 0.5,
+        "the splash starts below the strip: y {}",
+        at.y
+    );
     assert!(
         (size.height - 880.0).abs() < 0.5,
         "the splash covers the stage, not the strip: h {}",

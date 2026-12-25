@@ -46,7 +46,9 @@ pub fn folder_photos(d: &Desktop, a: &FolderArgs) -> Result<Value> {
     let fresh: HashSet<&PathBuf> = plan.fresh.iter().collect();
     let mut folders: BTreeMap<String, Vec<Value>> = BTreeMap::new();
     for path in &found {
-        let folder = path.parent().map_or_else(String::new, |dir| within(&root, dir));
+        let folder = path
+            .parent()
+            .map_or_else(String::new, |dir| within(&root, dir));
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         folders
             .entry(folder)
@@ -105,7 +107,10 @@ pub fn import_places(d: &Desktop) -> Result<Value> {
 }
 
 fn named(dir: &Path) -> String {
-    dir.file_name().unwrap_or(dir.as_os_str()).to_string_lossy().into_owned()
+    dir.file_name()
+        .unwrap_or(dir.as_os_str())
+        .to_string_lossy()
+        .into_owned()
 }
 
 /// The folders right inside `dir` by name, without the hidden ones.
@@ -213,7 +218,10 @@ mod tests {
         let found = lib.run("folder_photos", json!({ "root": folder })).unwrap();
         assert_eq!((&found["photos"], &found["fresh"]), (&json!(3), &json!(2)));
         let again = scan(json!(["exports/a.jpg"])).unwrap();
-        assert_eq!((&again["jobId"], &again["added"]), (&first["jobId"], &json!(1)));
+        assert_eq!(
+            (&again["jobId"], &again["added"]),
+            (&first["jobId"], &json!(1))
+        );
         assert!(scan(json!(["a.jpg", "b.jpg", "exports/a.jpg"])).is_err());
     }
 
@@ -244,13 +252,19 @@ mod tests {
             .map(|place| place["name"].as_str().unwrap())
             .collect();
         assert_eq!(names, ["friday", "saturday"], "the album itself is not one");
-        assert_eq!(places["places"][0]["within"], json!(event.to_string_lossy()));
+        assert_eq!(
+            places["places"][0]["within"],
+            json!(event.to_string_lossy())
+        );
         assert_eq!(
             places["places"][0]["path"],
             json!(event.join("friday").to_string_lossy())
         );
         // An album whose drive is not there offers nothing and fails nothing.
-        lib.sql("UPDATE jobs SET root='/gone/event/sunday' WHERE id=?", [lib.job]);
+        lib.sql(
+            "UPDATE jobs SET root='/gone/event/sunday' WHERE id=?",
+            [lib.job],
+        );
         let places = lib.run("import_places", json!({})).unwrap();
         assert_eq!(places, json!({ "places": [] }));
     }

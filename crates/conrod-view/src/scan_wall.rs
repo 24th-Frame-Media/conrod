@@ -35,7 +35,13 @@ impl Grid {
     /// The grid that fills `width` x `height` with tiles near their natural
     /// shape and an easy size.
     pub fn fitting(width: f64, height: f64) -> Grid {
-        let mut best = (f64::INFINITY, Grid { columns: 1, rows: 1 });
+        let mut best = (
+            f64::INFINITY,
+            Grid {
+                columns: 1,
+                rows: 1,
+            },
+        );
         for columns in 1..=10_usize {
             let across = columns as f64;
             let tile = (width - GAP * (across - 1.0)) / across;
@@ -435,13 +441,7 @@ fn percent(share: f64) -> String {
 }
 
 fn sure(share: Option<f64>) -> Option<String> {
-    share.map(|share| {
-        t(
-            "{percent} sure",
-            Some(&[("percent", percent(share))]),
-            None,
-        )
-    })
+    share.map(|share| t("{percent} sure", Some(&[("percent", percent(share))]), None))
 }
 
 fn capitalised(word: &str) -> String {
@@ -490,9 +490,11 @@ pub fn words(item: &Item) -> Words {
             (Some(number), plate) => {
                 out.title = number.clone();
                 out.lines.extend(sure(item.number_conf));
-                out.lines.extend(plate.as_ref().map(|plate| {
-                    t("Plate {plate}", Some(&[("plate", plate.clone())]), None)
-                }));
+                out.lines.extend(
+                    plate
+                        .as_ref()
+                        .map(|plate| t("Plate {plate}", Some(&[("plate", plate.clone())]), None)),
+                );
             }
             (None, Some(plate)) => {
                 out.title = plate.clone();
@@ -528,7 +530,11 @@ pub fn words(item: &Item) -> Words {
             out.title = if out.quiet {
                 t("Not recognised", None, None)
             } else {
-                [number, name].into_iter().flatten().collect::<Vec<_>>().join(" ")
+                [number, name]
+                    .into_iter()
+                    .flatten()
+                    .collect::<Vec<_>>()
+                    .join(" ")
             };
             // The description names the colour and the team where it is there.
             out.lines = match described {
@@ -606,7 +612,11 @@ fn question(worker: &PipelineWorker) -> Option<Question> {
 
 /// "4 s", "2 min": it stands beside a question and moves once a second.
 fn whole_seconds(ms: f64) -> String {
-    let seconds = if ms.is_finite() { (ms.max(0.0) / 1000.0) as i64 } else { 0 };
+    let seconds = if ms.is_finite() {
+        (ms.max(0.0) / 1000.0) as i64
+    } else {
+        0
+    };
     if seconds < 120 {
         format!("{seconds} s")
     } else {
@@ -654,7 +664,11 @@ pub fn close_up(box_: [f64; 4], photo: f64, frame: f64, least: f64) -> Part {
 pub fn subject_words(subject: &Subject) -> String {
     let name = subject.cls.as_deref().map(capitalised).unwrap_or_default();
     let name = if name.is_empty() {
-        t(if subject.person { "Person" } else { "Vehicle" }, None, None)
+        t(
+            if subject.person { "Person" } else { "Vehicle" },
+            None,
+            None,
+        )
     } else {
         t(&name, None, None)
     };
@@ -692,8 +706,12 @@ mod tests {
         assert_eq!(grid(604.0, 777.0), (2, 3), "900");
         assert_eq!(grid(300.0, 120.0), (1, 1));
         assert_eq!(grid(0.0, 0.0), (1, 1), "before the first layout");
-        for (width, height) in [(1964.0, 1317.0), (844.0, 777.0), (604.0, 777.0), (3244.0, 2037.0)]
-        {
+        for (width, height) in [
+            (1964.0, 1317.0),
+            (844.0, 777.0),
+            (604.0, 777.0),
+            (3244.0, 2037.0),
+        ] {
             let grid = Grid::fitting(width, height);
             let tall = (height - GAP * (grid.rows as f64 - 1.0)) / grid.rows as f64;
             let wide = (width - GAP * (grid.columns as f64 - 1.0)) / grid.columns as f64;
@@ -737,7 +755,10 @@ mod tests {
         }
         assert_eq!(ring.working(&[moment(10)], 0), [(0, moment(10))]);
         assert_eq!(ring.question(moment(10)), Some(0));
-        assert!(ring.working(&[moment(10)], 500).is_empty(), "it has its tile");
+        assert!(
+            ring.working(&[moment(10)], 500).is_empty(),
+            "it has its tile"
+        );
         // The next question does not take the tile an answer is on its way to.
         assert_eq!(ring.working(&[moment(11)], 1_000), [(1, moment(11))]);
         assert_eq!(ring.question(moment(10)), None);
@@ -804,16 +825,29 @@ mod tests {
             0.87,
         );
         // In a corner, and too small to be cut out any closer.
-        near(close_up([0.0, 0.0, 0.02, 0.02], 1.5, 1.5, 0.25), 0.0, 0.0, 0.25, 0.25);
+        near(
+            close_up([0.0, 0.0, 0.02, 0.02], 1.5, 1.5, 0.25),
+            0.0,
+            0.0,
+            0.25,
+            0.25,
+        );
         // A subject as large as the photo is the whole photo.
-        near(close_up([0.0, 0.0, 1.0, 1.0], 1.5, 1.5, 0.25), 0.0, 0.0, 1.0, 1.0);
+        near(
+            close_up([0.0, 0.0, 1.0, 1.0], 1.5, 1.5, 0.25),
+            0.0,
+            0.0,
+            1.0,
+            1.0,
+        );
         // An upright photo of a wide car: the frame's sides show no more of it.
         let part = close_up([0.0, 0.4, 1.0, 0.6], 0.667, 1.5, 0.25);
         assert!(part.w <= 1.0 && part.h <= 1.0 && part.x == 0.0, "{part:?}");
     }
 
     fn item(value: serde_json::Value) -> Item {
-        let mut all = json!({"seq": 1_000_001, "imageId": 7, "file": "a.CR3", "thumbPath": "t.jpg"});
+        let mut all =
+            json!({"seq": 1_000_001, "imageId": 7, "file": "a.CR3", "thumbPath": "t.jpg"});
         all.as_object_mut()
             .unwrap()
             .extend(value.as_object().unwrap().clone());
@@ -822,8 +856,10 @@ mod tests {
 
     #[test]
     fn a_photo_says_its_verdict_and_what_is_on_it() {
-        let photo = item(json!({"kind": "photo", "stars": 4, "verdict": "sharp", "panning": true,
-            "subjects": [{"id": 3, "cls": "car", "person": false, "conf": 0.9, "box": [0.1, 0.2, 0.5, 0.6]}]}));
+        let photo = item(
+            json!({"kind": "photo", "stars": 4, "verdict": "sharp", "panning": true,
+            "subjects": [{"id": 3, "cls": "car", "person": false, "conf": 0.9, "box": [0.1, 0.2, 0.5, 0.6]}]}),
+        );
         assert_eq!(photo.key(), super::tests::photo(7));
         assert_eq!(photo.subjects[0].box_, Some([0.1, 0.2, 0.5, 0.6]));
         assert_eq!(subject_words(&photo.subjects[0]), "Car 90%");
@@ -831,8 +867,13 @@ mod tests {
         assert_eq!((said.corner.as_str(), said.stars), ("Sharp pan", 4));
         assert_eq!(said.title, "");
         assert_eq!(said.spoken(&photo.file), "a.CR3, Sharp pan, 4 stars");
-        let empty = words(&item(json!({"kind": "photo", "stars": null, "verdict": null})));
-        assert_eq!((empty.title.as_str(), empty.quiet, empty.stars), ("No vehicles or people", true, 0));
+        let empty = words(&item(
+            json!({"kind": "photo", "stars": null, "verdict": null}),
+        ));
+        assert_eq!(
+            (empty.title.as_str(), empty.quiet, empty.stars),
+            ("No vehicles or people", true, 0)
+        );
     }
 
     #[test]
@@ -843,7 +884,10 @@ mod tests {
         assert_eq!(both.lines, ["91% sure", "Plate ABC123"]);
         assert_eq!(both.corner, "Number");
         let plate = words(&item(json!({"kind": "number", "id": 3, "plate": "ABC123"})));
-        assert_eq!((plate.title.as_str(), plate.corner.as_str()), ("ABC123", "Plate"));
+        assert_eq!(
+            (plate.title.as_str(), plate.corner.as_str()),
+            ("ABC123", "Plate")
+        );
         let none = words(&item(json!({"kind": "number", "id": 3})));
         assert!(none.quiet);
         assert_eq!(none.title, "No number");
@@ -856,20 +900,29 @@ mod tests {
         assert_eq!(judged.bars.len(), 2);
         assert_eq!(judged.bars[0].percent, "82%");
         assert!(judged.bars[0].strong && !judged.bars[1].strong);
-        assert_eq!(words(&item(json!({"kind": "moment"}))).title, "Nothing special");
+        assert_eq!(
+            words(&item(json!({"kind": "moment"}))).title,
+            "Nothing special"
+        );
     }
 
     #[test]
     fn a_name_leaves_out_what_was_not_read() {
-        let named = words(&item(json!({"kind": "name", "id": 3, "title": "Ford Falcon",
-            "description": "A red touring car", "colour": "red", "number": "7", "team": null})));
+        let named = words(&item(
+            json!({"kind": "name", "id": 3, "title": "Ford Falcon",
+            "description": "A red touring car", "colour": "red", "number": "7", "team": null}),
+        ));
         assert_eq!(named.title, "#7 Ford Falcon");
         assert_eq!(named.lines, ["A red touring car"]);
-        let seen = words(&item(json!({"kind": "name", "id": 3, "description": "A rider on a horse"})));
+        let seen = words(&item(
+            json!({"kind": "name", "id": 3, "description": "A rider on a horse"}),
+        ));
         assert_eq!(seen.title, "A rider on a horse");
         assert!(seen.lines.is_empty() && !seen.quiet);
-        let bare = words(&item(json!({"kind": "name", "id": 3, "title": "Ford Falcon",
-            "colour": "red", "team": "Shell V-Power"})));
+        let bare = words(&item(
+            json!({"kind": "name", "id": 3, "title": "Ford Falcon",
+            "colour": "red", "team": "Shell V-Power"}),
+        ));
         assert_eq!(bare.title, "Ford Falcon");
         assert_eq!(bare.lines, ["Red", "Shell V-Power"]);
         assert!(words(&item(json!({"kind": "name", "id": 3}))).quiet);
@@ -905,9 +958,18 @@ mod tests {
         let all = questions(&progress, None);
         assert_eq!(all.len(), 2);
         assert_eq!(all[0].key, moment(7));
-        assert_eq!((all[0].words.as_str(), all[0].time.as_str()), ("Looking", "4 s"));
+        assert_eq!(
+            (all[0].words.as_str(), all[0].time.as_str()),
+            ("Looking", "4 s")
+        );
         assert_eq!(whole_seconds(130_000.0), "2 min");
-        assert_eq!(all[1].key, Key { kind: Kind::Name, id: 3 });
+        assert_eq!(
+            all[1].key,
+            Key {
+                kind: Kind::Name,
+                id: 3
+            }
+        );
         assert_eq!(questions(&progress, Some(Kind::Name)).len(), 1);
     }
 

@@ -61,7 +61,9 @@ pub fn burst(
 ) -> CardMeta {
     let state = card::burst_state(frames, no_keeper);
     let extra = if no_keeper {
-        Some(no_keeper_reason).filter(|reason| !reason.is_empty()).map(str::to_string)
+        Some(no_keeper_reason)
+            .filter(|reason| !reason.is_empty())
+            .map(str::to_string)
     } else if state == State::None {
         Some(conrod_view::i18n::t("not judged yet", None, None))
     } else {
@@ -117,7 +119,11 @@ mod tests {
         assert_eq!(meta.stars_off.as_str(), "★★");
         assert_eq!(meta.line_lead.as_str(), "08:53:20 ·");
         assert_eq!(meta.line_rest.as_str(), "black · panned, sharp right end");
-        assert_eq!(meta.tip.as_str(), "IMG_1000.CR3", "the file's name is the tip");
+        assert_eq!(
+            meta.tip.as_str(),
+            "IMG_1000.CR3",
+            "the file's name is the tip"
+        );
         assert!(!meta.dim);
     }
 
@@ -159,7 +165,13 @@ mod tests {
 
     #[test]
     fn a_burst_with_no_keeper_dims_rings_every_dot_and_gives_its_reason() {
-        let meta = burst(&common(), &frames("....."), true, "every photo soft", "tip".into());
+        let meta = burst(
+            &common(),
+            &frames("....."),
+            true,
+            "every photo soft",
+            "tip".into(),
+        );
         assert_eq!(meta.state.as_str(), "no-keeper");
         assert_eq!(meta.state_text.as_str(), "No keeper");
         assert!(meta.dim);

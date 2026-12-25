@@ -124,7 +124,8 @@ fn live() -> Option<Rc<ReviewCtl>> {
 /// The stored burst cell's index (React's `cellIndex(cell)`), or the
 /// default step when no prefs were handed over.
 fn stored_cell(prefs: &Option<Rc<RefCell<Prefs>>>) -> usize {
-    let default = conrod_view::layout::cell_index("bursts", conrod_view::layout::DEFAULT_CELL_BURSTS);
+    let default =
+        conrod_view::layout::cell_index("bursts", conrod_view::layout::DEFAULT_CELL_BURSTS);
     prefs.as_ref().map_or(default, |prefs| {
         conrod_view::layout::cell_index("bursts", prefs.borrow().cell("bursts"))
     })
@@ -275,7 +276,11 @@ fn primary_of(state: &State) -> (Primary, String, String, bool) {
         return (
             Primary::Watch,
             t("Show progress", None, None),
-            t("Conrod is reading this album. See how far it is.", None, None),
+            t(
+                "Conrod is reading this album. See how far it is.",
+                None,
+                None,
+            ),
             true,
         );
     }
@@ -424,7 +429,11 @@ fn step_items(state: &State) -> Vec<ReviewMenuRow> {
         rows.push(item(
             "watch_identify",
             t("Show progress", None, None),
-            t("Conrod is reading this album. See how far it is.", None, None),
+            t(
+                "Conrod is reading this album. See how far it is.",
+                None,
+                None,
+            ),
             "",
             true,
             false,
@@ -471,7 +480,11 @@ fn step_items(state: &State) -> Vec<ReviewMenuRow> {
         rows.push(item(
             "skip_new",
             t("Skip", None, None),
-            t("Reads nothing; what was read so far stays as it is", None, None),
+            t(
+                "Reads nothing; what was read so far stays as it is",
+                None,
+                None,
+            ),
             "",
             true,
             false,
@@ -532,7 +545,9 @@ fn rerun_items(state: &State) -> Vec<ReviewMenuRow> {
         // where its description would be.
         let reason = match stage {
             "identify"
-                if stage_off(state, "ocr") && stage_off(state, "decision") && stage_off(state, "vision") =>
+                if stage_off(state, "ocr")
+                    && stage_off(state, "decision")
+                    && stage_off(state, "vision") =>
             {
                 Some(t("OCR, Decision and Vision are off", None, None))
             }
@@ -681,12 +696,23 @@ fn manage_items(state: &State) -> Vec<ReviewMenuRow> {
         item(
             "shoot_settings",
             t("Shoot type and settings…", None, None),
-            t("Shoot type: {type}", Some(&[("type", t(&profile, None, None))]), None),
+            t(
+                "Shoot type: {type}",
+                Some(&[("type", t(&profile, None, None))]),
+                None,
+            ),
             "",
             true,
             false,
         ),
-        item("rename", t("Rename album…", None, None), "", "", true, false),
+        item(
+            "rename",
+            t("Rename album…", None, None),
+            "",
+            "",
+            true,
+            false,
+        ),
         item(
             "stats",
             t("Album statistics…", None, None),
@@ -700,7 +726,11 @@ fn manage_items(state: &State) -> Vec<ReviewMenuRow> {
         rows.push(item(
             "greycard",
             t("Open in Greycard", None, None),
-            t("The album's folder, to work on its photos there", None, None),
+            t(
+                "The album's folder, to work on its photos there",
+                None,
+                None,
+            ),
             "",
             true,
             false,
@@ -1002,7 +1032,11 @@ impl ReviewCtl {
                     ctl.asking.set(false);
                     ctl.push();
                 }
-                crate::toast(app, &t("That did not work. Try it again.", None, None), true);
+                crate::toast(
+                    app,
+                    &t("That did not work. Try it again.", None, None),
+                    true,
+                );
             },
         );
     }
@@ -1166,7 +1200,10 @@ impl ReviewCtl {
         ui.set_group(state.grouping.clone().into());
         ui.set_order(state.sort.clone().into());
         let ids = |choices: &[(&'static str, String)]| {
-            choices.iter().map(|(id, _)| SharedString::from(*id)).collect()
+            choices
+                .iter()
+                .map(|(id, _)| SharedString::from(*id))
+                .collect()
         };
         let labels = |choices: &[(&'static str, String)]| {
             choices.iter().map(|(_, label)| label.into()).collect()
@@ -1257,11 +1294,7 @@ impl ReviewCtl {
                 let Some(row) = rows.get(cursor.max(0) as usize) else {
                     return;
                 };
-                let (kind, id, checked) = (
-                    row.kind.to_string(),
-                    row.id.to_string(),
-                    row.checked,
-                );
+                let (kind, id, checked) = (row.kind.to_string(), row.id.to_string(), row.checked);
                 if kind == "item" {
                     // The Shoot menu keeps its plate up for the rows that
                     // replace it in place, as its plate handler does.
@@ -1550,11 +1583,7 @@ impl ReviewCtl {
 /// has open is the album on screen, else the engine list's first, as the
 /// mock's Library would open it. `prefs` carries the stored burst cell size,
 /// when the host has a data root to read it from.
-pub fn install(
-    app: &App,
-    engine: Option<Arc<dyn EngineApi>>,
-    prefs: Option<Rc<RefCell<Prefs>>>,
-) {
+pub fn install(app: &App, engine: Option<Arc<dyn EngineApi>>, prefs: Option<Rc<RefCell<Prefs>>>) {
     install_adopting(app, engine, prefs, None);
 }
 
@@ -1573,11 +1602,7 @@ pub fn install_adopting(
     let api = Api::new(engine.clone());
     let jobs = adopt
         .and_then(|adopt| adopt.jobs().map(|jobs| jobs.to_vec()))
-        .or_else(|| {
-            api.jobs()
-                .ok()
-                .and_then(|jobs| jobs.as_array().cloned())
-        })
+        .or_else(|| api.jobs().ok().and_then(|jobs| jobs.as_array().cloned()))
         .unwrap_or_default();
     let job = crate::screens::review_sheets::selected_job(app, &jobs)
         .and_then(|job| serde_json::from_value::<Job>(job).ok());
@@ -1594,7 +1619,15 @@ pub fn install_adopting(
         app.global::<Shell>().set_job(album as i32);
     }
     let exec = Some(Exec::new(engine.clone()));
-    ReviewCtl::new(app, engine, exec, album, job.unwrap_or_default(), settings, prefs);
+    ReviewCtl::new(
+        app,
+        engine,
+        exec,
+        album,
+        job.unwrap_or_default(),
+        settings,
+        prefs,
+    );
 }
 
 /// The Review body moved to another album: its row and what is on its photos,
@@ -1695,11 +1728,12 @@ fn wire(ctl: &Rc<ReviewCtl>) {
     // The grid foot bar's size slider: the same step, through the same path.
     if let Some(app) = ctl.app.upgrade() {
         let weak = ctl.app.clone();
-        app.global::<crate::ReviewBodyState>().on_cell_changed(move |index| {
-            if let Some(app) = weak.upgrade() {
-                app.global::<ReviewTopState>().invoke_cell_changed(index);
-            }
-        });
+        app.global::<crate::ReviewBodyState>()
+            .on_cell_changed(move |index| {
+                if let Some(app) = weak.upgrade() {
+                    app.global::<ReviewTopState>().invoke_cell_changed(index);
+                }
+            });
     }
     {
         let ctl = ctl.clone();
@@ -2026,7 +2060,8 @@ mod tests {
     fn hold_label(app: &App, label: &str, ticks: usize) {
         let (pos, size) = at(app, label).unwrap_or_else(|| panic!("no control named {label}"));
         let position = LogicalPosition::new(pos.x + size.width / 2.0, pos.y + size.height / 2.0);
-        app.window().dispatch_event(WindowEvent::PointerMoved { position });
+        app.window()
+            .dispatch_event(WindowEvent::PointerMoved { position });
         app.window().dispatch_event(WindowEvent::PointerPressed {
             position,
             button: PointerEventButton::Left,
@@ -2131,7 +2166,10 @@ mod tests {
         assert_eq!(identify.hint, "OCR, Decision and Vision are off");
         ctl.state().job.identify_off = vec!["decision".into()];
         ctl.push();
-        assert!(row_of(&app, "rerun_identify").enabled, "one reader is still on");
+        assert!(
+            row_of(&app, "rerun_identify").enabled,
+            "one reader is still on"
+        );
     }
 
     #[test]
@@ -2215,7 +2253,10 @@ mod tests {
                     if hsize.height <= 0.0 {
                         continue;
                     }
-                    assert!(hsize.height <= 2.0 * line + 0.5, "{theme}: a hint over two lines");
+                    assert!(
+                        hsize.height <= 2.0 * line + 0.5,
+                        "{theme}: a hint over two lines"
+                    );
                     let owner = rows
                         .iter()
                         .find(|row| {
@@ -2297,9 +2338,12 @@ mod tests {
         let ui = app.global::<ReviewTopState>();
         assert_eq!(ui.get_reviewed(), " · Bursts reviewed: 0 of 1");
         let show = |work: &[&str], own: Value| {
-            app.global::<Status>().set_operations(ModelRc::new(VecModel::from(
-                work.iter().map(|key| SharedString::from(*key)).collect::<Vec<_>>(),
-            )));
+            app.global::<Status>()
+                .set_operations(ModelRc::new(VecModel::from(
+                    work.iter()
+                        .map(|key| SharedString::from(*key))
+                        .collect::<Vec<_>>(),
+                )));
             crate::job_board::set_rows(vec![Job {
                 id: 1,
                 label: "Wakefield".into(),
@@ -2322,7 +2366,10 @@ mod tests {
         ui.invoke_primary_clicked();
         assert_eq!(opened.get(), 1);
         // Its settings are saved: another shoot type, and nothing to identify.
-        show(&[], json!({ "workflow_mode": "cull", "scan_profile": "wildlife" }));
+        show(
+            &[],
+            json!({ "workflow_mode": "cull", "scan_profile": "wildlife" }),
+        );
         assert_eq!(ui.get_primary(), "Export");
         assert!(ui.get_primary_enabled());
         assert_eq!(ui.get_steps().row_count(), 2);
@@ -2338,7 +2385,11 @@ mod tests {
         );
         assert_eq!(ui.get_reviewed(), " · Bursts reviewed: 2 of 3");
         counted(2, Tally::default());
-        assert_eq!(ui.get_reviewed(), " · Bursts reviewed: 2 of 3", "another album's");
+        assert_eq!(
+            ui.get_reviewed(),
+            " · Bursts reviewed: 2 of 3",
+            "another album's"
+        );
     }
 
     #[test]
@@ -2375,9 +2426,18 @@ mod tests {
             for label in ["Cancel", "Hold to reset album"] {
                 let (button, bounds) = at(&app, label).expect(label);
                 assert!(bounds.width > 0.0 && bounds.height > 0.0);
-                assert!(button.x > plate.x && button.y > plate.y, "{label} starts inside the plate");
-                assert!(button.x + bounds.width < plate.x + size.width, "{label} fits to the right");
-                assert!(button.y + bounds.height < plate.y + size.height, "{label} fits at the bottom");
+                assert!(
+                    button.x > plate.x && button.y > plate.y,
+                    "{label} starts inside the plate"
+                );
+                assert!(
+                    button.x + bounds.width < plate.x + size.width,
+                    "{label} fits to the right"
+                );
+                assert!(
+                    button.y + bounds.height < plate.y + size.height,
+                    "{label} fits at the bottom"
+                );
             }
         }
     }
@@ -2406,7 +2466,10 @@ mod tests {
         // Releasing early does not confirm the reset.
         hold_label(&app, "Hold to reset album", 20);
         assert_eq!(ui.get_confirm_kind(), "reset_album");
-        assert!(!engine.actions().iter().any(|action| action == "reset_album"));
+        assert!(!engine
+            .actions()
+            .iter()
+            .any(|action| action == "reset_album"));
         assert_eq!(opened_scan.get(), None);
 
         // Holding for the full 1.2 s confirms, clears state, and navigates to Scan.
@@ -2488,7 +2551,11 @@ mod tests {
                 "enter presses the row and closes its menu"
             );
         } else {
-            assert_eq!(ui.get_open_menu().as_str(), "steps", "a {kind} row stays open");
+            assert_eq!(
+                ui.get_open_menu().as_str(),
+                "steps",
+                "a {kind} row stays open"
+            );
             let now = ui.get_step_items().row_data(first as usize).unwrap();
             assert_eq!(now.id.as_str(), id.as_str());
             if kind == "radio" {
@@ -2513,7 +2580,11 @@ mod tests {
         assert_eq!((ui.get_group_index(), ui.get_order_index()), (1, 4));
 
         let kept = ctl.follow(2, None, tally_of(&read_album()));
-        assert_eq!(kept, ("bursts".into(), "car".into()), "no duplicates here, but numbers");
+        assert_eq!(
+            kept,
+            ("bursts".into(), "car".into()),
+            "no duplicates here, but numbers"
+        );
         assert_eq!((ui.get_group_index(), ui.get_order_index()), (0, 4));
         assert_eq!(ui.get_search(), "");
         let kept = ctl.follow(3, None, tally_of(&culling_album()));
@@ -2522,7 +2593,8 @@ mod tests {
 
     #[test]
     fn the_switches_of_the_shoot_menu_survive_a_restart() {
-        let file = std::env::temp_dir().join(format!("conrod-switches-{}.json", std::process::id()));
+        let file =
+            std::env::temp_dir().join(format!("conrod-switches-{}.json", std::process::id()));
         let _ = std::fs::remove_file(&file);
         let start = || {
             let app = window();
@@ -2549,10 +2621,8 @@ mod tests {
 
     #[test]
     fn the_cell_slider_persists_and_reopens_at_the_stored_step() {
-        let file = std::env::temp_dir().join(format!(
-            "conrod-l77-cell-{}.json",
-            std::process::id()
-        ));
+        let file =
+            std::env::temp_dir().join(format!("conrod-l77-cell-{}.json", std::process::id()));
         let _ = std::fs::remove_file(&file);
         let mut prefs = Prefs::load(&file);
         prefs.set_cell("bursts", 420.0);
@@ -2577,5 +2647,4 @@ mod tests {
         );
         let _ = std::fs::remove_file(&file);
     }
-
 }

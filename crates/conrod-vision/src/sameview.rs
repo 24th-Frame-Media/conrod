@@ -299,13 +299,12 @@ fn shift(asked: &Asked, other: &View) -> Option<Shift> {
     // one as its other part.
     let both = |a: (&[Complex<f32>], &[Complex<f32>]), b: (&[Complex<f32>], &[Complex<f32>])| {
         let other_part = Complex::new(0.0f32, 1.0);
-        let product = a
-            .0
-            .iter()
-            .zip(a.1)
-            .zip(b.0.iter().zip(b.1))
-            .map(|((a, by_a), (b, by_b))| a * by_a.conj() + other_part * (b * by_b.conj()))
-            .collect();
+        let product =
+            a.0.iter()
+                .zip(a.1)
+                .zip(b.0.iter().zip(b.1))
+                .map(|((a, by_a), (b, by_b))| a * by_a.conj() + other_part * (b * by_b.conj()))
+                .collect();
         back(product)
     };
     let count_and_products = both((&of.weight, &by.weight), (&of.value, &by.value));
@@ -358,10 +357,7 @@ impl View {
     /// The tile whose corner is at `x`, `y`, if all of it is on the photo.
     fn place(&self, x: isize, y: isize) -> Option<Place> {
         let tile = TILE as isize;
-        (x >= 0
-            && y >= 0
-            && x + tile <= self.width as isize
-            && y + tile <= self.height as isize)
+        (x >= 0 && y >= 0 && x + tile <= self.width as isize && y + tile <= self.height as isize)
             .then_some(Place {
                 x: x as usize,
                 y: y as usize,
@@ -556,7 +552,10 @@ impl Likeness {
             found.push((Some(same), true, false));
         }
         let seen = found.iter().filter(|(seen, ..)| seen.is_some()).count();
-        let same = found.iter().filter(|(seen, ..)| *seen == Some(true)).count();
+        let same = found
+            .iter()
+            .filter(|(seen, ..)| *seen == Some(true))
+            .count();
         if (seen as f32) < SAY * self.tiles.len() as f32 || (same as f32) < AGREES * seen as f32 {
             return;
         }
@@ -641,7 +640,11 @@ mod tests {
                     [30.0 + 0.3 * leaf, 50.0 + 0.5 * leaf, 30.0 + 0.2 * leaf]
                 } else if y < 160 {
                     // A wall of tyres and signs.
-                    let sign = if noise(along, 0, 46) > 120.0 { 200.0 } else { 60.0 };
+                    let sign = if noise(along, 0, 46) > 120.0 {
+                        200.0
+                    } else {
+                        60.0
+                    };
                     [sign, 0.8 * sign, 0.3 * sign + noise(along, y, 9) * 0.3]
                 } else {
                     let grass = noise(along, y, 14) * 0.25;
@@ -662,7 +665,12 @@ mod tests {
     /// The box of a car at `left`, in fractions of the photo.
     fn boxed(left: i64) -> [f64; 4] {
         let left = left as f64;
-        [left / 420.0, 130.0 / 280.0, (left + 110.0) / 420.0, 190.0 / 280.0]
+        [
+            left / 420.0,
+            130.0 / 280.0,
+            (left + 110.0) / 420.0,
+            190.0 / 280.0,
+        ]
     }
 
     fn with_car(at: i64, light: f64, left: i64) -> View {
@@ -717,7 +725,10 @@ mod tests {
         let likeness = asked(&corner(0, 1.0, None), &elsewhere);
         assert_eq!(likeness.used(), 0);
         assert!(!likeness.nothing_new());
-        assert!(!asked(&corner(0, 1.0, None), &[]).nothing_new(), "nothing to go by");
+        assert!(
+            !asked(&corner(0, 1.0, None), &[]).nothing_new(),
+            "nothing to go by"
+        );
     }
 
     #[test]

@@ -138,7 +138,11 @@ fn carry_out(app: &App, install: bool, done: fn(&App, Value)) {
     if app.global::<LightroomState>().get_busy() {
         return;
     }
-    let action = if install { "install_lightroom_plugin" } else { "remove_lightroom_plugin" };
+    let action = if install {
+        "install_lightroom_plugin"
+    } else {
+        "remove_lightroom_plugin"
+    };
     with_exec(|exec| {
         app.global::<LightroomState>().set_busy(true);
         exec.run_or(
@@ -178,7 +182,11 @@ fn install_plugin(app: &App) {
 
 fn remove_plugin(app: &App) {
     carry_out(app, false, |app, _| {
-        crate::toast(app, &words("Plug-in removed from Lightroom Classic."), false);
+        crate::toast(
+            app,
+            &words("Plug-in removed from Lightroom Classic."),
+            false,
+        );
     });
 }
 
@@ -302,7 +310,8 @@ mod tests {
         assert!(at_control(&app, "Get Greycard").is_some());
         // Without Lightroom its name is read only by those who open the fold.
         assert!(at_control(&app, "I use Lightroom Classic").is_none());
-        app.global::<SettingsState>().invoke_fold_section("lightroom".into());
+        app.global::<SettingsState>()
+            .invoke_fold_section("lightroom".into());
         assert!(at_control(&app, "I use Lightroom Classic").is_some());
     }
 

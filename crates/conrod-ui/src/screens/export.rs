@@ -89,7 +89,8 @@ pub fn install(app: &App) -> Rc<ExportCtl> {
         running: RefCell::default(),
     });
     INSTALLED.with(|slot| *slot.borrow_mut() = Some(ctl.clone()));
-    app.global::<ExportState>().set_rows(ModelRc::from(ctl.rows.clone()));
+    app.global::<ExportState>()
+        .set_rows(ModelRc::from(ctl.rows.clone()));
     ExportCtl::wire(&ctl);
     ctl
 }
@@ -136,7 +137,8 @@ impl ExportCtl {
             if let Some(app) = weak.upgrade() {
                 close(&app);
                 app.global::<Shell>().invoke_set_page("settings".into());
-                app.global::<SettingsState>().invoke_pick_section("files".into());
+                app.global::<SettingsState>()
+                    .invoke_pick_section("files".into());
             }
         });
         let weak = ctl.app.clone();
@@ -208,7 +210,12 @@ impl ExportCtl {
                 Ok(serde_json::from_value(engine.call("write_preview", args)?)?)
             },
             land,
-            move |app| land(app, Err(anyhow::anyhow!("the engine failed on this command"))),
+            move |app| {
+                land(
+                    app,
+                    Err(anyhow::anyhow!("the engine failed on this command")),
+                )
+            },
         );
     }
 
@@ -252,19 +259,29 @@ impl ExportCtl {
 
     fn name_views(&self, state: &ExportState) {
         let labels = view_labels(self.preview.borrow().changed, state.get_total() as usize);
-        state.set_view_labels(review_sheets::model(labels.into_iter().map(Into::into).collect()));
+        state.set_view_labels(review_sheets::model(
+            labels.into_iter().map(Into::into).collect(),
+        ));
     }
 
     fn show_readers(&self, app: &App) {
         let saved = settings::current().unwrap_or_default();
         let on = |key: &str| saved.get(key).and_then(Value::as_bool).unwrap_or(false);
-        let readers = readers(&programs::known(), on("greycard_sync"), on("lightroom_bridge"));
-        app.global::<ExportState>().set_readers(review_sheets::model(
-            readers
-                .into_iter()
-                .map(|(name, line)| ExportReader { name: name.into(), line: line.into() })
-                .collect(),
-        ));
+        let readers = readers(
+            &programs::known(),
+            on("greycard_sync"),
+            on("lightroom_bridge"),
+        );
+        app.global::<ExportState>()
+            .set_readers(review_sheets::model(
+                readers
+                    .into_iter()
+                    .map(|(name, line)| ExportReader {
+                        name: name.into(),
+                        line: line.into(),
+                    })
+                    .collect(),
+            ));
     }
 
     /// Write the list for the view that is up.
@@ -274,7 +291,10 @@ impl ExportCtl {
             let shown = preview.shown(View::parse(&state.get_view()));
             write_rows(
                 &self.rows,
-                shown.iter().map(|at| self.row(&preview.photos[*at])).collect(),
+                shown
+                    .iter()
+                    .map(|at| self.row(&preview.photos[*at]))
+                    .collect(),
             );
             *self.shown.borrow_mut() = shown;
         }
@@ -333,7 +353,10 @@ impl ExportCtl {
             |at| {
                 let photo = &preview.photos[shown[at]];
                 let thumb = photo.thumb.as_ref().map(PathBuf::from);
-                thumb.map(|thumb| (Pic::Photo(photo.id), thumb)).into_iter().collect()
+                thumb
+                    .map(|thumb| (Pic::Photo(photo.id), thumb))
+                    .into_iter()
+                    .collect()
             },
             |at, picture| self.picture(at, picture),
             || {
@@ -362,14 +385,19 @@ impl ExportCtl {
         };
         let album = self.job.get();
         if let Some(exec) = self.exec.borrow().as_ref() {
-            exec.call(&app, "write", json!({ "jobId": album }), move |app, reply| match reply {
-                Ok(reply) => {
-                    if let (Some(ctl), Some(task)) = (installed(), reply["task"].as_i64()) {
-                        ctl.running.borrow_mut().push(Running { task, album });
+            exec.call(
+                &app,
+                "write",
+                json!({ "jobId": album }),
+                move |app, reply| match reply {
+                    Ok(reply) => {
+                        if let (Some(ctl), Some(task)) = (installed(), reply["task"].as_i64()) {
+                            ctl.running.borrow_mut().push(Running { task, album });
+                        }
                     }
-                }
-                Err(error) => crate::toast(app, &engine_text_str(&error.to_string()), true),
-            });
+                    Err(error) => crate::toast(app, &engine_text_str(&error.to_string()), true),
+                },
+            );
         }
         close(&app);
     }
@@ -407,9 +435,14 @@ fn tell(app: &App, album: i64, task: &Task) {
         }
     }
     if task.state == "done" && programs::known().greycard.ui_found {
-        crate::toast_offer(app, &words, &t("Open in Greycard", None, None), move |app| {
-            programs::open_album(app, album);
-        });
+        crate::toast_offer(
+            app,
+            &words,
+            &t("Open in Greycard", None, None),
+            move |app| {
+                programs::open_album(app, album);
+            },
+        );
     } else {
         crate::toast(app, &words, bad);
     }
@@ -461,7 +494,11 @@ mod tests {
         attach(&ctl, engine.clone(), None);
         app.global::<Shell>().set_sheet_export(true);
         settle_layout(&app);
-        assert_eq!(ctl.round.get(), 1, "the sheet looks as it comes up, and once");
+        assert_eq!(
+            ctl.round.get(),
+            1,
+            "the sheet looks as it comes up, and once"
+        );
         (app, ctl, engine)
     }
 
@@ -483,18 +520,32 @@ mod tests {
         assert!(state.get_can_export(), "nobody has to wait for that");
         assert_eq!(state.get_total(), 64);
         assert!(files(&app).is_empty());
-        for label in ["To write", "All 64", "Change what is written", "Cancel", "Export", "Close"] {
+        for label in [
+            "To write",
+            "All 64",
+            "Change what is written",
+            "Cancel",
+            "Export",
+            "Close",
+        ] {
             assert!(at(&app, label), "no control named {label}");
         }
 
         ctl.landed(&app, true, said(&engine, true));
         assert!(!state.get_checking());
         let changes = files(&app);
-        assert_eq!(state.get_action(), format!("Export {} files", changes.len()));
+        assert_eq!(
+            state.get_action(),
+            format!("Export {} files", changes.len())
+        );
         assert!(at(&app, &format!("To write {}", changes.len())));
         assert!(!changes.is_empty() && changes.len() < 64);
         assert!(state.get_rows().iter().all(|row| row.changes));
-        assert!(state.get_lede().starts_with("Challenge Bathurst · "), "{}", state.get_lede());
+        assert!(
+            state.get_lede().starts_with("Challenge Bathurst · "),
+            "{}",
+            state.get_lede()
+        );
 
         // A quick answer that comes late does not take that back.
         ctl.landed(&app, false, said(&engine, false));
@@ -527,7 +578,9 @@ mod tests {
     #[test]
     fn an_album_that_is_written_has_nothing_to_export() {
         let (app, ctl, engine) = sheet();
-        engine.call("write", json!({ "jobId": 1 })).expect("the mock writes");
+        engine
+            .call("write", json!({ "jobId": 1 }))
+            .expect("the mock writes");
         ctl.landed(&app, true, said(&engine, true));
         let state = app.global::<ExportState>();
         assert!(!state.get_can_export());
@@ -604,22 +657,31 @@ mod tests {
         let shell = app.global::<Shell>();
         shell.set_job(1);
         shell.set_albums(review_sheets::model(vec![
-            crate::AlbumRow { id: 1, label: "Bathurst".into(), ..Default::default() },
-            crate::AlbumRow { id: 2, label: "Island".into(), ..Default::default() },
+            crate::AlbumRow {
+                id: 1,
+                label: "Bathurst".into(),
+                ..Default::default()
+            },
+            crate::AlbumRow {
+                id: 2,
+                label: "Island".into(),
+                ..Default::default()
+            },
         ]));
         let tasks = |rows: Vec<(i32, &str, &str, &str)>| {
-            app.global::<crate::Status>().set_tasks(review_sheets::model(
-                rows.into_iter()
-                    .map(|(id, state, detail, error)| crate::Task {
-                        id,
-                        state: state.into(),
-                        detail: detail.into(),
-                        error: error.into(),
-                        eta: -1.0,
-                        ..Default::default()
-                    })
-                    .collect(),
-            ));
+            app.global::<crate::Status>()
+                .set_tasks(review_sheets::model(
+                    rows.into_iter()
+                        .map(|(id, state, detail, error)| crate::Task {
+                            id,
+                            state: state.into(),
+                            detail: detail.into(),
+                            error: error.into(),
+                            eta: -1.0,
+                            ..Default::default()
+                        })
+                        .collect(),
+                ));
         };
         let notes = || -> Vec<(String, bool, String)> {
             let notes = shell.get_toasts();
@@ -638,21 +700,34 @@ mod tests {
         // The status has not heard of them yet, then they run.
         tasks(vec![(3, "done", "", "")]);
         settle(&app);
-        tasks(vec![(7, "running", "", ""), (8, "running", "", ""), (9, "running", "", "")]);
+        tasks(vec![
+            (7, "running", "", ""),
+            (8, "running", "", ""),
+            (9, "running", "", ""),
+        ]);
         settle(&app);
         assert!(notes().is_empty());
         assert_eq!(ctl.running.borrow().len(), 3);
 
         tasks(vec![
             (7, "done", "3 of 64 files written", ""),
-            (8, "failed", "0 of 9 files written", "/p/a.CR3: Permission denied (os error 13)"),
+            (
+                8,
+                "failed",
+                "0 of 9 files written",
+                "/p/a.CR3: Permission denied (os error 13)",
+            ),
             (9, "running", "", ""),
         ]);
         settle(&app);
         assert_eq!(
             notes(),
             [
-                ("3 files written".to_string(), false, "Open in Greycard".to_string()),
+                (
+                    "3 files written".to_string(),
+                    false,
+                    "Open in Greycard".to_string()
+                ),
                 (
                     "Island: 0 files written, one could not be: Permission denied".to_string(),
                     true,
@@ -675,7 +750,8 @@ mod tests {
         let (app, _ctl, _) = sheet();
         let asked = Rc::new(RefCell::new(String::new()));
         let page = asked.clone();
-        app.global::<Shell>().on_set_page(move |id| *page.borrow_mut() = id.to_string());
+        app.global::<Shell>()
+            .on_set_page(move |id| *page.borrow_mut() = id.to_string());
         app.global::<ExportState>().invoke_settings_asked();
         assert_eq!(*asked.borrow(), "settings");
         assert!(!app.global::<Shell>().get_sheet_export());

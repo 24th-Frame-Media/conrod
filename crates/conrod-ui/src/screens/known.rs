@@ -168,7 +168,12 @@ impl KnownCtl {
         state.set_some_ticked(ticked > 0);
         // A row stays while the same cars stand in the same order: saving one
         // cell must not take the next one from under the keys.
-        state.set_rows(kept_by(state.get_rows(), rows, |row| row.plate.clone(), |_, _| {}));
+        state.set_rows(kept_by(
+            state.get_rows(),
+            rows,
+            |row| row.plate.clone(),
+            |_, _| {},
+        ));
         state.set_total(total as i32);
         state.set_count_line(catalog::count_line(shown.len(), total).into());
         state.set_selected(page.selected.len() as i32);
@@ -258,7 +263,11 @@ impl KnownCtl {
         {
             let mut page = self.page.borrow_mut();
             let was = old.as_deref().unwrap_or(&vehicle.plate);
-            match page.rows.iter().position(|row| catalog::same_plate(&row.plate, was)) {
+            match page
+                .rows
+                .iter()
+                .position(|row| catalog::same_plate(&row.plate, was))
+            {
                 Some(at) => page.rows[at] = vehicle.clone(),
                 None => catalog::insert(&mut page.rows, vehicle.clone()),
             }
@@ -277,7 +286,9 @@ impl KnownCtl {
         }
         if let Some(exec) = &self.exec {
             let payload = vehicle.to_json(old.as_deref());
-            exec.call(&app, "save_known", payload, |app, reply| settled(app, &reply));
+            exec.call(&app, "save_known", payload, |app, reply| {
+                settled(app, &reply)
+            });
         }
     }
 
@@ -286,7 +297,9 @@ impl KnownCtl {
         let removed: Vec<KnownVehicle> = {
             let mut page = self.page.borrow_mut();
             let (removed, kept) = std::mem::take(&mut page.rows).into_iter().partition(|row| {
-                plates.iter().any(|plate| catalog::same_plate(&row.plate, plate))
+                plates
+                    .iter()
+                    .any(|plate| catalog::same_plate(&row.plate, plate))
             });
             page.rows = kept;
             Self::prune(&mut page);
@@ -304,9 +317,9 @@ impl KnownCtl {
         exec.run(
             &app,
             move |engine| {
-                let cars = removed.iter().map(|car| {
-                    engine.call("delete_known", json!({ "plate": car.plate }))
-                });
+                let cars = removed
+                    .iter()
+                    .map(|car| engine.call("delete_known", json!({ "plate": car.plate })));
                 cars.collect::<anyhow::Result<Vec<Value>>>()
             },
             |app, reply| {
@@ -323,8 +336,11 @@ impl KnownCtl {
         {
             let mut page = self.page.borrow_mut();
             let back = vehicles_from(&Value::Array(cars.clone()));
-            page.rows
-                .retain(|row| !back.iter().any(|car| catalog::same_plate(&car.plate, &row.plate)));
+            page.rows.retain(|row| {
+                !back
+                    .iter()
+                    .any(|car| catalog::same_plate(&car.plate, &row.plate))
+            });
             for car in back {
                 catalog::insert(&mut page.rows, car);
             }
@@ -451,7 +467,9 @@ impl KnownCtl {
             // truth and replaces it when it lands.
             let goes = |row: &KnownVehicle| {
                 catalog::same_plate(&row.plate, &target)
-                    || cars.iter().any(|car| catalog::same_plate(&car.plate, &row.plate))
+                    || cars
+                        .iter()
+                        .any(|car| catalog::same_plate(&car.plate, &row.plate))
             };
             let at = page.rows.iter().position(goes).unwrap_or(0);
             page.rows.retain(|row| !goes(row));
@@ -479,7 +497,9 @@ impl KnownCtl {
                 }
                 let mut replaced = replaced.iter();
                 replaced.try_for_each(|plate| {
-                    engine.call("save_known", merged.to_json(Some(plate))).map(drop)
+                    engine
+                        .call("save_known", merged.to_json(Some(plate)))
+                        .map(drop)
                 })
             },
             move |app, reply| {
@@ -631,12 +651,15 @@ impl KnownCtl {
                         .map(|row| row.plate.clone())
                         .collect();
                     let ticked = |page: &Page, plate: &str| {
-                        page.selected.iter().any(|picked| catalog::same_plate(picked, plate))
+                        page.selected
+                            .iter()
+                            .any(|picked| catalog::same_plate(picked, plate))
                     };
                     let all = shown.iter().all(|plate| ticked(&page, plate));
                     for plate in shown {
                         if all {
-                            page.selected.retain(|picked| !catalog::same_plate(picked, &plate));
+                            page.selected
+                                .retain(|picked| !catalog::same_plate(picked, &plate));
                         } else if !ticked(&page, &plate) {
                             page.selected.push(plate);
                         }
@@ -809,15 +832,23 @@ fn settled<T>(app: &App, reply: &anyhow::Result<T>) {
 fn offer_back(app: &App, cars: Vec<Value>) {
     let removed = vehicles_from(&Value::Array(cars.clone()));
     let plates: Vec<&str> = removed.iter().map(|car| car.plate.as_str()).collect();
-    crate::toast_offer(app, &catalog::removed_toast(&plates), &t("Undo", None, None), move |app| {
-        if let Some(ctl) = installed() {
-            ctl.put_back(app, cars);
-        }
-    });
+    crate::toast_offer(
+        app,
+        &catalog::removed_toast(&plates),
+        &t("Undo", None, None),
+        move |app| {
+            if let Some(ctl) = installed() {
+                ctl.put_back(app, cars);
+            }
+        },
+    );
 }
 
 fn written(reply: &Value) -> usize {
-    reply.get("written").and_then(Value::as_u64).unwrap_or_default() as usize
+    reply
+        .get("written")
+        .and_then(Value::as_u64)
+        .unwrap_or_default() as usize
 }
 
 fn model<T: Clone + 'static>(items: Vec<T>) -> ModelRc<T> {
@@ -983,9 +1014,15 @@ mod tests {
         assert_eq!(state.get_count_line(), "6 vehicles");
         assert_eq!(row(&app, "TSM17").make.as_str(), "Ford");
         assert_eq!(row(&app, "TSM17").team.as_str(), "Trackside Motorsport");
-        let plates: Vec<String> =
-            state.get_rows().iter().map(|row| row.plate.to_string()).collect();
-        assert_eq!(plates, ["APX88", "CLB5", "G23911", "NRT7", "PRV23", "TSM17"]);
+        let plates: Vec<String> = state
+            .get_rows()
+            .iter()
+            .map(|row| row.plate.to_string())
+            .collect();
+        assert_eq!(
+            plates,
+            ["APX88", "CLB5", "G23911", "NRT7", "PRV23", "TSM17"]
+        );
         assert!(!row(&app, "APX88").zebra);
         assert!(row(&app, "TSM17").zebra);
     }
@@ -1033,15 +1070,26 @@ mod tests {
         assert_eq!(state.get_selected_line(), "2 selected");
         click_label(&app, "Merge…");
         assert!(state.get_merge_open());
-        assert!(state.get_merge_lede().starts_with("These 2 rows become one vehicle."));
+        assert!(state
+            .get_merge_lede()
+            .starts_with("These 2 rows become one vehicle."));
         let fields = state.get_merge_fields();
         assert_eq!(fields.row_count(), 8);
         let plate = fields.row_data(0).unwrap();
-        assert_eq!((plate.key.as_str(), plate.current.as_str()), ("plate", "TSM17"));
+        assert_eq!(
+            (plate.key.as_str(), plate.current.as_str()),
+            ("plate", "TSM17")
+        );
         assert_eq!(plate.choices.iter().collect::<Vec<_>>(), ["TSM17", "APX88"]);
         let make = fields.row_data(1).unwrap();
-        assert_eq!((make.label.as_str(), make.current.as_str()), ("Make", "Ford"));
-        assert_eq!(make.choices.iter().collect::<Vec<_>>(), ["Ford", "Chevrolet"]);
+        assert_eq!(
+            (make.label.as_str(), make.current.as_str()),
+            ("Make", "Ford")
+        );
+        assert_eq!(
+            make.choices.iter().collect::<Vec<_>>(),
+            ["Ford", "Chevrolet"]
+        );
     }
 
     /// Any number of rows can be one car. What is picked in the dialog is what
@@ -1110,7 +1158,9 @@ mod tests {
         type_words(&app, "tsm17");
         click_label(&app, "Add");
         assert!(state.get_merge_open());
-        assert!(state.get_merge_lede().starts_with("TSM17 is in the list already."));
+        assert!(state
+            .get_merge_lede()
+            .starts_with("TSM17 is in the list already."));
     }
 
     /// `Known.tsx:209-224`: editing a plate onto another row opens the merge
@@ -1122,10 +1172,18 @@ mod tests {
         let state = app.global::<KnownState>();
         state.invoke_cell_committed("TSM17".into(), "plate".into(), "apx88".into());
         assert!(state.get_merge_open());
-        assert!(state.get_merge_lede().starts_with("APX88 is in the list already."));
+        assert!(state
+            .get_merge_lede()
+            .starts_with("APX88 is in the list already."));
         // The plate that was typed is the one that is wanted.
-        assert_eq!(state.get_merge_fields().row_data(0).unwrap().current, "APX88");
-        assert_eq!(state.get_merge_fields().row_data(1).unwrap().current, "Ford");
+        assert_eq!(
+            state.get_merge_fields().row_data(0).unwrap().current,
+            "APX88"
+        );
+        assert_eq!(
+            state.get_merge_fields().row_data(1).unwrap().current,
+            "Ford"
+        );
     }
 
     /// A cell save keeps a race number's letters (`C151`, `103F`): the field
@@ -1148,10 +1206,14 @@ mod tests {
         let app = page(true);
         crate::wire_notes(&app);
         let state = app.global::<KnownState>();
-        assert!(at(&app, "Remove CLB5").is_none(), "only on the row under the pointer");
+        assert!(
+            at(&app, "Remove CLB5").is_none(),
+            "only on the row under the pointer"
+        );
         let before = row(&app, "CLB5");
         let (cell, _) = at(&app, "Make of CLB5").unwrap();
-        app.window().dispatch_event(WindowEvent::PointerMoved { position: cell });
+        app.window()
+            .dispatch_event(WindowEvent::PointerMoved { position: cell });
         let cross =
             i_slint_backend_testing::ElementHandle::find_by_accessible_label(&app, "Remove CLB5")
                 .next()
@@ -1251,8 +1313,14 @@ mod tests {
         click_label(&app, "Make of TSM17");
         type_words(&app, "x");
         click_label(&app, "Model of TSM17");
-        assert!(row(&app, "TSM17").make.contains('x'), "saved as the keys left it");
-        assert!(app.global::<crate::Keys>().get_typing(), "the next field has the keys");
+        assert!(
+            row(&app, "TSM17").make.contains('x'),
+            "saved as the keys left it"
+        );
+        assert!(
+            app.global::<crate::Keys>().get_typing(),
+            "the next field has the keys"
+        );
         type_words(&app, "yz");
         click_label(&app, "Search vehicles");
         assert!(row(&app, "TSM17").model.contains("yz"));
@@ -1265,18 +1333,30 @@ mod tests {
         let app = page(true);
         let state = app.global::<KnownState>();
         let plates = || {
-            state.get_rows().iter().map(|row| row.plate.to_string()).collect::<Vec<_>>()
+            state
+                .get_rows()
+                .iter()
+                .map(|row| row.plate.to_string())
+                .collect::<Vec<_>>()
         };
         click_label(&app, "Plate APX88");
         type_words(&app, "z");
         click_label(&app, "Make of APX88");
         let changed = plates()[0].clone();
         assert!(changed.contains('Z') && changed != "APX88", "{changed}");
-        assert!(app.global::<crate::Keys>().get_typing(), "the next field has the keys");
+        assert!(
+            app.global::<crate::Keys>().get_typing(),
+            "the next field has the keys"
+        );
         let answer = plates().into_iter().rev();
-        installed()
-            .unwrap()
-            .adopt(answer.map(|plate| KnownVehicle { plate, ..Default::default() }).collect());
+        installed().unwrap().adopt(
+            answer
+                .map(|plate| KnownVehicle {
+                    plate,
+                    ..Default::default()
+                })
+                .collect(),
+        );
         assert_eq!(plates()[0], changed);
         state.invoke_cell_committed(changed.as_str().into(), "plate".into(), "ZZ9".into());
         assert_eq!(plates()[0], "ZZ9");
@@ -1290,12 +1370,16 @@ mod tests {
         let app = page(true);
         click_label(&app, "Plate TSM17");
         let control = SharedString::from(Key::Control);
-        app.window().dispatch_event(WindowEvent::KeyPressed { text: control.clone() });
+        app.window().dispatch_event(WindowEvent::KeyPressed {
+            text: control.clone(),
+        });
         type_words(&app, "a");
-        app.window().dispatch_event(WindowEvent::KeyReleased { text: control });
+        app.window()
+            .dispatch_event(WindowEvent::KeyReleased { text: control });
         type_words(&app, "APX88");
         let enter = SharedString::from(Key::Return);
-        app.window().dispatch_event(WindowEvent::KeyPressed { text: enter });
+        app.window()
+            .dispatch_event(WindowEvent::KeyPressed { text: enter });
         settle(&app);
         assert!(app.global::<KnownState>().get_merge_open());
         app.global::<KnownState>().invoke_merge_cancelled();

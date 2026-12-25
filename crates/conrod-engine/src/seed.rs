@@ -150,9 +150,10 @@ fn read_headers(
                     }
                     let n = next.fetch_add(1, Ordering::Relaxed);
                     let Some(row) = todo.get(n) else { break };
-                    if let Some(file) = row["path"].as_str().and_then(|path| {
-                        Path::new(path).file_name().and_then(|name| name.to_str())
-                    }) {
+                    if let Some(file) = row["path"]
+                        .as_str()
+                        .and_then(|path| Path::new(path).file_name().and_then(|name| name.to_str()))
+                    {
                         progress.seed_worker_file(worker, file);
                     }
                     if let Some(update) = read_header(row, sidecars.as_ref()) {

@@ -859,15 +859,13 @@ impl ImportCtl {
         }
         state.set_picking_folder(true);
         let weak = Rc::downgrade(ctl);
-        ctl.pick_timer.borrow().start(
-            slint::TimerMode::SingleShot,
-            Duration::ZERO,
-            move || {
+        ctl.pick_timer
+            .borrow()
+            .start(slint::TimerMode::SingleShot, Duration::ZERO, move || {
                 if let Some(ctl) = weak.upgrade() {
                     ctl.open_folder_picker();
                 }
-            },
-        );
+            });
     }
 
     /// The folder dialog itself, and what its answer does to the draft.
@@ -897,15 +895,13 @@ impl ImportCtl {
         }
         state.set_picking_entries(true);
         let weak = Rc::downgrade(ctl);
-        ctl.pick_timer.borrow().start(
-            slint::TimerMode::SingleShot,
-            Duration::ZERO,
-            move || {
+        ctl.pick_timer
+            .borrow()
+            .start(slint::TimerMode::SingleShot, Duration::ZERO, move || {
                 if let Some(ctl) = weak.upgrade() {
                     ctl.open_entry_picker();
                 }
-            },
-        );
+            });
     }
 
     /// The entry-list dialog itself, and the counting that follows it.
@@ -1002,7 +998,8 @@ impl ImportCtl {
         app.global::<ImportState>().set_last_command("scan".into());
         if let Some(exec) = &self.exec {
             exec.call(&app, "scan", args, |app, reply| {
-                app.global::<ImportState>().set_last_command("scan sent".into());
+                app.global::<ImportState>()
+                    .set_last_command("scan sent".into());
                 if let Some(ctl) = installed() {
                     ctl.started(app, reply);
                 }
@@ -1392,9 +1389,7 @@ mod tests {
     /// the library already.
     fn reply(root: &str, folders: &[(&str, &[&str])], album: Option<&str>) -> Value {
         let names = || folders.iter().flat_map(|(_, names)| names.iter());
-        let photo = |name: &&str| {
-            json!({ "name": name.trim_end_matches('*'), "known": name.ends_with('*') })
-        };
+        let photo = |name: &&str| json!({ "name": name.trim_end_matches('*'), "known": name.ends_with('*') });
         let folders: Vec<Value> = folders
             .iter()
             .map(|(path, names)| {
@@ -1461,7 +1456,11 @@ mod tests {
         assert_eq!(wall.get_state_title(), "Looking for photos…");
         assert_eq!(on_the_wall(&app).0.len(), 0, "the last folder's are gone");
         assert_eq!(state.get_action_label(), "Import photos");
-        assert_eq!(state.get_blocked_reason(), "", "a slow drive holds nobody up");
+        assert_eq!(
+            state.get_blocked_reason(),
+            "",
+            "a slow drive holds nobody up"
+        );
 
         land(&app, &ctl, Err(anyhow::anyhow!("gone")));
         assert_eq!(wall.get_state(), "nothing");
@@ -1513,7 +1512,9 @@ mod tests {
         let state = app.global::<ImportState>();
         let rows = || -> Vec<String> {
             let rows = app.global::<ImportWallState>().get_folders();
-            rows.iter().map(|row| format!("{} {}", row.name, row.photos)).collect()
+            rows.iter()
+                .map(|row| format!("{} {}", row.name, row.photos))
+                .collect()
         };
         assert_eq!(rows(), ["Bathurst 108 5", "card b/100EOS 3"]);
         click_label(&app, "card b/100EOS");
@@ -1524,7 +1525,11 @@ mod tests {
         // The list is one stop for the keys.
         key(&app, Key::UpArrow);
         key(&app, Key::Return);
-        assert_eq!(on_the_wall(&app).0, ["1.CR3", "2.CR3"], "the whole folder again");
+        assert_eq!(
+            on_the_wall(&app).0,
+            ["1.CR3", "2.CR3"],
+            "the whole folder again"
+        );
         assert_eq!(on_the_wall(&app).1.len(), 3);
     }
 
@@ -1536,7 +1541,8 @@ mod tests {
             name: name.into(),
             within: "/photos/2026/12".into(),
         };
-        ctl.wall.set_places(vec![place("Bathurst 108"), place("Bathurst 109")]);
+        ctl.wall
+            .set_places(vec![place("Bathurst 108"), place("Bathurst 109")]);
         settle(&app);
         let rows = || -> Vec<String> {
             let rows = app.global::<ImportWallState>().get_folders();
@@ -1544,7 +1550,11 @@ mod tests {
         };
         assert_eq!(rows(), ["2026/12", "Bathurst 108", "Bathurst 109"]);
         assert_eq!(
-            app.global::<ImportWallState>().get_folders().row_data(1).unwrap().photos,
+            app.global::<ImportWallState>()
+                .get_folders()
+                .row_data(1)
+                .unwrap()
+                .photos,
             "3",
             "the chosen one opens where it stands"
         );
@@ -1552,8 +1562,16 @@ mod tests {
         let state = app.global::<ImportState>();
         assert_eq!(state.get_folder(), "/photos/2026/12/Bathurst 109");
         assert_eq!(state.get_album(), "Bathurst 109");
-        assert_eq!(rows(), ["2026/12", "Bathurst 108", "Bathurst 109"], "nothing moves");
-        let row = app.global::<ImportWallState>().get_folders().row_data(2).unwrap();
+        assert_eq!(
+            rows(),
+            ["2026/12", "Bathurst 108", "Bathurst 109"],
+            "nothing moves"
+        );
+        let row = app
+            .global::<ImportWallState>()
+            .get_folders()
+            .row_data(2)
+            .unwrap();
         assert!(row.current && !row.boxed, "it is being looked into");
     }
 
@@ -1564,11 +1582,18 @@ mod tests {
         assert!(at(&app, "Album name").is_some());
         let some = [("", &["1.CR3*", "2.CR3", "3.CR3*"][..])];
         land(&app, &ctl, Ok(reply(DAY, &some, Some("Bathurst"))));
-        assert!(state.get_joins().starts_with("This folder is the album “Bathurst” already."));
+        assert!(state
+            .get_joins()
+            .starts_with("This folder is the album “Bathurst” already."));
         assert!(at(&app, "Album name").is_none(), "its settings are its own");
-        assert_eq!(on_the_wall(&app).0, ["2.CR3"], "the new ones are shown first");
+        assert_eq!(
+            on_the_wall(&app).0,
+            ["2.CR3"],
+            "the new ones are shown first"
+        );
         assert_eq!(state.get_action_label(), "Import 1 photo");
-        app.global::<ImportWallState>().invoke_filter_picked("all".into());
+        app.global::<ImportWallState>()
+            .invoke_filter_picked("all".into());
         settle(&app);
         assert_eq!(on_the_wall(&app).1, ["1.CR3", "3.CR3"]);
         click_label(&app, "1.CR3");
@@ -1607,12 +1632,18 @@ mod tests {
             }
         };
         wait(&|| tile(0).landed && tile(1).landed && tile(2).failed);
-        assert!(tile(0).picture.size().width < 1000, "no larger than its tile needs");
+        assert!(
+            tile(0).picture.size().width < 1000,
+            "no larger than its tile needs"
+        );
 
         // Enter shows the photo the keys are on; the arrows go on from there.
         click_label(&app, "Look at 1.jpg");
         key(&app, Key::Return);
-        assert_eq!((wall.get_look(), wall.get_look_place().as_str()), (0, "1 / 3"));
+        assert_eq!(
+            (wall.get_look(), wall.get_look_place().as_str()),
+            (0, "1 / 3")
+        );
         wait(&|| wall.get_look_picture().size().width == 1620);
         key(&app, Key::RightArrow);
         assert_eq!(wall.get_look_name(), "2.jpg");
@@ -1621,7 +1652,10 @@ mod tests {
         assert_eq!(on_the_wall(&app).1, ["2.jpg"]);
         key(&app, Key::Escape);
         assert_eq!(wall.get_look(), -1);
-        assert!(app.global::<ImportState>().get_open(), "only the photo went away");
+        assert!(
+            app.global::<ImportState>().get_open(),
+            "only the photo went away"
+        );
         assert_eq!(wall.get_cursor(), 1);
         assert!(tile(0).landed);
         key(&app, Key::Escape);
@@ -1638,13 +1672,22 @@ mod tests {
     #[test]
     fn a_narrow_window_keeps_every_part_of_the_sheet() {
         let (app, _ctl, _) = looked_into(DEEP);
-        assert!(at(&app, "Import card b/100EOS").is_some(), "the folders have a column");
+        assert!(
+            at(&app, "Import card b/100EOS").is_some(),
+            "the folders have a column"
+        );
         app.window().set_size(LogicalSize::new(900.0, 620.0));
         settle(&app);
         assert!(at(&app, "Import card b/100EOS").is_none());
         for label in [
-            "Folder", "Browse…", "Include subfolders", "Select all", "1.CR3",
-            "Album name", "Shoot type", "Cancel",
+            "Folder",
+            "Browse…",
+            "Include subfolders",
+            "Select all",
+            "1.CR3",
+            "Album name",
+            "Shoot type",
+            "Cancel",
         ] {
             let (place, size) = at(&app, label).unwrap_or_else(|| panic!("no {label}"));
             let (right, foot) = (place.x + size.width, place.y + size.height);
@@ -1667,9 +1710,15 @@ mod tests {
         land(&app, &ctl, Ok(reply(DAY, DEEP, None)));
         click_label(&app, "Include subfolders");
         assert!(!state.get_subfolders());
-        assert!(at(&app, "Include subfolders").is_some(), "it stays while the folder is read");
+        assert!(
+            at(&app, "Include subfolders").is_some(),
+            "it stays while the folder is read"
+        );
         land(&app, &ctl, Ok(reply(DAY, THREE, None)));
-        assert!(at(&app, "Include subfolders").is_some(), "it can be turned on again");
+        assert!(
+            at(&app, "Include subfolders").is_some(),
+            "it can be turned on again"
+        );
     }
 
     #[test]
@@ -1935,15 +1984,14 @@ mod tests {
         let (app, stub) = page_engine(None);
         tall(&app);
         let state = app.global::<ImportState>();
-        stand_in_pickers(
-            Some(PathBuf::from("/photos/2026/12/Bathurst 108")),
-            None,
-        );
+        stand_in_pickers(Some(PathBuf::from("/photos/2026/12/Bathurst 108")), None);
         // What the sheet asks of its own accord as it comes up.
         let asked = || -> Vec<String> {
             let calls = stub.calls.lock().unwrap();
             let names = calls.iter().map(|(name, _)| name.clone());
-            names.filter(|name| !["bootstrap", "import_places"].contains(&name.as_str())).collect()
+            names
+                .filter(|name| !["bootstrap", "import_places"].contains(&name.as_str()))
+                .collect()
         };
 
         click_label(&app, "Browse…");
@@ -1957,7 +2005,11 @@ mod tests {
         assert!(!state.get_picking_folder(), "the busy words clear");
         assert_eq!(state.get_folder(), "/photos/2026/12/Bathurst 108");
         assert_eq!(state.get_album(), "Bathurst 108");
-        assert!(asked().is_empty(), "Browse never touches the command pool: {:?}", asked());
+        assert!(
+            asked().is_empty(),
+            "Browse never touches the command pool: {:?}",
+            asked()
+        );
     }
 
     #[test]
@@ -1968,10 +2020,8 @@ mod tests {
         );
         assert_eq!(entry_count_words(&Value::Null), None);
 
-        let list = std::env::temp_dir().join(format!(
-            "conrod-entry-list-{}.csv",
-            std::process::id()
-        ));
+        let list =
+            std::env::temp_dir().join(format!("conrod-entry-list-{}.csv", std::process::id()));
         std::fs::write(&list, "7,Norris\n8,Smith\n").expect("the entry list file");
         let (app, stub) = page_engine(None);
         tall(&app);

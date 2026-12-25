@@ -230,15 +230,18 @@ pub fn install(
                 let saved = Value::Object(sent.clone());
                 return settled(&app, &saved, Some(&sent));
             };
-            exec.call(&app, "save_settings", changes, move |app, result| {
-                match result {
+            exec.call(
+                &app,
+                "save_settings",
+                changes,
+                move |app, result| match result {
                     Ok(saved) => settled(app, &saved, Some(&sent)),
                     Err(error) => {
                         eprintln!("Conrod: saving settings: {error}");
                         crate::toast(app, &format!("Could not save settings: {error}"), true);
                     }
-                }
-            });
+                },
+            );
         });
     }
     {
@@ -1196,10 +1199,18 @@ mod tests {
         let mut other = sample();
         other["burst_gap"] = json!(3.0);
         saved(&app, &other);
-        assert_eq!(state.get_changed_count(), 1, "the edit is still to be saved");
+        assert_eq!(
+            state.get_changed_count(),
+            1,
+            "the edit is still to be saved"
+        );
         assert_eq!(burst_gap(&app), Some((3.0, false)));
         click_on(&app, "Discard");
-        assert_eq!(burst_gap(&app), Some((3.0, false)), "not the one before that save");
+        assert_eq!(
+            burst_gap(&app),
+            Some((3.0, false)),
+            "not the one before that save"
+        );
     }
 
     /// The number in the row, and whether it is marked as changed.
@@ -1253,7 +1264,9 @@ mod tests {
         state.invoke_fold_section("detection-tuning".into());
         let number = |key: &str| {
             let cards = state.get_cards();
-            let mut rows = cards.iter().flat_map(|card| card.rows.iter().collect::<Vec<_>>());
+            let mut rows = cards
+                .iter()
+                .flat_map(|card| card.rows.iter().collect::<Vec<_>>());
             rows.find(|row| row.key == key).unwrap().number
         };
         click_on(&app, "Suggest picks from");
@@ -1306,7 +1319,8 @@ mod tests {
             state.invoke_pick_section(tab.into());
             let columns = || -> Vec<Vec<SharedString>> {
                 let columns = state.get_card_cols2();
-                let ids = |column: SettingsCardCol| column.cards.iter().map(|card| card.id).collect();
+                let ids =
+                    |column: SettingsCardCol| column.cards.iter().map(|card| card.id).collect();
                 columns.iter().map(ids).collect()
             };
             let before = columns();
@@ -1472,14 +1486,24 @@ mod tests {
     fn only_the_tab_whose_values_an_album_has_its_own_of_says_so() {
         let app = page();
         let state = app.global::<SettingsState>();
-        for tab in ["general", "files", "lightroom", "advanced", "photo-reading", "about"] {
+        for tab in [
+            "general",
+            "files",
+            "lightroom",
+            "advanced",
+            "photo-reading",
+            "about",
+        ] {
             state.invoke_pick_section(tab.into());
             settle(&app);
             assert_eq!(state.get_lede(), "", "{tab} draws no lede");
         }
         state.invoke_pick_section("culling".into());
         settle(&app);
-        assert_eq!(state.get_lede(), "Defaults for new imports. Albums keep their own choices.");
+        assert_eq!(
+            state.get_lede(),
+            "Defaults for new imports. Albums keep their own choices."
+        );
         // A search has its own header and no lede either.
         state.invoke_find_a_setting("burst".into());
         settle(&app);

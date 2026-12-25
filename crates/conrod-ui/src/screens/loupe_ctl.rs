@@ -815,7 +815,11 @@ fn thumb_requests(inner: &Inner) -> Vec<(i64, PathBuf, u8)> {
     let end = inner.strip_indices.len().saturating_sub(1) as i32;
     let mut out = Vec::new();
     for index in (first - 6).max(0)..=(last + 6).min(end) {
-        if let Some(row) = inner.strip_indices.get(index as usize).and_then(|&i| inner.frames.get(i)) {
+        if let Some(row) = inner
+            .strip_indices
+            .get(index as usize)
+            .and_then(|&i| inner.frames.get(i))
+        {
             let priority = if index >= first && index <= last {
                 VISIBLE
             } else {
@@ -956,7 +960,8 @@ pub fn feed(app: &App, rows: &[FrameRow], selected: i64, folds: bool) -> bool {
         // The loupe is hidden, but its words, marks and picture were the old
         // album's until now. Clear the picture and name the new selection
         // without decoding: the stage opens it when the loupe is shown.
-        app.global::<LoupeState>().set_picture(slint::Image::default());
+        app.global::<LoupeState>()
+            .set_picture(slint::Image::default());
         show_frame_words(app, &live.shared);
     }
     true
@@ -1092,9 +1097,14 @@ fn strip_window(inner: &Inner) -> std::ops::Range<usize> {
     let starts: Vec<usize> = (0..frames.len())
         .filter(|&i| i == 0 || !inner.folds || frames[i].burst != frames[i - 1].burst)
         .collect();
-    let group = starts.partition_point(|&i| i <= inner.selected).saturating_sub(1);
+    let group = starts
+        .partition_point(|&i| i <= inner.selected)
+        .saturating_sub(1);
     let now = &inner.strip_range;
-    if let (Ok(from), true) = (starts.binary_search(&now.start), now.contains(&inner.selected)) {
+    if let (Ok(from), true) = (
+        starts.binary_search(&now.start),
+        now.contains(&inner.selected),
+    ) {
         let to = starts.partition_point(|&i| i < now.end);
         let whole = now.end == frames.len() || starts.binary_search(&now.end).is_ok();
         let early = from == 0 || group >= from + STRIP_EDGE;
@@ -1124,7 +1134,10 @@ fn strip_cells(inner: &Inner) -> Vec<usize> {
     let mut at = window.start;
     while at < window.end {
         let burst = rows[at].burst;
-        let mates = rows[at..].iter().take_while(|row| row.burst == burst).count();
+        let mates = rows[at..]
+            .iter()
+            .take_while(|row| row.burst == burst)
+            .count();
         let run = at..at + mates;
         if burst.is_none() || run.contains(&inner.selected) {
             cells.extend(run.clone());
@@ -1161,7 +1174,9 @@ fn relayout(inner: &mut Inner, keep_view: bool) {
         },
     );
     let view = inner.strip_view;
-    let selected = cells.partition_point(|&i| i <= inner.selected).saturating_sub(1);
+    let selected = cells
+        .partition_point(|&i| i <= inner.selected)
+        .saturating_sub(1);
     let scroll = if keep_view && same_window && inner.strip.len() == after.len() {
         strip::held(&inner.strip, &after, -inner.strip_x, view, selected as i32)
     } else {
@@ -1181,7 +1196,12 @@ fn splice(model: &VecModel<i32>, wanted: &[i32]) {
     let now: Vec<i32> = model.iter().collect();
     let head = now.iter().zip(wanted).take_while(|(a, b)| a == b).count();
     let (old, new) = (&now[head..], &wanted[head..]);
-    let tail = old.iter().rev().zip(new.iter().rev()).take_while(|(a, b)| a == b).count();
+    let tail = old
+        .iter()
+        .rev()
+        .zip(new.iter().rev())
+        .take_while(|(a, b)| a == b)
+        .count();
     for at in (head..now.len() - tail).rev() {
         model.remove(at);
     }
@@ -1195,8 +1215,14 @@ fn sync_strip_model(app: &App, shared: &Shared, force: bool) {
     let (indices, open, selected, first, count) = {
         let inner = lock(shared);
         let start = inner.strip_range.start;
-        let indices: Vec<i32> = inner.strip_indices.iter().map(|&i| (i - start) as i32).collect();
-        let cell = inner.strip_indices.partition_point(|&i| i <= inner.selected);
+        let indices: Vec<i32> = inner
+            .strip_indices
+            .iter()
+            .map(|&i| (i - start) as i32)
+            .collect();
+        let cell = inner
+            .strip_indices
+            .partition_point(|&i| i <= inner.selected);
         (
             indices,
             inner.open_burst().unwrap_or(0) as i32,
@@ -1417,14 +1443,20 @@ fn look_ahead(app: &App, shared: &Shared, preview: &PreviewService) {
         let inner = lock(shared);
         let way: isize = if inner.forward { 1 } else { -1 };
         let at = |steps: isize| {
-            let row = inner.frames.get(inner.selected.checked_add_signed(steps * way)?)?;
+            let row = inner
+                .frames
+                .get(inner.selected.checked_add_signed(steps * way)?)?;
             let view = decoded_view(&row.view, row.id);
             let name = view.file_name()?.to_string_lossy();
             (name.starts_with("view-") && view.is_file()).then_some(row.id)
         };
         let fits: Vec<i64> = [1, 2, -1, 3, 4].into_iter().filter_map(at).collect();
         let zoomed = inner.past_fit(app.window().scale_factor());
-        let fulls: Vec<i64> = Some(1).filter(|_| zoomed).and_then(at).into_iter().collect();
+        let fulls: Vec<i64> = Some(1)
+            .filter(|_| zoomed)
+            .and_then(at)
+            .into_iter()
+            .collect();
         (fits, fulls)
     };
     preview.prefetch(&fits, &fulls);
@@ -1448,8 +1480,7 @@ pub fn sync_strip_height(app: &App, height: f32) {
     };
     let changed = {
         let mut inner = lock(&live.shared);
-        if (inner.strip_height - height).abs() <= 0.01
-            && (inner.strip_photo - photo).abs() <= 0.01
+        if (inner.strip_height - height).abs() <= 0.01 && (inner.strip_photo - photo).abs() <= 0.01
         {
             false
         } else {
@@ -1590,7 +1621,9 @@ pub(crate) fn frame_warmed(app: &App, id: i64, made: bool) {
     let index = {
         let inner = lock(&live.shared);
         let current = inner.frames.get(inner.selected);
-        current.is_some_and(|row| row.id == id).then_some(inner.selected)
+        current
+            .is_some_and(|row| row.id == id)
+            .then_some(inner.selected)
     };
     match index {
         Some(index) if made => open_frame(app, &live.shared, index, &live.preview),
@@ -1724,7 +1757,9 @@ fn maybe_preset(app: &App, shared: &Shared) {
 fn fail_thumb(app: &App, shared: &Shared, id: i64) {
     let index = {
         let inner = lock(shared);
-        inner.frames[inner.strip_range.clone()].iter().position(|row| row.id == id)
+        inner.frames[inner.strip_range.clone()]
+            .iter()
+            .position(|row| row.id == id)
     };
     let Some(index) = index else { return };
     let model = app.global::<LoupeState>().get_frames();
@@ -1737,15 +1772,21 @@ fn fail_thumb(app: &App, shared: &Shared, id: i64) {
 fn deliver_thumb(app: &App, shared: &Shared, id: i64, picture: &Picture) {
     let (index, pending) = {
         let inner = lock(shared);
-        (inner.frames[inner.strip_range.clone()].iter().position(|row| row.id == id),
-         inner.opening == Some(id) && inner.shown.is_none())
+        (
+            inner.frames[inner.strip_range.clone()]
+                .iter()
+                .position(|row| row.id == id),
+            inner.opening == Some(id) && inner.shown.is_none(),
+        )
     };
     let Some(index) = index else { return };
     let state = app.global::<LoupeState>();
     let model = state.get_frames();
     if let Some(mut row) = model.row_data(index) {
         row.image = picture.to_image();
-        if pending { state.set_picture(row.image.clone()); }
+        if pending {
+            state.set_picture(row.image.clone());
+        }
         model.set_row_data(index, row);
     }
 }
@@ -1853,7 +1894,10 @@ fn install_inner(app: &App, demo_frames: Option<usize>, zoom_preset: Option<&str
     let frames_rows = rows(&library, count);
     let state = app.global::<LoupeState>();
     state.set_strip_first(0);
-    state.set_frames(ModelRc::new(VecModel::from(frame_model(&frames_rows, true))));
+    state.set_frames(ModelRc::new(VecModel::from(frame_model(
+        &frames_rows,
+        true,
+    ))));
     state.set_boxes(ModelRc::new(VecModel::from(Vec::<LoupeBox>::new())));
     state.set_strip_photo(76.0);
     state.set_strip_height(112.0);
@@ -2353,7 +2397,11 @@ fn install_inner(app: &App, demo_frames: Option<usize>, zoom_preset: Option<&str
                 row.id,
                 row.thumb.clone(),
                 px,
-                if i == inner.selected { VISIBLE } else { PREFETCH },
+                if i == inner.selected {
+                    VISIBLE
+                } else {
+                    PREFETCH
+                },
                 0,
             );
         }
@@ -2426,8 +2474,14 @@ mod tests {
                 .collect();
             assert_eq!(words.len(), 1, "one label sits in the cap at {cx},{cy}");
             let (lx, ly) = middle(words[0]);
-            assert!((lx - cx).abs() <= 0.5, "the words are off the cap's middle across: {lx} v {cx}");
-            assert!((ly - cy).abs() <= 0.5, "the words are off the cap's middle down: {ly} v {cy}");
+            assert!(
+                (lx - cx).abs() <= 0.5,
+                "the words are off the cap's middle across: {lx} v {cx}"
+            );
+            assert!(
+                (ly - cy).abs() <= 0.5,
+                "the words are off the cap's middle down: {ly} v {cy}"
+            );
         }
         // A bar toggle's cap sits on the toggle's middle, not at its top.
         let mut capped = 0;
@@ -2442,7 +2496,10 @@ mod tests {
             let Some(cap) = inside else { continue };
             capped += 1;
             let (_, cap_y) = middle(cap);
-            assert!((cap_y - pill_y).abs() <= 0.5, "a cap is off its toggle's middle: {cap_y} v {pill_y}");
+            assert!(
+                (cap_y - pill_y).abs() <= 0.5,
+                "a cap is off its toggle's middle: {cap_y} v {pill_y}"
+            );
         }
         assert!(capped > 0, "the way back to the grid shows its key");
     }
@@ -2468,18 +2525,28 @@ mod tests {
                 .unwrap_or(0.0)
         };
         let wheel = |delta_y: f32| {
-            app.window().dispatch_event(WindowEvent::PointerMoved { position: over });
+            app.window()
+                .dispatch_event(WindowEvent::PointerMoved { position: over });
             app.window().dispatch_event(WindowEvent::PointerScrolled {
-                position: over, delta_x: 0.0, delta_y,
+                position: over,
+                delta_x: 0.0,
+                delta_y,
             });
         };
         // The delta a native page would scroll up on goes first, so there is
         // room to zoom in; the opposite one then zooms back out.
-        let up = if crate::testing::native_content_shift(120.0) > 0.0 { 120.0 } else { -120.0 };
+        let up = if crate::testing::native_content_shift(120.0) > 0.0 {
+            120.0
+        } else {
+            -120.0
+        };
         let start = percent();
         wheel(up);
         let zoomed = percent();
-        assert!(zoomed > start, "the wheel that scrolls a native page up zooms in: {start}% -> {zoomed}%");
+        assert!(
+            zoomed > start,
+            "the wheel that scrolls a native page up zooms in: {start}% -> {zoomed}%"
+        );
         wheel(-up);
         assert!(percent() < zoomed, "the other way zooms out");
     }
@@ -2531,7 +2598,11 @@ mod tests {
                 .dispatch_event(WindowEvent::KeyReleased { text });
         };
         press("l");
-        assert_eq!(labels.get(), 0, "L has no part of its own: O shows the boxes with their labels");
+        assert_eq!(
+            labels.get(),
+            0,
+            "L has no part of its own: O shows the boxes with their labels"
+        );
         press("o");
         assert_eq!(boxes.get(), 1, "O toggles the boxes");
         press("q");
@@ -2606,7 +2677,10 @@ mod tests {
         zoom.resize((1000.0, 700.0));
         let (x, y, w, h) = zoom.rect();
         assert!((w - 1000.0).abs() < 1e-9, "fit fills the width: {w}x{h}");
-        assert!((h - 2000.0 / 3.0).abs() < 1e-9, "fit keeps the shape: {w}x{h}");
+        assert!(
+            (h - 2000.0 / 3.0).abs() < 1e-9,
+            "fit keeps the shape: {w}x{h}"
+        );
         assert!(
             x.abs() < 1e-9 && ((y + h / 2.0) - 350.0).abs() < 1e-9,
             "centred: x={x} y={y} {w}x{h}"
@@ -2677,7 +2751,8 @@ mod tests {
         let at = hide.absolute_position();
         let over = LogicalPosition::new(at.x - 300.0, at.y + 50.0);
         let cell_x = || {
-            app.window().dispatch_event(WindowEvent::PointerMoved { position: over });
+            app.window()
+                .dispatch_event(WindowEvent::PointerMoved { position: over });
             slint::platform::update_timers_and_animations();
             let cells = i_slint_backend_testing::ElementHandle::find_by_element_type_name(
                 &app,
@@ -2703,10 +2778,16 @@ mod tests {
         let before = cell_x();
         wheel(-120.0);
         let down = cell_x();
-        assert!(down < before - 60.0, "wheel-down moves the content left: {before} -> {down}");
+        assert!(
+            down < before - 60.0,
+            "wheel-down moves the content left: {before} -> {down}"
+        );
         wheel(120.0);
         let up = cell_x();
-        assert!((up - before).abs() < 1.0, "wheel-up moves it back: {down} -> {up}, was {before}");
+        assert!(
+            (up - before).abs() < 1.0,
+            "wheel-up moves it back: {down} -> {up}, was {before}"
+        );
     }
 
     #[test]
@@ -2726,13 +2807,20 @@ mod tests {
         assert_eq!(state.get_selected(), 2003);
         assert_eq!(state.get_position(), "Frame 4 of 10 · burst 201 of 400");
         assert_eq!(state.get_strip_first(), 1760);
-        assert_eq!(state.get_frames().row_count(), 650, "24 bursts before, 40 after");
+        assert_eq!(
+            state.get_frames().row_count(),
+            650,
+            "24 bursts before, 40 after"
+        );
         assert!(state.get_strip_head().as_str().starts_with("Burst 201"));
         let cells = |state: &LoupeState<'_>| state.get_strip_indices().iter().collect::<Vec<_>>();
         // The burst on the stage shows its frames, the others the cover their
         // card on the wall has.
         let folded = |bursts: std::ops::Range<i32>| bursts.map(|burst| burst * 10 + 4);
-        let wanted: Vec<i32> = folded(0..24).chain(240..250).chain(folded(25..65)).collect();
+        let wanted: Vec<i32> = folded(0..24)
+            .chain(240..250)
+            .chain(folded(25..65))
+            .collect();
         assert_eq!(cells(&state), wanted);
         assert_eq!(state.get_expanded_burst(), 201);
         assert_eq!(state.get_strip_selected(), 27);
@@ -2740,7 +2828,10 @@ mod tests {
         // Folded bursts sit one plain gap apart, the open one has a gutter.
         let shape = state.get_strip_shape();
         let gap = |cell: i32| {
-            let (a, b) = (state.invoke_strip_place(cell, shape), state.invoke_strip_place(cell + 1, shape));
+            let (a, b) = (
+                state.invoke_strip_place(cell, shape),
+                state.invoke_strip_place(cell + 1, shape),
+            );
             b.x - a.x - a.width
         };
         assert!(gap(3) < 16.0, "no gutter between folded bursts");
@@ -2750,14 +2841,20 @@ mod tests {
         // The next burst opens and this one folds behind the person; the
         // window, and so every other cell, stays.
         focus(&app, Some(album[2010].id));
-        let wanted: Vec<i32> = folded(0..25).chain(250..260).chain(folded(26..65)).collect();
+        let wanted: Vec<i32> = folded(0..25)
+            .chain(250..260)
+            .chain(folded(26..65))
+            .collect();
         assert_eq!(cells(&state), wanted);
         assert_eq!(state.get_strip_first(), 1760);
 
         // Near its end the window is cut anew.
         focus(&app, Some(album[2350].id));
         assert_eq!(state.get_strip_first(), 2110, "burst 236, 24 bursts back");
-        assert_eq!(state.get_frames().row_data(240).unwrap().id, album[2350].id as i32);
+        assert_eq!(
+            state.get_frames().row_data(240).unwrap().id,
+            album[2350].id as i32
+        );
         assert_eq!(state.get_frames().row_count(), 650);
     }
 
@@ -2770,27 +2867,46 @@ mod tests {
         let album = rows(&library, 12);
         assert!(feed(&app, &album, album[6].id, false));
         let state = app.global::<LoupeState>();
-        assert_eq!(state.get_strip_indices().iter().collect::<Vec<_>>(), (0..12).collect::<Vec<_>>());
+        assert_eq!(
+            state.get_strip_indices().iter().collect::<Vec<_>>(),
+            (0..12).collect::<Vec<_>>()
+        );
         assert_eq!(state.get_position(), "Frame 7 of 12");
-        assert!(state.get_frames().iter().all(|row| row.burst_count == 0), "no cell stands for a burst");
+        assert!(
+            state.get_frames().iter().all(|row| row.burst_count == 0),
+            "no cell stands for a burst"
+        );
         // The same photos on a stacked wall are another strip.
         assert!(feed(&app, &album, album[6].id, true));
-        assert_eq!(state.get_strip_indices().iter().collect::<Vec<_>>(), [1, 5, 6, 7, 8, 9, 11]);
+        assert_eq!(
+            state.get_strip_indices().iter().collect::<Vec<_>>(),
+            [1, 5, 6, 7, 8, 9, 11]
+        );
         assert_eq!(state.get_position(), "Frame 2 of 5 · burst 2 of 3");
     }
 
     /// The strip marks a suggested photo only where its burst gave a choice.
     #[test]
     fn a_photo_without_a_burst_is_not_marked_as_the_suggested_one() {
-        let library = Library::new(std::env::temp_dir().join("conrod-loupe-single"), FIRST_ID, 0);
+        let library = Library::new(
+            std::env::temp_dir().join("conrod-loupe-single"),
+            FIRST_ID,
+            0,
+        );
         let mut album = rows(&library, 4);
-        for (row, burst) in album.iter_mut().zip([Some((1, 2)), Some((1, 2)), None, None]) {
+        for (row, burst) in album
+            .iter_mut()
+            .zip([Some((1, 2)), Some((1, 2)), None, None])
+        {
             row.burst = burst;
             row.kept = true;
             row.picked = false;
         }
         album[3].picked = true;
-        let kept: Vec<_> = frame_model(&album, true).iter().map(|row| row.kept).collect();
+        let kept: Vec<_> = frame_model(&album, true)
+            .iter()
+            .map(|row| row.kept)
+            .collect();
         assert_eq!(kept, [true, true, false, true]);
     }
 
@@ -2813,7 +2929,10 @@ mod tests {
         assert!(feed(&app, &album, album[6].id, true));
         assert_eq!(state.get_zoom_percent(), "100%", "still in the zoom");
         assert!(state.get_picked());
-        let cell = state.get_frames().row_data(6 - state.get_strip_first() as usize).unwrap();
+        let cell = state
+            .get_frames()
+            .row_data(6 - state.get_strip_first() as usize)
+            .unwrap();
         assert_eq!((cell.stars, cell.kept), (5, true), "the strip says it too");
         // Another photo opens at the same zoom, and leaving the loupe ends it.
         state.invoke_step_frame(1);
@@ -2824,14 +2943,29 @@ mod tests {
 
     #[test]
     fn a_zoom_stays_on_the_subject_from_photo_to_photo() {
-        let spec = |label: &str, frac| BoxSpec { id: 1, label: label.into(), frac };
-        let near = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).abs() < 1e-6 && (a.1 - b.1).abs() < 1e-6;
-        let car = [spec("car 18", [0.2, 0.4, 0.4, 0.6]), spec("plate", [0.36, 0.48, 0.4, 0.52])];
-        let later = [spec("car 7", [0.0, 0.0, 0.1, 0.1]), spec("car 18", [0.6, 0.3, 0.8, 0.5])];
+        let spec = |label: &str, frac| BoxSpec {
+            id: 1,
+            label: label.into(),
+            frac,
+        };
+        let near =
+            |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).abs() < 1e-6 && (a.1 - b.1).abs() < 1e-6;
+        let car = [
+            spec("car 18", [0.2, 0.4, 0.4, 0.6]),
+            spec("plate", [0.36, 0.48, 0.4, 0.52]),
+        ];
+        let later = [
+            spec("car 7", [0.0, 0.0, 0.1, 0.1]),
+            spec("car 18", [0.6, 0.3, 0.8, 0.5]),
+        ];
 
         let mut zoom = Zoom::new((1000.0, 800.0), (6000.0, 4000.0));
         zoom.rephoto((6000.0, 4000.0), (0.3, 0.5));
-        assert_eq!(zoom.view, View::identity(), "a stage at fit opens the next photo at fit");
+        assert_eq!(
+            zoom.view,
+            View::identity(),
+            "a stage at fit opens the next photo at fit"
+        );
 
         // On the car's nose, at 1:1: the next photo opens on its nose.
         let nose = (0.38, 0.5);
@@ -2841,7 +2975,10 @@ mod tests {
         assert!(near(at, (0.78, 0.4)), "{at:?}");
         zoom.rephoto((3000.0, 2000.0), at);
         assert!(near(zoom.middle(), at));
-        assert!((zoom.view.scale - zoom.scale1to1).abs() < 1e-9, "1:1 of a smaller photo too");
+        assert!(
+            (zoom.view.scale - zoom.scale1to1).abs() < 1e-9,
+            "1:1 of a smaller photo too"
+        );
 
         // Off every subject, or with nothing to follow, the place stays.
         assert_eq!(follow((0.9, 0.9), &car, &later), (0.9, 0.9));
@@ -2859,8 +2996,16 @@ mod tests {
     fn the_fit_picture_is_as_large_as_the_stage_can_show() {
         assert_eq!(fit_px((1840.0, 1220.0), 1.0), 1920);
         assert_eq!(fit_px((1840.0, 1220.0), 2.0), 3840);
-        assert_eq!(fit_px((2560.0, 1000.0), 1.0), 1600, "a wide stage is as tall as it is");
-        assert_eq!(fit_px((600.0, 1100.0), 1.0), 1280, "and a tall one holds an upright photo");
+        assert_eq!(
+            fit_px((2560.0, 1000.0), 1.0),
+            1600,
+            "a wide stage is as tall as it is"
+        );
+        assert_eq!(
+            fit_px((600.0, 1100.0), 1.0),
+            1280,
+            "and a tall one holds an upright photo"
+        );
         assert_eq!(fit_px((5000.0, 4000.0), 2.0), 5120);
     }
 
@@ -2897,12 +3042,20 @@ mod tests {
              and that failure is reported so a later ask retries)"
         );
         std::fs::write(&thumb, b"x").unwrap();
-        assert_eq!(decoded_view(&view, 1004), thumb, "the painted thumbnail serves");
+        assert_eq!(
+            decoded_view(&view, 1004),
+            thumb,
+            "the painted thumbnail serves"
+        );
         // A thumb-named row still upgrades once its view is painted.
         assert_eq!(decoded_view(&thumb, 1004), thumb);
         std::fs::write(&view, b"x").unwrap();
         assert_eq!(decoded_view(&view, 1004), view, "the painted view wins");
-        assert_eq!(decoded_view(&thumb, 1004), view, "and upgrades the thumbnail row");
+        assert_eq!(
+            decoded_view(&thumb, 1004),
+            view,
+            "and upgrades the thumbnail row"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

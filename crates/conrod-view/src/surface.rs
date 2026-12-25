@@ -463,7 +463,10 @@ mod tests {
     fn a_card_that_holds_both_has_nothing_to_warn_about_and_its_memory_is_said_either_way() {
         let settings = both_local_settings();
         let both = concurrency_view(Some(&vram_fits()), Some(&settings));
-        assert_eq!((both.vram.warning.as_str(), both.explanation.as_str()), ("", ""));
+        assert_eq!(
+            (both.vram.warning.as_str(), both.explanation.as_str()),
+            ("", "")
+        );
         assert_eq!(
             both.room,
             "Both models fit at once: your graphics card has 12.0 GB of memory."
@@ -475,7 +478,11 @@ mod tests {
         assert!(one.vram.warning.contains("one of the two models at a time"));
         assert!(one.explanation.contains("take turns"));
         assert_eq!(one.room, "Your graphics card has 8.0 GB of memory.");
-        assert_eq!(concurrency_view(None, Some(&settings)).room, "", "nothing measured yet");
+        assert_eq!(
+            concurrency_view(None, Some(&settings)).room,
+            "",
+            "nothing measured yet"
+        );
     }
 
     #[test]

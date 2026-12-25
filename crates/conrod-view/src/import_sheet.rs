@@ -363,7 +363,10 @@ mod tests {
             title(Folder::Unknown).as_deref(),
             Some("Choose a folder to see its photos")
         );
-        assert_eq!(title(Folder::Counting).as_deref(), Some("Looking for photos…"));
+        assert_eq!(
+            title(Folder::Counting).as_deref(),
+            Some("Looking for photos…")
+        );
         assert_eq!(
             title(Folder::Unread).as_deref(),
             Some("This folder cannot be opened")
@@ -426,10 +429,7 @@ mod tests {
             })),
             None,
         );
-        assert_eq!(
-            policy_sentence(Some(&bare), true),
-            "Picks keepers."
-        );
+        assert_eq!(policy_sentence(Some(&bare), true), "Picks keepers.");
         let wedding = default_summary(Some("wedding"));
         assert!(!policy_sentence(Some(&wedding), true)
             .to_lowercase()

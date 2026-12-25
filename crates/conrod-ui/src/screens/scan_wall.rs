@@ -328,11 +328,16 @@ impl Wall {
         let about = std::mem::take(&mut state.about);
         state.about = from
             .iter()
-            .map(|at| at.and_then(|at| about.get(at).cloned()).unwrap_or(About::Nothing))
+            .map(|at| {
+                at.and_then(|at| about.get(at).cloned())
+                    .unwrap_or(About::Nothing)
+            })
             .collect();
         let old: Vec<ScanTile> = self.tiles.iter().collect();
         for (at, from) in from.iter().enumerate() {
-            let tile = from.and_then(|from| old.get(from).cloned()).unwrap_or_default();
+            let tile = from
+                .and_then(|from| old.get(from).cloned())
+                .unwrap_or_default();
             if at >= old.len() {
                 self.tiles.push(tile);
             } else if *from != Some(at) {
@@ -352,13 +357,7 @@ impl Wall {
 
     /// One look at the run: ask for news, and put up what is ready.
     /// `empty` is what the wall says while the run has brought nothing yet.
-    pub fn tick(
-        &self,
-        app: &App,
-        watch: Watch,
-        progress: &ScanProgress,
-        empty: &'static str,
-    ) {
+    pub fn tick(&self, app: &App, watch: Watch, progress: &ScanProgress, empty: &'static str) {
         self.follow(app, watch);
         self.ask(app);
         self.put_questions(progress, watch.only);
@@ -544,12 +543,10 @@ impl Wall {
         let mut keys = Vec::new();
         for question in &out {
             let has_tile = self.state.borrow().ring.question(question.key).is_some();
-            let ready = has_tile
-                || self.picture(&About::Question(question.clone())).is_some()
-                || {
-                    let mut state = self.state.borrow_mut();
-                    state.asked.entry(question.key).or_insert(now).elapsed() >= LATE
-                };
+            let ready = has_tile || self.picture(&About::Question(question.clone())).is_some() || {
+                let mut state = self.state.borrow_mut();
+                state.asked.entry(question.key).or_insert(now).elapsed() >= LATE
+            };
             if ready {
                 keys.push(question.key);
             }
@@ -655,12 +652,7 @@ impl Wall {
             if !nothing || !state.waiting.is_empty() {
                 state.empty_since = None;
                 String::new()
-            } else if state
-                .empty_since
-                .get_or_insert_with(Instant::now)
-                .elapsed()
-                < EMPTY_AFTER
-            {
+            } else if state.empty_since.get_or_insert_with(Instant::now).elapsed() < EMPTY_AFTER {
                 String::new()
             } else {
                 match only.map_or(empty, none_words) {
@@ -715,7 +707,14 @@ mod tests {
         let page = installed().unwrap();
         let round = page.wall.state.borrow().round;
         let last = items.iter().map(|item| item.seq).max().unwrap_or(0);
-        page.wall.landed(round, Some(Feed { job_id: 3, items, last }));
+        page.wall.landed(
+            round,
+            Some(Feed {
+                job_id: 3,
+                items,
+                last,
+            }),
+        );
         look(app);
     }
 
@@ -734,13 +733,25 @@ mod tests {
         follow(&app, run());
         let number = json!({ "id": 9, "number": "27", "numberConf": 0.94 });
         let moment = json!({ "readings": [{ "label": "Close racing", "p": 0.81 }] });
-        news(&app, vec![item(1, "number", 5, number), item(2, "moment", 6, moment)]);
+        news(
+            &app,
+            vec![item(1, "number", 5, number), item(2, "moment", 6, moment)],
+        );
         let tiles = up(&app);
         assert_eq!(tiles.len(), 2);
-        assert_eq!((tiles[0].title.as_str(), tiles[0].corner.as_str()), ("27", "Number"));
+        assert_eq!(
+            (tiles[0].title.as_str(), tiles[0].corner.as_str()),
+            ("27", "Number")
+        );
         let bar = tiles[1].bars.row_data(0).unwrap();
-        assert_eq!((bar.words.as_str(), bar.percent.as_str(), bar.strong), ("Close racing", "81%", true));
-        assert!(at(&app, "DSC_5.NEF, 27, 94% sure, Number").is_some(), "it can be read out");
+        assert_eq!(
+            (bar.words.as_str(), bar.percent.as_str(), bar.strong),
+            ("Close racing", "81%", true)
+        );
+        assert!(
+            at(&app, "DSC_5.NEF, 27, 94% sure, Number").is_some(),
+            "it can be read out"
+        );
     }
 
     #[test]
@@ -758,7 +769,11 @@ mod tests {
         news(&app, vec![item(900, "photo", 900, json!({}))]);
         let after: Vec<String> = up(&app).iter().map(|tile| tile.file.to_string()).collect();
         let changed: Vec<usize> = (0..tiles).filter(|&at| before[at] != after[at]).collect();
-        assert_eq!(changed.len(), 1, "one tile changes, the rest stay where they are");
+        assert_eq!(
+            changed.len(),
+            1,
+            "one tile changes, the rest stay where they are"
+        );
         assert_eq!(before[changed[0]], "DSC_1.NEF");
         assert_eq!(after[changed[0]], "DSC_900.NEF");
     }
@@ -773,12 +788,18 @@ mod tests {
         let asked = up(&app);
         assert_eq!(asked.len(), 1);
         assert!(asked[0].asking);
-        assert_eq!((asked[0].title.as_str(), asked[0].corner.as_str()), ("Looking", "4 s"));
+        assert_eq!(
+            (asked[0].title.as_str(), asked[0].corner.as_str()),
+            ("Looking", "4 s")
+        );
         progress.pipeline.workers[0].ms_in_step = 9_900.0;
         follow(&app, progress.clone());
         let still = up(&app);
         assert_eq!(still[0].corner, "9 s");
-        assert_eq!(still[0].serial, asked[0].serial, "its seconds do not fade in");
+        assert_eq!(
+            still[0].serial, asked[0].serial,
+            "its seconds do not fade in"
+        );
 
         progress.pipeline.workers.clear();
         follow(&app, progress);
@@ -805,7 +826,14 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         let late = item(1, "photo", 5, json!({}));
-        page.wall.landed(before, Some(Feed { job_id: 3, items: vec![late], last: 1 }));
+        page.wall.landed(
+            before,
+            Some(Feed {
+                job_id: 3,
+                items: vec![late],
+                last: 1,
+            }),
+        );
         look(&app);
         assert!(up(&app).is_empty(), "an answer to the question before");
     }
@@ -816,7 +844,9 @@ mod tests {
         app.global::<crate::Shell>().set_job(7);
         let status = app.global::<crate::Status>();
         status.set_operations(model_of(vec!["Rescanning:7".into()]));
-        status.set_tasks(model_of(vec![crate::job_board::tests::rescan_task(150, 600)]));
+        status.set_tasks(model_of(vec![crate::job_board::tests::rescan_task(
+            150, 600,
+        )]));
         rest(&app, album(7, "Wakefield", "done", 600, 600));
         assert_eq!(engine.sent("scan_feed")["earlier"], false);
     }
@@ -826,9 +856,14 @@ mod tests {
         let (app, _) = page(None, 1700.0);
         follow(&app, run());
         let wall = app.global::<ScanWallState>();
-        assert_eq!(wall.get_empty(), "", "the first results may be on their way");
+        assert_eq!(
+            wall.get_empty(),
+            "",
+            "the first results may be on their way"
+        );
         let page = installed().unwrap();
-        app.global::<crate::ScanRailState>().invoke_pick("identify:ocr".into());
+        app.global::<crate::ScanRailState>()
+            .invoke_pick("identify:ocr".into());
         page.wall.state.borrow_mut().empty_since = Some(Instant::now() - EMPTY_AFTER);
         look(&app);
         assert_eq!(wall.get_empty(), "No number has been read yet.");
@@ -850,8 +885,14 @@ mod tests {
         );
         page.wall.resized(&app, 700.0, 500.0);
         let kept = up(&app);
-        assert!(!kept.is_empty() && (kept.len() as i64) < tiles, "{}", kept.len());
-        assert!(kept.iter().any(|tile| tile.file == format!("DSC_{tiles}.NEF")));
+        assert!(
+            !kept.is_empty() && (kept.len() as i64) < tiles,
+            "{}",
+            kept.len()
+        );
+        assert!(kept
+            .iter()
+            .any(|tile| tile.file == format!("DSC_{tiles}.NEF")));
         assert!(kept.iter().all(|tile| tile.file != "DSC_1.NEF"));
         let asked = engine.all("scan_feed").len();
         page.wall.resized(&app, 1_600.0, 1_200.0);
@@ -923,9 +964,16 @@ mod tests {
         let about = About::Result(Rc::new(item(1, "number", 5, subject)));
         let mut tile = tile_of(&about);
         frame(&mut tile, &about, Pic::Crop(9), &picture(600, 220));
-        assert!(tile.shot.w == 1.0 && !tile.shot.fill, "all of the close-up shows");
+        assert!(
+            tile.shot.w == 1.0 && !tile.shot.fill,
+            "all of the close-up shows"
+        );
         frame(&mut tile, &about, Pic::Photo(5), &picture(420, 280));
-        assert!(tile.shot.w < 0.5 && tile.shot.x > 0.2, "only the subject: {}", tile.shot.w);
+        assert!(
+            tile.shot.w < 0.5 && tile.shot.x > 0.2,
+            "only the subject: {}",
+            tile.shot.w
+        );
     }
 
     #[test]

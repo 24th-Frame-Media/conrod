@@ -426,7 +426,10 @@ mod tests {
         let mut bytes = Vec::new();
         image::RgbImage::from_raw(1200, 800, picture.data.clone())
             .unwrap()
-            .write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Jpeg)
+            .write_to(
+                &mut std::io::Cursor::new(&mut bytes),
+                image::ImageFormat::Jpeg,
+            )
             .unwrap();
         for (px, size) in [(500, (500, 333)), (600, (600, 400)), (100, (100, 67))] {
             let fit = Rgb::decode_jpeg_fit(&bytes, px).unwrap();
@@ -536,7 +539,10 @@ impl Rgb {
         let (width, height) = (usize::from(info.width), usize::from(info.height));
         let long = width.max(height);
         let px = px.max(1);
-        let denominator = [8, 4, 2].into_iter().find(|by| long / by >= px).unwrap_or(1);
+        let denominator = [8, 4, 2]
+            .into_iter()
+            .find(|by| long / by >= px)
+            .unwrap_or(1);
         let image = Rgb::decode_jpeg(bytes, denominator as u16)?;
         let edge = |side: usize| ((side * px) as f64 / long as f64).round().max(1.0) as usize;
         let (w, h) = (edge(width), edge(height));

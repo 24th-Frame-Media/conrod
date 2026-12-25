@@ -261,7 +261,9 @@ pub(crate) fn detections(
         sql = sql.replace("d.embedding,", "NULL AS embedding,");
     }
     let mut stmt = db.prepare(&sql).map_err(err)?;
-    let found = stmt.query_map([job], ReviewDetection::from_row).map_err(err)?;
+    let found = stmt
+        .query_map([job], ReviewDetection::from_row)
+        .map_err(err)?;
     found.collect::<rusqlite::Result<_>>().map_err(err)
 }
 

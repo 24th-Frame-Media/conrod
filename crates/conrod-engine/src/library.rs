@@ -591,7 +591,11 @@ mod tests {
         }
         let out = lib.run("cover", json!({"jobId": lib.job})).unwrap();
         assert_eq!(out["source"], "crop");
-        assert_eq!(out["path"], json!(want[0]), "the big tile is the plain cover");
+        assert_eq!(
+            out["path"],
+            json!(want[0]),
+            "the big tile is the plain cover"
+        );
         assert_eq!(
             out["paths"],
             json!([want[0], want[3], want[4]]),

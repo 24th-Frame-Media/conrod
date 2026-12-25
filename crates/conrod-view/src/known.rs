@@ -183,10 +183,14 @@ pub fn insert(rows: &mut Vec<KnownVehicle>, car: KnownVehicle) {
 /// The registry as it is now, each car where it stood: a row does not move
 /// from under the hand while the page is open. A new one goes in by its plate.
 pub fn in_place(before: &[KnownVehicle], now: Vec<KnownVehicle>) -> Vec<KnownVehicle> {
-    let mut now: BTreeMap<String, KnownVehicle> =
-        now.into_iter().map(|car| (car.plate.to_uppercase(), car)).collect();
-    let mut rows: Vec<KnownVehicle> =
-        before.iter().filter_map(|row| now.remove(&row.plate.to_uppercase())).collect();
+    let mut now: BTreeMap<String, KnownVehicle> = now
+        .into_iter()
+        .map(|car| (car.plate.to_uppercase(), car))
+        .collect();
+    let mut rows: Vec<KnownVehicle> = before
+        .iter()
+        .filter_map(|row| now.remove(&row.plate.to_uppercase()))
+        .collect();
     if rows.is_empty() {
         return now.into_values().collect();
     }
@@ -226,7 +230,10 @@ pub fn merge_seed(cars: &[KnownVehicle]) -> KnownVehicle {
     let mut merged = KnownVehicle::default();
     for key in ALL_FIELDS {
         let mut values = cars.iter().map(|car| car.get(key).trim());
-        merged.set(key, values.find(|value| !value.is_empty()).unwrap_or_default());
+        merged.set(
+            key,
+            values.find(|value| !value.is_empty()).unwrap_or_default(),
+        );
     }
     merged
 }
@@ -292,7 +299,10 @@ pub fn removed_toast(plates: &[&str]) -> String {
         "{n} vehicles removed",
         n,
         Some(&[
-            ("plate", plates.first().copied().unwrap_or_default().to_string()),
+            (
+                "plate",
+                plates.first().copied().unwrap_or_default().to_string(),
+            ),
             ("n", fmt_number(n)),
         ]),
         None,
@@ -301,7 +311,11 @@ pub fn removed_toast(plates: &[&str]) -> String {
 
 /// Where the CSV went.
 pub fn exported_toast(path: &str) -> String {
-    t("Exported to {path}", Some(&[("path", path.to_string())]), None)
+    t(
+        "Exported to {path}",
+        Some(&[("path", path.to_string())]),
+        None,
+    )
 }
 
 /// `Updated plate to {plate}` (`Known.tsx:223`).
@@ -502,9 +516,8 @@ mod tests {
 
     #[test]
     fn a_row_keeps_its_place_and_a_new_one_goes_in_by_its_plate() {
-        let plates = |rows: &[KnownVehicle]| {
-            rows.iter().map(|row| row.plate.clone()).collect::<Vec<_>>()
-        };
+        let plates =
+            |rows: &[KnownVehicle]| rows.iter().map(|row| row.plate.clone()).collect::<Vec<_>>();
         let sorted = in_place(&[], rows());
         assert_eq!(plates(&sorted), ["APX88", "CLB5", "TSM17"]);
         // The first one has just been given another plate.
@@ -515,7 +528,10 @@ mod tests {
         now.push(car("DD4", "", ""));
         let next = in_place(&shown, now);
         assert_eq!(plates(&next), ["DD4", "ZZ1", "CLB5", "TSM17"]);
-        assert_eq!(plates(&in_place(&next, vec![car("clb5", "", "")])), ["clb5"]);
+        assert_eq!(
+            plates(&in_place(&next, vec![car("clb5", "", "")])),
+            ["clb5"]
+        );
     }
 
     /// `Known.tsx:196-201`: adding a plate that already exists finds the row,
@@ -558,7 +574,11 @@ mod tests {
 
     #[test]
     fn a_merge_offers_each_value_once_and_only_where_the_cars_differ() {
-        let cars = [car("2FK1NH", "Ford", "Ranger"), car("2FK1NR", " Ford ", ""), car("2FK", "", "Raptor")];
+        let cars = [
+            car("2FK1NH", "Ford", "Ranger"),
+            car("2FK1NR", " Ford ", ""),
+            car("2FK", "", "Raptor"),
+        ];
         assert_eq!(merge_choices(&cars, "plate"), ["2FK1NH", "2FK1NR", "2FK"]);
         assert_eq!(merge_choices(&cars, "model"), ["Ranger", "Raptor"]);
         assert!(merge_choices(&cars, "make").is_empty());
@@ -585,7 +605,11 @@ mod tests {
 
     #[test]
     fn a_merge_replaces_every_plate_but_its_own() {
-        let cars = [car("TSM17", "Ford", "Mustang"), car("APX88", "Chevrolet", "Camaro"), car("apx88", "", "")];
+        let cars = [
+            car("TSM17", "Ford", "Mustang"),
+            car("APX88", "Chevrolet", "Camaro"),
+            car("apx88", "", ""),
+        ];
         let into = |plate: &str| plan_merge(&cars, &car(plate, "", ""));
         assert_eq!(into("tsm17").target, "TSM17");
         assert_eq!(into("tsm17").replaced, ["APX88"]);
@@ -652,7 +676,10 @@ mod tests {
         assert_eq!(count_line(6, 6), "6 vehicles");
         assert_eq!(count_line(1, 1), "1 vehicle");
         assert_eq!(count_line(3, 6), "3 of 6 vehicles");
-        assert_eq!((selected_line(0), selected_line(2)), (String::new(), "2 selected".into()));
+        assert_eq!(
+            (selected_line(0), selected_line(2)),
+            (String::new(), "2 selected".into())
+        );
         assert_eq!(remove_all_title(), "Remove all known vehicles?");
         assert_eq!(remove_all_action(1), "Remove 1 vehicle");
         assert_eq!(remove_all_action(1234), "Remove 1,234 vehicles");

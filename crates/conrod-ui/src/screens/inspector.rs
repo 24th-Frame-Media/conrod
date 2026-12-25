@@ -35,8 +35,8 @@ use conrod_view::composition::composition_labels;
 use conrod_view::decisions::{apply_decision, low_star_badge, stack_decision, KeepId, MarkValues};
 use conrod_view::i18n::{t, tn};
 use conrod_view::inspector::{
-    car_colour, car_detail, car_title, classifier_line, detail_rows, filter_by_kind, people_boxes_only,
-    position_line, review_kind, shot_lines, star_source, ReviewKind,
+    car_colour, car_detail, car_title, classifier_line, detail_rows, filter_by_kind,
+    people_boxes_only, position_line, review_kind, shot_lines, star_source, ReviewKind,
 };
 use conrod_view::moments::{describe, lift_note, moments_of};
 use conrod_view::review::{self, frame_excluded, frame_rejected, ReviewFrameFacts};
@@ -391,13 +391,8 @@ impl InspectorCtl {
             ctl.set_review(filtered, frame_opt, self.engine.as_ref());
             return;
         }
-        let ctl = detections_ctl::install_review(
-            &app,
-            filtered,
-            frame_opt,
-            self.engine.clone(),
-            None,
-        );
+        let ctl =
+            detections_ctl::install_review(&app, filtered, frame_opt, self.engine.clone(), None);
         *self.detections.borrow_mut() = Some(ctl);
     }
 
@@ -468,7 +463,11 @@ impl InspectorCtl {
             return;
         }
         self.state.borrow_mut().selected = id;
-        if self.app.upgrade().is_some_and(|app| app.global::<InspectorState>().get_tab() == "subjects") {
+        if self
+            .app
+            .upgrade()
+            .is_some_and(|app| app.global::<InspectorState>().get_tab() == "subjects")
+        {
             self.install_detections();
         }
         self.rebuild();
@@ -505,7 +504,9 @@ impl InspectorCtl {
     /// the history to keep in step with it. `false` where there is none.
     fn press(&self, action: &str) -> bool {
         let id = self.state().selected;
-        self.app.upgrade().is_some_and(|app| crate::screens::review::press(&app, id, action))
+        self.app
+            .upgrade()
+            .is_some_and(|app| crate::screens::review::press(&app, id, action))
     }
 
     /// Keeper (`P`): clear the pick, or keep (which clears a reject).
@@ -686,7 +687,10 @@ impl InspectorCtl {
         let keepers = stacks::keeper_ids(&review.frames, &facts);
         let all_stacks =
             stacks::build_stacks(&review.frames, &facts, &keepers, &review.frames, false);
-        let kind = kind_of(&row_or_bare(row.as_ref(), job_id), &self.state.borrow().settings);
+        let kind = kind_of(
+            &row_or_bare(row.as_ref(), job_id),
+            &self.state.borrow().settings,
+        );
         crate::ui_trace::span("inspector-entry-read+derive", started, "review");
         self.apply_loaded(
             job_id,
@@ -729,7 +733,9 @@ impl InspectorCtl {
         let Some(job_id) = self.selected_job() else {
             return;
         };
-        let Some(app) = self.app.upgrade() else { return };
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
         let Some(exec) = self.exec.as_ref() else {
             self.refresh_payload();
             return;
@@ -785,7 +791,8 @@ impl InspectorCtl {
                 })
             },
             move |_app, loaded: Option<LoadedPayload>| {
-                let Some(ctl) = LIVE.with(|live| live.borrow().as_ref().and_then(|weak| weak.upgrade()))
+                let Some(ctl) =
+                    LIVE.with(|live| live.borrow().as_ref().and_then(|weak| weak.upgrade()))
                 else {
                     return;
                 };
@@ -794,7 +801,8 @@ impl InspectorCtl {
             // The engine panicked: the same as a read that failed, so the
             // in-flight mark and the loading plate come back.
             move |_app| {
-                let Some(ctl) = LIVE.with(|live| live.borrow().as_ref().and_then(|weak| weak.upgrade()))
+                let Some(ctl) =
+                    LIVE.with(|live| live.borrow().as_ref().and_then(|weak| weak.upgrade()))
                 else {
                     return;
                 };
@@ -904,8 +912,12 @@ impl InspectorCtl {
                     .iter()
                     .any(|frame| frame.id == state.selected)
                 {
-                    state.selected =
-                        loaded.review.frames.first().map(|frame| frame.id).unwrap_or(-1);
+                    state.selected = loaded
+                        .review
+                        .frames
+                        .first()
+                        .map(|frame| frame.id)
+                        .unwrap_or(-1);
                     reinstall = true;
                 }
                 state.review = loaded.review;
@@ -1018,7 +1030,11 @@ impl InspectorCtl {
         )));
         ui.set_file_line(
             if position.is_empty() {
-                if file_shown { String::new() } else { file.clone() }
+                if file_shown {
+                    String::new()
+                } else {
+                    file.clone()
+                }
             } else if file_shown {
                 position.clone()
             } else {
@@ -1554,9 +1570,10 @@ fn wire(ctl: &Rc<InspectorCtl>) {
     let weak = Rc::downgrade(ctl);
     ctl.timer.start(slint::TimerMode::Repeated, TICK, move || {
         if let Some(ctl) = weak.upgrade() {
-            let on_page = ctl.app.upgrade().is_some_and(|app| {
-                app.global::<crate::AppState>().get_page() == "review"
-            });
+            let on_page = ctl
+                .app
+                .upgrade()
+                .is_some_and(|app| app.global::<crate::AppState>().get_page() == "review");
             if on_page {
                 ctl.drain();
             }
@@ -1585,11 +1602,16 @@ pub(super) fn settings_saved(settings: &Value) {
 /// Bring the pane on screen with one subject of the photo open in it.
 pub(super) fn show_subject(app: &App, id: i64) {
     let shell = app.global::<Shell>();
-    let away = if shell.get_floating() { !shell.get_insp_out() } else { shell.get_insp_hidden() };
+    let away = if shell.get_floating() {
+        !shell.get_insp_out()
+    } else {
+        shell.get_insp_hidden()
+    };
     if away {
         shell.invoke_toggle_panel("insp".into());
     }
-    app.global::<InspectorState>().invoke_tab_picked("subjects".into());
+    app.global::<InspectorState>()
+        .invoke_tab_picked("subjects".into());
     let subjects = app.global::<DetectionsState>();
     subjects.invoke_filter_changed("all".into());
     // A press on the card that is open would close it.
@@ -1609,7 +1631,13 @@ pub fn follow_marks<'a>(marked: impl IntoIterator<Item = (&'a Frame, &'a [Detect
     let mut changed: HashMap<i64, &Frame> = HashMap::new();
     {
         let mut state = ctl.state.borrow_mut();
-        let State { review: album, facts, keepers, stacks: groups, .. } = &mut *state;
+        let State {
+            review: album,
+            facts,
+            keepers,
+            stacks: groups,
+            ..
+        } = &mut *state;
         let mut subjects: HashMap<i64, &Detection> = HashMap::new();
         for (frame, dets) in marked {
             let own = album.frames.iter_mut().find(|own| own.id == frame.id);
@@ -1639,7 +1667,11 @@ pub fn follow_marks<'a>(marked: impl IntoIterator<Item = (&'a Frame, &'a [Detect
         }
         for (id, dets) in own_dets {
             let frame = changed[&id];
-            let size = frame.burst_key.and_then(|key| sizes.get(&key)).copied().unwrap_or(1);
+            let size = frame
+                .burst_key
+                .and_then(|key| sizes.get(&key))
+                .copied()
+                .unwrap_or(1);
             facts.insert(id, review::facts_for_frame(frame, &dets, size));
         }
         *keepers = stacks::keeper_ids(&album.frames, facts);
@@ -1654,7 +1686,10 @@ pub fn follow_marks<'a>(marked: impl IntoIterator<Item = (&'a Frame, &'a [Detect
     // A read that started before these marks would put the old ones back.
     ctl.edit_seq.set(ctl.edit_seq.get().wrapping_add(1));
     let shown = ctl.state().selected;
-    let burst = ctl.stack_at(shown).map(|(_, stack)| stack.frames).unwrap_or_default();
+    let burst = ctl
+        .stack_at(shown)
+        .map(|(_, stack)| stack.frames)
+        .unwrap_or_default();
     if changed.contains_key(&shown) || burst.iter().any(|frame| changed.contains_key(&frame.id)) {
         ctl.rebuild();
     }
@@ -1692,8 +1727,8 @@ pub fn install(
     // no longer holds starts empty and follows the next album switch.
     let open = app.global::<Shell>().get_job();
     let wanted = (open >= 0).then(|| i64::from(open));
-    let job = adoption::job_row(&jobs, wanted)
-        .and_then(|job| serde_json::from_value::<Job>(job).ok());
+    let job =
+        adoption::job_row(&jobs, wanted).and_then(|job| serde_json::from_value::<Job>(job).ok());
     let album = job.as_ref().map_or(-1, |job| job.id);
     let settings = match adopt {
         Some(adopt) => adopt.settings(),
@@ -1925,7 +1960,11 @@ mod tests {
         follow(&rated);
         assert_eq!(ui.get_stars(), rated.manual_stars.unwrap() as i32);
         assert_eq!(ui.get_star_source().as_str(), "By hand");
-        assert_ne!(ctl.edit_seq.get(), edits, "an older read cannot put the old rating back");
+        assert_ne!(
+            ctl.edit_seq.get(),
+            edits,
+            "an older read cannot put the old rating back"
+        );
         // The same marks again change nothing.
         let edits = ctl.edit_seq.get();
         follow(&rated);
@@ -2027,10 +2066,12 @@ mod tests {
     #[test]
     fn each_decide_and_tab_control_is_found_by_its_accessible_label() {
         let (app, _ctl) = install(review());
-        app.window().set_size(slint::LogicalSize::new(1440.0, 920.0));
-        app.window().dispatch_event(slint::platform::WindowEvent::PointerMoved {
-            position: slint::LogicalPosition::new(0.0, 0.0),
-        });
+        app.window()
+            .set_size(slint::LogicalSize::new(1440.0, 920.0));
+        app.window()
+            .dispatch_event(slint::platform::WindowEvent::PointerMoved {
+                position: slint::LogicalPosition::new(0.0, 0.0),
+            });
         for label in [
             "Keeper",
             "Reject",
@@ -2281,8 +2322,7 @@ mod tests {
             None,
             false,
         );
-        *engine.delay.lock().unwrap_or_else(|e| e.into_inner()) =
-            Some(Duration::from_millis(300));
+        *engine.delay.lock().unwrap_or_else(|e| e.into_inner()) = Some(Duration::from_millis(300));
         let at = Instant::now();
         ctl.refresh_payload_async();
         assert!(
@@ -2363,7 +2403,8 @@ mod tests {
         let stale = review();
         let facts = review::build_facts(&stale);
         let keepers = stacks::keeper_ids(&stale.frames, &facts);
-        let all_stacks = stacks::build_stacks(&stale.frames, &facts, &keepers, &stale.frames, false);
+        let all_stacks =
+            stacks::build_stacks(&stale.frames, &facts, &keepers, &stale.frames, false);
         assert!(!ctl.apply_async_reply(
             ctl.instance,
             old_token,
@@ -2423,11 +2464,16 @@ mod tests {
             "the old album stays up until the reply"
         );
         ctl.drain();
-        assert_eq!(ctl.payload_token.get(), 1, "one read for the move, not one per tick");
+        assert_eq!(
+            ctl.payload_token.get(),
+            1,
+            "one read for the move, not one per tick"
+        );
         let moved = second_album();
         let facts = review::build_facts(&moved);
         let keepers = stacks::keeper_ids(&moved.frames, &facts);
-        let all_stacks = stacks::build_stacks(&moved.frames, &facts, &keepers, &moved.frames, false);
+        let all_stacks =
+            stacks::build_stacks(&moved.frames, &facts, &keepers, &moved.frames, false);
         assert!(ctl.apply_async_reply(
             ctl.instance,
             ctl.payload_token.get(),
@@ -2459,10 +2505,7 @@ mod tests {
         assert_eq!(ctl.state().selected, 10);
         ctl.refresh_payload();
         assert_eq!(ctl.state().selected, 10);
-        assert_eq!(
-            Some(ctl.state().job.id),
-            Some(42)
-        );
+        assert_eq!(Some(ctl.state().job.id), Some(42));
         // Frame 10 has no detection of its own: its head falls back to the
         // file name. The first album's #17 must not come back either.
         assert_eq!(ui.get_title().as_str(), "IMG_4209.CR3");
@@ -2516,8 +2559,17 @@ mod tests {
         ctl.drain();
         assert!(ui.get_loading(), "the album move is out");
         let token = ctl.payload_token.get();
-        assert!(!ctl.apply_async_reply(ctl.instance, token.wrapping_sub(1), 42, ctl.edit_seq.get(), None));
-        assert!(ui.get_loading(), "an overtaken reply leaves the plate to the newer read");
+        assert!(!ctl.apply_async_reply(
+            ctl.instance,
+            token.wrapping_sub(1),
+            42,
+            ctl.edit_seq.get(),
+            None
+        ));
+        assert!(
+            ui.get_loading(),
+            "an overtaken reply leaves the plate to the newer read"
+        );
         assert!(!ctl.apply_async_reply(ctl.instance, token, 42, ctl.edit_seq.get(), None));
         assert!(!ui.get_loading(), "an error ends the wait");
 
@@ -2532,7 +2584,10 @@ mod tests {
             ctl.edit_seq.get(),
             loaded(43),
         ));
-        assert!(!ui.get_loading(), "a reply for an album the shell left ends the wait");
+        assert!(
+            !ui.get_loading(),
+            "a reply for an album the shell left ends the wait"
+        );
 
         app.global::<Shell>().set_job(42);
         ctl.drain();
@@ -2569,7 +2624,8 @@ mod tests {
         let moved = second_album();
         let facts = review::build_facts(&moved);
         let keepers = stacks::keeper_ids(&moved.frames, &facts);
-        let all_stacks = stacks::build_stacks(&moved.frames, &facts, &keepers, &moved.frames, false);
+        let all_stacks =
+            stacks::build_stacks(&moved.frames, &facts, &keepers, &moved.frames, false);
         Some(LoadedPayload {
             row: Some(done_row(id)),
             review: moved,
@@ -2593,7 +2649,13 @@ mod tests {
         let mut full = second_payload(42).expect("a payload");
         full.stamp = Some(9);
         ctl.read_payload_async(true);
-        assert!(ctl.apply_async_reply(ctl.instance, ctl.payload_token.get(), 42, ctl.edit_seq.get(), Some(full)));
+        assert!(ctl.apply_async_reply(
+            ctl.instance,
+            ctl.payload_token.get(),
+            42,
+            ctl.edit_seq.get(),
+            Some(full)
+        ));
         assert_eq!(ctl.state().stamp, Some(9), "the stamp of what was applied");
         let held = ctl.state().review.frames.len();
         assert_ne!(held, 0);
@@ -2609,8 +2671,18 @@ mod tests {
             same: true,
             stamp: Some(9),
         };
-        ctl.apply_async_reply(ctl.instance, ctl.payload_token.get(), 42, ctl.edit_seq.get(), Some(same));
-        assert_eq!(ctl.state().review.frames.len(), held, "nothing was replaced by the empty stand-in");
+        ctl.apply_async_reply(
+            ctl.instance,
+            ctl.payload_token.get(),
+            42,
+            ctl.edit_seq.get(),
+            Some(same),
+        );
+        assert_eq!(
+            ctl.state().review.frames.len(),
+            held,
+            "nothing was replaced by the empty stand-in"
+        );
         assert_eq!(ctl.state().stamp, Some(9));
         let selected = ctl.state().selected;
         ctl.decide(selected, &json!({ "stars": 4 }));
@@ -2625,7 +2697,12 @@ mod tests {
         app.global::<Shell>().set_job(42);
         ctl.drain();
         assert!(ctl.payload_inflight.get() && ui.get_loading());
-        ctl.read_failed(ctl.instance, ctl.payload_token.get(), 42, ctl.edit_seq.get());
+        ctl.read_failed(
+            ctl.instance,
+            ctl.payload_token.get(),
+            42,
+            ctl.edit_seq.get(),
+        );
         assert!(!ctl.payload_inflight.get(), "the read is no longer out");
         assert!(!ui.get_loading(), "the plate is down");
     }
@@ -2654,7 +2731,11 @@ mod tests {
         app.global::<Shell>().set_job(42);
         ctl.drain();
         ctl.set_frame(10);
-        assert_eq!(ctl.pending_frame.get(), Some((42, 10)), "named for album 42");
+        assert_eq!(
+            ctl.pending_frame.get(),
+            Some((42, 10)),
+            "named for album 42"
+        );
         app.global::<Shell>().set_job(43);
         ctl.read_payload_async(true);
         assert!(ctl.apply_async_reply(
@@ -2665,7 +2746,11 @@ mod tests {
             second_payload(43),
         ));
         assert_eq!(ctl.pending_frame.get(), None, "the old pick is forgotten");
-        assert_eq!(ctl.state().selected, 9, "the new album opens on its own frame");
+        assert_eq!(
+            ctl.state().selected,
+            9,
+            "the new album opens on its own frame"
+        );
     }
 
     #[test]
@@ -2701,7 +2786,10 @@ mod tests {
         app.global::<Shell>().set_insp_hidden(false);
         crate::screens::inspector::install(&app, Some(fake.clone()), None, false, None);
         let ui = app.global::<InspectorState>();
-        assert!(ui.get_has_frame(), "job 42's payload, not job 0's empty read");
+        assert!(
+            ui.get_has_frame(),
+            "job 42's payload, not job 0's empty read"
+        );
         assert_eq!(ui.get_title().as_str(), "#17 Ford Mustang GT");
         // The album moves on: entering Review re-reads the payload.
         *fake.payload.lock().unwrap_or_else(|e| e.into_inner()) = Review {

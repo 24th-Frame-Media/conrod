@@ -698,13 +698,7 @@ struct Ingest {
 }
 
 impl Ingest {
-    fn new(
-        job_id: i64,
-        mode: Mode,
-        total: usize,
-        cars: usize,
-        images: Arc<Library>,
-    ) -> Ingest {
+    fn new(job_id: i64, mode: Mode, total: usize, cars: usize, images: Arc<Library>) -> Ingest {
         Ingest {
             job_id,
             mode,
@@ -740,7 +734,11 @@ impl Ingest {
     }
 
     fn slot_free(&self, step: LaneStep) -> bool {
-        let limit = if step == LaneStep::Detect { DETECTORS } else { 1 };
+        let limit = if step == LaneStep::Detect {
+            DETECTORS
+        } else {
+            1
+        };
         self.lanes
             .iter()
             .filter(|lane| lane.k.is_some() && lane.step == step && lane.waiting.is_none())
@@ -863,9 +861,7 @@ impl Ingest {
                         })
                         .filter(|reading| reading["p"].as_f64() >= Some(0.3))
                         .collect();
-                    readings.sort_by(|a, b| {
-                        b["p"].as_f64().partial_cmp(&a["p"].as_f64()).unwrap()
-                    });
+                    readings.sort_by(|a, b| b["p"].as_f64().partial_cmp(&a["p"].as_f64()).unwrap());
                     json!({ "subjects": subjects, "readings": readings })
                 }
             }
@@ -988,12 +984,14 @@ impl Ingest {
                 0,
                 (read < self.cars).then(|| self.asked(read, "ocr", read as f64 * NUMBER_S)),
             ));
-            out.push(self.worker(
-                "identify:decision",
-                0,
-                (judged < self.judged())
-                    .then(|| self.asked(judged, "judge", judged as f64 * JUDGE_S)),
-            ));
+            out.push(
+                self.worker(
+                    "identify:decision",
+                    0,
+                    (judged < self.judged())
+                        .then(|| self.asked(judged, "judge", judged as f64 * JUDGE_S)),
+                ),
+            );
             for worker in 0..VISION_WORKERS {
                 let hand = (worker..self.cars)
                     .step_by(VISION_WORKERS)
@@ -1138,7 +1136,14 @@ impl Ingest {
             ));
         }
         for (id, label, model, done, phase, whole) in [
-            ("group", "Group", "EXIF time + similarity", grouped, Phase::Group, GROUP_S),
+            (
+                "group",
+                "Group",
+                "EXIF time + similarity",
+                grouped,
+                Phase::Group,
+                GROUP_S,
+            ),
             ("pick", "Pick", "keeper ranker", picked, Phase::Pick, PICK_S),
         ] {
             stages.push(node(
@@ -1171,12 +1176,19 @@ impl Ingest {
             cars => Self::named_from(cars - 1) + CAR_S,
         };
         if reading {
-            for stage in stages.iter_mut().filter(|stage| !stage.id.starts_with("identify:")) {
+            for stage in stages
+                .iter_mut()
+                .filter(|stage| !stage.id.starts_with("identify:"))
+            {
                 stage.status = "skipped".into();
                 (stage.done, stage.total) = (0, 0);
             }
         }
-        let before = if reading { 0.0 } else { photos + GROUP_S + PICK_S };
+        let before = if reading {
+            0.0
+        } else {
+            photos + GROUP_S + PICK_S
+        };
         let whole = before + naming;
         let spent = photos * passed.iter().sum::<usize>() as f64 / (self.total.max(1) * 3) as f64
             + self.group_t
@@ -1682,13 +1694,7 @@ impl Mock {
                 job["done"] = json!(0);
             }
         }
-        inner.ingest = Some(Ingest::new(
-            job_id,
-            mode,
-            total,
-            cars,
-            self.images.clone(),
-        ));
+        inner.ingest = Some(Ingest::new(job_id, mode, total, cars, self.images.clone()));
     }
 }
 
@@ -1940,7 +1946,10 @@ impl Mock {
         };
         let mut subjects: HashMap<i64, Vec<ReviewDetection>> = HashMap::new();
         for detection in payload.detections {
-            subjects.entry(detection.image_id).or_default().push(detection);
+            subjects
+                .entry(detection.image_id)
+                .or_default()
+                .push(detection);
         }
         let verdicts = verdict::verdicts(&payload.frames, &subjects);
         let mut changed = 0;
@@ -2211,7 +2220,11 @@ impl EngineApi for Mock {
         // at their loading states (before the lock, so nothing else waits).
         if matches!(
             action,
-            "shoot_stats" | "global_stats" | "openrouter_check" | "openCodeCheck" | "install_models"
+            "shoot_stats"
+                | "global_stats"
+                | "openrouter_check"
+                | "openCodeCheck"
+                | "install_models"
         ) {
             slow("CONROD_MOCK_SLOW_CALL_MS");
         }
@@ -2409,8 +2422,17 @@ impl EngineApi for Mock {
             "open_in_greycard" => json!({ "ok": true }),
             "write" => {
                 let job = get_i64(&a, "jobId");
-                let files = inner.db.frames.iter().filter(|f| get_i64(f, "id") % 3 == 0).count();
-                let files = if inner.db.exports.is_empty() { files } else { 0 };
+                let files = inner
+                    .db
+                    .frames
+                    .iter()
+                    .filter(|f| get_i64(f, "id") % 3 == 0)
+                    .count();
+                let files = if inner.db.exports.is_empty() {
+                    files
+                } else {
+                    0
+                };
                 let total = inner.db.frames.len();
                 let id = 100 + inner.db.exports.len();
                 inner.db.exports.push(json!({
@@ -2464,7 +2486,10 @@ impl EngineApi for Mock {
                 let some = inner.db.frames.iter().take(180);
                 let ids: Vec<i64> = some.filter_map(|frame| frame["id"].as_i64()).collect();
                 let folder = ids.first().map(|id| PathBuf::from(self.images.thumb(*id)));
-                let root = folder.as_deref().and_then(Path::parent).unwrap_or(Path::new("/"));
+                let root = folder
+                    .as_deref()
+                    .and_then(Path::parent)
+                    .unwrap_or(Path::new("/"));
                 let photos: Vec<Value> = ids
                     .iter()
                     .map(|id| json!({ "name": format!("thumb-{id}.jpg"), "known": false }))
@@ -2560,7 +2585,9 @@ impl EngineApi for Mock {
                 let apply = a["apply"] == json!(true);
                 let (here, global, previous) = reject_lines(&inner.db, job);
                 let want = if a["restore"] == json!(true) {
-                    previous.ok_or_else(|| anyhow::anyhow!("There is no earlier reject line to go back to"))?
+                    previous.ok_or_else(|| {
+                        anyhow::anyhow!("There is no earlier reject line to go back to")
+                    })?
                 } else {
                     global
                 };
@@ -2574,7 +2601,12 @@ impl EngineApi for Mock {
                     let stars = conrod_view::review::stars_for(frame["rating"].as_f64());
                     (stars < here) != (stars < want)
                 };
-                let changed = inner.db.frames.iter().filter(|f| !touched(f) && moves(f)).count();
+                let changed = inner
+                    .db
+                    .frames
+                    .iter()
+                    .filter(|f| !touched(f) && moves(f))
+                    .count();
                 let left = inner.db.frames.iter().filter(|f| touched(f)).count();
                 let applied = apply && want != here;
                 if applied {
@@ -2687,7 +2719,11 @@ impl EngineApi for Mock {
                         .iter()
                         .find(|frame| get_i64(frame, "id") == get_i64(det, "image_id"));
                     // Conrod is not sure of every sixth one.
-                    let conf = if rows.len() % 6 == 5 { (0.55, 0.4) } else { (0.9, 0.8) };
+                    let conf = if rows.len() % 6 == 5 {
+                        (0.55, 0.4)
+                    } else {
+                        (0.9, 0.8)
+                    };
                     rows.push(json!({
                         "id": det["id"], "image_id": det["image_id"], "cls": det["cls"],
                         "region_type": det["region_type"], "crop_path": det["crop_path"],
@@ -2894,7 +2930,11 @@ impl EngineApi for Mock {
                 Value::Null
             }
             "delete_known" => {
-                let at = inner.db.known.iter().position(|known| known["plate"] == a["plate"]);
+                let at = inner
+                    .db
+                    .known
+                    .iter()
+                    .position(|known| known["plate"] == a["plate"]);
                 at.map_or(Value::Null, |at| inner.db.known.remove(at))
             }
             "delete_all_known" => {
@@ -3305,15 +3345,25 @@ mod tests {
     #[test]
     fn the_mock_moves_an_old_album_onto_the_library_line_and_back() {
         let lines = |job| call("reject_line", json!({ "jobId": job }));
-        assert_eq!(lines(1)["differs"], json!(false), "a new album follows the library");
+        assert_eq!(
+            lines(1)["differs"],
+            json!(false),
+            "a new album follows the library"
+        );
         let old = lines(2);
-        assert_eq!((old["albumStars"].as_i64(), old["globalStars"].as_i64()), (Some(2), Some(3)));
+        assert_eq!(
+            (old["albumStars"].as_i64(), old["globalStars"].as_i64()),
+            (Some(2), Some(3))
+        );
         assert_eq!(old["differs"], json!(true));
 
         let count = call("recull", json!({ "jobId": 2 }));
         assert_eq!(count["applied"], json!(false));
         let changed = count["changed"].as_u64().unwrap();
-        assert!(changed > 0, "some 2-star frames sit under the new line: {count}");
+        assert!(
+            changed > 0,
+            "some 2-star frames sit under the new line: {count}"
+        );
         assert_eq!(lines(2)["albumStars"], json!(2), "counting changes nothing");
 
         let done = call("recull", json!({ "jobId": 2, "apply": true }));
@@ -3324,7 +3374,10 @@ mod tests {
         assert_eq!(after["differs"], json!(false));
         assert_eq!(after["previousStars"], json!(2));
 
-        let back = call("recull", json!({ "jobId": 2, "apply": true, "restore": true }));
+        let back = call(
+            "recull",
+            json!({ "jobId": 2, "apply": true, "restore": true }),
+        );
         assert_eq!(back["applied"], json!(true));
         assert_eq!(lines(2)["albumStars"], json!(2));
     }

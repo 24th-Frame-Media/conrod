@@ -94,21 +94,35 @@ mod tests {
     fn lightroom_counts_where_it_is_found_or_said_to_be_used() {
         let of = |found: bool, asked: bool| {
             let said = json!({ "lightroom": { "found": found, "asked": asked, "plugin": false } });
-            serde_json::from_value::<Programs>(said).unwrap().lightroom.used()
+            serde_json::from_value::<Programs>(said)
+                .unwrap()
+                .lightroom
+                .used()
         };
         assert!(!of(false, false));
         assert!(of(true, false));
         assert!(of(false, true));
-        assert!(!Programs::default().lightroom.used(), "nobody has looked yet");
+        assert!(
+            !Programs::default().lightroom.used(),
+            "nobody has looked yet"
+        );
     }
 
     #[test]
     fn greycards_line_says_what_is_missing_of_it() {
         __reset_for_tests();
         let of = |cli_found: bool, version: &str, ui_found: bool| {
-            Greycard { cli_found, cli_version: version.into(), ui_found }.line()
+            Greycard {
+                cli_found,
+                cli_version: version.into(),
+                ui_found,
+            }
+            .line()
         };
-        assert_eq!(of(true, "greycard 0.13.1\n", true), "Greycard 0.13.1 is installed.");
+        assert_eq!(
+            of(true, "greycard 0.13.1\n", true),
+            "Greycard 0.13.1 is installed."
+        );
         assert_eq!(of(true, "", true), "Greycard is installed.");
         assert!(of(true, "greycard 0.13.1", false).contains("photos cannot open in it"));
         assert!(of(false, "", true).contains("cannot be kept up to date"));

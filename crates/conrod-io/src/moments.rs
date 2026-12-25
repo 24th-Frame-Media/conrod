@@ -1159,7 +1159,11 @@ mod tests {
             }
             fn decide(&self, request: &Request) -> Result<Response, String> {
                 self.1.lock().unwrap().push(request.images.len());
-                if self.0 { Err("down".into()) } else { Ok(Response::default()) }
+                if self.0 {
+                    Err("down".into())
+                } else {
+                    Ok(Response::default())
+                }
             }
         }
         let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -1170,9 +1174,18 @@ mod tests {
             None,
         );
         judge
-            .judge_pair("Track day.", vocabulary(ShootPreset::Wedding), "FRAME", Some("CROP"))
+            .judge_pair(
+                "Track day.",
+                vocabulary(ShootPreset::Wedding),
+                "FRAME",
+                Some("CROP"),
+            )
             .unwrap();
-        assert_eq!(*seen.lock().unwrap(), [1, 2], "the built-in model, then the service");
+        assert_eq!(
+            *seen.lock().unwrap(),
+            [1, 2],
+            "the built-in model, then the service"
+        );
     }
 
     #[test]

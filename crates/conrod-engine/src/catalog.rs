@@ -74,7 +74,9 @@ fn belongs(known: &[Value]) -> BTreeMap<String, String> {
     let mut belongs = BTreeMap::new();
     for car in known {
         for spelling in car["aliases"].as_str().unwrap_or_default().split(',') {
-            belongs.entry(registry::normalise(Some(spelling))).or_insert_with(|| plate(car));
+            belongs
+                .entry(registry::normalise(Some(spelling)))
+                .or_insert_with(|| plate(car));
         }
     }
     belongs.remove("");
@@ -126,7 +128,11 @@ pub fn seed(d: &Desktop, job: Option<i64>) -> Result<Value> {
         }
     }
     readings.extend(loose);
-    let belongs = belongs(&rows(&tx, "SELECT plate,aliases FROM known_vehicles ORDER BY plate", [])?);
+    let belongs = belongs(&rows(
+        &tx,
+        "SELECT plate,aliases FROM known_vehicles ORDER BY plate",
+        [],
+    )?);
     let mut written = 0;
     for r in &readings {
         let read = registry::normalise(Some(&r.plate));
@@ -171,7 +177,11 @@ pub fn seed(d: &Desktop, job: Option<i64>) -> Result<Value> {
         let before = existing.first().and_then(|v| v["aliases"].as_str());
         let aliases = spellings(
             &plate,
-            r.aliases.iter().map(String::as_str).chain([read.as_str()]).chain(before),
+            r.aliases
+                .iter()
+                .map(String::as_str)
+                .chain([read.as_str()])
+                .chain(before),
         );
         let visual = found.iter().find(|v| {
             let reading = registry::normalise(v["plate"].as_str());
@@ -333,7 +343,8 @@ mod tests {
         let plates = || {
             let all = lib.run("known", json!({})).unwrap();
             let all = all.as_array().unwrap().iter();
-            all.map(|car| car["plate"].as_str().unwrap().to_string()).collect::<Vec<_>>()
+            all.map(|car| car["plate"].as_str().unwrap().to_string())
+                .collect::<Vec<_>>()
         };
         seed(lib.d(), None).unwrap();
         assert_eq!(plates(), ["2FK1NH", "2FK1NR"]);
@@ -342,9 +353,15 @@ mod tests {
         lib.run("save_known", merged).unwrap();
         assert_eq!(seed(lib.d(), None).unwrap()["written"], 1);
         assert_eq!(plates(), ["2FK1NR"]);
-        assert_eq!(lib.one::<String>("SELECT aliases FROM known_vehicles", []), "2FK1NH");
+        assert_eq!(
+            lib.one::<String>("SELECT aliases FROM known_vehicles", []),
+            "2FK1NH"
+        );
         // The merge left the colour empty, and the albums know it.
-        assert_eq!(lib.one::<String>("SELECT colour FROM known_vehicles", []), "green");
+        assert_eq!(
+            lib.one::<String>("SELECT colour FROM known_vehicles", []),
+            "green"
+        );
         assert_eq!(seed(lib.d(), None).unwrap()["written"], 0);
     }
 

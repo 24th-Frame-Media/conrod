@@ -119,7 +119,10 @@ pub(crate) fn photos(d: &Desktop, job: i64, settings: &Settings) -> Result<Vec<P
     };
     let mut subjects: HashMap<i64, Vec<ReviewDetection>> = HashMap::new();
     for detection in detections {
-        subjects.entry(detection.image_id).or_default().push(detection);
+        subjects
+            .entry(detection.image_id)
+            .or_default()
+            .push(detection);
     }
     let verdicts = verdict::verdicts(&frames, &subjects);
     let bursts: HashSet<i64> = frames
@@ -294,7 +297,9 @@ fn plans(d: &Desktop, job: i64, settings: &Settings, embed_in_raw: bool) -> Resu
     )?
     .iter()
     .filter_map(|row| {
-        let written = row["written"].as_str().and_then(|w| serde_json::from_str(w).ok());
+        let written = row["written"]
+            .as_str()
+            .and_then(|w| serde_json::from_str(w).ok());
         let before = Before {
             written,
             at: row["written_at"].as_f64(),
@@ -307,7 +312,12 @@ fn plans(d: &Desktop, job: i64, settings: &Settings, embed_in_raw: bool) -> Resu
     // A RAW file and the camera's JPEG of it share one name, and so one
     // sidecar. Greycard reads such a one only while it holds nothing but stars
     // and a label.
-    let shot = |path: &str| Path::new(path).with_extension("").to_string_lossy().to_lowercase();
+    let shot = |path: &str| {
+        Path::new(path)
+            .with_extension("")
+            .to_string_lossy()
+            .to_lowercase()
+    };
     let mut shots: HashMap<String, usize> = HashMap::new();
     for photo in &photos {
         *shots.entry(shot(&photo.frame.path)).or_default() += 1;
@@ -315,7 +325,9 @@ fn plans(d: &Desktop, job: i64, settings: &Settings, embed_in_raw: bool) -> Resu
     Ok(photos
         .into_iter()
         .map(|photo| {
-            let paired = shots.get(&shot(&photo.frame.path)).is_some_and(|files| *files > 1);
+            let paired = shots
+                .get(&shot(&photo.frame.path))
+                .is_some_and(|files| *files > 1);
             Plan {
                 path: PathBuf::from(&photo.frame.path),
                 wanted: words.values(&photo),
@@ -373,7 +385,9 @@ pub fn preview(d: &Desktop, job: i64, compare: bool) -> Result<Value> {
             }
             let name = plan.path.strip_prefix(&root).unwrap_or(&plan.path);
             let stars = plan.wanted.rating.filter(|stars| *stars > 0);
-            let written = look.map(|look| look.written).or(plan.before.written.clone());
+            let written = look
+                .map(|look| look.written)
+                .or(plan.before.written.clone());
             json!({
                 "id": plan.photo.frame.id,
                 "name": name.to_string_lossy(),
@@ -388,7 +402,10 @@ pub fn preview(d: &Desktop, job: i64, compare: bool) -> Result<Value> {
             })
         })
         .collect();
-    let beside = plans.iter().filter(|plan| plan.rules.beside(&plan.path)).count();
+    let beside = plans
+        .iter()
+        .filter(|plan| plan.rules.beside(&plan.path))
+        .count();
     Ok(json!({
         "photos": photos,
         "changed": compare.then_some(changed),
@@ -497,7 +514,8 @@ fn run(
             }
             if order.dry_run {
                 let words = plan.wanted.keywords.join(", ");
-                d.hub.note(format!("Dry run: {}: {words}", plan.path.display()));
+                d.hub
+                    .note(format!("Dry run: {}: {words}", plan.path.display()));
                 continue;
             }
             let image = plan.photo.frame.id;
@@ -569,8 +587,11 @@ mod tests {
     }
 
     fn patch(lib: &Lib, patch: Value) {
-        lib.run("update_job_settings", json!({"jobId": lib.job, "patch": patch}))
-            .unwrap();
+        lib.run(
+            "update_job_settings",
+            json!({"jobId": lib.job, "patch": patch}),
+        )
+        .unwrap();
     }
 
     fn write_out(lib: &Lib) -> Value {
@@ -613,7 +634,10 @@ mod tests {
         lib.sql("UPDATE images SET burst_pick=1 WHERE id=?", [ids[0]]);
         // Rejected in Review by a fault of the photo and by a subject that is
         // only passing through: neither is a cull of every subject.
-        lib.sql("UPDATE images SET flaw='blurred',burst_pick=1 WHERE id=?", [ids[1]]);
+        lib.sql(
+            "UPDATE images SET flaw='blurred',burst_pick=1 WHERE id=?",
+            [ids[1]],
+        );
         let passing = lib.detection(ids[2], "vehicle", 0.9);
         lib.sql("UPDATE detections SET bystander=1 WHERE id=?", [passing]);
         let car = lib.detection(ids[0], "vehicle", 0.9);
@@ -626,9 +650,14 @@ mod tests {
         assert_eq!(task["state"], "done", "{task}");
         assert_eq!(task["detail"], "4 of 4 files written");
         let keep = said(&lib, "keep.CR3");
-        assert_eq!((keep.rating.as_deref(), keep.label.as_deref()), (Some("4"), Some("Blue")));
+        assert_eq!(
+            (keep.rating.as_deref(), keep.label.as_deref()),
+            (Some("4"), Some("Blue"))
+        );
         let words = keep.keywords.unwrap();
-        assert!(["12", "Car 12", "Ford", "Pick"].iter().all(|w| words.contains(&w.to_string())));
+        assert!(["12", "Car 12", "Ford", "Pick"]
+            .iter()
+            .all(|w| words.contains(&w.to_string())));
         for rejected in ["soft.CR3", "fence.CR3"] {
             let packet = said(&lib, rejected);
             assert_eq!(packet.rating.as_deref(), Some("-1"), "{rejected}");
@@ -640,16 +669,27 @@ mod tests {
         assert_eq!(write_out(&lib)["detail"], "0 of 4 files written");
 
         // The pick goes to another, the number was wrong, a reject is undone.
-        lib.sql("UPDATE images SET burst_pick=0,rating=0.75 WHERE id=?", [ids[0]]);
+        lib.sql(
+            "UPDATE images SET burst_pick=0,rating=0.75 WHERE id=?",
+            [ids[0]],
+        );
         lib.sql("UPDATE detections SET number='7' WHERE id=?", [car]);
-        lib.run("mark", json!({"imageId": ids[1], "stars": 5})).unwrap();
-        lib.run("mark", json!({"imageId": ids[3], "picked": true})).unwrap();
+        lib.run("mark", json!({"imageId": ids[1], "stars": 5}))
+            .unwrap();
+        lib.run("mark", json!({"imageId": ids[3], "picked": true}))
+            .unwrap();
         assert_eq!(write_out(&lib)["detail"], "3 of 4 files written");
         let keep = said(&lib, "keep.CR3");
-        assert_eq!((keep.rating.as_deref(), keep.label.as_deref()), (Some("3"), Some("Yellow")));
+        assert_eq!(
+            (keep.rating.as_deref(), keep.label.as_deref()),
+            (Some("3"), Some("Yellow"))
+        );
         let words = keep.keywords.unwrap();
         assert!(words.contains(&"Car 7".to_string()), "{words:?}");
-        assert!(!words.iter().any(|w| w == "Car 12" || w == "Pick"), "{words:?}");
+        assert!(
+            !words.iter().any(|w| w == "Car 12" || w == "Pick"),
+            "{words:?}"
+        );
         assert_eq!(said(&lib, "soft.CR3").rating.as_deref(), Some("5"));
         assert_eq!(said(&lib, "plain.CR3").label.as_deref(), Some("Blue"));
     }
@@ -661,16 +701,28 @@ mod tests {
         lib.sql("UPDATE images SET rejected=1 WHERE id=?", [ids[1]]);
         let quick = json!({"jobId": lib.job, "compare": false});
         let quick = lib.run("write_preview", quick).unwrap();
-        assert_eq!((&quick["changed"], &quick["photos"][0]["change"]), (&Value::Null, &Value::Null));
+        assert_eq!(
+            (&quick["changed"], &quick["photos"][0]["change"]),
+            (&Value::Null, &Value::Null)
+        );
         assert_eq!(quick["photos"][0]["label"], "Blue");
         let ahead = lib.run("write_preview", json!({"jobId": lib.job})).unwrap();
-        assert_eq!((&ahead["changed"], &ahead["beside"]), (&json!(3), &json!(2)));
+        assert_eq!(
+            (&ahead["changed"], &ahead["beside"]),
+            (&json!(3), &json!(2))
+        );
         let photo = |at: usize| ahead["photos"][at].clone();
         assert_eq!(photo(0)["name"], "a.CR3");
         assert_eq!(photo(0)["verdict"], "keeper");
-        assert_eq!((&photo(0)["stars"], &photo(0)["label"]), (&json!(4), &json!("Blue")));
+        assert_eq!(
+            (&photo(0)["stars"], &photo(0)["label"]),
+            (&json!(4), &json!("Blue"))
+        );
         assert_eq!(photo(0)["keywords"], json!(["Pick"]));
-        assert_eq!((&photo(1)["verdict"], &photo(1)["stars"]), (&json!("rejected"), &Value::Null));
+        assert_eq!(
+            (&photo(1)["verdict"], &photo(1)["stars"]),
+            (&json!("rejected"), &Value::Null)
+        );
         assert!(!lib.root.join("a.xmp").exists() && !lib.root.join("b.xmp").exists());
         assert_eq!(
             lib.one::<i64>("SELECT count(*) FROM written_files", []),
@@ -696,10 +748,14 @@ mod tests {
         assert_eq!(ahead["photos"][0]["keeps"], json!(["rating"]), "{ahead}");
         write_out(&lib);
         let packet = said(&lib, "a.CR3");
-        assert_eq!((packet.rating.as_deref(), packet.label.as_deref()), (Some("2"), Some("Green")));
+        assert_eq!(
+            (packet.rating.as_deref(), packet.label.as_deref()),
+            (Some("2"), Some("Green"))
+        );
         // Their own star in Conrod is the later one, once the scan saw the first.
         lib.sql("UPDATE images SET rating_in_file=2 WHERE id=?", [ids[0]]);
-        lib.run("mark", json!({"imageId": ids[0], "stars": 5})).unwrap();
+        lib.run("mark", json!({"imageId": ids[0], "stars": 5}))
+            .unwrap();
         write_out(&lib);
         assert_eq!(said(&lib, "a.CR3").rating.as_deref(), Some("5"));
     }
@@ -714,10 +770,16 @@ mod tests {
         assert_eq!(task["state"], "failed", "{task}");
         assert_eq!(task["detail"], "2 of 4 files written");
         let error = task["error"].as_str().unwrap();
-        assert!(error.contains("a.CR3: ") && error.ends_with(", and 1 more like it"), "{error}");
+        assert!(
+            error.contains("a.CR3: ") && error.ends_with(", and 1 more like it"),
+            "{error}"
+        );
         assert_eq!(said(&lib, "b.CR3").rating.as_deref(), Some("4"));
         assert_eq!(said(&lib, "d.CR3").rating.as_deref(), Some("4"));
-        assert_eq!(std::fs::read_to_string(lib.root.join("a.xmp")).unwrap(), "broken");
+        assert_eq!(
+            std::fs::read_to_string(lib.root.join("a.xmp")).unwrap(),
+            "broken"
+        );
     }
 
     /// A drive that is gone or read-only ends the write, and it says so.
@@ -757,17 +819,29 @@ mod tests {
     #[test]
     fn a_mark_made_during_the_write_is_seen() {
         let (lib, ids) = album("race", &["a.CR3", "b.CR3", "c.CR3"]);
-        lib.sql("UPDATE images SET burst_key=7 WHERE id IN (?,?)", [ids[1], ids[2]]);
+        lib.sql(
+            "UPDATE images SET burst_key=7 WHERE id IN (?,?)",
+            [ids[1], ids[2]],
+        );
         lib.sql("UPDATE images SET burst_pick=1 WHERE id=?", [ids[1]]);
         let settings = crate::operations::settings(lib.d(), lib.job).unwrap();
         let judged = photos(lib.d(), lib.job, &settings).unwrap();
         let all = |judged: &[Photo]| -> Vec<bool> {
-            judged.iter().map(|photo| stands(lib.d(), photo).unwrap()).collect()
+            judged
+                .iter()
+                .map(|photo| stands(lib.d(), photo).unwrap())
+                .collect()
         };
         assert_eq!(all(&judged), [true, true, true]);
-        lib.run("mark", json!({"imageId": ids[0], "stars": 4})).unwrap();
-        lib.run("mark", json!({"imageId": ids[2], "picked": true})).unwrap();
-        assert_eq!(all(&judged), [false, false, false], "its burst has another pick now");
+        lib.run("mark", json!({"imageId": ids[0], "stars": 4}))
+            .unwrap();
+        lib.run("mark", json!({"imageId": ids[2], "picked": true}))
+            .unwrap();
+        assert_eq!(
+            all(&judged),
+            [false, false, false],
+            "its burst has another pick now"
+        );
         let judged = photos(lib.d(), lib.job, &settings).unwrap();
         assert_eq!(judged[1].verdict, Verdict::Undecided);
         assert_eq!(judged[2].verdict, Verdict::Keeper);
@@ -778,7 +852,10 @@ mod tests {
     #[test]
     fn picks_reach_greycard_unless_two_files_share_the_sidecar() {
         let (lib, ids) = album("flag", &["a.CR3", "b.CR3", "b.jpg"]);
-        lib.sql("UPDATE images SET burst_pick=1 WHERE id IN (?,?)", [ids[0], ids[1]]);
+        lib.sql(
+            "UPDATE images SET burst_pick=1 WHERE id IN (?,?)",
+            [ids[0], ids[1]],
+        );
         let mut settings = crate::operations::settings(lib.d(), lib.job).unwrap();
         settings.greycard_sync = true;
         let plans = plans(lib.d(), lib.job, &settings, false).unwrap();

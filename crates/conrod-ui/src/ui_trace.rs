@@ -165,11 +165,13 @@ pub fn install(app: &App) -> Option<TraceGuard> {
     }
     {
         let mut last = std::collections::HashMap::new();
-        app.global::<crate::Diag>().on_wheel(move |surface, dx, dy, action| {
-            if let Some(line) = wheel_line(&mut last, Instant::now(), &surface, dx, dy, &action) {
-                eprintln!("{line}");
-            }
-        });
+        app.global::<crate::Diag>()
+            .on_wheel(move |surface, dx, dy, action| {
+                if let Some(line) = wheel_line(&mut last, Instant::now(), &surface, dx, dy, &action)
+                {
+                    eprintln!("{line}");
+                }
+            });
     }
     let weak = app.as_weak();
     let timer = Timer::default();
@@ -201,10 +203,7 @@ pub fn install(app: &App) -> Option<TraceGuard> {
             .upgrade()
             .map(|app| app.global::<crate::AppState>().get_page().to_string())
             .unwrap_or_default();
-        eprintln!(
-            "Conrod trace: loop gap {} ms page={page}",
-            gap.as_millis()
-        );
+        eprintln!("Conrod trace: loop gap {} ms page={page}", gap.as_millis());
     });
 
     // `CONROD_UI_TRACE_SCROLL=grid:60` (or `stacks:60`) feeds that wall one
@@ -227,7 +226,11 @@ pub fn install(app: &App) -> Option<TraceGuard> {
                 return;
             }
             let Some(app) = weak.upgrade() else { return };
-            let dy = if (beat_no / 300) % 2 == 0 { step } else { -step };
+            let dy = if (beat_no / 300) % 2 == 0 {
+                step
+            } else {
+                -step
+            };
             if beat_no == 0 {
                 eprintln!("Conrod trace: scroll driver on {surface} step {step} px");
             }
@@ -409,7 +412,10 @@ mod tests {
             line,
             "Conrod trace: gap-stats floor=33 ms beats=100 over=3 p50=51 p95=96 p99=100 max=100 ms"
         );
-        assert!(window.gaps.is_empty() && window.over == 0, "the window starts afresh");
+        assert!(
+            window.gaps.is_empty() && window.over == 0,
+            "the window starts afresh"
+        );
         assert_eq!(beat(Duration::from_millis(33)), Duration::from_micros(8250));
         assert_eq!(beat(Duration::from_millis(150)), TICK);
         assert_eq!(beat(Duration::from_millis(8)), Duration::from_millis(4));
@@ -424,11 +430,35 @@ mod tests {
             first.as_deref(),
             Some("Conrod trace: wheel surface=loupe dx=0 dy=120 -> zoom in")
         );
-        assert!(wheel_line(&mut last, start + Duration::from_millis(40), "loupe", 0.0, 120.0, "zoom in").is_none());
+        assert!(wheel_line(
+            &mut last,
+            start + Duration::from_millis(40),
+            "loupe",
+            0.0,
+            120.0,
+            "zoom in"
+        )
+        .is_none());
         assert!(
-            wheel_line(&mut last, start + Duration::from_millis(40), "grid", 0.0, -120.0, "scroll down").is_some(),
+            wheel_line(
+                &mut last,
+                start + Duration::from_millis(40),
+                "grid",
+                0.0,
+                -120.0,
+                "scroll down"
+            )
+            .is_some(),
             "another surface has its own clock"
         );
-        assert!(wheel_line(&mut last, start + Duration::from_millis(120), "loupe", 0.0, 120.0, "zoom in").is_some());
+        assert!(wheel_line(
+            &mut last,
+            start + Duration::from_millis(120),
+            "loupe",
+            0.0,
+            120.0,
+            "zoom in"
+        )
+        .is_some());
     }
 }

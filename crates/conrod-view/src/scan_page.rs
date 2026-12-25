@@ -6,9 +6,9 @@
 
 use conrod_core::profile::ShootPreset;
 
-use crate::i18n::{fmt_number, t, tn};
 use crate::album::album_setting;
 use crate::apply::files_line;
+use crate::i18n::{fmt_number, t, tn};
 use crate::job_state::{resume_stage_label, Activity, JobState, JobStatus};
 use crate::progress_words::{step_name, StepMode};
 use crate::scan_error::ScanFailure;
@@ -359,8 +359,8 @@ fn counted_words(id: &str, done: i64, total: i64) -> String {
 
 pub fn header(progress: &ScanProgress, album: Option<&Job>) -> Header {
     let working = at_work(progress);
-    let paused_step = steps_of(progress)
-        .find(|id| step_state(id, progress, album) == StepState::Paused);
+    let paused_step =
+        steps_of(progress).find(|id| step_state(id, progress, album) == StepState::Paused);
     let held_step = paused_step.filter(|_| !progress.paused && !working);
     let count = if progress.total > 0 {
         counted_words(&progress.stage, progress.done, progress.total)
@@ -432,7 +432,10 @@ pub fn again_header(state: &JobState) -> Header {
     let line = if state.total > 0 && state.done >= state.total {
         t("Finishing up", None, None)
     } else if state.total > 0 {
-        format!("{words} · {}", counted_words("read", state.done, state.total))
+        format!(
+            "{words} · {}",
+            counted_words("read", state.done, state.total)
+        )
     } else {
         words
     };
@@ -583,7 +586,9 @@ pub fn notice(
                 || t("The scan did not finish", None, None),
                 |failure| failure.title.clone(),
             ),
-            note: failure.map(|failure| failure.message.clone()).unwrap_or_default(),
+            note: failure
+                .map(|failure| failure.message.clone())
+                .unwrap_or_default(),
             acts: [act("scan", "Resume", true)]
                 .into_iter()
                 .chain(some_read.then(|| review(false)))
@@ -808,7 +813,11 @@ pub fn worker_words(worker: &PipelineWorker) -> String {
 
 /// "0.4 s", "12 s", "2 min": how long a worker has been at it.
 pub fn seconds_words(ms: f64) -> String {
-    let seconds = if ms.is_finite() { ms.max(0.0) / 1000.0 } else { 0.0 };
+    let seconds = if ms.is_finite() {
+        ms.max(0.0) / 1000.0
+    } else {
+        0.0
+    };
     if seconds < 10.0 {
         format!("{seconds:.1} s")
     } else if seconds < 120.0 {
@@ -902,14 +911,14 @@ pub fn found_rows(progress: &ScanProgress, album: Option<&Job>) -> Vec<FoundRow>
         true => rows.len(),
     };
     rows.into_iter()
-    .skip(from)
-    .filter(|(_, value, known)| *known || *value > 0)
-    .map(|(label, value, _)| FoundRow {
-        label: t(label, None, None),
-        value: fmt_number(value as f64),
-        quiet: value == 0,
-    })
-    .collect()
+        .skip(from)
+        .filter(|(_, value, known)| *known || *value > 0)
+        .map(|(label, value, _)| FoundRow {
+            label: t(label, None, None),
+            value: fmt_number(value as f64),
+            quiet: value == 0,
+        })
+        .collect()
 }
 
 /// The kind of shoot the photos look like, for an album that leaves it to
@@ -921,7 +930,10 @@ pub fn suggestion(album: Option<&Job>) -> Option<(String, String)> {
     if !left_to_us || chosen(&album.shoot_type_accepted) {
         return None;
     }
-    let id = album.shoot_type_suggested.clone().filter(|id| !id.is_empty())?;
+    let id = album
+        .shoot_type_suggested
+        .clone()
+        .filter(|id| !id.is_empty())?;
     let kind = ShootPreset::from_name(&id)
         .map_or_else(|| id.clone(), |preset| t(preset.label(), None, None));
     let words = match album.shoot_type_confidence {
@@ -1062,16 +1074,33 @@ mod tests {
         };
         let rows = step_rows(&progress, Some(&album));
         assert_eq!(
-            rows.iter().map(|row| (row.name.as_str(), row.count.as_str())).collect::<Vec<_>>(),
-            [("Reading numbers", "9 of 60"), ("Spotting moments", "Off"), ("Naming subjects", "Off")]
+            rows.iter()
+                .map(|row| (row.name.as_str(), row.count.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                ("Reading numbers", "9 of 60"),
+                ("Spotting moments", "Off"),
+                ("Naming subjects", "Off")
+            ]
         );
-        assert_eq!(header(&progress, Some(&album)).line, "Reading numbers · 9 of 60 subjects");
-        assert_eq!(off_words("identify:ocr", &progress, Some(&album)), None, "it runs");
+        assert_eq!(
+            header(&progress, Some(&album)).line,
+            "Reading numbers · 9 of 60 subjects"
+        );
+        assert_eq!(
+            off_words("identify:ocr", &progress, Some(&album)),
+            None,
+            "it runs"
+        );
         assert_eq!(
             off_words("identify:decision", &progress, Some(&album)),
             Some(("This type of shoot does without it.".into(), false))
         );
-        assert!(off_words("identify:vision", &progress, Some(&album)).unwrap().1);
+        assert!(
+            off_words("identify:vision", &progress, Some(&album))
+                .unwrap()
+                .1
+        );
         let found: Vec<String> = found_rows(&progress, Some(&album))
             .into_iter()
             .map(|row| row.label)
@@ -1081,7 +1110,10 @@ mod tests {
         let mut judged = progress;
         judged.pipeline.stages[3] = stage("identify:ocr", "skipped", 0, 0);
         assert!(found_rows(&judged, None).is_empty());
-        assert_eq!(waiting_header("Sunday").line, "Waiting for Sunday to be scanned");
+        assert_eq!(
+            waiting_header("Sunday").line,
+            "Waiting for Sunday to be scanned"
+        );
     }
 
     #[test]
@@ -1172,7 +1204,10 @@ mod tests {
         };
         let head = header(&progress, None);
         assert_eq!(head.line, "Finding subjects · 35 of 60 photos");
-        assert_eq!((head.percent, head.left.as_str()), (Some(42), "about 4 min left"));
+        assert_eq!(
+            (head.percent, head.left.as_str()),
+            (Some(42), "about 4 min left")
+        );
         assert!(!head.held);
 
         progress.paused = true;
@@ -1219,9 +1254,15 @@ mod tests {
         progress.finishing = false;
         progress.state = "starting".into();
         assert_eq!(header(&progress, None).line, "Getting ready");
-        let mut names = run(vec![stage("identify:vision", "running", 2, 26)], "identify:vision");
+        let mut names = run(
+            vec![stage("identify:vision", "running", 2, 26)],
+            "identify:vision",
+        );
         names.pipeline.workers = vec![worker("identify:vision", 0, "working")];
-        assert_eq!(header(&names, None).line, "Naming subjects · 2 of 26 subjects");
+        assert_eq!(
+            header(&names, None).line,
+            "Naming subjects · 2 of 26 subjects"
+        );
     }
 
     #[test]
@@ -1253,7 +1294,10 @@ mod tests {
         assert!(numbers.skip && !numbers.pause);
         for id in STEPS {
             assert!(!step_purpose(id).is_empty());
-            for words in [Some(step_purpose(id)), skip_words(id)].into_iter().flatten() {
+            for words in [Some(step_purpose(id)), skip_words(id)]
+                .into_iter()
+                .flatten()
+            {
                 for jargon in ["OCR", "VLM", "Decision", "pipeline", "frame"] {
                     assert!(!words.contains(jargon), "{id}: {words}");
                 }
@@ -1261,7 +1305,10 @@ mod tests {
         }
         let mut held = cull();
         held.paused = true;
-        assert!(!step_actions("detect", &held, None).resume, "the header's to end");
+        assert!(
+            !step_actions("detect", &held, None).resume,
+            "the header's to end"
+        );
     }
 
     #[test]
@@ -1317,8 +1364,16 @@ mod tests {
         assert_eq!(workers_set("read", &limits), Some((7, true, false)));
         assert_eq!(step_workers("read", &mut limits, 1), None);
         assert_eq!(step_workers("identify:decision", &mut limits, -1), None);
-        assert_eq!(workers_set("group", &limits), None, "it has none of its own");
-        assert_eq!(workers_set("identify:vision", &limits), None, "not known yet");
+        assert_eq!(
+            workers_set("group", &limits),
+            None,
+            "it has none of its own"
+        );
+        assert_eq!(
+            workers_set("identify:vision", &limits),
+            None,
+            "not known yet"
+        );
         assert_eq!(workers_note(6, 6), "");
         assert_eq!(
             workers_note(7, 6),
@@ -1356,7 +1411,10 @@ mod tests {
         state.eta = "about 1 min left".into();
         let head = again_header(&state);
         assert_eq!(head.line, "Checking every photo again · 12 of 60 photos");
-        assert_eq!((head.percent, head.left.as_str()), (Some(20), "about 1 min left"));
+        assert_eq!(
+            (head.percent, head.left.as_str()),
+            (Some(20), "about 1 min left")
+        );
         state.done = 60;
         assert_eq!(again_header(&state).line, "Finishing up");
         state.activity = Some(Activity::Operation("Re-scoring".into()));
@@ -1375,7 +1433,10 @@ mod tests {
             queue_position: Some(1),
             ..ScanStatus::default()
         };
-        assert_eq!(notice(&waiting, None, Some(&first), None).title, "Next in line");
+        assert_eq!(
+            notice(&waiting, None, Some(&first), None).title,
+            "Next in line"
+        );
 
         let resumes = ScanStatus {
             resume_stage: Some("scan".into()),
@@ -1394,7 +1455,10 @@ mod tests {
             "nothing to review yet"
         );
 
-        assert_eq!(acts(&notice(&album(JobStatus::Done, 60), None, None, None)), ["review"]);
+        assert_eq!(
+            acts(&notice(&album(JobStatus::Done, 60), None, None, None)),
+            ["review"]
+        );
         let errors = ScanStatus {
             errors: 2,
             error_samples: vec!["A.CR3: not a photo".into()],
@@ -1402,12 +1466,23 @@ mod tests {
         };
         let said = notice(&album(JobStatus::Done, 60), None, Some(&errors), None);
         assert_eq!(said.title, "2 photos could not be read");
-        assert_eq!(said.note, "A.CR3: not a photo\nThe others are ready to review.");
+        assert_eq!(
+            said.note,
+            "A.CR3: not a photo\nThe others are ready to review."
+        );
         assert_eq!(acts(&said), ["review", "scan"]);
 
         let said = notice(&album(JobStatus::Idle, 0), None, None, None);
-        assert_eq!((said.title.as_str(), acts(&said)), ("Not scanned yet", vec!["scan"]));
-        for status in [JobStatus::Queued, JobStatus::Stopped, JobStatus::Done, JobStatus::Error] {
+        assert_eq!(
+            (said.title.as_str(), acts(&said)),
+            ("Not scanned yet", vec!["scan"])
+        );
+        for status in [
+            JobStatus::Queued,
+            JobStatus::Stopped,
+            JobStatus::Done,
+            JobStatus::Error,
+        ] {
             let said = notice(&album(status, 10), None, None, None);
             assert!(!said.title.is_empty() && !said.line.is_empty() && !said.acts.is_empty());
             assert!(said.acts.iter().filter(|act| act.main).count() <= 1);
@@ -1446,10 +1521,16 @@ mod tests {
             ..Job::default()
         };
         let (id, words) = suggestion(Some(&album(Some("auto"), None))).unwrap();
-        assert_eq!((id.as_str(), words.as_str()), ("motorsport", "Looks like motorsport (87%)"));
+        assert_eq!(
+            (id.as_str(), words.as_str()),
+            ("motorsport", "Looks like motorsport (87%)")
+        );
         assert!(suggestion(Some(&album(None, None))).is_some());
         assert_eq!(suggestion(Some(&album(Some("bird"), None))), None);
-        assert_eq!(suggestion(Some(&album(Some("auto"), Some("motorsport")))), None);
+        assert_eq!(
+            suggestion(Some(&album(Some("auto"), Some("motorsport")))),
+            None
+        );
         assert_eq!(suggestion(Some(&Job::default())), None);
         assert_eq!(suggestion(None), None);
     }

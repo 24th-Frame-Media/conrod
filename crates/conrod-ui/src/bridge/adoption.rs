@@ -27,8 +27,8 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use conrod_view::review::{build_facts, ReviewFrameFacts};
-use conrod_view::stacks::keeper_ids;
 use conrod_view::review_types::ReviewPayload;
+use conrod_view::stacks::keeper_ids;
 use serde_json::{json, Value};
 
 use super::EngineApi;
@@ -128,7 +128,10 @@ impl Adoption {
     /// `bootstrap.settings`, as the Review body and the inspector read it at
     /// install.
     pub fn settings(&self) -> Value {
-        self.bootstrap.get("settings").cloned().unwrap_or(Value::Null)
+        self.bootstrap
+            .get("settings")
+            .cloned()
+            .unwrap_or(Value::Null)
     }
 
     /// The shared payload when `album` is the one prefetched, else a read of
@@ -149,13 +152,13 @@ impl Adoption {
         &self,
         album: i64,
         engine: &Arc<dyn EngineApi>,
-    ) -> (
-        ReviewPayload,
-        HashMap<i64, ReviewFrameFacts>,
-        HashSet<i64>,
-    ) {
+    ) -> (ReviewPayload, HashMap<i64, ReviewFrameFacts>, HashSet<i64>) {
         if album == self.album && (self.review.frames.is_empty() || !self.facts.is_empty()) {
-            return (self.review.clone(), self.facts.clone(), self.keepers.clone());
+            return (
+                self.review.clone(),
+                self.facts.clone(),
+                self.keepers.clone(),
+            );
         }
         let review = if album == self.album {
             self.review.clone()

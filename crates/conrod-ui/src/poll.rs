@@ -83,7 +83,10 @@ pub fn stamp_of(review: &Review) -> u64 {
 pub enum Found {
     /// What the window has is what the library has.
     Same,
-    New { stamp: u64, review: Box<Review> },
+    New {
+        stamp: u64,
+        review: Box<Review>,
+    },
 }
 
 /// The library as it was when a payload was last found unchanged.
@@ -119,7 +122,12 @@ impl Seen {
         if known != Some(stamp) {
             return Some(Found::New { stamp, review });
         }
-        let seen = version.map(|version| Last { album, stamp, version, at: Instant::now() });
+        let seen = version.map(|version| Last {
+            album,
+            stamp,
+            version,
+            at: Instant::now(),
+        });
         *self.0.lock().unwrap_or_else(PoisonError::into_inner) = seen;
         Some(Found::Same)
     }
@@ -149,7 +157,10 @@ mod tests {
                 id: self.version.load(Ordering::Relaxed),
                 ..Default::default()
             };
-            Ok(Review { frames: vec![frame], ..Review::default() })
+            Ok(Review {
+                frames: vec![frame],
+                ..Review::default()
+            })
         }
 
         fn thumb_path(&self, _: i64) -> Option<std::path::PathBuf> {
@@ -185,19 +196,31 @@ mod tests {
         let Some(Found::New { stamp, .. }) = seen.read(&engine, 1, None) else {
             panic!("nothing is known yet");
         };
-        assert!(matches!(seen.read(&engine, 1, Some(stamp)), Some(Found::Same)));
+        assert!(matches!(
+            seen.read(&engine, 1, Some(stamp)),
+            Some(Found::Same)
+        ));
         assert_eq!(reads(), 2, "found the same once");
         for _ in 0..3 {
-            assert!(matches!(seen.read(&engine, 1, Some(stamp)), Some(Found::Same)));
+            assert!(matches!(
+                seen.read(&engine, 1, Some(stamp)),
+                Some(Found::Same)
+            ));
         }
         assert_eq!(reads(), 2, "and not read again");
         seen.read(&engine, 2, Some(stamp));
         assert_eq!(reads(), 3, "another album is read");
         // A photo marked in the window has no stamp: it is read.
-        assert!(matches!(seen.read(&engine, 1, None), Some(Found::New { .. })));
+        assert!(matches!(
+            seen.read(&engine, 1, None),
+            Some(Found::New { .. })
+        ));
         assert_eq!(reads(), 4);
         engine.version.store(1, Ordering::Relaxed);
-        assert!(matches!(seen.read(&engine, 1, Some(stamp)), Some(Found::New { .. })));
+        assert!(matches!(
+            seen.read(&engine, 1, Some(stamp)),
+            Some(Found::New { .. })
+        ));
     }
 
     #[test]
@@ -205,10 +228,17 @@ mod tests {
         let begun = Instant::now();
         let waiting = Cell::new(None);
         let last = Some(begun);
-        assert!(hold_at(&waiting, last, begun + Duration::from_millis(100)), "mid-scroll: wait");
+        assert!(
+            hold_at(&waiting, last, begun + Duration::from_millis(100)),
+            "mid-scroll: wait"
+        );
         let still = Some(begun + Duration::from_secs(9));
         assert!(
-            !hold_at(&waiting, still, begun + Duration::from_secs(9) + Duration::from_millis(50)),
+            !hold_at(
+                &waiting,
+                still,
+                begun + Duration::from_secs(9) + Duration::from_millis(50)
+            ),
             "a scroll that has kept the poll waiting for the longest does not hold it again"
         );
         assert!(waiting.get().is_none(), "and the wait starts over");

@@ -218,7 +218,10 @@ impl Api {
     /// What `write` would put into each file. `compare` opens the files to say
     /// which of them change; without it the answer is quick.
     pub fn write_preview(&self, job_id: i64, compare: bool) -> anyhow::Result<Value> {
-        self.call("write_preview", json!({ "jobId": job_id, "compare": compare }))
+        self.call(
+            "write_preview",
+            json!({ "jobId": job_id, "compare": compare }),
+        )
     }
 
     pub fn cancel_operation(&self, key: &str) -> anyhow::Result<Value> {
@@ -355,7 +358,10 @@ impl Api {
 
     /// What an import of a folder would find.
     pub fn folder_photos(&self, root: &str, recursive: bool) -> anyhow::Result<Value> {
-        self.call("folder_photos", json!({ "root": root, "recursive": recursive }))
+        self.call(
+            "folder_photos",
+            json!({ "root": root, "recursive": recursive }),
+        )
     }
 
     /// The folders with photos beside the library's albums.

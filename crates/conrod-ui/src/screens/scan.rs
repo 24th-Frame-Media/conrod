@@ -159,7 +159,9 @@ pub fn install(app: &App, state: Option<&str>, exec: Rc<RefCell<Option<Exec>>>) 
     let weak = Rc::downgrade(&page);
     page.timer.start(slint::TimerMode::Repeated, TICK, move || {
         let Some(page) = weak.upgrade() else { return };
-        let Some(app) = page.app.upgrade() else { return };
+        let Some(app) = page.app.upgrade() else {
+            return;
+        };
         page.tick(&app);
     });
     PAGE.with(|slot| *slot.borrow_mut() = Some(page));
@@ -204,7 +206,11 @@ fn still_album(state: &str) -> Option<(JobState, Job, Vec<Task>)> {
         ..Job::default()
     };
     let context = conrod_view::job_state::JobContext {
-        queue: if state == "queued" { vec![9, id] } else { Vec::new() },
+        queue: if state == "queued" {
+            vec![9, id]
+        } else {
+            Vec::new()
+        },
         ..Default::default()
     };
     let album = conrod_view::job_state::derive(&job, &context);
@@ -373,7 +379,10 @@ impl Page {
         self.put_header(&scan, head);
         write_rows(
             &self.failed,
-            failed_lines(&progress).into_iter().map(Into::into).collect(),
+            failed_lines(&progress)
+                .into_iter()
+                .map(Into::into)
+                .collect(),
         );
         self.rail.show(app, &progress, album, states);
         let watch = Watch {
@@ -537,15 +546,22 @@ impl Page {
         let exec = self.exec.borrow();
         let Some(exec) = exec.as_ref() else { return };
         self.statuses.borrow_mut().asking.insert(id, now);
-        exec.call(app, "scan_status", json!({ "jobId": id }), move |app, reply| {
-            let Some(page) = installed() else { return };
-            page.statuses.borrow_mut().asking.remove(&id);
-            let status = reply.ok().and_then(|reply| serde_json::from_value(reply).ok());
-            if let Some(status) = status {
-                page.statuses.borrow_mut().known.insert(id, (now, status));
-                page.tick(app);
-            }
-        });
+        exec.call(
+            app,
+            "scan_status",
+            json!({ "jobId": id }),
+            move |app, reply| {
+                let Some(page) = installed() else { return };
+                page.statuses.borrow_mut().asking.remove(&id);
+                let status = reply
+                    .ok()
+                    .and_then(|reply| serde_json::from_value(reply).ok());
+                if let Some(status) = status {
+                    page.statuses.borrow_mut().known.insert(id, (now, status));
+                    page.tick(app);
+                }
+            },
+        );
     }
 
     /// The album the page's own controls are about.
@@ -633,12 +649,18 @@ impl Page {
     }
 
     fn scan(&self, app: &App, job: i64) {
-        let sent = send(app, &self.exec, "scan", json!({ "jobId": job }), move |app, reply| {
-            if reply.is_none() {
-                crate::job_board::clear_starting(job);
-                refresh(app);
-            }
-        });
+        let sent = send(
+            app,
+            &self.exec,
+            "scan",
+            json!({ "jobId": job }),
+            move |app, reply| {
+                if reply.is_none() {
+                    crate::job_board::clear_starting(job);
+                    refresh(app);
+                }
+            },
+        );
         if sent {
             crate::job_board::note_starting(job);
             self.tick(app);
@@ -646,9 +668,15 @@ impl Page {
     }
 
     fn unqueue(&self, app: &App, job: i64) {
-        send(app, &self.exec, "unqueue", json!({ "jobId": job }), |app, _| {
-            read_albums(app);
-        });
+        send(
+            app,
+            &self.exec,
+            "unqueue",
+            json!({ "jobId": job }),
+            |app, _| {
+                read_albums(app);
+            },
+        );
     }
 }
 
@@ -702,7 +730,8 @@ fn wire(app: &App, page: &Rc<Page>) {
     });
     on!(ScanRailState, on_open_models, |app, _page| {
         app.global::<Shell>().invoke_set_page("settings".into());
-        app.global::<SettingsState>().invoke_pick("photo-reading".into());
+        app.global::<SettingsState>()
+            .invoke_pick("photo-reading".into());
     });
     on!(ScanRailState, on_use_suggestion, |app, page| page
         .rail
@@ -719,9 +748,7 @@ pub(super) mod kit {
     use std::sync::{Arc, Mutex};
 
     use conrod_view::review_types::ReviewPayload;
-    use conrod_view::types::{
-        LaneFrame, PipelineStage, PipelineWorker, ScanOverall, ScanPipeline,
-    };
+    use conrod_view::types::{LaneFrame, PipelineStage, PipelineWorker, ScanOverall, ScanPipeline};
     use i_slint_backend_testing::ElementHandle;
     use slint::platform::{PointerEventButton, WindowEvent};
     use slint::{LogicalPosition, LogicalSize};
@@ -1065,10 +1092,16 @@ mod tests {
             stage.status = Some(status.into());
         }
         follow(&app, progress);
-        assert_eq!(app.global::<ScanState>().get_line(), "Reading numbers is paused");
+        assert_eq!(
+            app.global::<ScanState>().get_line(),
+            "Reading numbers is paused"
+        );
         click(&app, "Resume");
         let sent = engine.sent("stage_pause");
-        assert_eq!(sent, json!({ "jobId": 3, "stage": "identify:ocr", "paused": false }));
+        assert_eq!(
+            sent,
+            json!({ "jobId": 3, "stage": "identify:ocr", "paused": false })
+        );
         assert!(engine.all("resume_scan").is_empty());
     }
 
@@ -1101,7 +1134,11 @@ mod tests {
     fn a_notice_offers_what_its_state_needs() {
         for (state, title, acts) in [
             ("queued", "Number 2 in line", vec!["Remove from queue"]),
-            ("stopped", "This scan was stopped", vec!["Resume", "Open Review"]),
+            (
+                "stopped",
+                "This scan was stopped",
+                vec!["Resume", "Open Review"],
+            ),
             ("done", "Ready to review", vec!["Open Review"]),
             ("error", "The disk is full", vec!["Resume", "Open Review"]),
         ] {
@@ -1119,10 +1156,14 @@ mod tests {
     fn an_album_that_waits_can_be_taken_out_of_the_line() {
         let (app, engine) = page(None, 1700.0);
         crate::job_board::set_rows(vec![album(3, "Wakefield", "queued", 60, 0)]);
-        app.global::<crate::Status>().set_queue(model_of(vec![9, 3]));
+        app.global::<crate::Status>()
+            .set_queue(model_of(vec![9, 3]));
         app.global::<Shell>().set_job(3);
         look(&app);
-        assert_eq!(app.global::<ScanState>().get_notice_title(), "Number 2 in line");
+        assert_eq!(
+            app.global::<ScanState>().get_notice_title(),
+            "Number 2 in line"
+        );
         click(&app, "Remove from queue");
         assert_eq!(engine.sent("unqueue"), json!({ "jobId": 3 }));
     }
@@ -1169,11 +1210,16 @@ mod tests {
         app.global::<Shell>().set_job(7);
         let status = app.global::<crate::Status>();
         status.set_operations(model_of(vec!["Rescanning:7".into()]));
-        status.set_tasks(model_of(vec![crate::job_board::tests::rescan_task(150, 600)]));
+        status.set_tasks(model_of(vec![crate::job_board::tests::rescan_task(
+            150, 600,
+        )]));
         rest(&app, album(7, "Wakefield", "done", 600, 600));
         let scan = app.global::<ScanState>();
         assert_eq!(scan.get_mode(), "rescan");
-        assert_eq!(scan.get_line(), "Checking every photo again · 150 of 600 photos");
+        assert_eq!(
+            scan.get_line(),
+            "Checking every photo again · 150 of 600 photos"
+        );
         assert_eq!(scan.get_percent(), "25%");
         assert_eq!(scan.get_left(), "about 4 min left");
         assert!(at(&app, "Reading numbers").is_none(), "it has no steps");
@@ -1190,10 +1236,16 @@ mod tests {
         let (app, engine) = page(None, 1700.0);
         read(&app, None);
         let scan = app.global::<ScanState>();
-        assert_eq!((scan.get_mode(), scan.get_line()), ("live".into(), "Getting ready".into()));
+        assert_eq!(
+            (scan.get_mode(), scan.get_line()),
+            ("live".into(), "Getting ready".into())
+        );
         read(&app, Some(reading()));
         assert_eq!(scan.get_line(), "Reading numbers · 12 of 40 subjects");
-        assert_eq!((scan.get_percent(), scan.get_left()), ("42%".into(), "about 4 min left".into()));
+        assert_eq!(
+            (scan.get_percent(), scan.get_left()),
+            ("42%".into(), "about 4 min left".into())
+        );
         let steps = app.global::<ScanRailState>().get_steps();
         assert_eq!(steps.row_count(), 3);
         assert_eq!(steps.row_data(0).unwrap().name, "Reading numbers");
@@ -1216,11 +1268,21 @@ mod tests {
         assert_eq!(scan.get_line(), "Stopping…");
         assert!(engine.all("stop").is_empty());
         // The operation outlives the run's last word by a moment.
-        read(&app, Some(ScanProgress { state: "done".into(), ..reading() }));
+        read(
+            &app,
+            Some(ScanProgress {
+                state: "done".into(),
+                ..reading()
+            }),
+        );
         assert_eq!(scan.get_mode(), "live");
-        app.global::<crate::Status>().set_operations(model_of(Vec::new()));
+        app.global::<crate::Status>()
+            .set_operations(model_of(Vec::new()));
         look(&app);
-        assert_eq!((scan.get_mode(), scan.get_reading()), ("notice".into(), false));
+        assert_eq!(
+            (scan.get_mode(), scan.get_reading()),
+            ("notice".into(), false)
+        );
         assert_eq!(scan.get_notice_title(), "Ready to review");
     }
 
@@ -1228,7 +1290,10 @@ mod tests {
     fn an_album_waits_to_be_read_while_another_is_measured() {
         let (app, _) = page(None, 1700.0);
         read(&app, None);
-        let waits = ScanProgress { state: "starting".into(), ..reading() };
+        let waits = ScanProgress {
+            state: "starting".into(),
+            ..reading()
+        };
         crate::scan_live::set_readings(vec![waits]);
         crate::scan_live::set(ScanProgress { job_id: 4, ..run() });
         crate::job_board::set_rows(vec![
@@ -1240,7 +1305,10 @@ mod tests {
         let scan = app.global::<ScanState>();
         assert_eq!(scan.get_album(), "Wakefield");
         assert_eq!(scan.get_line(), "Waiting for Phillip Island to be scanned");
-        assert_eq!((scan.get_percent(), scan.get_left()), ("".into(), "".into()));
+        assert_eq!(
+            (scan.get_percent(), scan.get_left()),
+            ("".into(), "".into())
+        );
     }
 
     #[test]
@@ -1275,7 +1343,11 @@ mod tests {
         let (app, _) = page(None, 1700.0);
         follow(&app, run());
         let (steps, _) = at(&app, "Reading numbers").unwrap();
-        assert!(steps.x + 300.0 > 1400.0 && steps.x < 1700.0, "beside the wall: {}", steps.x);
+        assert!(
+            steps.x + 300.0 > 1400.0 && steps.x < 1700.0,
+            "beside the wall: {}",
+            steps.x
+        );
 
         let (app, _) = page(None, 820.0);
         follow(&app, run());

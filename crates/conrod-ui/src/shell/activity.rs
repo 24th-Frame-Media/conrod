@@ -20,8 +20,8 @@
 //! sidebar instead of "All albums 0 / No albums yet".
 
 use std::cell::{Cell, RefCell};
-use std::sync::{Arc, Mutex};
 use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
@@ -30,7 +30,10 @@ use slint::{ComponentHandle, Model};
 use conrod_view::activity_error::{folder_of, job_id_of_task, split_write_failure, ActivityTask};
 use conrod_view::engine_text::engine_text_str;
 use conrod_view::export::outcome;
-use conrod_view::health::{health_status, is_file_write, is_file_write_failure, is_per_file_failure, model_groups, model_word, work_label, HealthStatus};
+use conrod_view::health::{
+    health_status, is_file_write, is_file_write_failure, is_per_file_failure, model_groups,
+    model_word, work_label, HealthStatus,
+};
 use conrod_view::i18n::{fmt_number, t, tn};
 use conrod_view::job_state::{derive, primary, Activity, JobContext, JobState, JobStatus};
 use conrod_view::scan_page::time_left;
@@ -40,8 +43,8 @@ use conrod_view::types::{Job, ModelInfo, Task};
 use crate::bridge::exec::Exec;
 use crate::models::{kept, kept_by};
 use crate::{
-    ActivityJobRow, ActivityModelRow, ActivityParkedRow, ActivityTaskRow, App,
-    ScanState, Shell, Status,
+    ActivityJobRow, ActivityModelRow, ActivityParkedRow, ActivityTaskRow, App, ScanState, Shell,
+    Status,
 };
 
 /// How often the jobs list may refetch while panels change.
@@ -140,7 +143,12 @@ fn wire(ctl: &Rc<Ctl>) {
             let ctl = ctl.clone();
             shell.on_activity_cancel(move |key| {
                 if let Some(app) = weak.upgrade() {
-                    call(&app, &ctl, "cancel_operation", json!({ "key": key.as_str() }));
+                    call(
+                        &app,
+                        &ctl,
+                        "cancel_operation",
+                        json!({ "key": key.as_str() }),
+                    );
                 }
             });
         }
@@ -266,7 +274,10 @@ impl Ctl {
         let open = app.global::<Shell>().get_activity_open();
         let busy = status.get_active_job() >= 0
             || status.get_queue().row_count() > 0
-            || status.get_tasks().iter().any(|task| task.state == "running" || task.state == "paused");
+            || status
+                .get_tasks()
+                .iter()
+                .any(|task| task.state == "running" || task.state == "paused");
         let revision_changed = revision != self.last_revision.get();
         if revision_changed {
             self.last_revision.set(revision);
@@ -317,7 +328,8 @@ impl Ctl {
                         .and_then(Value::as_array)
                         .cloned()
                         .unwrap_or_default();
-                    if let Ok(models) = serde_json::from_value::<Vec<ModelInfo>>(Value::Array(rows)) {
+                    if let Ok(models) = serde_json::from_value::<Vec<ModelInfo>>(Value::Array(rows))
+                    {
                         *store.lock().unwrap_or_else(|e| e.into_inner()) = models;
                         if let Some(ctl) = ACTIVITY.with(|slot| slot.borrow().clone()) {
                             ctl.models_ver.set(ctl.models_ver.get().wrapping_add(1));
@@ -333,16 +345,38 @@ impl Ctl {
         let shell = app.global::<Shell>();
         let status = app.global::<Status>();
         let tasks = status_tasks(app);
-        let models = self.models.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        let health = health_status(Some(&tasks), if models.is_empty() { None } else { Some(&models) });
-        let setup_health = health_status(Some(&[]), if models.is_empty() { None } else { Some(&models) });
+        let models = self
+            .models
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let health = health_status(
+            Some(&tasks),
+            if models.is_empty() {
+                None
+            } else {
+                Some(&models)
+            },
+        );
+        let setup_health = health_status(
+            Some(&[]),
+            if models.is_empty() {
+                None
+            } else {
+                Some(&models)
+            },
+        );
         let jobs = crate::job_board::rows();
         let states = crate::job_board::states(app);
         let board = crate::job_board::context(app);
         let lead = primary(&states).cloned();
         let active_job = status.get_active_job();
         let queue: Vec<i64> = status.get_queue().iter().map(|id| id as i64).collect();
-        let operations: Vec<String> = status.get_operations().iter().map(|op| op.to_string()).collect();
+        let operations: Vec<String> = status
+            .get_operations()
+            .iter()
+            .map(|op| op.to_string())
+            .collect();
         let running_tasks: Vec<&Task> = tasks
             .iter()
             .filter(|task| task.state == "running" || task.state == "paused")
@@ -411,14 +445,19 @@ impl Ctl {
         let mut active_sorted: Vec<&Task> = running_tasks.clone();
         active_sorted.sort_by(|a, b| b.id.cmp(&a.id));
         let active_job_view = jobs.iter().find(|job| job.id == active_job as i64);
-        let scan_task_id = active_job_view.and_then(|_| scan_task(&tasks, active_job, &jobs).map(|t| t.id));
+        let scan_task_id =
+            active_job_view.and_then(|_| scan_task(&tasks, active_job, &jobs).map(|t| t.id));
         let active_in_scans = open_job_id >= 0 && jobs.iter().any(|job| job.id == open_job_id);
         // A task or operation that belongs to an album with a row below is
         // that row's progress, not a second line up here.
         let folded: Vec<(String, String)> = board
             .operations
             .iter()
-            .filter(|op| states.iter().any(|state| state.id == op.job && state.activity.is_some()))
+            .filter(|op| {
+                states
+                    .iter()
+                    .any(|state| state.id == op.job && state.activity.is_some())
+            })
             .map(|op| (format!("{} · album {}", op.kind, op.job), op.key.clone()))
             .collect();
         let mut shown: Vec<&Task> = active_sorted
@@ -473,7 +512,10 @@ impl Ctl {
         let session = self.session.borrow().clone();
         let rows = job_rows(app, &jobs, &states, &board, &tasks, &session);
         let in_section = |name: &str| -> Vec<ActivityJobRow> {
-            rows.iter().filter(|row| row.section == name).cloned().collect()
+            rows.iter()
+                .filter(|row| row.section == name)
+                .cloned()
+                .collect()
         };
         let albums = |shown, rows| kept_by(shown, rows, |row: &ActivityJobRow| row.id, |_, _| {});
         shell.set_activity_now(albums(shell.get_activity_now(), in_section("now")));
@@ -491,7 +533,10 @@ impl Ctl {
         finished.sort_by(|a, b| b.id.cmp(&a.id));
         shell.set_activity_finished(kept_by(
             shell.get_activity_finished(),
-            finished.iter().map(|task| finished_row(task, &jobs)).collect(),
+            finished
+                .iter()
+                .map(|task| finished_row(task, &jobs))
+                .collect(),
             |row| row.id,
             |_, _| {},
         ));
@@ -506,7 +551,11 @@ impl Ctl {
         );
 
         // Setup groups.
-        let groups = model_groups(if models.is_empty() { None } else { Some(&models) });
+        let groups = model_groups(if models.is_empty() {
+            None
+        } else {
+            Some(&models)
+        });
         shell.set_activity_models_local(kept(
             shell.get_activity_models_local(),
             model_rows(&groups.local),
@@ -523,7 +572,8 @@ impl Ctl {
         shell.set_activity_local_total(groups.local.len() as i32);
         shell.set_activity_vision_ready(groups.vision.iter().filter(|m| m.ready).count() as i32);
         shell.set_activity_vision_total(groups.vision.len() as i32);
-        shell.set_activity_optional_ready(groups.optional.iter().filter(|m| m.ready).count() as i32);
+        shell
+            .set_activity_optional_ready(groups.optional.iter().filter(|m| m.ready).count() as i32);
         shell.set_activity_optional_total(groups.optional.len() as i32);
         #[cfg(test)]
         self.publishes.set(self.publishes.get().wrapping_add(1));
@@ -664,7 +714,10 @@ fn clean_op_label(key: &str) -> String {
 fn named(label: &str, jobs: &[Job]) -> String {
     let work = engine_text_str(&work_label(label));
     let id = job_id_of_task(Some(&ActivityTask::new(label)));
-    match jobs.iter().find(|job| Some(job.id) == id && !job.label.is_empty()) {
+    match jobs
+        .iter()
+        .find(|job| Some(job.id) == id && !job.label.is_empty())
+    {
         Some(job) => format!("{work} · {}", job.label),
         None => work,
     }
@@ -698,7 +751,13 @@ fn is_scan_task(task: &Task, active_job: i32, jobs: &[Job]) -> bool {
 fn album_id_in(label: &str) -> Option<i64> {
     let lower = label.to_lowercase();
     let at = lower.find("album ")?;
-    lower[at + 6..].trim_start_matches(|c: char| !c.is_ascii_digit()).chars().take_while(|c| c.is_ascii_digit()).collect::<String>().parse().ok()
+    lower[at + 6..]
+        .trim_start_matches(|c: char| !c.is_ascii_digit())
+        .chars()
+        .take_while(|c| c.is_ascii_digit())
+        .collect::<String>()
+        .parse()
+        .ok()
 }
 
 fn scan_task<'a>(tasks: &'a [Task], active_job: i32, jobs: &[Job]) -> Option<&'a Task> {
@@ -709,9 +768,16 @@ fn scan_task<'a>(tasks: &'a [Task], active_job: i32, jobs: &[Job]) -> Option<&'a
         .or_else(|| {
             tasks.iter().find(|task| {
                 (task.state == "running" || task.state == "paused")
-                    && !["Writing", "Rerunning", "Exporting", "Importing", "Installing", "Filling"]
-                        .iter()
-                        .any(|word| task.label.to_lowercase().starts_with(&word.to_lowercase()))
+                    && ![
+                        "Writing",
+                        "Rerunning",
+                        "Exporting",
+                        "Importing",
+                        "Installing",
+                        "Filling",
+                    ]
+                    .iter()
+                    .any(|word| task.label.to_lowercase().starts_with(&word.to_lowercase()))
             })
         })
 }
@@ -719,14 +785,20 @@ fn scan_task<'a>(tasks: &'a [Task], active_job: i32, jobs: &[Job]) -> Option<&'a
 fn matched_op_for(task: &Task, operations: &[String]) -> Option<String> {
     let clean = work_label(&task.label).to_lowercase();
     let raw = task.label.to_lowercase();
-    operations.iter().find(|key| {
-        let base = clean_op_label(key).to_lowercase();
-        base == clean || raw.starts_with(&base)
-    }).cloned()
+    operations
+        .iter()
+        .find(|key| {
+            let base = clean_op_label(key).to_lowercase();
+            base == clean || raw.starts_with(&base)
+        })
+        .cloned()
 }
 
 fn matched_ops(tasks: &[&Task], operations: &[String]) -> Vec<String> {
-    tasks.iter().filter_map(|task| matched_op_for(task, operations)).collect()
+    tasks
+        .iter()
+        .filter_map(|task| matched_op_for(task, operations))
+        .collect()
 }
 
 fn is_percent_task(task: &Task) -> bool {
@@ -824,9 +896,14 @@ fn finished_row(task: &Task, jobs: &[Job]) -> ActivityTaskRow {
         None if task.total > 0 => format_task_progress(task, true),
         None => String::new(),
     };
-    if task.state == "failed" && task.error.as_deref().unwrap_or("").is_empty() && task.detail.is_empty() {
+    if task.state == "failed"
+        && task.error.as_deref().unwrap_or("").is_empty()
+        && task.detail.is_empty()
+    {
         let id = job_id_of_task(Some(&ActivityTask::new(&task.label)));
-        if let Some((count, sample)) = read_failures(jobs.iter().find(|job| Some(job.id) == id), None) {
+        if let Some((count, sample)) =
+            read_failures(jobs.iter().find(|job| Some(job.id) == id), None)
+        {
             let mut line = tn(
                 "{count} file could not be read",
                 "{count} files could not be read",
@@ -911,7 +988,12 @@ fn step_line(
         let id = job_id_of_task(Some(&ActivityTask::new(&failed.label)));
         let scan = status.get_scan();
         let sample = if status.get_has_scan() && scan.error_samples.row_count() > 0 {
-            Some(scan.error_samples.row_data(0).unwrap_or_default().to_string())
+            Some(
+                scan.error_samples
+                    .row_data(0)
+                    .unwrap_or_default()
+                    .to_string(),
+            )
         } else {
             None
         };
@@ -1008,8 +1090,8 @@ fn job_rows(
         .map(|(section, state)| {
             let job = jobs.iter().find(|job| job.id == state.id);
             let running = is_now(state);
-            let failed_write = last_write(state.id)
-                .filter(|task| !running && task.state == "failed");
+            let failed_write =
+                last_write(state.id).filter(|task| !running && task.state == "failed");
             let show_failed = failed_write.is_some()
                 && matches!(state.status, JobStatus::Done | JobStatus::DoneErrors);
             let (chip_word, tone) = if show_failed {
@@ -1030,7 +1112,14 @@ fn job_rows(
                 && status.get_scan().job as i64 == state.id
                 && status.get_scan().error_samples.row_count() > 0
             {
-                Some(status.get_scan().error_samples.row_data(0).unwrap_or_default().to_string())
+                Some(
+                    status
+                        .get_scan()
+                        .error_samples
+                        .row_data(0)
+                        .unwrap_or_default()
+                        .to_string(),
+                )
             } else {
                 None
             };
@@ -1131,7 +1220,8 @@ mod tests {
     #[test]
     fn the_panel_is_filled_from_status_with_real_controls() {
         let app = window();
-        app.window().set_size(slint::LogicalSize::new(1440.0, 920.0));
+        app.window()
+            .set_size(slint::LogicalSize::new(1440.0, 920.0));
         let shell0 = app.global::<Shell>();
         shell0.set_side_live(true);
         shell0.set_side_hidden(false);
@@ -1168,7 +1258,11 @@ mod tests {
         ctl.publish(&app);
         let shell = app.global::<Shell>();
         assert_eq!(shell.get_activity_open_job_id(), 7);
-        assert_eq!(shell.get_activity_running().row_count(), 2, "scan task plus unmatched operation");
+        assert_eq!(
+            shell.get_activity_running().row_count(),
+            2,
+            "scan task plus unmatched operation"
+        );
         let cancel = shell
             .get_activity_running()
             .iter()
@@ -1177,15 +1271,29 @@ mod tests {
         assert_eq!(cancel.label, "Identifying");
         let finished = shell.get_activity_finished().row_data(0).unwrap();
         assert_eq!(finished.folder, "/photos");
-        assert_eq!(finished.meta, "0 files written, one could not be: Permission denied");
-        assert!(shell.get_activity_label().contains("Scanning") || shell.get_activity_tone() == "busy");
+        assert_eq!(
+            finished.meta,
+            "0 files written, one could not be: Permission denied"
+        );
+        assert!(
+            shell.get_activity_label().contains("Scanning") || shell.get_activity_tone() == "busy"
+        );
         // Opening the panel draws its controls by name, the scan's own even
         // before its album's row is read.
         shell.set_activity_open(true);
         settle(&app);
-        for label in ["Activity", "Checking models…", "Pause", "Stop", "Cancel", "Show the file"] {
+        for label in [
+            "Activity",
+            "Checking models…",
+            "Pause",
+            "Stop",
+            "Cancel",
+            "Show the file",
+        ] {
             assert!(
-                i_slint_backend_testing::ElementHandle::find_by_accessible_label(&app, label).count() > 0,
+                i_slint_backend_testing::ElementHandle::find_by_accessible_label(&app, label)
+                    .count()
+                    > 0,
                 "no control named {label}"
             );
         }
@@ -1205,7 +1313,8 @@ mod tests {
     #[test]
     fn an_unchanged_heartbeat_republishes_nothing() {
         let app = window();
-        app.window().set_size(slint::LogicalSize::new(1440.0, 920.0));
+        app.window()
+            .set_size(slint::LogicalSize::new(1440.0, 920.0));
         let shell0 = app.global::<Shell>();
         shell0.set_side_live(true);
         shell0.set_side_hidden(false);
@@ -1214,7 +1323,11 @@ mod tests {
         register(&ctl);
 
         ctl.refresh(&app);
-        assert_eq!(ctl.publishes.get(), 1, "the first heartbeat fills the panel");
+        assert_eq!(
+            ctl.publishes.get(),
+            1,
+            "the first heartbeat fills the panel"
+        );
         for _ in 0..20 {
             ctl.refresh(&app);
         }
@@ -1227,11 +1340,7 @@ mod tests {
         let status = app.global::<Status>();
         status.set_revision(status.get_revision() + 1);
         ctl.refresh(&app);
-        assert_eq!(
-            ctl.publishes.get(),
-            2,
-            "a status revision republishes"
-        );
+        assert_eq!(ctl.publishes.get(), 2, "a status revision republishes");
 
         crate::scan_live::set(conrod_view::types::ScanProgress {
             job_id: 9,
@@ -1239,11 +1348,7 @@ mod tests {
             ..Default::default()
         });
         ctl.refresh(&app);
-        assert_eq!(
-            ctl.publishes.get(),
-            3,
-            "a live scan step republishes"
-        );
+        assert_eq!(ctl.publishes.get(), 3, "a live scan step republishes");
     }
 
     #[test]

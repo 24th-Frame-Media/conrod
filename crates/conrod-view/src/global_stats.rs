@@ -44,8 +44,12 @@ pub fn global_tiles(stats: &GlobalStats) -> Vec<StatsTile> {
     if photos <= 0 {
         return Vec::new();
     }
-    let mut tiles =
-        vec![tile("photos", "Photos", number(photos), hidden_copies(stats.copies_hidden))];
+    let mut tiles = vec![tile(
+        "photos",
+        "Photos",
+        number(photos),
+        hidden_copies(stats.copies_hidden),
+    )];
     if let Some(time) = shooting_time(stats.shooting_seconds) {
         let one = shooting_time(stats.average_shoot_seconds)
             .filter(|_| stats.timed_albums.unwrap_or(0) > 1);
@@ -58,7 +62,12 @@ pub fn global_tiles(stats: &GlobalStats) -> Vec<StatsTile> {
         tiles.push(tile("hit-rate", "Hit rate", format!("{rate}%"), of));
     }
     if let Some(keepers) = stats.keepers {
-        tiles.push(tile("keepers", "Keepers", number(keepers), of_photos(keepers, photos)));
+        tiles.push(tile(
+            "keepers",
+            "Keepers",
+            number(keepers),
+            of_photos(keepers, photos),
+        ));
     }
     tiles
 }
@@ -111,7 +120,11 @@ mod tests {
         let row: Vec<(&str, &str, &str)> = tiles
             .iter()
             .map(|tile| {
-                (tile.label.as_str(), tile.value.as_str(), tile.sub.as_deref().unwrap_or(""))
+                (
+                    tile.label.as_str(),
+                    tile.value.as_str(),
+                    tile.sub.as_deref().unwrap_or(""),
+                )
             })
             .collect();
         assert_eq!(
@@ -129,14 +142,20 @@ mod tests {
     #[test]
     fn one_album_is_its_own_average() {
         __reset_for_tests();
-        let one = GlobalStats { timed_albums: Some(1), ..stats() };
+        let one = GlobalStats {
+            timed_albums: Some(1),
+            ..stats()
+        };
         assert_eq!(global_tiles(&one)[1].sub, None);
     }
 
     #[test]
     fn a_library_without_measured_subjects_or_times_leaves_those_out() {
         __reset_for_tests();
-        let bare = GlobalStats { frames: Some(5), ..GlobalStats::default() };
+        let bare = GlobalStats {
+            frames: Some(5),
+            ..GlobalStats::default()
+        };
         let tiles = global_tiles(&bare);
         assert_eq!(tiles.len(), 1);
         assert_eq!(tiles[0].value, "5");
@@ -149,9 +168,18 @@ mod tests {
             complete_note(&stats()),
             "Lenses and settings are counted from the 2 of 3 albums that have them for every photo."
         );
-        assert_eq!(complete_note(&GlobalStats { complete_albums: Some(3), ..stats() }), "");
-        assert!(complete_note(&GlobalStats { complete_albums: Some(0), ..stats() })
-            .starts_with("Lenses and settings are not counted yet"));
+        assert_eq!(
+            complete_note(&GlobalStats {
+                complete_albums: Some(3),
+                ..stats()
+            }),
+            ""
+        );
+        assert!(complete_note(&GlobalStats {
+            complete_albums: Some(0),
+            ..stats()
+        })
+        .starts_with("Lenses and settings are not counted yet"));
         assert_eq!(complete_note(&GlobalStats::default()), "");
     }
 

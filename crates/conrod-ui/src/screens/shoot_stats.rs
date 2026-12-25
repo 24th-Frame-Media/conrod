@@ -139,21 +139,26 @@ impl ShootStatsCtl {
         state.set_loading(true);
         state.set_error("".into());
         state.set_stats(about(&self.album.borrow()));
-        exec.call(&app, "shoot_stats", json!({ "jobId": job }), move |app, reply| {
-            let Some(ctl) = installed() else {
-                return;
-            };
-            if ctl.generation.get() != generation {
-                return;
-            }
-            ctl.reading.set(false);
-            let state = app.global::<ShootStatsState>();
-            state.set_loading(false);
-            match reply.and_then(|value| Ok(serde_json::from_value::<ShootStats>(value)?)) {
-                Ok(stats) => ctl.fill(app, stats),
-                Err(error) => state.set_error(format!("{error}").into()),
-            }
-        });
+        exec.call(
+            &app,
+            "shoot_stats",
+            json!({ "jobId": job }),
+            move |app, reply| {
+                let Some(ctl) = installed() else {
+                    return;
+                };
+                if ctl.generation.get() != generation {
+                    return;
+                }
+                ctl.reading.set(false);
+                let state = app.global::<ShootStatsState>();
+                state.set_loading(false);
+                match reply.and_then(|value| Ok(serde_json::from_value::<ShootStats>(value)?)) {
+                    Ok(stats) => ctl.fill(app, stats),
+                    Err(error) => state.set_error(format!("{error}").into()),
+                }
+            },
+        );
     }
 
     fn fill(&self, app: &App, mut stats: ShootStats) {
@@ -169,7 +174,8 @@ impl ShootStatsCtl {
             String::new()
         };
         let lede = lede(&self.album.borrow(), &stats);
-        app.global::<ShootStatsState>().set_stats(view(&lede, &note, tiles, &stats));
+        app.global::<ShootStatsState>()
+            .set_stats(view(&lede, &note, tiles, &stats));
     }
 }
 
@@ -204,9 +210,21 @@ mod tests {
         let stats = app.global::<ShootStatsState>().get_stats();
         assert_eq!(stats.lede, "Challenge Bathurst · Canon EOS R7");
         assert_eq!(stats.note, "");
-        let labels: Vec<String> =
-            stats.tiles.iter().map(|tile| tile.label.to_string()).collect();
-        assert_eq!(labels, ["Photos", "Size", "Time shooting", "Keepers", "Picked in Lightroom"]);
+        let labels: Vec<String> = stats
+            .tiles
+            .iter()
+            .map(|tile| tile.label.to_string())
+            .collect();
+        assert_eq!(
+            labels,
+            [
+                "Photos",
+                "Size",
+                "Time shooting",
+                "Keepers",
+                "Picked in Lightroom"
+            ]
+        );
         let lists: Vec<String> = stats
             .pairs
             .iter()
@@ -253,9 +271,19 @@ mod tests {
             },
         );
         let stats = app.global::<ShootStatsState>().get_stats();
-        let keepers = stats.tiles.iter().find(|tile| tile.label == "Keepers").unwrap();
+        let keepers = stats
+            .tiles
+            .iter()
+            .find(|tile| tile.label == "Keepers")
+            .unwrap();
         assert_eq!(keepers.value, counts.keepers.to_string());
-        assert!(keepers.sub.contains(&format!("{} rejected", counts.rejected)), "{}", keepers.sub);
+        assert!(
+            keepers
+                .sub
+                .contains(&format!("{} rejected", counts.rejected)),
+            "{}",
+            keepers.sub
+        );
     }
 
     #[test]
@@ -265,7 +293,10 @@ mod tests {
         let ctl = install(&app);
         attach(&ctl, mock(), None);
         let state = app.global::<ShootStatsState>();
-        assert!(!state.get_loading(), "a closed sheet reads nothing on attach");
+        assert!(
+            !state.get_loading(),
+            "a closed sheet reads nothing on attach"
+        );
 
         app.global::<Shell>().set_sheet_shoot_stats(true);
         ctl.load();

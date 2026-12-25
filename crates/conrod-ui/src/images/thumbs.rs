@@ -658,13 +658,20 @@ mod tests {
         assert!(!queues.request(one, "1.jpg".into(), VISIBLE, 2));
         assert!(!queues.request(two, "2.jpg".into(), VISIBLE, 2));
         queues.cancel_below(2);
-        assert_eq!(queues.finish(one), Some(2), "it does not wait behind the other");
+        assert_eq!(
+            queues.finish(one),
+            Some(2),
+            "it does not wait behind the other"
+        );
         assert_eq!(queues.pop().map(|job| job.key), Some(two));
         // It moves on, and wants neither.
         queues.cancel_below(3);
         assert_eq!(queues.finish(two), None);
         assert!(queues.pop().is_none());
-        assert!(queues.request(two, "2.jpg".into(), VISIBLE, 3), "it can come back");
+        assert!(
+            queues.request(two, "2.jpg".into(), VISIBLE, 3),
+            "it can come back"
+        );
     }
 
     #[test]

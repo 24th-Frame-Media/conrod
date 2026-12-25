@@ -110,7 +110,10 @@ pub fn view_labels(changed: Option<usize>, photos: usize) -> [String; 2] {
 
 impl Preview {
     fn having(&self, verdict: Verdict) -> usize {
-        self.photos.iter().filter(|photo| photo.verdict == verdict).count()
+        self.photos
+            .iter()
+            .filter(|photo| photo.verdict == verdict)
+            .count()
     }
 
     /// "Bathurst · 421 keepers · 77 rejected · 1,643 undecided".
@@ -122,7 +125,13 @@ impl Preview {
         let rejected = self.having(Verdict::Rejected);
         let undecided = self.photos.len() - keepers - rejected;
         let counts = [
-            tn("{n} keeper", "{n} keepers", keepers as f64, Some(&[("n", count(keepers))]), None),
+            tn(
+                "{n} keeper",
+                "{n} keepers",
+                keepers as f64,
+                Some(&[("n", count(keepers))]),
+                None,
+            ),
             t("{n} rejected", Some(&[("n", count(rejected))]), None),
             t("{n} undecided", Some(&[("n", count(undecided))]), None),
         ];
@@ -191,7 +200,10 @@ impl Preview {
             Some(&[("n", count(inside))]),
             None,
         );
-        format!("{beside} {inside} {}", t("The pictures stay as they are.", None, None))
+        format!(
+            "{beside} {inside} {}",
+            t("The pictures stay as they are.", None, None)
+        )
     }
 }
 
@@ -204,7 +216,11 @@ impl Photo {
         let cut = self.name.rfind(['/', '\\']);
         let file = cut.map_or(self.name.as_str(), |cut| &self.name[cut + 1..]);
         let rejected = self.verdict == Verdict::Rejected;
-        let stars = if rejected { 0 } else { self.stars.unwrap_or(0).clamp(0, 5) as usize };
+        let stars = if rejected {
+            0
+        } else {
+            self.stars.unwrap_or(0).clamp(0, 5) as usize
+        };
         let words = self.keywords.join(", ");
         let mut tip = Vec::new();
         if cut.is_some() {
@@ -213,8 +229,16 @@ impl Photo {
         if !words.is_empty() {
             tip.push(words.clone());
         }
-        if let Some(caption) = self.caption.as_deref().filter(|caption| !caption.is_empty()) {
-            tip.push(t("Caption: {caption}", Some(&[("caption", caption.to_string())]), None));
+        if let Some(caption) = self
+            .caption
+            .as_deref()
+            .filter(|caption| !caption.is_empty())
+        {
+            tip.push(t(
+                "Caption: {caption}",
+                Some(&[("caption", caption.to_string())]),
+                None,
+            ));
         }
         let kept: Vec<String> = [
             ("rating", "stars"),
@@ -236,10 +260,18 @@ impl Photo {
         Line {
             file: file.to_string(),
             lit: "★".repeat(stars),
-            unlit: if stars > 0 { "★".repeat(5 - stars) } else { String::new() },
+            unlit: if stars > 0 {
+                "★".repeat(5 - stars)
+            } else {
+                String::new()
+            },
             rejected,
             stars_kept: self.keeps("rating"),
-            label: self.label.as_deref().map(|label| t(label, None, None)).unwrap_or_default(),
+            label: self
+                .label
+                .as_deref()
+                .map(|label| t(label, None, None))
+                .unwrap_or_default(),
             label_kept: self.keeps("label"),
             words,
             tip: tip.join("\n"),
@@ -293,7 +325,10 @@ pub fn outcome(task: &Task) -> (String, bool) {
             );
             (format!("{files}, {failed}"), true)
         }
-        "cancelled" => (t("Stopped, {files}", Some(&[("files", files)]), None), false),
+        "cancelled" => (
+            t("Stopped, {files}", Some(&[("files", files)]), None),
+            false,
+        ),
         _ if written == 0 => (t("Every file was up to date already", None, None), false),
         _ => (files, false),
     }
@@ -306,9 +341,17 @@ pub fn readers(programs: &Programs, follows: bool, bridge: bool) -> Vec<(String,
     let mut lines = Vec::new();
     if programs.greycard.found() {
         let line = if follows && programs.greycard.cli_found {
-            t("Its library has it as soon as the files are written.", None, None)
+            t(
+                "Its library has it as soon as the files are written.",
+                None,
+                None,
+            )
         } else {
-            t("It reads the files when it next looks at the folder.", None, None)
+            t(
+                "It reads the files when it next looks at the folder.",
+                None,
+                None,
+            )
         };
         lines.push(("Greycard".to_string(), line));
     }
@@ -362,18 +405,30 @@ mod tests {
     #[test]
     fn the_sheet_counts_what_the_wall_counts_and_what_an_export_changes() {
         let album = album();
-        assert_eq!(album.lede("Bathurst"), "Bathurst · 1 keeper · 1 rejected · 1 undecided");
-        assert_eq!(view_labels(album.changed, 1284), ["To write 1", "All 1,284"]);
+        assert_eq!(
+            album.lede("Bathurst"),
+            "Bathurst · 1 keeper · 1 rejected · 1 undecided"
+        );
+        assert_eq!(
+            view_labels(album.changed, 1284),
+            ["To write 1", "All 1,284"]
+        );
         assert_eq!(view_labels(None, 3), ["To write", "All 3"]);
         assert_eq!(album.shown(View::Changes), [0]);
         assert_eq!(album.shown(View::All), [0, 1, 2]);
         assert_eq!(album.action(), "Export 1 file");
         assert!(album.worth_it());
         // Nobody has looked into the files yet.
-        let early = Preview { changed: None, ..album.clone() };
+        let early = Preview {
+            changed: None,
+            ..album.clone()
+        };
         assert_eq!(early.action(), "Export");
         assert!(early.worth_it());
-        let done = Preview { changed: Some(0), ..album };
+        let done = Preview {
+            changed: Some(0),
+            ..album
+        };
         assert!(!done.worth_it());
         assert_eq!(done.action(), "Export");
         assert!(!Preview::default().worth_it());
@@ -385,7 +440,10 @@ mod tests {
         let album = album();
         let keeper = album.photos[0].line();
         assert_eq!((keeper.lit.as_str(), keeper.unlit.as_str()), ("★★★★", "★"));
-        assert_eq!((keeper.label.as_str(), keeper.words.as_str()), ("Blue", "Ford, Pick"));
+        assert_eq!(
+            (keeper.label.as_str(), keeper.words.as_str()),
+            ("Blue", "Ford, Pick")
+        );
         assert_eq!(keeper.tip, "Ford, Pick");
         let rejected = album.photos[1].line();
         assert!(rejected.rejected && rejected.stars_kept && rejected.label_kept);
@@ -402,14 +460,18 @@ mod tests {
     #[test]
     fn the_place_tells_sidecars_from_files_that_carry_it() {
         let mut album = album();
-        assert!(album.place().starts_with("Each photo gets an .xmp file beside it."));
+        assert!(album
+            .place()
+            .starts_with("Each photo gets an .xmp file beside it."));
         album.beside = 2;
         assert_eq!(
             album.place(),
             "2 photos get an .xmp file beside them. One carries it inside, as JPEGs do. The pictures stay as they are."
         );
         album.beside = 0;
-        assert!(album.place().starts_with("It goes inside each photo's own file."));
+        assert!(album
+            .place()
+            .starts_with("It goes inside each photo's own file."));
     }
 
     #[test]
@@ -438,12 +500,18 @@ mod tests {
         let one = "/p/a.CR3: Permission denied (os error 13)";
         assert_eq!(
             said("failed", "1 of 2 files written", Some(one)),
-            ("1 file written, one could not be: Permission denied".into(), true)
+            (
+                "1 file written, one could not be: Permission denied".into(),
+                true
+            )
         );
         let gone = "/p/a.CR3: No such file or directory (os error 2), and 24 more like it. The others were not tried";
         assert_eq!(
             said("failed", "0 of 2141 files written", Some(gone)),
-            ("0 files written, 25 could not be: No such file or directory".into(), true)
+            (
+                "0 files written, 25 could not be: No such file or directory".into(),
+                true
+            )
         );
         assert_eq!(
             said("failed", "", Some("ExifTool is missing")),
@@ -458,15 +526,23 @@ mod tests {
         assert!(readers(&programs, true, true).is_empty());
         programs.greycard.cli_found = true;
         assert_eq!(readers(&programs, true, false).len(), 1);
-        assert!(readers(&programs, true, false)[0].1.starts_with("Its library has it"));
-        assert!(readers(&programs, false, false)[0].1.starts_with("It reads the files"));
+        assert!(readers(&programs, true, false)[0]
+            .1
+            .starts_with("Its library has it"));
+        assert!(readers(&programs, false, false)[0]
+            .1
+            .starts_with("It reads the files"));
         programs.lightroom.asked = true;
         let lines = readers(&programs, true, false);
         assert_eq!(lines[1].0, "Lightroom");
         assert!(lines[1].1.contains("Read Metadata from Files"));
         // The bridge set on where no plug-in can be says nothing of it.
-        assert!(readers(&programs, true, true)[1].1.contains("Read Metadata from Files"));
+        assert!(readers(&programs, true, true)[1]
+            .1
+            .contains("Read Metadata from Files"));
         programs.lightroom.plugin = true;
-        assert!(readers(&programs, true, true)[1].1.contains("Apply verdicts from Conrod"));
+        assert!(readers(&programs, true, true)[1]
+            .1
+            .contains("Apply verdicts from Conrod"));
     }
 }

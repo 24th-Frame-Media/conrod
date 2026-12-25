@@ -249,9 +249,8 @@ impl Settling<'_> {
 /// The keywords: Conrod's old ones it no longer says go, its new ones come
 /// after what is there.
 fn settle_keywords(now: &[String], wanted: &[String], last: &Written) -> Vec<String> {
-    let mine = |word: &String| {
-        last.said.keywords.contains(word) && !last.kept_keywords.contains(word)
-    };
+    let mine =
+        |word: &String| last.said.keywords.contains(word) && !last.kept_keywords.contains(word);
     let mut list: Vec<String> = now
         .iter()
         .filter(|word| wanted.contains(word) || !mine(word))
@@ -297,7 +296,11 @@ fn plan(
         let against = kind == Kind::Flag
             && next.kept.contains(&Kind::Rating)
             && (self::there(now, Kind::Rating) == "-1") != (wanted.rating == Some(-1));
-        let say_now = if against { String::new() } else { wanted.of(kind) };
+        let say_now = if against {
+            String::new()
+        } else {
+            wanted.of(kind)
+        };
         let (value, keep) = Settling {
             rule,
             now: &there,
@@ -361,7 +364,10 @@ fn plan(
 fn there(now: &Packet, kind: Kind) -> String {
     let value = match kind {
         Kind::Rating => {
-            let stars = now.rating.as_deref().and_then(|r| r.trim().parse::<f64>().ok());
+            let stars = now
+                .rating
+                .as_deref()
+                .and_then(|r| r.trim().parse::<f64>().ok());
             return stars
                 .map(|stars| stars.round() as i64)
                 .filter(|stars| *stars != 0)
@@ -384,7 +390,9 @@ fn there(now: &Packet, kind: Kind) -> String {
 /// anew, with nothing touched since. How it looks is not enough by itself:
 /// Greycard changes a star in place and leaves every other byte.
 fn all_ours(text: &str, now: &Packet, at: Option<f64>, modified: Option<f64>) -> Option<Written> {
-    let untouched = at.zip(modified).is_some_and(|(at, modified)| modified <= at + 2.0);
+    let untouched = at
+        .zip(modified)
+        .is_some_and(|(at, modified)| modified <= at + 2.0);
     if !untouched || !looks_ours(text, now) {
         return None;
     }
@@ -432,7 +440,8 @@ pub fn own_stars(image: &Path, star: i64, before: &Before) -> Option<Written> {
         if !looks_ours(&text, &now) {
             return None;
         }
-        own.kept.retain(|kind| there(&now, *kind) != own.said.of(*kind));
+        own.kept
+            .retain(|kind| there(&now, *kind) != own.said.of(*kind));
     }
     Some(own)
 }
@@ -584,12 +593,7 @@ impl MetadataWriter {
         Ok(outcome)
     }
 
-    fn settled(
-        image: &Path,
-        wanted: &Values,
-        rules: &Rules,
-        before: &Before,
-    ) -> Option<Outcome> {
+    fn settled(image: &Path, wanted: &Values, rules: &Rules, before: &Before) -> Option<Outcome> {
         let target = if rules.beside(image) {
             sidecar_there(image)?
         } else {
@@ -650,12 +654,7 @@ impl MetadataWriter {
 
     /// What [`MetadataWriter::write`] would come to, without touching the
     /// file. `None` where only ExifTool could tell.
-    pub fn look(
-        image: &Path,
-        wanted: &Values,
-        rules: &Rules,
-        before: &Before,
-    ) -> Option<Outcome> {
+    pub fn look(image: &Path, wanted: &Values, rules: &Rules, before: &Before) -> Option<Outcome> {
         if let Some(outcome) = Self::settled(image, wanted, rules, before) {
             return Some(outcome);
         }
@@ -725,7 +724,9 @@ impl MetadataWriter {
             if !wrote_one(&output) {
                 let reason = output.lines().map(str::trim).find(|line| !line.is_empty());
                 return Err(io::Error::other(
-                    reason.unwrap_or("ExifTool could not write to it").to_string(),
+                    reason
+                        .unwrap_or("ExifTool could not write to it")
+                        .to_string(),
                 ));
             }
         }
@@ -974,8 +975,8 @@ mod tests {
 
     impl Shot {
         fn new(name: &str) -> Shot {
-            let folder =
-                std::env::temp_dir().join(format!("conrod-io-writer-{name}-{}", std::process::id()));
+            let folder = std::env::temp_dir()
+                .join(format!("conrod-io-writer-{name}-{}", std::process::id()));
             let _ = fs::remove_dir_all(&folder);
             fs::create_dir_all(&folder).unwrap();
             let image = folder.join("frame.CR3");
@@ -992,7 +993,9 @@ mod tests {
                 written: last.cloned(),
                 ..Before::default()
             };
-            self.writer.write(&self.image, wanted, rules, &before).unwrap()
+            self.writer
+                .write(&self.image, wanted, rules, &before)
+                .unwrap()
         }
 
         fn text(&self) -> String {
@@ -1053,7 +1056,9 @@ mod tests {
         // Nothing new to say, nothing touched.
         assert!(!shot.write(&said, &FILL, Some(&out.written)).changed);
         assert!(out.written.stands(&said, &FILL));
-        assert!(!out.written.stands(&values(5, "Blue", &["Porsche", "Pick"], "pick"), &FILL));
+        assert!(!out
+            .written
+            .stands(&values(5, "Blue", &["Porsche", "Pick"], "pick"), &FILL));
     }
 
     #[test]
@@ -1061,12 +1066,26 @@ mod tests {
         let mut shot = Shot::new("own-stars");
         let mine = values(4, "Blue", &["Pick"], "");
         let first = shot.write(&mine, &FILL, None).written;
-        let known = |written: &Written| Before { written: Some(written.clone()), ..Before::default() };
-        assert_eq!(own_stars(&shot.image, 4, &known(&first)), Some(first.clone()));
-        assert_eq!(own_stars(&shot.image, 5, &known(&first)), None, "changed since");
+        let known = |written: &Written| Before {
+            written: Some(written.clone()),
+            ..Before::default()
+        };
+        assert_eq!(
+            own_stars(&shot.image, 4, &known(&first)),
+            Some(first.clone())
+        );
+        assert_eq!(
+            own_stars(&shot.image, 5, &known(&first)),
+            None,
+            "changed since"
+        );
         let mut hand = first.clone();
         hand.said.by_hand = true;
-        assert_eq!(own_stars(&shot.image, 4, &known(&hand)), None, "given in Conrod by hand");
+        assert_eq!(
+            own_stars(&shot.image, 4, &known(&hand)),
+            None,
+            "given in Conrod by hand"
+        );
 
         // An older Conrod's file whose proof a reset took: the next write took
         // the stars for somebody else's.
@@ -1075,7 +1094,10 @@ mod tests {
         let own = own_stars(&shot.image, 4, &known(&taken)).expect("Conrod's own look");
         assert!(!own.kept.contains(&Kind::Rating));
         let next = shot.write(&values(2, "Red", &["Pick"], ""), &FILL, Some(&own));
-        assert!(next.changed, "and a new measurement gets into the file again");
+        assert!(
+            next.changed,
+            "and a new measurement gets into the file again"
+        );
         assert_eq!(shot.packet().rating.as_deref(), Some("2"));
 
         // The same stars in another program's sidecar are the photographer's.
@@ -1085,26 +1107,48 @@ mod tests {
             "xmlns:x=\"adobe:ns:meta/\" x:xmptk=\"Adobe XMP Core 9.1\"",
         );
         fs::write(&sidecar, text).unwrap();
-        let theirs = shot.write(&values(2, "Red", &["Pick"], ""), &FILL, None).written;
+        let theirs = shot
+            .write(&values(2, "Red", &["Pick"], ""), &FILL, None)
+            .written;
         assert_eq!(own_stars(&shot.image, 2, &known(&theirs)), None);
-        assert_eq!(own_stars(&shot.image, 2, &Before::default()), None, "nothing is known");
+        assert_eq!(
+            own_stars(&shot.image, 2, &Before::default()),
+            None,
+            "nothing is known"
+        );
     }
 
     #[test]
     fn conrod_changes_its_mind_about_its_own_words() {
         let mut shot = Shot::new("mind");
-        let first = shot.write(&values(4, "Blue", &["Porsche", "GT3", "Pick"], "pick"), &FILL, None);
+        let first = shot.write(
+            &values(4, "Blue", &["Porsche", "GT3", "Pick"], "pick"),
+            &FILL,
+            None,
+        );
         // The name was wrong, and the photo is no pick any more.
-        let second = shot.write(&values(3, "", &["Porsche", "Cayman"], ""), &FILL, Some(&first.written));
+        let second = shot.write(
+            &values(3, "", &["Porsche", "Cayman"], ""),
+            &FILL,
+            Some(&first.written),
+        );
         assert!(second.changed);
         let packet = shot.packet();
         assert_eq!(packet.rating.as_deref(), Some("3"));
         assert_eq!(packet.keywords, Some(words(&["Porsche", "Cayman"])));
         assert_eq!(packet.paths, Some(words(&["Porsche", "Cayman"])));
-        assert_eq!(packet.label.as_deref(), Some(""), "empty, so that a reader drops it");
+        assert_eq!(
+            packet.label.as_deref(),
+            Some(""),
+            "empty, so that a reader drops it"
+        );
         assert_eq!(packet.flag.as_deref(), Some("none"));
         assert!(second.written.kept.is_empty());
-        let third = shot.write(&values(-1, "Red", &[], "reject"), &FILL, Some(&second.written));
+        let third = shot.write(
+            &values(-1, "Red", &[], "reject"),
+            &FILL,
+            Some(&second.written),
+        );
         let packet = shot.packet();
         assert_eq!(packet.rating.as_deref(), Some("-1"));
         assert_eq!(packet.label.as_deref(), Some("Red"));
@@ -1116,18 +1160,32 @@ mod tests {
     #[test]
     fn what_the_photographer_says_stands() {
         let mut shot = Shot::new("theirs");
-        let first = shot.write(&values(4, "Blue", &["Porsche", "Pick"], "pick"), &FILL, None);
+        let first = shot.write(
+            &values(4, "Blue", &["Porsche", "Pick"], "pick"),
+            &FILL,
+            None,
+        );
         // In another program: five stars, no label, a word gone and one more.
         shot.edit("<xmp:Rating>4<", "<xmp:Rating>5<");
         shot.edit("<xmp:Label>Blue</xmp:Label>", "<xmp:Label></xmp:Label>");
-        shot.edit("    <rdf:li>Pick</rdf:li>\n", "    <rdf:li>Bathurst</rdf:li>\n");
+        shot.edit(
+            "    <rdf:li>Pick</rdf:li>\n",
+            "    <rdf:li>Bathurst</rdf:li>\n",
+        );
         let wanted = values(2, "Yellow", &["Porsche", "Cayman", "Pick"], "");
         let second = shot.write(&wanted, &FILL, Some(&first.written));
         let packet = shot.packet();
         assert_eq!(packet.rating.as_deref(), Some("5"));
         assert_eq!(packet.label.as_deref(), Some(""));
-        assert_eq!(packet.keywords, Some(words(&["Porsche", "Bathurst", "Cayman"])));
-        assert_eq!(packet.flag.as_deref(), Some("none"), "the flag was Conrod's own");
+        assert_eq!(
+            packet.keywords,
+            Some(words(&["Porsche", "Bathurst", "Cayman"]))
+        );
+        assert_eq!(
+            packet.flag.as_deref(),
+            Some("none"),
+            "the flag was Conrod's own"
+        );
         assert_eq!(second.written.kept, vec![Kind::Rating, Kind::Label]);
         assert_eq!(second.written.kept_keywords, words(&["Pick"]));
         assert!(second.written.stands(&wanted, &FILL), "nothing left to do");
@@ -1136,14 +1194,24 @@ mod tests {
         let later = values(1, "Red", &["Porsche", "Pick"], "");
         let third = shot.write(&later, &FILL, Some(&second.written));
         assert_eq!(shot.packet().rating.as_deref(), Some("5"));
-        assert_eq!(shot.packet().keywords, Some(words(&["Porsche", "Bathurst"])));
+        assert_eq!(
+            shot.packet().keywords,
+            Some(words(&["Porsche", "Bathurst"]))
+        );
 
         // Only the switch for it writes over their stars.
-        let over = Rules { rating: Rule::Replace, ..FILL };
+        let over = Rules {
+            rating: Rule::Replace,
+            ..FILL
+        };
         assert!(!third.written.stands(&later, &over));
         let fourth = shot.write(&later, &over, Some(&third.written));
         assert_eq!(shot.packet().rating.as_deref(), Some("1"));
-        assert_eq!(fourth.written.kept, vec![Kind::Label], "the label they took out stays out");
+        assert_eq!(
+            fourth.written.kept,
+            vec![Kind::Label],
+            "the label they took out stays out"
+        );
     }
 
     #[test]
@@ -1154,15 +1222,24 @@ mod tests {
             ..Packet::default()
         }
         .text()
-        .replace("</rdf:Description>", "<x:own xmlns:x=\"urn:x\">1</x:own></rdf:Description>");
+        .replace(
+            "</rdf:Description>",
+            "<x:own xmlns:x=\"urn:x\">1</x:own></rdf:Description>",
+        );
         fs::write(sidecar_for(&shot.image), theirs).unwrap();
         let first = shot.write(&values(0, "", &["Porsche", "Cayman"], ""), &FILL, None);
         assert_eq!(first.written.kept_keywords, words(&["Porsche"]));
-        assert_eq!(shot.packet().keywords, Some(words(&["Porsche", "Bathurst", "Cayman"])));
+        assert_eq!(
+            shot.packet().keywords,
+            Some(words(&["Porsche", "Bathurst", "Cayman"]))
+        );
         assert_eq!(shot.packet().paths, Some(words(&["Cayman"])));
         // Conrod no longer thinks it is a Porsche; the photographer did say so.
         shot.write(&values(0, "", &[], ""), &FILL, Some(&first.written));
-        assert_eq!(shot.packet().keywords, Some(words(&["Porsche", "Bathurst"])));
+        assert_eq!(
+            shot.packet().keywords,
+            Some(words(&["Porsche", "Bathurst"]))
+        );
         assert!(shot.text().contains("<x:own xmlns:x=\"urn:x\">1</x:own>"));
     }
 
@@ -1170,7 +1247,10 @@ mod tests {
     fn a_kind_that_is_off_is_left_alone_and_remembered() {
         let mut shot = Shot::new("off");
         let first = shot.write(&values(4, "Blue", &[], ""), &FILL, None);
-        let off = Rules { rating: Rule::Off, ..FILL };
+        let off = Rules {
+            rating: Rule::Off,
+            ..FILL
+        };
         let second = shot.write(&values(2, "Red", &[], ""), &off, Some(&first.written));
         assert_eq!(shot.packet().rating.as_deref(), Some("4"));
         assert_eq!(shot.packet().label.as_deref(), Some("Red"));
@@ -1183,12 +1263,22 @@ mod tests {
     fn older_sidecars_of_conrods_own_are_known_by_their_look() {
         let mut shot = Shot::new("older");
         let sidecar = sidecar_for(&shot.image);
-        let with = |at: f64| Before { at: Some(at), ..Before::default() };
-        shot.write(&values(4, "Green", &["12", "#12", "Car 12"], ""), &FILL, None);
+        let with = |at: f64| Before {
+            at: Some(at),
+            ..Before::default()
+        };
+        shot.write(
+            &values(4, "Green", &["12", "#12", "Car 12"], ""),
+            &FILL,
+            None,
+        );
         // No record of it, only the time, as from a Conrod that kept none.
         let at = modified(&sidecar).unwrap();
         let wanted = values(2, "Red", &["14"], "");
-        let out = shot.writer.write(&shot.image, &wanted, &FILL, &with(at)).unwrap();
+        let out = shot
+            .writer
+            .write(&shot.image, &wanted, &FILL, &with(at))
+            .unwrap();
         assert!(out.written.kept.is_empty());
         assert_eq!(shot.packet().rating.as_deref(), Some("2"));
         assert_eq!(shot.packet().keywords, Some(words(&["14"])));
@@ -1203,10 +1293,16 @@ mod tests {
         let at = modified(&sidecar).unwrap();
         let wanted = values(2, "Red", &[], "");
         // Touched after Conrod's last write: somebody else's.
-        let later = shot.writer.write(&shot.image, &wanted, &FILL, &with(at - 60.0)).unwrap();
+        let later = shot
+            .writer
+            .write(&shot.image, &wanted, &FILL, &with(at - 60.0))
+            .unwrap();
         assert!(!later.changed);
         assert_eq!(later.written.kept, vec![Kind::Rating, Kind::Label]);
-        let ours = shot.writer.write(&shot.image, &wanted, &FILL, &with(at)).unwrap();
+        let ours = shot
+            .writer
+            .write(&shot.image, &wanted, &FILL, &with(at))
+            .unwrap();
         assert!(ours.changed && ours.written.kept.is_empty());
         assert_eq!(shot.packet().rating.as_deref(), Some("2"));
     }
@@ -1216,15 +1312,23 @@ mod tests {
         let mut shot = Shot::new("ahead");
         let wanted = values(4, "Blue", &["Porsche"], "pick");
         let before = Before::default();
-        let look = |image: &Path, before: &Before| MetadataWriter::look(image, &wanted, &FILL, before);
+        let look =
+            |image: &Path, before: &Before| MetadataWriter::look(image, &wanted, &FILL, before);
         let ahead = look(&shot.image, &before).unwrap();
         assert!(ahead.changed);
         assert!(!sidecar_for(&shot.image).exists());
         let done = shot.write(&wanted, &FILL, None);
         assert_eq!(done.written.said, ahead.written.said);
-        let after = Before { written: Some(done.written.clone()), ..Before::default() };
+        let after = Before {
+            written: Some(done.written.clone()),
+            ..Before::default()
+        };
         assert!(!look(&shot.image, &after).unwrap().changed);
-        assert_eq!(fs::read_dir(&shot.folder).unwrap().count(), 2, "no file left behind");
+        assert_eq!(
+            fs::read_dir(&shot.folder).unwrap().count(),
+            2,
+            "no file left behind"
+        );
         let jpeg = shot.folder.join("frame.jpg");
         assert_eq!(look(&jpeg, &before), None);
     }
@@ -1246,11 +1350,20 @@ mod tests {
         as_it_was("cannot be read");
         assert!(!shot.write(&wanted, &FILL, Some(&first.written)).changed);
         // Another word to say, or another time on the file, and it is.
-        let before = Before { written: Some(first.written.clone()), ..Before::default() };
+        let before = Before {
+            written: Some(first.written.clone()),
+            ..Before::default()
+        };
         let other = values(3, "Blue", &["Porsche"], "");
-        assert!(shot.writer.write(&shot.image, &other, &FILL, &before).is_err());
+        assert!(shot
+            .writer
+            .write(&shot.image, &other, &FILL, &before)
+            .is_err());
         fs::write(&sidecar, "cannot be read").unwrap();
-        assert!(shot.writer.write(&shot.image, &wanted, &FILL, &before).is_err());
+        assert!(shot
+            .writer
+            .write(&shot.image, &wanted, &FILL, &before)
+            .is_err());
     }
 
     #[test]
@@ -1261,41 +1374,69 @@ mod tests {
             said.by_hand = by_hand;
             said
         };
-        let theirs = Packet { rating: Some("3".into()), ..Packet::default() }.text();
+        let theirs = Packet {
+            rating: Some("3".into()),
+            ..Packet::default()
+        }
+        .text();
         fs::write(sidecar_for(&shot.image), &theirs).unwrap();
-        let mut before = Before { star: Some(3), ..Before::default() };
+        let mut before = Before {
+            star: Some(3),
+            ..Before::default()
+        };
         // What was measured never goes over the star the scan found.
-        let first = shot.writer.write(&shot.image, &camera(false, 5), &FILL, &before).unwrap();
+        let first = shot
+            .writer
+            .write(&shot.image, &camera(false, 5), &FILL, &before)
+            .unwrap();
         assert_eq!(first.written.kept, vec![Kind::Rating]);
         assert_eq!(shot.packet().rating.as_deref(), Some("3"));
         // One given since does.
         before.written = Some(first.written);
-        let second = shot.writer.write(&shot.image, &camera(true, 5), &FILL, &before).unwrap();
+        let second = shot
+            .writer
+            .write(&shot.image, &camera(true, 5), &FILL, &before)
+            .unwrap();
         assert_eq!(shot.packet().rating.as_deref(), Some("5"));
         assert!(second.written.kept.is_empty());
         // Taken out in another program afterwards, it stays out...
         shot.edit("<xmp:Rating>5<", "<xmp:Rating>0<");
         before.written = Some(second.written);
-        let third = shot.writer.write(&shot.image, &camera(true, 5), &FILL, &before).unwrap();
+        let third = shot
+            .writer
+            .write(&shot.image, &camera(true, 5), &FILL, &before)
+            .unwrap();
         assert!(!third.changed);
         // ...until there is another one.
         before.written = Some(third.written);
-        let fourth = shot.writer.write(&shot.image, &camera(true, 2), &FILL, &before).unwrap();
+        let fourth = shot
+            .writer
+            .write(&shot.image, &camera(true, 2), &FILL, &before)
+            .unwrap();
         assert_eq!(shot.packet().rating.as_deref(), Some("2"));
         // The one the scan found, put back by hand, is the newer one now.
         shot.edit("<xmp:Rating>2<", "<xmp:Rating>3<");
         before.written = Some(fourth.written);
         for _ in 0..2 {
-            let back = shot.writer.write(&shot.image, &camera(true, 2), &FILL, &before).unwrap();
+            let back = shot
+                .writer
+                .write(&shot.image, &camera(true, 2), &FILL, &before)
+                .unwrap();
             assert!(!back.changed);
             before.written = Some(back.written);
         }
-        let fourth = shot.writer.write(&shot.image, &camera(true, 1), &FILL, &before).unwrap();
+        let fourth = shot
+            .writer
+            .write(&shot.image, &camera(true, 1), &FILL, &before)
+            .unwrap();
         assert_eq!(shot.packet().rating.as_deref(), Some("1"));
         // One given elsewhere since could be the newer of the two.
         shot.edit("<xmp:Rating>1<", "<xmp:Rating>4<");
         before.written = Some(fourth.written);
-        let fifth = shot.writer.write(&shot.image, &camera(true, 2), &FILL, &before).unwrap();
+        let fifth = shot
+            .writer
+            .write(&shot.image, &camera(true, 2), &FILL, &before)
+            .unwrap();
         assert!(!fifth.changed);
         assert_eq!(fifth.written.kept, vec![Kind::Rating]);
     }
@@ -1304,17 +1445,32 @@ mod tests {
     #[test]
     fn a_flag_never_goes_against_the_stars_of_somebody_else() {
         let mut shot = Shot::new("against");
-        for (stars, wanted) in [("4", values(-1, "", &[], "reject")), ("-1", values(5, "", &[], "pick"))] {
-            let theirs = Packet { rating: Some(stars.into()), ..Packet::default() }.text();
+        for (stars, wanted) in [
+            ("4", values(-1, "", &[], "reject")),
+            ("-1", values(5, "", &[], "pick")),
+        ] {
+            let theirs = Packet {
+                rating: Some(stars.into()),
+                ..Packet::default()
+            }
+            .text();
             fs::write(sidecar_for(&shot.image), &theirs).unwrap();
             let out = shot.write(&wanted, &FILL, None);
             assert!(!out.changed, "{}", shot.text());
             assert_eq!(out.written.said.flag, None);
         }
-        let theirs = Packet { rating: Some("4".into()), ..Packet::default() }.text();
+        let theirs = Packet {
+            rating: Some("4".into()),
+            ..Packet::default()
+        }
+        .text();
         fs::write(sidecar_for(&shot.image), &theirs).unwrap();
         shot.write(&values(5, "", &[], "pick"), &FILL, None);
-        assert_eq!(shot.packet().flag.as_deref(), Some("pick"), "four stars or five, a pick is a pick");
+        assert_eq!(
+            shot.packet().flag.as_deref(),
+            Some("pick"),
+            "four stars or five, a pick is a pick"
+        );
     }
 
     #[test]
@@ -1337,7 +1493,12 @@ mod tests {
     fn a_broken_sidecar_is_an_error_and_stays() {
         let mut shot = Shot::new("broken");
         fs::write(sidecar_for(&shot.image), "<x:xmpmeta").unwrap();
-        let out = shot.writer.write(&shot.image, &values(4, "", &[], ""), &FILL, &Before::default());
+        let out = shot.writer.write(
+            &shot.image,
+            &values(4, "", &[], ""),
+            &FILL,
+            &Before::default(),
+        );
         assert!(out.is_err());
         assert_eq!(shot.text(), "<x:xmpmeta");
     }
@@ -1353,7 +1514,10 @@ mod tests {
         image::RgbImage::new(16, 16).save(&jpeg).unwrap();
         let mut writer = MetadataWriter::new("exiftool");
         let mut write = |wanted: &Values, last: Option<&Written>| {
-            let before = Before { written: last.cloned(), ..Before::default() };
+            let before = Before {
+                written: last.cloned(),
+                ..Before::default()
+            };
             writer.write(&jpeg, wanted, &FILL, &before).unwrap()
         };
         let mut wanted = values(4, "Blue", &["Porsche", "66"], "pick");
@@ -1361,7 +1525,10 @@ mod tests {
         let first = write(&wanted, None);
         assert!(first.changed);
         assert_eq!(first.target, jpeg);
-        assert_eq!(first.written.said.flag, None, "Greycard's flag stands beside a photo only");
+        assert_eq!(
+            first.written.said.flag, None,
+            "Greycard's flag stands beside a photo only"
+        );
         assert!(!write(&wanted, Some(&first.written)).changed);
         let read = |tool: &mut MetadataWriter| tool.said_inside(&jpeg).unwrap();
         let mut look = MetadataWriter::new("exiftool");
@@ -1370,7 +1537,10 @@ mod tests {
         assert_eq!(packet.caption.as_deref(), Some("A Porsche"));
         assert_eq!(packet.keywords, Some(words(&["Porsche", "66"])));
         assert_eq!(iptc, words(&["Porsche", "66"]));
-        let second = write(&values(-1, "Red", &["Porsche"], "reject"), Some(&first.written));
+        let second = write(
+            &values(-1, "Red", &["Porsche"], "reject"),
+            Some(&first.written),
+        );
         assert!(second.changed);
         let (packet, iptc) = read(&mut look);
         assert_eq!(packet.rating.as_deref(), Some("-1"));

@@ -37,7 +37,10 @@ fn shooting_times(db: &Connection, visible: &str, args: impl rusqlite::Params) -
                FROM images i WHERE {visible} AND i.taken_at IS NOT NULL
          ) WHERE gap IS NOT NULL GROUP BY job"
     );
-    Ok(rows(db, &sql, args)?.iter().filter_map(|row| row["seconds"].as_f64()).collect())
+    Ok(rows(db, &sql, args)?
+        .iter()
+        .filter_map(|row| row["seconds"].as_f64())
+        .collect())
 }
 
 /// Does `subject` contain the centre of `af`? Both are fractions of the frame.
@@ -261,11 +264,7 @@ fn path_key(path: &str) -> String {
     }
 }
 
-pub(crate) fn plan_import(
-    db: &Connection,
-    root: &Path,
-    paths: &[PathBuf],
-) -> Result<ImportPlan> {
+pub(crate) fn plan_import(db: &Connection, root: &Path, paths: &[PathBuf]) -> Result<ImportPlan> {
     let album: Option<i64> = db
         .query_row(
             "SELECT id FROM jobs WHERE root=?1 COLLATE NOCASE ORDER BY id LIMIT 1",
@@ -1618,8 +1617,7 @@ impl Desktop {
         next.corrupt = None;
         // A new level is a choice, unless the save says it is none: the default
         // goes back in when each shoot type is to bring its own.
-        if next.blur_strictness != stored.blur_strictness
-            && !updates.contains_key("blur_explicit")
+        if next.blur_strictness != stored.blur_strictness && !updates.contains_key("blur_explicit")
         {
             next.blur_explicit = true;
         }
@@ -1677,7 +1675,12 @@ impl Desktop {
             params![plate, a.make, a.model, a.colour, a.team, a.race_number, a.driver, a.country, a.body_type, a.sponsors, a.embedding, a.aliases, now()],
         )
         .map_err(err)?;
-        let old = a.old_plate.as_deref().unwrap_or_default().trim().to_uppercase();
+        let old = a
+            .old_plate
+            .as_deref()
+            .unwrap_or_default()
+            .trim()
+            .to_uppercase();
         if !old.is_empty() && old != plate {
             // It is the same car: how it looks, who sponsors it and the other
             // ways its plate has been read come along.
@@ -1691,13 +1694,16 @@ impl Desktop {
                 "SELECT plate,aliases FROM known_vehicles WHERE plate IN(?,?)",
                 [&plate, &old],
             )?;
-            let read = both.iter().flat_map(|car| [car["plate"].as_str(), car["aliases"].as_str()]);
+            let read = both
+                .iter()
+                .flat_map(|car| [car["plate"].as_str(), car["aliases"].as_str()]);
             tx.execute(
                 "UPDATE known_vehicles SET aliases=? WHERE plate=?",
                 [&crate::catalog::spellings(&plate, read.flatten()), &plate],
             )
             .map_err(err)?;
-            tx.execute("DELETE FROM known_vehicles WHERE plate=?", [&old]).map_err(err)?;
+            tx.execute("DELETE FROM known_vehicles WHERE plate=?", [&old])
+                .map_err(err)?;
         }
         tx.commit().map_err(err)?;
         Ok(Value::Null)
@@ -1705,8 +1711,11 @@ impl Desktop {
 
     /// The deleted entry, which `save_known` takes back as it is.
     fn delete_known(&self, plate: &str) -> Result<Value> {
-        let deleted =
-            rows(&lock(&self.db), "DELETE FROM known_vehicles WHERE plate=? RETURNING *", [plate])?;
+        let deleted = rows(
+            &lock(&self.db),
+            "DELETE FROM known_vehicles WHERE plate=? RETURNING *",
+            [plate],
+        )?;
         Ok(deleted.into_iter().next().unwrap_or(Value::Null))
     }
 
@@ -2051,7 +2060,10 @@ impl Desktop {
                       d.image_id, d.id",
             [job],
         )?;
-        let unreviewed = rows.iter().filter(|row| row["reviewed"].as_i64() != Some(1)).count();
+        let unreviewed = rows
+            .iter()
+            .filter(|row| row["reviewed"].as_i64() != Some(1))
+            .count();
         Ok(json!({
             "total": rows.len(),
             "unreviewed": unreviewed,
@@ -2868,10 +2880,7 @@ impl Desktop {
             drop(_finishing_guard);
             // The photographer's folders get their verdicts without a second
             // command.
-            if !stopped
-                && outcome == "done"
-                && auto_apply
-                && crate::metadata::auto_apply_enabled()
+            if !stopped && outcome == "done" && auto_apply && crate::metadata::auto_apply_enabled()
             {
                 use crate::metadata::{write, Order, AUTOMATIC};
                 let order = Order {
@@ -4892,18 +4901,32 @@ mod tests {
             let said = d.reading_snapshots().expect("its last word");
             assert_eq!(d.reading_snapshots(), None, "it is said once");
             assert!(d.run_progress(lib.job).is_none());
-            (outcome.is_ok(), said[0]["state"].as_str().unwrap().to_string())
+            (
+                outcome.is_ok(),
+                said[0]["state"].as_str().unwrap().to_string(),
+            )
         };
         let went = read(&|| {
             let progress = d.run_progress(lib.job).expect("the work finds it");
             progress.begin();
             let said = d.reading_snapshots().unwrap();
             assert_eq!(said[0]["job_id"], lib.job);
-            assert_eq!((&said[0]["reading"], &said[0]["state"]), (&json!(true), &json!("running")));
-            assert_eq!(d.progress_snapshot(), None, "the scan's own bar stays out of it");
+            assert_eq!(
+                (&said[0]["reading"], &said[0]["state"]),
+                (&json!(true), &json!("running"))
+            );
+            assert_eq!(
+                d.progress_snapshot(),
+                None,
+                "the scan's own bar stays out of it"
+            );
             for (action, held) in [("pause", true), ("resume_scan", false)] {
                 lib.run(action, json!({"jobId": lib.job})).unwrap();
-                assert_eq!(d.reading_snapshots().unwrap()[0]["paused"], held, "{action}");
+                assert_eq!(
+                    d.reading_snapshots().unwrap()[0]["paused"],
+                    held,
+                    "{action}"
+                );
             }
             // A run inside this one reports to it and does not end it.
             d.as_reading(lib.job, &stop, |_| unreachable!(), || Ok(()))?;
@@ -4925,7 +4948,11 @@ mod tests {
         let lib = Lib::new("why-off");
         // It goes by the library's switches until it has some of its own.
         lib.sql("UPDATE jobs SET settings_json='{}' WHERE id=?", [lib.job]);
-        lib.run("save_settings", json!({"identify_ocr": false, "use_vlm": false})).unwrap();
+        lib.run(
+            "save_settings",
+            json!({"identify_ocr": false, "use_vlm": false}),
+        )
+        .unwrap();
         let why = || {
             let jobs = lib.run("jobs", json!({})).unwrap();
             jobs.as_array()
@@ -4937,7 +4964,11 @@ mod tests {
         };
         assert_eq!(why()["identify:ocr"], "settings");
         assert_eq!(why()["identify:vision"], "settings");
-        lib.run("save_settings", json!({"identify_ocr": true, "identify_decision": true})).unwrap();
+        lib.run(
+            "save_settings",
+            json!({"identify_ocr": true, "identify_decision": true}),
+        )
+        .unwrap();
         lib.run(
             "update_job_settings",
             json!({"jobId": lib.job, "patch": {"identify_decision": false}}),
@@ -4955,7 +4986,10 @@ mod tests {
         for n in 0..450 {
             let image = lib.frame(&format!("IMG_{n:04}.CR3"), None);
             let subject = lib.detection(image, "vehicle", 0.9);
-            lib.sql("UPDATE detections SET number=? WHERE id=?", params![n.to_string(), subject]);
+            lib.sql(
+                "UPDATE detections SET number=? WHERE id=?",
+                params![n.to_string(), subject],
+            );
             if n == 0 {
                 first = subject;
             }
@@ -4963,8 +4997,12 @@ mod tests {
         let told = || lib.run("identified", json!({"jobId": lib.job})).unwrap();
         let all = told();
         assert_eq!(all["rows"].as_array().unwrap().len(), 450);
-        assert_eq!((&all["total"], &all["unreviewed"]), (&json!(450), &json!(450)));
-        lib.run("bulk_edit", json!({"ids": [first], "reviewed": true})).unwrap();
+        assert_eq!(
+            (&all["total"], &all["unreviewed"]),
+            (&json!(450), &json!(450))
+        );
+        lib.run("bulk_edit", json!({"ids": [first], "reviewed": true}))
+            .unwrap();
         let all = told();
         assert_eq!(all["unreviewed"], 449);
         let last = all["rows"].as_array().unwrap().last().unwrap();
@@ -5563,22 +5601,34 @@ mod tests {
             (all.len(), all.into_iter().find(|car| car["plate"] == plate))
         };
         // Two spellings of one plate made one.
-        let car = json!({ "plate": "2fk1nr", "old_plate": "2fk1nh", "make": "Ford", "model": "Ranger" });
+        let car =
+            json!({ "plate": "2fk1nr", "old_plate": "2fk1nh", "make": "Ford", "model": "Ranger" });
         lib.d().dispatch("save_known", car).unwrap();
         let (count, car) = held("2FK1NR");
         let car = car.unwrap();
         assert_eq!(count, 1);
-        assert_eq!((&car["model"], &car["sponsors"], &car["embedding"]), (&json!("Ranger"), &json!("Shell"), &json!("[1,2]")));
+        assert_eq!(
+            (&car["model"], &car["sponsors"], &car["embedding"]),
+            (&json!("Ranger"), &json!("Shell"), &json!("[1,2]"))
+        );
         assert_eq!(car["aliases"], "2FK1NE, 2FK1NH");
 
-        let deleted = lib.d().dispatch("delete_known", json!({ "plate": "2FK1NR" })).unwrap();
+        let deleted = lib
+            .d()
+            .dispatch("delete_known", json!({ "plate": "2FK1NR" }))
+            .unwrap();
         assert_eq!(held("2FK1NR").0, 0);
         lib.d().dispatch("save_known", deleted).unwrap();
         let back = held("2FK1NR").1.unwrap();
         for key in ["make", "model", "sponsors", "embedding", "aliases"] {
             assert_eq!(back[key], car[key], "{key}");
         }
-        assert_eq!(lib.d().dispatch("delete_known", json!({ "plate": "NOBODY" })).unwrap(), Value::Null);
+        assert_eq!(
+            lib.d()
+                .dispatch("delete_known", json!({ "plate": "NOBODY" }))
+                .unwrap(),
+            Value::Null
+        );
     }
 
     #[test]
@@ -6332,7 +6382,10 @@ mod tests {
         assert_eq!(out["taken_from"].as_f64(), Some(100.0));
         assert_eq!(out["taken_to"].as_f64(), Some(200.0));
         assert_eq!(out["shooting_seconds"], 100);
-        assert_eq!(out["catalog_match"]["compared"], 0, "Lightroom was never asked");
+        assert_eq!(
+            out["catalog_match"]["compared"], 0,
+            "Lightroom was never asked"
+        );
 
         // The old row now knows its size, and a second call has nothing to do.
         let (size, lens, iso): (i64, Option<String>, Option<i64>) = lib
@@ -6531,7 +6584,10 @@ mod tests {
         let lib = Lib::new("shooting-time");
         for (name, at) in [("1", 1000), ("2", 4600), ("3", 90_000), ("4", 90_600)] {
             let photo = lib.frame(name, None);
-            lib.sql("UPDATE images SET taken_at=? WHERE id=?", params![at, photo]);
+            lib.sql(
+                "UPDATE images SET taken_at=? WHERE id=?",
+                params![at, photo],
+            );
         }
         let album = lib.run("shoot_stats", json!({"jobId": lib.job})).unwrap();
         assert_eq!(album["shooting_seconds"], 3600 + 600);

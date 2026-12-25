@@ -190,7 +190,10 @@ fn photos(d: &Desktop, job: i64) -> Result<Option<Vec<Photo>>> {
 /// whether the answer is another one for any of them, so their fault has to be
 /// judged again.
 pub(crate) fn look(d: &Desktop, job: i64, cfg: &Settings) -> Result<bool> {
-    if !ShootPreset::parse(&cfg.scan_profile).policy().moving_vehicles() {
+    if !ShootPreset::parse(&cfg.scan_profile)
+        .policy()
+        .moving_vehicles()
+    {
         return Ok(false);
     }
     let Some(photos) = photos(d, job)? else {
@@ -320,7 +323,10 @@ mod tests {
         let (empty, _) = corner(&lib);
         let cfg = Settings::default();
         assert!(look(lib.d(), lib.job, &cfg).unwrap(), "something was found");
-        assert!(photos(lib.d(), lib.job).unwrap().is_none(), "nothing is new");
+        assert!(
+            photos(lib.d(), lib.job).unwrap().is_none(),
+            "nothing is new"
+        );
         assert!(!look(lib.d(), lib.job, &cfg).unwrap());
         lib.sql("UPDATE images SET empty_view=NULL WHERE id=?", [empty]);
         assert!(photos(lib.d(), lib.job).unwrap().is_some());

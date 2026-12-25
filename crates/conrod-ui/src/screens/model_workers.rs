@@ -21,7 +21,11 @@ pub(crate) fn card(view: &ConcurrencyView) -> (ModelWorkersCard, Vec<ModelWorker
     };
     let rows = if view.visible {
         vec![
-            row(view.seats.decision_key, "identify:decision", view.seats.decision),
+            row(
+                view.seats.decision_key,
+                "identify:decision",
+                view.seats.decision,
+            ),
             row(view.seats.vision_key, "identify:vision", view.seats.vision),
         ]
     } else {

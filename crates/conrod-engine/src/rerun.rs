@@ -291,13 +291,8 @@ fn rerun_detect(d: &Arc<Desktop>, job: i64, cfg: Settings) -> Result<Value> {
         let first_error = Mutex::new(None::<String>);
         std::thread::scope(|scope| {
             for detector in detectors.iter().take(lanes) {
-                let (frames, cfg, profile, models, quality) = (
-                    &frames,
-                    &cfg,
-                    profile,
-                    &models,
-                    &quality,
-                );
+                let (frames, cfg, profile, models, quality) =
+                    (&frames, &cfg, profile, &models, &quality);
                 let (next, done, matched, added, removed, kept, unread) =
                     (&next, &done, &matched, &added, &removed, &kept, &unread);
                 let first_error = &first_error;

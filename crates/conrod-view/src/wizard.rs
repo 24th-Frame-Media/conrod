@@ -1481,14 +1481,17 @@ mod tests {
         assert_eq!(wedding.title, "Weddings");
         assert!(wedding.reads.is_empty(), "{:?}", wedding.reads);
         assert!(wedding.moments.contains("lets them help choose keepers"));
-        let off = &summary_lines(Some(&Value::Object(build_profile(
-            &WizardAnswers {
-                selected: vec!["wedding"],
-                moments_rank: false,
-                ..answers(&[])
-            },
+        let off = &summary_lines(
+            Some(&Value::Object(build_profile(
+                &WizardAnswers {
+                    selected: vec!["wedding"],
+                    moments_rank: false,
+                    ..answers(&[])
+                },
+                None,
+            ))),
             None,
-        ))), None)[0];
+        )[0];
         assert!(off.moments.contains("never lets them choose keepers"));
         assert!(summary_lines(None, None).is_empty());
         assert_eq!(

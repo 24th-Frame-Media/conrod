@@ -24,12 +24,7 @@ pub enum Progress {
 }
 
 /// The album's line beside the library's, for a banner or a row.
-pub fn fetch(
-    app: &App,
-    exec: &Exec,
-    album: i64,
-    done: fn(&App, i64, Option<words::Line>),
-) {
+pub fn fetch(app: &App, exec: &Exec, album: i64, done: fn(&App, i64, Option<words::Line>)) {
     exec.run(
         app,
         move |engine| {
@@ -43,13 +38,7 @@ pub fn fetch(
 }
 
 /// Count, ask, then apply. `restore` goes back to the album's earlier line.
-pub fn change(
-    app: &App,
-    exec: &Exec,
-    album: i64,
-    restore: bool,
-    on: fn(&App, i64, Progress),
-) {
+pub fn change(app: &App, exec: &Exec, album: i64, restore: bool, on: fn(&App, i64, Progress)) {
     on(app, album, Progress::Busy(true));
     exec.run_or(
         app,

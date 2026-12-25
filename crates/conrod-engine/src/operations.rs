@@ -220,7 +220,11 @@ pub(crate) fn stages_why(current: &Settings, raw: Option<&str>) -> Map<String, V
     [
         (
             IDENTIFY_OCR,
-            why(resolved.identify_ocr, merged.identify_ocr, current.identify_ocr),
+            why(
+                resolved.identify_ocr,
+                merged.identify_ocr,
+                current.identify_ocr,
+            ),
         ),
         (
             IDENTIFY_DECISION,
@@ -629,7 +633,14 @@ impl Run<'_> {
     }
 
     /// Say which photo this worker of `stage` has picked up.
-    fn pickup(&self, stage: &'static str, lane: usize, file: &str, row: &Value, step: &'static str) {
+    fn pickup(
+        &self,
+        stage: &'static str,
+        lane: usize,
+        file: &str,
+        row: &Value,
+        step: &'static str,
+    ) {
         if let (Some(progress), Some(id)) = (self.progress, row["image_id"].as_i64()) {
             progress.pickup(stage, lane, id, file);
             progress.live(stage, lane, |frame| {
@@ -1380,7 +1391,10 @@ pub(crate) fn identify_stage(
     };
     // An incremental run leaves every subject that has already been read
     // alone; a full run reads them again (the photographer asked for it).
-    let read = move |d: &Desktop, stop: &AtomicBool, task: &conrod_core::tasks::Task| -> Result<()> {
+    let read = move |d: &Desktop,
+                     stop: &AtomicBool,
+                     task: &conrod_core::tasks::Task|
+          -> Result<()> {
         // This run's decision record starts empty: the screen shows the frames
         // this run decides, never the previous run's answers as if it were
         // working through them again.

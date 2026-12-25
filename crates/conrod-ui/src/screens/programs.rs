@@ -94,11 +94,16 @@ pub(super) fn settings_saved(app: &App, settings: &Value) {
 
 /// Open a photo or a folder in Greycard.
 pub fn open(app: &App, path: &str) {
-    call(app, "open_in_greycard", json!({ "path": path }), |app, reply| {
-        if let Err(error) = reply {
-            crate::toast(app, &engine_text_str(&error.to_string()), true);
-        }
-    });
+    call(
+        app,
+        "open_in_greycard",
+        json!({ "path": path }),
+        |app, reply| {
+            if let Err(error) = reply {
+                crate::toast(app, &engine_text_str(&error.to_string()), true);
+            }
+        },
+    );
 }
 
 /// Open an album's folder there.

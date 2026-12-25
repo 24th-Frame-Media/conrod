@@ -15,10 +15,10 @@
 
 slint::include_modules!();
 
-mod bridge;
-mod capture;
 #[path = "shell/activity.rs"]
 mod activity;
+mod bridge;
+mod capture;
 #[path = "shell/chrome.rs"]
 mod chrome;
 mod color;
@@ -31,14 +31,16 @@ mod idle;
 mod images;
 mod job_board;
 mod models;
-mod poll;
 mod navigation;
 #[path = "shell/open.rs"]
 mod open;
+mod poll;
 mod prefs;
-mod scan_live;
 #[path = "shell/resources.rs"]
 mod resources;
+#[path = "shell/rings.rs"]
+mod rings;
+mod scan_live;
 mod screens;
 #[path = "shell/single_instance.rs"]
 mod single_instance;
@@ -46,13 +48,11 @@ mod single_instance;
 mod taskbar;
 #[cfg(test)]
 mod testing;
-mod ui_trace;
-#[path = "shell/rings.rs"]
-mod rings;
 #[path = "shell/tips.rs"]
 mod tips;
 #[path = "shell/tray.rs"]
 mod tray;
+mod ui_trace;
 mod update;
 mod window_events;
 
@@ -578,8 +578,8 @@ fn run() -> Result<(), String> {
     // The forced pane is a Review snapshot aid only (L36a): forcing it on a
     // Library or Settings start would leave the inspector up on pages that
     // have none in React.
-    let inspector_force = (cli.mock || cli.state.is_some())
-        && (cli.page == "review" || cli.page == "loupe");
+    let inspector_force =
+        (cli.mock || cli.state.is_some()) && (cli.page == "review" || cli.page == "loupe");
     let review_state = cli.state.clone();
     let shoot_settings_demo = cli.sheet.as_deref() == Some("shoot-settings")
         || cli.page.eq_ignore_ascii_case("shoot-settings");
@@ -730,10 +730,8 @@ fn run() -> Result<(), String> {
                         // no albums yet). A refused bootstrap leaves no
                         // snapshot, and the sync read below then behaves
                         // exactly as it always did.
-                        let prefetched = adopt_slot
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner())
-                            .take();
+                        let prefetched =
+                            adopt_slot.lock().unwrap_or_else(|e| e.into_inner()).take();
                         let boot = prefetched
                             .as_ref()
                             .map(|adopt| adopt.bootstrap.clone())
@@ -761,13 +759,10 @@ fn run() -> Result<(), String> {
                             Some(adopt) => Some(adopt),
                             None => boot
                                 .filter(|boot| {
-                                    boot.get("jobs")
-                                        .is_some_and(serde_json::Value::is_array)
+                                    boot.get("jobs").is_some_and(serde_json::Value::is_array)
                                 })
                                 .map(|boot| {
-                                    bridge::adoption::Adoption::from_bootstrap(
-                                        boot, &engine, None,
-                                    )
+                                    bridge::adoption::Adoption::from_bootstrap(boot, &engine, None)
                                 }),
                         };
                         // The wizard's controller: its answers, the card it
@@ -914,11 +909,7 @@ fn run() -> Result<(), String> {
                         // The Shoot settings sheet, raised from Review's Shoot
                         // menu; its demo page (`--page shoot-settings`,
                         // `--sheet shoot-settings`) opens on it.
-                        screens::shoot_settings::install(
-                            &app,
-                            Some(engine),
-                            shoot_settings_demo,
-                        );
+                        screens::shoot_settings::install(&app, Some(engine), shoot_settings_demo);
                         adopted.set(true);
                         adopt_stop.stop();
                         // The album count decides the first-run wizard, as
@@ -1108,18 +1099,10 @@ fn run() -> Result<(), String> {
     }
     shell.borrow_mut().engine = None;
 
-    let engine = engine_slot
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .take();
+    let engine = engine_slot.lock().unwrap_or_else(|e| e.into_inner()).take();
     drop(engine);
     let _ = open_handle.join();
-    drop(
-        engine_slot
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take(),
-    );
+    drop(engine_slot.lock().unwrap_or_else(|e| e.into_inner()).take());
     let desktop = desktop_slot
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -1370,9 +1353,7 @@ fn crumb_parts(app: &App, state: &ShellState) -> (Option<String>, Option<String>
     // `--page scan` start the shell job is unset, and the crumb used
     // to fall back to the literal "Album".
     let own = match state.page {
-        Page::Review | Page::LoupeDemo => {
-            app.global::<ReviewTopState>().get_album().to_string()
-        }
+        Page::Review | Page::LoupeDemo => app.global::<ReviewTopState>().get_album().to_string(),
         Page::Scan => app.global::<ScanState>().get_album().to_string(),
         _ => String::new(),
     };
@@ -1391,11 +1372,19 @@ fn crumb_parts(app: &App, state: &ShellState) -> (Option<String>, Option<String>
         Page::Review if switching => None,
         Page::Review => {
             let name = app.global::<ReviewBodyState>().get_frame_name().to_string();
-            if name.is_empty() { None } else { Some(name) }
+            if name.is_empty() {
+                None
+            } else {
+                Some(name)
+            }
         }
         Page::LoupeDemo => {
             let name = app.global::<LoupeState>().get_caption().to_string();
-            if name.is_empty() { None } else { Some(name) }
+            if name.is_empty() {
+                None
+            } else {
+                Some(name)
+            }
         }
         _ => None,
     };
@@ -1496,9 +1485,8 @@ fn set_page(app: &App, shell: &Rc<RefCell<ShellState>>, page: Page) {
     }
     let mut state = shell.borrow_mut();
     // The loupe's Grid pill on the demo page and on Review's loupe view.
-    app.global::<LoupeState>().set_closable(
-        page == Page::LoupeDemo || (page == Page::Review && state.view == "loupe"),
-    );
+    app.global::<LoupeState>()
+        .set_closable(page == Page::LoupeDemo || (page == Page::Review && state.view == "loupe"));
     let (crumb_album, crumb_photo) = crumb_parts(app, &state);
     state.crumbs = navigation::crumbs(page, crumb_album.as_deref(), crumb_photo.as_deref());
     state.crumb_targets = crumb_targets(page);
@@ -1780,7 +1768,11 @@ pub(crate) fn wire_notes(app: &App) {
 /// Take a note down, and what its button would have done with it.
 fn drop_note(app: &App, id: i32) -> Option<Offer> {
     let shell = app.global::<Shell>();
-    let notes: Vec<ToastNote> = shell.get_toasts().iter().filter(|note| note.id != id).collect();
+    let notes: Vec<ToastNote> = shell
+        .get_toasts()
+        .iter()
+        .filter(|note| note.id != id)
+        .collect();
     shell.set_toasts(model(notes));
     OFFERS.with(|offers| offers.borrow_mut().remove(&id))
 }
@@ -1805,7 +1797,9 @@ fn note(app: &App, text: &str, bad: bool, action: &str) -> i32 {
         action: action.into(),
     });
     OFFERS.with(|offers| {
-        offers.borrow_mut().retain(|id, _| notes.iter().any(|note| note.id == *id));
+        offers
+            .borrow_mut()
+            .retain(|id, _| notes.iter().any(|note| note.id == *id));
     });
     shell.set_toasts(model(notes));
     id
@@ -1900,9 +1894,7 @@ fn watch_again(app: &App, shell: &Rc<RefCell<ShellState>>) {
     let album = shown.and_then(|job| job_board::state_of(app, job));
     let again = album
         .as_ref()
-        .filter(|album| {
-            album.locked && matches!(album.activity, Some(Activity::Operation(_)))
-        })
+        .filter(|album| album.locked && matches!(album.activity, Some(Activity::Operation(_))))
         .map(|album| album.id);
     let mut state = shell.borrow_mut();
     let before = std::mem::replace(&mut state.again, again);
@@ -1927,7 +1919,8 @@ fn settle_finish(app: &App, shell: &Rc<RefCell<ShellState>>) {
         return;
     };
     let album = job_board::state_of(app, job);
-    if album.as_ref().is_some_and(|album| album.locked) && since.elapsed() < Duration::from_secs(120)
+    if album.as_ref().is_some_and(|album| album.locked)
+        && since.elapsed() < Duration::from_secs(120)
     {
         return;
     }
@@ -1949,11 +1942,16 @@ fn settle_finish(app: &App, shell: &Rc<RefCell<ShellState>>) {
                 None,
             );
             let shell = Rc::downgrade(shell);
-            toast_offer(app, &words, &conrod_view::i18n::t("Open", None, None), move |app| {
-                if let Some(shell) = shell.upgrade() {
-                    open_review(app, &shell, job);
-                }
-            });
+            toast_offer(
+                app,
+                &words,
+                &conrod_view::i18n::t("Open", None, None),
+                move |app| {
+                    if let Some(shell) = shell.upgrade() {
+                        open_review(app, &shell, job);
+                    }
+                },
+            );
         }
         AfterScan::None => {}
     }
@@ -2651,18 +2649,21 @@ fn install_hotkeys(app: &App, shell: Rc<RefCell<ShellState>>) {
     take_startup_keys(&app);
 
     let weak = app.as_weak();
-    app.global::<ChromeKeys>().on_forward_key(move |text, control, shift, alt, repeat| {
-        let Some(app) = weak.upgrade() else { return false };
-        let escape: SharedString = slint::platform::Key::Escape.into();
-        if keys_held(&app) && text != escape {
-            return false;
-        }
-        app.global::<Shell>().set_key_taken(false);
-        app.invoke_hotkey(text, control, shift, alt, repeat);
-        let taken = app.global::<Shell>().get_key_taken();
-        app.global::<Shell>().set_key_taken(false);
-        taken
-    });
+    app.global::<ChromeKeys>()
+        .on_forward_key(move |text, control, shift, alt, repeat| {
+            let Some(app) = weak.upgrade() else {
+                return false;
+            };
+            let escape: SharedString = slint::platform::Key::Escape.into();
+            if keys_held(&app) && text != escape {
+                return false;
+            }
+            app.global::<Shell>().set_key_taken(false);
+            app.invoke_hotkey(text, control, shift, alt, repeat);
+            let taken = app.global::<Shell>().get_key_taken();
+            app.global::<Shell>().set_key_taken(false);
+            taken
+        });
 
     // A sheet holding the keyboard asks for `?` (`ChromeKeys`): the same
     // toggle the root scope's own `?` row performs, so the shortcuts sheet
@@ -2687,7 +2688,9 @@ fn install_hotkeys(app: &App, shell: Rc<RefCell<ShellState>>) {
     // click lets the keys go before its focus does.
     let weak = app.as_weak();
     app.global::<ChromeKeys>().on_to_wall(move || {
-        let Some(app) = weak.upgrade() else { return false };
+        let Some(app) = weak.upgrade() else {
+            return false;
+        };
         let page = app.global::<AppState>().get_page();
         let wall = hotkeys::is_review(&page) || hotkeys::is_library(&page);
         if !wall || sheet_up(&app) || menu_up(&app) {
@@ -2727,11 +2730,15 @@ fn close_overlays(app: &App, shell: &Rc<RefCell<ShellState>>) {
         close_sheets(app);
         return;
     }
-    if app.global::<AppState>().get_page() == "library" && app.global::<LibraryState>().get_menu_for() != -1 {
+    if app.global::<AppState>().get_page() == "library"
+        && app.global::<LibraryState>().get_menu_for() != -1
+    {
         app.global::<LibraryState>().set_menu_for(-1);
         return;
     }
-    if app.global::<Shell>().get_review_view() == "grid" && !app.global::<ReviewTopState>().get_open_menu().is_empty() {
+    if app.global::<Shell>().get_review_view() == "grid"
+        && !app.global::<ReviewTopState>().get_open_menu().is_empty()
+    {
         app.global::<ReviewTopState>().set_open_menu("".into());
         app.invoke_take_hotkeys();
         return;
@@ -2814,9 +2821,7 @@ pub(crate) fn dispatch_tab(app: &App, dir: i32) {
         slint::platform::Key::Tab.into()
     };
     app.window()
-        .dispatch_event(slint::platform::WindowEvent::KeyPressed {
-            text: text.clone(),
-        });
+        .dispatch_event(slint::platform::WindowEvent::KeyPressed { text: text.clone() });
     app.window()
         .dispatch_event(slint::platform::WindowEvent::KeyReleased { text });
 }
@@ -2856,7 +2861,12 @@ fn step_size(app: &App, shell: &Rc<RefCell<ShellState>>, page: &str, view: &str,
         let ui = app.global::<ReviewTopState>();
         ui.set_cell(index as f32);
         ui.invoke_cell_changed(index as i32);
-        ui.invoke_filters_changed(ui.get_search(), ui.get_group(), ui.get_order(), index as i32);
+        ui.invoke_filters_changed(
+            ui.get_search(),
+            ui.get_group(),
+            ui.get_order(),
+            index as i32,
+        );
     }
 }
 
@@ -3223,7 +3233,11 @@ mod tests {
     }
 
     impl EngineApi for FakeJobs {
-        fn call(&self, action: &str, _args: serde_json::Value) -> anyhow::Result<serde_json::Value> {
+        fn call(
+            &self,
+            action: &str,
+            _args: serde_json::Value,
+        ) -> anyhow::Result<serde_json::Value> {
             Ok(match action {
                 "jobs" => {
                     // Capture the answer first, then count and hold: seeing
@@ -3233,9 +3247,7 @@ mod tests {
                     );
                     self.calls
                         .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    if let Some(delay) =
-                        *self.delay.lock().unwrap_or_else(|e| e.into_inner())
-                    {
+                    if let Some(delay) = *self.delay.lock().unwrap_or_else(|e| e.into_inner()) {
                         std::thread::sleep(delay);
                     }
                     jobs
@@ -3288,7 +3300,11 @@ mod tests {
     /// The payload of the album a Library card opens in the journey test.
     fn journey_payload(album: i64) -> conrod_view::review_types::ReviewPayload {
         let frames = match album {
-            1 => vec![journey_frame(51, 1), journey_frame(52, 1), journey_frame(53, 2)],
+            1 => vec![
+                journey_frame(51, 1),
+                journey_frame(52, 1),
+                journey_frame(53, 2),
+            ],
             2 => vec![
                 journey_frame(41, 1),
                 journey_frame(42, 1),
@@ -3323,7 +3339,11 @@ mod tests {
     }
 
     impl EngineApi for JourneyEngine {
-        fn call(&self, action: &str, _args: serde_json::Value) -> anyhow::Result<serde_json::Value> {
+        fn call(
+            &self,
+            action: &str,
+            _args: serde_json::Value,
+        ) -> anyhow::Result<serde_json::Value> {
             // The toolbar and the Library's fresh routing read this list; the
             // first row is the album Review installs over (2). Album 4 is an
             // empty, done album, so a card for it still opens Review.
@@ -3395,13 +3415,23 @@ mod tests {
     #[test]
     fn changing_page_takes_down_an_open_tooltip() {
         let app = shell_window();
-        app.global::<Tips>().invoke_show("#24 · 8 photos".into(), 400.0, 300.0, 90.0, 60.0);
+        app.global::<Tips>()
+            .invoke_show("#24 · 8 photos".into(), 400.0, 300.0, 90.0, 60.0);
         settle(&app);
-        assert_eq!(app.global::<Tips>().get_text(), "#24 · 8 photos", "the tip is up");
+        assert_eq!(
+            app.global::<Tips>().get_text(),
+            "#24 · 8 photos",
+            "the tip is up"
+        );
         app.global::<AppState>().set_page("settings".into());
         settle(&app);
-        assert_eq!(app.global::<Tips>().get_text(), "", "leaving the page took the tip down");
-        app.global::<Tips>().invoke_show("again".into(), 400.0, 300.0, 90.0, 60.0);
+        assert_eq!(
+            app.global::<Tips>().get_text(),
+            "",
+            "leaving the page took the tip down"
+        );
+        app.global::<Tips>()
+            .invoke_show("again".into(), 400.0, 300.0, 90.0, 60.0);
         app.global::<Shell>().set_review_view("loupe".into());
         settle(&app);
         assert_eq!(app.global::<Tips>().get_text(), "", "so did a view change");
@@ -3501,7 +3531,11 @@ mod tests {
                 .collect()
         };
         let assert_album_frames = |strip: &[i64]| {
-            assert_eq!(strip, [41, 42, 43, 44, 45, 46, 47], "the strip walks album 2 only");
+            assert_eq!(
+                strip,
+                [41, 42, 43, 44, 45, 46, 47],
+                "the strip walks album 2 only"
+            );
         };
 
         // Library -> Review: a real pointer press on the Island Classic card.
@@ -3510,7 +3544,11 @@ mod tests {
         assert_eq!(app.global::<Shell>().get_job(), 2);
         assert_eq!(app.global::<LibraryState>().get_last_action(), "open:2");
         let body = app.global::<ReviewBodyState>();
-        assert_eq!(body.get_frame_name(), "IMG_0041.CR3", "the grid's first frame");
+        assert_eq!(
+            body.get_frame_name(),
+            "IMG_0041.CR3",
+            "the grid's first frame"
+        );
         assert_eq!(app.global::<Shell>().get_review_view(), "grid");
         assert_eq!(
             app.global::<ReviewTopState>().get_album(),
@@ -3530,9 +3568,17 @@ mod tests {
         assert_eq!(body.get_frame_name(), "IMG_0041.CR3");
         loupe.invoke_step_frame(1);
         settle(&app);
-        assert_eq!(loupe.get_caption(), "IMG_0042.CR3", "the loupe stepped to frame 42");
+        assert_eq!(
+            loupe.get_caption(),
+            "IMG_0042.CR3",
+            "the loupe stepped to frame 42"
+        );
         assert_eq!(loupe.get_selected(), 1);
-        assert_eq!(body.get_frame_name(), "IMG_0042.CR3", "the strip followed the loupe");
+        assert_eq!(
+            body.get_frame_name(),
+            "IMG_0042.CR3",
+            "the strip followed the loupe"
+        );
         assert_album_frames(&strip_ids(&loupe));
 
         // Loupe -> grid through the same switch: back on the grid, the
@@ -3542,11 +3588,22 @@ mod tests {
         settle(&app);
         assert_eq!(app.global::<AppState>().get_page(), "review");
         assert_eq!(app.global::<Shell>().get_review_view(), "grid");
-        assert_eq!(app.global::<Shell>().get_job(), 2, "the grid is album 2 again");
-        assert_eq!(body.get_frame_name(), "IMG_0042.CR3", "the grid kept frame 42");
+        assert_eq!(
+            app.global::<Shell>().get_job(),
+            2,
+            "the grid is album 2 again"
+        );
+        assert_eq!(
+            body.get_frame_name(),
+            "IMG_0042.CR3",
+            "the grid kept frame 42"
+        );
         assert_album_frames(&strip_ids(&loupe));
         let reviewed = engine.reviewed();
-        assert!(!reviewed.is_empty(), "Review read its album from the engine");
+        assert!(
+            !reviewed.is_empty(),
+            "Review read its album from the engine"
+        );
         assert!(
             reviewed.iter().all(|album| *album == 2),
             "every Review read was album 2: {reviewed:?}"
@@ -3575,9 +3632,17 @@ mod tests {
         assert_eq!(app.global::<AppState>().get_page(), "review");
         assert_eq!(app.global::<Shell>().get_job(), 1, "album 1 is open");
         assert_eq!(app.global::<LibraryState>().get_last_action(), "open:1");
-        assert_eq!(body.get_frame_name(), "IMG_0051.CR3", "album 1's first frame");
+        assert_eq!(
+            body.get_frame_name(),
+            "IMG_0051.CR3",
+            "album 1's first frame"
+        );
         assert_eq!(loupe.get_caption(), "IMG_0051.CR3", "the loupe followed");
-        assert_eq!(strip_ids(&loupe), [51, 52, 53], "the strip walks album 1 only");
+        assert_eq!(
+            strip_ids(&loupe),
+            [51, 52, 53],
+            "the strip walks album 1 only"
+        );
         assert!(
             ui.get_title().as_str().contains("IMG_0051.CR3")
                 || ui.get_file_line().as_str().contains("IMG_0051.CR3"),
@@ -3600,7 +3665,11 @@ mod tests {
         let (album, selected, past, future, picked, picking) = review.album_state();
         assert_eq!(album, 1);
         assert_eq!(selected, Some(51));
-        assert_eq!((past, future, picked), (0, 0, 0), "album 2's history is gone");
+        assert_eq!(
+            (past, future, picked),
+            (0, 0, 0),
+            "album 2's history is gone"
+        );
         assert!(!picking, "album 2's multi-select is gone");
 
         // A done but empty album: Review opens it, the bar names it, and no
@@ -3616,7 +3685,11 @@ mod tests {
         );
         assert!(!body.get_has_frame(), "no frame on show");
         assert_eq!(body.get_frame_name(), "", "the strip is empty");
-        assert_eq!(loupe.get_frames().row_count(), 0, "the loupe dropped album 1's strip");
+        assert_eq!(
+            loupe.get_frames().row_count(),
+            0,
+            "the loupe dropped album 1's strip"
+        );
         assert_eq!(loupe.get_caption(), "", "the loupe has no frame");
         let (album, selected, past, future, picked, _) = review.album_state();
         assert_eq!(album, 4);
@@ -3624,7 +3697,10 @@ mod tests {
         assert_eq!((past, future, picked), (0, 0, 0));
 
         let reviewed = engine.reviewed();
-        assert!(reviewed.contains(&1), "the switch read album 1: {reviewed:?}");
+        assert!(
+            reviewed.contains(&1),
+            "the switch read album 1: {reviewed:?}"
+        );
         assert_eq!(
             reviewed.last().copied(),
             Some(4),
@@ -3638,9 +3714,10 @@ mod tests {
         screens::import::install(&app, None, false, None);
         assert!(!app.global::<ImportState>().get_open());
         // The Library's own button has the same name.
-        let row = i_slint_backend_testing::ElementHandle::find_by_element_type_name(&app, "SideRow")
-            .find(|row| row.accessible_label().as_deref() == Some("Import photos"))
-            .expect("the sidebar's import row");
+        let row =
+            i_slint_backend_testing::ElementHandle::find_by_element_type_name(&app, "SideRow")
+                .find(|row| row.accessible_label().as_deref() == Some("Import photos"))
+                .expect("the sidebar's import row");
         click_element(&app, &row);
         assert!(app.global::<Shell>().get_sheet_import());
         assert!(app.global::<ImportState>().get_open());
@@ -3723,10 +3800,8 @@ mod tests {
     /// reply must not revert them.
     #[test]
     fn a_forced_open_routes_fresh_while_a_periodic_read_is_held() {
-        let (app, state, fake) =
-            shell_with_jobs(vec![job_json(2, "Two", "done", 20, 2.0)]);
-        *fake.delay.lock().unwrap_or_else(|e| e.into_inner()) =
-            Some(Duration::from_millis(300));
+        let (app, state, fake) = shell_with_jobs(vec![job_json(2, "Two", "done", 20, 2.0)]);
+        *fake.delay.lock().unwrap_or_else(|e| e.into_inner()) = Some(Duration::from_millis(300));
         let labels = |app: &App| {
             app.global::<Shell>()
                 .get_albums()
@@ -3780,8 +3855,7 @@ mod tests {
 
     #[test]
     fn a_rescanned_done_album_is_locked_opens_scan_and_has_no_review() {
-        let (app, state, _fake) =
-            shell_with_jobs(vec![job_json(2, "Two", "done", 20, 2.0)]);
+        let (app, state, _fake) = shell_with_jobs(vec![job_json(2, "Two", "done", 20, 2.0)]);
         // The engine's row still says "done": a rescan is an operation.
         let status = app.global::<Status>();
         status.set_operations(slint::ModelRc::new(slint::VecModel::from(vec![
@@ -3799,10 +3873,16 @@ mod tests {
         assert_eq!(album.status, "running");
         assert!(album.locked);
         set_page(&app, &state, Page::Review);
-        assert_eq!(app.global::<AppState>().get_page(), "scan", "no Review while locked");
+        assert_eq!(
+            app.global::<AppState>().get_page(),
+            "scan",
+            "no Review while locked"
+        );
 
         // Done: the same album opens its Review again.
-        status.set_operations(slint::ModelRc::new(slint::VecModel::from(Vec::<slint::SharedString>::new())));
+        status.set_operations(slint::ModelRc::new(slint::VecModel::from(Vec::<
+            slint::SharedString,
+        >::new())));
         app.global::<Shell>().invoke_open_job(2);
         assert_eq!(app.global::<AppState>().get_page(), "review");
     }
@@ -3891,7 +3971,10 @@ mod tests {
         sync_loupe_strip(&app, &mut state.borrow_mut());
         assert!(shell.get_strip_hidden());
         let window = include_str!("../ui/app.slint");
-        assert!(!window.contains("FilmstripRegion"), "the loupe's strip is the only one");
+        assert!(
+            !window.contains("FilmstripRegion"),
+            "the loupe's strip is the only one"
+        );
     }
 
     #[test]
@@ -4043,7 +4126,8 @@ mod tests {
     #[test]
     fn opening_an_album_leaves_the_album_list_open() {
         let app = shell_window();
-        app.window().set_size(slint::LogicalSize::new(1440.0, 900.0));
+        app.window()
+            .set_size(slint::LogicalSize::new(1440.0, 900.0));
         let shell = app.global::<Shell>();
         for page in ["library", "review", "scan", "settings"] {
             shell.invoke_set_page(page.into());
@@ -4093,13 +4177,16 @@ mod tests {
         // rows end before the bar's track: the inner right is the pane's
         // viewport (not the whole pane) less the row's own 8 px.
         let first = notes[0].absolute_position();
-        let viewport = i_slint_backend_testing::ElementHandle::find_by_element_id(&app, "ScrollPane::flick")
-            .find(|flick| {
-                let at = flick.absolute_position();
-                first.x >= at.x && first.x <= at.x + flick.size().width
-                    && first.y >= at.y && first.y <= at.y + flick.size().height
-            })
-            .expect("the notes sit in a scroll pane");
+        let viewport =
+            i_slint_backend_testing::ElementHandle::find_by_element_id(&app, "ScrollPane::flick")
+                .find(|flick| {
+                    let at = flick.absolute_position();
+                    first.x >= at.x
+                        && first.x <= at.x + flick.size().width
+                        && first.y >= at.y
+                        && first.y <= at.y + flick.size().height
+                })
+                .expect("the notes sit in a scroll pane");
         let viewport_right = viewport.absolute_position().x + viewport.size().width;
         assert!(
             (edge - (viewport_right - 8.0)).abs() <= 1.0,
@@ -4118,11 +4205,16 @@ mod tests {
         shell.set_activity_label("Bathurst".into());
         shell.set_activity_step("Scanning · 52%".into());
         settle(&app);
-        let named = i_slint_backend_testing::ElementHandle::find_by_accessible_label(&app, "Bathurst")
-            .find(|element| {
-                element.accessible_role() == Some(i_slint_backend_testing::AccessibleRole::Button)
-            });
-        assert!(named.is_some(), "the collapsed block is a button named by its health line");
+        let named =
+            i_slint_backend_testing::ElementHandle::find_by_accessible_label(&app, "Bathurst")
+                .find(|element| {
+                    element.accessible_role()
+                        == Some(i_slint_backend_testing::AccessibleRole::Button)
+                });
+        assert!(
+            named.is_some(),
+            "the collapsed block is a button named by its health line"
+        );
         assert!(!shell.get_activity_open());
         click_label(&app, "Bathurst");
         assert!(shell.get_activity_open(), "its main press opens the panel");
@@ -4141,16 +4233,25 @@ mod tests {
         shell.set_window_width(900.0);
         settle(&app);
         assert!(shell.get_floating());
-        assert!(!shell.get_side_out() && !shell.get_insp_out(), "both start tucked away");
+        assert!(
+            !shell.get_side_out() && !shell.get_insp_out(),
+            "both start tucked away"
+        );
         shell.invoke_toggle_panel("side".into());
         assert!(shell.get_side_out());
         shell.invoke_toggle_panel("insp".into());
-        assert!(!shell.get_side_out() && shell.get_insp_out(), "there is room for one of them");
+        assert!(
+            !shell.get_side_out() && shell.get_insp_out(),
+            "there is room for one of them"
+        );
         shell.invoke_toggle_panel("insp".into());
         shell.set_window_width(1300.0);
         shell.invoke_toggle_panel("side".into());
         shell.invoke_toggle_panel("insp".into());
-        assert!(shell.get_side_out() && shell.get_insp_out(), "a wider one has room for both");
+        assert!(
+            shell.get_side_out() && shell.get_insp_out(),
+            "a wider one has room for both"
+        );
         shell.invoke_toggle_all();
         assert!(!shell.get_side_out() && !shell.get_insp_out());
         assert_eq!(

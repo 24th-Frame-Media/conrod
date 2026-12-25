@@ -62,10 +62,7 @@ pub fn sensitivity_of(value: Option<&str>) -> &'static str {
 /// A sensitivity as the picker's index.
 pub fn sensitivity_index(value: Option<&str>) -> i32 {
     let stop = sensitivity_of(value);
-    SENSITIVITIES
-        .iter()
-        .position(|id| *id == stop)
-        .unwrap_or(2) as i32
+    SENSITIVITIES.iter().position(|id| *id == stop).unwrap_or(2) as i32
 }
 
 /// The sensitivity at an index the picker was given, clamped to the four.

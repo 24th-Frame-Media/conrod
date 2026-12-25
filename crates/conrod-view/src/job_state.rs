@@ -688,15 +688,18 @@ mod tests {
         let state = derive(&job(7, "done", 2141, 2141), &ctx);
         assert_eq!(state.status, JobStatus::Running);
         assert!(state.locked);
-        assert_eq!(state.activity, Some(Activity::Operation("Rescanning".into())));
-        assert_eq!((state.done, state.total, state.percent), (158, 2141, Some(7)));
+        assert_eq!(
+            state.activity,
+            Some(Activity::Operation("Rescanning".into()))
+        );
+        assert_eq!(
+            (state.done, state.total, state.percent),
+            (158, 2141, Some(7))
+        );
         assert_eq!(state.chip_text(), "Rescanning · 7%");
         assert_eq!(state.sidebar_note().as_deref(), Some("7%"));
         assert_eq!(open_page(&state), "Scan");
-        assert_eq!(
-            state.lock_reason(),
-            "Scanning — review opens when done"
-        );
+        assert_eq!(state.lock_reason(), "Scanning — review opens when done");
         // Another album with a finished row is untouched.
         let other = derive(&job(8, "done", 10, 10), &ctx);
         assert_eq!(other.status, JobStatus::Done);
@@ -723,7 +726,10 @@ mod tests {
     #[test]
     fn a_background_identify_runs_but_does_not_lock_review() {
         let ops = operations_from_status(
-            &["Identifying:7".to_string(), "Filling thumbnails:7".to_string()],
+            &[
+                "Identifying:7".to_string(),
+                "Filling thumbnails:7".to_string(),
+            ],
             &[task(2, "Identifying · album 7", "running", 4, 40)],
         );
         let ctx = JobContext {
@@ -732,7 +738,10 @@ mod tests {
         };
         let state = derive(&job(7, "done", 100, 100), &ctx);
         assert_eq!(state.status, JobStatus::Running);
-        assert_eq!(state.activity, Some(Activity::Operation("Identifying".into())));
+        assert_eq!(
+            state.activity,
+            Some(Activity::Operation("Identifying".into()))
+        );
         assert_eq!(state.chip_text(), "Identifying · 10%");
         assert!(!state.locked);
         assert_eq!(open_page(&state), "Review");
@@ -769,8 +778,15 @@ mod tests {
         };
         let state = derive(&album, &of(reading.clone(), None));
         assert!(state.reads() && !state.locked);
-        assert_eq!(state.chip_text(), "Identifying · 42%", "the run's share, not the task's");
-        assert_eq!(state.step_line(), "Naming subjects · 12 of 60 · about 4 min left");
+        assert_eq!(
+            state.chip_text(),
+            "Identifying · 42%",
+            "the run's share, not the task's"
+        );
+        assert_eq!(
+            state.step_line(),
+            "Naming subjects · 12 of 60 · about 4 min left"
+        );
         let held = LiveJob {
             paused: true,
             ..reading.clone()
@@ -783,7 +799,10 @@ mod tests {
             ..reading.clone()
         };
         let state = derive(&album, &of(waits, Some(3)));
-        assert_eq!((state.percent, state.step_line().as_str()), (None, "Waiting for another scan"));
+        assert_eq!(
+            (state.percent, state.step_line().as_str()),
+            (None, "Waiting for another scan")
+        );
         // Its last word is out and the operation is about to end.
         let ended = LiveJob {
             state: "done".into(),
@@ -791,7 +810,10 @@ mod tests {
             ..reading
         };
         let state = derive(&album, &of(ended.clone(), None));
-        assert_eq!((state.percent, state.stage.as_str()), (Some(99), "Finishing up"));
+        assert_eq!(
+            (state.percent, state.stage.as_str()),
+            (Some(99), "Finishing up")
+        );
         let over = JobContext {
             readings: vec![ended],
             ..JobContext::default()
@@ -952,7 +974,10 @@ mod tests {
     fn a_stopped_album_shows_its_real_share_not_zero() {
         let state = derive(&job(4, "stopped", 340, 119), &JobContext::default());
         assert_eq!(state.status, JobStatus::Stopped);
-        assert_eq!((state.done, state.total, state.percent), (119, 340, Some(35)));
+        assert_eq!(
+            (state.done, state.total, state.percent),
+            (119, 340, Some(35))
+        );
         assert!(!state.locked);
         assert_eq!(open_page(&state), "Review");
         let nothing = derive(&job(4, "stopped", 340, 0), &JobContext::default());
@@ -990,7 +1015,10 @@ mod tests {
         assert_eq!(word("", 0), "idle");
         assert_eq!(open_page(&derive(&job(1, "error", 10, 3), &ctx)), "Scan");
         assert_eq!(open_page(&derive(&job(1, "done", 10, 10), &ctx)), "Review");
-        assert_eq!(open_page(&derive(&job(1, "indexed", 10, 10), &ctx)), "Review");
+        assert_eq!(
+            open_page(&derive(&job(1, "indexed", 10, 10), &ctx)),
+            "Review"
+        );
     }
 
     #[test]
@@ -1018,7 +1046,10 @@ mod tests {
         );
         assert_eq!(primary(&only_op).map(|s| s.id), Some(1));
         assert_eq!(
-            primary(&derive_all(&[job(1, "done", 10, 10)], &JobContext::default())),
+            primary(&derive_all(
+                &[job(1, "done", 10, 10)],
+                &JobContext::default()
+            )),
             None
         );
     }

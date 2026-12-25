@@ -96,8 +96,11 @@ pub fn install(app: &App, exec: Option<Rc<RefCell<Option<Exec>>>>, step: usize) 
     WIZARD.with(|slot| *slot.borrow_mut() = Some(Wizard::new(step)));
     POOL.with(|slot| *slot.borrow_mut() = exec);
     wire(app);
-    app.global::<WizardState>()
-        .set_step_names(list((0..WIZARD_STEPS.len()).map(|at| wizard_step_name(at).into()).collect()));
+    app.global::<WizardState>().set_step_names(list(
+        (0..WIZARD_STEPS.len())
+            .map(|at| wizard_step_name(at).into())
+            .collect(),
+    ));
     render(app);
     maybe_ask_hardware(app);
     load_settings(app);
@@ -639,7 +642,12 @@ impl Wizard {
                 }
             })
             .collect();
-        state.set_asks(kept_by(state.get_asks(), asks, |ask| ask.id.clone(), |_, _| {}));
+        state.set_asks(kept_by(
+            state.get_asks(),
+            asks,
+            |ask| ask.id.clone(),
+            |_, _| {},
+        ));
         let reads = conrod_view::preset_policy::READ_KEYS
             .iter()
             .map(|key| {
@@ -652,7 +660,11 @@ impl Wizard {
                         .iter()
                         .map(|id| t(choice_title(id), None, None))
                         .collect();
-                    t("Only for {types}", Some(&[("types", list_words(&types))]), None)
+                    t(
+                        "Only for {types}",
+                        Some(&[("types", list_words(&types))]),
+                        None,
+                    )
                 } else {
                     String::new()
                 };
@@ -665,7 +677,12 @@ impl Wizard {
                 }
             })
             .collect();
-        state.set_reads(kept_by(state.get_reads(), reads, |read| read.key.clone(), |_, _| {}));
+        state.set_reads(kept_by(
+            state.get_reads(),
+            reads,
+            |read| read.key.clone(),
+            |_, _| {},
+        ));
     }
 
     fn render_picky(&self, state: &WizardState) {
@@ -1114,7 +1131,8 @@ fn close(app: &App, to_settings: bool) {
     });
     if to_settings {
         shell.invoke_set_page("settings".into());
-        app.global::<SettingsState>().invoke_pick("photo-reading".into());
+        app.global::<SettingsState>()
+            .invoke_pick("photo-reading".into());
     }
 }
 
@@ -1785,7 +1803,14 @@ mod tests {
             assert!(size.width > 100.0, "{answer} is {} px wide", size.width);
             click(&app, answer);
             settle(&app);
-            assert_eq!(app.global::<WizardState>().get_asks().row_data(0).unwrap().people, people);
+            assert_eq!(
+                app.global::<WizardState>()
+                    .get_asks()
+                    .row_data(0)
+                    .unwrap()
+                    .people,
+                people
+            );
         }
     }
 
@@ -2194,7 +2219,10 @@ mod tests {
         settle(&app);
         click(&app, "Rallies");
         settle(&app);
-        assert!(!chip_on(&app, "Rallies"), "and the click after a strip drag works too");
+        assert!(
+            !chip_on(&app, "Rallies"),
+            "and the click after a strip drag works too"
+        );
     }
 
     /// The wizard is modal: a press on the dim backdrop outside the plate is
@@ -2216,16 +2244,14 @@ mod tests {
 
         // The header button: the right-hand "Import photos", clear of the
         // plate (which ends at x=1040 in the 1440 px testing window).
-        let button = i_slint_backend_testing::ElementHandle::find_by_accessible_label(
-            &app,
-            "Import photos",
-        )
-        .filter(|element| {
-            let pos = element.absolute_position();
-            pos.x > 1100.0 && pos.y >= 40.0
-        })
-        .next()
-        .expect("the Library header's Import photos button is behind the wizard");
+        let button =
+            i_slint_backend_testing::ElementHandle::find_by_accessible_label(&app, "Import photos")
+                .filter(|element| {
+                    let pos = element.absolute_position();
+                    pos.x > 1100.0 && pos.y >= 40.0
+                })
+                .next()
+                .expect("the Library header's Import photos button is behind the wizard");
         let pos = button.absolute_position();
         let size = button.size();
         pointer_press(&app, pos.x + size.width / 2.0, pos.y + size.height / 2.0);

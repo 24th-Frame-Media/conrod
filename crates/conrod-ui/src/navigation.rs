@@ -261,12 +261,10 @@ pub fn crumbs(page: Page, album: Option<&str>, photo: Option<&str>) -> Vec<Crumb
     match page {
         // The loupe demo stands in for Review's viewer view,
         // so it carries the same Library › Album › Photo trail.
-        Page::Review | Page::LoupeDemo => {
-            match photo.filter(|name| !name.is_empty()) {
-                Some(photo) => vec![library(), album_crumb(true), Crumb::mono(photo)],
-                None => vec![library(), album_crumb(false)],
-            }
-        }
+        Page::Review | Page::LoupeDemo => match photo.filter(|name| !name.is_empty()) {
+            Some(photo) => vec![library(), album_crumb(true), Crumb::mono(photo)],
+            None => vec![library(), album_crumb(false)],
+        },
         Page::Scan => match album.filter(|name| !name.is_empty()) {
             Some(name) => vec![
                 library(),
@@ -558,11 +556,18 @@ mod tests {
         assert_eq!(settings[1].label, "Settings");
         assert!(!settings[1].clickable);
         // These two open from Settings, so it is one press back.
-        for (page, name) in [(Page::Known, "Known vehicles"), (Page::Benchmark, "Model benchmark")] {
+        for (page, name) in [
+            (Page::Known, "Known vehicles"),
+            (Page::Benchmark, "Model benchmark"),
+        ] {
             let trail = crumbs(page, None, None);
             assert_eq!(
                 trail,
-                [Crumb::link("Library"), Crumb::link("Settings"), Crumb::here(name)]
+                [
+                    Crumb::link("Library"),
+                    Crumb::link("Settings"),
+                    Crumb::here(name)
+                ]
             );
         }
         // React has no Separate page for a review view: the trail is Review's.

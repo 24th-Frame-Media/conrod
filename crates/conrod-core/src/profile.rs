@@ -1927,7 +1927,10 @@ mod tests {
             main_subject([(Vehicle, 300.0), (Person, 400.0)]),
             Some(Person)
         );
-        assert_eq!(main_subject([(WholeFrame, 5000.0), (Vehicle, 10.0)]), Some(Vehicle));
+        assert_eq!(
+            main_subject([(WholeFrame, 5000.0), (Vehicle, 10.0)]),
+            Some(Vehicle)
+        );
         assert_eq!(main_subject([(WholeFrame, 1.0)]), None);
     }
 }

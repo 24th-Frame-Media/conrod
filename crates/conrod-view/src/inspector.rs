@@ -178,11 +178,7 @@ impl ReviewKind {
 
 /// The list kind for a shoot (`Review.tsx:730-734`): the preset's parent
 /// group decides, with the vehicles lane and the people lane settling the motorsport words.
-pub fn review_kind(
-    parent: &str,
-    vehicles_on: bool,
-    people_on: bool,
-) -> ReviewKind {
+pub fn review_kind(parent: &str, vehicles_on: bool, people_on: bool) -> ReviewKind {
     if parent == "portrait" {
         return ReviewKind::Portrait;
     }
@@ -241,7 +237,11 @@ pub fn people_boxes_only(kind: ReviewKind, detections: &[Detection]) -> bool {
 /// the read make).
 pub fn classifier_line(facts: Option<&ReviewFrameFacts>) -> Option<String> {
     let classifier = facts.and_then(|facts| facts.classifier.as_ref())?;
-    let mut line = t("Looks like {car}", Some(&[("car", classifier.label.clone())]), None);
+    let mut line = t(
+        "Looks like {car}",
+        Some(&[("car", classifier.label.clone())]),
+        None,
+    );
     if let Some(confidence) = classifier.confidence {
         line.push_str(&format!(" · {}%", (confidence * 100.0).round() as i64));
     }
@@ -469,12 +469,20 @@ mod tests {
             camera: Some("Canon EOS R7 358034000852".to_string()),
             ..Frame::default()
         };
-        assert_eq!(shot_lines(Some(&serial)).camera, "Canon EOS R7", "the body serial is dropped");
+        assert_eq!(
+            shot_lines(Some(&serial)).camera,
+            "Canon EOS R7",
+            "the body serial is dropped"
+        );
         let model = Frame {
             camera: Some("Nikon Z 9".to_string()),
             ..Frame::default()
         };
-        assert_eq!(shot_lines(Some(&model)).camera, "Nikon Z 9", "a short number is the model's");
+        assert_eq!(
+            shot_lines(Some(&model)).camera,
+            "Nikon Z 9",
+            "a short number is the model's"
+        );
         assert_eq!(lines.settings, "400 mm · 1/1000 s · ƒ/5.6 · ISO 400");
         assert_eq!(lines.taken, "");
         assert_eq!(
@@ -515,14 +523,8 @@ mod tests {
 
     #[test]
     fn the_kind_follows_the_shoot_parent_and_the_people_switches() {
-        assert_eq!(
-            review_kind("portrait", false, true),
-            ReviewKind::Portrait
-        );
-        assert_eq!(
-            review_kind("motorsport", false, true),
-            ReviewKind::Mixed
-        );
+        assert_eq!(review_kind("portrait", false, true), ReviewKind::Portrait);
+        assert_eq!(review_kind("motorsport", false, true), ReviewKind::Mixed);
         assert_eq!(
             review_kind("motorsport", true, false),
             ReviewKind::Motorsport
@@ -551,10 +553,7 @@ mod tests {
             let filtered = filter_by_kind(&dets, kind);
             filtered.iter().map(|d| d.cls.clone()).collect::<Vec<_>>()
         };
-        assert_eq!(
-            kept(ReviewKind::Portrait),
-            vec![Some("person".to_string())]
-        );
+        assert_eq!(kept(ReviewKind::Portrait), vec![Some("person".to_string())]);
         assert_eq!(
             kept(ReviewKind::Motorsport),
             vec![
@@ -622,7 +621,10 @@ mod tests {
         let rows = detail_rows(Some(&frame), &[frame.clone(), frame.clone()]);
         assert_eq!(rows[2].value, "2 photos");
         let bare = detail_rows(Some(&Frame::default()), &[]);
-        assert_eq!(bare[0].value, "Single photo", "nothing is said of what is not known");
+        assert_eq!(
+            bare[0].value, "Single photo",
+            "nothing is said of what is not known"
+        );
         assert!(bare.iter().all(|row| row.value != "—"));
         assert!(detail_rows(None, &[]).is_empty());
     }

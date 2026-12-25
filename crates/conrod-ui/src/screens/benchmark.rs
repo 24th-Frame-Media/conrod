@@ -32,8 +32,8 @@ use crate::color::ColorState;
 use crate::images::thumbs::{ThumbEvent, ThumbService, ThumbSettings, VISIBLE};
 use crate::models::{kept_by, kept_list};
 use crate::{
-    App, AppState, BenchAnswer, BenchGroup, BenchItemRow, BenchModel, BenchResult,
-    BenchmarkState, SettingsState, Shell, Status,
+    App, AppState, BenchAnswer, BenchGroup, BenchItemRow, BenchModel, BenchResult, BenchmarkState,
+    SettingsState, Shell, Status,
 };
 
 /// A card's picture and the one shown large, on their long edge: the close-ups
@@ -84,7 +84,11 @@ impl Group {
         let asks = service.provider == "ollama";
         Group {
             models: bench::initial_models(&service),
-            words: if asks { bench::asking_server() } else { String::new() },
+            words: if asks {
+                bench::asking_server()
+            } else {
+                String::new()
+            },
             service,
         }
     }
@@ -153,7 +157,11 @@ pub fn install_adopting(
         truth: TruthStore::from_json(truth_blob.as_deref()),
         ..Page::default()
     };
-    let sample = if sample { sample_items(engine.as_deref()) } else { Vec::new() };
+    let sample = if sample {
+        sample_items(engine.as_deref())
+    } else {
+        Vec::new()
+    };
 
     if !sample.is_empty() {
         if services.is_empty() {
@@ -292,7 +300,8 @@ impl BenchCtl {
         let Some(app) = self.app.upgrade() else {
             return false;
         };
-        app.global::<BenchmarkState>().set_last_command(action.into());
+        app.global::<BenchmarkState>()
+            .set_last_command(action.into());
         let Some(exec) = &self.exec else {
             return false;
         };
@@ -337,7 +346,10 @@ impl BenchCtl {
                 let (models, words) = bench::server_models(&reply.unwrap_or_default());
                 {
                     let mut page = ctl.page.borrow_mut();
-                    let of = page.groups.iter_mut().find(|group| group.service == service);
+                    let of = page
+                        .groups
+                        .iter_mut()
+                        .find(|group| group.service == service);
                     if let Some(group) = of {
                         group.models = models;
                         group.words = words;
@@ -646,18 +658,22 @@ impl BenchCtl {
             return;
         };
         let of = path.clone();
-        let asked = self.ask("describe_image", json!({ "path": path }), move |ctl, app, reply| {
-            {
-                let mut page = ctl.page.borrow_mut();
-                page.asking = None;
-                if let Some(value) = said(app, reply) {
-                    let got = Truth::from_json(&value);
-                    let filled = bench::fill_blanks(&page.truth.get(&of), &got);
-                    page.truth.set(&of, filled);
+        let asked = self.ask(
+            "describe_image",
+            json!({ "path": path }),
+            move |ctl, app, reply| {
+                {
+                    let mut page = ctl.page.borrow_mut();
+                    page.asking = None;
+                    if let Some(value) = said(app, reply) {
+                        let got = Truth::from_json(&value);
+                        let filled = bench::fill_blanks(&page.truth.get(&of), &got);
+                        page.truth.set(&of, filled);
+                    }
                 }
-            }
-            ctl.sync();
-        });
+                ctl.sync();
+            },
+        );
         if asked {
             self.page.borrow_mut().asking = Some(path);
             self.sync();
@@ -791,7 +807,8 @@ impl BenchCtl {
             let app = ctl.app.clone();
             state.on_open_services(move || {
                 if let Some(app) = app.upgrade() {
-                    app.global::<SettingsState>().invoke_pick("photo-reading".into());
+                    app.global::<SettingsState>()
+                        .invoke_pick("photo-reading".into());
                     app.global::<Shell>().invoke_set_page("settings".into());
                 }
             });
@@ -841,10 +858,12 @@ impl BenchCtl {
 
 /// With one model there is nothing to choose.
 fn tick_the_only_model(page: &mut Page) {
-    let mut all = page
-        .groups
-        .iter()
-        .flat_map(|group| group.models.iter().map(move |model| (&group.service.id, model)));
+    let mut all = page.groups.iter().flat_map(|group| {
+        group
+            .models
+            .iter()
+            .map(move |model| (&group.service.id, model))
+    });
     if let (true, Some((id, model)), None) = (page.selected.is_empty(), all.next(), all.next()) {
         page.selected = vec![ModelSpec::new(id, model)];
     }
@@ -1116,8 +1135,10 @@ mod tests {
         click_label(&app, "Make");
         for letter in "Alfa Romeo".chars() {
             let text = slint::SharedString::from(letter);
-            app.window().dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
-            app.window().dispatch_event(WindowEvent::KeyReleased { text });
+            app.window()
+                .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+            app.window()
+                .dispatch_event(WindowEvent::KeyReleased { text });
             settle(&app);
         }
         assert_eq!(state.get_items().row_data(0).unwrap().make, "Alfa Romeo");
@@ -1150,7 +1171,10 @@ mod tests {
         assert_eq!(row.answers.row_count(), 3);
         assert_eq!(row.answers.row_data(1).unwrap().model, "Camaro ZL1");
         assert_eq!(row.answers.row_data(1).unwrap().model_wanted, "");
-        assert_eq!(row.answers.row_data(2).unwrap().failed, "the model timed out");
+        assert_eq!(
+            row.answers.row_data(2).unwrap().failed,
+            "the model timed out"
+        );
 
         state.invoke_expand(1);
         assert!(!state.get_results().row_data(1).unwrap().expanded);
@@ -1165,8 +1189,10 @@ mod tests {
         settle(&app);
         slint::platform::update_timers_and_animations();
         let text = slint::SharedString::from(slint::platform::Key::Escape);
-        app.window().dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
-        app.window().dispatch_event(WindowEvent::KeyReleased { text });
+        app.window()
+            .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+        app.window()
+            .dispatch_event(WindowEvent::KeyReleased { text });
         assert!(!state.get_zoom_open());
         state.invoke_zoom(77);
         assert!(!state.get_zoom_open(), "a photo the page does not know");
@@ -1227,7 +1253,16 @@ mod tests {
         }]);
         assert!(at(&app, "Open AI models").is_none());
         // The only model there is.
-        assert!(state.get_groups().row_data(0).unwrap().models.row_data(0).unwrap().checked);
+        assert!(
+            state
+                .get_groups()
+                .row_data(0)
+                .unwrap()
+                .models
+                .row_data(0)
+                .unwrap()
+                .checked
+        );
         click_label(&app, "Pick photos");
         assert_eq!(state.get_last_command(), "bench_pick");
     }

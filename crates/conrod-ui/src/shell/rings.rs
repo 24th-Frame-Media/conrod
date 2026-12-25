@@ -19,11 +19,15 @@ pub fn install(app: &App) {
         };
         match event {
             WindowEvent::KeyboardInput { event, .. }
-                if event.state == ElementState::Pressed && !held_with_others(&event.logical_key) =>
+                if event.state == ElementState::Pressed
+                    && !held_with_others(&event.logical_key) =>
             {
                 app.global::<Keys>().set_rings(true);
             }
-            WindowEvent::MouseInput { state: ElementState::Pressed, .. } => {
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                ..
+            } => {
                 app.global::<Keys>().set_rings(false);
             }
             _ => {}

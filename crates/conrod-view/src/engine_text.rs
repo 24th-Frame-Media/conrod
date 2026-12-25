@@ -306,7 +306,10 @@ const RULES: &[Rule] = &[
     (r"^(.+) · album ([0-9]+)$", |c| {
         Some(tv(
             "{kind} · album {album}",
-            &[("kind", engine_text(Some(&c[1]))), ("album", c[2].to_string())],
+            &[
+                ("kind", engine_text(Some(&c[1]))),
+                ("album", c[2].to_string()),
+            ],
         ))
     }),
     (r"^Culling \((.+), (.+)\)$", |c| {
@@ -343,9 +346,10 @@ const RULES: &[Rule] = &[
             None,
         ))
     }),
-    (r"^Finish or stop scanning this album before writing metadata$", |_| {
-        Some(t("Finish or stop the scan of this album first", None, None))
-    }),
+    (
+        r"^Finish or stop scanning this album before writing metadata$",
+        |_| Some(t("Finish or stop the scan of this album first", None, None)),
+    ),
     (r"^Clearing automatic culls$", |_| {
         Some(t("Taking back Conrod's rejects", None, None))
     }),
@@ -430,9 +434,9 @@ const RULES: &[Rule] = &[
         r"^([0-9]+) frames without a subject · a one-off 0.25 confidence and 2% box for this pass only$",
         |c| {
             Some(tv(
-            "{n} photos without a subject, looked at again more closely",
-            &[("n", same(&c[1]))],
-        ))
+                "{n} photos without a subject, looked at again more closely",
+                &[("n", same(&c[1]))],
+            ))
         },
     ),
     (
@@ -896,7 +900,10 @@ mod tests {
                 "Picked 12 keepers from 300 frames across 41 passes",
                 "Picked 12 keepers from 300 photos in 41 bursts",
             ),
-            ("300 frames scored, 12 ms/frame", "300 photos scored, 12 ms a photo"),
+            (
+                "300 frames scored, 12 ms/frame",
+                "300 photos scored, 12 ms a photo",
+            ),
         ] {
             assert_eq!(engine_text_str(engine), screen);
         }

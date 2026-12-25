@@ -65,8 +65,7 @@ impl Tally {
             let fact = facts.get(&frame.id);
             if frame.status == "done" {
                 let burst = frame.burst_key.ok_or(frame.id);
-                *open.entry(burst).or_default() |=
-                    stacks::decision_of(frame, fact) == "undecided";
+                *open.entry(burst).or_default() |= stacks::decision_of(frame, fact) == "undecided";
             } else if frame.status != "error" && !fact.is_some_and(|fact| fact.cull.is_some()) {
                 tally.pending += 1;
             }
@@ -81,9 +80,8 @@ impl Tally {
             tally.unaccepted += i64::from(is_unaccepted(frame, detection));
             tally.read |= is_read(detection);
             tally.unread += i64::from(is_unread(detection));
-            tally.unread_on_keepers += i64::from(
-                keepers.contains(&frame.id) && is_unread_on_keeper(frame, detection),
-            );
+            tally.unread_on_keepers +=
+                i64::from(keepers.contains(&frame.id) && is_unread_on_keeper(frame, detection));
         }
         tally
     }
@@ -107,8 +105,11 @@ fn is_unaccepted(frame: &Frame, detection: &Detection) -> bool {
 
 /// The subjects an "accept everything" takes.
 pub fn unaccepted(review: &Review) -> Vec<i64> {
-    let frames: HashMap<i64, &Frame> =
-        review.frames.iter().map(|frame| (frame.id, frame)).collect();
+    let frames: HashMap<i64, &Frame> = review
+        .frames
+        .iter()
+        .map(|frame| (frame.id, frame))
+        .collect();
     review
         .detections
         .iter()

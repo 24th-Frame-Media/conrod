@@ -159,12 +159,20 @@ impl Packet {
             }
         }
         let said = |prop: Prop| self.says(prop).map(|say| (prop, say));
-        for (prop, _) in Prop::ALL.into_iter().filter_map(said).filter(|(p, s)| p.is_bare(s)) {
+        for (prop, _) in Prop::ALL
+            .into_iter()
+            .filter_map(said)
+            .filter(|(p, s)| p.is_bare(s))
+        {
             let (_, prefix, name) = prop.names();
             let _ = write!(out, " {prefix}:{name}=\"\"");
         }
         out.push_str(">\n");
-        for (prop, say) in Prop::ALL.into_iter().filter_map(said).filter(|(p, s)| !p.is_bare(s)) {
+        for (prop, say) in Prop::ALL
+            .into_iter()
+            .filter_map(said)
+            .filter(|(p, s)| !p.is_bare(s))
+        {
             let (_, prefix, name) = prop.names();
             let tag = format!("{prefix}:{name}");
             match say {
@@ -220,9 +228,7 @@ fn escaped_attribute(value: &str) -> String {
 }
 
 /// The blocks that hold a packet's properties.
-fn descriptions<'a, 'input>(
-    doc: &'a Document<'input>,
-) -> impl Iterator<Item = Node<'a, 'input>> {
+fn descriptions<'a, 'input>(doc: &'a Document<'input>) -> impl Iterator<Item = Node<'a, 'input>> {
     doc.descendants()
         .filter(|node| node.has_tag_name((RDF, "RDF")))
         .flat_map(|rdf| rdf.children())
@@ -259,9 +265,9 @@ fn items(node: Node) -> Vec<String> {
 
 /// The caption without a language of its own, else the first there is.
 fn caption(node: Node) -> String {
-    let default = node
-        .descendants()
-        .find(|li| li.has_tag_name((RDF, "li")) && li.attribute((XMLNS, "lang")) == Some("x-default"));
+    let default = node.descendants().find(|li| {
+        li.has_tag_name((RDF, "li")) && li.attribute((XMLNS, "lang")) == Some("x-default")
+    });
     match default {
         Some(li) => all_text(li),
         None => items(node).into_iter().next().unwrap_or_default(),
@@ -306,7 +312,9 @@ fn read_doc(doc: &Document) -> Packet {
                 Some(prop) => {
                     packet.put(prop, Say::Text(all_text(child).trim().to_string()));
                 }
-                None => packet.others.push((other(namespace, name), all_text(child))),
+                None => packet
+                    .others
+                    .push((other(namespace, name), all_text(child))),
             }
         }
     }
@@ -359,7 +367,10 @@ fn element(head: &str, tag: &str, rdf: &str, prop: Prop, say: &Say, others: &str
 fn other_captions(text: &str, node: Node) -> String {
     node.descendants()
         .filter(|li| li.has_tag_name((RDF, "li")))
-        .filter(|li| li.attribute((XMLNS, "lang")).is_some_and(|lang| lang != "x-default"))
+        .filter(|li| {
+            li.attribute((XMLNS, "lang"))
+                .is_some_and(|lang| lang != "x-default")
+        })
         .map(|li| format!("\n     {}", &text[li.range()]))
         .collect()
 }
@@ -380,7 +391,8 @@ pub fn changed(text: &str, say: &[(Prop, Say)]) -> Result<String, String> {
     for (prop, say) in say {
         let mut said = false;
         for block in descriptions(&doc) {
-            let own = |namespace: Option<&str>, name: &str| Prop::of(namespace, name) == Some(*prop);
+            let own =
+                |namespace: Option<&str>, name: &str| Prop::of(namespace, name) == Some(*prop);
             for attribute in block.attributes().filter(|a| own(a.namespace(), a.name())) {
                 match say {
                     Say::Text(words) if !said && *prop != Prop::Caption => {
@@ -399,7 +411,9 @@ pub fn changed(text: &str, say: &[(Prop, Say)]) -> Result<String, String> {
                     continue;
                 }
                 if node.attributes().len() > 0 {
-                    return Err("The XMP has a property written in a way Conrod does not know".into());
+                    return Err(
+                        "The XMP has a property written in a way Conrod does not know".into(),
+                    );
                 }
                 let source = &text[node.range()];
                 let head = start_tag(source);
@@ -420,14 +434,24 @@ pub fn changed(text: &str, say: &[(Prop, Say)]) -> Result<String, String> {
             let (uri, prefix, name) = prop.names();
             let (tag, named) = match first.lookup_prefix(uri) {
                 Some(known) => (format!("{known}:{name}"), String::new()),
-                None => (format!("{prefix}:{name}"), format!(" xmlns:{prefix}=\"{uri}\"")),
+                None => (
+                    format!("{prefix}:{name}"),
+                    format!(" xmlns:{prefix}=\"{uri}\""),
+                ),
             };
             if prop.is_bare(say) {
                 let _ = write!(bare, "{named} {tag}=\"\"");
                 continue;
             }
             fresh.push_str("\n   ");
-            fresh.push_str(&element(&format!("<{tag}{named}"), &tag, rdf, *prop, say, ""));
+            fresh.push_str(&element(
+                &format!("<{tag}{named}"),
+                &tag,
+                rdf,
+                *prop,
+                say,
+                "",
+            ));
         }
     }
     let range = first.range();
@@ -443,7 +467,10 @@ pub fn changed(text: &str, say: &[(Prop, Say)]) -> Result<String, String> {
         }
         None if fresh.is_empty() => cuts.push((opened..opened, bare)),
         None => {
-            let tag: String = head[1..].chars().take_while(|c| !c.is_whitespace()).collect();
+            let tag: String = head[1..]
+                .chars()
+                .take_while(|c| !c.is_whitespace())
+                .collect();
             cuts.push((opened..range.end, format!("{bare}>{fresh}\n  </{tag}>")));
         }
     }
@@ -535,8 +562,14 @@ mod tests {
         let packet = read(LIGHTROOM).unwrap();
         assert_eq!(packet.rating.as_deref(), Some("3"));
         assert_eq!(packet.label.as_deref(), Some("Blue"));
-        assert_eq!(packet.keywords, Some(vec!["Bathurst".into(), "Falcon".into()]));
-        assert_eq!(packet.paths, Some(vec!["Places|Bathurst".into(), "Falcon".into()]));
+        assert_eq!(
+            packet.keywords,
+            Some(vec!["Bathurst".into(), "Falcon".into()])
+        );
+        assert_eq!(
+            packet.paths,
+            Some(vec!["Places|Bathurst".into(), "Falcon".into()])
+        );
         assert_eq!(packet.caption.as_deref(), Some("Up the hill"));
         assert_eq!(packet.flag, None);
         assert!(packet.has_others(), "Camera Raw's settings are in it");
@@ -546,7 +579,10 @@ mod tests {
     #[test]
     fn a_changed_star_is_one_character_and_nothing_else() {
         let out = changed(LIGHTROOM, &[(Prop::Rating, text("5"))]).unwrap();
-        assert_eq!(out, LIGHTROOM.replace("xmp:Rating=\"3\"", "xmp:Rating=\"5\""));
+        assert_eq!(
+            out,
+            LIGHTROOM.replace("xmp:Rating=\"3\"", "xmp:Rating=\"5\"")
+        );
     }
 
     #[test]
@@ -562,9 +598,16 @@ mod tests {
         )
         .unwrap();
         let packet = read(&out).unwrap();
-        assert_eq!(packet.keywords, Some(vec!["Bathurst".into(), "Ford & Falcon <GT>".into()]));
+        assert_eq!(
+            packet.keywords,
+            Some(vec!["Bathurst".into(), "Ford & Falcon <GT>".into()])
+        );
         assert_eq!(packet.caption.as_deref(), Some("Over \"the\" top"));
-        assert_eq!(packet.label.as_deref(), Some(""), "taken back, not left out");
+        assert_eq!(
+            packet.label.as_deref(),
+            Some(""),
+            "taken back, not left out"
+        );
         assert!(out.contains("xmp:Label=\"\""), "{out}");
         assert_eq!(packet.flag.as_deref(), Some("pick"));
         assert_eq!(packet.rating.as_deref(), Some("3"));
@@ -590,7 +633,14 @@ mod tests {
     fn a_sidecar_of_attributes_alone_opens_up_for_a_list() {
         let bare = "<x:xmpmeta xmlns:x='adobe:ns:meta/'><rdf:RDF xmlns:rdf='http://www.w3.org/1999/02/22-rdf-syntax-ns#'>\
             <rdf:Description rdf:about='' xmlns:xmp='http://ns.adobe.com/xap/1.0/' xmp:Rating='2' /></rdf:RDF></x:xmpmeta>";
-        let out = changed(bare, &[(Prop::Keywords, list(&["Porsche"])), (Prop::Rating, text("4"))]).unwrap();
+        let out = changed(
+            bare,
+            &[
+                (Prop::Keywords, list(&["Porsche"])),
+                (Prop::Rating, text("4")),
+            ],
+        )
+        .unwrap();
         let packet = read(&out).unwrap();
         assert_eq!(packet.rating.as_deref(), Some("4"));
         assert_eq!(packet.keywords, Some(vec!["Porsche".into()]));
@@ -608,7 +658,11 @@ mod tests {
         let packet = read(exiftool).unwrap();
         assert!(!packet.has_others());
         assert_eq!(packet.toolkit, "Image::ExifTool 13.64");
-        let out = changed(exiftool, &[(Prop::Rating, text("-1")), (Prop::Keywords, list(&[]))]).unwrap();
+        let out = changed(
+            exiftool,
+            &[(Prop::Rating, text("-1")), (Prop::Keywords, list(&[]))],
+        )
+        .unwrap();
         assert!(out.contains("<xmp:Rating>-1</xmp:Rating>"), "{out}");
         assert!(out.contains("<rdf:Bag/>"), "{out}");
         assert_eq!(read(&out).unwrap().keywords, Some(vec![]));
@@ -629,7 +683,10 @@ mod tests {
         let out = changed(&ours, &[(Prop::Label, text("")), (Prop::Caption, text(""))]).unwrap();
         assert!(!out.contains("<xmp:Label"), "{out}");
         assert!(out.contains(" xmp:Label=\"\">"), "{out}");
-        assert!(out.contains("<rdf:li xml:lang=\"x-default\"></rdf:li>"), "{out}");
+        assert!(
+            out.contains("<rdf:li xml:lang=\"x-default\"></rdf:li>"),
+            "{out}"
+        );
         assert_eq!(read(&out).unwrap().label.as_deref(), Some(""));
         // And comes back where it stood.
         let back = changed(&out, &[(Prop::Label, text("Red"))]).unwrap();
@@ -649,7 +706,10 @@ mod tests {
         let windows = LIGHTROOM.replace('\n', "\r\n");
         let out = changed(&windows, &[(Prop::Keywords, list(&["12", "Porsche"]))]).unwrap();
         assert_eq!(out.matches('\n').count(), out.matches("\r\n").count());
-        assert_eq!(read(&out).unwrap().keywords, Some(vec!["12".into(), "Porsche".into()]));
+        assert_eq!(
+            read(&out).unwrap().keywords,
+            Some(vec!["12".into(), "Porsche".into()])
+        );
     }
 
     #[test]
@@ -659,14 +719,21 @@ mod tests {
             "   <xmp:Rating>2</xmp:Rating>\n   <dc:subject>",
         );
         let out = changed(&twice, &[(Prop::Rating, text("5"))]).unwrap();
-        assert_eq!(out, LIGHTROOM.replace("xmp:Rating=\"3\"", "xmp:Rating=\"5\""));
+        assert_eq!(
+            out,
+            LIGHTROOM.replace("xmp:Rating=\"3\"", "xmp:Rating=\"5\"")
+        );
     }
 
     #[test]
     fn what_cannot_be_read_is_never_written() {
         assert!(read("not xml").is_err());
         assert!(changed("<a><b></a>", &[(Prop::Rating, text("1"))]).is_err());
-        assert!(changed("<x:xmpmeta xmlns:x='adobe:ns:meta/'/>", &[(Prop::Rating, text("1"))]).is_err());
+        assert!(changed(
+            "<x:xmpmeta xmlns:x='adobe:ns:meta/'/>",
+            &[(Prop::Rating, text("1"))]
+        )
+        .is_err());
     }
 
     #[test]
@@ -684,7 +751,11 @@ mod tests {
         let back = read(&out).unwrap();
         assert_eq!(back, packet);
         assert_eq!(back.text(), out);
-        let bare = Packet { rating: Some("4".into()), ..Packet::default() }.text();
+        let bare = Packet {
+            rating: Some("4".into()),
+            ..Packet::default()
+        }
+        .text();
         assert!(!bare.contains("greycard"), "{bare}");
         assert!(!bare.contains("dc:subject"), "{bare}");
     }

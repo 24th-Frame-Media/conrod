@@ -44,8 +44,8 @@ use crate::images::thumbs::{ThumbEvent, ThumbService, ThumbSettings, MARGIN, VIS
 use crate::images::Pending;
 use crate::models::card_meta;
 use crate::models::rows::{self, Row};
-use conrod_view::card;
 use crate::{App, FilmFrame, ReviewBodyState, StackCardData, StacksState};
+use conrod_view::card;
 
 /// The card grid's own numbers, React's `StackGrid.tsx:17`.
 const PAD: f32 = 16.0;
@@ -288,9 +288,7 @@ impl StacksCtl {
         state.set_strip_notes(ModelRc::new(ctl.notes.clone()));
         state.on_bar_length(|height, far| grid::bar_length(height, far));
         state.on_bar_offset(|height, far, at| grid::bar_offset(height, far, at));
-        state.on_bar_drag(|height, far, from, by| {
-            grid::bar_drag(height, far, from, by)
-        });
+        state.on_bar_drag(|height, far, from, by| grid::bar_drag(height, far, from, by));
         {
             let ctl = ctl.clone();
             state.on_resized(move |width, height| ctl.resized(width, height));
@@ -532,7 +530,9 @@ impl StacksCtl {
         self.generation.set(self.generation.get() + 1);
         self.thumbs.cancel_below(self.generation.get());
         let dropped = std::mem::take(&mut *self.held.borrow_mut());
-        self.asked.borrow_mut().retain(|id, _| !dropped.contains_key(id));
+        self.asked
+            .borrow_mut()
+            .retain(|id, _| !dropped.contains_key(id));
         self.tries.borrow_mut().clear();
         self.retry_at.borrow_mut().clear();
     }
@@ -553,7 +553,11 @@ impl StacksCtl {
         };
         self.here()
             .filter(seen)
-            .or_else(|| (0..self.stacks.borrow().len()).step_by(cols).find(|index| offset(*index) >= 0.0))
+            .or_else(|| {
+                (0..self.stacks.borrow().len())
+                    .step_by(cols)
+                    .find(|index| offset(*index) >= 0.0)
+            })
             .map(|index| (index, offset(index)))
     }
 
@@ -568,7 +572,8 @@ impl StacksCtl {
             return;
         };
         let layout = self.layout();
-        self.scroll.set(layout.row_top(index / layout.cols.max(1)) as f32 - offset);
+        self.scroll
+            .set(layout.row_top(index / layout.cols.max(1)) as f32 - offset);
         self.settle_at(Some(index));
     }
 
@@ -586,7 +591,9 @@ impl StacksCtl {
         let layout = self.layout();
         let max = (layout.height() as f32 - self.height.get()).max(0.0);
         self.max_scroll.set(max);
-        let scroll = target.map_or(self.scroll.get(), |index| self.scroll_target(&layout, index));
+        let scroll = target.map_or(self.scroll.get(), |index| {
+            self.scroll_target(&layout, index)
+        });
         self.scroll.set(scroll.clamp(0.0, max));
         self.publish_all();
         self.refresh(&layout);
@@ -632,8 +639,10 @@ impl StacksCtl {
         // Stable circular modulo pool sized to viewport + 2 overscan rows
         // (plus 1 partial-row straddle), clamped to `count` and never smaller
         // than `visible_count` so active indices never collide.
-        let max_visible_rows =
-            ((self.height.get() + GAP) / (card_height + GAP)).ceil().max(1.0) as usize + 1;
+        let max_visible_rows = ((self.height.get() + GAP) / (card_height + GAP))
+            .ceil()
+            .max(1.0) as usize
+            + 1;
         let pool_count = ((max_visible_rows + 2) * cols).min(count);
         let slot_count = pool_count.max(visible_count).min(count);
         if slot_count == 0 {
@@ -777,7 +786,11 @@ impl StacksCtl {
             let reasons: Vec<Option<String>> = stack
                 .frames
                 .iter()
-                .map(|frame| facts.get(&frame.id).and_then(|fact| fact.cull_detail.clone()))
+                .map(|frame| {
+                    facts
+                        .get(&frame.id)
+                        .and_then(|fact| fact.cull_detail.clone())
+                })
                 .collect();
             let reason = card::no_keeper_reason(&reasons, soft.is_some());
             let lead_fact = facts.get(&stack.lead.id);
@@ -878,11 +891,15 @@ impl StacksCtl {
     /// photos of the burst.
     fn number_of(&self, stack: &Stack) -> slint::SharedString {
         let rows = self.rows.borrow();
-        let own = rows.get(&stack.lead.id).map(|row| row.thumb.chips.number.clone());
+        let own = rows
+            .get(&stack.lead.id)
+            .map(|row| row.thumb.chips.number.clone());
         own.filter(|number| !number.is_empty()).unwrap_or_else(|| {
             let cars = self.cars.borrow();
             let car = cars.get(&stacks::group_key_of(&stack.lead, false));
-            car.filter(|car| !car.plate).map(|car| car.name.as_str().into()).unwrap_or_default()
+            car.filter(|car| !car.plate)
+                .map(|car| car.name.as_str().into())
+                .unwrap_or_default()
         })
     }
 
@@ -948,7 +965,9 @@ impl StacksCtl {
 
     /// The open stack's drawer and strip.
     fn position_strip(&self, layout: &StackLayout) -> bool {
-        let Some(app) = self.app.upgrade() else { return false };
+        let Some(app) = self.app.upgrade() else {
+            return false;
+        };
         let state = app.global::<StacksState>();
         let top = layout.expanded_top as f32 - self.scroll.get();
         let expanded = self.expanded_stack();
@@ -1047,7 +1066,11 @@ impl StacksCtl {
                 id: frame.id as i32,
                 name: review::frame_number(&frame.path).into(),
                 image: images.get(&frame.id).cloned().unwrap_or_default(),
-                failed: self.rows.borrow().get(&frame.id).is_some_and(|row| row.thumb.failed),
+                failed: self
+                    .rows
+                    .borrow()
+                    .get(&frame.id)
+                    .is_some_and(|row| row.thumb.failed),
                 kept,
                 picked: frame.picked != 0,
                 culled,
@@ -1086,16 +1109,19 @@ impl StacksCtl {
     /// The drawer's line: how many frames, and how far their choosing is.
     fn tally(&self, stack: &Stack) -> String {
         let total = stack.frames.len();
-        let kept = stack.frames.iter().filter(|frame| frame.picked != 0).count();
+        let kept = stack
+            .frames
+            .iter()
+            .filter(|frame| frame.picked != 0)
+            .count();
         let set_aside = stack
             .frames
             .iter()
             .filter(|frame| frame.picked == 0 && self.culled(frame))
             .count();
         let left = total - kept - set_aside;
-        let count = |words: &str, n: usize| {
-            (n > 0).then(|| t(words, Some(&[("n", n.to_string())]), None))
-        };
+        let count =
+            |words: &str, n: usize| (n > 0).then(|| t(words, Some(&[("n", n.to_string())]), None));
         [
             count("{n} photos", total),
             count("{n} kept", kept),
@@ -1178,7 +1204,11 @@ impl StacksCtl {
                 self.cards.set_row_data(at, card);
             }
         }
-        let at = self.strip_ids.borrow().iter().position(|frame| *frame == id);
+        let at = self
+            .strip_ids
+            .borrow()
+            .iter()
+            .position(|frame| *frame == id);
         if let Some(at) = at {
             if let Some(mut frame) = self.strip.row_data(at) {
                 frame.failed = true;
@@ -1229,7 +1259,11 @@ impl StacksCtl {
                 // A smaller picture asked for earlier can land after the one
                 // that took its place.
                 if self.images.borrow().contains_key(&id)
-                    && self.asked.borrow().get(&id).is_some_and(|asked| px < *asked)
+                    && self
+                        .asked
+                        .borrow()
+                        .get(&id)
+                        .is_some_and(|asked| px < *asked)
                 {
                     return;
                 }
@@ -1317,9 +1351,7 @@ impl StacksCtl {
                 app.global::<StacksState>().set_scroll(next);
             }
             let layout = self.layout();
-            let window = stacks::visible_rows(
-                &layout, next as f64, self.height.get() as f64, 1,
-            );
+            let window = stacks::visible_rows(&layout, next as f64, self.height.get() as f64, 1);
             if self.cards_window.get() != window {
                 self.refresh_cards(&layout);
                 self.request_strip_pictures(&layout);
@@ -1631,7 +1663,8 @@ impl StacksCtl {
     /// one was.
     pub fn burst_step(&self, delta: i32) {
         self.column.set(None);
-        self.walking.set(self.walking.get() || self.expanded_stack().is_some());
+        self.walking
+            .set(self.walking.get() || self.expanded_stack().is_some());
         let Some(index) = self.here() else {
             self.land(0);
             return;
@@ -1672,7 +1705,13 @@ impl StacksCtl {
             self.column.set(None);
             self.land(index as i32);
         } else if let Some(app) = self.app.upgrade() {
-            app.invoke_hotkey(slint::platform::Key::Escape.into(), false, false, false, false);
+            app.invoke_hotkey(
+                slint::platform::Key::Escape.into(),
+                false,
+                false,
+                false,
+                false,
+            );
         }
     }
 
@@ -2131,14 +2170,23 @@ mod tests {
         ctl.asked.borrow_mut().insert(id, 320);
         ctl.give_up_on(id);
         reload(&ctl, review(), Some(id));
-        assert!(ctl.asked.borrow().contains_key(&id), "a mark leaves it alone");
-        assert!(ctl.rows.borrow()[&id].thumb.failed, "and the card still says so");
+        assert!(
+            ctl.asked.borrow().contains_key(&id),
+            "a mark leaves it alone"
+        );
+        assert!(
+            ctl.rows.borrow()[&id].thumb.failed,
+            "and the card still says so"
+        );
 
         let file = std::env::temp_dir().join(format!("conrod-came-{}.jpg", std::process::id()));
         std::fs::write(&file, b"").unwrap();
         ctl.gave_up.borrow_mut().insert(id, file.clone());
         reload(&ctl, review(), Some(id));
-        assert!(!ctl.gave_up.borrow().contains_key(&id), "once the file is there it is asked for");
+        assert!(
+            !ctl.gave_up.borrow().contains_key(&id),
+            "once the file is there it is asked for"
+        );
         assert!(!ctl.rows.borrow()[&id].thumb.failed);
         std::fs::remove_file(file).unwrap();
     }
@@ -2165,18 +2213,24 @@ mod tests {
     fn the_wheel_moves_the_stack_wall_as_a_native_flickable_moves_its_content() {
         let app = window();
         app.window().set_size(slint::LogicalSize::new(900.0, 620.0));
-        app.global::<crate::AppState>().set_page("stacks-demo".into());
+        app.global::<crate::AppState>()
+            .set_page("stacks-demo".into());
         let payload = Review {
-            frames: (1..=800).map(|id| frame(id, (id - 1) / 4 + 1, 0.9)).collect(),
+            frames: (1..=800)
+                .map(|id| frame(id, (id - 1) / 4 + 1, 0.9))
+                .collect(),
             ..Review::default()
         };
         let ctl = install_review(&app, payload, None, None);
         let card = ctl.cards.row_data(0).unwrap();
         let position = LogicalPosition::new(card.x + 30.0, card.y + 70.0);
         let wheel = |delta_y| {
-            app.window().dispatch_event(WindowEvent::PointerMoved { position });
+            app.window()
+                .dispatch_event(WindowEvent::PointerMoved { position });
             app.window().dispatch_event(WindowEvent::PointerScrolled {
-                position, delta_x: 0.0, delta_y,
+                position,
+                delta_x: 0.0,
+                delta_y,
             });
         };
         wheel(-600.0);
@@ -2191,7 +2245,8 @@ mod tests {
     }
 
     fn double_click(app: &App, at: LogicalPosition) {
-        app.window().dispatch_event(WindowEvent::PointerMoved { position: at });
+        app.window()
+            .dispatch_event(WindowEvent::PointerMoved { position: at });
         for _ in 0..2 {
             app.window().dispatch_event(WindowEvent::PointerPressed {
                 position: at,
@@ -2206,8 +2261,10 @@ mod tests {
 
     fn lone_frames_grid() -> (App, Rc<StacksCtl>) {
         let app = window();
-        app.window().set_size(slint::LogicalSize::new(1440.0, 920.0));
-        app.global::<crate::AppState>().set_page("stacks-demo".into());
+        app.window()
+            .set_size(slint::LogicalSize::new(1440.0, 920.0));
+        app.global::<crate::AppState>()
+            .set_page("stacks-demo".into());
         let mut loose = frame(9, 0, 0.9);
         loose.burst_key = None;
         let payload = Review {
@@ -2228,7 +2285,11 @@ mod tests {
         let cells: Vec<_> = ElementHandle::find_by_element_type_name(app, "ThumbCell")
             .filter(|cell| cell.accessible_label().as_deref() == Some("IMG_0009.CR3"))
             .collect();
-        assert_eq!(cells.len(), 1, "only the frame with no burst is a lone card");
+        assert_eq!(
+            cells.len(),
+            1,
+            "only the frame with no burst is a lone card"
+        );
         let (at, size) = (cells[0].absolute_position(), cells[0].size());
         LogicalPosition::new(at.x + size.width / 2.0, at.y + size.height / 3.0)
     }
@@ -2236,9 +2297,15 @@ mod tests {
     #[test]
     fn a_double_click_on_a_lone_card_opens_the_loupe_on_that_frame() {
         let (app, ctl) = lone_frames_grid();
-        assert_eq!(app.global::<crate::Shell>().get_review_view().as_str(), "grid");
+        assert_eq!(
+            app.global::<crate::Shell>().get_review_view().as_str(),
+            "grid"
+        );
         double_click(&app, lone_card_centre(&app));
-        assert_eq!(app.global::<crate::Shell>().get_review_view().as_str(), "loupe");
+        assert_eq!(
+            app.global::<crate::Shell>().get_review_view().as_str(),
+            "loupe"
+        );
         assert_eq!(ctl.selected.get(), 9, "the loupe is on the lone frame");
     }
 
@@ -2256,9 +2323,15 @@ mod tests {
             button: PointerEventButton::Left,
         });
         assert_eq!(ctl.selected.get(), 9);
-        assert_eq!(app.global::<crate::Shell>().get_review_view().as_str(), "grid");
+        assert_eq!(
+            app.global::<crate::Shell>().get_review_view().as_str(),
+            "grid"
+        );
         press(&app, Key::Return);
-        assert_eq!(app.global::<crate::Shell>().get_review_view().as_str(), "loupe");
+        assert_eq!(
+            app.global::<crate::Shell>().get_review_view().as_str(),
+            "loupe"
+        );
         assert_eq!(ctl.selected.get(), 9);
     }
 
@@ -2283,7 +2356,9 @@ mod tests {
     #[test]
     fn a_hidden_wall_keeps_its_cursor_and_asks_for_nothing() {
         let payload = Review {
-            frames: (1..=800).map(|id| frame(id, (id - 1) / 4 + 1, 0.9)).collect(),
+            frames: (1..=800)
+                .map(|id| frame(id, (id - 1) / 4 + 1, 0.9))
+                .collect(),
             ..Review::default()
         };
         let (_app, ctl) = wall(payload.clone(), 3);
@@ -2291,7 +2366,10 @@ mod tests {
         let (scroll, drawn) = (ctl.scroll.get(), ctl.card_refreshes.get());
         assert!(ctl.sync_to_id(701));
         ctl.set_min_w(150.0);
-        assert_eq!((ctl.scroll.get(), ctl.card_refreshes.get()), (scroll, drawn));
+        assert_eq!(
+            (ctl.scroll.get(), ctl.card_refreshes.get()),
+            (scroll, drawn)
+        );
         assert!(ctl.held.borrow().is_empty());
         ctl.set_hidden(false);
         reload(&ctl, payload, Some(701));
@@ -2302,7 +2380,9 @@ mod tests {
     #[test]
     fn a_fast_scroll_forgets_the_pictures_of_the_rows_it_passed() {
         let payload = Review {
-            frames: (1..=800).map(|id| frame(id, (id - 1) / 4 + 1, 0.9)).collect(),
+            frames: (1..=800)
+                .map(|id| frame(id, (id - 1) / 4 + 1, 0.9))
+                .collect(),
             ..Review::default()
         };
         let (_app, ctl) = wall(payload, 3);
@@ -2317,9 +2397,12 @@ mod tests {
     fn wheel_direction_and_pixel_scroll_keep_the_stack_scene_stable() {
         let app = window();
         app.window().set_size(slint::LogicalSize::new(900.0, 620.0));
-        app.global::<crate::AppState>().set_page("stacks-demo".into());
+        app.global::<crate::AppState>()
+            .set_page("stacks-demo".into());
         let payload = Review {
-            frames: (1..=800).map(|id| frame(id, (id - 1) / 4 + 1, 0.9)).collect(),
+            frames: (1..=800)
+                .map(|id| frame(id, (id - 1) / 4 + 1, 0.9))
+                .collect(),
             ..Review::default()
         };
         let ctl = install_review(&app, payload, None, None);
@@ -2330,15 +2413,23 @@ mod tests {
         assert!(ctl.max_scroll.get() > 500.0, "real scene must overflow");
         let card = ctl.cards.row_data(0).unwrap();
         let position = LogicalPosition::new(card.x + 30.0, card.y + 70.0);
-        let wheel = |delta_y| app.window().dispatch_event(WindowEvent::PointerScrolled {
-            position, delta_x: 0.0, delta_y,
-        });
+        let wheel = |delta_y| {
+            app.window().dispatch_event(WindowEvent::PointerScrolled {
+                position,
+                delta_x: 0.0,
+                delta_y,
+            })
+        };
         wheel(-40.0);
         assert_eq!(ctl.scroll.get(), 40.0, "wheel down advances the wall");
         wheel(40.0);
         assert_eq!(ctl.scroll.get(), 0.0, "wheel up returns the wall");
         wheel(-120.0);
-        assert_eq!(ctl.scroll.get(), 120.0, "a notch moves at once, as the flat grid does");
+        assert_eq!(
+            ctl.scroll.get(),
+            120.0,
+            "a notch moves at once, as the flat grid does"
+        );
         wheel(120.0);
         assert_eq!(ctl.scroll.get(), 0.0);
 
@@ -2347,14 +2438,22 @@ mod tests {
         wheel(-1.0);
         let refreshes = ctl.card_refreshes.get();
         let content_y = ctl.cards.row_data(0).unwrap().y;
-        for _ in 0..20 { wheel(-1.0); }
+        for _ in 0..20 {
+            wheel(-1.0);
+        }
         assert_eq!(ctl.card_refreshes.get(), refreshes);
         assert_eq!(ctl.cards.row_data(0).unwrap().y, content_y);
         assert_eq!(app.global::<StacksState>().get_scroll(), 21.0);
 
         ctl.scroll_by(800.0);
-        assert!(ctl.card_refreshes.get() > refreshes, "a new window is populated");
-        assert!(ctl.cards.row_count() < 40, "only viewport cards are mounted");
+        assert!(
+            ctl.card_refreshes.get() > refreshes,
+            "a new window is populated"
+        );
+        assert!(
+            ctl.cards.row_count() < 40,
+            "only viewport cards are mounted"
+        );
     }
 
     #[test]
@@ -2420,13 +2519,22 @@ mod tests {
             ctl.toggle(0);
             let (top, height) = (state.get_expanded_top(), state.get_expanded_height());
             assert!(state.get_expanded_shown());
-            assert!(top >= 0.0 && top + height <= 332.0, "drawer at {top}, {height} tall");
+            assert!(
+                top >= 0.0 && top + height <= 332.0,
+                "drawer at {top}, {height} tall"
+            );
             let selected = state.get_strip_selected() as usize;
-            let photo = state.get_strip().row_data(selected).expect("selected photo");
+            let photo = state
+                .get_strip()
+                .row_data(selected)
+                .expect("selected photo");
             assert_eq!(photo.id as i64, ctl.selected.get());
             let cover = state.get_cards().row_data(0).expect("overscan cover");
-            assert!((cover.y - state.get_scroll() + cover.height + GAP
-                - state.get_expanded_top()).abs() < 0.5);
+            assert!(
+                (cover.y - state.get_scroll() + cover.height + GAP - state.get_expanded_top())
+                    .abs()
+                    < 0.5
+            );
             ctl.escape();
             assert_eq!(state.get_scroll(), 0.0);
             assert_eq!(state.get_cards().row_data(0).unwrap().y, PAD);
@@ -2442,7 +2550,10 @@ mod tests {
         assert_eq!(state.get_scroll(), 0.0, "cover and drawer fit together");
         ctl.resized(300.0, 332.0);
         let (top, height) = (state.get_expanded_top(), state.get_expanded_height());
-        assert!(top >= 0.0 && top + height <= 332.0, "drawer at {top}, {height} tall");
+        assert!(
+            top >= 0.0 && top + height <= 332.0,
+            "drawer at {top}, {height} tall"
+        );
         ctl.scroll_by(96.0);
         let scrolled = state.get_scroll();
         assert_eq!(state.get_expanded_top(), top - 96.0);
@@ -2479,7 +2590,10 @@ mod tests {
         ctl.toggle(0);
         ctl.set_min_w(330.0);
         let (top, height) = (state.get_expanded_top(), state.get_expanded_height());
-        assert!(top >= 0.0 && top + height <= 640.0, "drawer at {top}, {height} tall");
+        assert!(
+            top >= 0.0 && top + height <= 640.0,
+            "drawer at {top}, {height} tall"
+        );
     }
 
     /// The wall in a window of its own, `cols` cards wide: a key lays the
@@ -2487,7 +2601,8 @@ mod tests {
     fn wall(payload: Review, cols: usize) -> (App, Rc<StacksCtl>) {
         let app = window();
         app.window().set_size(slint::LogicalSize::new(900.0, 620.0));
-        app.global::<crate::AppState>().set_page("stacks-demo".into());
+        app.global::<crate::AppState>()
+            .set_page("stacks-demo".into());
         let ctl = install_review(&app, payload, None, None);
         app.window().dispatch_event(WindowEvent::PointerMoved {
             position: LogicalPosition::new(1.0, 1.0),
@@ -2508,7 +2623,10 @@ mod tests {
 
     /// The card the cursor is on, and whether its drawer is open.
     fn at(ctl: &StacksCtl) -> (usize, bool) {
-        (ctl.here().expect("the cursor is on the wall"), ctl.expanded_stack().is_some())
+        (
+            ctl.here().expect("the cursor is on the wall"),
+            ctl.expanded_stack().is_some(),
+        )
     }
 
     #[test]
@@ -2516,7 +2634,11 @@ mod tests {
         let (app, ctl) = two_by_two();
         press(&app, Key::RightArrow);
         assert_eq!(at(&ctl), (1, false), "the card to the right, still shut");
-        assert_eq!(Some(ctl.selected.get()), ctl.lead_of(1), "on its cover's frame");
+        assert_eq!(
+            Some(ctl.selected.get()),
+            ctl.lead_of(1),
+            "on its cover's frame"
+        );
         press(&app, Key::DownArrow);
         assert_eq!(at(&ctl), (3, false), "the card under it");
         press(&app, Key::LeftArrow);
@@ -2564,11 +2686,23 @@ mod tests {
             assert_eq!(ctl.selected.get(), id);
         }
         press(&app, Key::RightArrow);
-        assert_eq!((at(&ctl), ctl.selected.get()), ((1, true), 5), "the next burst opens at its first frame");
+        assert_eq!(
+            (at(&ctl), ctl.selected.get()),
+            ((1, true), 5),
+            "the next burst opens at its first frame"
+        );
         press(&app, Key::LeftArrow);
-        assert_eq!((at(&ctl), ctl.selected.get()), ((0, true), 4), "and back into the last frame of this one");
+        assert_eq!(
+            (at(&ctl), ctl.selected.get()),
+            ((0, true), 4),
+            "and back into the last frame of this one"
+        );
         press(&app, Key::Home);
-        assert_eq!((at(&ctl), ctl.selected.get()), ((0, true), 1), "Home is the burst's first frame");
+        assert_eq!(
+            (at(&ctl), ctl.selected.get()),
+            ((0, true), 1),
+            "Home is the burst's first frame"
+        );
         press(&app, Key::End);
         assert_eq!((at(&ctl), ctl.selected.get()), ((0, true), 4));
     }
@@ -2578,9 +2712,17 @@ mod tests {
         let (app, ctl) = two_by_two();
         ctl.select(9);
         press(&app, Key::RightArrow);
-        assert_eq!((at(&ctl), ctl.selected.get()), ((3, false), 10), "a lone frame has no drawer");
+        assert_eq!(
+            (at(&ctl), ctl.selected.get()),
+            ((3, false), 10),
+            "a lone frame has no drawer"
+        );
         press(&app, Key::LeftArrow);
-        assert_eq!((at(&ctl), ctl.selected.get()), ((2, true), 9), "the burst beside it opens again");
+        assert_eq!(
+            (at(&ctl), ctl.selected.get()),
+            ((2, true), 9),
+            "the burst beside it opens again"
+        );
     }
 
     #[test]
@@ -2601,8 +2743,13 @@ mod tests {
         press(&app, Key::Return);
         press(&app, Key::End);
         let text: SharedString = Key::RightArrow.into();
-        app.window().dispatch_event(WindowEvent::KeyPressRepeated { text });
-        assert_eq!(ctl.selected.get(), 4, "a held key never runs off into the next");
+        app.window()
+            .dispatch_event(WindowEvent::KeyPressRepeated { text });
+        assert_eq!(
+            ctl.selected.get(),
+            4,
+            "a held key never runs off into the next"
+        );
         press(&app, Key::RightArrow);
         assert_eq!(ctl.selected.get(), 5, "a press does");
     }
@@ -2613,7 +2760,11 @@ mod tests {
         press(&app, Key::Return);
         press(&app, Key::RightArrow);
         press(&app, Key::UpArrow);
-        assert_eq!((at(&ctl), ctl.selected.get()), ((0, false), 1), "back on the cover");
+        assert_eq!(
+            (at(&ctl), ctl.selected.get()),
+            ((0, false), 1),
+            "back on the cover"
+        );
         press(&app, Key::RightArrow);
         assert_eq!(at(&ctl), (1, false), "and between cards again");
         press(&app, Key::Return);
@@ -2622,14 +2773,22 @@ mod tests {
         press(&app, Key::UpArrow);
         press(&app, Key::Return);
         press(&app, Key::Escape);
-        assert_eq!((at(&ctl), ctl.selected.get()), ((1, false), 6), "Escape is on the cover too");
+        assert_eq!(
+            (at(&ctl), ctl.selected.get()),
+            ((1, false), 6),
+            "Escape is on the cover too"
+        );
     }
 
     #[test]
     fn tab_goes_to_the_next_burst_and_opens_it_when_this_one_was() {
         let (app, ctl) = two_by_two();
         press(&app, Key::Tab);
-        assert_eq!((at(&ctl), ctl.selected.get()), ((1, false), 6), "on its lead");
+        assert_eq!(
+            (at(&ctl), ctl.selected.get()),
+            ((1, false), 6),
+            "on its lead"
+        );
         press_shifted(&app, Key::Tab);
         assert_eq!(at(&ctl), (0, false));
         press(&app, Key::Return);
@@ -2667,8 +2826,14 @@ mod tests {
         let layout = ctl.layout();
         let row = ctl.here().unwrap() / layout.cols;
         let below = ctl.scroll.get() + tall - (layout.row_top(row) + layout.row_h) as f32;
-        assert!(below > layout.gap as f32 + 20.0, "{below} px of the next row show");
-        assert_eq!(ctl.card_width(&layout), ctl.cards.row_data(0).unwrap().width);
+        assert!(
+            below > layout.gap as f32 + 20.0,
+            "{below} px of the next row show"
+        );
+        assert_eq!(
+            ctl.card_width(&layout),
+            ctl.cards.row_data(0).unwrap().width
+        );
         // A page is the rows in view, less the one the eye was on.
         let before = ctl.here().unwrap();
         press(&app, Key::PageDown);
@@ -2797,9 +2962,12 @@ mod tests {
         let check_last = || {
             settle();
             assert_eq!(state.get_strip_selected(), 3);
-            let strip = ElementHandle::find_by_accessible_label(&app, "Photos of this burst, in shooting order")
-                .next()
-                .expect("open strip");
+            let strip = ElementHandle::find_by_accessible_label(
+                &app,
+                "Photos of this burst, in shooting order",
+            )
+            .next()
+            .expect("open strip");
             let frame = ElementHandle::find_by_accessible_label(&app, "Frame 4")
                 .next()
                 .expect("the selected cell must be visible");
@@ -2887,7 +3055,10 @@ mod tests {
             ] {
                 app.window().dispatch_event(event);
             }
-            assert_eq!(app.global::<ReviewTopState>().get_cell().round() as i32, step);
+            assert_eq!(
+                app.global::<ReviewTopState>().get_cell().round() as i32,
+                step
+            );
             for (width, height) in sizes {
                 resize(width, height);
                 assert_eq!(state.get_selected_id(), selected);
@@ -2989,12 +3160,10 @@ mod tests {
             Rc::new(std::cell::RefCell::new(Vec::new()));
         let recorded = seen.clone();
         app.on_hotkey(move |text, _, _, _, _| recorded.borrow_mut().push(text.to_string()));
-        app.window().dispatch_event(WindowEvent::KeyPressed {
-            text: "3".into(),
-        });
-        app.window().dispatch_event(WindowEvent::KeyReleased {
-            text: "3".into(),
-        });
+        app.window()
+            .dispatch_event(WindowEvent::KeyPressed { text: "3".into() });
+        app.window()
+            .dispatch_event(WindowEvent::KeyReleased { text: "3".into() });
         assert_eq!(*seen.borrow(), vec!["3"]);
     }
 
@@ -3014,8 +3183,7 @@ mod tests {
             label.push_str(&card.count_text);
         }
         assert!(
-            i_slint_backend_testing::ElementHandle::find_by_accessible_label(&app, &label)
-                .count()
+            i_slint_backend_testing::ElementHandle::find_by_accessible_label(&app, &label).count()
                 >= 1,
             "the first card is found by its label {label:?}"
         );
@@ -3049,5 +3217,4 @@ mod tests {
         assert_eq!(*seen.borrow(), vec![6]);
         assert_eq!(ctl.selected_id(), Some(6));
     }
-
 }

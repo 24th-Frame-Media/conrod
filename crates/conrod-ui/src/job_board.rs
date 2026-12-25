@@ -249,7 +249,10 @@ fn album_rows(jobs: &[Job], states: &[JobState]) -> Vec<AlbumRow> {
                     id: job.id.clamp(i32::MIN as i64, i32::MAX as i64) as i32,
                     label: job.label.clone().into(),
                     total: job.total.clamp(i32::MIN as i64, i32::MAX as i64) as i32,
-                    note: state.sidebar_note().unwrap_or_else(|| total_label.clone()).into(),
+                    note: state
+                        .sidebar_note()
+                        .unwrap_or_else(|| total_label.clone())
+                        .into(),
                     total_label: total_label.into(),
                     status: state.word().into(),
                     locked: state.locked,
@@ -429,7 +432,11 @@ pub(crate) mod tests {
         });
         publish(&app);
         assert_eq!(row(&app, 4).status, "running");
-        assert_eq!(row(&app, 4).note, "12%", "the whole run's share, not the step's");
+        assert_eq!(
+            row(&app, 4).note,
+            "12%",
+            "the whole run's share, not the step's"
+        );
         assert_eq!(row(&app, 3).status, "done");
     }
 
@@ -489,12 +496,19 @@ pub(crate) mod tests {
         }]);
         publish(&app);
         let summer = row(&app, 4);
-        assert_eq!((summer.status.as_str(), summer.note.as_str()), ("running", "31%"));
+        assert_eq!(
+            (summer.status.as_str(), summer.note.as_str()),
+            ("running", "31%")
+        );
         assert!(!summer.locked && row(&app, 3).locked);
         assert!(crate::scan_live::busy());
         status.set_operations(model_of(Vec::new()));
         publish(&app);
-        assert_eq!(row(&app, 4).status, "done", "its last snapshot stays behind");
+        assert_eq!(
+            row(&app, 4).status,
+            "done",
+            "its last snapshot stays behind"
+        );
     }
 
     #[test]

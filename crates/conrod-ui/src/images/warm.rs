@@ -136,7 +136,11 @@ fn work(inner: Arc<Inner>) {
         };
         // A frame already cached needs nothing; otherwise the viewer hears
         // how the make ended, so a failed one stops waiting for it.
-        let made = if (inner.exists)(id) { None } else { Some((inner.make)(id)) };
+        let made = if (inner.exists)(id) {
+            None
+        } else {
+            Some((inner.make)(id))
+        };
         {
             let mut state = lock(&inner.state);
             state.known.remove(&id);

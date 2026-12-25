@@ -424,7 +424,9 @@ impl GridCtl {
         self.generation.set(self.generation.get() + 1);
         self.thumbs.cancel_below(self.generation.get());
         let dropped = std::mem::take(&mut *self.held.borrow_mut());
-        self.asked.borrow_mut().retain(|id, _| !dropped.contains_key(id));
+        self.asked
+            .borrow_mut()
+            .retain(|id, _| !dropped.contains_key(id));
         self.tries.borrow_mut().clear();
         self.retry_at.borrow_mut().clear();
     }
@@ -545,7 +547,11 @@ impl GridCtl {
                 }
                 // A smaller picture asked for earlier can land after the one
                 // that took its place.
-                if self.asked.borrow().get(&id).is_some_and(|asked| px < *asked)
+                if self
+                    .asked
+                    .borrow()
+                    .get(&id)
+                    .is_some_and(|asked| px < *asked)
                     && self.cached_thumb(id).is_some()
                 {
                     return;
@@ -619,7 +625,9 @@ impl GridCtl {
         let far: Vec<usize> = {
             let rows = self.rows.borrow();
             let has = |row: &Row| row.thumb.image.size().width > 0;
-            if self.asked.borrow().len() <= most || rows.iter().filter(|row| has(row)).count() <= most {
+            if self.asked.borrow().len() <= most
+                || rows.iter().filter(|row| has(row)).count() <= most
+            {
                 return;
             }
             (0..rows.len())
@@ -720,9 +728,9 @@ impl GridCtl {
             return;
         }
         let peek = grid::common_pitch(self.fit()) * PEEK;
-        let wanted = self
-            .layout()
-            .reveal_step(self.scroll.get(), self.height.get(), row, 0.0, peek);
+        let wanted =
+            self.layout()
+                .reveal_step(self.scroll.get(), self.height.get(), row, 0.0, peek);
         self.scroll.set(wanted);
         self.refresh();
     }
@@ -747,7 +755,10 @@ impl GridCtl {
             // it to the nearest still in.
             let left = self.chosen.borrow();
             if left.binary_search(&row).is_err() {
-                at = *left.iter().min_by_key(|had| (*had - row).abs()).unwrap_or(&row);
+                at = *left
+                    .iter()
+                    .min_by_key(|had| (*had - row).abs())
+                    .unwrap_or(&row);
             }
         } else {
             self.anchor.set(row);
@@ -1262,16 +1273,26 @@ mod tests {
             assert!(content != 0.0 && content.signum() == native.signum(),
                 "a wheel of {delta} moved the grid's content {content}; a native Flickable moves {native}");
         }
-        app.window().dispatch_event(WindowEvent::KeyPressed { text: Key::Control.into() });
+        app.window().dispatch_event(WindowEvent::KeyPressed {
+            text: Key::Control.into(),
+        });
         for delta in [120.0, -120.0] {
             let before = ctl.cell.get();
             wheel(&app, 100.0, 100.0, delta);
             let native = crate::testing::native_content_shift(delta);
-            assert!(ctl.cell.get() != before, "a ctrl wheel of {delta} stepped the cell size");
-            assert_eq!(ctl.cell.get() > before, native > 0.0,
-                "cells grow when the wheel moves a native page toward its top");
+            assert!(
+                ctl.cell.get() != before,
+                "a ctrl wheel of {delta} stepped the cell size"
+            );
+            assert_eq!(
+                ctl.cell.get() > before,
+                native > 0.0,
+                "cells grow when the wheel moves a native page toward its top"
+            );
         }
-        app.window().dispatch_event(WindowEvent::KeyReleased { text: Key::Control.into() });
+        app.window().dispatch_event(WindowEvent::KeyReleased {
+            text: Key::Control.into(),
+        });
     }
 
     #[test]
@@ -1325,7 +1346,10 @@ mod tests {
             app.window().dispatch_event(event);
         }
         assert_eq!(ctl.selected.get(), 1);
-        assert!(ctl.chosen.borrow().is_empty(), "a click looks at a frame, it picks none");
+        assert!(
+            ctl.chosen.borrow().is_empty(),
+            "a click looks at a frame, it picks none"
+        );
         // Ctrl+click on the first cell picks it and the frame the cursor was
         // on, and the cursor follows the pointer.
         let first = ctl.place(0);
@@ -1379,12 +1403,10 @@ mod tests {
             app.window().dispatch_event(event);
         }
         for text in ["3", "?", "u"] {
-            app.window().dispatch_event(WindowEvent::KeyPressed {
-                text: text.into(),
-            });
-            app.window().dispatch_event(WindowEvent::KeyReleased {
-                text: text.into(),
-            });
+            app.window()
+                .dispatch_event(WindowEvent::KeyPressed { text: text.into() });
+            app.window()
+                .dispatch_event(WindowEvent::KeyReleased { text: text.into() });
         }
         assert_eq!(*seen.borrow(), vec!["3", "?", "u"]);
         // And the sheet's own keys still work from the same focus.
@@ -1487,7 +1509,11 @@ mod tests {
         }
         assert_eq!((picked(&ctl), ctl.selected.get()), (vec![7], 4));
         ctl.click(9, false, true);
-        assert_eq!(picked(&ctl), vec![4, 5, 6, 7, 8, 9], "Shift runs from the last click");
+        assert_eq!(
+            picked(&ctl),
+            vec![4, 5, 6, 7, 8, 9],
+            "Shift runs from the last click"
+        );
         ctl.set_selecting(false);
         assert_eq!(picked(&ctl), Vec::<i32>::new());
     }
@@ -1549,7 +1575,10 @@ mod tests {
             .count();
         assert!(held <= first + 2 * count, "{held} held");
         assert!(ctl.cached_thumb(1).is_some(), "what is on screen stays");
-        assert!(!ctl.asked.borrow().contains_key(&1500), "and is asked for again");
+        assert!(
+            !ctl.asked.borrow().contains_key(&1500),
+            "and is asked for again"
+        );
     }
 
     fn pixel() -> slint::Image {

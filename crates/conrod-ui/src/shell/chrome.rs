@@ -259,12 +259,16 @@ fn double_press(
     pos: (f64, f64),
     now: std::time::Instant,
 ) -> bool {
-    let Some((px, py, at)) = prev else { return false };
+    let Some((px, py, at)) = prev else {
+        return false;
+    };
     now.duration_since(at).as_millis() <= DOUBLE_MS
         && (pos.0 - px).powi(2) + (pos.1 - py).powi(2) <= DOUBLE_SLOP.powi(2)
 }
 
-fn cursor_for(edge: Option<slint::winit_030::winit::window::ResizeDirection>) -> slint::winit_030::winit::window::CursorIcon {
+fn cursor_for(
+    edge: Option<slint::winit_030::winit::window::ResizeDirection>,
+) -> slint::winit_030::winit::window::CursorIcon {
     use slint::winit_030::winit::window::{CursorIcon as C, ResizeDirection as D};
     match edge {
         Some(D::North) => C::NResize,
@@ -318,7 +322,9 @@ fn watch_strip(app: &App) {
     crate::window_events::filter_window_event(app, |window, event| {
         use slint::winit_030::winit::event::{ElementState, MouseButton, WindowEvent};
         use slint::winit_030::WinitWindowAccessor;
-        let Some(app) = STRIP_APP.with(|slot| slot.borrow().clone()).and_then(|w| w.upgrade())
+        let Some(app) = STRIP_APP
+            .with(|slot| slot.borrow().clone())
+            .and_then(|w| w.upgrade())
         else {
             return false;
         };
@@ -450,8 +456,16 @@ mod tests {
     #[test]
     fn close_hides_to_tray_only_when_the_setting_is_on_and_a_tray_is_live() {
         assert_eq!(close_action(true, true), CloseAction::HideToTray);
-        assert_eq!(close_action(true, false), CloseAction::Quit, "no tray, no hiding");
-        assert_eq!(close_action(false, true), CloseAction::Quit, "setting off quits");
+        assert_eq!(
+            close_action(true, false),
+            CloseAction::Quit,
+            "no tray, no hiding"
+        );
+        assert_eq!(
+            close_action(false, true),
+            CloseAction::Quit,
+            "setting off quits"
+        );
         assert_eq!(close_action(false, false), CloseAction::Quit);
     }
 
@@ -461,12 +475,20 @@ mod tests {
         let shell = app.global::<Shell>();
         shell.set_close_to_tray(true);
         shell.set_tray_live(true);
-        assert_eq!(request_close(&app), CloseAction::HideToTray, "title-bar/WM close hides");
+        assert_eq!(
+            request_close(&app),
+            CloseAction::HideToTray,
+            "title-bar/WM close hides"
+        );
         assert!(!app.window().is_visible(), "the window hid to the tray");
         // Showing again (tray click / second instance) brings it back.
         let _ = app.show();
         shell.set_close_to_tray(false);
-        assert_eq!(request_close(&app), CloseAction::Quit, "with the setting off it quits");
+        assert_eq!(
+            request_close(&app),
+            CloseAction::Quit,
+            "with the setting off it quits"
+        );
     }
 
     /// A sheet's veil dims the content below the title strip, never the strip:
@@ -481,7 +503,8 @@ mod tests {
         use std::cell::Cell;
         use std::rc::Rc;
         let app = crate::testing::window();
-        app.window().set_size(slint::LogicalSize::new(1440.0, 920.0));
+        app.window()
+            .set_size(slint::LogicalSize::new(1440.0, 920.0));
         let shell = app.global::<Shell>();
         shell.set_sheet_confirm(true);
         let closed = Rc::new(Cell::new(0));
@@ -515,10 +538,16 @@ mod tests {
         let (at, size) = (strip_close.absolute_position(), strip_close.size());
         click(at.x + size.width / 2.0, at.y + size.height / 2.0);
         assert_eq!(closed.get(), 1, "the press reached Close, not the veil");
-        assert!(shell.get_sheet_confirm(), "closing the window is not a dismissal");
+        assert!(
+            shell.get_sheet_confirm(),
+            "closing the window is not a dismissal"
+        );
         // Just under the strip is the dim area: it dismisses the sheet.
         click(at.x + size.width / 2.0, 44.0);
-        assert!(!shell.get_sheet_confirm(), "the veil starts under the strip");
+        assert!(
+            !shell.get_sheet_confirm(),
+            "the veil starts under the strip"
+        );
         assert_eq!(closed.get(), 1);
     }
 
@@ -547,7 +576,8 @@ mod tests {
     }
 
     #[test]
-    fn the_title_bar_and_its_window_controls_are_found_by_accessible_label() {        let app = crate::testing::window();
+    fn the_title_bar_and_its_window_controls_are_found_by_accessible_label() {
+        let app = crate::testing::window();
         let bar =
             i_slint_backend_testing::ElementHandle::find_by_accessible_label(&app, "You are here")
                 .count();
@@ -572,7 +602,8 @@ mod tests {
         use std::rc::Rc;
 
         let app = crate::testing::window();
-        app.window().set_size(slint::LogicalSize::new(1440.0, 920.0));
+        app.window()
+            .set_size(slint::LogicalSize::new(1440.0, 920.0));
         let counts = Rc::new([Cell::new(0), Cell::new(0), Cell::new(0)]);
         let maximise = counts.clone();
         app.on_maximize_toggle(move || maximise[0].set(maximise[0].get() + 1));
@@ -582,14 +613,17 @@ mod tests {
         app.on_close_window(move || close[2].set(close[2].get() + 1));
 
         let position = LogicalPosition::new(720.0, 1.0);
-        app.window().dispatch_event(WindowEvent::PointerMoved { position });
+        app.window()
+            .dispatch_event(WindowEvent::PointerMoved { position });
         app.window().dispatch_event(WindowEvent::PointerPressed {
             position,
             button: PointerEventButton::Left,
         });
 
         for (index, label) in ["Maximise", "Minimise", "Close"].into_iter().enumerate() {
-            let item = ElementHandle::find_by_accessible_label(&app, label).next().unwrap();
+            let item = ElementHandle::find_by_accessible_label(&app, label)
+                .next()
+                .unwrap();
             let at = item.absolute_position();
             let size = item.size();
             let position = LogicalPosition::new(at.x + size.width / 2.0, at.y + size.height / 2.0);
@@ -606,7 +640,11 @@ mod tests {
             ] {
                 app.window().dispatch_event(event);
             }
-            assert_eq!(counts[index].get(), 1, "{label} took the click after the lost edge press");
+            assert_eq!(
+                counts[index].get(),
+                1,
+                "{label} took the click after the lost edge press"
+            );
         }
     }
 
@@ -622,11 +660,15 @@ mod tests {
         let calls = asks.clone();
         app.on_maximize_toggle(move || calls.set(calls.get() + 1));
         let press = |text: SharedString| {
-            app.window().dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
-            app.window().dispatch_event(WindowEvent::KeyReleased { text });
+            app.window()
+                .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+            app.window()
+                .dispatch_event(WindowEvent::KeyReleased { text });
         };
         let click = |label: &str| {
-            let item = ElementHandle::find_by_accessible_label(&app, label).next().unwrap();
+            let item = ElementHandle::find_by_accessible_label(&app, label)
+                .next()
+                .unwrap();
             let at = item.absolute_position();
             let size = item.size();
             let position = LogicalPosition::new(at.x + size.width / 2.0, at.y + size.height / 2.0);
@@ -635,7 +677,9 @@ mod tests {
                 WindowEvent::PointerMoved { position },
                 WindowEvent::PointerPressed { position, button },
                 WindowEvent::PointerReleased { position, button },
-                WindowEvent::PointerMoved { position: LogicalPosition::new(300.0, 20.0) },
+                WindowEvent::PointerMoved {
+                    position: LogicalPosition::new(300.0, 20.0),
+                },
             ] {
                 app.window().dispatch_event(event);
             }
@@ -683,18 +727,44 @@ mod tests {
         assert_eq!(edge_at((700.0, 918.0), &f), Some(D::South));
         assert_eq!(edge_at((700.0, 1.0), &f), Some(D::North));
         assert_eq!(edge_at((1.0, 1.0), &f), Some(D::NorthWest));
-        assert_eq!(edge_at((10.0, 1.0), &f), Some(D::NorthWest), "the corner reaches along the top");
+        assert_eq!(
+            edge_at((10.0, 1.0), &f),
+            Some(D::NorthWest),
+            "the corner reaches along the top"
+        );
         assert_eq!(edge_at((1439.0, 919.0), &f), Some(D::SouthEast));
-        assert_eq!(edge_at((1439.0, 5.0), &f), Some(D::NorthEast), "the right edge's top corner");
-        assert_eq!(edge_at((1400.0, 1.0), &f), None, "Close's top edge is Close's");
+        assert_eq!(
+            edge_at((1439.0, 5.0), &f),
+            Some(D::NorthEast),
+            "the right edge's top corner"
+        );
+        assert_eq!(
+            edge_at((1400.0, 1.0), &f),
+            None,
+            "Close's top edge is Close's"
+        );
         assert_eq!(edge_at((1265.0, 1.0), &f), None, "the theme button's too");
         assert_eq!(edge_at((700.0, 400.0), &f), None);
         let max = frame(true);
-        for pos in [(1.0, 1.0), (700.0, 1.0), (1439.0, 400.0), (700.0, 919.0), (1400.0, 1.0)] {
-            assert_eq!(edge_at(pos, &max), None, "no edge at {pos:?} when maximized");
+        for pos in [
+            (1.0, 1.0),
+            (700.0, 1.0),
+            (1439.0, 400.0),
+            (700.0, 919.0),
+            (1400.0, 1.0),
+        ] {
+            assert_eq!(
+                edge_at(pos, &max),
+                None,
+                "no edge at {pos:?} when maximized"
+            );
         }
         assert_eq!(press_at((1400.0, 1.0), &max), Press::Pass, "Close takes it");
-        assert_eq!(press_at((700.0, 1.0), &max), Press::Move, "a maximized strip drags from its very top");
+        assert_eq!(
+            press_at((700.0, 1.0), &max),
+            Press::Move,
+            "a maximized strip drags from its very top"
+        );
     }
 
     /// The free strip moves the window; crumbs, controls and the page do not.
@@ -703,9 +773,17 @@ mod tests {
         use super::{press_at, Press};
         let f = frame(false);
         assert_eq!(press_at((60.0, 20.0), &f), Press::Move, "the brand");
-        assert_eq!(press_at((700.0, 20.0), &f), Press::Move, "between the crumbs and the controls");
+        assert_eq!(
+            press_at((700.0, 20.0), &f),
+            Press::Move,
+            "between the crumbs and the controls"
+        );
         assert_eq!(press_at((200.0, 20.0), &f), Press::Pass, "a crumb");
-        assert_eq!(press_at((1265.0, 20.0), &f), Press::Pass, "the theme button");
+        assert_eq!(
+            press_at((1265.0, 20.0), &f),
+            Press::Pass,
+            "the theme button"
+        );
         assert_eq!(press_at((1400.0, 20.0), &f), Press::Pass, "Close");
         assert_eq!(press_at((700.0, 41.0), &f), Press::Pass, "below the strip");
     }
@@ -715,9 +793,18 @@ mod tests {
     #[test]
     fn leading_buttons_keep_their_presses() {
         use super::{press_at, Press};
-        let f = super::Frame { lead_end: 68.0, crumbs_x: 190.0, controls_x: 1300.0, ..frame(false) };
+        let f = super::Frame {
+            lead_end: 68.0,
+            crumbs_x: 190.0,
+            controls_x: 1300.0,
+            ..frame(false)
+        };
         assert_eq!(press_at((20.0, 20.0), &f), Press::Pass, "Close");
-        assert_eq!(press_at((40.0, 1.0), &f), Press::Pass, "Minimise's top edge");
+        assert_eq!(
+            press_at((40.0, 1.0), &f),
+            Press::Pass,
+            "Minimise's top edge"
+        );
         assert_eq!(press_at((100.0, 20.0), &f), Press::Move, "the brand");
     }
 
@@ -747,11 +834,14 @@ mod tests {
         for (round, style) in ["windows", "kde", "mac"].into_iter().enumerate() {
             super::set_controls(&app, Some(style));
             let centre = |label: &str| {
-                let item = ElementHandle::find_by_accessible_label(&app, label).next().unwrap();
+                let item = ElementHandle::find_by_accessible_label(&app, label)
+                    .next()
+                    .unwrap();
                 let (at, size) = (item.absolute_position(), item.size());
                 LogicalPosition::new(at.x + size.width / 2.0, at.y + size.height / 2.0)
             };
-            let (close, minimise, maximise) = (centre("Close"), centre("Minimise"), centre("Maximise"));
+            let (close, minimise, maximise) =
+                (centre("Close"), centre("Minimise"), centre("Maximise"));
             if style == "mac" {
                 assert!(close.x < minimise.x && minimise.x < maximise.x && maximise.x < 80.0);
             } else {
@@ -760,8 +850,14 @@ mod tests {
             let button = PointerEventButton::Left;
             for event in [
                 WindowEvent::PointerMoved { position: close },
-                WindowEvent::PointerPressed { position: close, button },
-                WindowEvent::PointerReleased { position: close, button },
+                WindowEvent::PointerPressed {
+                    position: close,
+                    button,
+                },
+                WindowEvent::PointerReleased {
+                    position: close,
+                    button,
+                },
             ] {
                 app.window().dispatch_event(event);
             }
@@ -777,8 +873,18 @@ mod tests {
         let t0 = Instant::now();
         let first = Some((720.0, 20.0, t0));
         assert!(!double_press(None, (720.0, 20.0), t0));
-        assert!(double_press(first, (723.0, 21.0), t0 + Duration::from_millis(300)));
-        assert!(!double_press(first, (720.0, 20.0), t0 + Duration::from_millis(600)), "too slow");
-        assert!(!double_press(first, (740.0, 20.0), t0 + Duration::from_millis(100)), "too far");
+        assert!(double_press(
+            first,
+            (723.0, 21.0),
+            t0 + Duration::from_millis(300)
+        ));
+        assert!(
+            !double_press(first, (720.0, 20.0), t0 + Duration::from_millis(600)),
+            "too slow"
+        );
+        assert!(
+            !double_press(first, (740.0, 20.0), t0 + Duration::from_millis(100)),
+            "too far"
+        );
     }
 }

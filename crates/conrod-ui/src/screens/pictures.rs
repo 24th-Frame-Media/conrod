@@ -122,7 +122,10 @@ impl Pictures {
         self.held.borrow_mut().insert(pic, Held::Asked { tries });
         let path = PathBuf::from(path);
         match pic {
-            Pic::Photo(id) => self.decoders().photos.request(id, path, PHOTO_PX, VISIBLE, 0),
+            Pic::Photo(id) => self
+                .decoders()
+                .photos
+                .request(id, path, PHOTO_PX, VISIBLE, 0),
             Pic::Crop(id) => self.decoders().crops.request(id, path, CROP_PX),
         }
     }
@@ -289,7 +292,11 @@ mod tests {
             pictures.get(crop).is_some() && pictures.get(photo).is_some()
         });
         let size = pictures.get(crop).unwrap().size();
-        assert_eq!((size.width, size.height), (CROP_PX, 246), "the subject's own shape");
+        assert_eq!(
+            (size.width, size.height),
+            (CROP_PX, 246),
+            "the subject's own shape"
+        );
         pictures.keep(&HashSet::from([crop]));
         assert!(pictures.get(photo).is_none(), "nothing shows it");
         assert!(pictures.get(crop).is_some());
@@ -336,7 +343,10 @@ mod tests {
         until(0..5);
         assert!(!list.waiting(), "all of them are here");
         until(3..8);
-        assert_eq!(*has.borrow(), [false, false, false, true, true, true, true, true, false]);
+        assert_eq!(
+            *has.borrow(),
+            [false, false, false, true, true, true, true, true, false]
+        );
         assert!(list.get(Pic::Photo(0)).is_none(), "let go of");
         look(0..0);
         assert_eq!(*has.borrow(), [false; 9]);

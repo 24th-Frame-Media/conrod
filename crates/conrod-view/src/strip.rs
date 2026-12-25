@@ -211,7 +211,9 @@ impl Layout {
         let Some((left, right)) = middle else {
             return 0.0;
         };
-        ((left + right - view) / 2.0).round().clamp(0.0, self.max_scroll(view))
+        ((left + right - view) / 2.0)
+            .round()
+            .clamp(0.0, self.max_scroll(view))
     }
 }
 

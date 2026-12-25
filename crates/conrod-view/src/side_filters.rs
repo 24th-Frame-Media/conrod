@@ -402,10 +402,7 @@ mod tests {
             ..Frame::default()
         };
         assert_eq!(rating_label(&suggested, true, None), Some("blue"));
-        assert_eq!(
-            rating_label(&suggested, true, Some("green")),
-            Some("green")
-        );
+        assert_eq!(rating_label(&suggested, true, Some("green")), Some("green"));
 
         // 4-5 stars (non-keeper, non-rejected) -> green.
         let five_star = Frame {
@@ -512,12 +509,8 @@ mod tests {
 
     #[test]
     fn label_palette_maps_custom_colours_and_none() {
-        let custom = LabelPalette::from_options(
-            Some("Purple"),
-            Some("Blue"),
-            Some("None"),
-            Some("Yellow"),
-        );
+        let custom =
+            LabelPalette::from_options(Some("Purple"), Some("Blue"), Some("None"), Some("Yellow"));
         assert_eq!(
             custom,
             LabelPalette {
@@ -564,10 +557,7 @@ mod tests {
             rating_label_with_palette(&high, false, false, custom),
             Some("blue")
         );
-        assert_eq!(
-            rating_label_with_palette(&mid, false, false, custom),
-            None
-        );
+        assert_eq!(rating_label_with_palette(&mid, false, false, custom), None);
         assert_eq!(
             rating_label_with_palette(&low, false, false, custom),
             Some("yellow")
@@ -577,11 +567,7 @@ mod tests {
             Some("yellow")
         );
 
-        let counts = label_counts_with_palette(
-            &[keeper, high, mid, low, rejected],
-            None,
-            custom,
-        );
+        let counts = label_counts_with_palette(&[keeper, high, mid, low, rejected], None, custom);
         assert_eq!(
             counts,
             vec![

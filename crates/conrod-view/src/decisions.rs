@@ -325,7 +325,12 @@ mod tests {
             pick,
             cull: Some("obstructed".into()),
         };
-        let facts = HashMap::from([(1, cull(false)), (2, cull(false)), (3, cull(false)), (4, cull(true))]);
+        let facts = HashMap::from([
+            (1, cull(false)),
+            (2, cull(false)),
+            (3, cull(false)),
+            (4, cull(true)),
+        ]);
         // The keeper set as `keeper_ids` would build it from the same facts.
         let keepers = crate::stacks::keeper_ids(&frames, &facts);
         assert!(keepers.contains(&2), "a hand pick is a keeper");
@@ -334,7 +339,10 @@ mod tests {
         assert_eq!(counts.rejected, 3, "frames 1, 4 and 6");
         assert_eq!(counts.keepers, 1, "the hand-picked culled frame");
         assert_eq!(counts.undecided, 2, "the hand-rated and the plain frame");
-        assert_eq!(counts.keepers + counts.rejected + counts.undecided, counts.total);
+        assert_eq!(
+            counts.keepers + counts.rejected + counts.undecided,
+            counts.total
+        );
         // Without the facts the culls are invisible: this was the live bug.
         let blind = decision_counts(&frames, Some(&keepers), None::<&HashMap<i64, DecisionFact>>);
         assert_eq!(blind.rejected, 1);
@@ -352,6 +360,9 @@ mod tests {
         )]);
         let keepers = HashSet::from([1]);
         let counts = decision_counts(&frames, Some(&keepers), Some(&facts));
-        assert_eq!((counts.keepers, counts.rejected, counts.undecided), (0, 1, 0));
+        assert_eq!(
+            (counts.keepers, counts.rejected, counts.undecided),
+            (0, 1, 0)
+        );
     }
 }

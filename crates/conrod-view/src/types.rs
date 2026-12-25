@@ -14,9 +14,7 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
-pub use conrod_engine::review_types::{
-    KnownMatch, ReviewDetection, ReviewFrame, ReviewPayload,
-};
+pub use conrod_engine::review_types::{KnownMatch, ReviewDetection, ReviewFrame, ReviewPayload};
 
 /// The review screen's payload: the album's frames and detections.
 pub type Review = ReviewPayload;

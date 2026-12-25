@@ -92,7 +92,10 @@ enum CommandReply {
     },
     /// A cover lookup finished on its worker: `found` is whether the engine
     /// named a picture (and the thumbnail service already has the ask).
-    Cover { id: i64, found: bool },
+    Cover {
+        id: i64,
+        found: bool,
+    },
 }
 
 /// The library page's state, shared by its Slint callbacks and the cover
@@ -356,9 +359,7 @@ impl LibraryCtl {
         let (ready_cols, ready_w) = self.group_size(ready);
         let attention_h_full = Self::card_height_at(attention_w, self.attention_hint.get());
         let ready_h_full = Self::card_height_at(ready_w, self.ready_hint.get());
-        let rows = |n: usize, cols: usize| -> f64 {
-            (n as f64 / cols.max(1) as f64).ceil()
-        };
+        let rows = |n: usize, cols: usize| -> f64 { (n as f64 / cols.max(1) as f64).ceil() };
         let block = |card_h: f64, n: usize, cols: usize| -> f64 {
             if n == 0 {
                 0.0
@@ -454,9 +455,10 @@ impl LibraryCtl {
             self.group_size(ready.len()).0,
         ];
         let from = self.focused.get();
-        let column = self.column.get().or_else(|| {
-            view::card_place(&groups, &columns, from).map(|(_, _, column)| column)
-        });
+        let column = self
+            .column
+            .get()
+            .or_else(|| view::card_place(&groups, &columns, from).map(|(_, _, column)| column));
         if let Some(id) = view::card_nav_target(&groups, &columns, from, column, dx, dy) {
             self.focus_card(id);
             if dy != 0 {
@@ -488,7 +490,9 @@ impl LibraryCtl {
             return;
         };
         let state = app.global::<LibraryState>();
-        let row = state.get_ready_card_height().max(state.get_attention_card_height()) as f64
+        let row = state
+            .get_ready_card_height()
+            .max(state.get_attention_card_height()) as f64
             + GRID_GAP;
         let rows = (self.viewport_height(&state) / row).floor().max(1.0) as i32;
         for _ in 0..rows {
@@ -500,7 +504,11 @@ impl LibraryCtl {
     /// alert line.
     fn viewport_height(&self, state: &LibraryState) -> f64 {
         let bar = if self.width.get() < 760.0 { 88.0 } else { 48.0 };
-        let alert = if state.get_alert().is_empty() { 0.0 } else { 30.0 };
+        let alert = if state.get_alert().is_empty() {
+            0.0
+        } else {
+            30.0
+        };
         self.height.get() - bar - alert
     }
 
@@ -536,8 +544,12 @@ impl LibraryCtl {
                 height as f64 + above + 2.0 * GRID_GAP,
             ))
         };
-        group(attention, state.get_attention_y(), state.get_attention_card_height())
-            .or_else(|| group(ready, state.get_ready_y(), state.get_ready_card_height()))
+        group(
+            attention,
+            state.get_attention_y(),
+            state.get_attention_card_height(),
+        )
+        .or_else(|| group(ready, state.get_ready_y(), state.get_ready_card_height()))
     }
 
     /// Scroll the wall just enough to reveal the focused card in the
@@ -677,7 +689,10 @@ impl LibraryCtl {
         // instead of leaving the ring on a card that is gone.
         let focused = self.focused.get();
         if focused >= 0
-            && !attention_rows.iter().chain(ready_rows.iter()).any(|row| row.id as i64 == focused)
+            && !attention_rows
+                .iter()
+                .chain(ready_rows.iter())
+                .any(|row| row.id as i64 == focused)
         {
             self.focus_card(-1);
         }
@@ -774,10 +789,8 @@ impl LibraryCtl {
             entry.row.tint_a = tint_a;
             entry.row.tint_b = tint_b;
             entry.row.cover = images.get(&job.id).cloned().unwrap_or_default();
-            (entry.row.tile_2, entry.row.tile_3) = tiles
-                .get(&job.id)
-                .map(mosaic_tiles)
-                .unwrap_or_default();
+            (entry.row.tile_2, entry.row.tile_3) =
+                tiles.get(&job.id).map(mosaic_tiles).unwrap_or_default();
             entry.row.placeholder = entry.needs_placeholder
                 || entry.failed
                 || failed.contains(&job.id)
@@ -1676,8 +1689,22 @@ fn fixture_jobs() -> Vec<Job> {
         ..Job::default()
     };
     vec![
-        job(1, crate::bridge::mock::FIXTURE_ALBUM_CHALLENGE, "done", 1284, 1284, 1_789_000_000.0),
-        job(2, crate::bridge::mock::FIXTURE_ALBUM_ISLAND, "done", 612, 612, 1_786_000_000.0),
+        job(
+            1,
+            crate::bridge::mock::FIXTURE_ALBUM_CHALLENGE,
+            "done",
+            1284,
+            1284,
+            1_789_000_000.0,
+        ),
+        job(
+            2,
+            crate::bridge::mock::FIXTURE_ALBUM_ISLAND,
+            "done",
+            612,
+            612,
+            1_786_000_000.0,
+        ),
         job(
             3,
             crate::bridge::mock::FIXTURE_ALBUM_HILLCLIMB,
@@ -1873,7 +1900,10 @@ mod tests {
             assert!(count(&app, label) > 0, "no control named {label}");
         }
         assert_eq!(count(&app, "Album options"), 4, "one overflow per album");
-        assert!(count(&app, "View progress") > 0, "the scanning card's action");
+        assert!(
+            count(&app, "View progress") > 0,
+            "the scanning card's action"
+        );
         // No scan is running (the engine's active slot is empty), so the
         // stopped album offers to resume, as React's baseline does.
         assert!(count(&app, "Resume scan") > 0, "the stopped card's action");
@@ -1972,24 +2002,40 @@ mod tests {
         // "down down enter" from a cold page did nothing at all (R5).
         press(&app, Key::DownArrow);
         settle(&app);
-        assert_eq!(state.get_focused_id(), attention[0], "down enters at the first card");
+        assert_eq!(
+            state.get_focused_id(),
+            attention[0],
+            "down enters at the first card"
+        );
         // Down again crosses into the next group at the same column (each
         // mock group is one row at this width), right and left then walk
         // the flattened wall, and up crosses back.
         press(&app, Key::DownArrow);
         settle(&app);
-        assert_eq!(state.get_focused_id(), ready[0], "down crosses groups by column");
+        assert_eq!(
+            state.get_focused_id(),
+            ready[0],
+            "down crosses groups by column"
+        );
         if ready.len() > 1 {
             press(&app, Key::RightArrow);
             settle(&app);
-            assert_eq!(state.get_focused_id(), ready[1], "right steps along the wall");
+            assert_eq!(
+                state.get_focused_id(),
+                ready[1],
+                "right steps along the wall"
+            );
             press(&app, Key::LeftArrow);
             settle(&app);
             assert_eq!(state.get_focused_id(), ready[0], "left steps back");
         }
         press(&app, Key::UpArrow);
         settle(&app);
-        assert_eq!(state.get_focused_id(), attention[0], "up crosses back by column");
+        assert_eq!(
+            state.get_focused_id(),
+            attention[0],
+            "up crosses back by column"
+        );
         press(&app, Key::Return);
         settle(&app);
         assert_eq!(
@@ -2034,18 +2080,32 @@ mod tests {
         click_label(&app, "Search albums");
         for letter in "island".chars() {
             let text: SharedString = letter.into();
-            app.window().dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
-            app.window().dispatch_event(WindowEvent::KeyReleased { text });
+            app.window()
+                .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+            app.window()
+                .dispatch_event(WindowEvent::KeyReleased { text });
         }
         settle(&app);
-        assert_eq!(state.get_focused_id(), 2, "the ring is on what Enter goes to");
+        assert_eq!(
+            state.get_focused_id(),
+            2,
+            "the ring is on what Enter goes to"
+        );
         press(&app, Key::Return);
         settle(&app);
-        assert_eq!(state.get_last_action(), "", "the first Enter leaves the box");
+        assert_eq!(
+            state.get_last_action(),
+            "",
+            "the first Enter leaves the box"
+        );
         press(&app, Key::Return);
         settle(&app);
         assert_eq!(state.get_last_action(), "open:2");
-        assert_eq!(state.get_focused_id(), 2, "the cursor is there on the way back");
+        assert_eq!(
+            state.get_focused_id(),
+            2,
+            "the cursor is there on the way back"
+        );
     }
 
     #[test]
@@ -2058,7 +2118,11 @@ mod tests {
         // width and leaves the rest of its row empty, so every card on the
         // page is one size and none turns into a billboard.
         assert_eq!(state.get_columns(), 4, "four tracks fit the stage");
-        assert_eq!(state.get_attention_columns(), 2, "the group holds two albums");
+        assert_eq!(
+            state.get_attention_columns(),
+            2,
+            "the group holds two albums"
+        );
         assert_eq!(state.get_ready_columns(), 2, "the group holds two albums");
         for card in [
             state.get_attention_card_width(),
@@ -2090,14 +2154,28 @@ mod tests {
         let state = app.global::<crate::LibraryState>();
         // The delta a native page would scroll up on is the "bigger" one; go
         // toward the room there is first.
-        let bigger = if crate::testing::native_content_shift(120.0) > 0.0 { 120.0 } else { -120.0 };
-        let order = if state.get_cell_index() > 2 { [-bigger, bigger] } else { [bigger, -bigger] };
+        let bigger = if crate::testing::native_content_shift(120.0) > 0.0 {
+            120.0
+        } else {
+            -120.0
+        };
+        let order = if state.get_cell_index() > 2 {
+            [-bigger, bigger]
+        } else {
+            [bigger, -bigger]
+        };
         for delta in order {
             let before = state.get_cell_index();
             wheel(&app, over, delta);
-            assert!(state.get_cell_index() != before, "a wheel of {delta} moved the slider");
-            assert_eq!(state.get_cell_index() > before, delta == bigger,
-                "the slider grows when the wheel moves a native page toward its top");
+            assert!(
+                state.get_cell_index() != before,
+                "a wheel of {delta} moved the slider"
+            );
+            assert_eq!(
+                state.get_cell_index() > before,
+                delta == bigger,
+                "the slider grows when the wheel moves a native page toward its top"
+            );
         }
     }
 
@@ -2119,7 +2197,11 @@ mod tests {
                         && at.y + size.height > slider_at.y
                 })
                 .collect();
-            assert_eq!(icons.len(), 1, "one icon beside the slider at {width}x{height}");
+            assert_eq!(
+                icons.len(),
+                1,
+                "one icon beside the slider at {width}x{height}"
+            );
             let (at, size) = (icons[0].absolute_position(), icons[0].size());
             assert!(
                 ((at.y + size.height / 2.0) - slider_centre).abs() <= 0.5,
@@ -2135,8 +2217,16 @@ mod tests {
         let state = app.global::<LibraryState>();
         // The cover-size control used to vanish under 1000 px (R5); the
         // bar wraps instead, so it is here and named at the minimum size.
-        assert_eq!(count(&app, "Thumbnail size"), 1, "the size slider is reachable");
-        assert_eq!(count(&app, "Search albums"), 1, "the search field is reachable");
+        assert_eq!(
+            count(&app, "Thumbnail size"),
+            1,
+            "the size slider is reachable"
+        );
+        assert_eq!(
+            count(&app, "Search albums"),
+            1,
+            "the search field is reachable"
+        );
         // Every drawn card sits inside the window: the columns come from
         // the stage width, so nothing runs past the right edge with no
         // scroll path to it.
@@ -2178,7 +2268,11 @@ mod tests {
             settle(&app);
             assert_eq!(count(&app, "Island Classic"), 1, "one lone card at {width}");
             assert_eq!(state.get_ready().row_count(), 1, "the lone card at {width}");
-            assert_eq!(state.get_attention().row_count(), 0, "no other group at {width}");
+            assert_eq!(
+                state.get_attention().row_count(),
+                0,
+                "no other group at {width}"
+            );
             let (rect, size) = at(&app, "Island Classic").expect("the lone card is drawn");
             assert!(
                 rect.x >= 15.0 && rect.x <= 17.0,
@@ -2229,10 +2323,7 @@ mod tests {
             first.x + first_size.width / 2.0,
             first.y + first_size.height / 2.0,
         );
-        let gap = LogicalPosition::new(
-            (first.x + first_size.width + second.x) / 2.0,
-            card.y,
-        );
+        let gap = LogicalPosition::new((first.x + first_size.width + second.x) / 2.0, card.y);
 
         // A wheel over a card, then over the blank gap between cards: both
         // belong to the same Flickable and must move the wall.
@@ -2269,7 +2360,11 @@ mod tests {
     fn arrows_scroll_an_offscreen_card_into_the_viewport_at_900() {
         let app = page_sized(900.0, 620.0);
         let state = app.global::<LibraryState>();
-        let attention0 = state.get_attention().iter().next().expect("an attention card");
+        let attention0 = state
+            .get_attention()
+            .iter()
+            .next()
+            .expect("an attention card");
         let ready0 = state.get_ready().iter().next().expect("a ready card");
         let (ready_id, ready_label) = (ready0.id, ready0.label.to_string());
         // The ready card starts below the fold at the minimum size: its
@@ -2283,12 +2378,23 @@ mod tests {
         );
         press(&app, Key::DownArrow);
         settle(&app);
-        assert_eq!(state.get_focused_id(), attention0.id, "first down enters the wall");
+        assert_eq!(
+            state.get_focused_id(),
+            attention0.id,
+            "first down enters the wall"
+        );
         press(&app, Key::DownArrow);
         settle(&app);
-        assert_eq!(state.get_focused_id(), ready_id, "second down crosses to the ready group");
+        assert_eq!(
+            state.get_focused_id(),
+            ready_id,
+            "second down crosses to the ready group"
+        );
         // The wall scrolled just enough: the card is inside the window now.
-        assert!(state.get_scroll_y() < 0.0, "the wall scrolled to reveal the card");
+        assert!(
+            state.get_scroll_y() < 0.0,
+            "the wall scrolled to reveal the card"
+        );
         let (position, size) = at(&app, &ready_label).expect("the ready card is drawn");
         assert!(
             position.y >= 40.0 && position.y + size.height <= 620.5,
@@ -2300,7 +2406,8 @@ mod tests {
         press(&app, Key::UpArrow);
         settle(&app);
         assert_eq!(state.get_focused_id(), attention0.id);
-        let (position, size) = at(&app, &attention0.label.to_string()).expect("the attention card is drawn");
+        let (position, size) =
+            at(&app, &attention0.label.to_string()).expect("the attention card is drawn");
         assert!(
             position.y >= 40.0 && position.y + size.height <= 620.5,
             "the first card is revealed again: y {} h {}",
@@ -2375,7 +2482,8 @@ mod tests {
             if self.panic_covers {
                 panic!("the cover lookup broke");
             }
-            self.covers.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.covers
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             self.cover_threads
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
@@ -2405,13 +2513,20 @@ mod tests {
     fn a_live_page_starts_with_no_albums_and_attach_fills_the_real_ones() {
         let (app, ctl) = live_page();
         // No fixture wall on a live page: not before attach, not ever.
-        assert_eq!(count(&app, "Live Album One"), 0, "nothing before the engine lands");
+        assert_eq!(
+            count(&app, "Live Album One"),
+            0,
+            "nothing before the engine lands"
+        );
         assert_eq!(
             count(&app, crate::bridge::mock::FIXTURE_ALBUM_ISLAND),
             0,
             "no mock album is actionable on a live page"
         );
-        assert!(count(&app, "No albums yet") > 0, "the real empty library shows");
+        assert!(
+            count(&app, "No albums yet") > 0,
+            "the real empty library shows"
+        );
         assert_eq!(
             app.global::<LibraryState>().get_attention().row_count()
                 + app.global::<LibraryState>().get_ready().row_count(),
@@ -2420,8 +2535,15 @@ mod tests {
         );
         attach(&ctl, FakeEngine::new(false), None);
         settle(&app);
-        assert!(count(&app, "Live Album One") > 0, "attach fills the real album");
-        assert_eq!(count(&app, "No albums yet"), 0, "the empty state stands down");
+        assert!(
+            count(&app, "Live Album One") > 0,
+            "attach fills the real album"
+        );
+        assert_eq!(
+            count(&app, "No albums yet"),
+            0,
+            "the empty state stands down"
+        );
     }
 
     /// The cover lookup is an engine command: it runs on a worker, and an
@@ -2439,7 +2561,10 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         let asked = engine.covers.load(std::sync::atomic::Ordering::SeqCst);
-        assert_eq!(asked, 2, "the loupe view, then the thumbnail, for the one album");
+        assert_eq!(
+            asked, 2,
+            "the loupe view, then the thumbnail, for the one album"
+        );
         assert!(
             engine
                 .cover_threads
@@ -2496,9 +2621,17 @@ mod tests {
             ctl.drain();
             std::thread::sleep(Duration::from_millis(5));
         }
-        assert_eq!(card_loading(&app), vec![false], "a lookup that finds none ends the wait");
+        assert_eq!(
+            card_loading(&app),
+            vec![false],
+            "a lookup that finds none ends the wait"
+        );
         ctl.set_cover_loading(7, true);
-        assert_eq!(card_loading(&app), vec![false], "asking again does not blink the card");
+        assert_eq!(
+            card_loading(&app),
+            vec![false],
+            "asking again does not blink the card"
+        );
 
         ctl.bare.borrow_mut().clear();
         ctl.set_cover_loading(7, true);
@@ -2511,9 +2644,17 @@ mod tests {
             pending: Pending::none(),
             error: "unreadable".into(),
         });
-        assert_eq!(card_loading(&app), vec![false], "a decode that gives up ends the wait");
+        assert_eq!(
+            card_loading(&app),
+            vec![false],
+            "a decode that gives up ends the wait"
+        );
         ctl.set_cover_loading(7, true);
-        assert_eq!(card_loading(&app), vec![false], "a failed album never waits again");
+        assert_eq!(
+            card_loading(&app),
+            vec![false],
+            "a failed album never waits again"
+        );
 
         ctl.failed.borrow_mut().remove(&7);
         if let Some(state) = ctl.states.borrow_mut().get_mut(&7) {
@@ -2529,7 +2670,11 @@ mod tests {
             cached: false,
             pending: Pending::none(),
         });
-        assert_eq!(card_loading(&app), vec![false], "the picture landing ends the wait");
+        assert_eq!(
+            card_loading(&app),
+            vec![false],
+            "the picture landing ends the wait"
+        );
     }
 
     /// A cover lookup that panics still answers, as one that found nothing, so
@@ -2545,8 +2690,14 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         assert_eq!(card_loading(&app), vec![false], "the panic ends the wait");
-        assert!(ctl.resolving.borrow().is_empty(), "nothing is left resolving");
-        assert!(ctl.retry_at.borrow().contains_key(&7), "and the album is asked again later");
+        assert!(
+            ctl.resolving.borrow().is_empty(),
+            "nothing is left resolving"
+        );
+        assert!(
+            ctl.retry_at.borrow().contains_key(&7),
+            "and the album is asked again later"
+        );
     }
 
     #[test]
@@ -2554,13 +2705,20 @@ mod tests {
         let (app, ctl) = live_page();
         attach(&ctl, FakeEngine::new(true), None);
         settle(&app);
-        assert_eq!(count(&app, "Live Album One"), 0, "the failed engine contributed nothing");
+        assert_eq!(
+            count(&app, "Live Album One"),
+            0,
+            "the failed engine contributed nothing"
+        );
         assert_eq!(
             count(&app, crate::bridge::mock::FIXTURE_ALBUM_ISLAND),
             0,
             "no mock album appears when attach fails"
         );
-        assert!(count(&app, "No albums yet") > 0, "the page stays on the real empty library");
+        assert!(
+            count(&app, "No albums yet") > 0,
+            "the page stays on the real empty library"
+        );
     }
 
     #[test]
@@ -2571,7 +2729,10 @@ mod tests {
         let state = app.global::<LibraryState>();
         let shown = (state.get_attention(), state.get_ready());
         ctl.publish();
-        assert!((state.get_attention(), state.get_ready()) == shown, "the same cards");
+        assert!(
+            (state.get_attention(), state.get_ready()) == shown,
+            "the same cards"
+        );
         *ctl.search.borrow_mut() = "island".into();
         ctl.publish();
         assert!(state.get_ready() != shown.1, "other albums, other cards");
@@ -2582,15 +2743,21 @@ mod tests {
     fn the_bars_controls_stay_inside_it_at_every_width() {
         for width in (780..=1300).step_by(40) {
             let app = page_sized(width as f32, 720.0);
-            for label in ["Search albums", "Sort albums", "Statistics", "Import photos"] {
-                let inside = i_slint_backend_testing::ElementHandle::find_by_accessible_label(&app, label)
-                    .any(|found| {
-                        let (at, size) = (found.absolute_position(), found.size());
-                        size.height > 0.0
-                            && at.y >= 0.0
-                            && at.y + size.height <= 130.0
-                            && at.x + size.width <= width as f32
-                    });
+            for label in [
+                "Search albums",
+                "Sort albums",
+                "Statistics",
+                "Import photos",
+            ] {
+                let inside =
+                    i_slint_backend_testing::ElementHandle::find_by_accessible_label(&app, label)
+                        .any(|found| {
+                            let (at, size) = (found.absolute_position(), found.size());
+                            size.height > 0.0
+                                && at.y >= 0.0
+                                && at.y + size.height <= 130.0
+                                && at.x + size.width <= width as f32
+                        });
                 assert!(inside, "{label} at {width}");
             }
         }
@@ -2641,10 +2808,7 @@ mod tests {
         click_label(&app, "Album options");
         assert!(count(&app, "Rename album…") > 0, "the menu is open");
         click_label(&app, "Rename album…");
-        assert!(
-            count(&app, "Rename album") > 0,
-            "the prompt sheet is up"
-        );
+        assert!(count(&app, "Rename album") > 0, "the prompt sheet is up");
         assert!(count(&app, "Album name") > 0, "the field is named");
 
         app.set_prompt_value("Hillclimb Sprint".into());
@@ -2737,7 +2901,12 @@ mod tests {
         // A right click on the picture, and one near the card's bottom.
         let (card, size) = at(&app, "Hillclimb Sprint Day").unwrap();
         for down in [60.0, size.height - 6.0] {
-            click_with(&app, card.x + 40.0, card.y + down, PointerEventButton::Right);
+            click_with(
+                &app,
+                card.x + 40.0,
+                card.y + down,
+                PointerEventButton::Right,
+            );
             settle(&app);
             let (first, _) = at(&app, "Rename album…").expect("the menu is up");
             assert!(first.x < card.x + 60.0, "at the pointer: {first:?}");
@@ -2757,7 +2926,12 @@ mod tests {
 
         // Any press beside the menu takes it down.
         click_label(&app, "Album options");
-        click_with(&app, card.x + 20.0, card.y + 200.0, PointerEventButton::Right);
+        click_with(
+            &app,
+            card.x + 20.0,
+            card.y + 200.0,
+            PointerEventButton::Right,
+        );
         settle(&app);
         assert_eq!(app.global::<LibraryState>().get_menu_for(), -1);
     }
@@ -2785,7 +2959,11 @@ mod tests {
         // closes and the card does not open.
         click_label(&app, "Summer Twilight Meet");
         settle(&app);
-        assert_eq!(count(&app, "Forget album…"), 0, "the outside press closed it");
+        assert_eq!(
+            count(&app, "Forget album…"),
+            0,
+            "the outside press closed it"
+        );
         assert_eq!(app.global::<LibraryState>().get_menu_for(), -1);
         assert_eq!(
             app.global::<crate::AppState>().get_page(),
@@ -2839,7 +3017,8 @@ mod tests {
         assert!((chip_size.height - 24.0).abs() < 0.5, "chip is 24 px");
         // Inside the chip, not on its border, and on the text's centre line.
         assert!(
-            dot_at.y >= chip_at.y + 1.0 && dot_at.y + dot_size.height <= chip_at.y + chip_size.height - 1.0,
+            dot_at.y >= chip_at.y + 1.0
+                && dot_at.y + dot_size.height <= chip_at.y + chip_size.height - 1.0,
             "the dot is inside the chip: dot y {} chip y {} h {}",
             dot_at.y,
             chip_at.y,

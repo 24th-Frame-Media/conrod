@@ -420,10 +420,7 @@ fn clear_cache(app: &App, what: &str) {
                                 "Removed {files} files · freed {size}",
                                 Some(&[
                                     ("files", fmt_number(removed as f64)),
-                                    (
-                                        "size",
-                                        megabytes(freed),
-                                    ),
+                                    ("size", megabytes(freed)),
                                 ]),
                                 None,
                             ),
@@ -1082,7 +1079,8 @@ mod tests {
             app.window().set_size(LogicalSize::new(width, height));
             // The fold button spans the full card width: the card's right edge
             // is the form's edge (the right-most card's, when the page lays cards in columns).
-            let (fold, fold_size) = at_control(&app, "Detection tuning").expect("the advanced fold");
+            let (fold, fold_size) =
+                at_control(&app, "Detection tuning").expect("the advanced fold");
             let column = fold_size.width;
             // Culling has 3 cards ("Culling" in col 0; "Colour labels" +
             // "Detection tuning" stacked in col 1): 1 col at 900 px, 2 cols
@@ -1096,8 +1094,14 @@ mod tests {
             } else {
                 // A column never grows past a readable measure (860 px alone,
                 // 720 px side by side) and the grid stays inside the window.
-                assert!(column <= 720.5, "{width} px: a column of {column} px is too wide");
-                assert!(form_right <= width - 24.0 + 0.5, "{width} px: the grid leaves the window");
+                assert!(
+                    column <= 720.5,
+                    "{width} px: a column of {column} px is too wide"
+                );
+                assert!(
+                    form_right <= width - 24.0 + 0.5,
+                    "{width} px: the grid leaves the window"
+                );
                 assert!(
                     fold.x > 600.0,
                     "{width} px: the third card should stand in the right column, not col 0"
@@ -1133,19 +1137,31 @@ mod tests {
             "orphaned": { "files": 0, "bytes": 0 },
         });
         let line = cache_hint(&full);
-        assert_eq!(line, "12.0 MB in 2,356 files: 2,000 thumbnails, 300 previews, 56 crops.");
+        assert_eq!(
+            line,
+            "12.0 MB in 2,356 files: 2,000 thumbnails, 300 previews, 56 crops."
+        );
         // The mock sends the total alone: no invented thumbnails line.
         let total = json!({ "total": { "files": 64, "bytes": 3_200_000 } });
         assert_eq!(cache_hint(&total), "3.1 MB in 64 files.");
-        assert_eq!(cache_hint(&json!({ "total": { "files": 0, "bytes": 0 } })), "Nothing is stored.");
+        assert_eq!(
+            cache_hint(&json!({ "total": { "files": 0, "bytes": 0 } })),
+            "Nothing is stored."
+        );
         assert_eq!(cache_hint(&json!({})), "", "not read yet");
     }
 
     #[test]
     fn a_stored_order_with_nonsense_in_it_is_made_whole() {
         let order = |value: Value| normalize_identify_order(Some(&value));
-        assert_eq!(order(json!(["vision", "ocr", "decision"])), ["vision", "ocr", "decision"]);
-        assert_eq!(order(json!(["nonsense", "decision"])), ["decision", "ocr", "vision"]);
+        assert_eq!(
+            order(json!(["vision", "ocr", "decision"])),
+            ["vision", "ocr", "decision"]
+        );
+        assert_eq!(
+            order(json!(["nonsense", "decision"])),
+            ["decision", "ocr", "vision"]
+        );
     }
 
     #[test]
@@ -1160,10 +1176,16 @@ mod tests {
         assert_eq!(stages, ["ocr", "decision", "vision"]);
         assert!(advanced.get_ordered() && advanced.get_usual_order());
         // The steps have the names the Scan page has for them.
-        let names: Vec<String> =
-            advanced.get_stages().iter().map(|stage| stage.label.to_string()).collect();
+        let names: Vec<String> = advanced
+            .get_stages()
+            .iter()
+            .map(|stage| stage.label.to_string())
+            .collect();
         assert_eq!(names, ["OCR", "Spotting moments", "Vision"]);
-        assert!(advanced.get_stages().iter().all(|stage| !stage.hint.is_empty()));
+        assert!(advanced
+            .get_stages()
+            .iter()
+            .all(|stage| !stage.hint.is_empty()));
         assert_eq!(advanced.get_vlm_rows().row_count(), 4);
         assert_eq!(advanced.get_decider_rows().row_count(), 3);
     }
@@ -1201,12 +1223,18 @@ mod tests {
         app.global::<SettingsState>()
             .invoke_pick_section("general".into());
         settle(&app);
-        assert!(at_control(&app, "Language").is_none(), "English is all there is");
+        assert!(
+            at_control(&app, "Language").is_none(),
+            "English is all there is"
+        );
         let about = app.global::<AboutState>();
         let options = about.get_language_options();
         about.set_language_options(model(vec!["auto".into(), "en".into(), "de".into()]));
         settle(&app);
-        assert!(at_control(&app, "Language").is_some(), "General shows Language");
+        assert!(
+            at_control(&app, "Language").is_some(),
+            "General shows Language"
+        );
         about.set_language_options(options);
         settle(&app);
         assert_every_control_is_named(&app);
@@ -1300,7 +1328,10 @@ mod tests {
         assert!(!app.global::<AdvancedState>().get_usual_order());
         click_on(&app, "Usual order");
         assert_eq!(stage_ids(&app), ["ocr", "decision", "vision"]);
-        assert!(!app.global::<SettingsState>().get_dirty(), "back where it was");
+        assert!(
+            !app.global::<SettingsState>().get_dirty(),
+            "back where it was"
+        );
     }
 
     #[test]
@@ -1310,9 +1341,15 @@ mod tests {
         click_on(&app, "Run the steps at the same time");
         assert!(app.global::<AdvancedState>().get_parallel());
         for label in ["Move Vision earlier", "Usual order"] {
-            assert!(at_control(&app, label).is_none(), "{label} means nothing now");
+            assert!(
+                at_control(&app, label).is_none(),
+                "{label} means nothing now"
+            );
         }
-        assert!(at_control(&app, "Vision").is_some(), "a step can still be left out");
+        assert!(
+            at_control(&app, "Vision").is_some(),
+            "a step can still be left out"
+        );
     }
 
     #[test]
@@ -1330,7 +1367,13 @@ mod tests {
         click_on(&app, "Move OCR later");
         assert_eq!(stage_ids(&app), ["ocr", "decision", "vision"]);
         click_on(&app, "OCR");
-        assert!(app.global::<AdvancedState>().get_stages().row_data(0).unwrap().enabled);
+        assert!(
+            app.global::<AdvancedState>()
+                .get_stages()
+                .row_data(0)
+                .unwrap()
+                .enabled
+        );
         assert!(!app.global::<SettingsState>().get_dirty());
     }
 
@@ -1346,8 +1389,14 @@ mod tests {
             "read_numbers": false,
             "read_text": false,
         }));
-        assert!(!stage_runs(&no_readers, "ocr"), "no reader: the stage does nothing");
-        assert!(stage_runs(&no_readers, "vision"), "other stages are untouched");
+        assert!(
+            !stage_runs(&no_readers, "ocr"),
+            "no reader: the stage does nothing"
+        );
+        assert!(
+            stage_runs(&no_readers, "vision"),
+            "other stages are untouched"
+        );
         let one_reader = map(json!({"identify_ocr": true, "read_plates": false,
             "read_numbers": true, "read_text": false}));
         assert!(stage_runs(&one_reader, "ocr"));
@@ -1367,7 +1416,10 @@ mod tests {
         advanced.invoke_stage_toggled("ocr".into(), true);
         settle(&app);
         let advanced = app.global::<AdvancedState>();
-        assert!(advanced.get_stages().row_data(0).unwrap().enabled, "ticking OCR makes it run");
+        assert!(
+            advanced.get_stages().row_data(0).unwrap().enabled,
+            "ticking OCR makes it run"
+        );
         assert!(!advanced.get_ocr_readers_off());
     }
 
@@ -1403,9 +1455,15 @@ mod tests {
         advanced.invoke_stage_toggled("ocr".into(), false);
         advanced.invoke_stage_toggled("decision".into(), false);
         settle(&app);
-        assert!(!helper(&app, "plates").on, "the plate helper follows the OCR row");
+        assert!(
+            !helper(&app, "plates").on,
+            "the plate helper follows the OCR row"
+        );
         assert!(!helper(&app, "race-numbers").on);
-        assert!(!helper(&app, "moments").on, "the moments helper follows the Decider row");
+        assert!(
+            !helper(&app, "moments").on,
+            "the moments helper follows the Decider row"
+        );
         // And back: the helper's own switch and the row are one setting.
         advanced.invoke_stage_toggled("ocr".into(), true);
         advanced.invoke_stage_toggled("decision".into(), true);
@@ -1456,7 +1514,11 @@ mod tests {
         assert_eq!(about.get_album_count(), "2");
         assert_eq!(about.get_photo_count(), "120");
         let overrides = about.get_overrides();
-        assert_eq!(overrides.row_count(), 1, "only what some album has its own value for");
+        assert_eq!(
+            overrides.row_count(),
+            1,
+            "only what some album has its own value for"
+        );
         assert_eq!(overrides.row_data(0).unwrap().label, "Blur strictness");
         assert_eq!(overrides.row_data(0).unwrap().value, "1 album");
         // On a card that holds one model the two still take turns with the

@@ -1110,8 +1110,10 @@ pub fn for_reading(
         }
     }));
     stages.extend([off("group"), off("pick")]);
-    let pools: Vec<(&'static str, usize)> =
-        naming.into_iter().filter(|(id, _)| takes_part(id)).collect();
+    let pools: Vec<(&'static str, usize)> = naming
+        .into_iter()
+        .filter(|(id, _)| takes_part(id))
+        .collect();
     let mut progress = Progress::laid_out(job, stages, &pools, paces);
     progress.reading = true;
     progress.state = Mutex::new("starting");
@@ -1425,7 +1427,10 @@ mod tests {
         let progress = for_reading(3, &settings, |id| id == IDENTIFY_OCR, Paces::default());
         let said = progress.snapshot();
         assert!(said.reading);
-        assert_eq!((said.state.as_str(), said.stage.as_str()), ("starting", IDENTIFY_OCR));
+        assert_eq!(
+            (said.state.as_str(), said.stage.as_str()),
+            ("starting", IDENTIFY_OCR)
+        );
         let out: Vec<&str> = said
             .pipeline
             .stages
@@ -1434,10 +1439,20 @@ mod tests {
             .map(|stage| stage.id.as_str())
             .collect();
         let others = [
-            "read", "detect", "sharpness", IDENTIFY_DECISION, IDENTIFY_VISION, "group", "pick",
+            "read",
+            "detect",
+            "sharpness",
+            IDENTIFY_DECISION,
+            IDENTIFY_VISION,
+            "group",
+            "pick",
         ];
         assert_eq!(out, others);
-        assert!(said.pipeline.workers.iter().all(|worker| worker.stage == IDENTIFY_OCR));
+        assert!(said
+            .pipeline
+            .workers
+            .iter()
+            .all(|worker| worker.stage == IDENTIFY_OCR));
         progress.begin();
         assert_eq!(progress.snapshot().state, "running");
         progress.album(9);
@@ -1447,7 +1462,11 @@ mod tests {
         let half = progress.snapshot();
         assert_eq!((half.done, half.total), (2, 4));
         // By the time it takes, not by the count alone.
-        assert!((0.2..0.9).contains(&half.overall.fraction), "{}", half.overall.fraction);
+        assert!(
+            (0.2..0.9).contains(&half.overall.fraction),
+            "{}",
+            half.overall.fraction
+        );
         progress.finish("done");
         progress.begin();
         assert_eq!(progress.snapshot().state, "done", "it does not start again");

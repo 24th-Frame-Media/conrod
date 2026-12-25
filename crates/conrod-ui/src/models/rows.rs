@@ -58,10 +58,7 @@ pub fn from_review(review: &Review) -> Vec<Row> {
 
 /// The same rows with the facts a background read already built: the row
 /// pass never repeats the album-wide fact build on the window's thread.
-pub fn from_review_with_facts(
-    review: &Review,
-    facts: &HashMap<i64, ReviewFrameFacts>,
-) -> Vec<Row> {
+pub fn from_review_with_facts(review: &Review, facts: &HashMap<i64, ReviewFrameFacts>) -> Vec<Row> {
     from_review_with_facts_and_palette(review, facts, LabelPalette::default())
 }
 
@@ -108,7 +105,11 @@ pub fn from_review_with_facts_and_palette(
     review
         .frames
         .iter()
-        .map(|frame| row(frame, facts, &sizes, &places, &keepers, &soft, &ranks, palette))
+        .map(|frame| {
+            row(
+                frame, facts, &sizes, &places, &keepers, &soft, &ranks, palette,
+            )
+        })
         .collect()
 }
 
@@ -263,7 +264,10 @@ fn row(
 /// suggested.
 pub fn loupe_flags(thumb: &Thumb) -> (bool, bool) {
     let rejected = thumb.card.state.as_str() == card::State::Rejected.id();
-    (!rejected && (thumb.keeper || thumb.suggested || thumb.picked), rejected)
+    (
+        !rejected && (thumb.keeper || thumb.suggested || thumb.picked),
+        rejected,
+    )
 }
 
 /// A frame's state pill and dimming from its own flags: for a mark that moved
@@ -283,7 +287,9 @@ pub fn refresh_state_with_palette(thumb: &mut Thumb, palette: LabelPalette<'_>) 
         String::new()
     } else {
         let said = thumb.card.state_text.to_string();
-        said.rsplit_once(" · ").map(|(_, why)| why.to_string()).unwrap_or_default()
+        said.rsplit_once(" · ")
+            .map(|(_, why)| why.to_string())
+            .unwrap_or_default()
     };
     thumb.card.state = state.id().into();
     thumb.card.state_text = card::state_text(state, &reason).into();
@@ -494,7 +500,10 @@ mod tests {
         };
         let white = chips("white");
         assert_eq!(white.swatches.row_count(), 1);
-        assert!(white.swatches.row_data(0).unwrap().red() > 200, "a white car is not black");
+        assert!(
+            white.swatches.row_data(0).unwrap().red() > 200,
+            "a white car is not black"
+        );
         let two = chips("white and red");
         assert_eq!(two.swatches.row_count(), 2);
         assert_eq!(two.colour.as_str(), "white / red");

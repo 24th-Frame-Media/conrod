@@ -76,14 +76,22 @@ fn rejects(n: i64) -> String {
     if n <= 0 {
         return t("It rejects no photos for their stars.", None, None);
     }
-    t("It rejects photos under {line}.", Some(&[("line", stars(n))]), None)
+    t(
+        "It rejects photos under {line}.",
+        Some(&[("line", stars(n))]),
+        None,
+    )
 }
 
 fn library_line(n: i64) -> String {
     if n <= 0 {
         return t("Settings now has no line.", None, None);
     }
-    t("Settings now says {line}.", Some(&[("line", stars(n))]), None)
+    t(
+        "Settings now says {line}.",
+        Some(&[("line", stars(n))]),
+        None,
+    )
 }
 
 /// The row of the album's own settings: what it does now, and the button that
@@ -95,13 +103,21 @@ pub fn settings_row(line: &Line) -> (String, Option<String>) {
                 "{} {} {}",
                 rejects(line.album),
                 library_line(line.global),
-                t("Photos you rated or marked yourself stay as they are.", None, None),
+                t(
+                    "Photos you rated or marked yourself stay as they are.",
+                    None,
+                    None
+                ),
             ),
             Some(use_label(line.global)),
         )
     } else {
         (
-            format!("{} {}", rejects(line.album), t("That is the line in Settings.", None, None)),
+            format!(
+                "{} {}",
+                rejects(line.album),
+                t("That is the line in Settings.", None, None)
+            ),
             None,
         )
     }
@@ -124,7 +140,11 @@ pub fn confirm(target: i64, changed: usize, restore: bool) -> (String, String, S
         t("Use the current reject line?", None, None)
     };
     let will = if target <= 0 {
-        t("This album will reject no photos for their stars.", None, None)
+        t(
+            "This album will reject no photos for their stars.",
+            None,
+            None,
+        )
     } else {
         t(
             "This album will reject photos under {line}.",
@@ -137,8 +157,16 @@ pub fn confirm(target: i64, changed: usize, restore: bool) -> (String, String, S
     } else {
         format!(
             "{will} {} {}",
-            t("{photos} will change.", Some(&[("photos", photos(changed))]), None),
-            t("Photos you rated or marked yourself stay as they are.", None, None),
+            t(
+                "{photos} will change.",
+                Some(&[("photos", photos(changed))]),
+                None
+            ),
+            t(
+                "Photos you rated or marked yourself stay as they are.",
+                None,
+                None
+            ),
         )
     };
     let button = if restore {
@@ -183,13 +211,19 @@ mod tests {
         assert_eq!(button, "Use 3 stars");
         let (hint, button) = settings_row(&line);
         assert_eq!(button.as_deref(), Some("Use 3 stars"));
-        assert!(hint.starts_with("It rejects photos under 2 stars."), "{hint}");
+        assert!(
+            hint.starts_with("It rejects photos under 2 stars."),
+            "{hint}"
+        );
         let (hint, button) = settings_row(&Line {
             album: 3,
             differs: false,
             ..line
         });
-        assert_eq!(hint, "It rejects photos under 3 stars. That is the line in Settings.");
+        assert_eq!(
+            hint,
+            "It rejects photos under 3 stars. That is the line in Settings."
+        );
         assert_eq!(button, None);
 
         let (title, text, button) = confirm(3, 1, false);
@@ -201,7 +235,10 @@ mod tests {
         // No line at all is not a number of stars.
         let none = Line { global: 0, ..line };
         assert!(banner(&none).1.ends_with("Settings now has no line."));
-        assert_eq!(confirm(0, 2, false).1.split('.').next(), Some("This album will reject no photos for their stars"));
+        assert_eq!(
+            confirm(0, 2, false).1.split('.').next(),
+            Some("This album will reject no photos for their stars")
+        );
         assert_eq!(confirm(2, 4, true).2, "Go back");
         assert_eq!(back_label(2), "Go back to 2 stars");
         assert_eq!(stars(1), "1 star");

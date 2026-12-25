@@ -7,8 +7,8 @@
 
 use crate::format;
 use crate::i18n::t;
-use crate::job_state::{base_status, derive, queued_text, JobState, JobStatus};
 pub use crate::job_state::JobContext;
+use crate::job_state::{base_status, derive, queued_text, JobState, JobStatus};
 use crate::types::Job;
 
 /// The status filter's options, in the sidebar's order.
@@ -1484,7 +1484,13 @@ mod tests {
         assert_eq!(grid_group_card_width(narrow, 340, 16.0, 2), 610);
         assert_eq!(grid_group_card_width(narrow, 340, 16.0, 1), 610);
         // No group ever overflows the content.
-        for (content, group) in [(wide, 1usize), (wide, 2), (wide, 5), (narrow, 2), (narrow, 4)] {
+        for (content, group) in [
+            (wide, 1usize),
+            (wide, 2),
+            (wide, 5),
+            (narrow, 2),
+            (narrow, 4),
+        ] {
             let cols = grid_group_columns(content, 340, 16.0, group);
             let card = grid_group_card_width(content, 340, 16.0, group);
             let rebuilt = cols as i64 * card + (cols as i64 - 1) * 16;
@@ -1518,15 +1524,33 @@ mod tests {
         // Down and up within a taller group move by its rows.
         let tall: &[i64] = &[10, 11, 12, 13, 14];
         let tall_groups: &[&[i64]] = &[tall, ready];
-        assert_eq!(card_nav_target(tall_groups, &[2, 2], 11, None, 0, 1), Some(13));
-        assert_eq!(card_nav_target(tall_groups, &[2, 2], 13, None, 0, -1), Some(11));
+        assert_eq!(
+            card_nav_target(tall_groups, &[2, 2], 11, None, 0, 1),
+            Some(13)
+        );
+        assert_eq!(
+            card_nav_target(tall_groups, &[2, 2], 13, None, 0, -1),
+            Some(11)
+        );
         // From the short last row, down crosses at the same column.
-        assert_eq!(card_nav_target(tall_groups, &[2, 2], 14, None, 0, 1), Some(1));
+        assert_eq!(
+            card_nav_target(tall_groups, &[2, 2], 14, None, 0, 1),
+            Some(1)
+        );
         // A card over the gap of a short last row goes down to its last card,
         // not past it, and a run of steps comes out in the column it began in.
-        assert_eq!(card_nav_target(tall_groups, &[2, 2], 13, None, 0, 1), Some(14));
-        assert_eq!(card_nav_target(tall_groups, &[2, 2], 14, Some(1), 0, 1), Some(2));
-        assert_eq!(card_nav_target(tall_groups, &[2, 2], 14, Some(1), 0, -1), Some(13));
+        assert_eq!(
+            card_nav_target(tall_groups, &[2, 2], 13, None, 0, 1),
+            Some(14)
+        );
+        assert_eq!(
+            card_nav_target(tall_groups, &[2, 2], 14, Some(1), 0, 1),
+            Some(2)
+        );
+        assert_eq!(
+            card_nav_target(tall_groups, &[2, 2], 14, Some(1), 0, -1),
+            Some(13)
+        );
         assert_eq!(card_place(tall_groups, &[2, 2], 13), Some((0, 1, 1)));
         assert_eq!(card_place(tall_groups, &[2, 2], 99), None);
         // An empty wall has nowhere to land.
@@ -1561,7 +1585,11 @@ mod tests {
         for content in [610.0, 1152.0, 2280.0] {
             assert_eq!(grid_group_columns(content, 340, 16.0, 1), 1);
             let card = grid_group_card_width(content, 340, 16.0, 1);
-            assert_eq!(card, grid_card_width(content, 340, 16.0), "content {content}");
+            assert_eq!(
+                card,
+                grid_card_width(content, 340, 16.0),
+                "content {content}"
+            );
             assert!(card <= content as i64, "fits content {content}: {card}");
         }
     }
@@ -1678,9 +1706,16 @@ mod tests {
     #[test]
     fn the_sidebar_lists_only_the_statuses_there_is_a_choice_between() {
         let rows = |jobs: &[Job], active: &str| -> Vec<(&'static str, usize)> {
-            status_rows(jobs, active, &ctx()).iter().map(|row| (row.value, row.count)).collect()
+            status_rows(jobs, active, &ctx())
+                .iter()
+                .map(|row| (row.value, row.count))
+                .collect()
         };
-        assert_eq!(rows(&[done(), done()], "all"), vec![], "all of them are ready");
+        assert_eq!(
+            rows(&[done(), done()], "all"),
+            vec![],
+            "all of them are ready"
+        );
         assert_eq!(
             rows(&[done(), queued()], "all"),
             vec![("all", 2), ("ready", 1), ("queued", 1)],

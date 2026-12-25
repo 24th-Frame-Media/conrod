@@ -494,8 +494,9 @@ mod tests {
         assert!(
             note_list(&summary("property-report")).contains(&"Keeps nearly everything".to_string())
         );
-        assert!(note_list(&summary("portrait"))
-            .contains(&"Panning blur counts as blur".to_string()));
+        assert!(
+            note_list(&summary("portrait")).contains(&"Panning blur counts as blur".to_string())
+        );
     }
 
     #[test]

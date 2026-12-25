@@ -337,7 +337,13 @@ impl Seat<'_> {
         progress.live(IDENTIFY_DECISION, self.index, |live| {
             live.thumb_url = frame["thumb_path"].as_str().map(str::to_owned);
         });
-        progress.busy(IDENTIFY_DECISION, self.index, IDENTIFY_DECISION, step, &file);
+        progress.busy(
+            IDENTIFY_DECISION,
+            self.index,
+            IDENTIFY_DECISION,
+            step,
+            &file,
+        );
     }
 
     /// Between asks: a held stage stops here, never inside a call. False when

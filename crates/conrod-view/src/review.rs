@@ -85,7 +85,9 @@ pub fn burst_top_ranks<B: std::borrow::Borrow<Frame>>(
     let mut eligible: Vec<&Frame> = group
         .iter()
         .map(std::borrow::Borrow::borrow)
-        .filter(|frame: &&Frame| (frame.rejected == 0 || frame.manual_stars.is_some()) && !auto_rejected(frame))
+        .filter(|frame: &&Frame| {
+            (frame.rejected == 0 || frame.manual_stars.is_some()) && !auto_rejected(frame)
+        })
         .collect();
     eligible.sort_by(|a, b| {
         b.manual_stars
@@ -639,7 +641,11 @@ pub fn why_note(frame: &Frame, dets: &[Detection], burst_size: usize) -> Option<
     if obstructed(frame) {
         note = format!(
             "{note} {}",
-            t("Something in front crosses it: three stars at most.", None, None)
+            t(
+                "Something in front crosses it: three stars at most.",
+                None,
+                None
+            )
         );
     }
     // A pan is sharp along part of the car at most: say which end, whatever
@@ -1276,7 +1282,13 @@ pub fn visible_frames(
     keepers: Option<&HashSet<i64>>,
     pick_label: Option<&str>,
 ) -> Vec<Frame> {
-    visible_frames_with_palette(frames, facts, filters, keepers, palette_for_pick(pick_label))
+    visible_frames_with_palette(
+        frames,
+        facts,
+        filters,
+        keepers,
+        palette_for_pick(pick_label),
+    )
 }
 
 /// The frames that survive the toolbar under a custom
@@ -1305,7 +1317,13 @@ pub fn visible_refs<'a>(
     keepers: Option<&HashSet<i64>>,
     pick_label: Option<&str>,
 ) -> Vec<&'a Frame> {
-    visible_refs_with_palette(frames, facts, filters, keepers, palette_for_pick(pick_label))
+    visible_refs_with_palette(
+        frames,
+        facts,
+        filters,
+        keepers,
+        palette_for_pick(pick_label),
+    )
 }
 
 /// How many frames survive the toolbar under a custom
@@ -1333,7 +1351,13 @@ pub fn visible_count(
     keepers: Option<&HashSet<i64>>,
     pick_label: Option<&str>,
 ) -> usize {
-    visible_count_with_palette(frames, facts, filters, keepers, palette_for_pick(pick_label))
+    visible_count_with_palette(
+        frames,
+        facts,
+        filters,
+        keepers,
+        palette_for_pick(pick_label),
+    )
 }
 
 /// How many surviving frames carry each of `labels` under `palette`, in one pass.
@@ -1351,7 +1375,9 @@ pub fn visible_counts_by_label_with_palette(
         .iter()
         .filter(|frame| frame_passes(frame, facts, filters, &setup, palette))
     {
-        let culled = facts.get(&frame.id).is_some_and(|facts| facts.cull.is_some());
+        let culled = facts
+            .get(&frame.id)
+            .is_some_and(|facts| facts.cull.is_some());
         let label = crate::side_filters::rating_label_with_palette(
             frame,
             setup.keepers.contains(&frame.id),
@@ -1629,7 +1655,8 @@ pub fn burst_rank_map(
     facts: &HashMap<i64, ReviewFrameFacts>,
 ) -> HashMap<i64, i64> {
     let mut ranks = HashMap::new();
-    for (_, group) in crate::stacks::group_by(frames, |frame| crate::stacks::unit_of(frame, false)) {
+    for (_, group) in crate::stacks::group_by(frames, |frame| crate::stacks::unit_of(frame, false))
+    {
         let ranked = burst_top_ranks(
             &group,
             |frame| keepers.contains(&frame.id),
@@ -1699,7 +1726,12 @@ mod tests {
             vec![subject(true, 0, 0, None, 0), subject(false, 1, 0, None, 0)],
             vec![subject(true, 0, 0, None, 0), subject(false, 0, 0, None, 0)],
         ];
-        let flaws = [None, Some("blurred"), Some("overexposed"), Some("obstructed")];
+        let flaws = [
+            None,
+            Some("blurred"),
+            Some("overexposed"),
+            Some("obstructed"),
+        ];
         let kinds = 2usize.pow(6) * flaws.len() * subjects.len();
         let mut review = Review::default();
         for at in 0..kinds {
@@ -1748,7 +1780,11 @@ mod tests {
             Some(&settings.low_star_label),
         );
         let mut seen = [0; 3];
-        for (frame, verdict) in review.frames.iter().zip(verdicts(&review.frames, &by_frame)) {
+        for (frame, verdict) in review
+            .frames
+            .iter()
+            .zip(verdicts(&review.frames, &by_frame))
+        {
             let facts = facts.get(&frame.id);
             let keeper = keepers.contains(&frame.id);
             let wall = if is_rejected(frame, facts) {
@@ -1856,7 +1892,10 @@ mod tests {
 
     #[test]
     fn small_bursts_get_fewer_ranks_and_nothing_is_ranked_beyond_three() {
-        assert_eq!(burst_top_ranks(&[frame(1)], |_| false, |_| false, 3).len(), 1);
+        assert_eq!(
+            burst_top_ranks(&[frame(1)], |_| false, |_| false, 3).len(),
+            1
+        );
         let group = vec![
             frame(1),
             Frame {
@@ -2848,7 +2887,10 @@ mod tests {
         };
         let facts = build_facts(&review);
         let cars = cars_of_bursts(&review.frames, &facts);
-        assert_eq!(cars["burst-3"].name, "9", "the one on the most of its photos");
+        assert_eq!(
+            cars["burst-3"].name, "9",
+            "the one on the most of its photos"
+        );
         assert!(cars["burst-2"].plate);
         assert!(!cars.contains_key("burst-4"));
         let by_car = Filters {
@@ -2882,7 +2924,10 @@ mod tests {
         let facts = facts_for(&crossed, std::slice::from_ref(&car), 1);
         assert_eq!(facts.cull, None);
         assert!(
-            facts.why.as_deref().is_some_and(|why| why.ends_with("three stars at most.")),
+            facts
+                .why
+                .as_deref()
+                .is_some_and(|why| why.ends_with("three stars at most.")),
             "{:?}",
             facts.why
         );
@@ -2916,7 +2961,9 @@ mod tests {
             bystander: Some(1),
             ..Detection::default()
         };
-        assert!(why_note(&empty, &[marshal], 4).unwrap().starts_with("Nothing in it"));
+        assert!(why_note(&empty, &[marshal], 4)
+            .unwrap()
+            .starts_with("Nothing in it"));
         let starred = Frame {
             manual_stars: Some(4),
             ..empty

@@ -27,29 +27,29 @@ use conrod_view::ai_card::{
     active_pack_id, add_service, brief_reason, builtin_row_id, builtin_row_states,
     builtin_vision_enabled, cards_from_draft, choice_line, choice_state, cost_line,
     decision_candidates, decision_flag, decision_meta, decision_services, download_all_ids,
-    download_all_label, download_progress, helper_view, is_picked, local_judge_enabled, local_model_needs,
-    model_line, moments_status, online_choice, pack_actions, plain_size, pack_needs_line, pack_reads,
-    pack_state, packs_busy, patch_service, pool_count, reader_options, reader_packs,
-    remove_service, serving_for, set_builtin_vision, set_sharing, sharing_value, simple_controls,
-    vision_candidates, vision_services, vram_need_reason, vram_notice, BuiltinRowState, Card,
-    CardOptions, DraftCard, HelperFacts, Install as HelperInstall, LiveModel, OnlineHelper,
-    PackInstall, PcState, PoolContext, ServicePatch, Serving, ServingContext, VramFacts, VramWarn,
-    ADD_ORDER, HELPERS, PACK_AUTO, PACK_SECTION, SERVICE_TYPES, SHARING, SHARING_HINT,
+    download_all_label, download_progress, helper_view, is_picked, local_judge_enabled,
+    local_model_needs, model_line, moments_status, online_choice, pack_actions, pack_needs_line,
+    pack_reads, pack_state, packs_busy, patch_service, plain_size, pool_count, reader_options,
+    reader_packs, remove_service, serving_for, set_builtin_vision, set_sharing, sharing_value,
+    simple_controls, vision_candidates, vision_services, vram_need_reason, vram_notice,
+    BuiltinRowState, Card, CardOptions, DraftCard, HelperFacts, Install as HelperInstall,
+    LiveModel, OnlineHelper, PackInstall, PcState, PoolContext, ServicePatch, Serving,
+    ServingContext, VramFacts, VramWarn, ADD_ORDER, HELPERS, PACK_AUTO, PACK_SECTION,
+    SERVICE_TYPES, SHARING, SHARING_HINT,
 };
 use conrod_view::i18n::t;
 use conrod_view::model_size::{
     recommend_for_card, set_size, simple_size_options, size_choice, size_download_ids, size_option,
     size_to_install,
 };
+use conrod_view::model_updates::updates_view;
 use conrod_view::pc_card::{
     coming_later, installing_size, model_view, progress_of, size_hint, split_packs, status_line,
     updates_footer, Model as PcModel, ModelInput, ModelView, Phase,
 };
-use conrod_view::model_updates::updates_view;
 use conrod_view::surface::concurrency_view;
 use conrod_view::types::{
-    IdentifyVram, InstallInfo, ModelInfo, ModelSizes, ModelUpdates, ModelsStatus,
-    Settings,
+    IdentifyVram, InstallInfo, ModelInfo, ModelSizes, ModelUpdates, ModelsStatus, Settings,
 };
 use serde_json::{json, Value};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
@@ -58,9 +58,7 @@ use crate::bridge::exec::Exec;
 use crate::bridge::EngineApi;
 use crate::models::{kept, kept_by, kept_list};
 use crate::screens::model_workers;
-use crate::{
-    AiHelperRow, AiPackRow, AiPcModel, AiState, AiSvcRow, AiUpdateRow, App,
-};
+use crate::{AiHelperRow, AiPackRow, AiPcModel, AiState, AiSvcRow, AiUpdateRow, App};
 
 thread_local! {
     /// The page's controller: callbacks and timer ticks run on the window's
@@ -409,7 +407,11 @@ impl Ctl {
 pub fn mirror_value(app: &App, key: &str, value: Value) {
     if !matches!(
         key,
-        "identify_ocr" | "identify_decision" | "use_vlm" | "read_plates" | "read_numbers"
+        "identify_ocr"
+            | "identify_decision"
+            | "use_vlm"
+            | "read_plates"
+            | "read_numbers"
             | "read_text"
     ) {
         return;
@@ -1837,7 +1839,6 @@ fn fill(app: &App, session: &Session) {
     let state = app.global::<AiState>();
     let cards = full_cards(session);
 
-
     fill_plain(&state, session, &cards);
     fill_builtin(&state, session);
     fill_packs(&state, session);
@@ -2077,10 +2078,19 @@ fn card_status(session: &Session, card: &DraftCard, kind: &str) -> (String, &'st
 fn add_hint() -> String {
     let names: Vec<String> = ADD_ORDER
         .iter()
-        .filter_map(|id| SERVICE_TYPES.iter().find(|def| def.id == *id).map(|def| (*id, def.name)))
+        .filter_map(|id| {
+            SERVICE_TYPES
+                .iter()
+                .find(|def| def.id == *id)
+                .map(|def| (*id, def.name))
+        })
         .map(|(id, name)| {
             if id == "ollama" {
-                t("{name} (one card per host)", Some(&[("name", one(name))]), None)
+                t(
+                    "{name} (one card per host)",
+                    Some(&[("name", one(name))]),
+                    None,
+                )
             } else {
                 one(name)
             }
@@ -2116,11 +2126,7 @@ fn fill_dialog(state: &AiState, session: &Session, cards: &[DraftCard], rows: &[
     }
     let types = dialog_types(cards, dialog.key.as_deref());
     let current = row
-        .and_then(|row| {
-            types
-                .iter()
-                .position(|id| *id == row.service_type.as_str())
-        })
+        .and_then(|row| types.iter().position(|id| *id == row.service_type.as_str()))
         .map_or(-1, |at| at as i32);
     state.set_dialog_types(kept(
         state.get_dialog_types(),
@@ -2321,7 +2327,8 @@ fn pc_model(session: &Session, which: PcModel, target: Option<&str>) -> (ModelVi
             .cloned()
             .or_else(|| install_error.map(brief_reason))
     };
-    let busy = session.install_active() || session.downloading.is_some() || !session.queue.is_empty();
+    let busy =
+        session.install_active() || session.downloading.is_some() || !session.queue.is_empty();
     let no_room = match (which, session.identify_vram.as_ref()) {
         (PcModel::Spotter, Some(vram)) if !vram.vision_fits => {
             let need = target
@@ -2516,7 +2523,12 @@ fn fill_packs(state: &AiState, session: &Session) {
             }
         })
         .collect();
-    state.set_pack_rows(kept_by(state.get_pack_rows(), pack_rows, |row| row.id.clone(), |_, _| {}));
+    state.set_pack_rows(kept_by(
+        state.get_pack_rows(),
+        pack_rows,
+        |row| row.id.clone(),
+        |_, _| {},
+    ));
 }
 
 fn fill_updates(state: &AiState, session: &Session) {
@@ -2570,7 +2582,12 @@ fn fill_updates(state: &AiState, session: &Session) {
             }
         })
         .collect();
-    state.set_update_rows(kept_by(state.get_update_rows(), rows, |row| row.id.clone(), |_, _| {}));
+    state.set_update_rows(kept_by(
+        state.get_update_rows(),
+        rows,
+        |row| row.id.clone(),
+        |_, _| {},
+    ));
     state.set_updates_checking(view.checking);
     state.set_updates_footer(
         updates_footer(
@@ -3075,7 +3092,11 @@ mod tests {
             !state.get_pc_status_text().is_empty(),
             "the PC card has its status line"
         );
-        assert_eq!(state.get_helpers().row_count(), 5, "no tie-break without its model");
+        assert_eq!(
+            state.get_helpers().row_count(),
+            5,
+            "no tie-break without its model"
+        );
         assert!(!offers("use_quality_score"));
         for row in &mut session.rows {
             if row.id.as_deref() == Some("quality") {
@@ -3127,7 +3148,10 @@ mod tests {
         assert_eq!(state.get_pc_spotter().id.as_str(), "conrod-spotter-2b");
         assert_eq!(state.get_pc_decider().id.as_str(), "conrod-decider-local");
         assert_eq!(state.get_pc_spotter().name.as_str(), "Spotter");
-        assert_eq!(state.get_pc_decider().role.as_str(), "Says what is happening");
+        assert_eq!(
+            state.get_pc_decider().role.as_str(),
+            "Says what is happening"
+        );
         // Each row states its size facts once, from the engine's sizes.
         assert!(state.get_pc_spotter().detail.contains("video memory"));
         assert!(state.get_has_packs());
@@ -3335,7 +3359,11 @@ mod tests {
         assert_eq!(card.tag.as_str(), "Pay per photo");
         assert!(card.enabled && card.has_thinking && card.has_decisions);
         assert_eq!(card.test_label.as_str(), "Test");
-        assert_eq!(card.status.as_str(), "Not tested", "it has a key, no test yet");
+        assert_eq!(
+            card.status.as_str(),
+            "Not tested",
+            "it has a key, no test yet"
+        );
         assert_eq!(card.status_tone.as_str(), "off");
         assert!(
             card.cost.as_str().contains("per photo"),
@@ -3422,7 +3450,10 @@ mod tests {
                 "Ollama is vision only"
             );
         });
-        assert!(state.get_dialog_has_card(), "the dialog now shows its fields");
+        assert!(
+            state.get_dialog_has_card(),
+            "the dialog now shows its fields"
+        );
         state.invoke_dialog_confirm();
         assert!(!state.get_dialog_open(), "Add closes the dialog");
         let ollama_key = (0..state.get_service_cards().row_count())
@@ -3475,21 +3506,34 @@ mod tests {
             .find(|at| state.get_dialog_types().row_data(*at).as_deref() == Some("gemini"))
             .unwrap();
         state.invoke_dialog_provider(gemini as i32);
-        state.invoke_service_key_edited(
-            state.get_dialog_card().key,
-            "typed-in-the-dialog".into(),
-        );
+        state.invoke_service_key_edited(state.get_dialog_card().key, "typed-in-the-dialog".into());
         assert!(state.get_dialog_can_confirm(), "a key makes Add possible");
         with_ctl(|ctl| {
-            assert_eq!(ctl.session.borrow().draft["vlm_services"].as_array().unwrap().len(), 2);
+            assert_eq!(
+                ctl.session.borrow().draft["vlm_services"]
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                2
+            );
         });
         state.invoke_dialog_dismissed();
         assert!(!state.get_dialog_open());
         with_ctl(|ctl| {
             let draft = &ctl.session.borrow().draft;
-            assert_eq!((draft["vlm_services"].clone(), draft["moments_services"].clone()), before);
+            assert_eq!(
+                (
+                    draft["vlm_services"].clone(),
+                    draft["moments_services"].clone()
+                ),
+                before
+            );
         });
-        assert_eq!(state.get_service_cards().row_count(), 1, "no half-added card is left");
+        assert_eq!(
+            state.get_service_cards().row_count(),
+            1,
+            "no half-added card is left"
+        );
     }
 
     #[test]
@@ -3502,7 +3546,10 @@ mod tests {
         assert_eq!(state.get_dialog_confirm_text().as_str(), "Save");
         state.invoke_service_key_edited("opencode".into(), "sk_edit".into());
         with_ctl(|ctl| {
-            assert_eq!(ctl.session.borrow().draft["vlm_services"][0]["api_key"], json!("sk_edit"));
+            assert_eq!(
+                ctl.session.borrow().draft["vlm_services"][0]["api_key"],
+                json!("sk_edit")
+            );
         });
         state.invoke_dialog_dismissed();
         with_ctl(|ctl| {
@@ -3525,8 +3572,14 @@ mod tests {
             .filter_map(|at| state.get_dialog_types().row_data(at))
             .map(|id| id.to_string())
             .collect();
-        assert!(!types.contains(&"opencode".to_string()), "OpenCode is already added");
-        assert!(types.contains(&"ollama".to_string()), "Ollama is one card per host");
+        assert!(
+            !types.contains(&"opencode".to_string()),
+            "OpenCode is already added"
+        );
+        assert!(
+            types.contains(&"ollama".to_string()),
+            "Ollama is one card per host"
+        );
         let openrouter = types.iter().position(|id| id == "openrouter").unwrap();
         state.invoke_dialog_provider(openrouter as i32);
         assert!(state.get_dialog_has_card());
@@ -3539,7 +3592,14 @@ mod tests {
     fn a_card_says_how_it_is_doing_in_a_word() {
         let (app, _seed) = open_with_the_mock_draft();
         let state = app.global::<AiState>();
-        let word = |state: &AiState| state.get_service_cards().row_data(0).unwrap().status.to_string();
+        let word = |state: &AiState| {
+            state
+                .get_service_cards()
+                .row_data(0)
+                .unwrap()
+                .status
+                .to_string()
+        };
         assert_eq!(word(&state), "Not tested");
         state.invoke_service_key_edited("opencode".into(), "".into());
         assert_eq!(word(&state), "Key missing");
@@ -3549,7 +3609,10 @@ mod tests {
             apply_test_outcome(
                 &mut ctl.session.borrow_mut(),
                 "opencode",
-                conrod_view::ai_card::CheckOutcome { ready: true, reason: String::new() },
+                conrod_view::ai_card::CheckOutcome {
+                    ready: true,
+                    reason: String::new(),
+                },
             );
             ctl.show();
         });

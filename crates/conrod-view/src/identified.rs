@@ -127,14 +127,22 @@ impl Reading {
         let read = read_with(row, &attrs);
         let colour = read.colour.filter(|colour| colour != "multi");
         let number = read.number.map(|number| format!("#{number}"));
-        let named = [number, read.vehicle].into_iter().flatten().collect::<Vec<_>>().join(" ");
+        let named = [number, read.vehicle]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" ");
         let (name, mut more) = if !named.is_empty() {
             (named, vec![colour.as_deref().map(capitalised), read.plate])
         } else if let Some(plate) = read.plate {
             (plate, vec![colour.as_deref().map(capitalised)])
         } else {
             let kind = text_of(&attrs, "kind").or_else(|| clean(Some(&row.cls)));
-            let seen = [colour, kind].into_iter().flatten().collect::<Vec<_>>().join(" ");
+            let seen = [colour, kind]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join(" ");
             (capitalised(&seen), vec![livery(&attrs)])
         };
         more.extend([read.team, read.driver]);
@@ -142,8 +150,16 @@ impl Reading {
         let (sure, doubt) = match entry_note(&attrs) {
             Some(note) if note.kind == "not_listed" => (t("Not listed", None, None), note.title),
             _ if read.confidence < SURE => (
-                if share > 0 { format!("{share}%") } else { String::new() },
-                t("Conrod is not sure of this one. Look at it before you accept it.", None, None),
+                if share > 0 {
+                    format!("{share}%")
+                } else {
+                    String::new()
+                },
+                t(
+                    "Conrod is not sure of this one. Look at it before you accept it.",
+                    None,
+                    None,
+                ),
             ),
             _ => (format!("{share}%"), String::new()),
         };
@@ -156,7 +172,11 @@ impl Reading {
                 .next()
                 .unwrap_or_default()
                 .to_string(),
-            name: if name.is_empty() { t("Nothing readable", None, None) } else { name },
+            name: if name.is_empty() {
+                t("Nothing readable", None, None)
+            } else {
+                name
+            },
             more: more.into_iter().flatten().collect::<Vec<_>>().join(" · "),
             confidence: read.confidence,
             sure,
@@ -179,17 +199,18 @@ fn livery(attrs: &Attributes) -> Option<String> {
 /// least certain ones.
 pub fn readings(rows: &[IdentifiedRow]) -> Vec<Reading> {
     let mut list: Vec<Reading> = rows.iter().map(Reading::of).collect();
-    list.sort_by(|a, b| {
-        (a.accepted.cmp(&b.accepted)).then(a.confidence.total_cmp(&b.confidence))
-    });
+    list.sort_by(|a, b| (a.accepted.cmp(&b.accepted)).then(a.confidence.total_cmp(&b.confidence)));
     list
 }
 
 /// The same subjects read again while they are on the wall: each keeps its
 /// place, and what is new comes after them.
 pub fn in_place(before: &[Reading], mut now: Vec<Reading>) -> Vec<Reading> {
-    let place: std::collections::HashMap<i64, usize> =
-        before.iter().enumerate().map(|(at, reading)| (reading.id, at)).collect();
+    let place: std::collections::HashMap<i64, usize> = before
+        .iter()
+        .enumerate()
+        .map(|(at, reading)| (reading.id, at))
+        .collect();
     now.sort_by_key(|reading| place.get(&reading.id).copied().unwrap_or(usize::MAX));
     now
 }
@@ -198,9 +219,21 @@ pub fn in_place(before: &[Reading], mut now: Vec<Reading>) -> Vec<Reading> {
 pub fn lede(album: &str, read: usize, at_work: bool) -> String {
     let n = Some(&[("n", fmt_number(read as f64))][..]);
     let read = if at_work {
-        tn("{n} subject read so far", "{n} subjects read so far", read as f64, n, None)
+        tn(
+            "{n} subject read so far",
+            "{n} subjects read so far",
+            read as f64,
+            n,
+            None,
+        )
     } else {
-        tn("{n} subject read", "{n} subjects read", read as f64, n, None)
+        tn(
+            "{n} subject read",
+            "{n} subjects read",
+            read as f64,
+            n,
+            None,
+        )
     };
     if album.is_empty() {
         read
@@ -275,7 +308,9 @@ mod tests {
         assert!(attributes_of(Some("{not json")).is_empty());
         assert!(attributes_of(None).is_empty());
         assert_eq!(
-            attributes_of_json(&json!({"a": 1})).get("a").and_then(Value::as_i64),
+            attributes_of_json(&json!({"a": 1}))
+                .get("a")
+                .and_then(Value::as_i64),
             Some(1)
         );
         assert!(attributes_of(Some("[1,2]")).is_empty());
@@ -303,17 +338,29 @@ mod tests {
         let words = |name: &str, more: &str| (name.to_string(), more.to_string());
         assert_eq!(
             said(&row()),
-            words("#23 Porsche 911 GT3 R", "Green and yellow · MNT911 · Manthey · Dick Johnson")
+            words(
+                "#23 Porsche 911 GT3 R",
+                "Green and yellow · MNT911 · Manthey · Dick Johnson"
+            )
         );
-        let plate = IdentifiedRow { plate: Some("ABC123".into()), ..read(json!({"colour": "red"})) };
+        let plate = IdentifiedRow {
+            plate: Some("ABC123".into()),
+            ..read(json!({"colour": "red"}))
+        };
         assert_eq!(said(&plate), words("ABC123", "Red"));
         // Without a name it is what it looks like, with words from its sides.
         let livery = json!({
             "kind": "truck", "colour": "red and yellow", "sponsors": ["MAKE IT SUPER", " ", "Penrite", "VICTA"]
         });
-        assert_eq!(said(&read(livery)), words("Red and yellow truck", "MAKE IT SUPER · Penrite"));
+        assert_eq!(
+            said(&read(livery)),
+            words("Red and yellow truck", "MAKE IT SUPER · Penrite")
+        );
         assert_eq!(said(&read(json!({"colour": "multi"}))), words("Car", ""));
-        assert_eq!(said(&IdentifiedRow::default()), words("Nothing readable", ""));
+        assert_eq!(
+            said(&IdentifiedRow::default()),
+            words("Nothing readable", "")
+        );
     }
 
     #[test]
@@ -334,21 +381,38 @@ mod tests {
             of(6, 0.8, 0, Value::Null),
         ]);
         let ids: Vec<i64> = list.iter().map(|reading| reading.id).collect();
-        assert_eq!(ids, [4, 3, 5, 6, 2, 1], "ties stay as the photos were taken");
+        assert_eq!(
+            ids,
+            [4, 3, 5, 6, 2, 1],
+            "ties stay as the photos were taken"
+        );
         let sure: Vec<&str> = list.iter().map(|reading| reading.sure.as_str()).collect();
         assert_eq!(sure, ["Not listed", "70%", "80%", "80%", "90%", "90%"]);
-        assert!(list[0].doubt.starts_with("This number is not in the entry list"));
+        assert!(list[0]
+            .doubt
+            .starts_with("This number is not in the entry list"));
         assert!(list[1].doubt.starts_with("Conrod is not sure"));
         assert!(list[2..].iter().all(|reading| reading.doubt.is_empty()));
         assert!(list[5].accepted);
-        assert_eq!(Reading::of(&IdentifiedRow::default()).sure, "", "nobody said");
+        assert_eq!(
+            Reading::of(&IdentifiedRow::default()).sure,
+            "",
+            "nobody said"
+        );
     }
 
     #[test]
     fn subjects_read_again_stay_where_they_are() {
-        let of = |id: i64, confidence: f64| Reading { id, confidence, ..Reading::default() };
+        let of = |id: i64, confidence: f64| Reading {
+            id,
+            confidence,
+            ..Reading::default()
+        };
         let before = [of(4, 0.5), of(2, 0.9)];
-        let now = in_place(&before, vec![of(9, 0.3), of(2, 0.4), of(4, 0.95), of(7, 0.6)]);
+        let now = in_place(
+            &before,
+            vec![of(9, 0.3), of(2, 0.4), of(4, 0.95), of(7, 0.6)],
+        );
         let ids: Vec<i64> = now.iter().map(|reading| reading.id).collect();
         assert_eq!(ids, [4, 2, 9, 7]);
         assert_eq!(now[1].confidence, 0.4, "with what was read now");
@@ -357,7 +421,10 @@ mod tests {
     #[test]
     fn the_words_around_the_wall_count_the_subjects() {
         assert_eq!(lede("Bathurst", 1, false), "Bathurst · 1 subject read");
-        assert_eq!(lede("Bathurst", 1200, true), "Bathurst · 1,200 subjects read so far");
+        assert_eq!(
+            lede("Bathurst", 1200, true),
+            "Bathurst · 1,200 subjects read so far"
+        );
         assert_eq!(lede("", 3, false), "3 subjects read");
         assert_eq!(view_labels(263, 1285), ["To check 263", "All 1,285"]);
         assert_eq!(ticked_line(3, 26), "3 of 26 selected");

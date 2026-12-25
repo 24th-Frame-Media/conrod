@@ -374,14 +374,11 @@ impl Model {
     }
 
     fn rebuild_rows(&mut self) {
-        self.rows = rows::from_review_with_facts_and_palette(
-            &self.review,
-            &self.facts,
-            self.label_palette,
-        )
-        .into_iter()
-        .map(|row| (row.id, row))
-        .collect();
+        self.rows =
+            rows::from_review_with_facts_and_palette(&self.review, &self.facts, self.label_palette)
+                .into_iter()
+                .map(|row| (row.id, row))
+                .collect();
     }
 
     /// Refresh the derived state after marking `ids`: only those frames'
@@ -412,8 +409,7 @@ impl Model {
                 .filter(|detection| detection.image_id == *id)
                 .cloned()
                 .collect();
-            Rc::make_mut(&mut self.facts)
-                .insert(*id, review::facts_for_frame(frame, &dets, size));
+            Rc::make_mut(&mut self.facts).insert(*id, review::facts_for_frame(frame, &dets, size));
         }
         self.version += 1;
         self.keepers = stacks::keeper_ids(&self.review.frames, &self.facts);
@@ -552,7 +548,10 @@ impl Model {
             self.dupes(),
         );
         let frames = if self.stacked() {
-            stacks.iter().flat_map(|stack| stack.frames.iter().cloned()).collect()
+            stacks
+                .iter()
+                .flat_map(|stack| stack.frames.iter().cloned())
+                .collect()
         } else {
             frames
         };
@@ -662,8 +661,7 @@ impl Model {
         // The engine forgets why it set a photo aside once it is taken back:
         // undoing that makes it a reject again, by hand.
         if change.touched.rejected {
-            restore.rejected =
-                frame.map(|frame| stacks::is_rejected(frame, self.fact(change.id)));
+            restore.rejected = frame.map(|frame| stacks::is_rejected(frame, self.fact(change.id)));
         }
         UndoChange {
             id: change.id,
@@ -674,7 +672,10 @@ impl Model {
 
     /// Frame `id` and its subjects, for the marks on them.
     fn marks(&self, id: i64) -> Option<(&Frame, &[conrod_view::types::Detection])> {
-        let dets = self.fact(id).map(|fact| fact.dets.as_slice()).unwrap_or_default();
+        let dets = self
+            .fact(id)
+            .map(|fact| fact.dets.as_slice())
+            .unwrap_or_default();
         Some((self.frame(id)?, dets))
     }
 
@@ -1054,7 +1055,11 @@ fn viewer_rows(model: &Model, api: &Api, shown: &Shown) -> Vec<loupe_ctl::FrameR
             .as_ref()
             .filter(|path| !path.is_empty())
             .map(std::path::PathBuf::from)
-            .or_else(|| candidate.as_ref().map(|p| p.with_file_name(format!("thumb-{}.jpg", frame.id))))
+            .or_else(|| {
+                candidate
+                    .as_ref()
+                    .map(|p| p.with_file_name(format!("thumb-{}.jpg", frame.id)))
+            })
             .or_else(|| api.thumb_path(frame.id))
             .unwrap_or_default();
         // The cached preview only, never a made one: `preview_path`
@@ -1211,7 +1216,10 @@ impl ReviewCtl {
                 }
                 None => model.filters.sort,
             };
-            model.filters = Filters { sort, ..Filters::default() };
+            model.filters = Filters {
+                sort,
+                ..Filters::default()
+            };
             model.fixup_selection();
             let shown = model.visible();
             model.prune(&shown);
@@ -1446,9 +1454,11 @@ impl ReviewCtl {
             return;
         }
         let moved = self.moved_album(&app);
-        let Some(exec) = self.exec.as_ref().filter(|_| {
-            !(self.sync_reads && (force || moved.is_some()))
-        }) else {
+        let Some(exec) = self
+            .exec
+            .as_ref()
+            .filter(|_| !(self.sync_reads && (force || moved.is_some())))
+        else {
             if force || !self.payload_inflight.get() {
                 self.refresh();
             }
@@ -1491,7 +1501,12 @@ impl ReviewCtl {
                     Some(crate::poll::Found::New { stamp, review }) => {
                         let facts = review::build_facts(&review);
                         let keepers = stacks::keeper_ids(&review.frames, &facts);
-                        Some(Loaded { stamp, review: *review, facts, keepers })
+                        Some(Loaded {
+                            stamp,
+                            review: *review,
+                            facts,
+                            keepers,
+                        })
                     }
                     Some(crate::poll::Found::Same) | None => None,
                 };
@@ -1499,7 +1514,8 @@ impl ReviewCtl {
                 loaded
             },
             move |_app, loaded: Option<Loaded>| {
-                let Some(ctl) = LIVE.with(|live| live.borrow().as_ref().and_then(|weak| weak.upgrade()))
+                let Some(ctl) =
+                    LIVE.with(|live| live.borrow().as_ref().and_then(|weak| weak.upgrade()))
                 else {
                     return;
                 };
@@ -1513,7 +1529,8 @@ impl ReviewCtl {
             // in-flight mark, the loading plate and the 4 s polling all come
             // back instead of waiting on a reply that will not come.
             move |_app| {
-                let Some(ctl) = LIVE.with(|live| live.borrow().as_ref().and_then(|weak| weak.upgrade()))
+                let Some(ctl) =
+                    LIVE.with(|live| live.borrow().as_ref().and_then(|weak| weak.upgrade()))
                 else {
                     return;
                 };
@@ -1574,11 +1591,9 @@ impl ReviewCtl {
             return false;
         }
         match loaded {
-            Some(loaded) => self.switch_album(
-                album,
-                loaded.review,
-                Some((loaded.facts, loaded.keepers)),
-            ),
+            Some(loaded) => {
+                self.switch_album(album, loaded.review, Some((loaded.facts, loaded.keepers)))
+            }
             None => self.switch_album(album, Review::default(), None),
         }
         true
@@ -1754,8 +1769,10 @@ impl ReviewCtl {
         self.publish();
         let album = self.album.get();
         if let (Some(writer), Some(app)) = (&self.writer, self.app()) {
-            let jobs: Vec<(i64, Value)> =
-                changes.iter().map(|change| (change.id, change.send())).collect();
+            let jobs: Vec<(i64, Value)> = changes
+                .iter()
+                .map(|change| (change.id, change.send()))
+                .collect();
             let all: Vec<i64> = jobs.iter().map(|(id, _)| *id).collect();
             let (done_entries, lost_entries) = (entries.clone(), entries);
             self.writes_out.set(self.writes_out.get() + 1);
@@ -2293,7 +2310,10 @@ impl ReviewCtl {
                 return false;
             }
             let all = |on: &dyn Fn(&Frame) -> bool| {
-                model.picked.iter().all(|id| model.frame(*id).is_some_and(on))
+                model
+                    .picked
+                    .iter()
+                    .all(|id| model.frame(*id).is_some_and(on))
             };
             match action {
                 "keep" => all(&|frame| frame.picked != 0),
@@ -2335,7 +2355,9 @@ impl ReviewCtl {
 
     fn rejected(&self, id: i64) -> bool {
         let model = self.model.borrow();
-        model.frame(id).is_some_and(|frame| stacks::is_rejected(frame, model.fact(id)))
+        model
+            .frame(id)
+            .is_some_and(|frame| stacks::is_rejected(frame, model.fact(id)))
     }
 
     /// P and X on the current frame: keeper or reject, each undone by a
@@ -2372,7 +2394,9 @@ impl ReviewCtl {
             return;
         }
         let change = match action {
-            "keep" | "cull" => self.toggled(id, action == "keep").map(|values| Change::plain(id, values)),
+            "keep" | "cull" => self
+                .toggled(id, action == "keep")
+                .map(|values| Change::plain(id, values)),
             "clear" => Some(Change {
                 id,
                 values: strip_values(None, "clear"),
@@ -2518,10 +2542,7 @@ impl ReviewCtl {
                 |grid| grid.invoke_jump(arg != 0, true),
                 |ctl| ctl.jump(arg != 0),
             ),
-            "extend-page" => self.extend(
-                |grid| grid.invoke_page(arg, true),
-                |ctl| ctl.page(arg),
-            ),
+            "extend-page" => self.extend(|grid| grid.invoke_page(arg, true), |ctl| ctl.page(arg)),
             "next-burst" => self.step_burst(arg),
             "jump" => self.jump(arg != 0),
             "page" => self.page(arg),
@@ -2873,11 +2894,8 @@ impl ReviewCtl {
             || !model.facets.make.is_empty();
         let counts_started = Instant::now();
         let counted = model.counted_refs();
-        let parts = decisions::decision_counts_refs(
-            &counted,
-            Some(&model.keepers),
-            Some(&model.facts),
-        );
+        let parts =
+            decisions::decision_counts_refs(&counted, Some(&model.keepers), Some(&model.facts));
         let show = side_filters::show_options(vehicle, Some(model.filters.view.id()));
         let mut show_chips = Vec::new();
         for option in &show {
@@ -3113,8 +3131,7 @@ impl ReviewCtl {
 /// A bulk edit's writer reply: one write fewer is out, then the put-back and
 /// the toast.
 fn batch_done(album: i64, entries: Vec<UndoChange>, failed: Vec<i64>) {
-    let Some(ctl) = LIVE.with(|live| live.borrow().as_ref().and_then(|weak| weak.upgrade()))
-    else {
+    let Some(ctl) = LIVE.with(|live| live.borrow().as_ref().and_then(|weak| weak.upgrade())) else {
         return;
     };
     ctl.writes_out.set(ctl.writes_out.get().saturating_sub(1));
@@ -3123,8 +3140,7 @@ fn batch_done(album: i64, entries: Vec<UndoChange>, failed: Vec<i64>) {
 
 /// A writer reply: one write fewer is out, and a failed one is said and re-read.
 fn write_done(app: &App, failed: Option<String>) {
-    let Some(ctl) = LIVE.with(|live| live.borrow().as_ref().and_then(|weak| weak.upgrade()))
-    else {
+    let Some(ctl) = LIVE.with(|live| live.borrow().as_ref().and_then(|weak| weak.upgrade())) else {
         return;
     };
     ctl.writes_out.set(ctl.writes_out.get().saturating_sub(1));
@@ -3168,8 +3184,8 @@ pub fn install(
     // shell has not named one.
     let open = app.global::<Shell>().get_job();
     let wanted = (open >= 0).then(|| i64::from(open));
-    let job = adoption::job_row(&jobs, wanted)
-        .and_then(|job| serde_json::from_value::<Job>(job).ok());
+    let job =
+        adoption::job_row(&jobs, wanted).and_then(|job| serde_json::from_value::<Job>(job).ok());
     let album = job.as_ref().map_or(-1, |job| job.id);
     let job = job.unwrap_or_default();
     // An empty library still needs the review-entered handler for its first import.
@@ -3267,15 +3283,18 @@ pub(super) fn press(app: &App, id: i64, action: &str) -> bool {
 /// Start the stage with the actual picture already painted in the grid.
 pub(super) fn cached_thumb(id: i64) -> Option<slint::Image> {
     let ctl = live()?;
-    let stack = ctl.stacks.borrow().as_ref().and_then(|s| s.cached_thumb(id));
+    let stack = ctl
+        .stacks
+        .borrow()
+        .as_ref()
+        .and_then(|s| s.cached_thumb(id));
     stack.or_else(|| ctl.grid.borrow().as_ref().and_then(|g| g.cached_thumb(id)))
 }
 
 /// The album's reject line moved (from its settings sheet): read it again and
 /// look at the note.
 pub fn album_line_changed(_app: &App, album: i64) {
-    let Some(ctl) = LIVE.with(|live| live.borrow().as_ref().and_then(|weak| weak.upgrade()))
-    else {
+    let Some(ctl) = LIVE.with(|live| live.borrow().as_ref().and_then(|weak| weak.upgrade())) else {
         return;
     };
     if ctl.album.get() == album {
@@ -3453,7 +3472,12 @@ pub fn open_in_loupe(app: &App, id: i64) {
 /// inspector. Where the filters hide the photo, they go.
 pub(super) fn open_subject(app: &App, photo: i64, subject: i64) {
     if let Some(ctl) = live() {
-        let shown = ctl.model.borrow().visible().iter().any(|frame| frame.id == photo);
+        let shown = ctl
+            .model
+            .borrow()
+            .visible()
+            .iter()
+            .any(|frame| frame.id == photo);
         if !shown {
             ctl.show_everything(app);
         }
@@ -3654,7 +3678,11 @@ fn wire(ctl: &Rc<ReviewCtl>) {
                     .iter()
                     .filter_map(|row| model.row_ids.get(*row as usize).copied())
                     .collect();
-                model.picking = ctl.grid.borrow().as_ref().is_some_and(|grid| grid.selecting());
+                model.picking = ctl
+                    .grid
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|grid| grid.selecting());
             }
             ctl.publish_picks();
         });
@@ -3678,12 +3706,7 @@ fn wire(ctl: &Rc<ReviewCtl>) {
     {
         let ctl = ctl.clone();
         app.global::<GridState>().on_current_changed(move |row| {
-            let id = ctl
-                .model
-                .borrow()
-                .row_ids
-                .get(row.max(0) as usize)
-                .copied();
+            let id = ctl.model.borrow().row_ids.get(row.max(0) as usize).copied();
             let stale = id.is_some_and(|id| ctl.model.borrow().selected != Some(id));
             if let Some(id) = id.filter(|_| stale) {
                 ctl.go_to(Some(id));
@@ -3695,7 +3718,9 @@ fn wire(ctl: &Rc<ReviewCtl>) {
         let ctl = ctl.clone();
         app.global::<GridState>().on_frame_opened(move |row| {
             let id = ctl.model.borrow().row_ids.get(row.max(0) as usize).copied();
-            let (Some(id), Some(app)) = (id, ctl.app()) else { return };
+            let (Some(id), Some(app)) = (id, ctl.app()) else {
+                return;
+            };
             open_in_loupe(&app, id);
         });
     }
@@ -4174,10 +4199,7 @@ mod tests {
         app.global::<AppState>().set_page("review".into());
         ctl.refresh();
         assert_eq!(
-            *engine
-                .reviews
-                .lock()
-                .unwrap_or_else(|e| e.into_inner()),
+            *engine.reviews.lock().unwrap_or_else(|e| e.into_inner()),
             vec![1],
             "on Review the timer still follows the engine"
         );
@@ -4217,10 +4239,7 @@ mod tests {
         app.window().set_size(LogicalSize::new(1440.0, 920.0));
         app.global::<AppState>().set_page("review".into());
         let ctl = install_for_test_with(&app, engine.clone(), 1, true);
-        *engine
-            .delay
-            .lock()
-            .unwrap_or_else(|e| e.into_inner()) = Some(Duration::from_millis(300));
+        *engine.delay.lock().unwrap_or_else(|e| e.into_inner()) = Some(Duration::from_millis(300));
         let at = Instant::now();
         ctl.refresh_async();
         assert!(
@@ -4243,9 +4262,12 @@ mod tests {
         app.global::<AppState>().set_page("review".into());
         let ctl = install_for_test_with(&app, engine.clone(), 1, true);
         app.global::<Shell>().set_job(2);
-        engine.reviews.lock().unwrap_or_else(|e| e.into_inner()).clear();
-        *engine.delay.lock().unwrap_or_else(|e| e.into_inner()) =
-            Some(Duration::from_millis(300));
+        engine
+            .reviews
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+        *engine.delay.lock().unwrap_or_else(|e| e.into_inner()) = Some(Duration::from_millis(300));
         let at = Instant::now();
         ctl.enter_async();
         assert!(
@@ -4267,7 +4289,12 @@ mod tests {
             keepers: keepers.clone(),
         };
         assert!(
-            !ctl.apply_switch_reply(ctl.instance, token.wrapping_sub(1), 2, Some(loaded(&payload))),
+            !ctl.apply_switch_reply(
+                ctl.instance,
+                token.wrapping_sub(1),
+                2,
+                Some(loaded(&payload))
+            ),
             "an older read cannot switch the pane"
         );
         assert_eq!(ctl.album.get(), 1);
@@ -4318,7 +4345,10 @@ mod tests {
         assert!(body.get_loading(), "and the body says so");
         let token = ctl.payload_token.get();
         assert!(!ctl.apply_switch_reply(ctl.instance, token.wrapping_sub(1), 2, Some(loaded())));
-        assert!(body.get_loading(), "an overtaken reply leaves it to the newer read");
+        assert!(
+            body.get_loading(),
+            "an overtaken reply leaves it to the newer read"
+        );
         assert!(ctl.apply_switch_reply(ctl.instance, token, 2, None));
         assert!(!ctl.model.borrow().loading, "an error ends the wait");
         assert!(!body.get_loading());
@@ -4328,7 +4358,10 @@ mod tests {
         assert!(body.get_loading());
         app.global::<Shell>().set_job(4);
         assert!(!ctl.apply_switch_reply(ctl.instance, ctl.payload_token.get(), 3, Some(loaded())));
-        assert!(!body.get_loading(), "a reply for an album the shell left ends the wait");
+        assert!(
+            !body.get_loading(),
+            "a reply for an album the shell left ends the wait"
+        );
 
         app.global::<Shell>().set_job(5);
         ctl.enter_async();
@@ -4352,15 +4385,30 @@ mod tests {
         app.global::<Shell>().set_job(2);
         ctl.enter_async();
         assert!(ctl.payload_inflight.get() && ctl.model.borrow().loading);
-        ctl.read_failed(ctl.instance, ctl.payload_token.get(), 2, ctl.edit_seq.get(), true);
+        ctl.read_failed(
+            ctl.instance,
+            ctl.payload_token.get(),
+            2,
+            ctl.edit_seq.get(),
+            true,
+        );
         assert!(!ctl.payload_inflight.get(), "the read is no longer out");
         assert_eq!(ctl.switching.get(), None);
         assert!(!ctl.model.borrow().loading && !body.get_loading());
 
         ctl.refresh_async();
         assert!(ctl.payload_inflight.get(), "the next poll starts a read");
-        ctl.read_failed(ctl.instance, ctl.payload_token.get(), ctl.album.get(), ctl.edit_seq.get(), false);
-        assert!(!ctl.payload_inflight.get(), "a panicked poll lets the next one run");
+        ctl.read_failed(
+            ctl.instance,
+            ctl.payload_token.get(),
+            ctl.album.get(),
+            ctl.edit_seq.get(),
+            false,
+        );
+        assert!(
+            !ctl.payload_inflight.get(),
+            "a panicked poll lets the next one run"
+        );
 
         ctl.writes_out.set(2);
         write_done(&app, Some("The engine stopped while saving.".into()));
@@ -4392,7 +4440,10 @@ mod tests {
         app.global::<Shell>().set_job(3);
         ctl.enter_async();
         assert!(!ctl.apply_switch_reply(ctl.instance, first, 2, None));
-        assert!(ctl.payload_inflight.get(), "an overtaken switch keeps the newer one out");
+        assert!(
+            ctl.payload_inflight.get(),
+            "an overtaken switch keeps the newer one out"
+        );
         assert_eq!(ctl.switching.get(), Some(3));
     }
 
@@ -4424,12 +4475,23 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         assert_eq!(engine.marks().len(), 3, "the writer sent every mark");
-        let entries = ctl.model.borrow().past.last().expect("one undo step").changes.clone();
+        let entries = ctl
+            .model
+            .borrow()
+            .past
+            .last()
+            .expect("one undo step")
+            .changes
+            .clone();
         batch_done(ctl.album.get(), entries, vec![2]);
         assert_eq!(ctl.writes_out.get(), 0);
         let model = ctl.model.borrow();
         assert_eq!(model.frame(1).unwrap().rejected, 1);
-        assert_eq!(model.frame(2).unwrap().rejected, 0, "the refused frame is put back");
+        assert_eq!(
+            model.frame(2).unwrap().rejected,
+            0,
+            "the refused frame is put back"
+        );
         assert_eq!(model.past.len(), 1);
     }
 
@@ -4532,31 +4594,50 @@ mod tests {
         let payload = ctl.model.borrow().review.clone();
         let facts = review::build_facts(&payload);
         let keepers = stacks::keeper_ids(&payload.frames, &facts);
-        assert_eq!(ctl.model.borrow().stamp, None, "a payload read the old way has no stamp");
+        assert_eq!(
+            ctl.model.borrow().stamp,
+            None,
+            "a payload read the old way has no stamp"
+        );
         ctl.payload_inflight.set(true);
         let applied = ctl.apply_async_reply(
             ctl.instance,
             ctl.payload_token.get(),
             ctl.album.get(),
             ctl.edit_seq.get(),
-            Some(Loaded { stamp: 77, review: payload, facts, keepers }),
+            Some(Loaded {
+                stamp: 77,
+                review: payload,
+                facts,
+                keepers,
+            }),
         );
         assert!(!applied, "an equal payload applies nothing");
-        assert_eq!(ctl.model.borrow().stamp, Some(77), "but the model now knows its stamp");
+        assert_eq!(
+            ctl.model.borrow().stamp,
+            Some(77),
+            "but the model now knows its stamp"
+        );
         let id = ctl.model.borrow().review.frames[0].id;
         let mut change = Change::default();
         change.id = id;
         change.touched.stars = true;
         change.values.stars = Some(3);
         ctl.model.borrow_mut().patch(&change);
-        assert_eq!(ctl.model.borrow().stamp, None, "a local mark invalidates it");
+        assert_eq!(
+            ctl.model.borrow().stamp,
+            None,
+            "a local mark invalidates it"
+        );
     }
 
     /// A mark refreshes only its own burst, and leaves the album as a full
     /// rebuild would.
     #[test]
     fn a_mark_leaves_what_a_full_rebuild_makes() {
-        let mut frames: Vec<Frame> = (1..=9).map(|id| frame(id, (id - 1) / 3 + 1, (id as f64) / 10.0)).collect();
+        let mut frames: Vec<Frame> = (1..=9)
+            .map(|id| frame(id, (id - 1) / 3 + 1, (id as f64) / 10.0))
+            .collect();
         frames[8].burst_key = None;
         let mut culled = detection(202, 4, None);
         culled.cull_reason = Some("soft".into());
@@ -4574,7 +4655,10 @@ mod tests {
             (9, None, Some(true), None),
             (2, Some(false), None, None),
         ] {
-            let mut change = Change { id, ..Change::default() };
+            let mut change = Change {
+                id,
+                ..Change::default()
+            };
             change.touched.picked = picked.is_some();
             change.touched.rejected = rejected.is_some();
             change.touched.stars = stars.is_some();
@@ -4588,7 +4672,12 @@ mod tests {
                 let of = |frame: &Frame| format!("{:?}", model.rows[&frame.id].thumb);
                 model.review.frames.iter().map(of).collect()
             };
-            let quick = (thumbs(&model), model.keepers.clone(), model.facets.clone(), model.facts.clone());
+            let quick = (
+                thumbs(&model),
+                model.keepers.clone(),
+                model.facets.clone(),
+                model.facts.clone(),
+            );
             model.rebuild();
             assert_eq!(quick.0, thumbs(&model), "cards after {id}");
             assert_eq!(quick.1, model.keepers, "keepers after {id}");
@@ -4654,7 +4743,11 @@ mod tests {
         assert_eq!(ctl.current(), Some(1));
         // The shown frame warms first, then its neighbour (frame 1 has
         // none before it), so the next arrow finds its sharp view made.
-        assert_eq!(wait_previews(&engine, 2), vec![1, 2], "the cold frame warms, then its neighbour");
+        assert_eq!(
+            wait_previews(&engine, 2),
+            vec![1, 2],
+            "the cold frame warms, then its neighbour"
+        );
 
         app.global::<Shell>().invoke_hotkey("step-frame".into(), 1);
         settle(&app);
@@ -5019,7 +5112,8 @@ mod tests {
         ctl.go_to(Some(2));
         settle(&app);
         assert_eq!(
-            loupe.get_caption(), "IMG_0002.CR3",
+            loupe.get_caption(),
+            "IMG_0002.CR3",
             "the loupe follows the selection"
         );
         assert_eq!(loupe.get_selected(), 1, "the strip's ring follows too");
@@ -5139,12 +5233,7 @@ mod tests {
     #[test]
     fn every_control_of_the_toolbar_and_the_filters_is_found_by_its_accessible_label() {
         let (app, _) = page(Recorder::new(review()));
-        for label in [
-            "Select several photos",
-            "Show",
-            "Stars",
-            "Colour label",
-        ] {
+        for label in ["Select several photos", "Show", "Stars", "Colour label"] {
             assert!(
                 i_slint_backend_testing::ElementHandle::find_by_accessible_label(&app, label)
                     .count()
@@ -5212,7 +5301,11 @@ mod tests {
         assert_ne!(ctl.model.borrow().frame(1).unwrap().rejected, 0);
         ctl.hotkey("cull", 0);
         settle(&app);
-        assert_eq!(ctl.model.borrow().frame(1).unwrap().rejected, 0, "X again clears it");
+        assert_eq!(
+            ctl.model.borrow().frame(1).unwrap().rejected,
+            0,
+            "X again clears it"
+        );
         ctl.mark_stars(1, 3);
         settle(&app);
         assert_eq!(review::frame_stars(ctl.model.borrow().frame(1).unwrap()), 3);
@@ -5284,7 +5377,11 @@ mod tests {
         crate::screens::review::viewers_shown(&app);
         settle(&app);
         ctl.hotkey("step-frame", 1);
-        assert_eq!(ctl.current(), Some(1), "past the burst's end to the next card");
+        assert_eq!(
+            ctl.current(),
+            Some(1),
+            "past the burst's end to the next card"
+        );
         assert_eq!(
             app.global::<crate::LoupeState>().get_position(),
             "Frame 1 of 3 · burst 2 of 3",
@@ -5306,7 +5403,11 @@ mod tests {
         };
         pick("dupes");
         assert_eq!(app.global::<crate::StacksState>().get_count(), 1);
-        assert_eq!(ctl.model.borrow().row_ids, vec![2, 4], "a set of one is no duplicate");
+        assert_eq!(
+            ctl.model.borrow().row_ids,
+            vec![2, 4],
+            "a set of one is no duplicate"
+        );
         ctl.go_to(Some(4));
         ctl.hotkey("stack-keep", 0);
         let decided = |id: i64| {
@@ -5314,8 +5415,16 @@ mod tests {
             let frame = model.frame(id).unwrap();
             (frame.picked, frame.rejected)
         };
-        assert_eq!((decided(4), decided(2)), ((1, 0), (0, 1)), "one of the set is kept");
-        assert_eq!((decided(1), decided(5)), ((0, 0), (0, 0)), "their bursts are left alone");
+        assert_eq!(
+            (decided(4), decided(2)),
+            ((1, 0), (0, 1)),
+            "one of the set is kept"
+        );
+        assert_eq!(
+            (decided(1), decided(5)),
+            ((0, 0), (0, 0)),
+            "their bursts are left alone"
+        );
         pick("bursts");
         assert_eq!(app.global::<crate::StacksState>().get_count(), 3);
     }
@@ -5354,10 +5463,18 @@ mod tests {
         let wait = || i_slint_backend_testing::mock_elapsed_time(COUNT_AFTER * 2);
         wait();
         assert_eq!(top.get_reviewed(), " · Bursts reviewed: 0 of 3");
-        assert!(top.get_primary().starts_with("Identify "), "{}", top.get_primary());
+        assert!(
+            top.get_primary().starts_with("Identify "),
+            "{}",
+            top.get_primary()
+        );
 
         ctl.press(7, "keep");
-        assert_eq!(top.get_reviewed(), " · Bursts reviewed: 0 of 3", "a held key is not counted");
+        assert_eq!(
+            top.get_reviewed(),
+            " · Bursts reviewed: 0 of 3",
+            "a held key is not counted"
+        );
         wait();
         assert_eq!(top.get_reviewed(), " · Bursts reviewed: 1 of 3");
 
@@ -5373,7 +5490,11 @@ mod tests {
         // Another album brings its own numbers with it.
         ctl.switch_album(2, other, None);
         assert_eq!(top.get_reviewed(), " · Bursts reviewed: 0 of 1");
-        assert!(top.get_primary().starts_with("Identify "), "{}", top.get_primary());
+        assert!(
+            top.get_primary().starts_with("Identify "),
+            "{}",
+            top.get_primary()
+        );
     }
 
     /// The album with its first burst set aside by the engine: a subject it
@@ -5418,18 +5539,30 @@ mod tests {
         assert_eq!(ui.get_reject_text(), "Undo reject");
         ui.invoke_reject_clicked();
         assert!(!ctl.rejected(2), "the wall's card has it too");
-        assert_eq!(ui.get_reject_text(), "Reject", "the button takes the word it now has");
+        assert_eq!(
+            ui.get_reject_text(),
+            "Reject",
+            "the button takes the word it now has"
+        );
         assert_eq!(ctl.current(), Some(2), "the photo the button is for stays");
         assert_eq!(engine.marks().last().unwrap().0, 2, "the engine heard");
         ui.invoke_stars_picked(4);
         assert_eq!(ctl.model.borrow().frame(2).unwrap().manual_stars, Some(4));
         ui.invoke_clear_clicked();
         assert_eq!(ui.get_star_source(), "Measured");
-        assert_eq!(ctl.model.borrow().past.len(), 3, "each press is one undo step");
+        assert_eq!(
+            ctl.model.borrow().past.len(),
+            3,
+            "each press is one undo step"
+        );
         for _ in 0..3 {
             ctl.undo();
         }
-        assert_eq!(ui.get_reject_text(), "Undo reject", "and the pane follows them back");
+        assert_eq!(
+            ui.get_reject_text(),
+            "Undo reject",
+            "and the pane follows them back"
+        );
     }
 
     #[test]
@@ -5599,7 +5732,10 @@ mod tests {
         // hidden-page gate therefore sees the page already on Review.
         app.global::<AppState>().set_page("review".into());
         app.global::<Shell>().invoke_review_entered();
-        assert!(body.get_has_frame(), "entering Review republishes the strip");
+        assert!(
+            body.get_has_frame(),
+            "entering Review republishes the strip"
+        );
         assert_eq!(body.get_frame_name().as_str(), "IMG_0001.CR3");
     }
 
@@ -5627,7 +5763,8 @@ mod tests {
         cells.sort_by(|a, b| (a.0.y, a.0.x).partial_cmp(&(b.0.y, b.0.x)).unwrap());
         let (at, size) = cells[7];
         let position = LogicalPosition::new(at.x + size.width / 2.0, at.y + size.height / 3.0);
-        app.window().dispatch_event(WindowEvent::PointerMoved { position });
+        app.window()
+            .dispatch_event(WindowEvent::PointerMoved { position });
         for _ in 0..2 {
             app.window().dispatch_event(WindowEvent::PointerPressed {
                 position,
@@ -5639,7 +5776,11 @@ mod tests {
             });
         }
         assert_eq!(app.global::<Shell>().get_review_view().as_str(), "loupe");
-        assert_eq!(ctl.current(), Some(8), "the loupe opens on the frame that was double-clicked");
+        assert_eq!(
+            ctl.current(),
+            Some(8),
+            "the loupe opens on the frame that was double-clicked"
+        );
     }
 
     #[test]
@@ -5829,7 +5970,11 @@ mod tests {
         press("keep", 0);
         assert!((1..=3).all(kept) && !kept(4), "all three, and no other");
         assert_eq!(ctl.model.borrow().past.len(), 1, "as one step");
-        assert_eq!(ctl.model.borrow().picked, vec![1, 2, 3], "still picked for the next key");
+        assert_eq!(
+            ctl.model.borrow().picked,
+            vec![1, 2, 3],
+            "still picked for the next key"
+        );
         press("keep", 0);
         assert!(!(1..=3).any(kept));
         press("stars", 4);
@@ -5857,10 +6002,20 @@ mod tests {
             app.global::<Shell>().invoke_hotkey("cull".into(), 0);
         }
         ctl.go_to(Some(4));
-        app.global::<ReviewBodyState>().invoke_filter_picked("show".into(), "rejected".into());
-        assert_eq!(ctl.current(), Some(6), "the next one after it, not the first");
-        app.global::<ReviewBodyState>().invoke_filter_picked("show".into(), "all".into());
-        assert_eq!(ctl.current(), Some(6), "and it stays there when all are back");
+        app.global::<ReviewBodyState>()
+            .invoke_filter_picked("show".into(), "rejected".into());
+        assert_eq!(
+            ctl.current(),
+            Some(6),
+            "the next one after it, not the first"
+        );
+        app.global::<ReviewBodyState>()
+            .invoke_filter_picked("show".into(), "all".into());
+        assert_eq!(
+            ctl.current(),
+            Some(6),
+            "and it stays there when all are back"
+        );
     }
 
     /// Counts the reads an adoption snapshot is meant to replace: `jobs`,
@@ -5979,7 +6134,10 @@ mod tests {
         app.global::<AppState>().set_page("review".into());
         app.global::<Shell>().invoke_review_entered();
         assert_eq!(engine.counts().2, vec![1]);
-        assert_eq!(app.global::<ReviewBodyState>().get_frame_name(), "IMG_0001.CR3");
+        assert_eq!(
+            app.global::<ReviewBodyState>().get_frame_name(),
+            "IMG_0001.CR3"
+        );
     }
 
     #[test]
@@ -6029,5 +6187,4 @@ mod tests {
             "jobs, bootstrap and the first album, once each"
         );
     }
-
 }

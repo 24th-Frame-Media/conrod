@@ -167,9 +167,7 @@ impl StageControl {
     /// false when the run was stopped while parked.
     pub fn park(&self, stage: &str, stop: &AtomicBool) -> bool {
         let mut inner = lock(&self.inner);
-        while inner.holds(stage)
-            && !inner.skipped.contains(stage)
-            && !stop.load(Ordering::Relaxed)
+        while inner.holds(stage) && !inner.skipped.contains(stage) && !stop.load(Ordering::Relaxed)
         {
             inner = self
                 .wake

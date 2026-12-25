@@ -1450,7 +1450,11 @@ mod canon_af_tests {
         preview.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0, 1]);
         preview.extend_from_slice(&boxed(
             b"PRVW",
-            &[&[0, 0, 0, 0, 0, 1, 6, 84, 4, 56, 0, 1, 0, 0, 0, 9][..], &small].concat(),
+            &[
+                &[0, 0, 0, 0, 0, 1, 6, 84, 4, 56, 0, 1, 0, 0, 0, 9][..],
+                &small,
+            ]
+            .concat(),
         ));
         let cr3 = [
             boxed(b"ftyp", b"crx "),

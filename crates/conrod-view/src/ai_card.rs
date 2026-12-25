@@ -2073,13 +2073,24 @@ pub fn local_judge_enabled(settings: &Settings) -> bool {
     let mut local = arr_services(settings, "moments_services")
         .into_iter()
         .filter(|service| {
-            let provider = service.get("provider").and_then(Value::as_str).unwrap_or("");
+            let provider = service
+                .get("provider")
+                .and_then(Value::as_str)
+                .unwrap_or("");
             matches!(provider.to_lowercase().as_str(), "in_process" | "local")
         })
-        .map(|service| service.get("enabled").and_then(Value::as_bool).unwrap_or(true))
+        .map(|service| {
+            service
+                .get("enabled")
+                .and_then(Value::as_bool)
+                .unwrap_or(true)
+        })
         .peekable();
     if local.peek().is_none() {
-        return settings.get("use_decider").and_then(Value::as_bool).unwrap_or(false);
+        return settings
+            .get("use_decider")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
     }
     local.any(|enabled| enabled)
 }
@@ -4102,7 +4113,9 @@ mod tests {
         // No entry of its own in the list: the Decider's switch says it.
         for on in [true, false] {
             assert_eq!(
-                local_judge_enabled(&settings(json!({ "use_decider": on, "moments_services": [] }))),
+                local_judge_enabled(&settings(
+                    json!({ "use_decider": on, "moments_services": [] })
+                )),
                 on
             );
         }

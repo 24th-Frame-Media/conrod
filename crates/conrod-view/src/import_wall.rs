@@ -58,7 +58,8 @@ pub fn folder_list(wall: &Wall, root: &Path, places: &[Place]) -> Vec<ListLine> 
         lines.extend((0..own.take().unwrap_or(0)).map(ListLine::Folder));
     };
     let path = |at: usize| Path::new(&places[at].path);
-    let known = |at: &usize| wall.branches.len() > 1 && path(*at) != root && path(*at).starts_with(root);
+    let known =
+        |at: &usize| wall.branches.len() > 1 && path(*at) != root && path(*at).starts_with(root);
     let mut lines = Vec::new();
     let all: Vec<usize> = (0..places.len()).filter(|at| !known(at)).collect();
     for beside in all.chunk_by(|a, b| places[*a].within == places[*b].within) {
@@ -260,7 +261,10 @@ impl Wall {
     }
 
     fn of(&self, mark: Mark) -> usize {
-        self.photos.iter().filter(|photo| photo.mark == mark).count()
+        self.photos
+            .iter()
+            .filter(|photo| photo.mark == mark)
+            .count()
     }
 
     /// The photos the import takes.
@@ -523,7 +527,10 @@ mod tests {
     fn the_wall_has_only_the_tiles_on_screen_and_a_line_round_them() {
         let plan = Plan::new(1000.0, 200.0);
         assert_eq!(plan.columns, 4);
-        assert_eq!((plan.width, plan.picture, plan.height), (236.0, 147.0, 183.0));
+        assert_eq!(
+            (plan.width, plan.picture, plan.height),
+            (236.0, 147.0, 183.0)
+        );
         assert_eq!(plan.place(0), (16.0, 16.0));
         assert_eq!(plan.place(5), (16.0 + 244.0, 16.0 + 191.0));
         // 9,000 photos are 2,250 lines; a screen of 600 draws six of them.
@@ -573,13 +580,29 @@ mod tests {
         // The day has three folders inside it.
         assert_eq!(
             list(&day(), saturday, &places),
-            [raw(), At(0), Folder(0), Folder(1), Folder(2), Folder(3), photos(), At(2)]
+            [
+                raw(),
+                At(0),
+                Folder(0),
+                Folder(1),
+                Folder(2),
+                Folder(3),
+                photos(),
+                At(2)
+            ]
         );
         // One beside them that is no place itself, an album say, stands by name.
         for (chosen, at) in [("monday", 2), ("sunday", 3), ("april", 1)] {
             let mut lines = vec![raw(), At(0), At(1), photos(), At(2)];
             lines.splice(at..at, (0..4).map(Folder));
-            assert_eq!(list(&day(), &format!("/mnt/hdd/Bathurst/01_RAW/{chosen}"), &places), lines);
+            assert_eq!(
+                list(
+                    &day(),
+                    &format!("/mnt/hdd/Bathurst/01_RAW/{chosen}"),
+                    &places
+                ),
+                lines
+            );
         }
         // A folder from anywhere else comes first, and with it what is inside it.
         assert_eq!(
@@ -700,7 +723,9 @@ mod tests {
         wall.toggle(2, false);
         wall.toggle(0, true);
         assert_eq!(
-            (0..6).map(|row| wall.tile(row).unwrap().mark).collect::<Vec<_>>(),
+            (0..6)
+                .map(|row| wall.tile(row).unwrap().mark)
+                .collect::<Vec<_>>(),
             [Mark::On, Mark::On, Mark::On, Mark::Off, Mark::Off, Mark::On]
         );
         assert_eq!(wall.shown_ticks(), (6, 4));
@@ -723,7 +748,11 @@ mod tests {
         assert_eq!(wall.tile(0).unwrap().mark, Mark::Known);
         assert_eq!((wall.ticked(), wall.fresh(), wall.known()), (0, 1, 2));
         assert_eq!(wall.in_folder(), (3, 2));
-        assert_eq!(wall.left_out(), ["2.CR3"], "a known one needs no leaving out");
+        assert_eq!(
+            wall.left_out(),
+            ["2.CR3"],
+            "a known one needs no leaving out"
+        );
         // With nothing new, what is there is shown.
         let known = Wall::new("Day", vec![folder("", &["1.CR3*"])]);
         assert!(!known.new_only());

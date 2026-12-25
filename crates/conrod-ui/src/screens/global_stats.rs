@@ -148,7 +148,8 @@ fn fill(app: &App, stats: &GlobalStats) {
         complete_note(stats)
     };
     let lede = lede(&albums(stats.albums.unwrap_or(0)), &shoot);
-    app.global::<GlobalStatsState>().set_stats(view(&lede, &note, tiles, &shoot));
+    app.global::<GlobalStatsState>()
+        .set_stats(view(&lede, &note, tiles, &shoot));
 }
 
 #[cfg(test)]
@@ -179,7 +180,10 @@ mod tests {
         let reply = mock().call("global_stats", json!({})).unwrap();
         let app = page(&serde_json::from_value(reply).unwrap());
         let stats = app.global::<GlobalStatsState>().get_stats();
-        assert_eq!(stats.lede, "4 albums", "two cameras, so neither is named up here");
+        assert_eq!(
+            stats.lede, "4 albums",
+            "two cameras, so neither is named up here"
+        );
         let figures: Vec<(String, String)> = stats
             .tiles
             .iter()
@@ -190,7 +194,10 @@ mod tests {
         assert_eq!(figures[3], ("Keepers".into(), "353".into()));
         assert_eq!(stats.sharpness.row_count(), 3);
         assert!(stats.pairs.row_count() >= 3, "the lists stand in pairs");
-        let first = stats.pairs.row_data(0).and_then(|pair| pair.lists.row_data(0));
+        let first = stats
+            .pairs
+            .row_data(0)
+            .and_then(|pair| pair.lists.row_data(0));
         assert_eq!(first.map(|list| list.title), Some("Cameras".into()));
         for label in ["Close", "Library statistics", "Sharpness"] {
             assert!(
@@ -213,9 +220,15 @@ mod tests {
             ..GlobalStats::default()
         });
         let stats = app.global::<GlobalStatsState>().get_stats();
-        assert!(stats.note.starts_with("Lenses and settings are not counted yet"));
+        assert!(stats
+            .note
+            .starts_with("Lenses and settings are not counted yet"));
         assert_eq!(stats.pairs.row_count(), 0);
-        assert_eq!(stats.sharpness.row_count(), 2, "sharpness needs no shot data");
+        assert_eq!(
+            stats.sharpness.row_count(),
+            2,
+            "sharpness needs no shot data"
+        );
     }
 
     #[test]
@@ -233,7 +246,10 @@ mod tests {
         let ctl = install(&app);
         attach(&ctl, mock());
         let state = app.global::<GlobalStatsState>();
-        assert!(!state.get_loading(), "a closed sheet reads nothing on attach");
+        assert!(
+            !state.get_loading(),
+            "a closed sheet reads nothing on attach"
+        );
 
         app.global::<Shell>().set_sheet_global_stats(true);
         ctl.load();

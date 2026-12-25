@@ -16,17 +16,17 @@ use serde_json::{json, Map, Value};
 use slint::{ComponentHandle, ModelRc, VecModel};
 
 use conrod_view::job_state::{JobState, JobStatus};
+use conrod_view::progress_words::drive_note;
 use conrod_view::scan_page::{
     crew, device_words, found_rows, model_words, off_words, pace_words, skip_words, step_actions,
     step_purpose, step_rows, step_workers, suggestion, worker_rows, workers_note, workers_set,
     StepActions, StepState, WorkerRow,
 };
 use conrod_view::scan_wall::{kind_of, Kind};
-use conrod_view::progress_words::drive_note;
 use conrod_view::types::{Job, PipelineStage, ScanProgress, WorkerLimits};
 
-use super::scan::{installed, send};
 use super::pictures::{Pic, Pictures};
+use super::scan::{installed, send};
 use crate::bridge::exec::Exec;
 use crate::models::write_rows;
 use crate::{App, ScanFigure, ScanNext, ScanRailState, ScanStep, ScanWorker};
@@ -221,7 +221,14 @@ impl Rail {
         state.set_model(model_words(&stage.model).into());
         state.set_device(device_words(&stage.device).into());
         // The step's own line says how fast it goes while there is one.
-        state.set_pace(if paced { String::new() } else { pace_words(stage.rate_per_s) }.into());
+        state.set_pace(
+            if paced {
+                String::new()
+            } else {
+                pace_words(stage.rate_per_s)
+            }
+            .into(),
+        );
 
         let actions = self.actions(id, step_actions(id, progress, album));
         state.set_can_pause(actions.pause);
@@ -372,7 +379,9 @@ impl Rail {
             return;
         };
         self.changed.borrow_mut().insert(setting);
-        let patch: Map<String, Value> = [(setting.to_string(), json!(workers))].into_iter().collect();
+        let patch: Map<String, Value> = [(setting.to_string(), json!(workers))]
+            .into_iter()
+            .collect();
         send(
             app,
             &self.exec,
@@ -394,7 +403,10 @@ impl Rail {
         let Some(exec) = exec.as_ref() else { return };
         exec.call(app, "worker_limits", json!({}), |app, reply| {
             let Some(page) = installed() else { return };
-            if let Some(limits) = reply.ok().and_then(|reply| serde_json::from_value(reply).ok()) {
+            if let Some(limits) = reply
+                .ok()
+                .and_then(|reply| serde_json::from_value(reply).ok())
+            {
                 *page.rail.limits.borrow_mut() = Some(limits);
                 super::scan::refresh(app);
             }
@@ -446,7 +458,10 @@ mod tests {
         assert_eq!(rail.get_picked(), "identify:ocr");
         assert_eq!(rail.get_purpose(), "Reads the race numbers and plates.");
         assert_eq!(wall.get_only(), "Only numbers");
-        assert!(at(&app, "Spotting moments").unwrap().0.y > below.y, "it opens in place");
+        assert!(
+            at(&app, "Spotting moments").unwrap().0.y > below.y,
+            "it opens in place"
+        );
 
         click(&app, "Show everything");
         assert_eq!((rail.get_picked(), wall.get_only()), ("".into(), "".into()));
@@ -480,7 +495,8 @@ mod tests {
         working.status = Some("done".into());
         follow(&app, progress);
         mock_elapsed_time(std::time::Duration::from_millis(160));
-        app.window().dispatch_event(slint::platform::WindowEvent::PointerExited);
+        app.window()
+            .dispatch_event(slint::platform::WindowEvent::PointerExited);
         assert!(lit(&app) > 0.25, "{}", lit(&app));
         mock_elapsed_time(std::time::Duration::from_secs(3));
         assert!(lit(&app) < 0.01, "{}", lit(&app));
@@ -494,7 +510,10 @@ mod tests {
         progress.pipeline.stages[5].status = Some("skipped".into());
         follow(&app, progress);
         let mut wakefield = album(3, "Wakefield", "scanning", 60, 0);
-        for (stage, why) in [("identify:decision", "lanes"), ("identify:vision", "no_service")] {
+        for (stage, why) in [
+            ("identify:decision", "lanes"),
+            ("identify:vision", "no_service"),
+        ] {
             wakefield.identify_off.push(stage.into());
             wakefield.identify_why.insert(stage.into(), why.into());
         }
@@ -544,7 +563,9 @@ mod tests {
         );
 
         click(&app, "Skip…");
-        assert!(rail.get_skip_words().starts_with("Numbers and plates are not read."));
+        assert!(rail
+            .get_skip_words()
+            .starts_with("Numbers and plates are not read."));
         assert!(engine.all("stage_skip").is_empty(), "it asks first");
         click(&app, "Keep it");
         assert!(!rail.get_asking());
@@ -579,7 +600,10 @@ mod tests {
         assert_eq!(rail.get_workers(), 2);
         assert_eq!(rail.get_workers_note(), "", "nothing was changed");
         click(&app, "More workers");
-        assert_eq!(engine.sent("save_settings"), json!({ "analysis_workers": 3 }));
+        assert_eq!(
+            engine.sent("save_settings"),
+            json!({ "analysis_workers": 3 })
+        );
         assert_eq!((rail.get_workers(), rail.get_more_ok()), (3, false));
         assert_eq!(
             rail.get_workers_note(),
@@ -593,19 +617,26 @@ mod tests {
     fn a_worker_says_what_it_has_in_hand() {
         let (app, _) = page(None, 1700.0);
         let mut progress = run();
-        progress.pipeline.workers.push(conrod_view::types::PipelineWorker {
-            stage: "detect".into(),
-            worker_index: 1,
-            state: "idle".into(),
-            ..Default::default()
-        });
+        progress
+            .pipeline
+            .workers
+            .push(conrod_view::types::PipelineWorker {
+                stage: "detect".into(),
+                worker_index: 1,
+                state: "idle".into(),
+                ..Default::default()
+            });
         follow(&app, progress.clone());
         click(&app, "Finding subjects");
         let lanes = app.global::<ScanRailState>().get_lanes();
         assert_eq!(lanes.row_count(), 2);
         let first = lanes.row_data(0).unwrap();
         assert_eq!(
-            (first.words.as_str(), first.file.as_str(), first.time.as_str()),
+            (
+                first.words.as_str(),
+                first.file.as_str(),
+                first.time.as_str()
+            ),
             ("Finding subjects", "DSC_36.NEF", "4.2 s")
         );
         assert_eq!(lanes.row_data(1).unwrap().words, "Ready");
@@ -625,7 +656,10 @@ mod tests {
             row.map(|row| row.value.to_string())
         };
         let words = |text: &str| Some(text.to_string());
-        assert_eq!((value("Vehicles"), value("People")), (words("41"), words("0")));
+        assert_eq!(
+            (value("Vehicles"), value("People")),
+            (words("41"), words("0"))
+        );
         assert_eq!(value("Bursts"), None, "nothing was grouped yet");
     }
 
@@ -642,7 +676,11 @@ mod tests {
         look(&app);
         let queue = app.global::<ScanRailState>().get_queue();
         let names: Vec<String> = queue.iter().map(|next| next.label.to_string()).collect();
-        assert_eq!(names, ["Phillip Island", "Eastern Creek"], "in the line's order");
+        assert_eq!(
+            names,
+            ["Phillip Island", "Eastern Creek"],
+            "in the line's order"
+        );
         click(&app, "Remove Phillip Island from the line");
         assert_eq!(engine.sent("unqueue"), json!({ "jobId": 4 }));
     }

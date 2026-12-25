@@ -17,7 +17,9 @@ use std::time::Duration;
 
 use conrod_view::engine_text::engine_text_str;
 use conrod_view::i18n::{fmt_number, t, tn};
-use conrod_view::identified::{action, in_place, lede, readings, ticked_line, view_labels, Reading};
+use conrod_view::identified::{
+    action, in_place, lede, readings, ticked_line, view_labels, Reading,
+};
 use conrod_view::job_state::JobStatus;
 use conrod_view::types::Identified;
 use serde_json::json;
@@ -93,18 +95,15 @@ pub fn install(app: &App) -> Rc<IdentificationsCtl> {
         again: slint::Timer::default(),
     });
     INSTALLED.with(|slot| *slot.borrow_mut() = Some(ctl.clone()));
-    app.global::<IdentificationsState>().set_cards(ModelRc::from(ctl.cards.clone()));
+    app.global::<IdentificationsState>()
+        .set_cards(ModelRc::from(ctl.cards.clone()));
     IdentificationsCtl::wire(&ctl);
     ctl
 }
 
 /// Attach the running engine and the album it speaks of. A sheet that is
 /// already up (the `--sheet identifications` demo) reads now.
-pub fn attach(
-    ctl: &Rc<IdentificationsCtl>,
-    engine: Arc<dyn EngineApi>,
-    adopt: Option<&Adoption>,
-) {
+pub fn attach(ctl: &Rc<IdentificationsCtl>, engine: Arc<dyn EngineApi>, adopt: Option<&Adoption>) {
     let Some(app) = ctl.app.upgrade() else {
         return;
     };
@@ -159,7 +158,10 @@ pub(super) fn accepted(app: &App, album: i64, ids: Vec<i64>) {
         let taken = ids.clone();
         ctl.ask(
             app,
-            move |api| api.bulk_edit(&taken, json!({ "reviewed": false })).map(|_| ()),
+            move |api| {
+                api.bulk_edit(&taken, json!({ "reviewed": false }))
+                    .map(|_| ())
+            },
             move |app, ctl, ()| {
                 review::read_again();
                 ctl.mark(app, album, &ids, false);
@@ -188,7 +190,9 @@ impl IdentificationsCtl {
         on!(on_dismissed, |sheet| sheet.dismissed());
         on!(on_view_picked, |sheet, view| sheet.pick_view(&view));
         on!(on_looked, |sheet, first, fits| {
-            sheet.view.set((first.max(0) as usize, fits.max(0) as usize));
+            sheet
+                .view
+                .set((first.max(0) as usize, fits.max(0) as usize));
             sheet.look();
         });
         on!(on_ticked, |sheet, row| sheet.tick(row));
@@ -293,7 +297,12 @@ impl IdentificationsCtl {
                 Ok(readings(&found.rows))
             },
             land,
-            move |app| land(app, Err(anyhow::anyhow!("the engine failed on this command"))),
+            move |app| {
+                land(
+                    app,
+                    Err(anyhow::anyhow!("the engine failed on this command")),
+                )
+            },
         );
     }
 
@@ -384,10 +393,15 @@ impl IdentificationsCtl {
         let state = app.global::<IdentificationsState>();
         let readings = self.readings.borrow();
         let open = readings.iter().filter(|reading| !reading.accepted).count();
-        let on = readings.iter().filter(|reading| self.ticked(reading)).count();
+        let on = readings
+            .iter()
+            .filter(|reading| self.ticked(reading))
+            .count();
         state.set_lede(lede(&self.album.borrow(), readings.len(), self.at_work(app)).into());
         let labels = view_labels(open, readings.len());
-        state.set_view_labels(review_sheets::model(labels.into_iter().map(Into::into).collect()));
+        state.set_view_labels(review_sheets::model(
+            labels.into_iter().map(Into::into).collect(),
+        ));
         state.set_line(ticked_line(on, open).into());
         state.set_can_tick(open > 0);
         state.set_all_ticked(open > 0 && on == open);
@@ -432,13 +446,17 @@ impl IdentificationsCtl {
             let open = || readings.iter().filter(|reading| !reading.accepted);
             let on = !open().all(|reading| self.ticked(reading));
             let ids: Vec<i64> = open().map(|reading| reading.id).collect();
-            self.by_hand.borrow_mut().extend(ids.into_iter().map(|id| (id, on)));
+            self.by_hand
+                .borrow_mut()
+                .extend(ids.into_iter().map(|id| (id, on)));
         }
         self.show(&app);
     }
 
     fn reading_at(&self, row: i32) -> Option<usize> {
-        usize::try_from(row).ok().and_then(|row| self.shown.borrow().get(row).copied())
+        usize::try_from(row)
+            .ok()
+            .and_then(|row| self.shown.borrow().get(row).copied())
     }
 
     /// Go to a subject's photo, with the subject open in the inspector.
@@ -484,7 +502,12 @@ impl IdentificationsCtl {
         if self.job.get() != album {
             return;
         }
-        if self.readings.borrow().iter().all(|reading| reading.accepted) {
+        if self
+            .readings
+            .borrow()
+            .iter()
+            .all(|reading| reading.accepted)
+        {
             close(app);
         } else {
             app.global::<IdentificationsState>().set_wall_y(0.0);
@@ -548,8 +571,12 @@ impl IdentificationsCtl {
 /// What a card shows: the subject's close-up, or its photo where there is none.
 fn pics(reading: &Reading) -> Vec<(Pic, PathBuf)> {
     let crop = (!reading.crop.is_empty()).then(|| (Pic::Crop(reading.id), reading.crop.as_str()));
-    let photo = (!reading.thumb.is_empty()).then(|| (Pic::Photo(reading.photo), reading.thumb.as_str()));
-    crop.into_iter().chain(photo).map(|(pic, file)| (pic, PathBuf::from(file))).collect()
+    let photo =
+        (!reading.thumb.is_empty()).then(|| (Pic::Photo(reading.photo), reading.thumb.as_str()));
+    crop.into_iter()
+        .chain(photo)
+        .map(|(pic, file)| (pic, PathBuf::from(file)))
+        .collect()
 }
 
 #[cfg(test)]
@@ -571,22 +598,30 @@ mod tests {
         let found =
             i_slint_backend_testing::ElementHandle::find_by_accessible_label(app, label).next()?;
         let (place, size) = (found.absolute_position(), found.size());
-        Some(LogicalPosition::new(place.x + size.width / 2.0, place.y + size.height / 2.0))
+        Some(LogicalPosition::new(
+            place.x + size.width / 2.0,
+            place.y + size.height / 2.0,
+        ))
     }
 
     fn click(app: &App, label: &str) {
         let position = at(app, label).unwrap_or_else(|| panic!("no control named {label}"));
         let button = PointerEventButton::Left;
-        app.window().dispatch_event(WindowEvent::PointerMoved { position });
-        app.window().dispatch_event(WindowEvent::PointerPressed { position, button });
-        app.window().dispatch_event(WindowEvent::PointerReleased { position, button });
+        app.window()
+            .dispatch_event(WindowEvent::PointerMoved { position });
+        app.window()
+            .dispatch_event(WindowEvent::PointerPressed { position, button });
+        app.window()
+            .dispatch_event(WindowEvent::PointerReleased { position, button });
         settle(app);
     }
 
     fn press(app: &App, key: impl Into<SharedString>) {
         let text: SharedString = key.into();
-        app.window().dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
-        app.window().dispatch_event(WindowEvent::KeyReleased { text });
+        app.window()
+            .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+        app.window()
+            .dispatch_event(WindowEvent::KeyReleased { text });
         settle(app);
     }
 
@@ -600,7 +635,8 @@ mod tests {
     /// event loop a reply lands only where a test hands it in.
     fn sheet() -> (App, Rc<IdentificationsCtl>, Arc<dyn EngineApi>) {
         let app = window();
-        app.window().set_size(slint::LogicalSize::new(1440.0, 1000.0));
+        app.window()
+            .set_size(slint::LogicalSize::new(1440.0, 1000.0));
         app.global::<crate::AppState>().set_page("review".into());
         crate::wire_notes(&app);
         let engine: Arc<dyn EngineApi> = crate::bridge::mock::Mock::new(None, "review");
@@ -620,7 +656,10 @@ mod tests {
     }
 
     fn cards(app: &App) -> Vec<ReadingCard> {
-        app.global::<IdentificationsState>().get_cards().iter().collect()
+        app.global::<IdentificationsState>()
+            .get_cards()
+            .iter()
+            .collect()
     }
 
     #[test]
@@ -629,8 +668,12 @@ mod tests {
         let state = app.global::<IdentificationsState>();
         let cards = cards(&app);
         assert_eq!(cards.len(), 48);
-        assert!(cards[..8].iter().all(|card| !card.ticked && card.doubt != "" && card.sure == "55%"));
-        assert!(cards[8..].iter().all(|card| card.ticked && card.doubt == ""));
+        assert!(cards[..8]
+            .iter()
+            .all(|card| !card.ticked && card.doubt != "" && card.sure == "55%"));
+        assert!(cards[8..]
+            .iter()
+            .all(|card| card.ticked && card.doubt == ""));
         assert_eq!(state.get_lede(), "Challenge Bathurst · 48 subjects read");
         assert_eq!(state.get_line(), "40 of 48 selected");
         assert!(state.get_some_ticked() && !state.get_all_ticked());
@@ -666,7 +709,11 @@ mod tests {
         let state = app.global::<IdentificationsState>();
         assert_eq!(state.get_cursor(), -1);
         press(&app, Key::RightArrow);
-        assert_eq!(state.get_cursor(), 0, "the first key only shows where they are");
+        assert_eq!(
+            state.get_cursor(),
+            0,
+            "the first key only shows where they are"
+        );
         press(&app, Key::RightArrow);
         press(&app, " ");
         assert!(cards(&app)[1].ticked && !cards(&app)[0].ticked);
@@ -689,12 +736,16 @@ mod tests {
     #[test]
     fn only_the_cards_in_view_are_built() {
         let (app, _ctl, _engine) = sheet();
-        let some = i_slint_backend_testing::ElementHandle::find_by_element_type_name(&app, "Card").count();
+        let some =
+            i_slint_backend_testing::ElementHandle::find_by_element_type_name(&app, "Card").count();
         assert!(some >= 8 && some < 48, "{some} of them");
         let all = cards(&app);
         app.global::<IdentificationsState>().set_wall_y(-900.0);
         settle(&app);
-        assert!(at(&app, &all[0].name).is_none() || all[20..30].iter().any(|card| card.name == all[0].name));
+        assert!(
+            at(&app, &all[0].name).is_none()
+                || all[20..30].iter().any(|card| card.name == all[0].name)
+        );
         assert!(at(&app, &all[24].name).is_some());
     }
 
@@ -704,7 +755,11 @@ mod tests {
         let state = app.global::<IdentificationsState>();
         let ticked: Vec<i64> = {
             let readings = ctl.readings.borrow();
-            readings.iter().filter(|one| ctl.ticked(one)).map(|one| one.id).collect()
+            readings
+                .iter()
+                .filter(|one| ctl.ticked(one))
+                .map(|one| one.id)
+                .collect()
         };
         assert_eq!(ticked.len(), 40);
         state.invoke_accepted();
@@ -713,12 +768,18 @@ mod tests {
         accept(&Api::new(engine.clone()), 1, &ticked).expect("the mock accepts");
         ctl.took(&app, 1, ticked.clone());
         settle(&app);
-        assert!(app.global::<Shell>().get_sheet_identifications(), "eight are left");
+        assert!(
+            app.global::<Shell>().get_sheet_identifications(),
+            "eight are left"
+        );
         assert_eq!(cards(&app).len(), 8);
         assert_eq!(state.get_line(), "0 of 8 selected");
         assert!(at(&app, "To check 8").is_some());
         let note = app.global::<Shell>().get_toasts().iter().last().unwrap();
-        assert_eq!((note.text.as_str(), note.action.as_str()), ("40 subjects accepted", "Undo"));
+        assert_eq!(
+            (note.text.as_str(), note.action.as_str()),
+            ("40 subjects accepted", "Undo")
+        );
         // The engine says the same.
         ctl.landed(&app, said(&engine));
         assert_eq!(cards(&app).len(), 8);
@@ -732,7 +793,11 @@ mod tests {
 
         // With the last ones the sheet has done its work.
         click(&app, "Select all");
-        let rest: Vec<i64> = cards(&app).iter().filter(|card| card.ticked).map(|card| card.id.into()).collect();
+        let rest: Vec<i64> = cards(&app)
+            .iter()
+            .filter(|card| card.ticked)
+            .map(|card| card.id.into())
+            .collect();
         assert_eq!(rest.len(), 8);
         ctl.took(&app, 1, rest);
         assert!(!app.global::<Shell>().get_sheet_identifications());
@@ -762,11 +827,22 @@ mod tests {
         for reading in &mut now {
             reading.confidence = 0.95;
         }
-        now.insert(0, Reading { id: 9, name: "#9 Mazda RX-7".into(), confidence: 0.2, ..Reading::default() });
+        now.insert(
+            0,
+            Reading {
+                id: 9,
+                name: "#9 Mazda RX-7".into(),
+                confidence: 0.2,
+                ..Reading::default()
+            },
+        );
         ctl.landed(&app, Ok(now));
         let cards = cards(&app);
         assert_eq!((cards[0].id, cards[0].ticked), (first, true));
-        assert_eq!(cards[48].name, "#9 Mazda RX-7", "at the end, where it moves nothing");
+        assert_eq!(
+            cards[48].name, "#9 Mazda RX-7",
+            "at the end, where it moves nothing"
+        );
 
         // Another album is another wall.
         close(&app);
@@ -786,7 +862,12 @@ mod tests {
         // The search leaves none of the photos on the wall behind the sheet.
         let top = app.global::<crate::ReviewTopState>();
         top.set_search("nothing is called this".into());
-        top.invoke_filters_changed("nothing is called this".into(), "off".into(), "frame".into(), 200);
+        top.invoke_filters_changed(
+            "nothing is called this".into(),
+            "off".into(),
+            "frame".into(),
+            200,
+        );
         let (photo, subject) = {
             let readings = ctl.readings.borrow();
             (readings[3].photo, readings[3].id)
@@ -801,7 +882,13 @@ mod tests {
         let subjects = app.global::<DetectionsState>();
         assert_eq!(i64::from(subjects.get_selected()), subject);
         assert!(subjects.get_drawer_open());
-        assert!(subjects.get_rows().iter().any(|row| i64::from(row.id) == subject), "of photo {photo}");
+        assert!(
+            subjects
+                .get_rows()
+                .iter()
+                .any(|row| i64::from(row.id) == subject),
+            "of photo {photo}"
+        );
     }
 
     #[test]
@@ -836,6 +923,9 @@ mod tests {
         ctl.landed(&app, Err(anyhow::anyhow!("The disk is gone")));
         assert!(!app.global::<IdentificationsState>().get_reading());
         assert!(at(&app, "What was read could not be loaded").is_some());
-        assert_eq!(app.global::<IdentificationsState>().get_empty_text(), "The disk is gone");
+        assert_eq!(
+            app.global::<IdentificationsState>().get_empty_text(),
+            "The disk is gone"
+        );
     }
 }

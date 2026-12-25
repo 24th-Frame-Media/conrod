@@ -97,9 +97,7 @@ pub fn frame_excluded(frame: &ReviewFrame, detections: &[ReviewDetection]) -> bo
 /// an exclusion no hand pick or star overrides.
 pub fn frame_rejected(frame: &ReviewFrame, detections: &[ReviewDetection]) -> bool {
     frame.rejected != 0
-        || (frame.picked == 0
-            && frame.manual_stars.is_none()
-            && frame_excluded(frame, detections))
+        || (frame.picked == 0 && frame.manual_stars.is_none() && frame_excluded(frame, detections))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -127,7 +125,9 @@ pub fn verdicts(
         .map(|frame| {
             let own = subjects.get(&frame.id).map_or(&[][..], Vec::as_slice);
             let suggested = (frame.burst_pick.unwrap_or(0) != 0
-                || own.iter().any(|subject| subject.burst_pick.unwrap_or(0) != 0))
+                || own
+                    .iter()
+                    .any(|subject| subject.burst_pick.unwrap_or(0) != 0))
                 && !frame.burst_key.is_some_and(|key| by_hand.contains(&key));
             if frame_rejected(frame, own) {
                 Verdict::Rejected
@@ -222,7 +222,10 @@ mod tests {
             lib.sql(&format!("UPDATE images SET {frame} WHERE id=?"), [image]);
             if let Some(subject) = subject {
                 let detection = lib.detection(image, "vehicle", 0.9);
-                lib.sql(&format!("UPDATE detections SET {subject} WHERE id=?"), [detection]);
+                lib.sql(
+                    &format!("UPDATE detections SET {subject} WHERE id=?"),
+                    [detection],
+                );
             }
             wanted.push((image, verdict));
             image
@@ -233,28 +236,76 @@ mod tests {
         add("plain.jpg", "rating=0.9", CLEAN, Undecided);
         add("bare.jpg", "burst_pick=1", None, Keeper);
         add("pick.jpg", "burst_pick=1", CLEAN, Keeper);
-        add("subject-pick.jpg", "rating=0.9", Some("burst_pick=1"), Keeper);
+        add(
+            "subject-pick.jpg",
+            "rating=0.9",
+            Some("burst_pick=1"),
+            Keeper,
+        );
         add("hand.jpg", "picked=1", CULLED, Keeper);
-        add("hand-reject.jpg", "rejected=1,burst_pick=1,stars=5", CLEAN, Rejected);
+        add(
+            "hand-reject.jpg",
+            "rejected=1,burst_pick=1,stars=5",
+            CLEAN,
+            Rejected,
+        );
         add("culled.jpg", "burst_pick=1", CULLED, Rejected);
         add("culled-starred.jpg", "burst_pick=1,stars=4", CULLED, Keeper);
-        add("subject-starred.jpg", "burst_pick=1", Some("cull_reason='blurred',stars=4"), Keeper);
-        add("culled-focus.jpg", "burst_pick=1,af_sharpness=0.9", CULLED, Keeper);
-        add("bystander.jpg", "burst_pick=1", Some("bystander=1"), Rejected);
-        add("subject-reject.jpg", "burst_pick=1", Some("rejected=1"), Rejected);
+        add(
+            "subject-starred.jpg",
+            "burst_pick=1",
+            Some("cull_reason='blurred',stars=4"),
+            Keeper,
+        );
+        add(
+            "culled-focus.jpg",
+            "burst_pick=1,af_sharpness=0.9",
+            CULLED,
+            Keeper,
+        );
+        add(
+            "bystander.jpg",
+            "burst_pick=1",
+            Some("bystander=1"),
+            Rejected,
+        );
+        add(
+            "subject-reject.jpg",
+            "burst_pick=1",
+            Some("rejected=1"),
+            Rejected,
+        );
         add("flaw.jpg", "burst_pick=1,flaw='blurred'", CLEAN, Rejected);
         add("fence.jpg", "burst_pick=1,flaw='obstructed'", CLEAN, Keeper);
-        add("bracket.jpg", "burst_pick=1,flaw='overexposed',set_id=3", CLEAN, Keeper);
-        add("bracket-soft.jpg", "burst_pick=1,flaw='blurred',set_id=3", CLEAN, Rejected);
+        add(
+            "bracket.jpg",
+            "burst_pick=1,flaw='overexposed',set_id=3",
+            CLEAN,
+            Keeper,
+        );
+        add(
+            "bracket-soft.jpg",
+            "burst_pick=1,flaw='blurred',set_id=3",
+            CLEAN,
+            Rejected,
+        );
         let face = add("face.jpg", "burst_pick=1", CULLED, Rejected);
         lib.detection(face, "face", 0.9);
         // A burst with a hand pick keeps that and not the engine's.
         add("burst-hand.jpg", "burst_key=7,picked=1", CLEAN, Keeper);
-        add("burst-pick.jpg", "burst_key=7,burst_pick=1", CLEAN, Undecided);
+        add(
+            "burst-pick.jpg",
+            "burst_key=7,burst_pick=1",
+            CLEAN,
+            Undecided,
+        );
 
         let payload = review_payload_typed(&lib.db(), lib.job).unwrap();
-        let names: HashMap<i64, String> =
-            payload.frames.iter().map(|f| (f.id, f.path.clone())).collect();
+        let names: HashMap<i64, String> = payload
+            .frames
+            .iter()
+            .map(|f| (f.id, f.path.clone()))
+            .collect();
         let found: HashMap<i64, Verdict> = payload
             .frames
             .iter()
@@ -264,9 +315,16 @@ mod tests {
         for (image, verdict) in wanted {
             assert_eq!(found[&image], verdict, "{}", names[&image]);
             for (rule, counts) in [(KEEPER, Keeper), (REJECTED, Rejected)] {
-                let counted: bool =
-                    lib.one(&format!("SELECT {rule} FROM images i WHERE i.id=?"), [image]);
-                assert_eq!(counted, verdict == counts, "{counts:?} in SQL: {}", names[&image]);
+                let counted: bool = lib.one(
+                    &format!("SELECT {rule} FROM images i WHERE i.id=?"),
+                    [image],
+                );
+                assert_eq!(
+                    counted,
+                    verdict == counts,
+                    "{counts:?} in SQL: {}",
+                    names[&image]
+                );
             }
         }
     }

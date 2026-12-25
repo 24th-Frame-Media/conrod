@@ -483,9 +483,7 @@ impl ShootCtl {
     /// has, or can go back to the one it had.
     fn sync_line(&self, state: &ShootSettingsState) {
         let line = *self.line.borrow();
-        state.set_line_visible(
-            line.is_some_and(|line| line.differs || line.previous.is_some()),
-        );
+        state.set_line_visible(line.is_some_and(|line| line.differs || line.previous.is_some()));
         state.set_line_error(self.line_error.borrow().clone().into());
         let Some(line) = line else {
             return;
@@ -1074,7 +1072,12 @@ mod tests {
     fn answer(app: &App) {
         slint::platform::update_timers_and_animations();
         let ctl = installed().expect("the sheet is installed");
-        let boot = ctl.engine.clone().unwrap().call("bootstrap", json!({})).unwrap();
+        let boot = ctl
+            .engine
+            .clone()
+            .unwrap()
+            .call("bootstrap", json!({}))
+            .unwrap();
         ctl.show(app, &boot);
         settle(app);
     }
@@ -1480,7 +1483,10 @@ mod tests {
         let app = page(true);
         let ctl = installed().expect("the sheet is installed");
         let state = app.global::<ShootSettingsState>();
-        assert!(!state.get_line_visible(), "hidden until the engine has answered");
+        assert!(
+            !state.get_line_visible(),
+            "hidden until the engine has answered"
+        );
         *ctl.line.borrow_mut() = Some(Line {
             album: 2,
             global: 3,
@@ -1552,7 +1558,10 @@ mod tests {
         assert!(at(&app, "Save").is_some());
         answer(&app);
         assert!(!state.get_reading());
-        assert_eq!(state.get_lede(), "What Conrod does with “Challenge Bathurst”");
+        assert_eq!(
+            state.get_lede(),
+            "What Conrod does with “Challenge Bathurst”"
+        );
         assert!(state.get_workflow_labels().row_count() == 3);
     }
 
@@ -1575,11 +1584,15 @@ mod tests {
         let app = page(true);
         let ctl = installed().expect("the sheet is installed");
         let state = app.global::<ShootSettingsState>();
-        let actions = || -> Vec<&'static str> { ctl.plan().iter().map(|step| step.action).collect() };
+        let actions =
+            || -> Vec<&'static str> { ctl.plan().iter().map(|step| step.action).collect() };
         assert_eq!(state.get_foot_note(), "");
         state.invoke_moments_changed(0.9);
         assert_eq!(actions(), ["update_job_settings"]);
-        assert_eq!(ctl.plan()[0].args["patch"], json!({ "moments_threshold": 0.9 }));
+        assert_eq!(
+            ctl.plan()[0].args["patch"],
+            json!({ "moments_threshold": 0.9 })
+        );
         assert_eq!(state.get_foot_note(), "");
         state.invoke_grouping_merge_toggled(false);
         assert_eq!(actions(), ["update_job_settings", "regroup"]);

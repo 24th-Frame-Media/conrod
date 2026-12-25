@@ -7,9 +7,7 @@ use conrod_view::shot_stats::{lists, sharpness, sharpness_note, StatsTile};
 use conrod_view::types::ShootStats;
 use slint::{ModelRc, VecModel};
 
-use crate::{
-    StatsListView, StatsPairView, StatsRowView, StatsShareView, StatsTileView, StatsView,
-};
+use crate::{StatsListView, StatsPairView, StatsRowView, StatsShareView, StatsTileView, StatsView};
 
 fn model<T: Clone + 'static>(items: impl IntoIterator<Item = T>) -> ModelRc<T> {
     ModelRc::new(items.into_iter().collect::<VecModel<T>>())
@@ -23,12 +21,7 @@ pub(super) fn about(lede: &str) -> StatsView {
     }
 }
 
-pub(super) fn view(
-    lede: &str,
-    note: &str,
-    tiles: Vec<StatsTile>,
-    stats: &ShootStats,
-) -> StatsView {
+pub(super) fn view(lede: &str, note: &str, tiles: Vec<StatsTile>, stats: &ShootStats) -> StatsView {
     let lists: Vec<StatsListView> = lists(stats)
         .into_iter()
         .map(|list| StatsListView {

@@ -257,7 +257,9 @@ fn paint_number(image: &mut RgbImage, number: i64) {
     // the last digits fell off the canvas and the crop showed only "100",
     // hard against its left edge.
     let by_height = (height as f64 * 0.42 / 7.0).floor().max(1.0);
-    let by_width = ((width as f64 * 0.86).floor() / columns as f64).floor().max(1.0);
+    let by_width = ((width as f64 * 0.86).floor() / columns as f64)
+        .floor()
+        .max(1.0);
     let scale = by_height.min(by_width) as u32;
     let text_width = columns * scale;
     let text_height = 7 * scale;
@@ -387,7 +389,10 @@ mod tests {
         let whole = std::fs::read(library.view(1000)).expect("reads");
         assert!(painted(&library.view(1000)));
         std::fs::write(library.view(1000), &whole[..whole.len() / 2]).expect("cuts it");
-        assert!(!painted(&library.view(1000)), "a cut file is not a painted one");
+        assert!(
+            !painted(&library.view(1000)),
+            "a cut file is not a painted one"
+        );
         library.render_frame(1000).expect("paints again");
         assert_eq!(std::fs::read(library.view(1000)).expect("reads"), whole);
         let _ = std::fs::remove_dir_all(&dir);

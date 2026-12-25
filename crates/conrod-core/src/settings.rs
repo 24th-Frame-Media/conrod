@@ -158,7 +158,10 @@ pub fn migrate_profile_blur(map: &mut Map<String, Value>) -> bool {
     else {
         return false;
     };
-    if level.as_str().is_some_and(|word| BLUR_WORDS.contains(&word)) {
+    if level
+        .as_str()
+        .is_some_and(|word| BLUR_WORDS.contains(&word))
+    {
         map.insert("blur_strictness".into(), level);
         map.insert("blur_explicit".into(), Value::Bool(true));
     }
@@ -1742,12 +1745,13 @@ mod tests {
     #[test]
     fn the_setups_blur_level_moves_into_the_settings_once() {
         let map = |text: &str| -> Map<String, Value> { serde_json::from_str(text).unwrap() };
-        let mut stored = map(
-            r#"{"blur_strictness":"lenient","blur_explicit":true,
-                "user_profile":{"done":true,"blur":"strict"}}"#,
-        );
+        let mut stored = map(r#"{"blur_strictness":"lenient","blur_explicit":true,
+                "user_profile":{"done":true,"blur":"strict"}}"#);
         assert!(migrate_profile_blur(&mut stored));
-        assert_eq!(stored["blur_strictness"], "strict", "new albums took this one");
+        assert_eq!(
+            stored["blur_strictness"], "strict",
+            "new albums took this one"
+        );
         assert_eq!(stored["blur_explicit"], true);
         assert_eq!(stored["user_profile"], serde_json::json!({"done": true}));
         assert!(!migrate_profile_blur(&mut stored));
@@ -2649,15 +2653,13 @@ mod tests {
         assert!(!older.greycard_sync);
 
         // Round-trip apply overlays valid types and ignores mismatched types.
-        let patch = map(
-            r#"{
+        let patch = map(r#"{
                 "pick_label": "Purple",
                 "high_star_label": "Blue",
                 "mid_star_label": "None",
                 "low_star_label": "Yellow",
                 "greycard_sync": true
-            }"#,
-        );
+            }"#);
         let applied = fresh.apply(&patch);
         assert_eq!(applied.pick_label, "Purple");
         assert_eq!(applied.high_star_label, "Blue");

@@ -72,7 +72,8 @@ impl Paces {
             return;
         }
         let mut all = Paces::load(root);
-        all.0.extend(measured.0.iter().map(|(k, v)| (k.clone(), *v)));
+        all.0
+            .extend(measured.0.iter().map(|(k, v)| (k.clone(), *v)));
         if let Ok(text) = serde_json::to_string_pretty(&all) {
             let _ = std::fs::write(root.join(FILE), text);
         }
@@ -165,7 +166,10 @@ impl Meter {
         }
         self.marks.push_back((at, done));
         while self.marks.len() > WINDOW_ITEMS
-            && self.marks.front().is_some_and(|mark| at - mark.0 > WINDOW_SECONDS)
+            && self
+                .marks
+                .front()
+                .is_some_and(|mark| at - mark.0 > WINDOW_SECONDS)
         {
             self.marks.pop_front();
         }
@@ -273,9 +277,9 @@ impl Gauge {
         let reading_beside = steps
             .iter()
             .any(|step| step.id == IDENTIFY_OCR && step.running)
-            && steps.iter().any(|step| {
-                matches!(step.id, IDENTIFY_DECISION | IDENTIFY_VISION) && step.running
-            });
+            && steps
+                .iter()
+                .any(|step| matches!(step.id, IDENTIFY_DECISION | IDENTIFY_VISION) && step.running);
         for step in steps {
             let total = step
                 .total

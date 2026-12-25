@@ -753,17 +753,29 @@ mod tests {
             view: View::Loupe.id(),
             ..review()
         };
-        assert_eq!(action(&press("o"), &loupe), Some(Action::Loupe(LoupeKey::Boxes)));
-        assert_eq!(action(&press("O"), &loupe), Some(Action::Loupe(LoupeKey::Boxes)));
-        assert_eq!(action(&press("l"), &loupe), None, "O alone toggles the boxes");
+        assert_eq!(
+            action(&press("o"), &loupe),
+            Some(Action::Loupe(LoupeKey::Boxes))
+        );
+        assert_eq!(
+            action(&press("O"), &loupe),
+            Some(Action::Loupe(LoupeKey::Boxes))
+        );
+        assert_eq!(
+            action(&press("l"), &loupe),
+            None,
+            "O alone toggles the boxes"
+        );
 
         let demo = Scope {
             page: "loupe-demo",
             view: "",
             ..review()
         };
-        assert_eq!(action(&press("o"), &demo), Some(Action::Loupe(LoupeKey::Boxes)));
-
+        assert_eq!(
+            action(&press("o"), &demo),
+            Some(Action::Loupe(LoupeKey::Boxes))
+        );
 
         assert_eq!(action(&press("o"), &review()), None);
         assert_eq!(action(&press("l"), &review()), None);
@@ -906,14 +918,19 @@ mod window_tests {
     fn arrows_and_escape_leave_the_viewer_stage_for_the_global_navigation_handler() {
         let fix = fixture("stage-arrows", Page::Review, "loupe");
         let app = &fix.app;
-        app.window().set_size(slint::LogicalSize::new(1440.0, 920.0));
+        app.window()
+            .set_size(slint::LogicalSize::new(1440.0, 920.0));
         let seen = Rc::new(RefCell::new(Vec::new()));
         let recorded = seen.clone();
-        app.global::<Shell>().on_hotkey(move |verb, arg| recorded.borrow_mut().push((verb.to_string(), arg)));
+        app.global::<Shell>()
+            .on_hotkey(move |verb, arg| recorded.borrow_mut().push((verb.to_string(), arg)));
         click(app, 500.0, 350.0);
         key(app, Key::RightArrow);
         key(app, Key::DownArrow);
-        assert_eq!(*seen.borrow(), vec![("step-frame".into(), 1), ("step-row".into(), 1)]);
+        assert_eq!(
+            *seen.borrow(),
+            vec![("step-frame".into(), 1), ("step-row".into(), 1)]
+        );
         key(app, Key::Escape);
         assert_eq!(fix.state.borrow().view, "grid");
         assert_eq!(fix.state.borrow().page, Page::Review);
@@ -923,21 +940,30 @@ mod window_tests {
     fn arrows_still_reach_review_after_a_toolbar_button_takes_focus() {
         let fix = fixture("button-arrows", Page::Review, "grid");
         let app = &fix.app;
-        app.window().set_size(slint::LogicalSize::new(1440.0, 920.0));
+        app.window()
+            .set_size(slint::LogicalSize::new(1440.0, 920.0));
         app.global::<crate::ReviewBodyState>().set_has_frame(true);
         let seen = Rc::new(RefCell::new(Vec::new()));
         let recorded = seen.clone();
-        app.global::<Shell>().on_hotkey(move |verb, arg| recorded.borrow_mut().push((verb.to_string(), arg)));
-        let button = i_slint_backend_testing::ElementHandle::find_by_accessible_label(app, "Select several photos")
-            .filter(|item| item.size().width > 0.0 && item.size().height > 0.0)
-            .next().expect("visible Select button");
+        app.global::<Shell>()
+            .on_hotkey(move |verb, arg| recorded.borrow_mut().push((verb.to_string(), arg)));
+        let button = i_slint_backend_testing::ElementHandle::find_by_accessible_label(
+            app,
+            "Select several photos",
+        )
+        .filter(|item| item.size().width > 0.0 && item.size().height > 0.0)
+        .next()
+        .expect("visible Select button");
         let at = button.absolute_position();
         let size = button.size();
         click(app, at.x + size.width / 2.0, at.y + size.height / 2.0);
         seen.borrow_mut().clear();
         key(app, Key::RightArrow);
         key(app, Key::DownArrow);
-        assert_eq!(*seen.borrow(), vec![("step-frame".into(), 1), ("step-row".into(), 1)]);
+        assert_eq!(
+            *seen.borrow(),
+            vec![("step-frame".into(), 1), ("step-row".into(), 1)]
+        );
     }
 
     /// Every verb the shell hands to Review, as it arrives.
@@ -990,12 +1016,16 @@ mod window_tests {
     fn a_menu_has_the_arrows_while_it_is_open_and_gives_them_back() {
         let fix = fixture("menu-arrows", Page::Review, "grid");
         let app = &fix.app;
-        app.window().set_size(slint::LogicalSize::new(1440.0, 920.0));
+        app.window()
+            .set_size(slint::LogicalSize::new(1440.0, 920.0));
         settle(app);
         let seen = verbs(app);
         press_label(app, "View");
         settle(app);
-        assert_eq!(app.global::<crate::ReviewTopState>().get_open_menu(), "view");
+        assert_eq!(
+            app.global::<crate::ReviewTopState>().get_open_menu(),
+            "view"
+        );
         key(app, Key::DownArrow);
         assert!(seen.borrow().is_empty(), "the open menu walks its own rows");
         key(app, Key::Escape);
@@ -1009,7 +1039,8 @@ mod window_tests {
     fn choosing_a_group_leaves_the_arrows_with_the_wall() {
         let fix = fixture("group-arrows", Page::Review, "grid");
         let app = &fix.app;
-        app.window().set_size(slint::LogicalSize::new(2000.0, 1000.0));
+        app.window()
+            .set_size(slint::LogicalSize::new(2000.0, 1000.0));
         let top = app.global::<crate::ReviewTopState>();
         top.set_group_options(slint::ModelRc::from(["bursts".into(), "flat".into()]));
         settle(app);
@@ -1032,7 +1063,8 @@ mod window_tests {
     fn leaving_the_search_box_gives_the_keys_to_the_wall() {
         let fix = fixture("search-arrows", Page::Review, "grid");
         let app = &fix.app;
-        app.window().set_size(slint::LogicalSize::new(1440.0, 920.0));
+        app.window()
+            .set_size(slint::LogicalSize::new(1440.0, 920.0));
         settle(app);
         let seen = verbs(app);
         press_label(app, "Search photos");
@@ -1040,13 +1072,20 @@ mod window_tests {
         assert!(app.global::<Keys>().get_typing());
         assert_eq!(app.global::<crate::ReviewTopState>().get_search(), "24");
         key(app, Key::Return);
-        assert!(!app.global::<Keys>().get_typing(), "Enter goes on to what it found");
+        assert!(
+            !app.global::<Keys>().get_typing(),
+            "Enter goes on to what it found"
+        );
         assert_eq!(app.global::<crate::ReviewTopState>().get_search(), "24");
         key(app, Key::RightArrow);
         assert_eq!(*seen.borrow(), vec![("step-frame".to_string(), 1)]);
         press_label(app, "Search photos");
         key(app, Key::Escape);
-        assert_eq!(app.global::<crate::ReviewTopState>().get_search(), "", "Escape empties it");
+        assert_eq!(
+            app.global::<crate::ReviewTopState>().get_search(),
+            "",
+            "Escape empties it"
+        );
         assert_eq!(fix.state.borrow().page, Page::Review, "and goes no further");
         key(app, Key::RightArrow);
         assert_eq!(seen.borrow().len(), 2);
@@ -1063,7 +1102,8 @@ mod window_tests {
     fn the_keys_go_with_the_page() {
         let fix = fixture("page-keys", Page::Library, "");
         let app = &fix.app;
-        app.window().set_size(slint::LogicalSize::new(1440.0, 920.0));
+        app.window()
+            .set_size(slint::LogicalSize::new(1440.0, 920.0));
         let library = app.global::<crate::LibraryState>();
         library.set_has_albums(true);
         let steps = Rc::new(RefCell::new(Vec::new()));
@@ -1096,7 +1136,9 @@ mod window_tests {
         let weak = app.as_weak();
         body.on_bulk(move |action| {
             assert_eq!(action, "clear-selection");
-            weak.unwrap().global::<crate::ReviewBodyState>().set_picked_count(0);
+            weak.unwrap()
+                .global::<crate::ReviewBodyState>()
+                .set_picked_count(0);
         });
         key(app, Key::Escape);
         assert_eq!(body.get_picked_count(), 0);
@@ -1109,7 +1151,8 @@ mod window_tests {
     fn the_loupe_has_its_keys_without_a_click_and_the_space_that_opened_it_is_no_zoom() {
         let fix = fixture("loupe-keys", Page::Review, "grid");
         let app = &fix.app;
-        app.window().set_size(slint::LogicalSize::new(1440.0, 920.0));
+        app.window()
+            .set_size(slint::LogicalSize::new(1440.0, 920.0));
         settle(app);
         let loupe = app.global::<crate::LoupeState>();
         let zooms = Rc::new(RefCell::new(0));
@@ -1120,7 +1163,11 @@ mod window_tests {
         });
         text(app, " ");
         assert_eq!(fix.state.borrow().view, "loupe");
-        assert_eq!(*zooms.borrow(), 0, "the release of the Space that opened it");
+        assert_eq!(
+            *zooms.borrow(),
+            0,
+            "the release of the Space that opened it"
+        );
         text(app, " ");
         text(app, "z");
         assert_eq!(*zooms.borrow(), 2);
@@ -1137,9 +1184,13 @@ mod window_tests {
         key(app, Key::Escape);
         assert_eq!(fix.state.borrow().page, Page::Library);
         crate::set_page(app, &fix.state, Page::Review);
-        app.global::<crate::ReviewTopState>().set_open_menu("view".into());
+        app.global::<crate::ReviewTopState>()
+            .set_open_menu("view".into());
         crate::close_overlays(app, &fix.state);
-        assert!(app.global::<crate::ReviewTopState>().get_open_menu().is_empty());
+        assert!(app
+            .global::<crate::ReviewTopState>()
+            .get_open_menu()
+            .is_empty());
         assert_eq!(fix.state.borrow().page, Page::Review);
         crate::set_review_view(app, &fix.state, crate::hotkeys::View::Loupe);
         key(app, Key::Escape);
@@ -1164,7 +1215,10 @@ mod window_tests {
             shell.invoke_toggle_panel(pane.into());
             assert!(shell.get_side_out() || shell.get_insp_out());
             key(app, Key::Escape);
-            assert!(!shell.get_side_out() && !shell.get_insp_out(), "{pane} is back");
+            assert!(
+                !shell.get_side_out() && !shell.get_insp_out(),
+                "{pane} is back"
+            );
             assert_eq!(fix.state.borrow().page, Page::Review);
         }
         key(app, Key::Escape);
@@ -1345,12 +1399,9 @@ mod window_tests {
         // "Got it" (the confirm) clears it too, not only the close cross.
         crate::open_sheet(app, "whats-new");
         assert_eq!(app.global::<Shell>().get_sheet(), "whats-new");
-        let got = i_slint_backend_testing::ElementHandle::find_by_accessible_label(
-            app,
-            "Got it",
-        )
-        .next()
-        .expect("the Got it button");
+        let got = i_slint_backend_testing::ElementHandle::find_by_accessible_label(app, "Got it")
+            .next()
+            .expect("the Got it button");
         let at = got.absolute_position();
         let size = got.size();
         click(app, at.x + size.width / 2.0, at.y + size.height / 2.0);
@@ -1376,10 +1427,7 @@ mod window_tests {
             env!("CARGO_PKG_VERSION")
         );
         assert_eq!(
-            fix.state
-                .borrow()
-                .prefs
-                .get(crate::WHATS_NEW_SEEN),
+            fix.state.borrow().prefs.get(crate::WHATS_NEW_SEEN),
             Some(env!("CARGO_PKG_VERSION"))
         );
         // Raising another sheet over a reopened What's new marks it too
@@ -1425,7 +1473,10 @@ mod window_tests {
         assert!(app.get_prompt_open());
         assert!(app.global::<Keys>().get_typing());
         crate::close_sheets(app);
-        assert!(!app.get_prompt_open(), "no modal stands over the next sheet");
+        assert!(
+            !app.get_prompt_open(),
+            "no modal stands over the next sheet"
+        );
         assert!(
             !app.global::<Keys>().get_typing(),
             "the prompt's field no longer owns the keyboard"
@@ -1461,17 +1512,29 @@ mod window_tests {
     fn going_from_one_field_to_the_next_leaves_the_keyboard_with_the_fields() {
         let fix = fixture("field-to-field", Page::Kit, "");
         let app = &fix.app;
-        for label in ["Name, keyword, or camera:R6", "Camera", "Sequence", "Name, keyword, or camera:R6"] {
-            let field = i_slint_backend_testing::ElementHandle::find_by_accessible_label(app, label)
-                .next()
-                .unwrap_or_else(|| panic!("the {label} field"));
+        for label in [
+            "Name, keyword, or camera:R6",
+            "Camera",
+            "Sequence",
+            "Name, keyword, or camera:R6",
+        ] {
+            let field =
+                i_slint_backend_testing::ElementHandle::find_by_accessible_label(app, label)
+                    .next()
+                    .unwrap_or_else(|| panic!("the {label} field"));
             let at = field.absolute_position();
             let size = field.size();
             click(app, at.x + size.width / 2.0, at.y + size.height / 2.0);
-            assert!(app.global::<Keys>().get_typing(), "{label} has the keyboard");
+            assert!(
+                app.global::<Keys>().get_typing(),
+                "{label} has the keyboard"
+            );
         }
         key(app, Key::F7);
-        assert!(!app.global::<Shell>().get_side_hidden(), "the field keeps the window's keys out");
+        assert!(
+            !app.global::<Shell>().get_side_hidden(),
+            "the field keeps the window's keys out"
+        );
     }
 
     #[test]
@@ -1479,9 +1542,10 @@ mod window_tests {
         let fix = fixture("field-destroy-typing", Page::Kit, "");
         let app = &fix.app;
         let click_label = |label: &str| {
-            let field = i_slint_backend_testing::ElementHandle::find_by_accessible_label(app, label)
-                .next()
-                .unwrap_or_else(|| panic!("the {label} field"));
+            let field =
+                i_slint_backend_testing::ElementHandle::find_by_accessible_label(app, label)
+                    .next()
+                    .unwrap_or_else(|| panic!("the {label} field"));
             let at = field.absolute_position();
             let size = field.size();
             click(app, at.x + size.width / 2.0, at.y + size.height / 2.0);

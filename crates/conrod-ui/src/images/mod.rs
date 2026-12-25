@@ -341,13 +341,20 @@ pub fn prepare_look(
 ) -> Result<Picture, String> {
     let look = conrod_io::raw::look(path)?;
     let most = px.unwrap_or(max_texture) as usize;
-    let rgb = conrod_vision::imageops::Rgb::decode_jpeg_fit(&look.jpeg, most)?
-        .orient(look.orientation);
+    let rgb =
+        conrod_vision::imageops::Rgb::decode_jpeg_fit(&look.jpeg, most)?.orient(look.orientation);
     if rgb.width == 0 || rgb.height == 0 {
         return Err(format!("{}: empty image", path.display()));
     }
     let (width, height) = (rgb.width as u32, rgb.height as u32);
-    Ok(finish(&look.jpeg, width, height, rgb.data, target, max_texture))
+    Ok(finish(
+        &look.jpeg,
+        width,
+        height,
+        rgb.data,
+        target,
+        max_texture,
+    ))
 }
 
 /// [`prepare`] for a file, read whole.

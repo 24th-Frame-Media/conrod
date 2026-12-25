@@ -247,7 +247,10 @@ fn service_name(provider: &str) -> String {
 
 /// A model's name; the built-in ones have one of their own.
 pub fn model_name(provider: &str, model: &str) -> String {
-    let own = BUILTIN.models.iter().find(|own| provider == "builtin" && own.id == model);
+    let own = BUILTIN
+        .models
+        .iter()
+        .find(|own| provider == "builtin" && own.id == model);
     own.map_or(model, |own| own.name).to_string()
 }
 
@@ -452,11 +455,17 @@ pub fn answer_line(answer: Option<&Answer>, want: &Truth) -> AnswerLine {
         Some(Answer::Fields(got)) => got,
         Some(Answer::Error(reason)) if !reason.is_empty() => {
             let failed = engine_text_str(reason);
-            return AnswerLine { failed, ..AnswerLine::default() };
+            return AnswerLine {
+                failed,
+                ..AnswerLine::default()
+            };
         }
         _ => {
             let failed = t("No answer", None, None);
-            return AnswerLine { failed, ..AnswerLine::default() };
+            return AnswerLine {
+                failed,
+                ..AnswerLine::default()
+            };
         }
     };
     AnswerLine {
@@ -468,7 +477,12 @@ pub fn answer_line(answer: Option<&Answer>, want: &Truth) -> AnswerLine {
         wanted: FIELDS.map(|field| {
             let wanted = want.get(field).trim();
             let right = same(got.get(field), wanted, field);
-            if wanted.is_empty() || right { "" } else { wanted }.to_string()
+            if wanted.is_empty() || right {
+                ""
+            } else {
+                wanted
+            }
+            .to_string()
         }),
     }
 }
@@ -581,7 +595,11 @@ pub fn no_other_photo_toast() -> String {
 
 /// When there is nothing to pick from at all.
 pub fn no_photo_toast() -> String {
-    t("There is no sharp photo to pick. Scan an album first.", None, None)
+    t(
+        "There is no sharp photo to pick. Scan an album first.",
+        None,
+        None,
+    )
 }
 
 /// The toast a finished run shows (`Benchmark.tsx:149`).
@@ -597,7 +615,13 @@ pub fn asking_server() -> String {
 /// How many photos the results are about.
 pub fn photos_words(photos: usize) -> String {
     let n = photos.to_string();
-    tn("1 photo", "{n} photos", photos as f64, Some(&[("n", n)]), None)
+    tn(
+        "1 photo",
+        "{n} photos",
+        photos as f64,
+        Some(&[("n", n)]),
+        None,
+    )
 }
 
 /// A JSON string field, empty when absent.
@@ -744,7 +768,10 @@ mod tests {
             ..server
         };
         assert_eq!(group_title(&cloud), "OpenCode");
-        let own = VlmService { provider: "builtin".into(), ..cloud };
+        let own = VlmService {
+            provider: "builtin".into(),
+            ..cloud
+        };
         assert_eq!(group_title(&own), "On this PC");
         assert_eq!(model_name("builtin", "conrod-spotter-2b"), "Conrod Spotter");
         assert_eq!(model_name("ollama", "qwen2.5vl:7b"), "qwen2.5vl:7b");

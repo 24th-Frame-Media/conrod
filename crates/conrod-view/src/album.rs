@@ -101,7 +101,8 @@ pub fn album_setting(job: Option<&Job>, key: &str, globals: Option<&Value>) -> O
 }
 
 fn album_word(job: &Job, key: &str, globals: &Value) -> Option<String> {
-    album_setting(Some(job), key, Some(globals)).and_then(|value| value.as_str().map(str::to_string))
+    album_setting(Some(job), key, Some(globals))
+        .and_then(|value| value.as_str().map(str::to_string))
 }
 
 /// The shoot type an album is scanned as.
@@ -129,9 +130,8 @@ pub fn album_lanes(job: &Job, globals: &Value) -> Lanes {
 
 /// The colour labels an album's photos get.
 pub fn album_palette(job: &Job, globals: &Value) -> LabelPalette<'static> {
-    let label = |key: &str, usual: &str| {
-        album_word(job, key, globals).unwrap_or_else(|| usual.to_string())
-    };
+    let label =
+        |key: &str, usual: &str| album_word(job, key, globals).unwrap_or_else(|| usual.to_string());
     LabelPalette::from_options(
         Some(&label("pick_label", "Blue")),
         Some(&label("high_star_label", "Green")),

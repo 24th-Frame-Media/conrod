@@ -72,7 +72,6 @@ impl<T> Pool<T> {
     }
 }
 
-
 /// Any error as the string the IPC layer sends.
 pub(crate) fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
@@ -101,9 +100,9 @@ pub mod desktop;
 #[cfg(test)]
 mod edgetest;
 pub mod edits;
+mod empty_view;
 #[cfg(test)]
 mod evaltest;
-mod empty_view;
 pub mod flaw;
 pub mod gpu;
 pub mod greycard;
@@ -475,7 +474,6 @@ pub fn detect_options(settings: &Settings) -> DetectOptions {
         ..DetectOptions::default()
     }
 }
-
 
 /// The frame's rating: the best subject of the first kind its priority finds.
 /// Subjects are `(region_type, bbox, rating)`.
@@ -981,7 +979,9 @@ pub(crate) fn rate_detection(det: &detect::Detection, c: &DetectCtx) -> Option<S
     // defocused. The pan flag is the legitimate exception: there the subject
     // is sharp and the background is the smear. Rectangular person boxes
     // naturally include bokeh corners and handheld gear, so skip them.
-    if kind != "person" && !focus.panning && sharpness::obstructed(grey, Some(det.bbox)) == Some(true)
+    if kind != "person"
+        && !focus.panning
+        && sharpness::obstructed(grey, Some(det.bbox)) == Some(true)
     {
         focus.score = focus.score.min(flaw::OBSTRUCTION_CAP);
     }
@@ -1594,13 +1594,8 @@ pub(crate) fn scan_files_with_setup(
             for lane in 0..workers {
                 // Borrows, not moves: every worker shares the same pools. `lane`
                 // is copied so its borrow does not outlive the loop iteration.
-                let (paths, settings, detectors, models, quality) = (
-                    &paths,
-                    &settings,
-                    &detectors,
-                    &models,
-                    &quality,
-                );
+                let (paths, settings, detectors, models, quality) =
+                    (&paths, &settings, &detectors, &models, &quality);
                 let (progress, on_frame, should_scan, task) =
                     (&progress, &on_frame, &should_scan, &task);
                 let (pausing, flag, next, done, hub) = (&pausing, &flag, &next, &done, &hub);
@@ -1784,8 +1779,7 @@ mod tests {
         paths.push(bad);
 
         let settings = Settings::default();
-        let progress =
-            crate::progress::for_scan(1, &settings, true, crate::pace::Paces::default());
+        let progress = crate::progress::for_scan(1, &settings, true, crate::pace::Paces::default());
         let results = Arc::new(Mutex::new(Vec::new()));
         let sink = results.clone();
         let thumbs = dir.join("thumbs");

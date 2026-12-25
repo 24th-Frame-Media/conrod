@@ -161,8 +161,14 @@ impl Work {
     fn next(&mut self, now: Instant) -> Result<Job, Option<Duration>> {
         let mut wait = None;
         if let Some(opened) = &self.opened {
-            let fit = Job { id: opened.id, size: Size::Fit };
-            let full = Job { id: opened.id, size: Size::Full };
+            let fit = Job {
+                id: opened.id,
+                size: Size::Fit,
+            };
+            let full = Job {
+                id: opened.id,
+                size: Size::Full,
+            };
             if opened.fit.is_some() && !self.busy.contains(&fit) {
                 return Ok(fit);
             }
@@ -249,7 +255,13 @@ impl PreviewService {
     /// the photo at its own size after that, and `on_failed` instead of
     /// either when the file cannot be decoded at all. A call to `open`
     /// supersedes the one before it.
-    pub fn open<F, G, H>(&self, id: i64, on_fit: F, on_full: G, on_failed: H) -> Option<slint::Image>
+    pub fn open<F, G, H>(
+        &self,
+        id: i64,
+        on_fit: F,
+        on_full: G,
+        on_failed: H,
+    ) -> Option<slint::Image>
     where
         F: Fn(slint::Image) + Send + 'static,
         G: Fn(slint::Image) + Send + 'static,
@@ -273,8 +285,16 @@ impl PreviewService {
         // opens another frame must not find it held.
         let (fit, full) = {
             let mut work = lock(&self.inner.work);
-            let full = work.get(Job { id, size: Size::Full });
-            let fit = work.get(Job { id, size: Size::Fit }).or_else(|| full.clone());
+            let full = work.get(Job {
+                id,
+                size: Size::Full,
+            });
+            let fit = work
+                .get(Job {
+                    id,
+                    size: Size::Fit,
+                })
+                .or_else(|| full.clone());
             work.opened = Some(Opened {
                 id,
                 token,
@@ -332,8 +352,14 @@ impl PreviewService {
         {
             let mut work = lock(&self.inner.work);
             work.ahead.clear();
-            work.ahead.extend(fits.iter().map(|&id| Job { id, size: Size::Fit }));
-            work.ahead.extend(fulls.iter().map(|&id| Job { id, size: Size::Full }));
+            work.ahead.extend(fits.iter().map(|&id| Job {
+                id,
+                size: Size::Fit,
+            }));
+            work.ahead.extend(fulls.iter().map(|&id| Job {
+                id,
+                size: Size::Full,
+            }));
         }
         self.inner.wake.notify_all();
     }
@@ -418,11 +444,19 @@ impl Inner {
     /// here.
     fn apply(&self, event: PreviewEvent) {
         match event {
-            PreviewEvent::Fit { token, picture, pending } => {
+            PreviewEvent::Fit {
+                token,
+                picture,
+                pending,
+            } => {
                 self.call(token, |callbacks| (callbacks.fit)(picture.to_image()));
                 pending.done();
             }
-            PreviewEvent::Full { token, picture, pending } => {
+            PreviewEvent::Full {
+                token,
+                picture,
+                pending,
+            } => {
                 self.call(token, |callbacks| (callbacks.full)(picture.to_image()));
                 drop(pending);
             }
@@ -431,7 +465,11 @@ impl Inner {
                     eprintln!("Conrod preview: {error}");
                 }
             }
-            PreviewEvent::Failed { token, error, pending } => {
+            PreviewEvent::Failed {
+                token,
+                error,
+                pending,
+            } => {
                 if self.is_current(token) {
                     eprintln!("Conrod preview: {error}");
                 }
@@ -458,13 +496,20 @@ impl Inner {
             opened.and_then(|opened| {
                 let token = opened.token;
                 match (job.size, picture) {
-                    (Size::Fit, Ok(picture)) => opened
-                        .fit
-                        .take()
-                        .map(|pending| PreviewEvent::Fit { token, picture, pending }),
+                    (Size::Fit, Ok(picture)) => {
+                        opened.fit.take().map(|pending| PreviewEvent::Fit {
+                            token,
+                            picture,
+                            pending,
+                        })
+                    }
                     (Size::Fit, Err(error)) => opened.fit.take().map(|pending| {
                         opened.full = false;
-                        PreviewEvent::Failed { token, error, pending }
+                        PreviewEvent::Failed {
+                            token,
+                            error,
+                            pending,
+                        }
                     }),
                     (Size::Full, Ok(picture)) => {
                         std::mem::take(&mut opened.full).then(|| PreviewEvent::Full {
@@ -528,8 +573,8 @@ fn work(inner: Arc<Inner>) {
 
 /// Decode one picture.
 fn make(inner: &Inner, job: Job, px: u32) -> Result<Picture, String> {
-    let path = (inner.resolve)(job.id)
-        .ok_or_else(|| format!("frame {}: no preview file", job.id))?;
+    let path =
+        (inner.resolve)(job.id).ok_or_else(|| format!("frame {}: no preview file", job.id))?;
     let bytes = read(&path)?;
     let target = inner.colors.target();
     let most = inner.settings.max_texture;
@@ -724,7 +769,8 @@ mod tests {
     #[test]
     fn a_fit_callback_that_opens_another_frame_does_not_deadlock() {
         let _serial = test_serial();
-        let dir = std::env::temp_dir().join(format!("conrod-preview-reopen-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("conrod-preview-reopen-{}", std::process::id()));
         let one = view_jpeg(&dir, "view-8.jpg", 800, 600);
         let two = view_jpeg(&dir, "view-9.jpg", 800, 600);
         let (tx, rx) = std::sync::mpsc::channel();
@@ -903,10 +949,19 @@ mod tests {
             colors(),
         );
         service.open(30, watch(0, 30, tx.clone()), watch(1, 30, tx), || {});
-        assert_eq!(rx.recv_timeout(Duration::from_secs(5)), Ok((0, 30, 300, 200)));
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(5)),
+            Ok((0, 30, 300, 200))
+        );
         service.set_fit_px(600);
-        assert!(service.ask(30, false).is_none(), "the small one no longer serves");
-        assert_eq!(rx.recv_timeout(Duration::from_secs(5)), Ok((0, 30, 600, 400)));
+        assert!(
+            service.ask(30, false).is_none(),
+            "the small one no longer serves"
+        );
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(5)),
+            Ok((0, 30, 600, 400))
+        );
         drop(service);
         let _ = std::fs::remove_dir_all(&dir);
     }

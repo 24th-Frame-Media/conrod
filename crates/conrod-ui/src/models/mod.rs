@@ -46,10 +46,11 @@ pub fn same_things<T, K: PartialEq>(
     name: impl Fn(&T) -> K,
 ) -> bool {
     shown.row_count() == rows.len()
-        && rows
-            .iter()
-            .enumerate()
-            .all(|(at, row)| shown.row_data(at).is_some_and(|old| name(&old) == name(row)))
+        && rows.iter().enumerate().all(|(at, row)| {
+            shown
+                .row_data(at)
+                .is_some_and(|old| name(&old) == name(row))
+        })
 }
 
 /// [`kept`] for rows that each stand for one thing, by its `name`. While they are
@@ -103,9 +104,14 @@ mod tests {
     }
 
     fn written(shown: ModelRc<Row>, rows: Vec<Row>) -> ModelRc<Row> {
-        kept_by(shown, rows, |row| row.id, |old, new| {
-            new.words = kept_list(old.words, &new.words);
-        })
+        kept_by(
+            shown,
+            rows,
+            |row| row.id,
+            |old, new| {
+                new.words = kept_list(old.words, &new.words);
+            },
+        )
     }
 
     #[test]
