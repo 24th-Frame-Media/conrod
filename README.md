@@ -12,20 +12,45 @@
 </h6>
 
 <div align="center">
-  <a href="docs/images/screenshots/library.png"><img src="docs/images/screenshots/library.png" width="272" alt="Library — the cover wall"></a>
-  <a href="docs/images/screenshots/ingest.png"><img src="docs/images/screenshots/ingest.png" width="272" alt="Ingest — the live scan"></a>
-  <a href="docs/images/screenshots/review.png"><img src="docs/images/screenshots/review.png" width="272" alt="Review — the cull grid"></a>
+  <a href="docs/images/screenshots/review.webp"><img src="docs/images/screenshots/review.webp" width="272" alt="Review: a race album with the suggested keepers starred"></a>
+  <a href="docs/images/screenshots/scan.webp"><img src="docs/images/screenshots/scan.webp" width="272" alt="Scan: photos as they are read, and what each step finds"></a>
+  <a href="docs/images/screenshots/library.webp"><img src="docs/images/screenshots/library.webp" width="272" alt="Library: a race weekend as separate albums"></a>
   <br>
-  <sub>Library · Ingest · Review — click any image to open it full size</sub>
+  <sub>Review, Scan and Library. Click a picture to open it full size.</sub>
 </div>
 
 ---
 
 ## Installation
 
-Conrod is a native Windows and Linux app built with Rust and Slint. The legacy Python release lives on the [`legacy-python`](https://github.com/24th-Frame-Media/conrod/tree/legacy-python) branch.
+Conrod is a native app for Linux and Windows, built with Rust and Slint. Both get every release, and Linux is where it is developed and tested the most. The legacy Python release lives on the [`legacy-python`](https://github.com/24th-Frame-Media/conrod/tree/legacy-python) branch.
 
-Download the latest release from [Releases](https://github.com/24th-Frame-Media/conrod/releases):
+### Linux
+
+| Package | For | How |
+|:---|:---|:---|
+| **Flatpak** | Any distribution, recommended | See below. Updates arrive with `flatpak update`. |
+| **NixOS** | NixOS and Nix | The flake has a package and a module: [`packaging/nixos`](packaging/nixos/README.md). |
+| **Arch** | Arch and its relatives | `makepkg -si` with the [`PKGBUILD`](packaging/arch/conrod-bin/PKGBUILD). |
+| **Tarball** | Other recent distributions | Unpack `conrod-<v>-x86_64-linux.tar.zst` from [Releases](https://github.com/24th-Frame-Media/conrod/releases) and run `bin/Conrod`. |
+
+Add the Flatpak repo once, then install Conrod from it:
+
+```sh
+flatpak remote-add --user --if-not-exists kapsikkum-apps https://kapsikkum.github.io/apps/flatpak/kapsikkum-apps.flatpakrepo
+flatpak install --user kapsikkum-apps com.kapsikkum.Conrod
+flatpak run com.kapsikkum.Conrod
+```
+
+Each release also carries the bundle (`Conrod-<v>-x86_64.flatpak`) for an offline install with `flatpak install --user Conrod-<v>-x86_64.flatpak`.
+
+- **Graphics card:** the Flatpak uses `/dev/dri` and Vulkan. AMD and Intel work through the Mesa drivers Flatpak ships; NVIDIA needs the matching `org.freedesktop.Platform.GL.nvidia-*` extension, which `flatpak update` installs to match your driver.
+- **Folders:** Conrod can read and write your home folder, Pictures, `/mnt`, `/media` and `/run/media` (cards and network shares), because it writes ratings and keywords into your files. To narrow it, for example: `flatpak override --user --nofilesystem=/mnt com.kapsikkum.Conrod`.
+- **Your library:** the database, settings and models live in `~/.conrod`, the same folder a native install uses. If you remove home access with an override, they move to `~/.var/app/com.kapsikkum.Conrod/.conrod`.
+
+### Windows
+
+Download from [Releases](https://github.com/24th-Frame-Media/conrod/releases):
 
 | Build | File | Notes |
 |:---|:---|:---|
@@ -34,29 +59,13 @@ Download the latest release from [Releases](https://github.com/24th-Frame-Media/
 
 *Note: Builds are not code-signed; Windows SmartScreen will ask for confirmation on first launch.*
 
-### Linux (Flatpak)
-
-Add the kapsikkum-apps Flatpak repo once, then install Conrod from it:
-
-```sh
-flatpak remote-add --user --if-not-exists kapsikkum-apps https://kapsikkum.github.io/apps/flatpak/kapsikkum-apps.flatpakrepo
-flatpak install --user kapsikkum-apps com.kapsikkum.Conrod
-flatpak run com.kapsikkum.Conrod
-```
-
-Updates arrive with `flatpak update`. Each release also carries the bundle (`Conrod-<v>-x86_64.flatpak`) for an offline install with `flatpak install --user Conrod-<v>-x86_64.flatpak`.
-
-- **Graphics card:** the Flatpak uses `/dev/dri` and Vulkan. AMD and Intel work through the Mesa drivers Flatpak ships; NVIDIA needs the matching `org.freedesktop.Platform.GL.nvidia-*` extension, which `flatpak update` installs to match your driver.
-- **Folders:** Conrod can read and write your home folder, Pictures, `/mnt`, `/media` and `/run/media` (cards and network shares), because it writes ratings and keywords into your files. To narrow it, for example: `flatpak override --user --nofilesystem=/mnt com.kapsikkum.Conrod`.
-- **Your library:** the database, settings and models live in `~/.conrod`, the same folder a native install uses. If you remove home access with an override, they move to `~/.var/app/com.kapsikkum.Conrod/.conrod`.
-
 ---
 
 ## Requirements
 
-- **Windows 10 or 11, or Linux, 64-bit.** The window is native; no browser runtime is needed.
+- **Linux, or Windows 10 or 11, 64-bit.** The window is native; no browser runtime is needed.
 - The detector, plate reader, OCR, face, grouping models, and ExifTool ship with the app or download on first run. The start-up splash shows each step.
-- **Graphics card (optional)**: speeds up detection, through DirectML on Windows and Vulkan on Linux. Without one, detection runs on the processor.
+- **Graphics card (optional)**: speeds up detection, through Vulkan on Linux and DirectML on Windows. Without one, detection runs on the processor.
 - **Optional AI**: make/model/colour needs a vision model. Use a local [Ollama](https://ollama.com/) server (`ollama pull qwen3-vl:8b-instruct-q4_K_M`), or add an OpenRouter or OpenCode Go key in **Settings > AI models**. Conrod's built-in Spotter reads vehicles, and its built-in Conrod Decider (or JEV through OpenCode credits) judges moments.
 - **Other photo programs (optional)**: Conrod writes stars, picks and colour labels straight into your files by default, so [Greycard](https://greycard.org), Lightroom and others see them without anything else installed. Conrod opens albums in Greycard and keeps its library up to date. An optional Conrod Bridge plug-in can apply them in a Lightroom Classic catalog.
 - **Existing Users**: libraries in `~/.conrod`, on Windows `%USERPROFILE%\.conrod` (database, settings, models, Lightroom bridge packages) open automatically.
@@ -81,11 +90,11 @@ Start several albums; one scans at a time and the rest wait their turn. **Remove
 - **Non-destructive**: RAW files stay as they are, unless you choose to embed; metadata is written to `.xmp` sidecars for Greycard, Lightroom, Photo Mechanic, Bridge, and Capture One. JPEGs update in place.
 - **Sharpness scoring**: subject-level focus scoring distinguishes a soft frame from a sharp car against a streaked pan. Composition, moments, and burst suggestions never demote a sharp frame.
 - **AF-aware subject**: the car under the camera's autofocus area is the main subject; other cars in the frame are background and are dimmed in Review. Without usable AF data, the sharpest car is the subject.
-- **Bursts and moments**: per-camera time bursts, optional look-alike merging, and a suggested keeper per stack. Moments (tyre smoke, a first kiss, a jump apex) affect ranking only within a sharpness band.
+- **Bursts and moments**: per-camera time bursts, optional look-alike merging, and a suggested keeper per stack. Moments (tyre smoke, an overtake, the top of a jump) affect ranking only within a sharpness band.
 - **Formats**: tested on Canon `.cr3` and `.cr2`, alongside `.jpg` / `.jpeg`.
 
 ### [Identify](docs/wiki/Identify.md)
-Race numbers, plates, make/model/colour/team, sponsor livery, and names. Works with local Ollama, OpenRouter, or OpenCode Go, and still reads plates and numbers with the vision model off. **Entry List Matching**: drop in an event entry CSV (`number,driver,team,...`) to guarantee accurate keywords for competitors (see [`samples/entries-example.csv`](samples/entries-example.csv)).
+Race numbers, plates, make/model/colour/team, sponsor livery, and names. Works with local Ollama, OpenRouter, or OpenCode Go, and still reads plates and numbers with the vision model off. **Entry List Matching**: drop in an event entry CSV (`number,driver,team,...`) so keywords carry the right driver and team (see [`samples/entries-example.csv`](samples/entries-example.csv)).
 
 ### [Lightroom integration](docs/wiki/Lightroom-integration.md)
 Stars, picks, and colour labels written to your files; an optional plug-in applies them in Lightroom. Conrod can read flags from the plug-in or a `.lrcat` catalog.
@@ -96,7 +105,7 @@ Shoot defaults, AI models, identification, Lightroom, storage, and the vehicle r
 ### Screens
 - **Library**: every album, its progress, its place in the line, and **Import photos**.
 - **Scan**: the photos as they are read, with what each step finds in them, how far it is and how long it still takes.
-- **Review**: the cull — stacks, keepers, sharpness verdicts, detections, moments, identification, and the export into your files.
+- **Review**: the cull with stacks, keepers, sharpness verdicts, detections, moments, identification, and the export into your files.
 - **Settings**: shoot defaults, AI models, identification, Lightroom, storage, and the vehicle registry.
 
 ---
@@ -110,7 +119,7 @@ Shoot defaults, AI models, identification, Lightroom, storage, and the vehicle r
 | Plate text | fast-plate-ocr | Dedicated plate character recognition |
 | Livery & numbers | PP-OCRv4 | Competition numbers and sponsor decals; fills a number only when the vision model missed one |
 | Burst groups | DINOv2 (quantized) | Visual similarity clustering |
-| Moments | Decision model: Conrod Decider or OpenCode JEV | Tyre smoke, a kiss, a jump apex; same sharpness-band tie-break either way. The built-in Spotter reads vehicles, not moments: without a moments model only its populated action tags can be shown, and a frame with no tag reads as judged with no moment. |
+| Moments | Decision model: Conrod Decider or OpenCode JEV | Tyre smoke, an overtake, the top of a jump; same sharpness-band tie-break either way. The built-in Spotter reads vehicles, not moments: without a moments model only its populated action tags can be shown, and a frame with no tag reads as judged with no moment. |
 | Make/model/livery | Qwen3-VL 8B (Ollama), or a cloud vision model (OpenCode credits / OpenRouter) | Vehicle visual identification |
 
 Best free: **qwen3-vl:8b** on your own PC.  
