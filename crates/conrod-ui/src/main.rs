@@ -1512,15 +1512,9 @@ fn set_page(app: &App, shell: &Rc<RefCell<ShellState>>, page: Page) {
         })
         .collect();
     app.set_crumbs(model(rows));
-    // The Albums section: React folds it by default on an album page in a
-    // window under 1600 px, and remembers the fold per layout mode.
-    let (vw, _) = window_box(app);
-    let album_page = matches!(page, Page::Review | Page::Scan);
-    let open = state.prefs.section_open(
-        state.mode,
-        "albums",
-        !(album_page && vw < conrod_view::layout::COMPACT_WIDTH),
-    );
+    // The Albums section stays open until it is folded by hand, at any width:
+    // opening an album must not take the list from under the pointer.
+    let open = state.prefs.section_open(state.mode, "albums", true);
     app.global::<Shell>().set_albums_folded(!open);
     apply_layout(app, &mut state);
     drop(state);
@@ -4042,6 +4036,19 @@ mod tests {
                 "{name} names the centred-fill trap at its bar"
             );
             assert!(text.contains("x: 0;"), "{name} pins its fill to the left");
+        }
+    }
+
+    /// In a window under 1600 px, opening an album folded the list away.
+    #[test]
+    fn opening_an_album_leaves_the_album_list_open() {
+        let app = shell_window();
+        app.window().set_size(slint::LogicalSize::new(1440.0, 900.0));
+        let shell = app.global::<Shell>();
+        for page in ["library", "review", "scan", "settings"] {
+            shell.invoke_set_page(page.into());
+            settle(&app);
+            assert!(!shell.get_albums_folded(), "{page} keeps the albums");
         }
     }
 

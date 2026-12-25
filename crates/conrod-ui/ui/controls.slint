@@ -3302,10 +3302,9 @@ export component FoldLine inherits Rectangle {
     Icon {
         x: 2px;
         y: (parent.height - self.height) / 2;
-        source: @image-url("icons/chevron-down.svg");
+        source: root.open ? @image-url("icons/chevron-down.svg") : @image-url("icons/chevron-right.svg");
         icon-size: 12px;
         tint: root.hot ? Theme.text : Theme.text-secondary;
-        transform-rotation: root.open ? 0deg : -90deg;
     }
     said := Text {
         accessible-role: none;
@@ -3394,11 +3393,11 @@ export component Section inherits VerticalLayout {
                 width: 16px;
                 height: 12px;
                 Icon {
-                    source: @image-url("icons/chevron-down.svg");
+                    // Two pictures, not one turned: the renderer used without
+                    // a graphics card does not turn pictures.
+                    source: root.collapsed ? @image-url("icons/chevron-right.svg") : @image-url("icons/chevron-down.svg");
                     icon-size: 12px;
                     tint: Theme.text-secondary;
-                    transform-rotation: root.collapsed ? -90deg : 0deg;
-                    animate transform-rotation { duration: root.fold-time; easing: ease-out; }
                 }
             }
             if root.icon.width > 0: Icon {

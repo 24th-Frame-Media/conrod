@@ -520,11 +520,11 @@ component SideFold inherits Rectangle {
             width: 16px;
             height: 12px;
             Icon {
-                source: @image-url("icons/chevron-down.svg");
+                // Two pictures, not one turned: the renderer used without a
+                // graphics card does not turn pictures.
+                source: root.open ? @image-url("icons/chevron-down.svg") : @image-url("icons/chevron-right.svg");
                 icon-size: 12px;
                 tint: Theme.text-secondary;
-                transform-rotation: root.open ? 0deg : -90deg;
-                animate transform-rotation { duration: Theme.quick; }
             }
         }
         Text {

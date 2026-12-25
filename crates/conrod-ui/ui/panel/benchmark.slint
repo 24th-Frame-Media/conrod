@@ -455,10 +455,9 @@ component ResultLine inherits Rectangle {
         Rectangle {
             width: Columns.fold;
             Icon {
-                source: @image-url("../icons/chevron-down.svg");
+                source: root.data.expanded ? @image-url("../icons/chevron-down.svg") : @image-url("../icons/chevron-right.svg");
                 icon-size: 12px;
                 tint: ta.has-hover ? Theme.text : Theme.text-secondary;
-                transform-rotation: root.data.expanded ? 0deg : -90deg;
             }
         }
         Cell { horizontal-stretch: 1; min-width: 0px; text: root.data.title; }

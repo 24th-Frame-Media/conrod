@@ -421,9 +421,8 @@ component SettingsCard inherits Rectangle {
                     background: Theme.accent;
                 }
                 Icon {
-                    source: @image-url("../../icons/chevron-down.svg");
+                    source: root.data.opened ? @image-url("../../icons/chevron-down.svg") : @image-url("../../icons/chevron-right.svg");
                     tint: Theme.text-secondary;
-                    transform-rotation: root.data.opened ? 0deg : -90deg;
                 }
             }
             fold-ta := TouchArea {

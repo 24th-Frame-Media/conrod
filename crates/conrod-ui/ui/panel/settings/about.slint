@@ -145,10 +145,9 @@ component AboutCard1 inherits TabCard {
                     vertical-alignment: center;
                 }
                 Icon {
-                    source: @image-url("../../icons/chevron-down.svg");
+                    source: AboutState.notes-open ? @image-url("../../icons/chevron-down.svg") : @image-url("../../icons/chevron-right.svg");
                     tint: Theme.text-muted;
                     icon-size: 12px;
-                    transform-rotation: AboutState.notes-open ? 0deg : -90deg;
                     y: (parent.height - self.height) / 2;
                 }
                 Rectangle { horizontal-stretch: 1; }

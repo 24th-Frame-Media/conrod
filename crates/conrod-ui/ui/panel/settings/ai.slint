@@ -1440,10 +1440,9 @@ component HelperRowView inherits VerticalLayout {
                             vertical-alignment: center;
                         }
                         Icon {
-                            source: @image-url("../../icons/chevron-down.svg");
+                            source: AiState.open-helper-popup == root.h.id ? @image-url("../../icons/chevron-up.svg") : @image-url("../../icons/chevron-down.svg");
                             tint: Theme.text-muted;
                             icon-size: 9px;
-                            transform-rotation: AiState.open-helper-popup == root.h.id ? 180deg : 0deg;
                         }
                     }
                     TouchArea {
