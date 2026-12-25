@@ -3399,6 +3399,7 @@ mod tests {
         assert!(first["path"]
             .as_str()
             .unwrap()
+            .replace('\\', "/")
             .ends_with("2026/10/Challenge Bathurst/IMG_4200.CR3"));
         assert!(first["thumb_path"]
             .as_str()
@@ -3609,6 +3610,7 @@ mod tests {
         assert!(jobs[0]["root"]
             .as_str()
             .unwrap()
+            .replace('\\', "/")
             .ends_with("Pictures/2026/10/Challenge Bathurst"));
         assert_eq!(summary[0].1, "Challenge Bathurst");
     }

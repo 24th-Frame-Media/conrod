@@ -41,7 +41,7 @@ jobs:
       - run: python scripts/check-version.py
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
-      - run: cargo test --workspace --config 'profile.dev.package.conrod-ui.opt-level=1' --config 'profile.dev.package.conrod-ui.codegen-units=64'
+      - run: cargo test --workspace --no-fail-fast --config 'profile.dev.package.conrod-ui.opt-level=1' --config 'profile.dev.package.conrod-ui.codegen-units=64'
       # The manifest the updater reads must carry `format: nsis` under both
       # target keys (the crate rejects a manifest without it).
       # scripts/latest-json.py is the one writer of it.
@@ -102,4 +102,4 @@ jobs:
           lib=$(dirname "$(find "$PWD/target" -name 'libwebgpu_dawn.so' -print -quit)")
           echo "WebGPU provider: $lib"
           export LD_LIBRARY_PATH="$lib:${LD_LIBRARY_PATH:-}"
-          cargo test --workspace --config 'profile.dev.package.conrod-ui.opt-level=1' --config 'profile.dev.package.conrod-ui.codegen-units=64'
+          cargo test --workspace --no-fail-fast --config 'profile.dev.package.conrod-ui.opt-level=1' --config 'profile.dev.package.conrod-ui.codegen-units=64'
