@@ -372,10 +372,10 @@ mod tests {
         }
         // Loupe is Review's other view, with its own marker inside
         // the review page.
-        for id in ["loupe"] {
-            let marker = format!("// SUBVIEW:{id}");
-            assert!(window.contains(&marker), "missing {marker}");
-        }
+        assert!(
+            window.contains("// SUBVIEW:loupe"),
+            "the loupe has no marker"
+        );
     }
 
     #[test]
@@ -574,13 +574,11 @@ mod tests {
         assert_eq!(route("loupe").map(|route| route.page), Some(Page::Review));
         // The loupe demo stands in for that view, so it carries
         // the same trail rather than a bare "Library".
-        for page in [Page::LoupeDemo] {
-            let trail = crumbs(page, Some("Bathurst"), Some("IMG_1.CR3"));
-            assert_eq!(trail.len(), 3, "{page:?} carries the photo trail");
-            assert_eq!(trail[1].label, "Bathurst");
-            assert_eq!(trail[2].label, "IMG_1.CR3");
-            assert!(trail[2].mono);
-        }
+        let trail = crumbs(Page::LoupeDemo, Some("Bathurst"), Some("IMG_1.CR3"));
+        assert_eq!(trail.len(), 3, "the loupe demo carries the photo trail");
+        assert_eq!(trail[1].label, "Bathurst");
+        assert_eq!(trail[2].label, "IMG_1.CR3");
+        assert!(trail[2].mono);
     }
 
     #[test]

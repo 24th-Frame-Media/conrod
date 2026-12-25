@@ -109,8 +109,8 @@ pub const DEFAULT_CELL: i64 = 280;
 /// slider. `frontend/src/lib/layout.mjs::cellIndex`.
 pub fn cell_index(width: i64) -> usize {
     let mut best = 0;
-    for i in 1..CELL_STEPS.len() {
-        if (CELL_STEPS[i] - width).abs() < (CELL_STEPS[best] - width).abs() {
+    for (i, step) in CELL_STEPS.iter().enumerate().skip(1) {
+        if (step - width).abs() < (CELL_STEPS[best] - width).abs() {
             best = i;
         }
     }
@@ -270,9 +270,7 @@ pub fn reveal_scroll(
         return 0.0;
     }
     let card_h = card_h.max(0.0);
-    let target = if card_h >= viewport_h {
-        card_y
-    } else if card_y < clamped {
+    let target = if card_h >= viewport_h || card_y < clamped {
         card_y
     } else if card_y + card_h > clamped + viewport_h {
         card_y + card_h - viewport_h
@@ -1508,19 +1506,19 @@ mod tests {
         let groups: &[&[i64]] = &[attention, ready];
         let cols = &[2usize, 2];
         // Any arrow enters at the first card.
-        assert_eq!(card_nav_target(&groups, cols, -1, None, 0, 1), Some(3));
-        assert_eq!(card_nav_target(&groups, cols, 99, None, 1, 0), Some(3));
+        assert_eq!(card_nav_target(groups, cols, -1, None, 0, 1), Some(3));
+        assert_eq!(card_nav_target(groups, cols, 99, None, 1, 0), Some(3));
         // Down crosses into the next group at the same column.
-        assert_eq!(card_nav_target(&groups, cols, 3, None, 0, 1), Some(1));
-        assert_eq!(card_nav_target(&groups, cols, 4, None, 0, 1), Some(2));
+        assert_eq!(card_nav_target(groups, cols, 3, None, 0, 1), Some(1));
+        assert_eq!(card_nav_target(groups, cols, 4, None, 0, 1), Some(2));
         // Up crosses back at the same column, into the last row there.
-        assert_eq!(card_nav_target(&groups, cols, 1, None, 0, -1), Some(3));
-        assert_eq!(card_nav_target(&groups, cols, 2, None, 0, -1), Some(4));
+        assert_eq!(card_nav_target(groups, cols, 1, None, 0, -1), Some(3));
+        assert_eq!(card_nav_target(groups, cols, 2, None, 0, -1), Some(4));
         // Left and right walk the flattened wall and stop at the ends.
-        assert_eq!(card_nav_target(&groups, cols, 4, None, 1, 0), Some(1));
-        assert_eq!(card_nav_target(&groups, cols, 1, None, -1, 0), Some(4));
-        assert_eq!(card_nav_target(&groups, cols, 3, None, -1, 0), Some(3));
-        assert_eq!(card_nav_target(&groups, cols, 2, None, 1, 0), Some(2));
+        assert_eq!(card_nav_target(groups, cols, 4, None, 1, 0), Some(1));
+        assert_eq!(card_nav_target(groups, cols, 1, None, -1, 0), Some(4));
+        assert_eq!(card_nav_target(groups, cols, 3, None, -1, 0), Some(3));
+        assert_eq!(card_nav_target(groups, cols, 2, None, 1, 0), Some(2));
         // Down and up within a taller group move by its rows.
         let tall: &[i64] = &[10, 11, 12, 13, 14];
         let tall_groups: &[&[i64]] = &[tall, ready];

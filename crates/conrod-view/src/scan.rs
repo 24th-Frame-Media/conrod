@@ -68,7 +68,13 @@ pub fn estimate_eta(
     let started = started_at;
     let current = done;
     let whole = total;
-    if !now_ms.is_finite() || !started.is_finite() || !(whole > 0.0) || !(current > 0.0) {
+    if !now_ms.is_finite()
+        || !started.is_finite()
+        || whole.is_nan()
+        || whole <= 0.0
+        || current.is_nan()
+        || current <= 0.0
+    {
         return None;
     }
     let elapsed = ((now_ms - started) / 1000.0).max(0.0);
@@ -99,7 +105,7 @@ pub fn estimate_eta(
     }
     let recent_from = rates.len().saturating_sub(RATE_KEEP);
     let rate = median(&rates[recent_from..]);
-    if !(rate > 0.0) {
+    if rate.is_nan() || rate <= 0.0 {
         return None;
     }
     let remaining = (whole - current).max(0.0);

@@ -32,9 +32,7 @@ fn text(value: Option<&str>) -> Option<String> {
 /// The model string without the make in front of it ("Chevrolet Chevelle" next
 /// to a make of "Chevrolet" is "Chevelle").
 pub fn model_without_make(make: Option<&str>, model: Option<&str>) -> Option<String> {
-    let Some(model) = text(model) else {
-        return None;
-    };
+    let model = text(model)?;
     let Some(make) = text(make) else {
         return Some(model);
     };

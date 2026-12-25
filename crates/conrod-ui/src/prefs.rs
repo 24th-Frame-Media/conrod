@@ -98,6 +98,7 @@ impl Prefs {
         self.changed_at = Some(Instant::now());
     }
 
+    #[cfg(test)]
     pub fn dirty(&self) -> bool {
         self.dirty
     }

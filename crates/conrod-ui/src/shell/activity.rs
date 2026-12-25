@@ -411,10 +411,8 @@ impl Ctl {
             lead.id
         } else if active_job >= 0 {
             active_job as i64
-        } else if let Some(id) = identifying_id(&operations) {
-            id
         } else {
-            -1
+            identifying_id(&operations).unwrap_or(-1)
         };
         shell.set_activity_open_job_id(open_job_id as i32);
 
@@ -443,7 +441,7 @@ impl Ctl {
         ));
 
         let mut active_sorted: Vec<&Task> = running_tasks.clone();
-        active_sorted.sort_by(|a, b| b.id.cmp(&a.id));
+        active_sorted.sort_by_key(|a| std::cmp::Reverse(a.id));
         let active_job_view = jobs.iter().find(|job| job.id == active_job as i64);
         let scan_task_id =
             active_job_view.and_then(|_| scan_task(&tasks, active_job, &jobs).map(|t| t.id));
@@ -530,7 +528,7 @@ impl Ctl {
             .filter(|task| task.state != "running" && task.state != "paused")
             .filter(|task| task.id > cleared)
             .collect();
-        finished.sort_by(|a, b| b.id.cmp(&a.id));
+        finished.sort_by_key(|a| std::cmp::Reverse(a.id));
         shell.set_activity_finished(kept_by(
             shell.get_activity_finished(),
             finished

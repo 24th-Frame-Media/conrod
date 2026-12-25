@@ -29,3 +29,6 @@ base64 = "0.22"
 sha2 = "0.10"
 # Retry-After as an HTTP-date; already in the dependency tree via ureq.
 httpdate = "1"
+
+[lints]
+workspace = true

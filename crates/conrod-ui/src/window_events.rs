@@ -101,7 +101,7 @@ mod tests {
             on_window_event(&app, move |_window, _event| seen.borrow_mut().push(name));
         }
         let event = slint::winit_030::winit::event::WindowEvent::RedrawRequested;
-        assert!(!dispatch(&app.window(), &event), "no filter took it");
+        assert!(!dispatch(app.window(), &event), "no filter took it");
         assert_eq!(*seen.borrow(), vec!["capture", "chrome"]);
     }
 }

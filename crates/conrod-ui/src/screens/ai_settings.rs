@@ -1186,7 +1186,7 @@ fn test_service(ctl: &Rc<Ctl>, key: &str) {
             let ready = outcome.ready;
             apply_test_outcome(&mut ctl.session.borrow_mut(), &key_owned, outcome);
             if ready {
-                fetch_lists(&ctl);
+                fetch_lists(ctl);
             }
             // An Add that was waiting on this test: a pass closes the dialog,
             // a failure leaves it up with the reason, and the next Add is
@@ -1206,7 +1206,7 @@ fn test_service(ctl: &Rc<Ctl>, key: &str) {
             };
             ctl.start_test_revert();
             if adding && ready {
-                dialog_commit(&ctl);
+                dialog_commit(ctl);
             } else {
                 ctl.show();
             }
@@ -2210,7 +2210,7 @@ fn fill_plain(state: &AiState, session: &Session, cards: &[Card]) {
         card_bytes: Some(vram.card_bytes as f64),
     }));
 
-    state.set_state_line(choice_line(&choice, spotter.downloaded, &active_helpers).into());
+    state.set_state_line(choice_line(choice, spotter.downloaded, &active_helpers).into());
     state.set_has_vram(vram.is_some());
     if let Some(vram) = &vram {
         state.set_vram_text(vram.text.clone().into());
@@ -2917,7 +2917,7 @@ fn helper_facts(session: &Session, cards: &[Card], id: &str, on: bool) -> Helper
             on,
             pc_judge: decider.on && local_judge_enabled(&session.draft),
             online,
-            car_reader: session.bool_key("use_decider", false) != true
+            car_reader: !session.bool_key("use_decider", false)
                 && session.bool_key("moments_vlm_fallback", true)
                 && reads_cars.is_some_and(|helper| helper_on(&session.draft, helper.id))
                 && (pc_vision || online_vision),

@@ -123,7 +123,7 @@ pub fn claim(root: &Path) -> Result<Claim, String> {
     #[cfg(unix)]
     {
         let _ = key;
-        return unix::claim(root);
+        unix::claim(root)
     }
     #[cfg(windows)]
     {

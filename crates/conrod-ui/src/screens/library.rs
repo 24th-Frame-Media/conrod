@@ -570,7 +570,7 @@ impl LibraryCtl {
         let content_h = state.get_content_height() as f64;
         let current = -(state.get_scroll_y() as f64);
         let target = view::reveal_scroll(current, card_y, card_h, viewport_h, content_h);
-        state.set_scroll_y((-(target as f32)).into());
+        state.set_scroll_y(-(target as f32));
     }
 
     /// The albums, grouped and filtered, onto the global.
@@ -760,7 +760,7 @@ impl LibraryCtl {
             let flag = |id: &str| -> bool {
                 menu.iter()
                     .find(|item| item.id == id)
-                    .map_or(false, |item| item.disabled)
+                    .is_some_and(|item| item.disabled)
             };
             let entry = states.entry(job.id).or_insert_with(|| CardState {
                 row: LibraryCardRow::default(),
@@ -2327,7 +2327,7 @@ mod tests {
 
         // A wheel over a card, then over the blank gap between cards: both
         // belong to the same Flickable and must move the wall.
-        state.set_scroll_y((0.0_f32).into());
+        state.set_scroll_y(0.0_f32);
         settle(&app);
         wheel(&app, card, -120.0);
         assert!(
@@ -2335,7 +2335,7 @@ mod tests {
             "a wheel over a card scrolls the wall"
         );
 
-        state.set_scroll_y((0.0_f32).into());
+        state.set_scroll_y(0.0_f32);
         settle(&app);
         wheel(&app, gap, -120.0);
         assert!(
@@ -2407,7 +2407,7 @@ mod tests {
         settle(&app);
         assert_eq!(state.get_focused_id(), attention0.id);
         let (position, size) =
-            at(&app, &attention0.label.to_string()).expect("the attention card is drawn");
+            at(&app, attention0.label.as_ref()).expect("the attention card is drawn");
         assert!(
             position.y >= 40.0 && position.y + size.height <= 620.5,
             "the first card is revealed again: y {} h {}",

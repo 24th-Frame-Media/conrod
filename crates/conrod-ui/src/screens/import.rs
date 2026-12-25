@@ -224,6 +224,7 @@ struct ImportCtl {
     looks: Cell<u64>,
 }
 
+#[cfg(test)]
 pub fn install(app: &App, engine: Option<Arc<dyn EngineApi>>, sample: bool, state: Option<&str>) {
     install_adopting(app, engine, sample, state, None, None);
 }
@@ -943,7 +944,7 @@ impl ImportCtl {
                     ctl.sync();
                 }
             },
-            |app| clear(app),
+            clear,
         );
     }
 

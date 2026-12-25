@@ -278,6 +278,7 @@ struct Model {
 }
 
 impl Model {
+    #[cfg(test)]
     fn new(album: i64, review: Review, grouping: &str, sort: &str) -> Model {
         Self::new_with_palette(
             album,
@@ -288,6 +289,7 @@ impl Model {
         )
     }
 
+    #[cfg(test)]
     fn new_with_palette(
         album: i64,
         review: Review,
@@ -451,6 +453,7 @@ impl Model {
     }
 
     /// The visible frames with `filters.view` held at All, for the Show counts.
+    #[cfg(test)]
     fn counted(&self) -> Vec<Frame> {
         let filters = Filters {
             view: View::All,
@@ -465,6 +468,7 @@ impl Model {
         )
     }
 
+    #[cfg(test)]
     fn visible_with(&self, patch: impl Fn(&mut Filters)) -> Vec<Frame> {
         let mut filters = self.filters.clone();
         patch(&mut filters);
@@ -2141,7 +2145,7 @@ impl ReviewCtl {
                 let stack_undecided = |frame: &Frame| {
                     by_lead.get(&frame.id).is_some_and(|stack| {
                         !stack.frames.iter().any(|f| f.picked != 0)
-                            && stack.frames.iter().any(|f| undecided(f))
+                            && stack.frames.iter().any(&undecided)
                     })
                 };
                 let current = model.selected.and_then(|id| {
@@ -2197,6 +2201,7 @@ impl ReviewCtl {
     }
 
     /// A star pressed in compare.
+    #[cfg(test)]
     pub(crate) fn mark_stars(&self, id: i64, stars: i32) {
         if !self.can_act() {
             return;
@@ -2593,10 +2598,8 @@ impl ReviewCtl {
                     });
                 }
             }
-            "clear" => {
-                if !self.mark_picks("clear") {
-                    self.mark_current_masked(strip_values(None, "clear"), Touched::ALL, false);
-                }
+            "clear" if !self.mark_picks("clear") => {
+                self.mark_current_masked(strip_values(None, "clear"), Touched::ALL, false);
             }
             _ => {}
         }
@@ -2786,10 +2789,10 @@ impl ReviewCtl {
             self.publish();
             return;
         }
-        if self.viewer_sel.replace(Some(id)) != Some(id) {
-            if app.global::<Shell>().get_review_view().as_str() == "loupe" {
-                loupe_ctl::focus(&app, Some(id));
-            }
+        if self.viewer_sel.replace(Some(id)) != Some(id)
+            && app.global::<Shell>().get_review_view().as_str() == "loupe"
+        {
+            loupe_ctl::focus(&app, Some(id));
         }
         self.publish_frame(&app, &self.model.borrow());
     }
@@ -2822,7 +2825,7 @@ impl ReviewCtl {
         // The grid host: loading and the empty / failed state.
         body.set_loading(model.loading);
         let failed = review::all_frames_failed(&model.review.frames);
-        let filtered = model.filters.search != ""
+        let filtered = !model.filters.search.is_empty()
             || model.filters.facet.is_some()
             || model.filters.view != View::All
             || model.filters.min_stars > 0
@@ -3488,6 +3491,7 @@ pub(super) fn open_subject(app: &App, photo: i64, subject: i64) {
 
 /// A star pressed in compare: marked through the Review queue, so it is
 /// written and survives the next feed (compare holds no engine).
+#[cfg(test)]
 pub fn viewer_star(_app: &App, id: i64, stars: i32) {
     let Some(ctl) = live() else { return };
     ctl.mark_stars(id, stars);
@@ -3618,7 +3622,7 @@ fn wire(ctl: &Rc<ReviewCtl>) {
     {
         let ctl = ctl.clone();
         app.global::<Shell>().on_hotkey(move |name, arg| {
-            ctl.hotkey(&name.to_string(), arg);
+            ctl.hotkey(name.as_ref(), arg);
         });
     }
     // Landing on Review however it was reached (Library card, crumb,
@@ -3786,19 +3790,16 @@ fn wire(ctl: &Rc<ReviewCtl>) {
         let ctl = ctl.clone();
         body.on_banner_action(move |action| {
             let Some(app) = ctl.app() else { return };
-            match action.as_str() {
-                "reject-line" => {
-                    if let Some(exec) = ctl.exec.as_ref() {
-                        crate::screens::reject_line::change(
-                            &app,
-                            exec,
-                            ctl.album.get(),
-                            false,
-                            line_progress,
-                        );
-                    }
+            if action.as_str() == "reject-line" {
+                if let Some(exec) = ctl.exec.as_ref() {
+                    crate::screens::reject_line::change(
+                        &app,
+                        exec,
+                        ctl.album.get(),
+                        false,
+                        line_progress,
+                    );
                 }
-                _ => {}
             }
         });
     }
@@ -4619,8 +4620,10 @@ mod tests {
             "but the model now knows its stamp"
         );
         let id = ctl.model.borrow().review.frames[0].id;
-        let mut change = Change::default();
-        change.id = id;
+        let mut change = Change {
+            id,
+            ..Change::default()
+        };
         change.touched.stars = true;
         change.values.stars = Some(3);
         ctl.model.borrow_mut().patch(&change);

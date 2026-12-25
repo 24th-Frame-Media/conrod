@@ -722,11 +722,9 @@ fn wire_advanced(app: &App, ctl: &Rc<RefCell<Extra>>) {
             // OCR runs only while a reader is on. Ticking the row with every
             // reader off would show a stage that still does nothing, so it
             // puts the plate and number readers back too.
-            if on && id.as_str() == "ocr" {
-                if app.global::<AdvancedState>().get_ocr_readers_off() {
-                    for reader in ["read_plates", "read_numbers"] {
-                        settings.invoke_toggled(reader.into(), true);
-                    }
+            if on && id.as_str() == "ocr" && app.global::<AdvancedState>().get_ocr_readers_off() {
+                for reader in ["read_plates", "read_numbers"] {
+                    settings.invoke_toggled(reader.into(), true);
                 }
             }
         });

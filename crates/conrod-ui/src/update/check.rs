@@ -13,6 +13,7 @@ use super::{now, Channel, Prefs, PUBKEY};
 use crate::App;
 
 /// What one check found, carried from the worker to the window.
+#[allow(clippy::large_enum_variant)]
 enum Outcome {
     /// A newer release, with its notes and the handle to install it.
     Found {

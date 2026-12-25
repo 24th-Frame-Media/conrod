@@ -570,9 +570,9 @@ impl IdentificationsCtl {
 
 /// What a card shows: the subject's close-up, or its photo where there is none.
 fn pics(reading: &Reading) -> Vec<(Pic, PathBuf)> {
-    let crop = (!reading.crop.is_empty()).then(|| (Pic::Crop(reading.id), reading.crop.as_str()));
+    let crop = (!reading.crop.is_empty()).then_some((Pic::Crop(reading.id), reading.crop.as_str()));
     let photo =
-        (!reading.thumb.is_empty()).then(|| (Pic::Photo(reading.photo), reading.thumb.as_str()));
+        (!reading.thumb.is_empty()).then_some((Pic::Photo(reading.photo), reading.thumb.as_str()));
     crop.into_iter()
         .chain(photo)
         .map(|(pic, file)| (pic, PathBuf::from(file)))
@@ -670,10 +670,10 @@ mod tests {
         assert_eq!(cards.len(), 48);
         assert!(cards[..8]
             .iter()
-            .all(|card| !card.ticked && card.doubt != "" && card.sure == "55%"));
+            .all(|card| !card.ticked && !card.doubt.is_empty() && card.sure == "55%"));
         assert!(cards[8..]
             .iter()
-            .all(|card| card.ticked && card.doubt == ""));
+            .all(|card| card.ticked && card.doubt.is_empty()));
         assert_eq!(state.get_lede(), "Challenge Bathurst · 48 subjects read");
         assert_eq!(state.get_line(), "40 of 48 selected");
         assert!(state.get_some_ticked() && !state.get_all_ticked());
@@ -738,7 +738,7 @@ mod tests {
         let (app, _ctl, _engine) = sheet();
         let some =
             i_slint_backend_testing::ElementHandle::find_by_element_type_name(&app, "Card").count();
-        assert!(some >= 8 && some < 48, "{some} of them");
+        assert!((8..48).contains(&some), "{some} of them");
         let all = cards(&app);
         app.global::<IdentificationsState>().set_wall_y(-900.0);
         settle(&app);

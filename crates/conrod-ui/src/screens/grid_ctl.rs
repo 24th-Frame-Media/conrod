@@ -161,9 +161,9 @@ impl GridCtl {
             let ctl = ctl.clone();
             state.on_place(move |row, _shape| ctl.place(row));
         }
-        state.on_bar_length(|span, far| grid::bar_length(span, far));
-        state.on_bar_offset(|span, far, at| grid::bar_offset(span, far, at));
-        state.on_bar_drag(|span, far, from, by| grid::bar_drag(span, far, from, by));
+        state.on_bar_length(grid::bar_length);
+        state.on_bar_offset(grid::bar_offset);
+        state.on_bar_drag(grid::bar_drag);
         {
             let ctl = ctl.clone();
             state.on_resized(move |width, height| ctl.resized(width, height));
@@ -318,13 +318,13 @@ impl GridCtl {
             Some(place) => {
                 let left = grid::PAD;
                 GridPlace {
-                    x: (left + place.col as f32 * (cell + grid::GAP)).into(),
-                    y: (grid::PAD + place.y).into(),
-                    pic: grid::picture_room(cell, aspect).into(),
+                    x: (left + place.col as f32 * (cell + grid::GAP)),
+                    y: (grid::PAD + place.y),
+                    pic: grid::picture_room(cell, aspect),
                 }
             }
             None => GridPlace {
-                pic: cell.into(),
+                pic: cell,
                 ..GridPlace::default()
             },
         }
@@ -912,6 +912,7 @@ impl GridCtl {
     }
 
     /// The frame id at the cursor row, if any row is current.
+    #[cfg(test)]
     pub fn selected_id(&self) -> Option<i64> {
         let row = self.selected.get();
         if row < 0 {

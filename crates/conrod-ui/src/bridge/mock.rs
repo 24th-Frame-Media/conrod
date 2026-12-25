@@ -607,7 +607,7 @@ fn frame_boxes(k: usize) -> Vec<LiveBox> {
         conf: (0.78 + ((k * 11) % 21) as f64 / 100.0) as f32,
         bbox: car_box(k).map(|value| value as f32),
     }];
-    if k % 5 == 0 {
+    if k.is_multiple_of(5) {
         boxes.push(LiveBox {
             cls: "person".into(),
             conf: (0.46 + ((k * 3) % 12) as f64 / 100.0) as f32,
@@ -869,7 +869,7 @@ impl Ingest {
                 "id": 9000 + k as i64, "cls": "car", "person": false, "box": car_box(k),
                 "cropPath": self.images.crop(id), "number": number,
                 "numberConf": 0.62 + ((k * 7) % 36) as f64 / 100.0,
-                "plate": (k % 2 == 0).then_some(plate), "plateConf": 0.8,
+                "plate": k.is_multiple_of(2).then_some(plate), "plateConf": 0.8,
                 "title": format!("{make} {model}"), "colour": colour, "team": team,
                 "description": null,
             }),
@@ -2150,7 +2150,7 @@ impl Mock {
                         "size": size, "installed": is_set(size),
                         "downloadBytes": download,
                         "missingBytes": if is_set(size) { 0 } else { download - shared },
-                        "vramBytes": vram as u64,
+                        "vramBytes": vram,
                         "fits": vram <= free,
                         "progressId": format!("size:{model}:{size}"),
                     })
@@ -2163,7 +2163,7 @@ impl Mock {
             })
         };
         json!({
-            "choice": choice, "freeBytes": free as u64,
+            "choice": choice, "freeBytes": free,
             "spotter": one("spotter"), "decider": one("decider"),
         })
     }
@@ -2763,8 +2763,7 @@ impl EngineApi for Mock {
                             .map(str::to_owned)
                             .or_else(|| {
                                 root.split(['\\', '/'])
-                                    .filter(|part| !part.is_empty())
-                                    .next_back()
+                                    .rfind(|part| !part.is_empty())
                                     .map(str::to_owned)
                             })
                             .unwrap_or_else(|| "Album".into());

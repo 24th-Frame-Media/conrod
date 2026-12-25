@@ -376,7 +376,7 @@ pub fn preview(d: &Desktop, job: i64, compare: bool) -> Result<Value> {
                 .then(|| MetadataWriter::look(&plan.path, &plan.wanted, &plan.rules, &plan.before))
                 .flatten();
             // Only ExifTool can say it of a JPEG.
-            let change = look.as_ref().map_or(true, |look| look.changed);
+            let change = look.as_ref().is_none_or(|look| look.changed);
             changed += i64::from(change);
             if let Some(look) = look.as_ref().filter(|look| !look.changed) {
                 if plan.before.written.as_ref() != Some(&look.written) {

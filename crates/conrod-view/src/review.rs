@@ -909,11 +909,7 @@ fn facts_for(frame: &Frame, dets: &[Detection], burst_size: usize) -> ReviewFram
             || frame.burst_pick.unwrap_or(0) != 0,
         reviewed: !active.is_empty() && active.iter().all(|detection| detection.reviewed != 0),
         cull: if frame_excluded(frame, dets) {
-            Some(if frame.rejected != 0 {
-                "Rejected · not used to learn your taste".to_string()
-            } else {
-                "Rejected · not used to learn your taste".to_string()
-            })
+            Some("Rejected · not used to learn your taste".to_string())
         } else {
             None
         },
@@ -1212,8 +1208,8 @@ fn frame_passes(
         return false;
     }
     if let Some(facet) = &filters.facet {
-        let wanted = facet_values(facts, &facet.kind)
-            .is_some_and(|values| values.iter().any(|value| *value == facet.value));
+        let wanted =
+            facet_values(facts, &facet.kind).is_some_and(|values| values.contains(&facet.value));
         if !wanted {
             return false;
         }
@@ -1432,7 +1428,7 @@ pub fn by_name(a: &Frame, b: &Frame) -> Ordering {
 thread_local! {
     /// How often the sorted path ran on this test thread: the counting APIs
     /// must leave it at zero (see the counting regression tests below).
-    static SORT_CALLS: std::cell::Cell<usize> = std::cell::Cell::new(0);
+    static SORT_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 fn sort_frames(frames: Vec<Frame>, sort: Sort, keepers: &HashSet<i64>) -> Vec<Frame> {
@@ -1440,7 +1436,7 @@ fn sort_frames(frames: Vec<Frame>, sort: Sort, keepers: &HashSet<i64>) -> Vec<Fr
     SORT_CALLS.with(|calls| calls.set(calls.get() + 1));
     let mut list = frames;
     match sort {
-        Sort::Review => list.sort_by(|a, b| uncertainty(a).cmp(&uncertainty(b))),
+        Sort::Review => list.sort_by_key(uncertainty),
         Sort::Best => list.sort_by(|a, b| {
             frame_stars(b)
                 .cmp(&frame_stars(a))
@@ -1982,7 +1978,7 @@ mod tests {
             ..Detection::default()
         };
         assert_eq!(
-            why_note(&kept, &[detection.clone()], 2).as_deref(),
+            why_note(&kept, std::slice::from_ref(&detection), 2).as_deref(),
             Some("Sharp photo: the #32 car, best of its burst.")
         );
         assert_eq!(
@@ -2739,7 +2735,7 @@ mod tests {
                 ..automatic.clone()
             }
         ));
-        assert!(frame_excluded(&plain, &[automatic.clone()]));
+        assert!(frame_excluded(&plain, std::slice::from_ref(&automatic)));
         assert!(!frame_excluded(
             &plain,
             &[
@@ -2777,13 +2773,13 @@ mod tests {
             stars: None,
             ..Detection::default()
         };
-        assert!(!frame_excluded(&frame, &[bystander.clone()]));
+        assert!(!frame_excluded(&frame, std::slice::from_ref(&bystander)));
         assert!(frame_excluded(
             &Frame {
                 af_sharpness: Some(0.50),
                 ..frame.clone()
             },
-            &[bystander.clone()]
+            std::slice::from_ref(&bystander)
         ));
         assert!(frame_excluded(
             &Frame {

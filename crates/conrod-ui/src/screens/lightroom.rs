@@ -127,7 +127,7 @@ fn refresh(app: &App) {
 fn fill(app: &App, status: Option<&LightroomPluginStatus>) {
     let state = app.global::<LightroomState>();
     state.set_installed(status.is_some_and(|status| status.installed));
-    state.set_bundled(status.map_or(true, |status| status.bundled));
+    state.set_bundled(status.is_none_or(|status| status.bundled));
     state.set_status_line(plugin_status_line(status).into());
     state.set_bundle_line(plugin_bundle_line(status).unwrap_or_default().into());
 }

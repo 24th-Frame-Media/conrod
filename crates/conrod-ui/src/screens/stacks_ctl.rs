@@ -286,9 +286,9 @@ impl StacksCtl {
         state.set_cards(ModelRc::new(ctl.cards.clone()));
         state.set_strip(ModelRc::new(ctl.strip.clone()));
         state.set_strip_notes(ModelRc::new(ctl.notes.clone()));
-        state.on_bar_length(|height, far| grid::bar_length(height, far));
-        state.on_bar_offset(|height, far, at| grid::bar_offset(height, far, at));
-        state.on_bar_drag(|height, far, from, by| grid::bar_drag(height, far, from, by));
+        state.on_bar_length(grid::bar_length);
+        state.on_bar_offset(grid::bar_offset);
+        state.on_bar_drag(grid::bar_drag);
         {
             let ctl = ctl.clone();
             state.on_resized(move |width, height| ctl.resized(width, height));
@@ -831,12 +831,12 @@ impl StacksCtl {
         StackCardData {
             key: stack.key.clone().into(),
             index: index as i32,
-            x: (col as f32 * (width + GAP)).into(),
+            x: (col as f32 * (width + GAP)),
             // Stable content coordinates: Slint subtracts the shared scroll
             // offset without rebuilding this model for every wheel pixel.
-            y: (layout.row_top(row) as f32).into(),
-            width: width.into(),
-            height: height.into(),
+            y: (layout.row_top(row) as f32),
+            width,
+            height,
             lead_id: stack.lead.id as i32,
             thumb: thumb.clone(),
             title: self.title_of(stack).into(),

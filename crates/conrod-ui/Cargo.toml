@@ -92,3 +92,6 @@ winresource.workspace = true
 
 [dev-dependencies]
 i-slint-backend-testing.workspace = true
+
+[lints]
+workspace = true

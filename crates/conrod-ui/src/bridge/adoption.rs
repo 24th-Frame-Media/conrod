@@ -121,6 +121,7 @@ impl Adoption {
 
     /// The row `wanted` names out of the shared jobs, else the first when the
     /// shell named none; `None` when the list no longer holds `wanted`.
+    #[cfg(test)]
     pub fn job_for(&self, wanted: Option<i64>) -> Option<Value> {
         job_row(self.jobs().unwrap_or_default(), wanted)
     }
@@ -137,6 +138,7 @@ impl Adoption {
     /// The shared payload when `album` is the one prefetched, else a read of
     /// `album` -- a screen whose shell job differs from the prefetch's first
     /// album must not draw another album's frames.
+    #[cfg(test)]
     pub fn review_for(&self, album: i64, engine: &Arc<dyn EngineApi>) -> ReviewPayload {
         if album == self.album {
             self.review.clone()

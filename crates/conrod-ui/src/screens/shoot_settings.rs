@@ -1396,10 +1396,7 @@ mod tests {
             i_slint_backend_testing::ElementHandle::find_by_accessible_label(&app, "Sensitivity")
                 .map(|element| element.accessible_enabled())
                 .collect();
-        assert!(
-            quiet.iter().any(|enabled| *enabled == Some(false)),
-            "{quiet:?}"
-        );
+        assert!(quiet.contains(&Some(false)), "{quiet:?}");
     }
 
     #[test]

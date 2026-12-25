@@ -21,3 +21,6 @@ serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = ["Win32_Graphics_Dxgi"] }
+
+[lints]
+workspace = true

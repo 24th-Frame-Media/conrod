@@ -31,3 +31,6 @@ ort = { version = "=2.0.0-rc.13", features = ["webgpu"] }
 # The real-data check reads RAW previews; a dev-dependency cycle is fine and
 # keeps that check next to the measure it verifies.
 conrod-io = { path = "../conrod-io" }
+
+[lints]
+workspace = true

@@ -217,7 +217,7 @@ pub fn read_seen(storage: Option<&dyn SeenStore>) -> Option<String> {
 /// now stored.
 pub fn write_seen(storage: Option<&mut dyn SeenStore>, version: Option<&str>) -> Option<String> {
     let next = clean(version);
-    let mut store = storage;
+    let store = storage;
     let seen = read_seen(store.as_deref());
     let Some(next) = next else {
         return seen;
@@ -227,7 +227,7 @@ pub fn write_seen(storage: Option<&mut dyn SeenStore>, version: Option<&str>) ->
             return Some(seen.clone());
         }
     }
-    if let Some(store) = store.as_deref_mut() {
+    if let Some(store) = store {
         store.set_item(SEEN_KEY, &next);
     }
     Some(next)

@@ -439,7 +439,7 @@ fn suggestions_of(readings: &[Attributes], identity: &Attributes) -> Vec<Suggest
             }
         }
         // Stable, as JavaScript's sort is: ties keep first-read order.
-        values.sort_by(|a, b| b.1.cmp(&a.1));
+        values.sort_by_key(|a| std::cmp::Reverse(a.1));
         if values.is_empty() {
             continue;
         }
@@ -1072,14 +1072,12 @@ impl DetectionsCtl {
                     }
                 }
                 Category::Person => {
-                    for (key, label) in [("country", "Country")] {
-                        out.edit_fields.push(FieldData {
-                            key: key.to_string(),
-                            label: t(label, None, None),
-                            value: attr_text(&attrs, key).unwrap_or_default(),
-                            suggested: false,
-                        });
-                    }
+                    out.edit_fields.push(FieldData {
+                        key: "country".to_string(),
+                        label: t("Country", None, None),
+                        value: attr_text(&attrs, "country").unwrap_or_default(),
+                        suggested: false,
+                    });
                 }
                 _ => {}
             }
@@ -1615,7 +1613,7 @@ mod tests {
 
     #[test]
     fn a_known_car_matches_by_plate_or_by_make_model_colour() {
-        let cars = vec![
+        let cars = [
             known_car("ABC123", "Ford", "Mustang", "red"),
             known_car("XYZ9", "Porsche", "911", "gold"),
         ];

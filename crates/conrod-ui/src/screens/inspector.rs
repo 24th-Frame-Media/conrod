@@ -1267,7 +1267,7 @@ impl InspectorCtl {
                 .map(|other| {
                     if frame_excluded(
                         other,
-                        &state
+                        state
                             .facts
                             .get(&other.id)
                             .map(|facts| facts.dets.as_slice())
@@ -1304,7 +1304,7 @@ impl InspectorCtl {
                     current: other.id == frame.id,
                     culled: frame_excluded(
                         other,
-                        &state
+                        state
                             .facts
                             .get(&other.id)
                             .map(|facts| facts.dets.as_slice())
@@ -1771,6 +1771,7 @@ pub fn install(
 /// Install over a review already in hand (the tests, and a host that owns
 /// the payload), wired to the window; the controller is returned so the
 /// caller can hold it and read its state.
+#[cfg(test)]
 pub fn install_over(
     app: &App,
     job: Value,

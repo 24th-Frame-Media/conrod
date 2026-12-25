@@ -631,8 +631,6 @@ fn run() -> Result<(), String> {
         let loupe_live = loupe_live.clone();
         let loupe_zoom = loupe_zoom.clone();
         let review_root = review_root.clone();
-        let embedded_demo = embedded_demo;
-        let wizard_demo = wizard_demo;
         let shell_state = shell.clone();
         adopt.start(
             slint::TimerMode::Repeated,
@@ -1957,11 +1955,6 @@ fn settle_finish(app: &App, shell: &Rc<RefCell<ShellState>>) {
     }
 }
 
-/// The sidebar activity block's words: the readiness title from the engine's
-/// tasks (`conrod_view::health`), the running album's name while a scan or
-/// reading runs, and the queue's length while waiting. Written only when a
-/// word changes, so the 250 ms tick stays quiet.
-
 /// Remember this build's release notes as opened.
 fn mark_seen(app: &App, state: &mut ShellState) {
     let version = env!("CARGO_PKG_VERSION");
@@ -2646,7 +2639,7 @@ fn install_hotkeys(app: &App, shell: Rc<RefCell<ShellState>>) {
             }
         }
     });
-    take_startup_keys(&app);
+    take_startup_keys(app);
 
     let weak = app.as_weak();
     app.global::<ChromeKeys>()

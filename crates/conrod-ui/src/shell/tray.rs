@@ -244,6 +244,7 @@ pub type OsPiecesSlot = Rc<RefCell<Option<(Option<TrayGuard>, crate::taskbar::Ta
 /// the guards land in, and the timer that watches for the window. Keep both
 /// for the run; dropping the timer before it fires cancels the install.
 pub struct DeferredInstall {
+    #[allow(dead_code)]
     slot: OsPiecesSlot,
     /// Held for the run: dropping it cancels the deferred install.
     #[allow(dead_code)]
@@ -260,6 +261,7 @@ impl DeferredInstall {
     }
 
     /// The slot the guards land in once installed.
+    #[cfg(test)]
     pub fn slot(&self) -> OsPiecesSlot {
         self.slot.clone()
     }

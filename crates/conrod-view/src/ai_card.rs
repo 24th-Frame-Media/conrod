@@ -757,13 +757,10 @@ pub fn vision_candidates(service_id: &str, live: &[LiveModel]) -> Vec<Candidate>
             .iter()
             .map(|model| model.id)
             .collect();
-        list = list
-            .into_iter()
-            .filter(|model| {
-                let id = model.id.as_deref().or(model.name.as_deref()).unwrap_or("");
-                !decisions.contains(&id)
-            })
-            .collect();
+        list.retain(|model| {
+            let id = model.id.as_deref().or(model.name.as_deref()).unwrap_or("");
+            !decisions.contains(&id)
+        });
     }
     let out: Vec<Candidate> = list
         .iter()
@@ -3306,8 +3303,7 @@ mod tests {
         assert_eq!(
             HELPERS
                 .iter()
-                .filter(|h| h.capability.is_some())
-                .map(|h| h.capability.unwrap())
+                .filter_map(|h| h.capability)
                 .collect::<Vec<_>>(),
             ["vision", "decision"]
         );

@@ -1583,6 +1583,7 @@ impl ReviewCtl {
 /// has open is the album on screen, else the engine list's first, as the
 /// mock's Library would open it. `prefs` carries the stored burst cell size,
 /// when the host has a data root to read it from.
+#[cfg(test)]
 pub fn install(app: &App, engine: Option<Arc<dyn EngineApi>>, prefs: Option<Rc<RefCell<Prefs>>>) {
     install_adopting(app, engine, prefs, None);
 }

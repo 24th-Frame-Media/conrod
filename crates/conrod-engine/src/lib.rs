@@ -40,6 +40,7 @@ pub struct Pool<T> {
 }
 
 impl<T> Pool<T> {
+    #[cfg(test)]
     pub(crate) fn new(items: Vec<T>) -> Self {
         assert!(!items.is_empty(), "a pool needs at least one item");
         Pool {

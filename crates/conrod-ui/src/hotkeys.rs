@@ -213,11 +213,9 @@ pub fn action(press: &Press, scope: &Scope) -> Option<Action> {
     }
     if (scope.page == "loupe-demo" || (is_review(scope.page) && scope.view == View::Loupe.id()))
         && !scope.sheet_open
+        && key.as_str() == "o"
     {
-        match key.as_str() {
-            "o" => return Some(Action::Loupe(LoupeKey::Boxes)),
-            _ => {}
-        }
+        return Some(Action::Loupe(LoupeKey::Boxes));
     }
     if matches!(key.as_str(), "+" | "=" | "-" | "_") && !scope.sheet_open && takes_size(scope) {
         let delta = if key == "+" || key == "=" { 1 } else { -1 };
@@ -951,8 +949,7 @@ mod window_tests {
             app,
             "Select several photos",
         )
-        .filter(|item| item.size().width > 0.0 && item.size().height > 0.0)
-        .next()
+        .find(|item| item.size().width > 0.0 && item.size().height > 0.0)
         .expect("visible Select button");
         let at = button.absolute_position();
         let size = button.size();

@@ -172,7 +172,7 @@ fn small(image: &Rgb, width: usize, height: usize) -> Vec<[f32; 3]> {
         }
         for (left, shares) in &columns {
             let mut sum = [0.0f32; 3];
-            for (share, pixel) in shares.iter().zip(line[left * 3..].chunks_exact(3)) {
+            for (share, pixel) in shares.iter().zip(line[left * 3..].as_chunks::<3>().0) {
                 for (sum, value) in sum.iter_mut().zip(pixel) {
                     *sum += share * value;
                 }
@@ -402,7 +402,7 @@ impl View {
     fn tile_alike(&self, tile: Place, other: &View, at: Place, reach: isize) -> f32 {
         let standard = |view: &View, at: Place| {
             let mut values = [0.0f32; TILE * TILE];
-            for (row, out) in view.rows(at).zip(values.chunks_exact_mut(TILE)) {
+            for (row, out) in view.rows(at).zip(values.as_chunks_mut::<TILE>().0) {
                 out.copy_from_slice(&view.shapes[row]);
             }
             let mean = values.iter().sum::<f32>() / values.len() as f32;

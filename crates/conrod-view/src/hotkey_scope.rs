@@ -62,9 +62,7 @@ mod tests {
 
     impl Target for Element<'_> {
         fn closest(&self, selector: &str) -> bool {
-            selector
-                .split(", ")
-                .any(|part| self.0.iter().any(|mine| *mine == part))
+            selector.split(", ").any(|part| self.0.contains(&part))
         }
     }
 

@@ -38,3 +38,6 @@ i-slint-backend-testing = "=1.19.0"
 
 [build-dependencies]
 slint-build = "=1.19.0"
+
+[lints]
+workspace = true

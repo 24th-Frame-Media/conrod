@@ -575,9 +575,9 @@ impl Rgb {
             for sum in &mut line {
                 *sum = (*sum + 64) >> 7;
             }
-            for ((left, weights), pixel) in columns.iter().zip(out.chunks_exact_mut(3)) {
+            for ((left, weights), pixel) in columns.iter().zip(out.as_chunks_mut::<3>().0) {
                 let mut sums = [1i32 << 20; 3];
-                for (weight, values) in weights.iter().zip(line[left * 3..].chunks_exact(3)) {
+                for (weight, values) in weights.iter().zip(line[left * 3..].as_chunks::<3>().0) {
                     for (sum, value) in sums.iter_mut().zip(values) {
                         *sum += weight * value;
                     }
@@ -791,7 +791,12 @@ fn screen_taps(src: usize, dst: usize) -> Vec<(usize, Vec<i32>)> {
 
 /// `rgb` as opaque RGBA in `out`, a third longer.
 pub fn expand_rgba(rgb: &[u8], out: &mut [u8]) {
-    for (to, from) in out.chunks_exact_mut(4).zip(rgb.chunks_exact(3)) {
+    for (to, from) in out
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .zip(rgb.as_chunks::<3>().0)
+    {
         to[..3].copy_from_slice(from);
         to[3] = 255;
     }

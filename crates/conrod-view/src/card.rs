@@ -498,6 +498,6 @@ mod tests {
 
     #[test]
     fn the_widths_that_drop_a_part_are_in_the_right_order() {
-        assert!(STARS_MIN < LINE_TWO_MIN);
+        const { assert!(STARS_MIN < LINE_TWO_MIN) };
     }
 }

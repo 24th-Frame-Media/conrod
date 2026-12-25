@@ -226,7 +226,7 @@ pub fn install(app: &App) -> Option<TraceGuard> {
                 return;
             }
             let Some(app) = weak.upgrade() else { return };
-            let dy = if (beat_no / 300) % 2 == 0 {
+            let dy = if (beat_no / 300).is_multiple_of(2) {
                 step
             } else {
                 -step

@@ -1452,11 +1452,7 @@ fn look_ahead(app: &App, shared: &Shared, preview: &PreviewService) {
         };
         let fits: Vec<i64> = [1, 2, -1, 3, 4].into_iter().filter_map(at).collect();
         let zoomed = inner.past_fit(app.window().scale_factor());
-        let fulls: Vec<i64> = Some(1)
-            .filter(|_| zoomed)
-            .and_then(at)
-            .into_iter()
-            .collect();
+        let fulls: Vec<i64> = zoomed.then_some(1).and_then(at).into_iter().collect();
         (fits, fulls)
     };
     preview.prefetch(&fits, &fulls);
@@ -2167,7 +2163,7 @@ fn install_inner(app: &App, demo_frames: Option<usize>, zoom_preset: Option<&str
                 }
                 // The shell's layout may have set the strip height before the
                 // stage first reports; prefer it so panel and controller agree.
-                let preferred_strip = app.global::<LoupeState>().get_strip_height() as f32;
+                let preferred_strip = app.global::<LoupeState>().get_strip_height();
                 {
                     let mut inner = lock(&shared);
                     // The stage re-reports its size when a picture lands

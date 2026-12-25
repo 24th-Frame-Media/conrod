@@ -143,9 +143,7 @@ pub fn vram_view(identify_vram: Option<&Value>) -> VramView {
     };
     let fits_both = reported;
     // Only-one-fits always engages the serial fallback, whatever the preference.
-    let mode = if !fits_both {
-        "serial"
-    } else if v.get("mode").and_then(Value::as_str) == Some("serial") {
+    let mode = if !fits_both || v.get("mode").and_then(Value::as_str) == Some("serial") {
         "serial"
     } else {
         "concurrent"
@@ -215,9 +213,7 @@ fn is_loopback(host: Option<&str>) -> bool {
         .strip_prefix("http://")
         .or_else(|| host.strip_prefix("https://"))
         .unwrap_or(host);
-    let name_end = bare
-        .find(|ch: char| ch == '/' || ch == ':')
-        .unwrap_or(bare.len());
+    let name_end = bare.find(['/', ':']).unwrap_or(bare.len());
     let name = &bare[..name_end];
     name == "localhost" || name == "::1" || name == "[::1]" || name.starts_with("127.")
 }

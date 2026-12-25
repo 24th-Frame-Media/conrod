@@ -394,7 +394,7 @@ impl Wizard {
         let vision_fits = gpu_free.is_some_and(|free| free >= vision_needs.1);
         let decider_fits = gpu_free.is_some_and(|free| free >= decider_needs.1);
         let builtin_on = builtin_vision_enabled(&self.settings);
-        let want_vision = self.use_vision.unwrap_or_else(|| {
+        let want_vision = self.use_vision.unwrap_or({
             if vision_installed {
                 builtin_on
             } else {
@@ -2246,11 +2246,10 @@ mod tests {
         // plate (which ends at x=1040 in the 1440 px testing window).
         let button =
             i_slint_backend_testing::ElementHandle::find_by_accessible_label(&app, "Import photos")
-                .filter(|element| {
+                .find(|element| {
                     let pos = element.absolute_position();
                     pos.x > 1100.0 && pos.y >= 40.0
                 })
-                .next()
                 .expect("the Library header's Import photos button is behind the wizard");
         let pos = button.absolute_position();
         let size = button.size();

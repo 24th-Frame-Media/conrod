@@ -61,6 +61,7 @@ fn uniq(list: Vec<String>) -> Vec<String> {
 ///    the status word `paused` that `Progress::pause_stage` already sends;
 ///  - the album's stored stage controls (`native_stage_pause`), which the app
 ///    re-reads after every stage command.
+///
 /// Only meaningful while a run is active; the caller passes `active`.
 pub fn parked_stage_ids(
     stages: Option<&[PipelineStage]>,

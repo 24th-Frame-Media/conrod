@@ -54,8 +54,7 @@ fn pattern(slot: &'static OnceLock<Regex>, source: &str) -> &'static Regex {
 /// whole path.
 fn folder_name(root: &str) -> &str {
     root.split(['\\', '/'])
-        .filter(|part| !part.is_empty())
-        .last()
+        .rfind(|part| !part.is_empty())
         .unwrap_or("")
 }
 
@@ -223,7 +222,7 @@ pub fn scan_failure_for(
                 .collect()
         })
         .unwrap_or_default();
-    failed.sort_by(|a, b| b.id.cmp(&a.id));
+    failed.sort_by_key(|a| std::cmp::Reverse(a.id));
     let raw = failed
         .first()
         .and_then(|task| task.error.clone())
