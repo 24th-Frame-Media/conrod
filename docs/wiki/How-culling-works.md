@@ -64,7 +64,7 @@ A moment can break ties inside the same sharpness band, and give a burst's peak 
 
 ### Who judges moments
 
-The moment judge on this PC is the reliable judge. It answers yes or no for each tag on the list, and says how sure it is. You can also judge moments with OpenCode credits or OpenRouter in **Settings > AI models**.
+The moment judge on this PC, Conrod Decider, was made for this. It answers yes or no for each tag on the list, and says how sure it is. It still gets some wrong: tyre smoke is [sometimes found where there is none](https://github.com/24th-Frame-Media/conrod/issues/17). You can also judge moments with OpenCode credits or OpenRouter in **Settings > AI models**.
 
 If no moment judge answers, the reading model is asked instead. It reads vehicles, not moments, so most frames come back with none. Any action it did name is kept as an unverified moment. Review tells these apart: *Moments were judged; none were found* is not the same as *Moments have not been judged for this photo*.
 

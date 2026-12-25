@@ -32,7 +32,7 @@ Check a new model's first readings on a few race photos before you use it for a 
 
 - Your photo files never leave the PC.
 - A cloud reading service gets a cropped picture of one subject at a time, plus a short instruction. It never gets the whole RAW file.
-- The built-in models run on this PC. Moment checks in the cloud get the photo and its crop, only when you choose them.
+- The built-in models run on this PC. Moment checks in the cloud get a small copy of the photo and a crop of the subject, and only when you choose them.
 - Keys are stored unencrypted in your settings file. Use a credit limit, or a workspace budget.
 
 For weddings, children, or anything under a privacy agreement, keep reading on this PC or turn it off.

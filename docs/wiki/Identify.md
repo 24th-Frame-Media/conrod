@@ -13,7 +13,7 @@ Identify reads the subjects found during culling. It runs as part of a scan, on 
 - **Names**, from faces, on types that read people.
 - **Jersey numbers**, on field and court sports, read from the players.
 
-On a motorsport type the car is the subject. On a people type the person is. On aviation the registration, type and operator ride the plate, make and model, and livery readings.
+On a motorsport type the car is the subject. On a people type the person is. On aviation Conrod reads the aircraft's registration, type and operator, shown where a car has its plate, make and model, and livery.
 
 ## Vision on and off
 
