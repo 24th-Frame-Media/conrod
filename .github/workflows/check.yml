@@ -17,7 +17,7 @@ concurrency:
 jobs:
   check:
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
@@ -61,7 +61,7 @@ jobs:
   # stack. ExifTool and bsdtar are for the tests that read real files.
   check-linux:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Install the Linux build dependencies
@@ -69,7 +69,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential pkg-config curl file patchelf clang libclang-dev llvm \
-            fontconfig libfreetype6-dev liblcms2-dev libxkbcommon-dev \
+            fontconfig libfontconfig-dev libfreetype6-dev liblcms2-dev libxkbcommon-dev \
             libwayland-dev libvulkan-dev libgl1-mesa-dev \
             libx11-dev libxcursor-dev libxi-dev libxrandr-dev libxext-dev \
             libxrender-dev libxcb1-dev \
