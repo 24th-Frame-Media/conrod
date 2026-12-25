@@ -21,6 +21,8 @@
 
 ---
 
+> **2.0 is being tested.** This page and the guides describe 2.0, which is out as a [beta](https://github.com/24th-Frame-Media/conrod/releases). The current version is 1.0.7, and [its guide is here](https://github.com/24th-Frame-Media/conrod/blob/v1.0.7/docs/wiki/Home.md).
+
 ## Installation
 
 Conrod is a native app for Linux and Windows, built with Rust and Slint. Both get every release, and Linux is where it is developed and tested the most. The legacy Python release lives on the [`legacy-python`](https://github.com/24th-Frame-Media/conrod/tree/legacy-python) branch.

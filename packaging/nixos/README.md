@@ -16,6 +16,9 @@ the GGUF models too (see "Hugging Face token" in the README).
 
 ## Using it from a NixOS flake
 
+`main` holds 2.0, which is still a beta. To stay on the current version, use
+`github:24th-Frame-Media/conrod/v1.0.7` as the input below.
+
 Add the input and the module to the host's flake (the fleet config is
 `~/.nixos-config`):
 
