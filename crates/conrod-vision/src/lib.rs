@@ -14,6 +14,7 @@ pub mod look;
 pub mod ocr;
 pub mod plates;
 pub mod quality;
+pub mod roundel;
 pub mod sameview;
 pub mod sharpness;
 pub mod similarity;
