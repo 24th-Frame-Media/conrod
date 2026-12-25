@@ -1,55 +1,60 @@
 # Roadmap
 
-**November 2026**
-
 [Home](Home) · Previous: [Troubleshooting](Troubleshooting)
 
-This page separates shipped work from plans. No dates are promised.
+Version 2.0.0-beta.1 is out as a public test version, for Windows and Linux. Version 1.0.7 is the current normal version. No dates are promised.
 
-## Built and in main
+## What 2.0 brings
 
-- **Scan queue** — one album at a time, waiting albums visible, **Remove from queue**.
-- **Start-up splash** with real steps and unfinished-album detection.
-- **Vision inheritance** — an album follows the global switch or sets its own — and an explicit reason when vision is off (`album`, `settings`, `no_service`, `lanes`).
-- **AI models Settings card** — every model's job, location, state, and switch.
-- **OpenRouter and OpenCode Go vision**, with a key test that spends no model call.
-- **Decision-model transports** — local and OpenRouter, with Auto choosing from what is ready.
-- **OCR demotion** behind the vision model, entry-list checks, and a race-number tiebreak across panels and a burst.
-- **Identified albums** — skip identify, and identify new subjects only.
-- **Detector fixes** — sharp AF frames kept, cars/trucks/buses as one vehicle class, a confidence floor for big cars, the AF-selected car as main subject, background cars dimmed, composition never culls.
-- **Decision model sees the whole frame and the crop**, and runs live during identify.
-- **Stars, picks and colour labels written to your files**, with the Lightroom plug-in an optional extra.
+- A new Library, Scan and Review, made as one native app.
+- The Scan page shows your photos as they are read, what each of its eight steps finds, and how long is left.
+- Albums wait in line. Add a whole weekend, and Conrod scans one album after another.
+- Review keeps each burst together with the suggested photo in front, and **Accept all** takes every suggestion at once.
+- Greycard works beside Conrod, with the same stars, picks and colour labels.
+- Stars Conrod wrote are no longer mistaken for yours, also after you reset an album.
+- A photo of the empty track no longer gets five stars or the pick.
+- Close racing, overtakes and tandem drifts now need at least two vehicles in the photo.
+- Small windows keep every button. Side panes slide away, and the Review bar stays on one row.
+- Bursts that a stopped scan had not reached no longer look rejected.
 
-## Planned, not built
+The full notes are with the [release](https://github.com/24th-Frame-Media/conrod/releases).
 
-### Burst pipeline
+## Next: beta 2
 
-Scan a shoot as bursts rather than frame by frame: group by camera and time from EXIF first, then detect and measure each unit, and read a car until two reads agree or three attempts are spent. It also formalises the main/background role per box.
+- [Conrod Roundel: a new race-number reader](https://github.com/24th-Frame-Media/conrod/issues/9)
+- [Fill a car in from the entry list without asking the reading model](https://github.com/24th-Frame-Media/conrod/issues/10)
+- [Settle the race number when two readers disagree](https://github.com/24th-Frame-Media/conrod/issues/11)
+- [Stop Conrod vanishing on Windows when memory runs low](https://github.com/24th-Frame-Media/conrod/issues/29)
+- [Cut the memory a scan uses on Windows](https://github.com/24th-Frame-Media/conrod/issues/30)
 
-Design: [burst pipeline](../plans/burst-pipeline.md).
+## Then: version 2.0
 
-### Built-in Qwen2.5-VL
+- [Test beta 1 on Windows, installed over 1.0.7](https://github.com/24th-Frame-Media/conrod/issues/3)
+- [Publish the new website with version 2.0](https://github.com/24th-Frame-Media/conrod/issues/4)
+- [Finish the move to version 2.0](https://github.com/24th-Frame-Media/conrod/issues/5)
+- [Bring the wiki up to date with 2.0](https://github.com/24th-Frame-Media/conrod/issues/6)
+- [Fix the percentage shown when a scan resumes](https://github.com/24th-Frame-Media/conrod/issues/7)
+- [Check small windows and the light theme](https://github.com/24th-Frame-Media/conrod/issues/8)
+- [Check the installer and packages before a release](https://github.com/24th-Frame-Media/conrod/issues/28)
 
-Ship Qwen2.5-VL 7B inside Conrod so no Ollama install is needed. Expected download about 5.2 GB and about 6 GB of video memory; it becomes the default only when its readings match Ollama's.
+## Later
 
-### A smaller decision model
+- [Apply a photo preset to the picked photos](https://github.com/24th-Frame-Media/conrod/issues/12)
+- [Show the best photos of the newest session](https://github.com/24th-Frame-Media/conrod/issues/13)
+- [Find cars Conrod currently misses](https://github.com/24th-Frame-Media/conrod/issues/15)
+- [Stop a big sharp car counting as background when focus is elsewhere](https://github.com/24th-Frame-Media/conrod/issues/16)
+- [Cut false tyre smoke tags](https://github.com/24th-Frame-Media/conrod/issues/17)
+- [Tell a good pan from motion blur more reliably](https://github.com/24th-Frame-Media/conrod/issues/18)
 
-A smaller on-device decider for cards that cannot hold the current one beside the detector.
+The live helper waits until beta 2 is out. It shows results while you shoot, on a laptop, tablet or phone.
 
-Design: [small decider](../plans/small-decider.md).
-
-### JEV / OpenCode decider
-
-An alternative decision-model route through OpenCode/JEV is being developed on a branch. It is not in main and is not documented as available yet.
-
-### Other-camera autofocus
-
-The scan reads the focus area on Canon bodies today. Nikon, Sony, and other bodies fall back to the sharpest car. Reading their focus metadata is on the backlog; until then the fallback is deliberate, not a bug.
-
-## Research, not scheduled
-
-A top-down detector for drone shots, a wildlife detector beyond COCO's classes, a saddle-cloth number crop for equestrian and rodeo, and calibration of vision-model moment probabilities. The research notes live under `docs/research/`; the open gaps are listed at the end of [Shoot types](../shoot-types.md).
-
-## How to read the plan documents
-
-Design plans for the Slint port lived under `docs/plans/` during the port and were removed at cutover; earlier versions remain in git history. They were never user documentation. When a plan ships, its behaviour is described here and in the API reference.
+- [Live helper: works while you shoot](https://github.com/24th-Frame-Media/conrod/issues/14)
+- [Check a camera keeps shooting while it sends photos](https://github.com/24th-Frame-Media/conrod/issues/19)
+- [Read only the preview from each RAW file](https://github.com/24th-Frame-Media/conrod/issues/20)
+- [Make car finding light enough for a laptop or tablet](https://github.com/24th-Frame-Media/conrod/issues/21)
+- [Live view: the best photos so far](https://github.com/24th-Frame-Media/conrod/issues/22)
+- [Live view: who on the entry list is still missing](https://github.com/24th-Frame-Media/conrod/issues/23)
+- [Live view: how many different cars at a meet](https://github.com/24th-Frame-Media/conrod/issues/24)
+- [Live view: which views are still missing](https://github.com/24th-Frame-Media/conrod/issues/25)
+- [Android app for a tablet or phone](https://github.com/24th-Frame-Media/conrod/issues/26)
+- [See the live results on an iPhone](https://github.com/24th-Frame-Media/conrod/issues/27)

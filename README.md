@@ -68,9 +68,9 @@ Download from [Releases](https://github.com/24th-Frame-Media/conrod/releases):
 - **Linux, or Windows 10 or 11, 64-bit.** The window is native; no browser runtime is needed.
 - The detector, plate reader, OCR, face, grouping models, and ExifTool ship with the app or download on first run. The start-up splash shows each step.
 - **Graphics card (optional)**: speeds up detection, through Vulkan on Linux and DirectML on Windows. Without one, detection runs on the processor.
-- **Optional AI**: make/model/colour needs a vision model. Use a local [Ollama](https://ollama.com/) server (`ollama pull qwen3-vl:8b-instruct-q4_K_M`), or add an OpenRouter or OpenCode Go key in **Settings > AI models**. Conrod's built-in Spotter reads vehicles, and its built-in Conrod Decider (or JEV through OpenCode credits) judges moments.
-- **Other photo programs (optional)**: Conrod writes stars, picks and colour labels straight into your files by default, so [Greycard](https://greycard.org), Lightroom and others see them without anything else installed. Conrod opens albums in Greycard and keeps its library up to date. An optional Conrod Bridge plug-in can apply them in a Lightroom Classic catalog.
-- **Existing Users**: libraries in `~/.conrod`, on Windows `%USERPROFILE%\.conrod` (database, settings, models, Lightroom bridge packages) open automatically.
+- **Optional AI**: make/model/colour needs a vision model. Use a local [Ollama](https://ollama.com/) server (`ollama pull qwen3-vl:8b-instruct-q4_K_M`), or add an OpenRouter or OpenCode credits key in **Settings > AI models**. Conrod's built-in Spotter reads vehicles, and its built-in Conrod Decider (or JEV through OpenCode credits) judges moments.
+- **Other photo programs (optional)**: Conrod writes stars, picks and colour labels straight into your files by default, so [Greycard](https://greycard.org), Lightroom and others see them without anything else installed. Conrod opens albums in Greycard. An optional Conrod Bridge plug-in can apply them in a Lightroom Classic catalog.
+- **Existing Users**: libraries in `~/.conrod`, on Windows `%USERPROFILE%\.conrod` (settings, models, Lightroom bridge packages) open automatically. If you try the 2.0.0-beta.1 test version, copy that folder first and keep the copy somewhere safe.
 - See [`docs/user/ai-models.md`](docs/user/ai-models.md) for model choices, prices, and setup, and [`docs/wiki/`](docs/wiki/Home.md) for photographer-facing guides.
 
 ---
@@ -82,11 +82,11 @@ Step-by-step guides live in the [wiki](docs/wiki/Home.md). Each feature links to
 ### [Getting started](docs/wiki/Getting-started.md)
 1. Install Conrod and launch it. The splash opens the library, checks models and ExifTool, and reads the graphics card.
 2. On first run, answer the setup wizard: the shoot types you photograph, how strict the blur check should be, and who is in your pictures.
-3. Press **Import photos**, choose the folder, pick the shoot type, and start. Photos from memory cards can also be watched with **Folder watch**.
+3. Press **Import photos**, choose the folder, pick the shoot type, and start.
 4. When the scan finishes, Review opens on the suggested keepers. Rate, edit detections, then **Export** to put stars, labels and keywords into the files.
 
 ### [Albums and scanning](docs/wiki/Albums-and-scanning.md)
-Start several albums; one scans at a time and the rest wait their turn. **Remove from queue** takes a waiting album out again, and the running one can be paused, resumed and stopped. **Folder Watch** automatically processes new frames as they copy from memory cards.
+Start several albums; one scans at a time and the rest wait their turn. **Remove from queue** takes a waiting album out again, and the running one can be paused, resumed and stopped.
 
 ### [How culling works](docs/wiki/How-culling-works.md)
 - **Non-destructive**: RAW files stay as they are, unless you choose to embed; metadata is written to `.xmp` sidecars for Greycard, Lightroom, Photo Mechanic, Bridge, and Capture One. JPEGs update in place.

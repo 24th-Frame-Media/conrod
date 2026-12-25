@@ -1,65 +1,71 @@
 # Troubleshooting
 
-**November 2026**
-
 [Home](Home) · Previous: [Recommended setups](Recommended-setups) · Next: [Roadmap](Roadmap)
 
 ## Start-up and scanning
 
 | What you see | What it means | What to do |
 |---|---|---|
-| The splash stops on **Models** | A model is downloading, or the connection dropped | Wait; it resumes. Check disk space. |
-| **Unfinished scans ready to resume** | A close or crash left albums half-scanned | Open the album and press **Resume**. |
-| An album says **queued** | Another album is scanning; this one is waiting its turn | Wait, or press **Remove from queue** to take it out of the line. |
-| A scan is slow on the first pass | The detector, faces, and quality models load on first use | Later scans of the same album are faster. |
-| **No graphics card was found** | Detection runs on the processor | Fine, just slower. Cloud vision still works. |
-| Settings shows only **1** detector on Linux | The graphics driver shares one context between every detector session | Raising it can crash the driver, so Conrod caps it at one. |
+| The start-up screen stops on **Checking models** | A model is downloading, or the connection dropped | Wait; it resumes. Check disk space. In **Settings > Advanced**, **Check setup** lists what is missing. |
+| **Checking for unfinished scans**, then an album shows stopped | A close or crash left it half-scanned | Open the album and press **Resume**. Nothing already measured is lost. |
+| An album says **Queued**, with its place in line | Another album is scanning first | Wait, or press **Remove from queue** to take it out of the line. |
+| An album opens on the Scan page, not Review | It is scanning, paused or waiting, so it is locked | Press **View progress** to watch it. Review opens when the run finishes. |
+| A step line stays at the top of the Scan page | That step stopped by itself | Read its line, fix the cause, then press **Resume**. |
+| **No dedicated graphics card found** | Detection runs on the processor | Fine, just slower. Cloud reading still works. |
+| **Setup needed**, or **Ready · photos not read** | A needed model is missing, or nothing is set up to read photos | Open the activity button at the top of the window, then **Settings > AI models**. |
+
+## The scan stops with a plain reason
+
+| What you see | What it means | What to do |
+|---|---|---|
+| **The disk is full** | Conrod ran out of room for its saved previews | Clear space, or clear the previews in **Settings > Advanced**, then press **Resume**. |
+| **Conrod lost the folder** | The album folder or its drive is gone | Reconnect the drive, then press **Resume**. |
+| **The network drive is offline** | Conrod cannot reach the folder over the network | Check the network drive, then press **Resume**. |
+| **Conrod could not start reading** | A needed model could not be loaded | Check the downloads in **Settings > Advanced**, then press **Resume**. |
+| Conrod closes or vanishes mid-scan, and memory is low | Other big programs are using the computer's memory | Close the other big programs, open Conrod again, and continue the album with **Resume**. |
 
 ## Vision and identification
 
 | What you see | What it means | What to do |
 |---|---|---|
-| Vision is off, reason **album** | The album switched it off | Turn it on for the album, or clear the override. |
-| Vision is off, reason **settings** | The global switch is off | Settings > AI models > Photo helpers > **Reads subjects**. |
-| Vision is off, reason **no_service** | On, but no server is enabled | Add or enable a server. |
-| Vision is off, reason **lanes** | This shoot type has nothing to ask | Normal; plates and numbers may still run. |
-| **Vision model: Not set up** | No server added, or the switch is off | Add a server and switch it on. |
-| **Ollama offline** | Ollama is not running | Start it from the tray, then refresh. |
-| **401 / No auth / key refused** | Wrong key, trailing space, deleted, or credit limit | Copy the key again; check the provider site. |
-| **402 / insufficient credits** | No money left | Add credit, or use Extra Usage / a free model. |
-| **429 / rate limit** | Too many requests, or a free-model daily limit | Wait; on OpenRouter buy $10 of credit to raise the free limit. |
-| **MissingSessionID** (OpenCode Go) | Old Conrod, or the wrong provider type | Update Conrod; choose **OpenCode Go (subscription)**, not plain OpenCode. |
-| **does not support images** | The model cannot look at pictures | Pick a vision model from the guide. |
-| Numbers say **read by OCR only** | Vision is off or failed for that car | Check the vision switch and server. |
-| A race number looks like a sponsor | OCR over-read livery text | Add an entry list; Conrod then rejects unlisted OCR numbers. |
+| **vision model off for this album** | This album switched vision off | Turn vision on for the album in its shoot settings, or clear its own choice. |
+| **vision model off in Settings** | The global switch is off | Turn on the built-in reader or a service in **Settings > AI models**. |
+| **no vision service set up** | Vision is on, but nothing can answer | Add a service under **External Inference**, or switch on the built-in reader. |
+| **this type of shoot does not ask the vision model** | This shoot type has nothing to read that way | Normal. Plates and numbers may still run. |
+| **Photo reading is not working**, with a reason | The reading service refused, is offline, or has no credit | Read the reason. Fix the key, address or credit, then press **Test** on the service. |
+| **Nothing is set up to read photos** | No built-in reader and no service is switched on | Switch one on in **Settings > AI models**. |
+| A key is refused, credit is empty, or requests are turned away | The provider refused the key, the balance is empty, or too many requests arrived at once | Copy the key again and check it on the provider's site. Add credit, or wait a few minutes and try again. |
+| A number is marked as read by text only | The vision model has not confirmed it | Check the vision switch and service above. |
+| A race number looks like a sponsor word | Text reading picked up livery writing | Add an entry list. Numbers on the list are then trusted. |
 
 ## Culling
 
 | What you see | What it means | What to do |
 |---|---|---|
 | A sharp frame is not the keeper | Another frame in the burst is sharper, or you picked one | Choose your own pick; a hand pick wins. |
-| A background car is dimmed | It is not the car under your autofocus area | Normal. It drives no rating or cull. |
-| No keeper because all frames are soft | The album's blur bar is above every frame | Lower strictness, or open the best frame and rate it by hand. |
-| Moments never appear | No working model, or below the 0.85 threshold | Check the Moments row; many vision-model moments show as *maybe*. |
-| **Not enough video memory** (decision model) | Another program or Ollama is using the card, or the card is too small | Close it, or leave the decision model off; nothing is demoted. |
+| A background car is dimmed | It is not the car under your focus area | Normal. It drives no rating, pick or reading. |
+| No keeper in a burst | Every frame is below the blur bar or the pick line | Lower the blur strictness or the pick line for the album, or pick the best frame by hand. |
+| Moments never appear | No moment judge is set up, or the moments are below the confidence line | Check the switches in **Settings > AI models**. A frame can be judged with no moment found. That is different from never judged. |
+| **Not enough video memory** for a model | Another program is using the graphics card, or the card is too small for both models | Close the other program, choose **Smaller and faster** under **Model size**, or leave that model off. Nothing is demoted. |
 
-## Lightroom
+## Lightroom and Greycard
 
 | What you see | What it means | What to do |
 |---|---|---|
-| No **Plug-in Extras** menu | The plug-in is not installed, or Lightroom predates the install | Settings > External > **Install plug-in**, then restart Lightroom. |
-| No card for the plug-in | Lightroom Classic is not on this computer | Install the plug-in on the computer that has Lightroom. |
-| A package will not apply | Paths do not match, or the photos are in another catalog | Keep paths stable; check `%USERPROFILE%\.conrod\bridge\failed`. |
-| Flags did not come back | The package is still in `in\`, or belongs to another album | Import it against the right album. |
-| A photo was moved | Matching is by path | Re-export after the move. |
+| No Lightroom items anywhere | Lightroom Classic is not on this computer | Nothing to fix. If Lightroom is on another computer, tick **I use Lightroom Classic** in **Settings > External**. |
+| No **Install plug-in** button | The plug-in card only shows where Lightroom Classic is found | Install it on the computer that has Lightroom Classic. |
+| Lightroom shows nothing after an export | The files are written, but the catalog has not taken them yet | In Lightroom Classic, choose **Library > Plug-in Extras > Apply verdicts from Conrod**. Or import the photos again so it reads the files. |
+| The plug-in menu does nothing | Lightroom was not restarted after installing | Restart Lightroom Classic. |
+| **Import from Lightroom** finds nothing | No package is waiting, or the photos are in another catalog | Send the flags from Lightroom again, or read your catalog with the button on that sheet. |
+| **Open in Greycard** is missing | Greycard's window is not on this computer | The files still carry the same stars and labels for any photo program. |
 
 ## Settings and files
 
 | What you see | What it means | What to do |
 |---|---|---|
-| My old album changed after the wizard | It should not: albums keep their own copy of defaults | Check the album's **Shoot settings**; clearing an override follows the type. |
-| I changed a global default and an album did not move | Expected | Global changes apply to new albums; changed an existing album explicitly. |
-| Disk filling up | Thumbnails, previews, and crops | Settings > Advanced > Maintenance: **Clear unused cache** or **Clear previews**. |
-| I shared `settings.json` | Keys are stored unencrypted | Delete the provider keys on the provider's site. |
+| I changed a default and an album did not move | Expected. Albums keep their own copy | Change the album itself in **Shoot > Shoot type and settings…** in Review. |
+| My old album changed after the setup questions | Albums should not move. Only new albums take the new defaults | Check the album's shoot settings. |
+| Disk filling up | Saved previews and cached pictures | In **Settings > Advanced**, press **Clear previews** or **Clear unused cache**. |
+| I shared the settings file | Keys are stored unencrypted | Delete the provider keys on the provider's site. |
 
-If a problem is not listed, check the scan log and identify feed for the failing step: LOAD, CROP, READ, VISION, ENTRY LIST, or RESULT.
+Still stuck? Open the activity button at the top of the window. Its log says what the last run was doing, step by step.

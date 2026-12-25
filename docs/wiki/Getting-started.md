@@ -1,88 +1,99 @@
 # Getting started
 
-**November 2026**
-
 [Home](Home) · Next: [Albums and scanning](Albums-and-scanning)
+
+These pages describe Conrod 2.0. Version 2.0.0-beta.1 is a public test version. Version 1.0.7 is the current normal version. Copy your `.conrod` folder before you try a beta.
 
 ## 1. Install
 
-Download the latest release:
+Download the release, then install it or unzip it and run the app.
 
-- **Installer** (`Conrod-<v>-win64-setup.exe`): per-user install, no admin rights.
-- **Portable** (`Conrod-<v>-win64.zip`): unzip and run `Conrod.exe`.
+- **Windows installer** (`Conrod-<v>-win64-setup.exe`): per-user install, no admin rights.
+- **Windows portable** (`Conrod-<v>-win64.zip`): unzip and run `Conrod.exe`.
 
-Builds are not code-signed. When SmartScreen appears, choose **More info > Run anyway**.
+Builds are not code-signed. When Windows asks, choose **More info**, then **Run anyway**.
 
-Conrod keeps its database, settings, models, and Lightroom bridge packages in `%USERPROFILE%\.conrod`.
+Your library, settings and downloaded models live in `%USERPROFILE%\.conrod` on Windows and `~/.conrod` on Linux. Both installs use the same folder.
 
-### On Linux
+### Linux
 
-Conrod comes as a Flatpak. Add the kapsikkum-apps repo once, then install:
+Add the Flatpak repo once, then install:
 
 ```sh
 flatpak remote-add --user --if-not-exists kapsikkum-apps https://kapsikkum.github.io/apps/flatpak/kapsikkum-apps.flatpakrepo
 flatpak install --user kapsikkum-apps com.kapsikkum.Conrod
 ```
 
-Open Conrod from your app menu, or run `flatpak run com.kapsikkum.Conrod`. `flatpak update` brings new versions.
+Open Conrod from your app menu, or run `flatpak run com.kapsikkum.Conrod`. `flatpak update` brings new versions. Other Linux builds are listed in the [README](../../README.md#linux).
 
-- **Graphics card:** Conrod uses your card through Vulkan. AMD and Intel cards work out of the box. On NVIDIA, `flatpak update` installs the graphics extension that matches your driver.
-- **Folders:** Conrod can open photos in your home folder, Pictures, `/mnt`, `/media` and `/run/media`, so cards, second disks and network shares work. It writes ratings and keywords into your files, so it needs write access there. To shut a folder out: `flatpak override --user --nofilesystem=/mnt com.kapsikkum.Conrod`.
-- **Your library** lives in `~/.conrod`, the same folder as on Windows.
-- There is no tray icon on Linux yet, so closing the window quits Conrod.
+The Flatpak can read your home folder, Pictures and attached drives, and it writes ratings and keywords into your files. On NVIDIA, `flatpak update` installs the graphics extension that matches your driver.
 
 ## 2. First launch
 
-The splash shows these steps:
+A start-up screen shows each step as it happens:
 
-1. **Library** — opens the database and applies updates.
-2. **Unfinished albums** — albums a crash or a close left half-scanned are put back to *stopped* and named, so you can resume them.
-3. **Models** — checks which model files are on disk and starts downloading missing ones.
-4. **ExifTool** — finds the bundled ExifTool.
-5. **Graphics card** — reads its memory so Conrod can plan vision and decision work.
+1. **Opening your library**
+2. **Checking for unfinished scans**
+3. **Checking models**
+4. **Looking for ExifTool**
+5. **Checking the graphics card**
 
-The detector, face, similarity, and quality models load on the first scan, not at start-up.
+If a step has a problem it says so, and Conrod still opens.
 
-## 3. The setup wizard
+## 3. The setup questions
 
-On first run the wizard asks:
+On first run, five short screens ask:
 
-- which shoot types you photograph (motorsport, portraits, weddings, and so on);
-- how strict the blur check should be;
-- who is in your pictures, for each motorsport type;
-- whether moments should be spotted and whether they may lift ranking.
+1. **What you shoot**: pick the types you photograph. New albums start on the first one you pick.
+2. **People, and what to read**: who is in your pictures, vehicles only or with people, and what Conrod should read.
+3. **How picky should Conrod be?**: the blur check for each type or one level for all, and whether moments may help choose keepers.
+4. **This computer**: the built-in reader and the moment judge on this PC, when they fit your graphics card, and which model size to use.
+5. **All set**: a summary of the choices.
 
-Your answers become global defaults copied into each new album. Skipping the wizard changes no defaults and it will not open again automatically. Run it later from **Settings > About Conrod > Set up Conrod again**.
+Your answers become defaults for new albums. Each album keeps its own copy, so changing a default later does not move albums you already have. Skipping the questions changes no defaults, and they will not open again by themselves. Run them again from **Settings > About Conrod > Set up Conrod again**.
 
-## 4. Your first scan
+## 4. Your first album
 
-1. Press **Import photos** (Ctrl+I), or drop a folder on the window.
-2. Choose the folder. The sheet says how many photos are in it, and how many of them your library has already. Folders inside it are included; **Advanced** can turn that off.
-3. Pick the **shoot type**. This decides what Conrod looks for, what it reads, and which moments it understands.
-4. Leave **Workflow** on **Identify + cull** for a normal first pass. **Cull only** reads nothing; **Identify only** rejects nothing.
-5. Press **Import … photos**.
+1. Press **Import photos** (Ctrl+I), or drop a folder anywhere on the window.
+2. Choose the folder with **Browse…**. The sheet shows the photos in it, and how many your library already has. Tick **Include subfolders** when the folder has folders inside it and you want them too.
+3. Leave the **Album name** as the folder name, or type your own. Renaming the album does not rename the folder.
+4. Pick the **Shoot type**. Press **Change** to see and switch what that type looks for and reads.
+5. Leave **Workflow** on **Identify + cull** for a normal first pass. **Cull only** rates and rejects only. **Identify only** reads everything and rejects nothing for you.
+6. Leave **Identify** on **Keepers (suggested)** unless you want every subject read.
+7. Leave **Blur strictness** on the shoot type's own level unless you want another.
+8. Leave **Write the files after the scan** ticked. Conrod then writes stars, picks, colour labels and keywords when the scan finishes.
+9. Under **Advanced** you can change how bursts are grouped, and add an **Entry list (CSV or JSON)…** when the shoot type reads race numbers.
+10. Press the main button. An album that is already in your library gains only its new photos.
 
-The album's [Scan page](Albums-and-scanning#the-scan-page) opens and fills with your photos as they are read. When the scan ends, **Review** opens. The first scan of a large album takes longest; later passes reuse stored results.
+The album is locked while it is scanned. Its [Scan page](Albums-and-scanning#the-scan-page) opens and fills with your photos as they are read. When the scan finishes, Review opens. See [How culling works](How-culling-works) for what the scores mean.
 
-## 5. What you get
+## 5. Keyboard shortcuts
 
-- Sharpness and stars for the main subject, with a reason when a frame is culled.
-- One suggested keeper per burst, unless you pick your own.
-- Detections you can edit: make, model, colour, team, race number, plate, sponsors, names.
-- Plates and race numbers even with the vision model off.
-- Stars, colour labels and keywords in your files, written after the scan and brought up to date by **Export**. Greycard, Lightroom and other photo programs read them.
+Press **?** anywhere to open the full list. The keys that matter most:
 
-## 6. Optional: Lightroom
+| Key | What it does |
+|---|---|
+| Ctrl+I | Import photos |
+| G / E | Grid view / large photo view in Review |
+| Enter | Open the burst, or the single photo |
+| Space | View the photo large |
+| Tab, Shift+Tab | Next burst, previous burst |
+| N | Next photo still to decide |
+| P / X | Keep / reject. Press again to undo |
+| 1 to 5, 0 | Give it that many stars / back to the measured stars |
+| U | Clear its stars, keeper and reject |
+| B, Shift+B | Keep only this photo of the burst / reject the whole burst |
+| Ctrl+Z, Ctrl+Shift+Z | Undo / redo |
+| S, Ctrl+A | Start or stop selecting / select every photo shown |
+| F6 / F7 / F8 | Show or hide the filmstrip / left pane / right pane |
+| \ | Hide every pane, or bring them back |
+| Esc | Close the burst, then step back |
+| ? | This list |
 
-Conrod writes stars, picks, and colour labels into your files. Lightroom reads them with **Read Metadata from File** or on import. To use the optional plug-in, press **Install plug-in** in **Settings > External**, restart Lightroom Classic, then open **Library > Plug-in Extras**. See [Lightroom integration](Lightroom-integration).
+In the large photo view: **Z** for real size, **F** to zoom to the subject, **+** and **-** to zoom, **O** to show or hide the boxes.
 
-## 7. Optional: a vision model
+## 6. Lightroom and reading models
 
-For make, model, colour, team, and stronger race-number reads, add a vision server:
+Conrod writes stars, picks, colour labels and keywords into your files. Lightroom reads them on import, or with **Metadata > Read Metadata from Files**. The optional plug-in is covered in [Lightroom integration](Lightroom-integration).
 
-- **Ollama** on the same PC (`ollama pull qwen3-vl:8b-instruct-q4_K_M`, Conrod's local recommendation), or
-- **OpenRouter** or **OpenCode Go** with a key.
-
-Open **Settings > AI models**. The model guidance, costs, and privacy notes are in [AI models in Conrod](../user/ai-models.md).
-
-Without a vision model, Conrod still finds cars, measures sharpness, groups bursts, suggests keepers, and reads plates and numbers with OCR.
+For make, model, colour and team, use the built-in reader on this PC or add a service in **Settings > AI models**. See [Identify](Identify) and [AI models in Conrod](../user/ai-models.md).

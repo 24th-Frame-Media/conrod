@@ -1,90 +1,60 @@
 # Identify
 
-**November 2026**
-
 [Home](Home) · Previous: [How culling works](How-culling-works) · Next: [Lightroom integration](Lightroom-integration)
 
-Identify reads the subjects found during culling. It runs after a scan, from Review, or on its own for an album scanned with **Cull only**.
+Identify reads the subjects found during culling. It runs as part of a scan, on its own for an album scanned with **Cull only**, or from Review.
 
 ## What it reads
 
-- **Race numbers** — from the car's panels, with a check against your entry list.
-- **Number plates** — found and read by dedicated plate models.
-- **Make, model, colour, team** — from the vision model.
-- **Sponsors and livery** — as visible text, split into sponsors and team.
-- **Names** — from faces, on portrait, event, court sport, and wedding types.
-- **Jersey numbers** — on field and court sports, read from person boxes by the players lane.
+- **Race numbers**, from the car's panels, checked against your entry list when you have one.
+- **Number plates**, found and read on this PC.
+- **Make, model, colour and team**, from the reading model.
+- **Sponsors and livery**, as visible text.
+- **Names**, from faces, on types that read people.
+- **Jersey numbers**, on field and court sports, read from the players.
 
-On a motorsport type the car is the subject. On a people type the person is. On aviation the registration, type, and operator ride the plate, make/model, and livery lanes.
+On a motorsport type the car is the subject. On a people type the person is. On aviation the registration, type and operator ride the plate, make and model, and livery readings.
 
 ## Vision on and off
 
-If a vision model runs, it reads the crops. If vision is off, Conrod still finds cars, measures sharpness, groups bursts, suggests keepers, and reads plates and race numbers with OCR. Make, model, colour, and team stay empty, and numbers are marked as read by OCR only.
+The built-in reader on this PC is **Conrod Spotter**, in **Settings > AI models** under **On this PC**. It reads make, model, colour, team and race numbers. You can switch it off, and add your own services beside it.
 
-While an album is read, its **Scan** page shows the steps that name subjects, what they find and how long is left. Review stays open meanwhile: its main button, **Show progress**, leads there. A step that is off says why when you open it:
+With vision off, Conrod still finds cars, measures sharpness, groups bursts, suggests keepers, and reads plates and race numbers. Make, model, colour and team stay empty. A race number read without the vision model is marked as read by text only, so you can see it has not been confirmed.
 
-- it is switched off for this album,
-- it is switched off in Settings,
-- no model is switched on that could name the subjects,
-- or this type of shoot does without it.
+When vision is off, the reading screens say why, in plain words:
 
-The album can follow the global switch or set its own. An album's own choice wins.
+- the vision model is off for this album;
+- the vision model is off in Settings;
+- no vision service is set up;
+- or this type of shoot does not ask the vision model.
 
-## Vision services
+An album can follow the global switch or set its own. The album's own choice wins.
 
-Add one or more servers in **Settings > AI models**:
+## Reading services
 
-- **Ollama** on this PC or another machine on the network. For local reading, Conrod recommends `qwen3-vl:8b-instruct-q4_K_M`: the best free score in our 22 November 2026 test, with every door number right. The older `qwen2.5vl:7b` still works well on small GPUs.
-- **OpenRouter** with an API key. **Test key** checks the key without spending a model call.
-- **OpenCode Go** with a subscription key.
+In **Settings > AI models**, **External Inference** holds the services you add: OpenCode, OpenRouter, a local Ollama server, Gemini, Anthropic or OpenAI. Each service can be tested, edited and switched off. **Test** checks the key or address without reading a photo.
 
-Enable several servers if you want. **Load balancing** chooses least busy, round robin, or random. Open **Naming subjects** on the Scan page to see the model that answers.
+You can switch on more than one service. **How work is shared** chooses Least busy, Round robin or Random. Online services charge per photo. Set-up steps, prices and privacy are in [AI models in Conrod](../user/ai-models.md), and [Recommended setups](Recommended-setups) says which pattern fits which computer.
 
-A built-in vision model is planned, not shipped. See [Recommended setups](Recommended-setups) and [AI models in Conrod](../user/ai-models.md).
+## Race numbers and the entry list
 
-## OCR's role
+A car can show several numbers: door, nose and windscreen. When you give an album an entry list, a number on that list is trusted. Across a burst, the number read most often on the most prominent panels settles the car's number, so one car keeps one identity through the pass.
 
-Whole-crop OCR is the weakest number reader and can mistake sponsor text for a number:
-
-- If the vision model ran, the shoot is not a race shoot, and OCR disagrees with the model, the OCR number is discarded.
-- If you have an entry list, an OCR number that is not on the list is treated as livery or sponsor text, not a number.
-- With vision off, OCR is the only number reader; its read is kept and clearly marked as OCR only.
-
-The plate reader is separate from race numbers and keeps working either way.
-
-## Race numbers and the tiebreak
-
-A car can show several numbers: door, nose, windscreen. Conrod reconciles them:
-
-1. An **entry-list** number the vision model read is trusted on its own.
-2. An OCR number the list does not contain is rejected.
-3. If the model's number and OCR agree, confidence rises, but never above the model's own ceiling.
-4. A unique **driver name** on the car can correct the number: car 2's nose board saying 1 loses to "Wood" and "Evans" on the windscreen. A team alone proves nothing, because a team runs two cars.
-5. Across a burst, the number read most often on the most prominent panels settles a tie. This keeps one car's identity consistent through the pass.
-
-The identify feed records the model and OCR reads, entry-list matches, and merged result.
+An entry list is a CSV or JSON file with number, team, drivers, make, model and sponsors. Conrod fills team and drivers in from the number it reads. Add it in the import sheet under **Advanced**, in **Settings > AI models**, or in an album's shoot settings.
 
 ## Scopes
 
-- **Keepers (suggested)** — the default. Reads the frame you picked by hand, or, when a burst has no hand pick, the engine's suggested keeper. A hand star alone is not a keeper.
-- **Everything** — every unreviewed, non-bystander subject, culled or not. Use it when you want metadata on frames you did not keep.
+- **Keepers (suggested)**, the default: the keeper you picked by hand, or the suggested keeper of each burst.
+- **Everything**: every subject, including photos you have not kept.
 
-Scope is an album setting; a run can override it.
+Use Everything when you want keywords on frames you did not keep.
 
-## Reading the new ones
+## Reading the new ones, and skipping
 
-After a second import, a new look for cars, or **Skip**, some subjects may be unread. **Read the new ones**, in the menu of the status button in Review's bar, reads just those; a full identify reads every subject of the album's scope again.
+After a second import, some subjects may be unread. The status button in Review's bar offers **Read the new ones**, which reads just those. **Skip** reads nothing new, and what was read so far stays as it is.
 
-## Skipping it
-
-**Skip**, in the same menu, marks every unread subject as read without asking a model. It deletes nothing. Subjects found later are unread again, and **Read the new ones** reads them.
-
-## Watching a run
-
-A run is shown on the album's [Scan page](Albums-and-scanning#the-scan-page), in its last steps: the numbers and plates as they are read, what was seen happening in a photo, and each car with its close-up as it is named.
+While an album is being read, its Scan page shows the steps that name subjects: **Reading numbers**, **Spotting moments** and **Naming subjects**, with what they find and how long is left. Review's main button reads **Show progress** and leads there.
 
 ## Reset
 
-- **Reset identifications** removes identification results and keeps detections and hand work.
-- **Reset detections** removes detections and crops and returns frames to pending.
-- **Reset album** returns one album to just after import, keeping photographs, XMP sidecars, settings, the registry, and training labels.
+The resets live in Review's **Shoot** menu. See [Doing it again](Albums-and-scanning#doing-it-again).
