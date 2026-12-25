@@ -51,16 +51,16 @@ jobs:
           printf 'dW50cnVzdGVkIGNvbW1lbnQ6IHNpZwo=\n' > "$RUNNER_TEMP/fake.sig"
           python scripts/latest-json.py 1.0.6 "$RUNNER_TEMP/fake.sig" \
             "https://example.invalid/Conrod-1.0.6-win64-setup.exe" "$RUNNER_TEMP/latest.json"
-          python -c '
-            import json, sys
-            m = json.load(open(sys.argv[1]))
-            for key in ["windows-x86_64", "windows-x86_64-nsis"]:
-                platform = m["platforms"].get(key)
-                assert platform, f"{key} missing"
-                assert platform.get("format") == "nsis", f"{key} has no nsis format"
-                assert platform.get("signature") and platform.get("url"), f"{key} incomplete"
-            print("latest.json ok")
-          ' "$RUNNER_TEMP/latest.json"
+          python - "$RUNNER_TEMP/latest.json" <<'PY'
+          import json, sys
+          m = json.load(open(sys.argv[1]))
+          for key in ["windows-x86_64", "windows-x86_64-nsis"]:
+              platform = m["platforms"].get(key)
+              assert platform, f"{key} missing"
+              assert platform.get("format") == "nsis", f"{key} has no nsis format"
+              assert platform.get("signature") and platform.get("url"), f"{key} incomplete"
+          print("latest.json ok")
+          PY
 
   # The same checks on Linux, where conrod-vision runs ONNX Runtime's WebGPU
   # provider instead of DirectML and the Slint window links the X/Wayland
