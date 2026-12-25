@@ -1,12 +1,12 @@
 # Getting started
 
-[Home](Home) · Next: [Albums and scanning](Albums-and-scanning)
+[Home](Home.md) · Next: [Albums and scanning](Albums-and-scanning.md)
 
 These pages describe Conrod 2.0. Version 2.0.0-beta.1 is a public test version. Version 1.0.7 is the current normal version. Copy your `.conrod` folder before you try a beta.
 
 ## 1. Install
 
-Download the release, then install it or unzip it and run the app.
+Get the file for the version you want from the releases page, then install it or unzip it and run the app. On Windows, files for both the current version and the beta are there:
 
 - **Windows installer** (`Conrod-<v>-win64-setup.exe`): per-user install, no admin rights.
 - **Windows portable** (`Conrod-<v>-win64.zip`): unzip and run `Conrod.exe`.
@@ -17,14 +17,22 @@ Your library, settings and downloaded models live in `%USERPROFILE%\.conrod` on 
 
 ### Linux
 
-Add the Flatpak repo once, then install:
+The Flatpak repo gives you the current normal version, 1.0.7. Add it once, then install:
 
 ```sh
 flatpak remote-add --user --if-not-exists kapsikkum-apps https://kapsikkum.github.io/apps/flatpak/kapsikkum-apps.flatpakrepo
 flatpak install --user kapsikkum-apps com.kapsikkum.Conrod
 ```
 
-Open Conrod from your app menu, or run `flatpak run com.kapsikkum.Conrod`. `flatpak update` brings new versions. Other Linux builds are listed in the [README](../../README.md#linux).
+Open Conrod from your app menu, or run `flatpak run com.kapsikkum.Conrod`. `flatpak update` brings new versions of 1.0.7.
+
+For the 2.0 beta, the repo does not have it yet. Download the `.flatpak` bundle (`Conrod-<v>-x86_64.flatpak`) from the 2.0.0-beta.1 release page, then install the file you downloaded:
+
+```sh
+flatpak install --user <file>
+```
+
+Other Linux builds are listed in the [README](../../README.md#linux).
 
 The Flatpak can read your home folder, Pictures and attached drives, and it writes ratings and keywords into your files. On NVIDIA, `flatpak update` installs the graphics extension that matches your driver.
 
@@ -65,7 +73,7 @@ Your answers become defaults for new albums. Each album keeps its own copy, so c
 9. Under **Advanced** you can change how bursts are grouped, and add an **Entry list (CSV or JSON)…** when the shoot type reads race numbers.
 10. Press the main button. An album that is already in your library gains only its new photos.
 
-The album is locked while it is scanned. Its [Scan page](Albums-and-scanning#the-scan-page) opens and fills with your photos as they are read. When the scan finishes, Review opens. See [How culling works](How-culling-works) for what the scores mean.
+The album is locked while it is scanned. Its [Scan page](Albums-and-scanning.md#the-scan-page) opens and fills with your photos as they are read. When the scan finishes, Review opens. See [How culling works](How-culling-works.md) for what the scores mean.
 
 ## 5. Keyboard shortcuts
 
@@ -94,6 +102,6 @@ In the large photo view: **Z** for real size, **F** to zoom to the subject, **+*
 
 ## 6. Lightroom and reading models
 
-Conrod writes stars, picks, colour labels and keywords into your files. Lightroom reads them on import, or with **Metadata > Read Metadata from Files**. The optional plug-in is covered in [Lightroom integration](Lightroom-integration).
+Conrod writes stars, picks, colour labels and keywords into your files. Lightroom reads them on import, or with **Metadata > Read Metadata from Files**. The optional plug-in is covered in [Lightroom integration](Lightroom-integration.md).
 
-For make, model, colour and team, use the built-in reader on this PC or add a service in **Settings > AI models**. See [Identify](Identify) and [AI models in Conrod](../user/ai-models.md).
+For make, model, colour and team, use the built-in reader on this PC or add a service in **Settings > AI models**. See [Identify](Identify.md) and [AI models in Conrod](../user/ai-models.md).

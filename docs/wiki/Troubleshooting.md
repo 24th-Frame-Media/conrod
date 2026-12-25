@@ -1,6 +1,6 @@
 # Troubleshooting
 
-[Home](Home) · Previous: [Recommended setups](Recommended-setups) · Next: [Roadmap](Roadmap)
+[Home](Home.md) · Previous: [Recommended setups](Recommended-setups.md) · Next: [Roadmap](Roadmap.md)
 
 ## Start-up and scanning
 

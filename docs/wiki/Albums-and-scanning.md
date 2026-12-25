@@ -1,10 +1,10 @@
 # Albums and scanning
 
-[Home](Home) · Previous: [Getting started](Getting-started) · Next: [How culling works](How-culling-works)
+[Home](Home.md) · Previous: [Getting started](Getting-started.md) · Next: [How culling works](How-culling-works.md)
 
 ## An album is a folder
 
-Each album points to one folder tree. Its name starts as the folder name. The album stores its shoot type, its switches, its grouping choices and its results. Conrod never moves or changes your original photographs.
+Each album points to one folder tree. Its name starts as the folder name. The album stores its shoot type, its switches, its grouping choices and its results. Conrod never moves or deletes your photographs. Its writing goes into sidecar files beside RAW files by default. One Settings switch can send it inside the RAW file instead. See [Settings reference](Settings-reference.md).
 
 **Import photos** creates an album and starts its scan. Importing the same folder again adds only its new photos.
 
@@ -70,6 +70,6 @@ Open an album in Review, then **Shoot > Shoot type and settings…**. The album 
 - **Blur strictness**: Critical, Strict, Moderate or Lenient.
 - **Reject line**: photos below it are rejected.
 - **Moment confidence**: 0.85 unless you change it.
-- **Reading and moments** switches, and the [burst grouping](How-culling-works#bursts-and-stacks) choices.
+- **Reading and moments** switches, and the [burst grouping](How-culling-works.md#bursts-and-stacks) choices.
 
-Changing the shoot type, the reject line or how bursts are grouped rates or groups the album again. Changing what is read applies to the next run. The defaults for new albums are in the [settings reference](Settings-reference).
+Changing the shoot type, the reject line or how bursts are grouped rates or groups the album again. Changing what is read applies to the next run. The defaults for new albums are in the [settings reference](Settings-reference.md).

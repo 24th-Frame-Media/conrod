@@ -1,6 +1,6 @@
 # How culling works
 
-[Home](Home) · Previous: [Albums and scanning](Albums-and-scanning) · Next: [Identify](Identify)
+[Home](Home.md) · Previous: [Albums and scanning](Albums-and-scanning.md) · Next: [Identify](Identify.md)
 
 Conrod suggests, orders and annotates frames. You can override any of it. Composition and moments never demote a sharp frame.
 
