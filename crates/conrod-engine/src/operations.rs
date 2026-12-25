@@ -1,4 +1,4 @@
-//! The slower identification and metadata lanes. Work is visible and cancellable.
+//! The slower identification lanes. Work is visible and cancellable.
 use crate::analyze::{self, Context, Readers};
 use crate::desktop::{rows, Desktop, Result};
 use crate::err;
@@ -8,18 +8,18 @@ use crate::ocr_gate::{CloseOnDrop, DoneOnDrop, OcrGate};
 use crate::setup;
 use conrod_core::{
     analysis::VehicleAnalysis,
-    keywords, models,
+    models,
     profile::ShootPreset,
     progress::{IDENTIFY_DECISION, IDENTIFY_OCR, IDENTIFY_VISION},
     registry::{self, KnownVehicle},
     settings::{Settings, VisionOff},
 };
-use conrod_io::{settings::Settings as IoSettings, vlm, writer::MetadataWriter};
+use conrod_io::{settings::Settings as IoSettings, vlm};
 use conrod_vision::{
     colour,
     detect::{self, Device},
     imageops::Rgb,
-    ocr, plates, sharpness, similarity,
+    ocr, plates, similarity, vehicle,
 };
 use rusqlite::params;
 use serde_json::{json, Map, Value};
@@ -121,15 +121,22 @@ pub(crate) fn settings(d: &Desktop, job: i64) -> Result<Settings> {
 /// follows the global switch).
 fn merged(d: &Desktop, job: i64) -> Result<(Settings, Option<bool>)> {
     crate::library::require_job(d, job)?; // "No such album", not a bare "Query returned no rows"
-    let raw: Option<String> = lock(&d.db)
+    let raw: Option<String> = lock(&d.reader)
         .query_row("SELECT settings_json FROM jobs WHERE id=?", [job], |r| {
             r.get(0)
         })
         .map_err(err)?;
     let current = lock(&d.settings).clone();
+    Ok(merge_album(&current, raw.as_deref()))
+}
+
+/// An album's stored settings text laid over the global ones: [`merged`]
+/// without the database, so a snapshot that already holds the text reads the
+/// same answer the run will.
+pub(crate) fn merge_album(current: &Settings, raw: Option<&str>) -> (Settings, Option<bool>) {
     let mut choice = None;
     let mut s = raw
-        .and_then(|s| serde_json::from_str::<Map<String, Value>>(&s).ok())
+        .and_then(|s| serde_json::from_str::<Map<String, Value>>(s).ok())
         .map(|mut map| {
             // An album stored before per-album gaps keeps grouping at the old
             // effective default, not at its stored 4.0 sentinel.
@@ -146,18 +153,92 @@ fn merged(d: &Desktop, job: i64) -> Result<(Settings, Option<bool>)> {
         })
         .unwrap_or(current.clone());
     // Credentials and host availability are current; analysis choices belong to the job.
-    s.vlm_api_key = current.vlm_api_key;
-    s.vlm_host = current.vlm_host;
-    s.vlm_extra_hosts = current.vlm_extra_hosts;
-    s.vlm_services = current.vlm_services;
-    s.vlm_strategy = current.vlm_strategy;
+    s.vlm_api_key = current.vlm_api_key.clone();
+    s.vlm_host = current.vlm_host.clone();
+    s.vlm_extra_hosts = current.vlm_extra_hosts.clone();
+    s.vlm_services = current.vlm_services.clone();
+    s.vlm_strategy = current.vlm_strategy.clone();
     // Moment services, their keys and their strategy are current too: an
     // album's copy is only ever stale. Its threshold stays its own.
-    s.moments_services = current.moments_services;
-    s.moments_strategy = current.moments_strategy;
+    s.moments_services = current.moments_services.clone();
+    s.moments_strategy = current.moments_strategy.clone();
     s.moments_vlm_fallback = current.moments_vlm_fallback;
     s.moments_services_scale = current.moments_services_scale;
-    Ok((s, choice))
+    (s, choice)
+}
+
+/// Which identify stages an album runs, as its settings stand (readers,
+/// lanes and the vision reasons folded in). Continue and the album card read
+/// it, so neither offers a stage the album has switched off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct StagesOn {
+    pub ocr: bool,
+    pub decision: bool,
+    pub vision: bool,
+}
+
+impl StagesOn {
+    /// The stage keys that do not run, in default order.
+    pub(crate) fn off(self) -> Vec<&'static str> {
+        [
+            (IDENTIFY_OCR, self.ocr),
+            (IDENTIFY_DECISION, self.decision),
+            (IDENTIFY_VISION, self.vision),
+        ]
+        .into_iter()
+        .filter_map(|(stage, on)| (!on).then_some(stage))
+        .collect()
+    }
+}
+
+/// [`StagesOn`] from an album's stored settings text and the global settings.
+pub(crate) fn stages_on(current: &Settings, raw: Option<&str>) -> StagesOn {
+    let (merged, choice) = merge_album(current, raw);
+    let vision = merged.vision_off(choice).is_none();
+    let resolved = merged.resolved();
+    StagesOn {
+        ocr: resolved.identify_ocr,
+        decision: resolved.identify_decision,
+        vision,
+    }
+}
+
+/// Why each stage of [`StagesOn::off`] does not run: `lanes` when the shoot type
+/// has no use for it, `album` or `settings` for the switch that is off, and
+/// `no_service` when there is no model to ask.
+pub(crate) fn stages_why(current: &Settings, raw: Option<&str>) -> Map<String, Value> {
+    let (merged, choice) = merge_album(current, raw);
+    let vision = merged.vision_off(choice).map(VisionOff::word);
+    let resolved = merged.clone().resolved();
+    let why = |runs: bool, album: bool, library: bool| {
+        (!runs).then_some(match (album, library) {
+            (true, _) => "lanes",
+            (false, true) => "album",
+            (false, false) => "settings",
+        })
+    };
+    [
+        (
+            IDENTIFY_OCR,
+            why(
+                resolved.identify_ocr,
+                merged.identify_ocr,
+                current.identify_ocr,
+            ),
+        ),
+        (
+            IDENTIFY_DECISION,
+            why(
+                resolved.identify_decision,
+                merged.identify_decision,
+                current.identify_decision,
+            ),
+        ),
+        (IDENTIFY_VISION, vision),
+    ]
+    .into_iter()
+    .filter_map(|(stage, why)| Some((stage.to_string(), json!(why?))))
+    .collect()
 }
 
 /// Why this album's identify run does not ask the vision model, or `None`
@@ -166,6 +247,7 @@ pub(crate) fn vision_off(d: &Desktop, job: i64) -> Result<Option<VisionOff>> {
     let (settings, choice) = merged(d, job)?;
     Ok(settings.vision_off(choice))
 }
+
 pub(crate) fn launch(
     d: &Arc<Desktop>,
     job: i64,
@@ -182,6 +264,7 @@ pub(crate) fn launch(
         ops.insert(key.clone(), flag.clone());
     }
     let task = d.hub.start(format!("{kind} · album {job}"), 0);
+    let id = task.id();
     let desktop = d.clone();
     let operation = key.clone();
     std::thread::spawn(move || {
@@ -201,7 +284,7 @@ pub(crate) fn launch(
         }
         lock(&desktop.operations).remove(&operation);
     });
-    Ok(json!({"operation":key}))
+    Ok(json!({"operation":key,"task":id}))
 }
 pub(crate) fn wait_for_cull(
     d: &Desktop,
@@ -241,11 +324,71 @@ fn identify_workers(settings: &Settings) -> usize {
     settings.identify_worker_count() as usize
 }
 
+/// Which identify stages this run actually works in. Every switch is applied
+/// once, here: the album's stage toggles (already folded with its readers and
+/// lanes by `Settings::resolved`), the reason Vision may be off, a per-stage
+/// rerun, and the photographer's pause or skip. The worker loops then read
+/// these flags instead of repeating the conditions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct StagePlan {
+    ocr: bool,
+    decision: bool,
+    vision: bool,
+}
+
+impl StagePlan {
+    fn any(self) -> bool {
+        self.ocr || self.decision || self.vision
+    }
+
+    fn for_stage(self, stage: &str) -> bool {
+        match stage {
+            IDENTIFY_OCR => self.ocr,
+            IDENTIFY_DECISION => self.decision,
+            IDENTIFY_VISION => self.vision,
+            _ => false,
+        }
+    }
+
+    /// The stage keys that are off, in default order, for the live feed.
+    fn off_stages(self) -> Vec<&'static str> {
+        [
+            (IDENTIFY_OCR, self.ocr),
+            (IDENTIFY_DECISION, self.decision),
+            (IDENTIFY_VISION, self.vision),
+        ]
+        .into_iter()
+        .filter_map(|(stage, on)| (!on).then_some(stage))
+        .collect()
+    }
+}
+
+fn stage_plan(
+    settings: &Settings,
+    vision_off: Option<VisionOff>,
+    only_stage: Option<&'static str>,
+    control: &crate::stage_control::StageControl,
+) -> StagePlan {
+    let only = |stage: &str| only_stage.is_none_or(|wanted| wanted == stage);
+    StagePlan {
+        ocr: settings.identify_ocr && only(IDENTIFY_OCR) && !control.is_skipped(IDENTIFY_OCR),
+        // Decision is a run-level stage: a per-stage rerun never folds it in.
+        decision: settings.identify_decision
+            && only_stage.is_none()
+            && !control.is_skipped(IDENTIFY_DECISION),
+        vision: vision_off.is_none()
+            && only(IDENTIFY_VISION)
+            && !control.is_skipped(IDENTIFY_VISION),
+    }
+}
+
 /// The Vision stage's model line: the service that will actually answer.
 fn vision_models(settings: &Settings) -> (String, &'static str) {
     match settings.enabled_vlm_service() {
         Some(service) if service.provider.eq_ignore_ascii_case("builtin") => {
-            ("Built-in vision (this PC)".into(), "GPU")
+            let preset = ShootPreset::parse(&settings.scan_profile);
+            let pack = conrod_core::packs::choose(settings, preset).pack;
+            (pack.name.into(), "GPU")
         }
         Some(service) if service.provider.eq_ignore_ascii_case("ollama") => (
             format!("{} via {}", service.model, service.provider),
@@ -289,6 +432,18 @@ fn decision_models(settings: &Settings) -> (String, &'static str) {
     }
 }
 
+/// Name what each identify stage runs on. The scan says it before the first
+/// photo: the page shows it, and the time left is remembered per model.
+pub(crate) fn describe_stages(progress: &crate::progress::Progress, settings: &Settings) {
+    for (stage, (model, device)) in [
+        (IDENTIFY_OCR, ocr_models(settings)),
+        (IDENTIFY_DECISION, decision_models(settings)),
+        (IDENTIFY_VISION, vision_models(settings)),
+    ] {
+        progress.describe(stage, model, device);
+    }
+}
+
 /// The settings and prompt guidance the vision stage uses. An accepted type
 /// governs the vision reads still to come, whether the album started as `auto`
 /// or with a hand-set type: the suggestion itself is never applied, only the
@@ -319,6 +474,19 @@ pub(crate) fn resolved_vision_settings(
     (resolved.resolved(), Some(preset.prompt_context()))
 }
 
+/// Which calibration the vehicle head should use for an album's shoot type.
+/// A motorsport meet reads like a paddock, a race like a pack of cars at speed,
+/// everything else like a road car.
+pub(crate) fn classifier_domain(profile: &str) -> &'static str {
+    if profile.starts_with("motorsport-meet") {
+        "meet"
+    } else if profile.starts_with("motorsport") {
+        "motorsport"
+    } else {
+        "road"
+    }
+}
+
 /// OCR workers need the plate models and the shared OCR engine, never the
 /// vision client: this stage asks no model.
 fn load_ocr_readers(settings: &Settings, ocr: &Option<Arc<ocr::Ocr>>) -> Result<Readers> {
@@ -340,6 +508,7 @@ fn load_ocr_readers(settings: &Settings, ocr: &Option<Arc<ocr::Ocr>>) -> Result<
 /// What every worker of one identify run shares.
 struct Run<'a> {
     d: &'a Desktop,
+    job: i64,
     settings: &'a Settings,
     plates: &'a plates::PlateOptions,
     crop: &'a detect::DetectOptions,
@@ -363,6 +532,11 @@ struct Run<'a> {
     full: bool,
     /// The Vision stage runs after OCR in this run and consumes OCR's pass.
     ocr_feeds_vision: bool,
+    /// The album's OCR stage is on. Off, Vision never draws on a stored plate
+    /// or number: its reading starts from an empty pass, so a disabled stage
+    /// leaves no hint behind. A vision-only rerun keeps the stored pass: OCR
+    /// is off for that run, not for the album.
+    ocr_enabled: bool,
     /// The Vision stage runs in this run, so it will read the number again.
     vision_on: bool,
     /// What Vision waits on when OCR runs beside it: open (never blocks) in a
@@ -379,8 +553,8 @@ fn stored_ocr_pass(row: &Value) -> Option<analyze::OcrPass> {
     if raw.is_empty() || raw == "{}" || raw == "null" {
         return None;
     }
-    // Only a row the OCR stage itself wrote carries this marker. The detector
-    // also writes `attributes` for its eye reads; those are not an OCR pass.
+    // Only a row the OCR stage itself wrote carries this marker. Other
+    // detector attributes are not an OCR pass.
     let stored: Value = serde_json::from_str(raw).ok()?;
     if stored.get("ocr_read").and_then(Value::as_bool) != Some(true) {
         return None;
@@ -388,6 +562,46 @@ fn stored_ocr_pass(row: &Value) -> Option<analyze::OcrPass> {
     Some(analyze::OcrPass::from_stored(VehicleAnalysis::from_json(
         Some(raw),
     )))
+}
+
+/// Merge one local classifier answer into a detection's attributes. The class
+/// is stored as its own measurement even when the VLM read a make/model, so
+/// Review can show both. A blank field is filled; a present one is never
+/// overwritten, and a model is filled only when the makes agree.
+fn apply_classifier(attributes: &mut Map<String, Value>, pred: &vehicle::Prediction) {
+    let text = |key: &str| {
+        attributes
+            .get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .map(str::to_owned)
+    };
+    let make = text("make");
+    let model = text("model");
+    let same_make = make
+        .as_deref()
+        .is_none_or(|m| m.eq_ignore_ascii_case(&pred.make));
+    if make.is_none() {
+        attributes.insert("make".into(), json!(pred.make));
+        attributes.insert("make_source".into(), json!("classifier"));
+    }
+    if model.is_none() && same_make {
+        attributes.insert("model".into(), json!(pred.model));
+        attributes.insert("model_source".into(), json!("classifier"));
+    }
+    attributes.insert("class_id".into(), json!(pred.class_id));
+    attributes.insert("class_label".into(), json!(pred.label));
+    attributes.insert("class_make".into(), json!(pred.make));
+    attributes.insert("class_model".into(), json!(pred.model));
+    if let Some(generation) = &pred.generation {
+        attributes.insert("class_generation".into(), json!(generation));
+    }
+    attributes.insert(
+        "class_conf".into(),
+        json!((f64::from(pred.confidence) * 1000.0).round() / 1000.0),
+    );
+    attributes.insert("class_source".into(), json!("local"));
 }
 
 impl Run<'_> {
@@ -407,21 +621,57 @@ impl Run<'_> {
         self.control.enter_park(self.task);
         if let Some(p) = self.progress {
             p.park_stage(stage);
-            p.waiting(IDENTIFY_OCR, lane, stage, "paused", "paused", file);
+            p.waiting(stage, lane, stage, "paused", "paused", file);
         }
         let go = self.control.park(stage, self.stop);
         if let Some(p) = self.progress {
             p.unpark_stage(stage);
-            p.busy(IDENTIFY_OCR, lane, stage, step, file);
+            p.busy(stage, lane, stage, step, file);
         }
         self.control.leave_park(self.task);
         go && !self.control.is_skipped(stage)
     }
 
-    /// Say which file this worker is on.
-    fn busy(&self, stage: &'static str, lane: usize, file: &str, step: &'static str) {
+    /// Say which photo this worker of `stage` has picked up.
+    fn pickup(
+        &self,
+        stage: &'static str,
+        lane: usize,
+        file: &str,
+        row: &Value,
+        step: &'static str,
+    ) {
+        if let (Some(progress), Some(id)) = (self.progress, row["image_id"].as_i64()) {
+            progress.pickup(stage, lane, id, file);
+            progress.live(stage, lane, |frame| {
+                frame.thumb_url = row["thumb_path"].as_str().map(str::to_owned);
+            });
+            progress.busy(stage, lane, stage, step, file);
+        }
+    }
+
+    /// Say which of the photo's subjects this worker is on now.
+    fn subject(&self, stage: &'static str, lane: usize, detection: i64) {
         if let Some(p) = self.progress {
-            p.busy(IDENTIFY_OCR, lane, stage, step, file);
+            p.subject(stage, lane, detection);
+        }
+    }
+
+    /// The subject's close-up is on disk: the scan page shows it beside the
+    /// work on it.
+    fn close_up(&self, stage: &'static str, lane: usize, crop: &Path) {
+        if let Some(p) = self.progress {
+            let url = crop.to_string_lossy().into_owned();
+            p.live(stage, lane, |frame| frame.crop_url = Some(url));
+        }
+    }
+
+    /// One subject is read or named: it goes on the scan page's wall, and what
+    /// it says may be a number nobody had yet.
+    fn finished(&self, kind: crate::worklog::Kind, detection: i64) {
+        self.d.finished(self.job, kind, detection, Value::Null);
+        if self.progress.is_some() {
+            self.d.recount_found(self.job);
         }
     }
 
@@ -517,7 +767,7 @@ impl Run<'_> {
             .unwrap_or_default()
             .to_string_lossy()
             .into_owned();
-        self.busy(IDENTIFY_OCR, lane, &filename, "ocr");
+        self.pickup(IDENTIFY_OCR, lane, &filename, wanted[0], "ocr");
         let raw = conrod_io::raw::read(Path::new(path))?;
         let image = Rgb::decode_jpeg(&raw.preview, 1)?.orient(raw.orientation);
         for row in wanted {
@@ -547,6 +797,7 @@ impl Run<'_> {
                 continue;
             }
             let item_start = Instant::now();
+            self.subject(IDENTIFY_OCR, lane, id);
             if let Some(live) = self.live {
                 live.start_item(
                     live_lane,
@@ -590,6 +841,15 @@ impl Run<'_> {
                 s,
             );
             let native = (s.plate_native_search && s.read_plates).then_some(&tight);
+            // The scan page shows the subject at the size it is read at. The
+            // file is not recorded on the subject: `crop_path` says the naming
+            // step has seen it, and the moments judge is given what it names.
+            if self.progress.is_some() {
+                let close_up = self.d.root.join(format!("cache/native/crop-{id}.jpg"));
+                if crate::desktop::save_jpeg(&crop, &close_up).is_ok() {
+                    self.close_up(IDENTIFY_OCR, lane, &close_up);
+                }
+            }
             let kind = row["cls"].as_str().unwrap_or("car");
             let seen_numbers = lock(&self.burst_numbers)
                 .get(&row["burst_key"].as_i64().unwrap_or_default())
@@ -676,6 +936,7 @@ impl Run<'_> {
                     item_start.elapsed().as_secs_f64() * 1000.0,
                 );
             }
+            self.finished(crate::worklog::Kind::Number, id);
             self.stage_advance(IDENTIFY_OCR, 1);
             if advance_task {
                 self.task_advance(1);
@@ -701,7 +962,8 @@ impl Run<'_> {
         vision_settings: &Settings,
         prompt_context: Option<&str>,
         readers: &mut Readers,
-        embedder: &mut Option<similarity::Embedder>,
+        embedder: Option<&Mutex<similarity::Embedder>>,
+        classifier: &mut Option<vehicle::VehicleClassifier>,
         lane: usize,
         passes: &Mutex<HashMap<i64, analyze::OcrPass>>,
     ) -> Result<()> {
@@ -725,7 +987,7 @@ impl Run<'_> {
             .unwrap_or_default()
             .to_string_lossy()
             .into_owned();
-        self.busy(IDENTIFY_VISION, lane, &filename, "vision");
+        self.pickup(IDENTIFY_VISION, lane, &filename, wanted[0], "vision");
         let raw = conrod_io::raw::read(Path::new(path))?;
         let image = Rgb::decode_jpeg(&raw.preview, 1)?.orient(raw.orientation);
         for row in wanted {
@@ -750,16 +1012,23 @@ impl Run<'_> {
             if !ocr_settled {
                 return Ok(());
             }
-            let pass = lock(passes).remove(&id).unwrap_or_else(|| {
-                let stored: Option<String> = lock(&self.d.reader)
-                    .query_row(
-                        "SELECT attributes FROM detections WHERE id=? AND COALESCE(reviewed,0)=0",
-                        [id],
-                        |r| r.get(0),
-                    )
-                    .ok();
-                analyze::OcrPass::from_stored(VehicleAnalysis::from_json(stored.as_deref()))
-            });
+            let pass = if self.ocr_enabled {
+                lock(passes).remove(&id).unwrap_or_else(|| {
+                    let stored: Option<String> = lock(&self.d.reader)
+                        .query_row(
+                            "SELECT attributes FROM detections WHERE id=? AND COALESCE(reviewed,0)=0",
+                            [id],
+                            |r| r.get(0),
+                        )
+                        .ok();
+                    analyze::OcrPass::from_stored(VehicleAnalysis::from_json(stored.as_deref()))
+                })
+            } else {
+                // OCR is off for this album: no stored plate, number or text
+                // crosses into the vision prompt, and nothing waits for a
+                // stage that will not run.
+                analyze::OcrPass::default()
+            };
             if let Some(live) = self.live {
                 live.start_item(
                     lane,
@@ -780,13 +1049,26 @@ impl Run<'_> {
                 s,
             );
             let kind = row["cls"].as_str().unwrap_or("car");
+            // The local head reads the same crop, before the VLM prompt. A
+            // failure leaves the frame to the VLM: the classifier never blocks
+            // a scan and never replaces a stronger reading.
+            let classified = if kind == "person" {
+                None
+            } else {
+                classifier
+                    .as_mut()
+                    .and_then(|c| c.classify(&crop).ok().flatten())
+            };
             let burst = row["burst_key"].as_i64().unwrap_or_default();
             let seen_numbers = lock(&self.burst_numbers)
                 .get(&burst)
                 .cloned()
                 .unwrap_or_default();
             self.task.detail(format!("{filename} · {kind}"));
-            self.busy(IDENTIFY_VISION, lane, &filename, "vision");
+            self.subject(IDENTIFY_VISION, lane, id);
+            let crop_path = self.d.root.join(format!("cache/native/crop-{id}.jpg"));
+            crate::desktop::save_jpeg(&crop, &crop_path)?;
+            self.close_up(IDENTIFY_VISION, lane, &crop_path);
             let prompt_sink = self.live.as_ref().map(|live| {
                 let live = Arc::clone(live);
                 move |prompt: &str| live.set_prompt(id, prompt)
@@ -817,8 +1099,11 @@ impl Run<'_> {
                 self.report(failure.clone());
             }
             let mut analysis = outcome.analysis;
-            let attributes =
+            let mut attributes =
                 analyze::stored_attributes(&outcome.read, &analysis, outcome.entries.as_deref());
+            if let Some(pred) = &classified {
+                apply_classifier(&mut attributes, pred);
+            }
             if let Some(number) = analysis.race_number.clone() {
                 lock(&self.burst_numbers)
                     .entry(burst)
@@ -826,16 +1111,6 @@ impl Run<'_> {
                     .entry(conrod_core::race_number::key(&number))
                     .and_modify(|count| *count += 1)
                     .or_insert(1);
-            }
-            if let Some(label) = analysis
-                .race_number
-                .clone()
-                .or_else(|| analysis.plate.clone())
-                .filter(|label| !label.is_empty())
-            {
-                if let Some(p) = self.progress {
-                    p.label(image_id, label);
-                }
             }
             // `plate_bbox` (when set) is in the native tight-crop's own pixels; `bbox` is that
             // crop's origin in the full frame, so offsetting gives full-frame pixels directly -
@@ -846,11 +1121,8 @@ impl Run<'_> {
             }
             let swatch = colour::dominant(&crop);
             let embedding = embedder
-                .as_mut()
-                .map(|e| e.embed(&crop).map(|v| similarity::pack(&v)))
+                .map(|e| lock(e).embed(&crop).map(|v| similarity::pack(&v)))
                 .transpose()?;
-            let crop_path = self.d.root.join(format!("cache/native/crop-{id}.jpg"));
-            crate::desktop::save_jpeg(&crop, &crop_path)?;
             // The reading is final: it already carries OCR's pass (this run's,
             // or the stored one when OCR did not run), and the resolver may have
             // cleared a number on purpose. Nothing is merged back from the
@@ -888,6 +1160,7 @@ impl Run<'_> {
                 );
                 live.set_entry(id, attributes.get("entry").and_then(Value::as_str));
             }
+            self.finished(crate::worklog::Kind::Name, id);
             self.stage_advance(IDENTIFY_VISION, 1);
             self.task_advance(1);
         }
@@ -944,10 +1217,10 @@ pub(crate) fn identify_setting_key(key: &str) -> bool {
             | "identify_colour"
             | "identify_team"
             | "group_vehicles"
+            | "use_vehicle_classifier"
             | "include_cars"
             | "include_trucks"
             | "include_bikes"
-            | "include_people"
             | "use_vlm"
             | "identify_ocr"
             | "identify_decision"
@@ -1036,7 +1309,23 @@ pub(crate) fn identify_stage(
     // when the album has it on, and a paused one parks between asks.
     let control = d.stage_control(job);
     let lanes = settings.lanes();
-    let finds_faces = lanes.names;
+    // Which stages this run works in: the album's own switches, its readers,
+    // Vision's reason, a rerun's one stage, and the photographer's holds.
+    let plan = stage_plan(&settings, vision_off, only_stage, &control);
+    // A rerun of a stage the album switched off would ask nothing and still
+    // report success. Say so plainly instead.
+    if let Some(stage) = only_stage {
+        if !plan.for_stage(stage) {
+            let name = match stage {
+                IDENTIFY_OCR => "OCR",
+                IDENTIFY_VISION => "Vision",
+                _ => "Decision",
+            };
+            return Err(format!(
+                "{name} is off for this album. Turn it back on in Settings, then run it again."
+            ));
+        }
+    }
     // The album's resolved shoot type decides which reader reads. Resolve it
     // before the fit check, so VRAM reserves the pack the run will use.
     let run_preset =
@@ -1058,10 +1347,9 @@ pub(crate) fn identify_stage(
     // vision model an earlier run left resident before the decider loads.
     if gpu_mode == crate::vram_fit::Mode::Serial
         && card.both_local()
-        && settings.identify_decision
+        && plan.decision
         && lanes.moments_detect
         && only_stage.is_none()
-        && !control.is_skipped(IDENTIFY_DECISION)
     {
         vlm::release_local_models(&iosettings);
     }
@@ -1076,16 +1364,37 @@ pub(crate) fn identify_stage(
     {
         crate::builtin_vlm::use_pack(vision_choice.pack)?;
     }
-    if !lanes.identifies() && !finds_faces && !lanes.moments_detect {
+    if !lanes.identifies() && !lanes.moments_detect {
         return Err("There are no identifiable subjects in this shoot preset".into());
     }
     // The command's scope overrides the album's setting for this run only;
     // the scan's own auto-identify passes none and follows the album.
     let scope = run_scope(&settings.identify_scope, scope);
     let eligibility = identify_eligibility(scope);
+    // Whether this run reads vehicles at all: the preset identifies and at
+    // least one stage runs. Otherwise only the stage-free work is left.
+    let reads = lanes.identifies() && plan.any();
+    // All three stages off: there is nothing to ask, so no empty job starts.
+    // The album keeps its readings and the screen is told why nothing ran.
+    if lanes.identifies() && !plan.any() {
+        let reason = "Every identify stage is off, so there is nothing to run. Turn one back on in Settings.";
+        d.hub.note(format!("Identify: {reason}"));
+        return Ok(json!({
+            "operation": Value::Null,
+            "skipped": true,
+            "reason": reason,
+        }));
+    }
+    let for_page = settings.clone();
+    let lay_out = move |paces| {
+        crate::progress::for_reading(job, &for_page, |stage| plan.for_stage(stage), paces)
+    };
     // An incremental run leaves every subject that has already been read
     // alone; a full run reads them again (the photographer asked for it).
-    launch(d, job, kind, move |d, stop, task| {
+    let read = move |d: &Desktop,
+                     stop: &AtomicBool,
+                     task: &conrod_core::tasks::Task|
+          -> Result<()> {
         // This run's decision record starts empty: the screen shows the frames
         // this run decides, never the previous run's answers as if it were
         // working through them again.
@@ -1096,25 +1405,26 @@ pub(crate) fn identify_stage(
         if !wait_for_cull(d, stop, task) {
             return Ok(());
         }
-        if !lanes.identifies() {
+        if let Some(p) = d.run_progress(job) {
+            p.begin();
+        }
+        if !reads {
             if only_stage.is_some() {
                 return Ok(());
             }
-            if lanes.names {
-                let faces = crate::passes::embed_faces_missing(d, job, stop, task)?;
-                task.detail(format!("Prepared {faces} faces for name suggestions"));
-            }
-            if let Some(p) = d.progress() {
+            let judges = settings.identify_decision
+                && lanes.moments_detect
+                && !control.is_skipped(IDENTIFY_DECISION);
+            if let Some(p) = d.run_progress(job) {
                 p.skip_stage(IDENTIFY_OCR);
                 p.skip_stage(IDENTIFY_VISION);
-                p.skip_stage(IDENTIFY_DECISION);
+                if !judges {
+                    p.skip_stage(IDENTIFY_DECISION);
+                }
             }
             // No vehicles to read, but the shoot may still have moments to judge.
-            if settings.identify_decision
-                && lanes.moments_detect
-                && !control.is_skipped(IDENTIFY_DECISION)
-            {
-                let progress = d.progress();
+            if judges {
+                let progress = d.run_progress(job);
                 if let Some(p) = &progress {
                     p.phase(IDENTIFY_DECISION);
                 }
@@ -1162,21 +1472,17 @@ pub(crate) fn identify_stage(
             &pending_detections(region, eligibility, only_new),
             [job],
         )?;
-        let ocr_on = settings.identify_ocr
-            && (settings.read_plates || settings.read_numbers || settings.read_text)
-            && matches!(only_stage, None | Some(IDENTIFY_OCR))
-            && !control.is_skipped(IDENTIFY_OCR);
-        let decision_on = settings.identify_decision
-            && lanes.moments_detect
-            && only_stage.is_none()
-            && !control.is_skipped(IDENTIFY_DECISION);
-        let vision_on = vision_off.is_none()
-            && matches!(only_stage, None | Some(IDENTIFY_VISION))
-            && !control.is_skipped(IDENTIFY_VISION);
-        // The live feed the identify screen draws, replaced by the next run and
-        // kept after this one so its summary stays on screen. The guard ends an
-        // early return (`?`) as an error rather than leaving the feed running.
+        // The stage flags this run works with: one plan, applied everywhere.
+        let ocr_on = plan.ocr;
+        let decision_on = plan.decision;
+        let vision_on = plan.vision;
+        // A stage the album switched off is drawn off, never pending: the
+        // screen reads these keys and dims the node. The live feed is
+        // replaced by the next run and kept after this one so its summary
+        // stays on screen; the guard ends an early return (`?`) as an error
+        // rather than leaving the feed running.
         let live = Arc::new(IdentifyLive::new(job, pending.len()));
+        live.set_off_stages(&plan.off_stages());
         // The model the VISION node should name: the enabled service that will
         // actually answer, not the album's unused fallback.
         // Off is never a model name: the screen is told why instead. The name
@@ -1197,17 +1503,19 @@ pub(crate) fn identify_stage(
         let mut end = LiveRun(live.clone());
         // What the summary's Continue button will do first, from the subjects'
         // own unfinished stages. Captured at stop time, never from a stale job.
-        let resume_stage_now = || crate::desktop::identify_resume_stage(&lock(&d.reader), job);
+        let on = StagesOn {
+            ocr: settings.identify_ocr,
+            decision: settings.identify_decision,
+            vision: vision_off.is_none(),
+        };
+        let resume_stage_now = || crate::desktop::identify_resume_stage(&lock(&d.reader), job, on);
         if pending.is_empty() {
-            if lanes.names && only_stage.is_none() {
-                crate::passes::embed_faces_missing(d, job, stop, task)?;
-            }
             task.detail(if scope == conrod_core::settings::IDENTIFY_EVERYTHING {
                 "No subjects need identification"
             } else {
                 "No keepers need identification"
             });
-            let progress = d.progress();
+            let progress = d.run_progress(job);
             if let Some(p) = &progress {
                 p.skip_stage(IDENTIFY_OCR);
                 p.skip_stage(IDENTIFY_VISION);
@@ -1324,14 +1632,19 @@ pub(crate) fn identify_stage(
         }
         let (done, reported) = (AtomicUsize::new(0), Mutex::new(HashSet::new()));
         // The scan screen shows these lanes when the one-shot scan gets here.
-        let progress = d.progress();
+        let progress = d.run_progress(job);
         if let Some(p) = &progress {
-            let (ocr_model, ocr_device) = ocr_models(&settings);
-            let (decision_model, decision_device) = decision_models(&settings);
-            let (vision_model, vision_device) = vision_models(&settings);
-            p.describe(IDENTIFY_OCR, ocr_model, ocr_device);
-            p.describe(IDENTIFY_DECISION, decision_model, decision_device);
-            p.describe(IDENTIFY_VISION, vision_model, vision_device);
+            if p.is_reading() {
+                p.album(frames.len() as u64);
+            }
+            describe_stages(p, &settings);
+            // The subjects are counted now: both stages say how many they have
+            // before either starts.
+            for (stage, on) in [(IDENTIFY_OCR, ocr_on), (IDENTIFY_VISION, vision_on)] {
+                if on {
+                    p.total(stage, pending.len() as u64);
+                }
+            }
         }
         let workers = identify_workers(&settings).min(frames.len().max(1)).max(1);
         // The Vision stage's own seats: the album's preference when both models
@@ -1355,6 +1668,7 @@ pub(crate) fn identify_stage(
         };
         let run = Run {
             d,
+            job,
             settings: &settings,
             plates: &opts,
             crop: &crop_opts,
@@ -1369,6 +1683,7 @@ pub(crate) fn identify_stage(
             control: &control,
             stop,
             full: !only_new,
+            ocr_enabled: settings.identify_ocr,
             ocr_feeds_vision,
             vision_on,
             ocr_gate: &ocr_gate,
@@ -1480,10 +1795,7 @@ pub(crate) fn identify_stage(
             if stop.load(Ordering::Relaxed) {
                 return Ok(());
             }
-            let decision_now = settings.identify_decision
-                && lanes.moments_detect
-                && only_stage.is_none()
-                && !control.is_skipped(IDENTIFY_DECISION);
+            let decision_now = plan.decision;
             if decision_now {
                 if let Some(p) = &progress {
                     p.phase(IDENTIFY_DECISION);
@@ -1542,9 +1854,7 @@ pub(crate) fn identify_stage(
             if stop.load(Ordering::Relaxed) {
                 return Ok(());
             }
-            let vision_now = vision_off.is_none()
-                && matches!(only_stage, None | Some(IDENTIFY_VISION))
-                && !control.is_skipped(IDENTIFY_VISION);
+            let vision_now = plan.vision;
             if vision_now {
                 if clear_phase {
                     live.clear_phase();
@@ -1561,6 +1871,23 @@ pub(crate) fn identify_stage(
                 if set_worker_count {
                     live.set_workers(vision_workers);
                 }
+                let embedder: Option<Mutex<similarity::Embedder>> =
+                    if vision_settings.group_vehicles {
+                        match similarity::Embedder::load(
+                            &conrod_core::models::expected(conrod_core::models::SIMILARITY),
+                            Device::Cpu,
+                        ) {
+                            Ok(e) => Some(Mutex::new(e)),
+                            Err(e) => {
+                                if let Some(p) = &progress {
+                                    p.fail_stage(IDENTIFY_VISION, &e);
+                                }
+                                return Err(e);
+                            }
+                        }
+                    } else {
+                        None
+                    };
                 let (next, failure) = (AtomicUsize::new(0), Mutex::new(None));
                 std::thread::scope(|s| {
                     for lane in 0..vision_workers {
@@ -1573,24 +1900,87 @@ pub(crate) fn identify_stage(
                             &pending,
                             &run,
                         );
-                        let (progress, passes) = (&progress, &passes);
+                        let (progress, passes, embedder) = (&progress, &passes, &embedder);
                         s.spawn(move || {
                             let mut readers = load_vision_readers(vision_settings);
-                            let mut embedder = match vision_settings.group_vehicles.then(|| {
-                                similarity::Embedder::load(
-                                    &conrod_core::models::expected(conrod_core::models::SIMILARITY),
-                                    Device::Cpu,
-                                )
-                            }) {
-                                Some(Err(e)) => {
-                                    lock(failure).get_or_insert(e);
-                                    if let Some(p) = progress.as_ref() {
-                                        p.worker_failed(IDENTIFY_VISION, lane);
+                            // Optional local reader: the tower is the same file
+                            // the grouping pass uses, the head is a small JSON
+                            // beside it. Missing files simply leave it off.
+                            let mut classifier = if vision_settings.use_vehicle_classifier {
+                                let road = (
+                                    conrod_core::models::find(conrod_core::models::SIMILARITY),
+                                    conrod_core::models::find(conrod_core::models::VEHICLE_HEAD),
+                                );
+                                // Motorsport crops are their own domain: prefer
+                                // the fine-tuned pair when it is installed, and
+                                // fall back to the road head rather than skip.
+                                let mut race_pair = false;
+                                let pair = if vision_settings.scan_profile.starts_with("motorsport")
+                                {
+                                    match (
+                                        conrod_core::models::find(
+                                            conrod_core::models::VEHICLE_RACE_TOWER,
+                                        ),
+                                        conrod_core::models::find(
+                                            conrod_core::models::VEHICLE_RACE_HEAD,
+                                        ),
+                                    ) {
+                                        (Some(tower), Some(head)) => {
+                                            race_pair = true;
+                                            (Some(tower), Some(head))
+                                        }
+                                        _ => road,
                                     }
-                                    return;
+                                } else {
+                                    road
+                                };
+                                match pair {
+                                    (Some(tower), Some(head)) => {
+                                        match vehicle::VehicleClassifier::load(
+                                            &tower,
+                                            &head,
+                                            Device::Cpu,
+                                        ) {
+                                            Ok(mut c) => {
+                                                // A race album and a road album want
+                                                // different abstain points; the head
+                                                // carries one calibration per domain.
+                                                c.set_domain(classifier_domain(
+                                                    &vision_settings.scan_profile,
+                                                ));
+                                                // The long tail lives in an optional
+                                                // prototype index; a bad file must not
+                                                // take the trained head down with it.
+                                                // The index is embedded with the race
+                                                // tower, so it only belongs to that
+                                                // pair; the road tower is a different
+                                                // embedding space.
+                                                if let (true, Some(index)) = (
+                                                    race_pair,
+                                                    conrod_core::models::find(
+                                                        conrod_core::models::VEHICLE_PROTOTYPES,
+                                                    ),
+                                                ) {
+                                                    if let Err(e) = c.attach_prototypes(&index) {
+                                                        run.report(format!(
+                                                            "Prototype index is off: {e}"
+                                                        ));
+                                                    }
+                                                }
+                                                Some(c)
+                                            }
+                                            Err(e) => {
+                                                run.report(format!(
+                                                    "Vehicle classifier is off: {e}"
+                                                ));
+                                                None
+                                            }
+                                        }
+                                    }
+                                    _ => None,
                                 }
-                                Some(Ok(e)) => Some(e),
-                                None => None,
+                            } else {
+                                None
                             };
                             while !stop.load(Ordering::Relaxed)
                                 && !run.control.is_skipped(IDENTIFY_VISION)
@@ -1605,7 +1995,8 @@ pub(crate) fn identify_stage(
                                     vision_settings,
                                     prompt_context,
                                     &mut readers,
-                                    &mut embedder,
+                                    embedder.as_ref(),
+                                    &mut classifier,
                                     lane,
                                     passes,
                                 ) {
@@ -1796,8 +2187,8 @@ pub(crate) fn identify_stage(
 
         if !stop.load(Ordering::Relaxed) {
             if only_stage.is_none() {
-                if lanes.names {
-                    crate::passes::embed_faces_missing(d, job, stop, task)?;
+                if let Some(p) = &progress {
+                    p.begin_last_pass();
                 }
                 // Grouping is one whole-album pass: its pause and skip act at its
                 // edge, before any burst is re-keyed.
@@ -1835,6 +2226,9 @@ pub(crate) fn identify_stage(
             end.finish("stopped");
         }
         Ok(())
+    };
+    launch(d, job, kind, move |d, stop, task| {
+        d.as_reading(job, stop, lay_out, || read(d, stop, task))
     })
 }
 
@@ -1847,7 +2241,7 @@ fn pick_keepers_controlled(
     stop: &AtomicBool,
     control: &crate::stage_control::StageControl,
 ) -> Result<()> {
-    let progress = d.progress().filter(|p| p.job() == job);
+    let progress = d.run_progress(job);
     if control.is_skipped("pick") {
         if let Some(p) = &progress {
             p.skip_stage("pick");
@@ -1856,6 +2250,10 @@ fn pick_keepers_controlled(
     }
     if control.park_with("pick", stop, progress.as_deref()) {
         crate::passes::pick_keepers(d, job)?;
+        if let Some(p) = &progress {
+            p.finish_stage("pick");
+        }
+        d.recount_found(job);
     }
     Ok(())
 }
@@ -1920,275 +2318,109 @@ fn known_vehicles(d: &Desktop) -> Result<HashMap<String, KnownVehicle>> {
     Ok(known)
 }
 
-/// The shell turns this on: only the desktop app applies verdicts by itself,
-/// so the CLI and the tests never write a file they were not asked to.
-static AUTO_APPLY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-pub fn enable_auto_apply() {
-    AUTO_APPLY.store(true, Ordering::Release);
-}
-
-pub(crate) fn auto_apply_enabled() -> bool {
-    AUTO_APPLY.load(Ordering::Acquire)
-}
-
-fn exiftool() -> String {
-    models::exiftool().map_or_else(|| "exiftool".into(), |p| p.to_string_lossy().into_owned())
-}
-
-fn metadata_verdict(
-    rejected: bool,
-    auto_rejected: bool,
-    manual_stars: Option<i64>,
-    rating: f64,
-    settings: &Settings,
-    suggested: bool,
-) -> (i32, Option<&'static str>, bool) {
-    let culled = rejected || (settings.respect_culling && manual_stars.is_none() && auto_rejected);
-    if culled {
-        return (-1, Some("Red"), true);
-    }
-    let stars = manual_stars.unwrap_or_else(|| i64::from(sharpness::stars_for(rating))) as i32;
-    // A suggested keeper carries the photographer's chosen "this is my pick"
-    // colour, which Lightroom reads on the next metadata read. A hand pick
-    // keeps its own label, and "None" leaves the choice to the photographer.
-    let label = if suggested {
-        pick_label_colour(&settings.pick_label)
-    } else {
-        Some(sharpness::label_for(sharpness::rating_for(
-            rating,
-            settings.sharp_at,
-            settings.blurred_below,
-        )))
-    };
-    (stars, label, false)
-}
-
-/// The colour a suggested pick is labelled with; the option names are the
-/// words Lightroom shows, and the XMP value is the same word.
-pub(crate) fn pick_label_colour(name: &str) -> Option<&'static str> {
-    match name.trim().to_ascii_lowercase().as_str() {
-        "red" => Some("Red"),
-        "yellow" => Some("Yellow"),
-        "green" => Some("Green"),
-        "blue" => Some("Blue"),
-        "purple" => Some("Purple"),
-        _ => None,
-    }
-}
-
-/// The photographer's hand-set flags on a frame: the values a metadata write
-/// must never replace. The write paths read these with the frame rows and read
-/// them again just before they touch a file, because the first read can be
-/// minutes old while exiftool works through a big album.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) struct HandState {
-    stars: Option<i64>,
-    picked: Option<i64>,
-    rejected: Option<i64>,
-}
-
-impl HandState {
-    fn of(row: &Value) -> Self {
-        Self {
-            stars: row["stars"].as_i64(),
-            picked: row["picked"].as_i64(),
-            rejected: row["rejected"].as_i64(),
-        }
-    }
-
-    /// The frame's flags as they are now.
-    fn live(d: &Desktop, image: i64) -> Result<Self> {
-        rows(
-            &lock(&d.reader),
-            "SELECT stars,picked,rejected FROM images WHERE id=?",
-            [image],
-        )?
-        .first()
-        .map(Self::of)
-        .ok_or_else(|| format!("Frame {image} is gone"))
-    }
-}
-
-/// Whether a frame's snapshot row still matches the frame's flags now. `false`
-/// means the photographer picked, starred or rejected it after the snapshot was
-/// taken: writing the snapshot's verdict would overwrite that hand work, so the
-/// frame is skipped and the next write picks up the values it now carries.
-pub(crate) fn snapshot_stands(d: &Desktop, frame: &Value) -> Result<bool> {
-    let image = frame["id"].as_i64().ok_or("Invalid image id")?;
-    Ok(HandState::of(frame) == HandState::live(d, image)?)
-}
-
-/// Whether the engine's suggestion still stands for a frame: a hand pick made
-/// on any frame of its burst after the snapshot outranks the suggestion, just
-/// as it does when the pick was already there when the album finished.
-fn suggestion_stands(d: &Desktop, job: i64, frame: &Value) -> Result<bool> {
-    let Some(burst) = frame["burst_key"].as_i64() else {
-        return Ok(true);
-    };
-    Ok(rows(
-        &lock(&d.reader),
-        "SELECT 1 FROM images WHERE job_id=? AND burst_key=? AND COALESCE(picked,0)=1
-           AND COALESCE(rejected,0)=0 AND COALESCE(copy_of,0)=0 LIMIT 1",
-        params![job, burst],
-    )?
-    .is_empty())
-}
-
-pub fn write(d: &Arc<Desktop>, job: i64, dry_run: bool, embed_in_raw: bool) -> Result<Value> {
-    let mut settings = settings(d, job)?;
-    if embed_in_raw {
-        settings.write_sidecar_for_raw = false;
-    }
-    if d.status()["activeJob"].as_i64() == Some(job) {
-        return Err("Finish or stop scanning this album before writing metadata".into());
-    }
-    launch(d, job, "Writing metadata", move |d, stop, task| {
-        if !dry_run {
-            setup::ensure(&d.hub, stop, setup::WRITE)?;
-        }
-        let images = rows(
-            &lock(&d.db),
-            "SELECT * FROM images WHERE job_id=? AND status='done' AND COALESCE(copy_of,0)=0 ORDER BY id",
-            [job],
-        )?;
-        // A hand pick in a burst suppresses every suggestion in it, exactly as
-        // the review grid and the Lightroom package do.
-        let picked_bursts: HashSet<i64> = rows(
-            &lock(&d.db),
-            "SELECT DISTINCT burst_key FROM images
-              WHERE job_id=? AND picked=1 AND COALESCE(copy_of,0)=0
-                AND COALESCE(rejected,0)=0 AND burst_key IS NOT NULL",
-            [job],
-        )?
-        .iter()
-        .filter_map(|row| row["burst_key"].as_i64())
-        .collect();
-        let mut writer = MetadataWriter::new(exiftool());
-        let io = IoSettings::from_core(&settings);
-        let mapping = crate::catalog::mapping(&d.root, &settings)?;
-        let entries = analyze::entries_for(&settings);
-        let options = keywords::KeywordOptions {
-            prefix: settings.keyword_prefix.clone(),
-            write_plate: settings.write_plate_keyword,
-        };
-        for (i, frame) in images.iter().enumerate() {
-            if stop.load(Ordering::Relaxed) {
-                break;
-            }
-            let image = frame["id"].as_i64().ok_or("Invalid image id")?;
-            let detections = rows(
-                &lock(&d.db),
-                "SELECT * FROM detections WHERE image_id=?",
-                [image],
-            )?;
-            let rejected = frame["rejected"].as_i64() == Some(1);
-            let hand_pick = frame["picked"].as_i64() == Some(1);
-            let burst = frame["burst_key"].as_i64();
-            let mut suggested = !rejected
-                && !hand_pick
-                && (frame["burst_pick"].as_i64() == Some(1)
-                    || detections
-                        .iter()
-                        .any(|d| d["burst_pick"].as_i64() == Some(1)))
-                && !burst.is_some_and(|key| picked_bursts.contains(&key));
-            // A hand pick made in Review while this loop runs takes over its
-            // burst, exactly as one that was there when the album finished.
-            if suggested && !suggestion_stands(d, job, frame)? {
-                suggested = false;
-            }
-            let auto_rejected = !detections.is_empty()
-                && detections
-                    .iter()
-                    .all(|d| d["cull_reason"].as_str().is_some_and(|s| !s.is_empty()));
-            let (rating, label, culled) = metadata_verdict(
-                rejected,
-                auto_rejected,
-                frame["stars"].as_i64(),
-                frame["rating"].as_f64().unwrap_or(0.0),
-                &settings,
-                suggested,
-            );
-            let analyses: Vec<_> = detections
-                .iter()
-                .filter(|v| {
-                    !culled
-                        && v["rejected"].as_i64() != Some(1)
-                        && match v["region_type"].as_str().unwrap_or("vehicle") {
-                            "vehicle" => true,
-                            // A jersey read off a player.
-                            "person" => v["number"].as_str().is_some(),
-                            _ => false,
-                        }
-                })
-                .map(|v| {
-                    let mut attrs = crate::edits::attributes_of(v["attributes"].as_str());
-                    if let Some(list) = entries.as_deref() {
-                        conrod_core::reconcile::reconcile(list, &mut attrs, v["number"].as_str());
-                    }
-                    let mut a = VehicleAnalysis::from_map(&attrs);
-                    a.plate = v["plate"].as_str().map(str::to_owned).or(a.plate);
-                    a.race_number = v["number"].as_str().map(str::to_owned).or(a.race_number);
-                    a
-                })
-                .collect();
-            let mut keywords = keywords::for_frame(&analyses, &options, mapping.as_ref());
-            if hand_pick || (settings.mark_burst_picks && suggested) {
-                keywords.push(format!("{}Pick", settings.keyword_prefix));
-            }
-            let caption = keywords::caption_for(&analyses);
-            let path = Path::new(frame["path"].as_str().ok_or("Missing image path")?);
-            task.detail(path.display().to_string());
-            // The frames were read once, before the loop; exiftool can spend
-            // minutes on a big album. A hand pick, star or reject made in Review
-            // in the meantime is the photographer's last word, so the frame is
-            // left alone instead of written with the snapshot's verdict, which
-            // the keep rules would then make permanent.
-            if !snapshot_stands(d, frame)? {
-                d.hub.note(format!(
-                    "Left {} alone: it changed in Review during the write",
-                    path.display()
-                ));
-                task.progress((i + 1) as u64, images.len() as u64);
-                continue;
-            }
-            if dry_run {
-                d.hub.note(format!(
-                    "Dry run: {}: {}",
-                    path.display(),
-                    keywords.join(", ")
-                ));
-                task.progress((i + 1) as u64, images.len() as u64);
-                continue;
-            }
-            let result = writer
-                .write_keywords(
-                    path,
-                    &keywords,
-                    &io,
-                    settings.write_caption.then_some(caption.as_str()),
-                    settings.write_rating.then_some(rating),
-                    label.filter(|_| settings.write_label),
-                )
-                .map_err(|e| format!("{}: {e}", path.display()))?;
-            if !result.ok {
-                return Err(format!("{}: {}", path.display(), result.message));
-            }
-            lock(&d.db)
-                .execute(
-                    "UPDATE images SET written_at=unixepoch('now') WHERE id=?",
-                    [image],
-                )
-                .map_err(err)?;
-            task.progress((i + 1) as u64, images.len() as u64);
-        }
-        Ok(())
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testkit::Lib;
+
+    #[test]
+    fn a_stage_switch_plans_only_the_stages_that_run() {
+        let lib = Lib::new("stage-plan");
+        let plan_now = || {
+            let settings = settings(lib.d(), lib.job).unwrap();
+            let off = vision_off(lib.d(), lib.job).unwrap();
+            let control = lib.d().stage_control(lib.job);
+            let lanes = settings.lanes();
+            assert!(lanes.identifies(), "the test album identifies cars");
+            stage_plan(&settings, off, None, &control)
+        };
+        // Everything on (today's default, and what an older album loads as).
+        let all = plan_now();
+        assert_eq!(
+            all,
+            StagePlan {
+                ocr: true,
+                decision: true,
+                vision: true
+            }
+        );
+        assert!(all.off_stages().is_empty());
+
+        // OCR off: no OCR model is loaded and no OCR worker is planned, and
+        // Vision reads with an empty pass instead of a stored number.
+        lib.run(
+            "update_job_settings",
+            json!({"jobId": lib.job, "patch": {"identify_ocr": false}}),
+        )
+        .unwrap();
+        let no_ocr = plan_now();
+        assert!(!no_ocr.ocr && no_ocr.decision && no_ocr.vision);
+        assert_eq!(no_ocr.off_stages(), vec![IDENTIFY_OCR]);
+
+        // All three off: nothing to plan, and identify starts no empty job.
+        lib.run(
+            "update_job_settings",
+            json!({"jobId": lib.job, "patch": {
+                "identify_decision": false,
+                "use_vlm": false,
+            }}),
+        )
+        .unwrap();
+        let nothing = plan_now();
+        assert!(!nothing.any());
+        assert_eq!(
+            nothing.off_stages(),
+            vec![IDENTIFY_OCR, IDENTIFY_DECISION, IDENTIFY_VISION]
+        );
+        let out = identify_stage(lib.d(), lib.job, None, false, "Identifying", None).unwrap();
+        assert_eq!(out["skipped"], json!(true), "{out}");
+        assert_eq!(out["operation"], Value::Null, "{out}");
+        assert!(lock(&lib.d().operations).is_empty(), "no empty job runs");
+
+        // A per-stage rerun of a stage that is off says so instead of
+        // reporting a success that asked nothing.
+        let err = identify_stage(
+            lib.d(),
+            lib.job,
+            None,
+            false,
+            "Rerun identify",
+            Some(IDENTIFY_OCR),
+        )
+        .unwrap_err();
+        assert!(err.contains("OCR is off"), "{err}");
+    }
+
+    #[test]
+    fn an_album_card_and_a_continue_name_only_the_stages_that_run() {
+        let current = Settings::default();
+        let on = stages_on(&current, None);
+        assert_eq!(
+            on,
+            StagesOn {
+                ocr: true,
+                decision: true,
+                vision: true
+            }
+        );
+        assert!(on.off().is_empty());
+        // The album's own switches beat the global ones; Vision follows the
+        // global switch until the album chooses.
+        let album = json!({"identify_ocr": false, "identify_decision": false, "vlm_inherit": 1})
+            .to_string();
+        let on = stages_on(&current, Some(&album));
+        assert_eq!(on.off(), vec![IDENTIFY_OCR, IDENTIFY_DECISION]);
+        let off_globally = Settings {
+            use_vlm: false,
+            ..Settings::default()
+        };
+        assert_eq!(stages_on(&off_globally, None).off(), vec![IDENTIFY_VISION]);
+        let album_on = json!({"use_vlm": true, "vlm_inherit": 1}).to_string();
+        assert!(
+            stages_on(&off_globally, Some(&album_on)).vision,
+            "an album's own choice beats the global one"
+        );
+    }
 
     #[test]
     fn the_pipeline_names_the_enabled_service_not_the_legacy_model() {
@@ -2587,97 +2819,6 @@ mod tests {
         assert_eq!(stale, None, "skip clears the stale note");
     }
     #[test]
-    fn metadata_marks_manual_and_automatic_culls_as_rejected() {
-        let settings = Settings::default();
-        assert_eq!(
-            metadata_verdict(true, false, Some(5), 1.0, &settings, false),
-            (-1, Some("Red"), true)
-        );
-        assert_eq!(
-            metadata_verdict(false, true, None, 0.2, &settings, false),
-            (-1, Some("Red"), true)
-        );
-        assert_eq!(
-            metadata_verdict(false, true, Some(4), 0.2, &settings, false),
-            (4, Some("Red"), false)
-        );
-    }
-
-    #[test]
-    fn a_suggested_keep_takes_the_pick_colour_and_none_leaves_the_label_alone() {
-        let mut settings = Settings::default();
-        assert_eq!(
-            metadata_verdict(false, false, None, 0.9, &settings, true).1,
-            Some("Blue")
-        );
-        settings.pick_label = "Purple".into();
-        assert_eq!(
-            metadata_verdict(false, false, None, 0.9, &settings, true).1,
-            Some("Purple")
-        );
-        settings.pick_label = "None".into();
-        assert_eq!(
-            metadata_verdict(false, false, None, 0.9, &settings, true).1,
-            None
-        );
-        // A hand pick keeps the sharpness label; only the suggestion changes.
-        settings.pick_label = "Blue".into();
-        assert_eq!(
-            metadata_verdict(false, false, Some(4), 0.9, &settings, false),
-            (4, Some("Green"), false)
-        );
-    }
-
-    /// The auto-apply write reads the album's rows once and then spends minutes
-    /// in exiftool. A hand pick, star or reject made in that window is the
-    /// photographer's last word: that frame fails the snapshot check, so both
-    /// the XMP write and the Lightroom package leave it alone, while the frames
-    /// nobody touched still pass and are written as before.
-    #[test]
-    fn a_hand_pick_during_the_write_wins_and_its_frame_is_skipped() {
-        use crate::testkit::Lib;
-        let lib = Lib::new("write-race");
-        let picked = lib.frame("a.jpg", None);
-        let starred = lib.frame("b.jpg", None);
-        let suggested = lib.frame("c.jpg", Some(7));
-        let burstmate = lib.frame("d.jpg", Some(7));
-        lib.sql("UPDATE images SET burst_pick=1 WHERE id=?", [suggested]);
-        // The one read the write and the export take, in album order.
-        let frames = rows(
-            &lock(&lib.d().db),
-            "SELECT * FROM images WHERE job_id=? AND status='done' AND COALESCE(copy_of,0)=0 ORDER BY id",
-            [lib.job],
-        )
-        .unwrap();
-        assert_eq!(frames.len(), 4);
-        assert!(
-            frames.iter().all(|f| snapshot_stands(lib.d(), f).unwrap()),
-            "nothing has moved when the snapshot is taken"
-        );
-        assert!(suggestion_stands(lib.d(), lib.job, &frames[2]).unwrap());
-        // Review's own commands land while the write is still in exiftool.
-        lib.run("mark", json!({"imageId": picked, "picked": true}))
-            .unwrap();
-        lib.run("mark", json!({"imageId": starred, "stars": 4}))
-            .unwrap();
-        lib.run("mark", json!({"imageId": burstmate, "picked": true}))
-            .unwrap();
-        let stands: Vec<bool> = frames
-            .iter()
-            .map(|f| snapshot_stands(lib.d(), f).unwrap())
-            .collect();
-        assert_eq!(
-            stands,
-            vec![false, false, true, false],
-            "the hand-edited frames are skipped; the quiet one still writes"
-        );
-        assert!(
-            !suggestion_stands(lib.d(), lib.job, &frames[2]).unwrap(),
-            "the hand pick takes over its burst's suggestion too"
-        );
-    }
-
-    #[test]
     fn accepting_a_type_suggestion_mid_run_reaches_vision_resolution() {
         use crate::testkit::Lib;
         let lib = Lib::new("mid-run-accept-type");
@@ -2723,10 +2864,68 @@ mod tests {
         .expect("a stored OCR reading is handed to naming");
         assert_eq!(pass.analysis.race_number.as_deref(), Some("12"));
         assert_eq!(pass.analysis.number_source.as_deref(), Some("ocr"));
-        // The detector's own `attributes` (eye reads) are not an OCR pass.
+        // A detector's own `attributes` (legacy face reads) are not an OCR pass.
         assert!(stored_ocr_pass(&row(json!("{\"eyes_open\":[0.9,0.8]}"))).is_none());
         assert!(
             stored_ocr_pass(&row(json!("{\"race_number\":\"12\",\"ocr_read\":false}"))).is_none()
         );
+    }
+
+    fn class_prediction(make: &str, model: &str) -> vehicle::Prediction {
+        vehicle::Prediction {
+            class_id: format!("{make}.{model}"),
+            kind: "car".into(),
+            make: make.into(),
+            model: model.into(),
+            generation: Some("FG".into()),
+            label: format!("{make} {model} FG"),
+            confidence: 0.91,
+            raw_confidence: 0.94,
+        }
+    }
+
+    #[test]
+    fn each_shoot_type_picks_its_own_classifier_calibration() {
+        assert_eq!(classifier_domain("motorsport"), "motorsport");
+        assert_eq!(classifier_domain("motorsport-meet"), "meet");
+        assert_eq!(classifier_domain("auto"), "road");
+        assert_eq!(classifier_domain("portrait"), "road");
+        assert_eq!(classifier_domain("heavy-vehicle"), "road");
+    }
+
+    #[test]
+    fn a_blank_reading_takes_the_classifier_and_keeps_the_class_evidence() {
+        let mut attrs = Map::new();
+        apply_classifier(&mut attrs, &class_prediction("Ford", "Falcon"));
+        assert_eq!(attrs["make"], "Ford");
+        assert_eq!(attrs["model"], "Falcon");
+        assert_eq!(attrs["make_source"], "classifier");
+        assert_eq!(attrs["class_label"], "Ford Falcon FG");
+        assert_eq!(attrs["class_generation"], "FG");
+        assert_eq!(attrs["class_conf"], 0.91);
+    }
+
+    #[test]
+    fn a_read_make_and_model_are_never_overwritten() {
+        let mut attrs = Map::new();
+        attrs.insert("make".into(), json!("Holden"));
+        attrs.insert("model".into(), json!("Commodore"));
+        apply_classifier(&mut attrs, &class_prediction("Ford", "Falcon"));
+        assert_eq!(attrs["make"], "Holden");
+        assert_eq!(attrs["model"], "Commodore");
+        assert_eq!(attrs["class_model"], "Falcon");
+        assert!(attrs.get("model_source").is_none());
+    }
+
+    #[test]
+    fn a_matching_make_fills_its_blank_model_and_a_conflicting_one_does_not() {
+        let mut same = Map::new();
+        same.insert("make".into(), json!("ford"));
+        apply_classifier(&mut same, &class_prediction("Ford", "Falcon"));
+        assert_eq!(same["model"], "Falcon");
+        let mut other = Map::new();
+        other.insert("make".into(), json!("Holden"));
+        apply_classifier(&mut other, &class_prediction("Ford", "Falcon"));
+        assert!(other.get("model").is_none());
     }
 }

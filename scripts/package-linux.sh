@@ -2,18 +2,19 @@
 # Builds Conrod and assembles the relocatable Linux tarball
 #   dist/conrod-<version>-x86_64-linux.tar.zst
 #
-# Run it inside the dev shell:  nix-shell nix/shell.nix --run scripts/package-linux.sh
-# (needs cargo, node, patchelf, zstd, imagemagick, python3, tar).
+# Run it inside the dev shell:  nix develop --command bash scripts/package-linux.sh
+# (needs cargo, patchelf, zstd, imagemagick, python3, tar).
 #
 # Layout (the tarball has one top folder, conrod-<version>-x86_64-linux/):
-#   bin/Conrod, bin/conrod-cli
+#   bin/Conrod, bin/conrod, bin/conrod-cli
 #   lib/conrod/   llama.cpp Vulkan runtime (libllama.so ..., llama-server),
 #                 libwebgpu_dawn.so (ONNX Runtime's WebGPU provider), models/
 #   share/applications/conrod.desktop, share/icons/hicolor/*/apps/conrod.png
 #   share/licenses/conrod/
 # The binaries get an $ORIGIN-relative rpath and the standard glibc loader, so
-# they run on generic distros. glibc, WebKitGTK, GTK and the Vulkan loader are
-# not bundled: the distro supplies them (the build host's glibc sets the minimum).
+# they run on generic distros. glibc, the X/Wayland libraries Slint needs and
+# the Vulkan loader are not bundled: the distro supplies them (the build
+# host's glibc sets the minimum).
 #
 # Environment:
 #   CONROD_MODELS_SRC   folder with the ONNX models to bundle (default ~/.conrod/models)
@@ -33,12 +34,17 @@ name=conrod-$version-x86_64-linux
 stage=$out/stage/$name
 
 if [ -z "${SKIP_BUILD:-}" ]; then
-  [ -d frontend/node_modules ] || npm --prefix frontend ci
-  cargo build --release -p conrod-app -p conrod-cli
+  cargo build --release -p conrod-ui -p conrod-cli
 fi
-for f in Conrod conrod-cli libwebgpu_dawn.so; do
+for f in Conrod conrod-cli; do
   [ -e "$target/release/$f" ] || { echo "missing $target/release/$f" >&2; exit 1; }
 done
+# ort-sys leaves its library in release/ or, from Cargo 1.90 on, release/build/.
+webgpu=
+for d in "$target/release/build" "$target/release"; do
+  [ ! -e "$d/libwebgpu_dawn.so" ] || { webgpu=$(readlink -f "$d/libwebgpu_dawn.so"); break; }
+done
+[ -n "$webgpu" ] || { echo "no libwebgpu_dawn.so under $target/release" >&2; exit 1; }
 
 rm -rf "$stage"
 mkdir -p "$stage"/{bin,lib/conrod/models,share/applications,share/licenses/conrod}
@@ -49,7 +55,7 @@ for exe in Conrod conrod-cli; do
   patchelf --set-interpreter /lib64/ld-linux-x86-64.so.2 \
            --set-rpath '$ORIGIN/../lib/conrod' "$stage/bin/$exe"
 done
-install -m755 "$(readlink -f "$target/release/libwebgpu_dawn.so")" "$stage/lib/conrod/libwebgpu_dawn.so"
+install -m755 "$webgpu" "$stage/lib/conrod/libwebgpu_dawn.so"
 patchelf --set-rpath '$ORIGIN' "$stage/lib/conrod/libwebgpu_dawn.so"
 
 # llama.cpp runtime: the pinned official Ubuntu Vulkan build, minus the CLI tools.
@@ -103,11 +109,12 @@ PY
 
 # Desktop entry and icons.
 if command -v magick >/dev/null; then magick=(magick); else magick=(convert); fi
+ln -s Conrod "$stage/bin/conrod"
 install -m644 packaging/conrod.desktop "$stage/share/applications/conrod.desktop"
 for s in 16 32 48 64 128 256 512; do
   d=$stage/share/icons/hicolor/${s}x${s}/apps
   mkdir -p "$d"
-  "${magick[@]}" crates/conrod-app/icons/conrod.png -resize ${s}x${s} "$d/conrod.png"
+  "${magick[@]}" crates/conrod-ui/icons/conrod.png -resize ${s}x${s} "$d/conrod.png"
 done
 install -m644 LICENSE "$stage/share/licenses/conrod/LICENSE"
 

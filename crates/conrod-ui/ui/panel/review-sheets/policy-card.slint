@@ -1,0 +1,268 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// The shoot type of the Import sheet and of the Shoot settings sheet: the
+// choice, what that type does in one sentence, and behind it the switches.
+//
+// `src/screens/policy_card.rs` builds the groups for both; the box only lays
+// them out and hands a press back to its sheet.
+
+import { Keys } from "../../globals.slint";
+import { Theme } from "../../theme.slint";
+import { Checkbox, FoldLine, Select, SheetField } from "../../controls.slint";
+
+/// One detector or reader row of the policy: what it reads, whether it is on,
+/// and the two reasons it might stand quiet (blocked, or the album's own pick).
+export struct PolicyRowView {
+    key: string,
+    label: string,
+    ticked: bool,
+    blocked: bool,
+    /// "needs Cars & bikes" while the row waits for its detector.
+    note: string,
+    /// "on for this album" / "off for this album" when it is the album's own.
+    tag: string,
+}
+
+/// One heading of the policy card: Look for, Read or Moments, with the rows a
+/// click can use, in two columns, and the ones this shoot type cannot, folded
+/// away.
+export struct PolicyGroupView {
+    title: string,
+    /// The usable rows, dealt into the card's two columns row by row.
+    left: [PolicyRowView],
+    right: [PolicyRowView],
+    blocked: [PolicyRowView],
+    /// "More (2)": the fold's own words, empty when nothing is folded.
+    more: string,
+    /// Whether the fold is open.
+    open: bool,
+    /// The moments group's own vocabulary line; empty for every other group.
+    moments: string,
+}
+
+/// One policy row: the switch, and the reason beside it when there is one.
+component PolicyRow inherits HorizontalLayout {
+    in property <PolicyRowView> data;
+    in property <bool> enabled: true;
+    callback toggled(string, bool);
+    spacing: Theme.space-2;
+    alignment: start;
+    cross-axis-alignment: center;
+    Checkbox {
+        label: root.data.label;
+        checked: root.data.ticked;
+        follows: true;
+        enabled: root.enabled && !root.data.blocked;
+        toggled => { root.toggled(root.data.key, !root.data.ticked); }
+    }
+    if root.data.note != "": Text {
+        accessible-role: none;
+        text: root.data.note;
+        color: Theme.text-muted;
+        font-size: Theme.font-xs;
+        vertical-alignment: center;
+    }
+    if root.data.tag != "": Text {
+        accessible-role: none;
+        text: root.data.tag;
+        color: Theme.accent-text;
+        font-size: Theme.font-xs;
+        vertical-alignment: center;
+    }
+}
+
+/// Small print that wraps to the card's width.
+component PolicyWords inherits Text {
+    accessible-role: none;
+    color: Theme.text-muted;
+    font-size: Theme.font-xs;
+    wrap: word-wrap;
+    height: self.preferred-height;
+}
+
+export component PolicyCard inherits Rectangle {
+    in property <[PolicyGroupView]> groups;
+    /// What is not a switch, in plain words.
+    in property <string> notes;
+    in property <bool> enabled: true;
+    /// A row was flipped: its key and what it is now.
+    callback toggled(string, bool);
+    /// A folded heading was opened or closed: its title.
+    callback folded(string);
+
+    background: Theme.surface;
+    border-width: 1px;
+    border-color: Theme.border;
+    border-radius: Theme.radius-md;
+    // The card is its one layout's size, so it is as tall as everything in it.
+    VerticalLayout {
+        padding: Theme.space-3;
+        spacing: Theme.space-3;
+        for group in root.groups: VerticalLayout {
+            spacing: Theme.space-1;
+            Text {
+                accessible-role: none;
+                text: group.title;
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                font-weight: Theme.weight-medium;
+            }
+            // Two halves of the card, so the columns of every group line up.
+            if group.left.length > 0: Rectangle {
+                height: max(left.preferred-height, right.preferred-height);
+                left := VerticalLayout {
+                    x: 0px;
+                    y: 0px;
+                    width: (parent.width - Theme.space-4) / 2;
+                    alignment: start;
+                    spacing: 2px;
+                    for row in group.left: PolicyRow {
+                        data: row;
+                        enabled: root.enabled;
+                        toggled(key, on) => { root.toggled(key, on); }
+                    }
+                }
+                right := VerticalLayout {
+                    x: parent.width - self.width;
+                    y: 0px;
+                    width: (parent.width - Theme.space-4) / 2;
+                    alignment: start;
+                    spacing: 2px;
+                    for row in group.right: PolicyRow {
+                        data: row;
+                        enabled: root.enabled;
+                        toggled(key, on) => { root.toggled(key, on); }
+                    }
+                }
+            }
+            if group.blocked.length > 0: VerticalLayout {
+                spacing: 2px;
+                FoldLine {
+                    words: group.more;
+                    open: group.open;
+                    clicked => { root.folded(group.title); }
+                }
+                if group.open: VerticalLayout {
+                    spacing: 2px;
+                    for row in group.blocked: PolicyRow {
+                        data: row;
+                        enabled: root.enabled;
+                        toggled(key, on) => { root.toggled(key, on); }
+                    }
+                }
+            }
+            if group.moments != "": PolicyWords {
+                text: group.moments;
+            }
+        }
+        if root.notes != "": PolicyWords {
+            text: root.notes;
+        }
+    }
+}
+
+/// An underlined word that opens and shuts what is under it.
+component LinkToggle inherits Rectangle {
+    in property <string> words;
+    callback clicked();
+    width: link-words.preferred-width;
+    height: 16px;
+    accessible-role: button;
+    accessible-label: root.words;
+    accessible-action-default => { root.clicked(); }
+    property <bool> hot: ta.has-hover || (fs.has-focus && Keys.rings);
+    link-words := Text {
+        accessible-role: none;
+        width: root.width;
+        height: parent.height;
+        text: root.words;
+        color: Theme.text;
+        font-size: Theme.font-xs;
+        vertical-alignment: center;
+        horizontal-alignment: left;
+        overflow: elide;
+    }
+    Rectangle {
+        y: parent.height - 1px;
+        width: parent.width;
+        height: 1px;
+        background: root.hot ? Theme.text : Theme.text-dim;
+    }
+    fs := FocusScope {
+        key-pressed(e) => {
+            if (e.text == " " || e.text == Key.Return) {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            fs.focus();
+            root.clicked();
+        }
+    }
+}
+
+export component ShootTypeField inherits SheetField {
+    in property <[string]> options;
+    in property <[string]> labels;
+    in-out property <int> current;
+    /// What the type does, as a sentence.
+    in property <string> line;
+    /// What has to happen before the album does what the type now asks.
+    in property <string> note;
+    in property <bool> open;
+    in property <[PolicyGroupView]> groups;
+    in property <string> notes;
+    in property <bool> enabled: true;
+    callback picked(int);
+    callback opened(bool);
+    callback toggled(string, bool);
+    callback folded(string);
+    label: @tr("Shoot type");
+    Select {
+        horizontal-stretch: 1;
+        label: @tr("Shoot type");
+        options: root.options;
+        labels: root.labels;
+        current: root.current;
+        enabled: root.enabled;
+        picked(index) => { root.picked(index); }
+    }
+    if root.line != "": VerticalLayout {
+        spacing: Theme.space-2;
+        HorizontalLayout {
+            spacing: Theme.space-3;
+            alignment: start;
+            words := Text {
+                horizontal-stretch: 1;
+                text: root.line;
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                wrap: word-wrap;
+                height: words.preferred-height;
+            }
+            LinkToggle {
+                words: root.open ? @tr("Hide") : @tr("Change");
+                clicked => { root.opened(!root.open); }
+            }
+        }
+        if root.open: PolicyCard {
+            groups: root.groups;
+            notes: root.notes;
+            enabled: root.enabled;
+            toggled(key, on) => { root.toggled(key, on); }
+            folded(title) => { root.folded(title); }
+        }
+    }
+    if root.note != "": Text {
+        text: root.note;
+        color: Theme.warn-yellow;
+        font-size: Theme.font-xs;
+        wrap: word-wrap;
+        height: self.preferred-height;
+    }
+}

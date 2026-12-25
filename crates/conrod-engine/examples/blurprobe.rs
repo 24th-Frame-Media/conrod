@@ -39,7 +39,7 @@ fn main() -> Result<(), String> {
 
 fn probe(grey: &conrod_vision::imageops::Gray, strictness: &str) -> String {
     let whole = edgeblur::measure(grey, None);
-    let bare = conrod_engine::bare_frame(grey, strictness);
+    let bare = conrod_engine::bare_frame(grey, strictness, None);
     let focal = sharpness::focal_score(grey);
     let edge = sharpness::rating_from_blur(
         edgeblur::at_reference(whole.sigma_best, grey.width.max(grey.height)),

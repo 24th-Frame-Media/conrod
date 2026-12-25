@@ -7,9 +7,12 @@
 
 use crate::desktop::{rows, Desktop, Result};
 use crate::identify_live::{IdentifyLive, MOMENTS_PHASE, PEAKS_PHASE};
+use crate::progress::Progress;
+use crate::stage_control::StageControl;
+use crate::worklog::Kind;
 use crate::{err, lock};
 use conrod_core::decision::{peak_frame, InProcess};
-use conrod_core::moments::MomentVerdict;
+use conrod_core::moments::{Moment, MomentReading, MomentVerdict};
 use conrod_core::profile::{Lanes, ShootPreset};
 use conrod_core::progress::IDENTIFY_DECISION;
 use conrod_core::settings::{self, Settings};
@@ -19,7 +22,7 @@ use conrod_vision::imageops::Rgb;
 use rusqlite::params;
 use serde_json::{json, Value};
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -134,14 +137,17 @@ const TYPE_CHOICES: [(&str, &str); 24] = [
 /// The preset an `auto` album opens with when the judge suggests `group`: the
 /// car and bike groups open their capture-first preset, a meet its meet preset,
 /// and every other group the preset of the same name. An unknown group has no
-/// preset, so a suggestion can never open something that does not exist.
-fn suggested_preset(group: &str) -> Option<ShootPreset> {
-    match group {
+/// preset, and a group whose preset this build does not offer has none either
+/// (see `capabilities::preset_enabled`), so a suggestion can never open
+/// something that does not exist or is switched off.
+fn suggested_preset(group: &str, settings: &Settings) -> Option<ShootPreset> {
+    let preset = match group {
         "motorsport-car" => Some(ShootPreset::Motorsport),
         "motorsport-bike" => Some(ShootPreset::MotorsportBikeRoad),
         "motorsport-meet" => Some(ShootPreset::MotorsportMeet),
         group => ShootPreset::from_name(group),
-    }
+    };
+    preset.filter(|preset| conrod_core::capabilities::preset_enabled(*preset, settings))
 }
 
 /// Longest side of a frame sent to the judge: well inside the decider's 1.6 MP.
@@ -314,6 +320,153 @@ fn store(d: &Desktop, image: i64, verdict: &MomentVerdict) -> Result<()> {
     Ok(())
 }
 
+/// One worker of the moments stage, as the scan page shows it.
+struct Seat<'a> {
+    progress: Option<&'a Progress>,
+    index: usize,
+}
+
+impl Seat<'_> {
+    /// It looks at this photo now, or at the burst this photo opens.
+    fn on(&self, frame: &Value, step: &'static str) {
+        let (Some(progress), Some(id)) = (self.progress, frame["id"].as_i64()) else {
+            return;
+        };
+        let file = frame_label(frame["path"].as_str().unwrap_or_default());
+        progress.pickup(IDENTIFY_DECISION, self.index, id, &file);
+        progress.live(IDENTIFY_DECISION, self.index, |live| {
+            live.thumb_url = frame["thumb_path"].as_str().map(str::to_owned);
+        });
+        progress.busy(
+            IDENTIFY_DECISION,
+            self.index,
+            IDENTIFY_DECISION,
+            step,
+            &file,
+        );
+    }
+
+    /// Between asks: a held stage stops here, never inside a call. False when
+    /// the run ended or the stage was skipped while it waited.
+    fn park(
+        &self,
+        control: &StageControl,
+        stop: &AtomicBool,
+        task: &conrod_core::tasks::Task,
+    ) -> bool {
+        if let Some(progress) = self.progress {
+            if control.is_paused(IDENTIFY_DECISION) {
+                progress.worker_paused(IDENTIFY_DECISION, self.index);
+            }
+        }
+        control.park_task(IDENTIFY_DECISION, stop, self.progress, task)
+            && !control.is_skipped(IDENTIFY_DECISION)
+    }
+
+    /// Counts one item of the stage when it goes out of scope, however the
+    /// item's turn ended.
+    fn counts(&self) -> Counted<'_> {
+        Counted(self.progress)
+    }
+}
+
+impl Drop for Seat<'_> {
+    fn drop(&mut self) {
+        if let Some(progress) = self.progress {
+            progress.idle(IDENTIFY_DECISION, self.index);
+        }
+    }
+}
+
+struct Counted<'a>(Option<&'a Progress>);
+
+impl Drop for Counted<'_> {
+    fn drop(&mut self) {
+        if let Some(progress) = self.0 {
+            progress.advance(IDENTIFY_DECISION, 1);
+        }
+    }
+}
+
+/// The action tags the car reader already stored for this frame, as unverified
+/// moments. This is a real read of the subject crop, not a made-up answer: only
+/// tags the reader actually named are kept, and only those in the album's
+/// vocabulary. An empty `action` list leaves the verdict empty, so a frame with
+/// no moment never gains one here.
+fn detector_action_readings(d: &Desktop, image: i64, vocab: &[Moment]) -> Vec<MomentReading> {
+    let Ok(detections) = rows(
+        &lock(&d.reader),
+        "SELECT attributes FROM detections WHERE image_id=? AND attributes IS NOT NULL AND attributes!=''",
+        [image],
+    ) else {
+        return Vec::new();
+    };
+    let mut readings: Vec<MomentReading> = Vec::new();
+    for detection in detections {
+        let Some(text) = detection["attributes"].as_str() else {
+            continue;
+        };
+        let Ok(value) = serde_json::from_str::<Value>(text) else {
+            continue;
+        };
+        for tag in value
+            .get("action")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let Some(tag) = tag
+                .as_str()
+                .map(|tag| tag.trim().to_lowercase().replace([' ', '-'], "_"))
+            else {
+                continue;
+            };
+            if vocab.iter().any(|m| m.key == tag.as_str()) && !readings.iter().any(|r| r.tag == tag)
+            {
+                readings.push(MomentReading {
+                    tag,
+                    p: conrod_io::moments::VLM_CONFIDENT_P,
+                    calibrated: false,
+                });
+            }
+        }
+    }
+    readings
+}
+
+/// Fill a vision-model verdict that found nothing from the action tags its own
+/// car read stored. A decision model's calibrated "none" is never overridden.
+fn add_detector_actions(d: &Desktop, image: i64, vocab: &[Moment], verdict: &mut MomentVerdict) {
+    if verdict.backend == "vlm" && verdict.readings.is_empty() {
+        verdict.readings = detector_action_readings(d, image, vocab);
+    }
+}
+
+/// Moments that take two vehicles.
+const NEEDS_TWO: [&str; 3] = ["close_racing", "overtake", "drift_tandem"];
+
+/// Models like to see racing in a photo of one car. A moment that takes two
+/// vehicles needs two of them found in the photo; without them it is dropped,
+/// and with it the strength it may have given the frame.
+fn drop_lone_car_moments(d: &Desktop, image: i64, verdict: &mut MomentVerdict) {
+    let needs_two = |reading: &MomentReading| NEEDS_TWO.contains(&reading.tag.as_str());
+    if !verdict.readings.iter().any(needs_two) {
+        return;
+    }
+    let found: rusqlite::Result<i64> = lock(&d.reader).query_row(
+        "SELECT COUNT(*) FROM detections WHERE image_id=? AND region_type='vehicle' AND COALESCE(rejected,0)=0",
+        [image],
+        |row| row.get(0),
+    );
+    if found.map_or(true, |vehicles| vehicles >= 2) {
+        return;
+    }
+    verdict.readings.retain(|reading| !needs_two(reading));
+    if verdict.readings.is_empty() {
+        verdict.strength = None;
+    }
+}
+
 /// Judge the album's frames. Returns how many frames were judged. `rejudge`
 /// looks at frames that already carry a verdict too (a manual "judge again");
 /// otherwise only frames nobody has judged are asked.
@@ -345,6 +498,10 @@ pub(crate) fn run(
             return Ok(0);
         }
     };
+    let progress = d.run_progress(job);
+    if let Some(p) = &progress {
+        p.phase(IDENTIFY_DECISION);
+    }
     run_with(
         d,
         job,
@@ -356,7 +513,7 @@ pub(crate) fn run(
         rejudge,
         cfg.identify_worker_count().max(1) as usize,
         judge.as_ref(),
-        None,
+        progress.as_deref(),
     )
 }
 
@@ -373,7 +530,7 @@ pub(crate) fn run_decision(
     lanes: &Lanes,
     scope: &str,
     seats: usize,
-    progress: Option<&crate::progress::Progress>,
+    progress: Option<&Progress>,
 ) -> Result<Option<usize>> {
     if lanes.moments().is_empty() {
         return Ok(None);
@@ -395,6 +552,9 @@ pub(crate) fn run_decision(
             return Ok(None);
         }
     };
+    if let Some(p) = progress {
+        p.total(IDENTIFY_DECISION, to_ask(d, job, lanes, scope)? as u64);
+    }
     run_type_round(d, job, stop, task, cfg, lanes, judge.as_ref(), progress)?;
     if stop.load(Ordering::Relaxed) || control.is_skipped(IDENTIFY_DECISION) {
         return Ok(Some(0));
@@ -415,6 +575,31 @@ pub(crate) fn run_decision(
     Ok(Some(judged))
 }
 
+/// Everything the whole stage has in front of it: the photos the opening round
+/// samples and those the frame round judges, each once, the album's own type
+/// question, and the bursts to compare.
+fn to_ask(d: &Desktop, job: i64, lanes: &Lanes, scope: &str) -> Result<usize> {
+    let mut photos: BTreeSet<i64> = pending(d, job, scope == settings::IDENTIFY_EVERYTHING, false)?
+        .iter()
+        .filter_map(|frame| frame["id"].as_i64())
+        .collect();
+    let mut asks = 0;
+    if lanes.preset == ShootPreset::Auto {
+        asks += 1;
+    } else if lanes.moments_detect {
+        photos.extend(
+            type_sample(d, job)?
+                .iter()
+                .flatten()
+                .filter_map(|frame| frame["id"].as_i64()),
+        );
+    }
+    if lanes.moments_rank {
+        asks += remaining_bursts(d, job)?;
+    }
+    Ok(photos.len() + asks)
+}
+
 /// [`run`] with the judge already chosen: the seam the tests use to count who
 /// was asked, without a model on the card. Everything below is the run itself;
 /// a frame that already carries a verdict is never asked again (unless the
@@ -431,7 +616,7 @@ fn run_with(
     rejudge: bool,
     seats: usize,
     judge: &dyn MomentJudge,
-    progress: Option<&crate::progress::Progress>,
+    progress: Option<&Progress>,
 ) -> Result<usize> {
     let control = d.stage_control(job);
     if stop.load(Ordering::Relaxed) || control.is_skipped(IDENTIFY_DECISION) {
@@ -441,14 +626,15 @@ fn run_with(
     let frames = pending(d, job, everything, rejudge)?;
     // The stage's counters: every frame still to judge plus every burst still
     // to compare. A judged burst is not planned again, so a re-run's header
-    // shows the real remaining work.
+    // shows the real remaining work; one the opening round could not judge is
+    // asked again, and counts again.
     let burst_total = if lanes.moments_rank {
         remaining_bursts(d, job)?
     } else {
         0
     };
     if let Some(p) = progress {
-        p.plan(IDENTIFY_DECISION, (frames.len() + burst_total) as u64);
+        p.left(IDENTIFY_DECISION, (frames.len() + burst_total) as u64);
     }
     let context = lanes.preset.prompt_context();
     task.detail(format!("Judging moments with the {} backend", judge.name()));
@@ -462,21 +648,22 @@ fn run_with(
     // the decision model answers one request at a time, so these are queues.
     let workers = seats.clamp(1, 4).min(frames.len().max(1));
     std::thread::scope(|scope| {
-        for _ in 0..workers {
-            scope.spawn(|| loop {
+        for index in 0..workers {
+            let seat = Seat { progress, index };
+            let (frames, next, judged) = (&frames, &next, &judged);
+            let (control, feed) = (&control, &feed);
+            scope.spawn(move || loop {
                 if stop.load(Ordering::Relaxed) || control.is_skipped(IDENTIFY_DECISION) {
                     break;
                 }
                 let Some(frame) = frames.get(next.fetch_add(1, Ordering::Relaxed)) else {
                     break;
                 };
-                // Between asks: a paused Decision stage parks here, so the call
-                // already in flight finishes and the worker then holds.
-                if !control.park_task(IDENTIFY_DECISION, stop, progress, task)
-                    || control.is_skipped(IDENTIFY_DECISION)
-                {
+                if !seat.park(control, stop, task) {
                     break;
                 }
+                let _counted = seat.counts();
+                seat.on(frame, "judge");
                 let id = frame["id"].as_i64().unwrap_or_default();
                 // A meet album holds cars and bikes, so the questions are the ones for
                 // the vehicle in this frame; every other preset is its own answer.
@@ -508,22 +695,22 @@ fn run_with(
                     judge.judge_pair(context, vocab, &url, crop.as_deref())
                 });
                 if let Ok(mut verdict) = verdict {
+                    add_detector_actions(d, id, vocab, &mut verdict);
+                    drop_lone_car_moments(d, id, &mut verdict);
                     // The burst pass owns `peak`: reading a frame again (a
                     // rejudge) must not wipe the peak an earlier pass stored.
                     if verdict.peak.is_none() {
                         verdict.peak = stored_peak(frame);
                     }
                     if store(d, id, &verdict).is_ok() {
+                        d.finished(job, Kind::Moment, id, Value::Null);
                         judged.fetch_add(1, Ordering::Relaxed);
                     }
                 }
                 let read = next.load(Ordering::Relaxed).min(frames.len());
                 task.progress(read as u64, frames.len() as u64);
-                if let Some(feed) = &feed {
+                if let Some(feed) = feed {
                     feed.phase_progress(read);
-                }
-                if let Some(p) = progress {
-                    p.advance(IDENTIFY_DECISION, 1);
                 }
             });
         }
@@ -568,7 +755,7 @@ pub(crate) fn run_type_round(
     cfg: &Settings,
     lanes: &Lanes,
     judge: &dyn MomentJudge,
-    progress: Option<&crate::progress::Progress>,
+    progress: Option<&Progress>,
 ) -> Result<Option<(String, f64)>> {
     if lanes.preset == ShootPreset::Auto {
         return auto_type_round(d, job, stop, task, cfg, judge, progress);
@@ -587,54 +774,27 @@ pub(crate) fn run_type_round(
     if stop.load(Ordering::Relaxed) || control.is_skipped(IDENTIFY_DECISION) {
         return Ok(None);
     }
-    let frames = rows(
-        &lock(&d.reader),
-        "SELECT i.id,i.burst_key,i.path,i.preview_path,i.thumb_path,(SELECT d.crop_path FROM detections d WHERE d.image_id=i.id AND d.crop_path IS NOT NULL AND d.crop_path!='' ORDER BY COALESCE(d.sharpness,0) DESC,d.id LIMIT 1) AS crop_path,(SELECT d.cls FROM detections d WHERE d.image_id=i.id AND d.crop_path IS NOT NULL AND d.crop_path!='' ORDER BY COALESCE(d.sharpness,0) DESC,d.id LIMIT 1) AS crop_cls FROM images i WHERE i.job_id=? AND i.burst_key IS NOT NULL AND i.status='done' AND COALESCE(i.rejected,0)=0 AND COALESCE(i.copy_of,0)=0 AND i.moments IS NULL ORDER BY i.burst_key,i.id",
-        [job],
-    )?;
-    let mut bursts: BTreeMap<i64, Vec<Value>> = BTreeMap::new();
-    for frame in frames {
-        bursts
-            .entry(frame["burst_key"].as_i64().unwrap_or_default())
-            .or_default()
-            .push(frame);
-    }
-    // A small, even sample per burst: enough to see the action, not the whole
-    // burst. A burst an earlier pass already judged is left alone.
-    let sampled: Vec<Vec<Value>> = bursts
-        .into_values()
-        .map(|members| {
-            let step = (members.len() / TYPE_FRAMES_PER_BURST).max(1);
-            members
-                .into_iter()
-                .step_by(step)
-                .take(TYPE_FRAMES_PER_BURST)
-                .collect()
-        })
-        .collect();
+    let sampled = type_sample(d, job)?;
     let total: usize = sampled.iter().map(Vec::len).sum();
     if total == 0 {
         return Ok(None);
-    }
-    if let Some(p) = progress {
-        p.plan(IDENTIFY_DECISION, total as u64);
     }
     let feed = live_feed(d);
     if let Some(feed) = &feed {
         feed.begin_phase(MOMENTS_PHASE, total);
     }
+    let seat = Seat { progress, index: 0 };
     let mut done = 0usize;
     for members in &sampled {
         for frame in members {
             if stop.load(Ordering::Relaxed) || control.is_skipped(IDENTIFY_DECISION) {
                 break;
             }
-            // Between asks: the pause takes effect here, never inside a call.
-            if !control.park_task(IDENTIFY_DECISION, stop, progress, task)
-                || control.is_skipped(IDENTIFY_DECISION)
-            {
+            if !seat.park(&control, stop, task) {
                 break;
             }
+            let _counted = seat.counts();
+            seat.on(frame, "judge");
             let id = frame["id"].as_i64().unwrap_or_default();
             // A meet album holds cars and bikes, so the questions are the ones for
             // the vehicle in this frame; every other preset is its own answer.
@@ -665,13 +825,14 @@ pub(crate) fn run_type_round(
             let verdict = shown_as(&label, thumb, || {
                 judge.judge_pair(context, vocab, &url, crop.as_deref())
             });
-            if let Ok(verdict) = verdict {
-                let _ = store(d, id, &verdict);
+            if let Ok(mut verdict) = verdict {
+                add_detector_actions(d, id, vocab, &mut verdict);
+                drop_lone_car_moments(d, id, &mut verdict);
+                if store(d, id, &verdict).is_ok() {
+                    d.finished(job, Kind::Moment, id, Value::Null);
+                }
             }
             done += 1;
-            if let Some(p) = progress {
-                p.advance(IDENTIFY_DECISION, 1);
-            }
             if let Some(feed) = &feed {
                 feed.phase_progress(done);
             }
@@ -687,6 +848,35 @@ pub(crate) fn run_type_round(
     Ok(None)
 }
 
+/// The photos the opening round asks about, burst by burst.
+fn type_sample(d: &Desktop, job: i64) -> Result<Vec<Vec<Value>>> {
+    let frames = rows(
+        &lock(&d.reader),
+        "SELECT i.id,i.burst_key,i.path,i.preview_path,i.thumb_path,(SELECT d.crop_path FROM detections d WHERE d.image_id=i.id AND d.crop_path IS NOT NULL AND d.crop_path!='' ORDER BY COALESCE(d.sharpness,0) DESC,d.id LIMIT 1) AS crop_path,(SELECT d.cls FROM detections d WHERE d.image_id=i.id AND d.crop_path IS NOT NULL AND d.crop_path!='' ORDER BY COALESCE(d.sharpness,0) DESC,d.id LIMIT 1) AS crop_cls FROM images i WHERE i.job_id=? AND i.burst_key IS NOT NULL AND i.status='done' AND COALESCE(i.rejected,0)=0 AND COALESCE(i.copy_of,0)=0 AND i.moments IS NULL ORDER BY i.burst_key,i.id",
+        [job],
+    )?;
+    let mut bursts: BTreeMap<i64, Vec<Value>> = BTreeMap::new();
+    for frame in frames {
+        bursts
+            .entry(frame["burst_key"].as_i64().unwrap_or_default())
+            .or_default()
+            .push(frame);
+    }
+    // A small, even sample per burst: enough to see the action, not the whole
+    // burst. A burst an earlier pass already judged is left alone.
+    Ok(bursts
+        .into_values()
+        .map(|members| {
+            let step = (members.len() / TYPE_FRAMES_PER_BURST).max(1);
+            members
+                .into_iter()
+                .step_by(step)
+                .take(TYPE_FRAMES_PER_BURST)
+                .collect()
+        })
+        .collect())
+}
+
 /// The `auto` album's type question: a spread sample of the whole album, one
 /// choice answer, stored as a suggestion on the job.
 fn auto_type_round(
@@ -696,7 +886,7 @@ fn auto_type_round(
     task: &conrod_core::tasks::Task,
     cfg: &Settings,
     judge: &dyn MomentJudge,
-    progress: Option<&crate::progress::Progress>,
+    progress: Option<&Progress>,
 ) -> Result<Option<(String, f64)>> {
     let frames = rows(
         &lock(&d.reader),
@@ -714,10 +904,13 @@ fn auto_type_round(
         .take(TYPE_SAMPLE)
         .collect();
     let mut images = Vec::new();
-    if !control.park_task(IDENTIFY_DECISION, stop, progress, task)
-        || control.is_skipped(IDENTIFY_DECISION)
-    {
+    let seat = Seat { progress, index: 0 };
+    if !seat.park(&control, stop, task) {
         return Ok(None);
+    }
+    let _counted = seat.counts();
+    if let Some(first) = chosen.first() {
+        seat.on(first, "type");
     }
     for frame in &chosen {
         if stop.load(Ordering::Relaxed) || control.is_skipped(IDENTIFY_DECISION) {
@@ -734,18 +927,21 @@ fn auto_type_round(
     if images.is_empty() || stop.load(Ordering::Relaxed) || control.is_skipped(IDENTIFY_DECISION) {
         return Ok(None);
     }
-    if let Some(p) = progress {
-        p.plan(IDENTIFY_DECISION, 1);
-        p.advance(IDENTIFY_DECISION, 1);
-    }
     let label = format!("Album type ({} frames)", images.len());
     let thumb = chosen
         .first()
         .and_then(|frame| thumb_of(frame["preview_path"].as_str(), frame["thumb_path"].as_str()));
+    // Only types this build offers are put to the judge: a disabled group is
+    // never suggested, and the model cannot pick one it was not shown.
+    let choices: Vec<(&str, &str)> = TYPE_CHOICES
+        .iter()
+        .copied()
+        .filter(|(group, _)| suggested_preset(group, cfg).is_some())
+        .collect();
     let answer = shown_as(&label, thumb, || {
         judge.choose(
             ShootPreset::Auto.prompt_context(),
-            &TYPE_CHOICES,
+            &choices,
             images.as_slice(),
         )
     });
@@ -753,14 +949,16 @@ fn auto_type_round(
         task.detail("No type suggestion: the decision model gave no opinion");
         return Ok(None);
     };
-    if !TYPE_CHOICES.iter().any(|(name, _)| *name == choice) {
+    if !choices.iter().any(|(name, _)| *name == choice) {
         task.detail(format!("No type suggestion: the model named {choice}"));
         return Ok(None);
     }
     // The job stores the preset the album would open with, not the group name:
     // accepting a suggestion resolves it through the preset list.
-    let Some(preset) = suggested_preset(&choice) else {
-        task.detail(format!("No type suggestion: {choice} has no preset"));
+    let Some(preset) = suggested_preset(&choice, cfg) else {
+        task.detail(format!(
+            "No type suggestion: {choice} is not available in this build"
+        ));
         return Ok(None);
     };
     lock(&d.db)
@@ -840,7 +1038,7 @@ fn peaks(
     judge: &dyn MomentJudge,
     context: &str,
     feed: Option<&IdentifyLive>,
-    progress: Option<&crate::progress::Progress>,
+    progress: Option<&Progress>,
 ) -> Result<()> {
     let control = d.stage_control(job);
     if stop.load(Ordering::Relaxed) || control.is_skipped(IDENTIFY_DECISION) {
@@ -872,24 +1070,22 @@ fn peaks(
         feed.begin_phase(PEAKS_PHASE, total);
     }
     task.progress(0, total as u64);
+    let seat = Seat { progress, index: 0 };
     for (i, members) in bursts.iter().enumerate() {
         if stop.load(Ordering::Relaxed) || control.is_skipped(IDENTIFY_DECISION) {
             break;
         }
-        // Between asks: a paused Decision stage parks before comparing the next
-        // burst; a judged burst was never planned.
-        if !control.park_task(IDENTIFY_DECISION, stop, progress, task)
-            || control.is_skipped(IDENTIFY_DECISION)
-        {
+        // A held stage stops before the next burst; a judged one was never
+        // planned.
+        if !seat.park(&control, stop, task) {
             break;
         }
+        let _counted = seat.counts();
+        seat.on(members[0], "compare");
         task.progress(i as u64, total as u64);
         task.detail(format!("Comparing bursts {}/{}", i + 1, total));
         if let Some(feed) = feed {
             feed.phase_progress(i);
-        }
-        if let Some(p) = progress {
-            p.advance(IDENTIFY_DECISION, 1);
         }
         // At most eight, evenly spread, so the request stays small.
         let step = members.len().div_ceil(PEAK_FRAMES);
@@ -1097,6 +1293,96 @@ mod tests {
     }
 
     #[test]
+    fn a_moment_that_takes_two_vehicles_needs_two_in_the_photo() {
+        use crate::testkit::Lib;
+
+        let lib = Lib::new("moments-two-cars");
+        let frame = lib.frame("racing.jpg", Some(1));
+        let reading = |tag: &str| MomentReading {
+            tag: tag.into(),
+            p: 0.9,
+            calibrated: false,
+        };
+        let judged = |tags: &[&str]| {
+            let mut verdict = MomentVerdict {
+                backend: "vlm".into(),
+                readings: tags.iter().map(|tag| reading(tag)).collect(),
+                strength: Some(0.8),
+                ..MomentVerdict::default()
+            };
+            drop_lone_car_moments(lib.d(), frame, &mut verdict);
+            let left: Vec<String> = verdict.readings.into_iter().map(|r| r.tag).collect();
+            (left, verdict.strength)
+        };
+        lib.detection(frame, "vehicle", 0.9);
+        lib.detection(frame, "person", 0.9);
+        assert_eq!(judged(&["close_racing", "overtake"]), (vec![], None));
+        assert_eq!(
+            judged(&["overtake", "tyre_smoke"]),
+            (vec!["tyre_smoke".to_string()], Some(0.8)),
+            "what one car can do stays"
+        );
+        let second = lib.detection(frame, "vehicle", 0.9);
+        assert_eq!(judged(&["close_racing"]).0, ["close_racing"]);
+        lib.sql("UPDATE detections SET rejected=1 WHERE id=?", [second]);
+        assert_eq!(judged(&["close_racing"]).0, Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_vision_verdict_with_no_moment_keeps_the_readers_populated_action_tags() {
+        use crate::testkit::Lib;
+
+        let lib = Lib::new("moments-actions");
+        let shot = preview(&lib, "action.jpg");
+        let frame = lib.frame("action.jpg", Some(1));
+        lib.sql(
+            "UPDATE images SET preview_path=?,burst_pick=1 WHERE id=?",
+            rusqlite::params![shot, frame],
+        );
+        let detection = lib.detection(frame, "vehicle", 0.9);
+        lib.sql(
+            "UPDATE detections SET attributes=? WHERE id=?",
+            rusqlite::params![
+                json!({"action": ["tyre smoke", "wheel_lift"]}).to_string(),
+                detection
+            ],
+        );
+        let vocab = vocabulary(ShootPreset::MotorsportTrack);
+        let mut verdict = MomentVerdict {
+            backend: "vlm".into(),
+            ..MomentVerdict::default()
+        };
+        add_detector_actions(lib.d(), frame, vocab, &mut verdict);
+        let tags: Vec<&str> = verdict.readings.iter().map(|r| r.tag.as_str()).collect();
+        assert_eq!(tags, ["tyre_smoke", "wheel_lift"]);
+        assert!(verdict.readings.iter().all(|r| !r.calibrated));
+
+        // The same frame with an empty action list stays a judged "none", not a moment.
+        lib.sql(
+            "UPDATE detections SET attributes='{\"action\":[]}' WHERE id=?",
+            [detection],
+        );
+        let mut empty = MomentVerdict {
+            backend: "vlm".into(),
+            ..MomentVerdict::default()
+        };
+        add_detector_actions(lib.d(), frame, vocab, &mut empty);
+        assert!(empty.readings.is_empty());
+
+        // A calibrated decision model's answer is never replaced by the car reader.
+        let mut decider = MomentVerdict {
+            backend: "decider".into(),
+            ..MomentVerdict::default()
+        };
+        lib.sql(
+            "UPDATE detections SET attributes=? WHERE id=?",
+            rusqlite::params![json!({"action": ["tyre_smoke"]}).to_string(), detection],
+        );
+        add_detector_actions(lib.d(), frame, vocab, &mut decider);
+        assert!(decider.readings.is_empty());
+    }
+
+    #[test]
     fn a_re_run_decides_only_the_frames_nobody_has_judged() {
         use crate::testkit::Lib;
         use conrod_core::profile::{Feature, Lanes, Overrides};
@@ -1139,7 +1425,7 @@ mod tests {
         let mut overrides = Overrides::default();
         overrides.set(Feature::MomentsDetect, Some(true));
         overrides.set(Feature::MomentsRank, Some(false));
-        let lanes = Lanes::resolve(ShootPreset::Motorsport, false, &overrides);
+        let lanes = Lanes::resolve(ShootPreset::Motorsport, &overrides);
         assert!(lanes.moments_detect, "the run has moments to judge");
         let cfg = Settings::default();
         let feed = Arc::new(IdentifyLive::new(lib.job, 0));
@@ -1242,8 +1528,8 @@ mod tests {
                 options: &[(&str, &str)],
                 _images: &[String],
             ) -> std::result::Result<Option<(String, f64)>, String> {
-                assert!(options.iter().any(|(name, _)| *name == "sport-rodeo"));
-                Ok(Some(("sport-rodeo".into(), 0.83)))
+                assert!(options.iter().any(|(name, _)| *name == "motorsport-meet"));
+                Ok(Some(("motorsport-meet".into(), 0.83)))
             }
         }
 
@@ -1260,7 +1546,7 @@ mod tests {
             "UPDATE jobs SET settings_json='{\"scan_profile\":\"auto\"}' WHERE id=?",
             [lib.job],
         );
-        let lanes = Lanes::resolve(ShootPreset::Auto, false, &Overrides::default());
+        let lanes = Lanes::resolve(ShootPreset::Auto, &Overrides::default());
         let task = lib.d().hub.start("Judging moments", 0);
         let stop = AtomicBool::new(false);
         let judge = Typer;
@@ -1275,12 +1561,12 @@ mod tests {
             None,
         )
         .unwrap();
-        assert_eq!(got, Some(("sport-rodeo".into(), 0.83)));
+        assert_eq!(got, Some(("motorsport-meet".into(), 0.83)));
         let suggested: String = lib.one(
             "SELECT shoot_type_suggested FROM jobs WHERE id=?",
             [lib.job],
         );
-        assert_eq!(suggested, "sport-rodeo");
+        assert_eq!(suggested, "motorsport-meet");
         let confidence: f64 = lib.one(
             "SELECT shoot_type_confidence FROM jobs WHERE id=?",
             [lib.job],
@@ -1347,29 +1633,44 @@ mod tests {
     }
 
     #[test]
-    fn every_v4_group_maps_to_a_preset_that_exists() {
+    fn every_v4_group_maps_to_an_offered_preset_or_none() {
+        let settings = Settings::default();
         assert_eq!(
-            suggested_preset("motorsport-car"),
+            suggested_preset("motorsport-car", &settings),
             Some(ShootPreset::Motorsport)
         );
         assert_eq!(
-            suggested_preset("motorsport-bike"),
+            suggested_preset("motorsport-bike", &settings),
             Some(ShootPreset::MotorsportBikeRoad)
         );
         assert_eq!(
-            suggested_preset("motorsport-meet"),
+            suggested_preset("motorsport-meet", &settings),
             Some(ShootPreset::MotorsportMeet)
         );
         for (group, _) in TYPE_CHOICES {
-            let preset =
-                suggested_preset(group).unwrap_or_else(|| panic!("{group} maps to no preset"));
-            assert_eq!(
-                ShootPreset::from_name(preset.name()),
-                Some(preset),
-                "{group} maps to a preset that is not in the preset list"
-            );
+            if let Some(preset) = suggested_preset(group, &settings) {
+                assert_eq!(
+                    ShootPreset::from_name(preset.name()),
+                    Some(preset),
+                    "{group} maps to a preset that is not in the preset list"
+                );
+                assert!(
+                    conrod_core::capabilities::preset_enabled(preset, &settings),
+                    "{group} maps to a disabled preset"
+                );
+            }
         }
-        assert_eq!(suggested_preset("not-a-shoot"), None);
+        // A non-vehicle group is unsupported by default, and the override is
+        // what turns it back into a suggestion.
+        assert_eq!(suggested_preset("wedding", &settings), None);
+        assert_eq!(suggested_preset("aviation", &settings), None);
+        let mut weddings_on = Settings::default();
+        weddings_on.preset_overrides.insert("wedding".into(), true);
+        assert_eq!(
+            suggested_preset("wedding", &weddings_on),
+            Some(ShootPreset::Wedding)
+        );
+        assert_eq!(suggested_preset("not-a-shoot", &settings), None);
     }
 
     #[test]
@@ -1415,7 +1716,7 @@ mod tests {
             "UPDATE jobs SET settings_json='{\"scan_profile\":\"auto\"}' WHERE id=?",
             [lib.job],
         );
-        let lanes = Lanes::resolve(ShootPreset::Auto, false, &Overrides::default());
+        let lanes = Lanes::resolve(ShootPreset::Auto, &Overrides::default());
         let task = lib.d().hub.start("Judging moments", 0);
         let got = run_type_round(
             lib.d(),
@@ -1477,7 +1778,7 @@ mod tests {
             "UPDATE jobs SET settings_json='{\"scan_profile\":\"auto\"}' WHERE id=?",
             [lib.job],
         );
-        let lanes = Lanes::resolve(ShootPreset::Auto, false, &Overrides::default());
+        let lanes = Lanes::resolve(ShootPreset::Auto, &Overrides::default());
         let task = lib.d().hub.start("Judging moments", 0);
         let got = run_type_round(
             lib.d(),
@@ -1681,7 +1982,7 @@ mod tests {
             "UPDATE images SET moments='{\"backend\":\"fake\"}' WHERE id=?",
             [ids[0]],
         );
-        let lanes = Lanes::resolve(ShootPreset::Motorsport, false, &Overrides::default());
+        let lanes = Lanes::resolve(ShootPreset::Motorsport, &Overrides::default());
         let task = lib.d().hub.start("Judging moments", 0);
         let stop = AtomicBool::new(false);
         let judge = Counter(AtomicUsize::new(0));
@@ -1751,7 +2052,7 @@ mod tests {
                 [id],
             );
         }
-        let lanes = Lanes::resolve(ShootPreset::MotorsportMeet, false, &Overrides::default());
+        let lanes = Lanes::resolve(ShootPreset::MotorsportMeet, &Overrides::default());
         let task = lib.d().hub.start("Judging moments", 0);
         let judge = Recorder(Mutex::new(Vec::new()));
         run_type_round(
@@ -1884,8 +2185,8 @@ mod tests {
         control.set_skipped(IDENTIFY_DECISION, true);
 
         let cfg = Settings::default();
-        let motorsport = Lanes::resolve(ShootPreset::Motorsport, false, &Overrides::default());
-        let auto = Lanes::resolve(ShootPreset::Auto, false, &Overrides::default());
+        let motorsport = Lanes::resolve(ShootPreset::Motorsport, &Overrides::default());
+        let auto = Lanes::resolve(ShootPreset::Auto, &Overrides::default());
         let task = lib.d().hub.start("Judging moments", 0);
         let stop = AtomicBool::new(false);
         let judge = CountingJudge {

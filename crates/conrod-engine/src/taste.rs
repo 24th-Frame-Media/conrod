@@ -66,12 +66,16 @@ pub fn taste_rank(d: &Arc<Desktop>, job: i64, force: bool) -> Result<Value> {
 
 /// The scan's step after the pick. Quiet by design: no head, no task, no error.
 pub fn after_scan(d: &Desktop, job: i64) -> Option<Value> {
-    if !available() {
+    after_scan_with_stop(d, job, &AtomicBool::new(false))
+}
+
+/// [`after_scan`], stopping early when `stop` is raised.
+pub fn after_scan_with_stop(d: &Desktop, job: i64, stop: &AtomicBool) -> Option<Value> {
+    if !available() || stop.load(Ordering::Relaxed) {
         return None;
     }
     let task = d.hub.start("Scoring taste", 0);
-    let stop = AtomicBool::new(false);
-    match rank(d, job, false, &stop, &task) {
+    match rank(d, job, false, stop, &task) {
         Ok(stats) => {
             task.detail(format!(
                 "{} frames scored, {:.0} ms/frame",

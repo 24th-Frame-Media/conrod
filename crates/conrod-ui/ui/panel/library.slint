@@ -1,0 +1,1139 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// The Library page, split lane L49a: the screen bar, the alert line, the two
+// labelled album groups, the 3:2 cover card with its status chip, overflow
+// menu, badge, progress bar and one primary action, and the empty and
+// no-match states. The Forget confirm, the rename prompt and the toasts are
+// the shell's (L36a); this page only asks through the controller.
+//
+// React is the content reference (`frontend/src/screens/Library.tsx`, the
+// `JobCard` at 39-138 and the page at 142-288) and the look follows the tokens
+// in `theme.slint`. Every decision — the groups, a card's whole anatomy, the
+// menu and its disabled rows — comes from `conrod_view::library`; the
+// controller in `src/screens/library.rs` fills this file's model.
+//
+// The left sidebar (Status, TOTALS, WATCH) belongs to the shell, lane L34b;
+// this file is the page body alone. The global statistics sheet is L49b, so
+// the Statistics button only raises its callback here.
+
+import { AppState, ChromeKeys, Keys, Programs } from "../globals.slint";
+import { Theme, ScrollBars } from "../theme.slint";
+import {
+    Button, ButtonKind, EmptyState, Icon, Loading, LoadingSize, ScrollPane,
+    Select, Slider, TextField, TipArea,
+} from "../controls.slint";
+
+/// One album card, as `conrod_view::library::card_view` describes it plus the
+/// cover the image service fills in.
+export struct LibraryCardRow {
+    id: int,
+    label: string,
+    /// The album's folder; the name's tip, as React's `title={job.root}`.
+    root-path: string,
+    chip: string,
+    /// "ready" | "busy" | "warn" | "bad".
+    chip-tone: string,
+    /// False when the chip repeats the group's label (React hides it then).
+    show-chip: bool,
+    meta: string,
+    badge: string,
+    primary: string,
+    hint: string,
+    has-bar: bool,
+    percent: int,
+    placeholder: bool,
+    /// The cover's lookup or decode is out: a spinner stands where it will be.
+    cover-loading: bool,
+    cover: image,
+    /// The mosaic's other cars, packed: the second is set before the third. An
+    /// album with neither shows its cover alone.
+    tile-2: image,
+    tile-3: image,
+    tint-a: color,
+    tint-b: color,
+    open-disabled: bool,
+    rescan-disabled: bool,
+    /// The menu's first entry: "Open review", or "View progress" while the
+    /// album is locked.
+    open-label: string,
+}
+
+/// One row of the sidebar's Status filter, from
+/// `conrod_view::library::status_counts`: the filter's value, its words and
+/// how many albums it would show.
+export struct StatusFilterRow {
+    value: string,
+    label: string,
+    count: int,
+}
+
+/// Everything the page draws. The controller fills it from the ported library
+/// view; the Slint tree only lays it out.
+export global LibraryState {
+    /// Albums exist: the search, sort and size controls show (React shows them
+    /// only with albums).
+    in-out property <bool> has-albums: false;
+    /// "4 albums · 2,356 photos".
+    in-out property <string> count-line;
+    /// A bad work line (`strip_work` tone bad), shown under the bar.
+    in-out property <string> alert;
+    /// The one status filter, set by the shell's sidebar (L34b) through
+    /// `status-filter`.
+    in-out property <string> status: "all";
+    /// The sidebar Status section's rows, counts included; the shell draws
+    /// them and asks through `status-filter`.
+    in-out property <[StatusFilterRow]> status-rows;
+    in-out property <string> search;
+    in-out property <[string]> sort-labels;
+    in-out property <int> sort-current: 0;
+    /// The card grid's cell, one of `conrod_view::library::CELL_STEPS`.
+    in-out property <int> cell: 340;
+    in-out property <int> cell-index: 3;
+    /// One column's width at the fit count, `grid_card_width` at the page's
+    /// content width. The walls draw at their group's own width below.
+    in-out property <length> card-width: 340px;
+    /// How many whole columns fit, `grid_columns` at the same width: the
+    /// keyboard's row step and the track count before a short group fills
+    /// its row instead of leaving an empty track (audit R5).
+    in-out property <int> columns: 4;
+    /// Each group's share (`grid_group_card_width`): its column count, its
+    /// card width and one card's whole height at that width (3:2 cover,
+    /// name, meta, action). A group with fewer albums than tracks fills
+    /// the row; a lone album is capped and left-anchored under its
+    /// heading like every partial row, leftover space on the right.
+    in-out property <int> attention-columns: 4;
+    in-out property <length> attention-card-width: 340px;
+    in-out property <length> attention-card-height: 332px;
+    in-out property <int> ready-columns: 4;
+    in-out property <length> ready-card-width: 340px;
+    in-out property <length> ready-card-height: 332px;
+    /// The card the keyboard is on (-1 for none), for its ring. The
+    /// controller moves it on arrows; Enter opens it. A clicked card
+    /// rings through its own scope instead.
+    in-out property <int> focused-id: -1;
+    /// Bumped by the controller once at start-up to hand the page's key
+    /// scope the keys (the shell's root scope takes them after this page
+    /// is first published, so the page must ask again on its first tick).
+    in-out property <int> keys-grab: 0;
+    /// The wall's scroll position (the ScrollPane's content-y, at most 0),
+    /// two-way with the pane: the wheel and band write it, and the
+    /// controller sets it on arrow navigation to reveal the focused card.
+    in-out property <length> scroll-y: 0px;
+    /// Where each group's heading starts in the scrolled column.
+    in-out property <length> attention-y: 16px;
+    in-out property <length> ready-y: 16px;
+    /// The scrolled column's height: the groups plus the zone's padding.
+    in-out property <length> content-height: 600px;
+    /// Page under 1000 px: the search field narrows. The size slider used
+    /// to step aside here too (React's media query); at the 900x620
+    /// minimum it must stay reachable, so the bar wraps instead (audit R5).
+    in-out property <bool> narrow: false;
+    /// Window under 760 px: the bar wraps to two rows instead of overflowing.
+    in-out property <bool> cramped: false;
+
+    in-out property <[LibraryCardRow]> attention;
+    in-out property <string> attention-title: "Needs attention";
+    in-out property <int> attention-count: 0;
+    in-out property <[LibraryCardRow]> ready;
+    in-out property <string> ready-title: "Ready to review";
+    in-out property <int> ready-count: 0;
+    /// Albums exist but the search/status filter leaves none.
+    in-out property <bool> no-match: false;
+
+    /// The card whose overflow menu is open, -1 for none: one menu at a time.
+    in-out property <int> menu-for: -1;
+    /// Where a right click opened it, from the card's corner; -1px while it
+    /// hangs from the card's own button.
+    in-out property <length> menu-x: -1px;
+    in-out property <length> menu-y: -1px;
+    /// The menu's rows, from `conrod_view::library::album_menu`.
+    in-out property <string> menu-open-label: "Open review";
+    in-out property <string> menu-rename-label: "Rename album…";
+    in-out property <string> menu-rescan-label: "Scan again";
+    in-out property <string> menu-forget-label: "Forget album…";
+
+    /// The rename prompt and the forget confirm are the shell's sheets
+    /// (`dialogs.rs`); the notes are the shell's toasts. This page owns none
+    /// of them (L36a).
+    /// The page's last navigation/action, for the shell and the tests ("open:3",
+    /// "import", "statistics", "setup").
+    in-out property <string> last-action;
+
+    /// The page's own size changed: the card width follows the width, and
+    /// arrow navigation reveals cards against the height.
+    callback resized(length, length);
+    callback search-edited(string);
+    callback sort-picked(int);
+    callback cell-changed(float);
+    callback clear-filters();
+    /// The shell's sidebar selects a status. The page filters by it.
+    callback status-filter(string);
+    callback card-opened(int);
+    /// An arrow on the wall: its x and y steps (one of them 0). The
+    /// controller moves `focused-id`.
+    callback card-nav(int, int);
+    /// Home and End: the first card or the last. Page Up and Down: as many
+    /// rows as the pane shows.
+    callback card-jump(bool);
+    callback card-page(int);
+    callback primary-picked(int);
+    callback menu-picked(int, string);
+    /// L49b's sheet opens from here; the shell forwards the callback.
+    callback statistics();
+    /// L46's Import sheet opens from here.
+    callback import-photos();
+    /// The setup wizard (the empty state offers it).
+    callback setup();
+}
+
+/// The dark plate a status chip and the overflow sit on: both live over a
+/// photograph, so they stay dark in all three themes as React's overlay
+/// variables do.
+export global LibraryOverlay {
+    out property <color> plate: #141415eb;
+    out property <color> line: #ffffff24;
+    out property <color> ink: #b9b9be;
+}
+
+// A status chip over the cover: a dot in the bucket's colour and the words.
+component StatusChip inherits Rectangle {
+    in property <string> text;
+    in property <string> tone: "ready";
+    /// The cover's width; React caps the chip at `calc(100% - 58px)`.
+    in property <length> room: 300px;
+    height: 24px;
+    width: max(0px, min(words.preferred-width + 34px, root.room - 58px));
+    border-radius: Theme.radius-sm;
+    background: LibraryOverlay.plate;
+    border-width: 1px;
+    border-color: LibraryOverlay.line;
+    // The chip's words are the status ("Scanning · 52%"), so a screen reader
+    // hears the chip itself; the dot is only a tone and says nothing.
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.text;
+    HorizontalLayout {
+        width: 100%;
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 6px;
+        alignment: center;
+        // The dot centres on the text's line (L70final library S1): the
+        // horizontal layout centres along its main axis only, so without this
+        // a fixed-height dot sat on the chip's top edge.
+        cross-axis-alignment: center;
+        chip-dot := Rectangle {
+            width: 6px;
+            height: 6px;
+            border-radius: 3px;
+            background: root.tone == "ready" ? Theme.ok-green
+                : root.tone == "busy" ? Theme.ok-green
+                : root.tone == "warn" ? Theme.warn-yellow
+                : root.tone == "bad" ? Theme.warn-red
+                : Theme.text-muted;
+        }
+        words := Text {
+            accessible-role: none;
+            text: root.text;
+            color: LibraryOverlay.ink;
+            font-size: Theme.font-xs;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+}
+
+// The `...` button at the cover's top right: React's dark 28 px plate.
+component OverflowButton inherits Rectangle {
+    in property <bool> open: false;
+    callback clicked();
+    width: 28px;
+    height: 28px;
+    border-radius: Theme.radius-sm;
+    background: ta.pressed ? #101014ee : ta.has-hover ? #101014e0 : #101014c7;
+    border-width: 1px;
+    border-color: ta.has-hover || root.open ? Theme.border-strong : LibraryOverlay.line;
+    accessible-role: button;
+    accessible-label: @tr("Album options");
+    accessible-expanded: root.open;
+    accessible-action-default => { root.clicked(); }
+    Icon {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        source: @image-url("../icons/ellipsis.svg");
+        tint: Theme.overlay-text;
+        icon-size: 16px;
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// One row of the overflow menu.
+component AlbumMenuItem inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    in property <bool> danger: false;
+    callback picked();
+    height: 32px;
+    preferred-height: 32px;
+    border-radius: Theme.radius-sm;
+    background: root.enabled && ta.has-hover ? Theme.hover : transparent;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        if (root.enabled) { root.picked(); }
+    }
+    Text {
+        accessible-role: none;
+        x: Theme.space-3;
+        width: parent.width - 2 * Theme.space-3;
+        height: 100%;
+        text: root.text;
+        color: !root.enabled ? Theme.text-off
+            : root.danger ? Theme.warn-red
+            : Theme.text-secondary;
+        font-size: Theme.font-sm;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => { root.picked(); }
+    }
+}
+
+// The card's link-like primary action (`Open review ›`).
+component CardAction inherits Rectangle {
+    in property <string> text;
+    in property <string> hint;
+    callback clicked();
+    /// A right click, where the pointer was.
+    callback menu-asked(length, length);
+    height: 26px;
+    preferred-height: 26px;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-description: root.hint;
+    accessible-action-default => { root.clicked(); }
+    Text {
+        accessible-role: none;
+        width: 100%;
+        height: 100%;
+        text: root.text + " ›";
+        color: ta.has-hover || (fs.has-focus && Keys.rings) ? Theme.text : Theme.text-secondary;
+        font-size: Theme.font-sm;
+        font-weight: Theme.weight-medium;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    fs := FocusScope {
+        key-pressed(e) => {
+            if (e.text == " " || e.text == Key.Return) {
+                root.clicked();
+                return accept;
+            }
+            return ChromeKeys.pass(e);
+        }
+    }
+    ta := TipArea {
+        words: root.hint;
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            if (!ChromeKeys.to-wall()) { fs.focus(); }
+            root.clicked();
+        }
+        down(e) => {
+            if (e.button == PointerEventButton.right) { root.menu-asked(self.mouse-x, self.mouse-y); }
+        }
+    }
+}
+
+// One album card: cover (tint, picture, chip, overflow, badge, progress bar),
+// name, meta line, one primary action and its hint.
+component AlbumCard inherits Rectangle {
+    in property <LibraryCardRow> card;
+    in property <length> card-width: 340px;
+    in property <length> card-height: 332px;
+    callback opened(int);
+    callback primary(int);
+    callback menu(int, string);
+    width: root.card-width;
+    property <length> cover-h: root.card-width * 2 / 3;
+    // Every card in a row is the same height, as a CSS grid row is.
+    height: root.card-height;
+    preferred-height: root.card-height;
+    background: transparent;
+    property <bool> menu-open: LibraryState.menu-for == root.card.id;
+    function open-menu(x: length, y: length) {
+        LibraryState.menu-x = x;
+        LibraryState.menu-y = y;
+        LibraryState.menu-for = root.card.id;
+    }
+
+    // The wall's cursor (the page's scope has the keys): a ring off the card's
+    // edge, clear of its picture and its words.
+    if LibraryState.focused-id == root.card.id: Rectangle {
+        x: -7px;
+        y: -7px;
+        width: parent.width + 14px;
+        height: parent.height + 14px;
+        border-width: 2px;
+        border-color: Theme.accent;
+        border-radius: Theme.radius-lg;
+    }
+
+    // The card's own press sits behind the body, so the primary action, the
+    // overflow and the menu rows take their own presses first.
+    ta := TouchArea {
+        width: 100%;
+        height: 100%;
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.opened(root.card.id); }
+        pointer-event(e) => {
+            if (e.button == PointerEventButton.right && e.kind == PointerEventKind.down) {
+                root.open-menu(self.mouse-x, self.mouse-y);
+            }
+        }
+    }
+
+    shot := Rectangle {
+        y: 0;
+        width: 100%;
+        height: root.cover-h;
+        border-radius: Theme.radius-md;
+        border-width: 1px;
+        border-color: Theme.border;
+        clip: true;
+        background: root.card.cover.width > 0 && !root.card.placeholder
+            ? transparent
+            : @linear-gradient(135deg, root.card.tint-a 0%, root.card.tint-b 100%);
+
+        if root.card.cover.width > 0 && !root.card.placeholder: mosaic := Rectangle {
+            width: 100%;
+            height: 100%;
+            background: Theme.canvas;
+            property <bool> three: root.card.tile-3.width > 0;
+            property <bool> two: root.card.tile-2.width > 0;
+            property <length> gap: 2px;
+            // One car or none: the cover fills the card. Two: 60/40. Three:
+            // a big tile left, two stacked right.
+            Image {
+                x: 0;
+                y: 0;
+                width: !mosaic.two ? mosaic.width
+                    : mosaic.three ? (mosaic.width - mosaic.gap) * 2 / 3
+                    : (mosaic.width - mosaic.gap) * 0.6;
+                height: mosaic.height;
+                source: root.card.cover;
+                image-fit: cover;
+            }
+            if mosaic.two: Image {
+                x: mosaic.three ? (mosaic.width - mosaic.gap) * 2 / 3 + mosaic.gap
+                    : (mosaic.width - mosaic.gap) * 0.6 + mosaic.gap;
+                y: 0;
+                width: mosaic.width - self.x;
+                height: mosaic.three ? (mosaic.height - mosaic.gap) / 2 : mosaic.height;
+                source: root.card.tile-2;
+                image-fit: cover;
+            }
+            if mosaic.three: Image {
+                x: (mosaic.width - mosaic.gap) * 2 / 3 + mosaic.gap;
+                y: (mosaic.height - mosaic.gap) / 2 + mosaic.gap;
+                width: mosaic.width - self.x;
+                height: mosaic.height - self.y;
+                source: root.card.tile-3;
+                image-fit: cover;
+            }
+        }
+        if root.card.placeholder && !root.card.cover-loading: VerticalLayout {
+            width: 100%;
+            height: 100%;
+            alignment: center;
+            spacing: Theme.space-3;
+            HorizontalLayout {
+                alignment: center;
+                Icon {
+                    source: @image-url("../icons/folder.svg");
+                    icon-size: 30px;
+                    tint: Theme.overlay-dim;
+                }
+            }
+            Text {
+                text: @tr("No preview yet");
+                color: Theme.overlay-dim;
+                font-size: Theme.font-xs;
+                horizontal-alignment: center;
+            }
+        }
+        Loading {
+            width: parent.width;
+            height: parent.height;
+            loading: root.card.cover-loading;
+            size: LoadingSize.card;
+            label: @tr("Loading cover");
+        }
+        if root.card.show-chip: StatusChip {
+            x: 10px;
+            y: 10px;
+            text: root.card.chip;
+            tone: root.card.chip-tone;
+            room: shot.width;
+        }
+        if root.card.badge != "": Rectangle {
+            x: 10px;
+            y: parent.height - self.height - 10px;
+            height: 22px;
+            width: badge-words.preferred-width + 16px;
+            border-radius: Theme.radius-sm;
+            background: #0000009e;
+            badge-words := Text {
+                x: 8px;
+                width: parent.width - 16px;
+                height: 100%;
+                text: root.card.badge;
+                color: #f2f2f2;
+                font-size: Theme.font-xs;
+                font-weight: Theme.weight-medium;
+                vertical-alignment: center;
+            }
+        }
+        if root.card.has-bar: Rectangle {
+            y: parent.height - 3px;
+            width: 100%;
+            height: 3px;
+            background: #00000059;
+            Rectangle {
+                // x: 0 - Slint centres a rectangle with no x, so the fill
+                // grew from the middle out instead of from the left.
+                x: 0;
+                width: parent.width * clamp(root.card.percent, 0, 100) / 100;
+                height: 100%;
+                background: Theme.ok-green;
+            }
+        }
+    }
+
+    // Sibling of `shot` so hovering the overflow button never invalidates the
+    // rounded-clip FBO holding the cover photograph.
+    OverflowButton {
+        x: parent.width - self.width - 10px;
+        y: 10px;
+        open: root.menu-open;
+        clicked => {
+            // The page's own scope takes Escape (below): a scope in
+            // this card would be dropped when CardWall redraws the
+            // open card in its second pass.
+            if (root.menu-open) {
+                LibraryState.menu-for = -1;
+            } else {
+                root.open-menu(-1px, -1px);
+            }
+        }
+    }
+
+    Text {
+        accessible-role: none;
+        y: root.cover-h + 10px;
+        width: 100%;
+        height: 18px;
+        text: root.card.label;
+        color: Theme.text;
+        font-size: Theme.font-md;
+        font-weight: Theme.weight-medium;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    // The folder path is the name's tip only (React's `title={job.root}` on
+    // `.lib-name`), never the whole card's: resting anywhere on the cover
+    // must not raise it.
+    name-tip := TipArea {
+        y: root.cover-h + 10px;
+        width: 100%;
+        height: 18px;
+        words: root.card.root-path;
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.opened(root.card.id); }
+        down(e) => {
+            if (e.button == PointerEventButton.right) {
+                root.open-menu(self.mouse-x, self.y + self.mouse-y);
+            }
+        }
+    }
+    Text {
+        accessible-role: none;
+        y: root.cover-h + 30px;
+        width: 100%;
+        height: 18px;
+        text: root.card.meta;
+        color: Theme.text-muted;
+        font-size: Theme.font-xs;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    CardAction {
+        y: root.cover-h + 52px;
+        width: 100%;
+        text: root.card.primary;
+        hint: root.card.hint;
+        clicked => {
+            root.primary(root.card.id);
+        }
+        menu-asked(x, y) => { root.open-menu(x, self.y + y); }
+    }
+    if root.card.hint != "": Text {
+        accessible-role: none;
+        y: root.cover-h + 82px;
+        width: 100%;
+        height: self.preferred-height;
+        text: root.card.hint;
+        color: Theme.text-muted;
+        font-size: Theme.font-xs;
+        wrap: word-wrap;
+    }
+
+    // A press anywhere outside the menu closes it, as React's document
+    // listener does. CardWall draws the open card last, so this plate sits
+    // over the cards below it; the menu rect after it keeps its presses.
+    if root.menu-open: Rectangle {
+        x: -2000px;
+        y: -2000px;
+        width: 4000px;
+        height: 4000px;
+        background: transparent;
+        TouchArea {
+            width: 100%;
+            height: 100%;
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.down) { LibraryState.menu-for = -1; }
+            }
+        }
+    }
+    // The menu, right under the button or where the right click was, inside
+    // the card so that the window's edge never cuts it.
+    if root.menu-open: Rectangle {
+        property <bool> hangs: LibraryState.menu-x < 0px;
+        x: max(0px, self.hangs ? parent.width - self.width - 10px
+            : min(LibraryState.menu-x, parent.width - self.width));
+        y: self.hangs ? 42px : max(0px, min(LibraryState.menu-y, parent.height - self.height));
+        width: 168px;
+        height: menu-column.preferred-height + 8px;
+        background: Theme.surface;
+        border-radius: Theme.radius-md;
+        border-width: 1px;
+        border-color: Theme.border-strong;
+        drop-shadow-blur: 24px;
+        drop-shadow-color: #00000080;
+        menu-column := VerticalLayout {
+            x: 4px;
+            y: 4px;
+            width: parent.width - 8px;
+            spacing: 2px;
+            AlbumMenuItem {
+                text: root.card.open-label != "" ? root.card.open-label : LibraryState.menu-open-label;
+                enabled: !root.card.open-disabled;
+                picked => {
+                    LibraryState.menu-for = -1;
+                    root.menu(root.card.id, "open");
+                }
+            }
+            if Programs.greycard: AlbumMenuItem {
+                text: @tr("Open in Greycard");
+                picked => {
+                    LibraryState.menu-for = -1;
+                    root.menu(root.card.id, "greycard");
+                }
+            }
+            AlbumMenuItem {
+                text: LibraryState.menu-rename-label;
+                picked => {
+                    LibraryState.menu-for = -1;
+                    root.menu(root.card.id, "rename");
+                }
+            }
+            AlbumMenuItem {
+                text: LibraryState.menu-rescan-label;
+                enabled: !root.card.rescan-disabled;
+                picked => {
+                    LibraryState.menu-for = -1;
+                    root.menu(root.card.id, "rescan");
+                }
+            }
+            AlbumMenuItem {
+                text: LibraryState.menu-forget-label;
+                danger: true;
+                picked => {
+                    LibraryState.menu-for = -1;
+                    root.menu(root.card.id, "forget");
+                }
+            }
+        }
+    }
+
+    accessible-role: button;
+    accessible-label: root.card.label;
+    accessible-action-default => { root.opened(root.card.id); }
+}
+
+// One group's wall of cards, at the group's own measured columns and card
+// width: a short group fills its row, a lone card stays at the left edge
+// under its heading (leftover space on the right, as in a partial row).
+// The cards are placed by hand: a Flexbox row was squeezing the
+// 3:2 cover to its own line height when the window was not at its
+// preferred size.
+component CardWall inherits Rectangle {
+    in property <[LibraryCardRow]> cards;
+    in property <int> cols: 1;
+    in property <length> card-w: 340px;
+    in property <length> row-h: 332px;
+    callback opened(int);
+    callback primary(int);
+    callback menu(int, string);
+    property <int> columns: max(1, root.cols);
+    property <int> rows: max(1, Math.floor((root.cards.length + root.columns - 1) / root.columns));
+    // Every card starts at its column from the wall's left edge, a lone
+    // album included: its width is already capped narrower than the row
+    // (the controller's `lone_card_width`), and the leftover space stays
+    // on the right instead of centring the card.
+    height: root.rows * root.row-h + (root.rows - 1) * Theme.space-4;
+    preferred-height: root.rows * root.row-h + (root.rows - 1) * Theme.space-4;
+    // Two passes: every card but the open one first, then the open card
+    // alone, so its overflow menu (and its outside-press plate) draws over
+    // the cards below it instead of under the next card. Only one pass
+    // instantiates a given card at a time.
+    for card[i] in root.cards: Rectangle {
+        x: Math.mod(i, root.columns) * (root.card-w + Theme.space-4);
+        y: Math.floor(i / root.columns) * (root.row-h + Theme.space-4);
+        width: root.card-w;
+        height: root.row-h;
+        if LibraryState.menu-for != card.id: AlbumCard {
+            card: card;
+            card-width: root.card-w;
+            card-height: root.row-h;
+            opened(id) => { root.opened(id); }
+            primary(id) => { root.primary(id); }
+            menu(id, item) => { root.menu(id, item); }
+        }
+    }
+    if LibraryState.menu-for >= 0: Rectangle {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        background: transparent;
+        for card[i] in root.cards: Rectangle {
+            x: Math.mod(i, root.columns) * (root.card-w + Theme.space-4);
+            y: Math.floor(i / root.columns) * (root.row-h + Theme.space-4);
+            width: root.card-w;
+            height: root.row-h;
+            if LibraryState.menu-for == card.id: AlbumCard {
+                card: card;
+                card-width: root.card-w;
+                card-height: root.row-h;
+                opened(id) => { root.opened(id); }
+                primary(id) => { root.primary(id); }
+                menu(id, item) => { root.menu(id, item); }
+            }
+        }
+    }
+}
+
+// The label over one group's wall: `Needs attention · 2`.
+component GroupHeading inherits HorizontalLayout {
+    in property <string> title;
+    in property <int> count;
+    height: 20px;
+    preferred-height: 20px;
+    spacing: 6px;
+    alignment: start;
+    accessible-role: groupbox;
+    accessible-label: root.title + " · " + root.count;
+    Text {
+        accessible-role: none;
+        text: root.title;
+        color: Theme.text;
+        font-size: Theme.font-md;
+        font-weight: Theme.weight-medium;
+    }
+    Text {
+        accessible-role: none;
+        text: "· " + root.count;
+        color: Theme.text-muted;
+        font-size: Theme.font-md;
+        font-weight: Theme.weight-medium;
+    }
+}
+
+// The 48 px bar at the top of a centre screen: albums and their count on the
+// left, search, sort, size, Statistics and Import photos at the right.
+component ScreenBar inherits Rectangle {
+    height: LibraryState.cramped ? 88px : 48px;
+    preferred-height: LibraryState.cramped ? 88px : 48px;
+    background: Theme.canvas;
+    Rectangle {
+        y: parent.height - 1px;
+        width: 100%;
+        height: 1px;
+        background: Theme.border;
+    }
+    bar := FlexboxLayout {
+        x: Theme.space-4;
+        y: Theme.space-2;
+        width: parent.width - 2 * Theme.space-4;
+        height: parent.height - 2 * Theme.space-2;
+        flex-wrap: wrap;
+        alignment: space-between;
+        cross-axis-alignment: center;
+        spacing: Theme.space-2;
+
+        VerticalLayout {
+            spacing: 1px;
+            alignment: center;
+            Text {
+                accessible-role: none;
+                text: @tr("Albums");
+                color: Theme.text;
+                font-size: Theme.font-md;
+                font-weight: Theme.weight-semibold;
+            }
+            Text {
+                accessible-role: none;
+                text: LibraryState.count-line;
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                overflow: elide;
+            }
+        }
+
+        HorizontalLayout {
+            spacing: Theme.space-2;
+            alignment: center;
+            if LibraryState.has-albums: TextField {
+                width: LibraryState.cramped ? 130px : LibraryState.narrow ? 170px : 220px;
+                label: @tr("Search albums");
+                placeholder-text: @tr("Search albums");
+                searches: true;
+                text <=> LibraryState.search;
+                edited(words) => { LibraryState.search-edited(words); }
+            }
+            if LibraryState.has-albums: Select {
+                width: LibraryState.cramped ? 112px : 128px;
+                label: @tr("Sort albums");
+                options: LibraryState.sort-labels;
+                labels: LibraryState.sort-labels;
+                current <=> LibraryState.sort-current;
+                picked(index) => { LibraryState.sort-picked(index); }
+            }
+            // The cover-size slider stays reachable at the 900x620 minimum
+            // (audit R5): the bar wraps to two rows there and every control
+            // narrows to fit its row, instead of the slider disappearing.
+            if LibraryState.has-albums: HorizontalLayout {
+                cross-axis-alignment: center;
+                spacing: Theme.space-2;
+                alignment: center;
+                Icon {
+                    source: @image-url("../icons/images.svg");
+                    icon-size: 14px;
+                    tint: Theme.text-muted;
+                }
+                Slider {
+                    width: LibraryState.cramped ? 72px : 96px;
+                    label: @tr("Thumbnail size");
+                    label-width: 0px;
+                    value-width: 0px;
+                    minimum: 0;
+                    maximum: 4;
+                    step: 1;
+                    value: LibraryState.cell-index;
+                    follows: true;
+                    changed(value) => { LibraryState.cell-changed(value); }
+                }
+            }
+            Button {
+                text: @tr("Statistics");
+                kind: ButtonKind.secondary;
+                tip: @tr("Totals across every album");
+                clicked => { LibraryState.statistics(); }
+            }
+            Button {
+                text: @tr("Import photos");
+                icon: @image-url("../icons/plus.svg");
+                kind: ButtonKind.primary;
+                clicked => { LibraryState.import-photos(); }
+            }
+        }
+    }
+}
+
+// `No albums yet`: the folder, the words, Import photos and Set up Conrod.
+component EmptyLibrary inherits Rectangle {
+    width: 100%;
+    height: empty-body.preferred-height + 128px;
+    preferred-height: empty-body.preferred-height + 128px;
+    accessible-role: groupbox;
+    accessible-label: @tr("No albums yet");
+    empty-body := VerticalLayout {
+        x: 0;
+        y: 64px;
+        width: 100%;
+        alignment: start;
+        cross-axis-alignment: center;
+        spacing: Theme.space-3;
+        Rectangle {
+            width: 56px;
+            height: 56px;
+            border-radius: 14px;
+            background: Theme.surface;
+            border-width: 1px;
+            border-color: Theme.border;
+            Icon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                source: @image-url("../icons/folder.svg");
+                icon-size: 26px;
+                tint: Theme.text-secondary;
+            }
+        }
+        Text {
+            accessible-role: none;
+            text: @tr("No albums yet");
+            color: Theme.text;
+            font-size: Theme.font-lg;
+            font-weight: Theme.weight-medium;
+            horizontal-alignment: center;
+        }
+        Text {
+            accessible-role: none;
+            width: min(360px, parent.width);
+            height: self.preferred-height;
+            text: @tr("Drop a folder with photos anywhere on this window, or press Import photos. Conrod measures sharpness, groups bursts and suggests keepers.");
+            color: Theme.text-secondary;
+            font-size: Theme.font-md;
+            wrap: word-wrap;
+            horizontal-alignment: center;
+        }
+        HorizontalLayout {
+            alignment: center;
+            spacing: Theme.space-2;
+            padding-top: Theme.space-2;
+            Button {
+                text: @tr("Import photos");
+                icon: @image-url("../icons/plus.svg");
+                kind: ButtonKind.primary;
+                clicked => { LibraryState.import-photos(); }
+            }
+            Button {
+                text: @tr("Set up Conrod");
+                kind: ButtonKind.ghost;
+                clicked => { LibraryState.setup(); }
+            }
+        }
+    }
+}
+
+// The page body: header, alert line and the wall.
+export component LibraryPage inherits Rectangle {
+    width: 100%;
+    height: 100%;
+    background: Theme.canvas;
+    /// A shell sheet, the prompt, the confirm or What's new is up: the
+    /// modal owns the keyboard, and the wall must not take it back from
+    /// under it. `app.slint` binds this from the window's own flags.
+    in property <bool> modal: false;
+    /// Give the wall the keys only when nothing above it is using them:
+    /// no modal, no text field, and this page actually showing albums.
+    function hand-keys-to-wall() {
+        if (!root.modal && !Keys.typing
+                && AppState.page == "library" && LibraryState.has-albums) {
+            page-keys.focus();
+        }
+    }
+    // The walls keep a 16 px margin; only the Medium and Wide bars reach past
+    // it, so the pane keeps that much of its width clear. The layout reads the
+    // width the walls really have.
+    property <length> wall-gutter: max(0px, ScrollBars.band - Theme.space-4);
+    changed width => { LibraryState.resized(self.width - self.wall-gutter, self.height); }
+    changed height => { LibraryState.resized(self.width - self.wall-gutter, self.height); }
+    changed wall-gutter => { LibraryState.resized(self.width - self.wall-gutter, self.height); }
+
+    // Escape closes the open overflow menu (and is swallowed, so it
+    // cannot also cancel a sheet or leave the page). The scope lives
+    // here, not in a card: opening a menu redraws its card in
+    // CardWall's second pass, which would drop a card-local focus.
+    // Always present (a conditional scope cannot take the keys the
+    // instant it is created); focused the moment a menu opens. When the
+    // menu closes the wall's own keys take over again below, so the
+    // arrows keep working after Escape. Keys the menu does not own go
+    // on to the window's hotkeys, as a focused card's do.
+    property <int> menu-for-now: LibraryState.menu-for;
+    changed menu-for-now => {
+        if (self.menu-for-now != -1) {
+            page-menu-keys.focus();
+        } else {
+            root.hand-keys-to-wall();
+        }
+    }
+    page-menu-keys := FocusScope {
+        x: 0;
+        y: 0;
+        width: 0px;
+        height: 0px;
+        key-pressed(e) => {
+            if (e.text == Key.Escape && LibraryState.menu-for != -1) {
+                LibraryState.menu-for = -1;
+                return accept;
+            }
+            return ChromeKeys.pass(e);
+        }
+    }
+
+    /// The window's keys come to the wall (`take_hotkeys` in `app.slint`).
+    public function take-keys() { page-keys.focus(); }
+
+    // The wall's keys: the arrows move its cursor (the first one enters at
+    // the first card), Enter or Space opens the card it is on, and anything
+    // else is the window's. Focused whenever the library page opens with
+    // albums, and once at start-up when the controller bumps `keys-grab` (the
+    // window's first hand-over comes before the albums do; the grab is
+    // sheet-aware, so it never steals from a dialog raised during start-up).
+    property <string> page-now: AppState.page;
+    property <int> grab-now: LibraryState.keys-grab;
+    changed page-now => {
+        root.hand-keys-to-wall();
+    }
+    changed grab-now => {
+        if (self.grab-now != 0) {
+            root.hand-keys-to-wall();
+        }
+    }
+    init => {
+        root.hand-keys-to-wall();
+    }
+    page-keys := FocusScope {
+        x: 0;
+        y: 0;
+        width: 0px;
+        height: 0px;
+        key-pressed(e) => {
+            if (e.text == Key.RightArrow) { LibraryState.card-nav(1, 0); return accept; }
+            if (e.text == Key.LeftArrow) { LibraryState.card-nav(-1, 0); return accept; }
+            if (e.text == Key.DownArrow) { LibraryState.card-nav(0, 1); return accept; }
+            if (e.text == Key.UpArrow) { LibraryState.card-nav(0, -1); return accept; }
+            if (e.text == Key.Home) { LibraryState.card-jump(false); return accept; }
+            if (e.text == Key.End) { LibraryState.card-jump(true); return accept; }
+            if (e.text == Key.PageUp) { LibraryState.card-page(-1); return accept; }
+            if (e.text == Key.PageDown) { LibraryState.card-page(1); return accept; }
+            if ((e.text == " " || e.text == Key.Return) && LibraryState.focused-id != -1) {
+                LibraryState.card-opened(LibraryState.focused-id);
+                return accept;
+            }
+            return ChromeKeys.pass(e);
+        }
+    }
+
+    VerticalLayout {
+        width: 100%;
+        height: 100%;
+        spacing: 0px;
+        ScreenBar {}
+        if LibraryState.alert != "": Rectangle {
+            height: 30px;
+            preferred-height: 30px;
+            background: Theme.surface;
+            border-width: 1px;
+            border-color: transparent;
+            Rectangle {
+                y: parent.height - 1px;
+                width: 100%;
+                height: 1px;
+                background: Theme.border;
+            }
+            Text {
+                accessible-role: none;
+                x: Theme.space-4;
+                width: parent.width - 2 * Theme.space-4;
+                height: 100%;
+                text: LibraryState.alert;
+                color: Theme.warn-red;
+                font-size: Theme.font-sm;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+        body := Rectangle {
+            vertical-stretch: 1;
+            min-height: 0px;
+            background: Theme.canvas;
+            if !LibraryState.has-albums: EmptyLibrary {
+                x: 0;
+                y: 0;
+                width: 100%;
+            }
+            if LibraryState.has-albums && LibraryState.no-match: EmptyState {
+                x: Theme.space-4;
+                y: Theme.space-4;
+                width: parent.width - 2 * Theme.space-4;
+                icon: @image-url("../icons/images.svg");
+                title: @tr("No albums match these filters");
+                action-text: @tr("Clear filters");
+                action => { LibraryState.clear-filters(); }
+            }
+            if LibraryState.has-albums && !LibraryState.no-match: ScrollPane {
+                width: 100%;
+                height: 100%;
+                gutter: root.wall-gutter;
+                content-width: self.visible-width;
+                content-height: LibraryState.content-height;
+                content-y <=> LibraryState.scroll-y;
+                column := Rectangle {
+                    width: parent.width;
+                    height: LibraryState.content-height;
+                    background: transparent;
+                    if LibraryState.attention-count > 0: GroupHeading {
+                        x: Theme.space-4;
+                        y: LibraryState.attention-y;
+                        width: parent.width - 2 * Theme.space-4;
+                        title: LibraryState.attention-title;
+                        count: LibraryState.attention-count;
+                    }
+                    if LibraryState.attention-count > 0: CardWall {
+                        x: Theme.space-4;
+                        y: LibraryState.attention-y + 32px;
+                        width: parent.width - 2 * Theme.space-4;
+                        cards: LibraryState.attention;
+                        cols: LibraryState.attention-columns;
+                        card-w: LibraryState.attention-card-width;
+                        row-h: LibraryState.attention-card-height;
+                        opened(id) => { LibraryState.card-opened(id); }
+                        primary(id) => { LibraryState.primary-picked(id); }
+                        menu(id, item) => { LibraryState.menu-picked(id, item); }
+                    }
+                    if LibraryState.ready-count > 0: GroupHeading {
+                        x: Theme.space-4;
+                        y: LibraryState.ready-y;
+                        width: parent.width - 2 * Theme.space-4;
+                        title: LibraryState.ready-title;
+                        count: LibraryState.ready-count;
+                    }
+                    if LibraryState.ready-count > 0: CardWall {
+                        x: Theme.space-4;
+                        y: LibraryState.ready-y + 32px;
+                        width: parent.width - 2 * Theme.space-4;
+                        cards: LibraryState.ready;
+                        cols: LibraryState.ready-columns;
+                        card-w: LibraryState.ready-card-width;
+                        row-h: LibraryState.ready-card-height;
+                        opened(id) => { LibraryState.card-opened(id); }
+                        primary(id) => { LibraryState.primary-picked(id); }
+                        menu(id, item) => { LibraryState.menu-picked(id, item); }
+                    }
+                }
+            }
+        }
+    }
+
+    // No toast host, prompt or confirm of its own: the shell's draw those
+    // (L36a); the controller routes its notes and asks through them.
+}

@@ -3,7 +3,7 @@
 //! A scan's GPU stages hold a shared [`stage`] guard for as long as its sessions are
 //! loaded; a model call that would crowd the card takes the [`exclusive`] guard and so
 //! waits for them, and they wait for it. Nothing else is gated: the decision model is small
-//! enough to sit beside the detector and the face models, so its calls never wait.
+//! enough to sit beside the detector, so its calls never wait.
 //!
 //! No cycle is possible: the scan's guard is released when its sessions drop, and a scan
 //! never waits on a moment judgement (the judge waits for the scan, never the reverse).

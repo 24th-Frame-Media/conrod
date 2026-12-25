@@ -1,0 +1,117 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// How photos are put into bursts, for the Shoot settings sheet and the Import
+// sheet's Advanced block: whether they are at all, the two breaks that end a
+// burst, how big a change of subject does, and what is kept together anyway.
+//
+// Every value comes in as an `in` property and every edit goes out as a
+// callback, so a sheet binds it to its own draft and nothing else.
+
+import { Theme } from "../../theme.slint";
+import { CheckLine, NumberField, Select, SettingLine } from "../../controls.slint";
+
+export component GroupingFields inherits VerticalLayout {
+    in property <bool> enabled: true;
+    in property <bool> stacks: true;
+    /// The break, in seconds, that ends a burst whatever the picture shows.
+    in property <float> gap: 1.5;
+    /// The shorter one that ends it when the picture has changed too.
+    in property <float> pause: 0.8;
+    in property <int> sensitivity: 2;
+    in property <bool> keep-pans: true;
+    in property <bool> merge: true;
+    in property <bool> focus-anchor: true;
+
+    callback stacks-toggled(bool);
+    callback gap-changed(float);
+    callback pause-changed(float);
+    callback sensitivity-picked(int);
+    callback keep-pans-toggled(bool);
+    callback merge-toggled(bool);
+    callback focus-anchor-toggled(bool);
+
+    /// Nothing below the first switch counts while it is off.
+    property <bool> live: root.enabled && root.stacks;
+
+    spacing: Theme.space-3;
+    accessible-role: groupbox;
+    accessible-label: @tr("Bursts");
+
+    CheckLine {
+        label: @tr("Group photos into bursts");
+        hint: root.stacks ? @tr("Photos taken in one go share a card, with a suggested keeper.")
+            : @tr("Every photo will stand alone and no keepers will be suggested.");
+        checked: root.stacks;
+        enabled: root.enabled;
+        toggled(on) => { root.stacks-toggled(on); }
+    }
+    SettingLine {
+        label: @tr("Burst gap");
+        hint: @tr("A longer break between two photos starts a new burst.");
+        NumberField {
+            width: 76px;
+            label: @tr("Burst gap");
+            value: root.gap;
+            minimum: 0.1;
+            maximum: 60;
+            step: 0.1;
+            decimals: 1;
+            suffix: "s";
+            enabled: root.live;
+            changed(seconds) => { root.gap-changed(seconds); }
+        }
+    }
+    SettingLine {
+        label: @tr("Pause");
+        hint: @tr("A break this long starts one too, if the picture has changed. 0 turns this off.");
+        NumberField {
+            width: 76px;
+            label: @tr("Pause");
+            value: root.pause;
+            minimum: 0;
+            maximum: 10;
+            step: 0.1;
+            decimals: 1;
+            suffix: "s";
+            enabled: root.live;
+            changed(seconds) => { root.pause-changed(seconds); }
+        }
+    }
+    SettingLine {
+        label: @tr("Sensitivity");
+        hint: root.sensitivity == 0 ? @tr("A change in the picture never starts a new burst.")
+            : root.sensitivity == 1 ? @tr("Only a big change of subject starts a new burst.")
+            : root.sensitivity == 2 ? @tr("A clear change of subject starts a new burst.")
+            : @tr("The smallest change of subject starts a new burst.");
+        Select {
+            width: 132px;
+            label: @tr("Sensitivity");
+            options: ["off", "gentle", "normal", "eager"];
+            labels: [@tr("Off"), @tr("Gentle"), @tr("Normal"), @tr("Eager")];
+            current: root.sensitivity;
+            enabled: root.live;
+            picked(index) => { root.sensitivity-picked(index); }
+        }
+    }
+    CheckLine {
+        label: @tr("Keep pans together");
+        hint: @tr("A pan is one action however far the subject travels, so its photos stay one burst.");
+        checked: root.keep-pans;
+        enabled: root.live;
+        toggled(on) => { root.keep-pans-toggled(on); }
+    }
+    CheckLine {
+        label: @tr("Join look-alike bursts");
+        hint: @tr("Puts photos of the same subject, taken a few seconds apart, in one burst.");
+        checked: root.merge;
+        enabled: root.live;
+        toggled(on) => { root.merge-toggled(on); }
+    }
+    CheckLine {
+        label: @tr("Anchor on the focus area");
+        hint: @tr("A photo nothing was found in goes with the subject the camera focused on.");
+        checked: root.focus-anchor;
+        enabled: root.live;
+        toggled(on) => { root.focus-anchor-toggled(on); }
+    }
+}

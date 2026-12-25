@@ -168,18 +168,18 @@ struct Inner {
     n_embd: usize,
     mrope: bool,
     marker: LlamaToken,
-    codes: Vec<String>,
     code_tokens: Vec<LlamaToken>,
-    image_marker: String,
     temperature: f64,
     max_tokens: usize,
-    max_pixels: u64,
     _devices: Box<[Dev; 2]>,
 }
 
 /// A loaded decision model. Requests are serialized; share it behind an `Arc`.
 pub struct Decider {
     inner: Mutex<Inner>,
+    codes: Vec<String>,
+    image_marker: String,
+    max_pixels: u64,
     pub device: Option<DeviceInfo>,
     pub model_bytes: u64,
     pub temperature: f64,
@@ -225,13 +225,13 @@ impl Decider {
         let path_c = cstr(&paths.model)?;
         let mmproj_c = cstr(&paths.mmproj)?;
         let n = options.max_tokens;
+        let gpu = chosen.is_some();
+        let n_gpu_layers = if gpu { 999i32 } else { 0i32 };
         unsafe {
             let mut mp = (api.llama_model_default_params)();
-            mp.set(MODEL_DEVICES_OFFSET, dev_list.as_ptr());
-            mp.set(
-                MODEL_N_GPU_LAYERS_OFFSET,
-                if chosen.is_some() { 999i32 } else { 0i32 },
-            );
+            if let Err(e) = set_model_params(&mut mp, dev_list.as_ptr(), n_gpu_layers) {
+                return Err(DeciderError::Load(e));
+            }
             let model = (api.llama_model_load_from_file)(path_c.as_ptr(), mp);
             if model.is_null() {
                 return Err(DeciderError::Load(
@@ -240,15 +240,10 @@ impl Decider {
                 ));
             }
             let mut cp = (api.llama_context_default_params)();
-            cp.set(CTX_N_CTX, n);
-            cp.set(CTX_N_BATCH, n);
-            cp.set(CTX_N_UBATCH, n);
-            cp.set(CTX_N_SEQ_MAX, 1u32);
-            // One logit row per question: the default (a row per batch token) would be GBs.
-            cp.set(CTX_N_OUTPUTS_MAX, MAX_QUESTIONS as u32);
-            cp.set(CTX_N_OUTPUTS_MAX_PER_SEQ, MAX_QUESTIONS as u32);
-            cp.set(CTX_N_THREADS, options.threads);
-            cp.set(CTX_N_THREADS_BATCH, options.threads);
+            if let Err(e) = set_context_params(&mut cp, n, options.threads) {
+                (api.llama_model_free)(model);
+                return Err(DeciderError::Load(e));
+            }
             let ctx = (api.llama_init_from_model)(model, cp);
             if ctx.is_null() {
                 (api.llama_model_free)(model);
@@ -257,9 +252,11 @@ impl Decider {
                 ));
             }
             let mut mt = (api.mtmd_context_params_default)();
-            mt.set(MTMD_USE_GPU, chosen.is_some());
-            mt.set(MTMD_DEVICE, dev_list[0]);
-            mt.set(MTMD_N_THREADS, options.threads);
+            if let Err(e) = set_mtmd_params(&mut mt, gpu, dev_list[0], options.threads) {
+                (api.llama_free)(ctx);
+                (api.llama_model_free)(model);
+                return Err(DeciderError::Load(e));
+            }
             let mtmd = (api.mtmd_init_from_file)(mmproj_c.as_ptr(), model, mt);
             if mtmd.is_null() {
                 (api.llama_free)(ctx);
@@ -269,18 +266,42 @@ impl Decider {
                 ));
             }
             let vocab = (api.llama_model_get_vocab)(model);
-            let n_vocab = (api.llama_vocab_n_tokens)(vocab) as usize;
-            let n_embd = (api.llama_model_n_embd_inp)(model) as usize;
+            if vocab.is_null() {
+                (api.mtmd_free)(mtmd);
+                (api.llama_free)(ctx);
+                (api.llama_model_free)(model);
+                return Err(DeciderError::Load("llama.cpp returned null vocab".into()));
+            }
+            let n_vocab_raw = (api.llama_vocab_n_tokens)(vocab);
+            let n_embd_raw = (api.llama_model_n_embd_inp)(model);
+            if n_vocab_raw <= 0 || n_embd_raw <= 0 {
+                (api.mtmd_free)(mtmd);
+                (api.llama_free)(ctx);
+                (api.llama_model_free)(model);
+                return Err(DeciderError::Load(format!(
+                    "invalid model dimensions (n_vocab={n_vocab_raw}, n_embd={n_embd_raw})"
+                )));
+            }
+            let n_vocab = n_vocab_raw as usize;
+            let n_embd = n_embd_raw as usize;
+            let batch = (api.llama_batch_ext_init)(ctx);
+            if batch.is_null() {
+                (api.mtmd_free)(mtmd);
+                (api.llama_free)(ctx);
+                (api.llama_model_free)(model);
+                return Err(DeciderError::Load(
+                    "llama.cpp could not initialize batch".into(),
+                ));
+            }
+            let image_marker = api.string((api.mtmd_default_marker)());
+            let max_pixels = options.max_pixels.clamp(MIN_PIXELS, MAX_PIXELS);
             let mut inner = Inner {
-                batch: (api.llama_batch_ext_init)(ctx),
+                batch,
                 mrope: (api.mtmd_decode_use_mrope)(mtmd),
-                image_marker: api.string((api.mtmd_default_marker)()),
                 marker: -1,
-                codes: Vec::new(),
                 code_tokens: Vec::new(),
                 temperature: options.default_temperature,
                 max_tokens: n as usize,
-                max_pixels: options.max_pixels.clamp(MIN_PIXELS, MAX_PIXELS),
                 _devices: dev_list,
                 api,
                 model,
@@ -291,11 +312,23 @@ impl Decider {
                 n_embd,
             };
             let model_bytes = (inner.api.llama_model_size)(model);
-            inner.read_vocab()?;
+            let codes = match inner.read_vocab() {
+                Ok(codes) => codes,
+                Err(e) => {
+                    (inner.api.llama_batch_ext_free)(inner.batch);
+                    (inner.api.mtmd_free)(inner.mtmd);
+                    (inner.api.llama_free)(inner.ctx);
+                    (inner.api.llama_model_free)(inner.model);
+                    return Err(e);
+                }
+            };
             inner.read_temperature();
             let temperature = inner.temperature;
             let decider = Decider {
                 inner: Mutex::new(inner),
+                codes,
+                image_marker,
+                max_pixels,
                 device: chosen,
                 model_bytes,
                 temperature,
@@ -312,9 +345,7 @@ impl Decider {
         let (inp, out) = (cstr(input)?, cstr(output)?);
         unsafe {
             let mut p = (api.llama_model_quantize_default_params)();
-            p.set(QUANT_NTHREAD, 0i32);
-            p.set(QUANT_FTYPE, FTYPE_Q4_K_M);
-            p.set(QUANT_ALLOW_REQUANTIZE, true);
+            set_quantize_params(&mut p).map_err(DeciderError::Load)?;
             let rc = (api.llama_model_quantize)(inp.as_ptr(), out.as_ptr(), &p);
             if rc != 0 {
                 return Err(DeciderError::Load(format!("quantization failed ({rc})")));
@@ -372,15 +403,80 @@ impl Decider {
         self.decide_timed_with(request, &[])
     }
 
+    /// Validate, decode/resize images, and build the prompt before locking the runtime.
+    fn prepare(
+        &self,
+        request: &Request,
+        extra: &[image::RgbImage],
+    ) -> Result<(Vec<image::RgbImage>, String)> {
+        protocol::validate(request, self.codes.len())?;
+        if request.questions.len() > MAX_QUESTIONS {
+            return Err(
+                RequestError(format!("at most {MAX_QUESTIONS} questions per request")).into(),
+            );
+        }
+        let images = self.images(request, extra)?;
+        let text = protocol::prompt(request, &self.codes, &self.image_marker, images.len());
+        Ok((images, text))
+    }
+
+    /// Decoded, resized pixels of every image of the request.
+    fn images(&self, request: &Request, extra: &[image::RgbImage]) -> Result<Vec<image::RgbImage>> {
+        let size = |img: &image::RgbImage| {
+            protocol::smart_resize(img.height(), img.width(), MIN_PIXELS, self.max_pixels)
+        };
+        let resize = |img: &image::RgbImage, w, h| {
+            image::imageops::resize(img, w, h, image::imageops::FilterType::CatmullRom)
+        };
+        let mut out = Vec::new();
+        for source in &request.images {
+            let img = if let Some(rest) = source.strip_prefix("data:image/") {
+                use base64::Engine;
+                let b64 = rest
+                    .split_once(',')
+                    .map(|(_, b)| b)
+                    .ok_or_else(|| RequestError("bad data URL".into()))?;
+                let bytes = base64::engine::general_purpose::STANDARD
+                    .decode(b64.trim())
+                    .map_err(|e| RequestError(format!("bad data URL: {e}")))?;
+                image::load_from_memory(&bytes)
+                    .map_err(|e| RequestError(format!("bad image: {e}")))?
+            } else {
+                image::open(source).map_err(|e| RequestError(format!("{source}: {e}")))?
+            };
+            let img = img.into_rgb8();
+            let (h, w) = size(&img);
+            out.push(if (w, h) == img.dimensions() {
+                img
+            } else {
+                resize(&img, w, h)
+            });
+        }
+        out.extend(extra.iter().map(|img| {
+            let (h, w) = size(img);
+            if (w, h) == img.dimensions() {
+                img.clone()
+            } else {
+                resize(img, w, h)
+            }
+        }));
+        Ok(out)
+    }
+
     /// [`Decider::decide_timed`] with already decoded images.
     pub fn decide_timed_with(
         &self,
         request: &Request,
         pixels: &[image::RgbImage],
     ) -> Result<(Response, Timing)> {
-        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let (logits, tokens, timing) = inner.run(request, pixels)?;
-        let t = inner.temperature;
+        let (logits, tokens, timing) = {
+            let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            // Serialize decoding too, so concurrent callers cannot all hold
+            // full-size decoded frames while waiting for the model.
+            let (images, text) = self.prepare(request, pixels)?;
+            inner.run(request, &images, &text)?
+        };
+        let t = self.temperature;
         let mut answers = Ordered::new();
         for ((id, question), values) in request.questions.iter().zip(&logits) {
             let probabilities = protocol::softmax(values, t);
@@ -411,8 +507,11 @@ impl Decider {
         request: &Request,
         pixels: &[image::RgbImage],
     ) -> Result<Ordered<Vec<f32>>> {
-        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let (logits, _, _) = inner.run(request, pixels)?;
+        let (logits, _, _) = {
+            let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let (images, text) = self.prepare(request, pixels)?;
+            inner.run(request, &images, &text)?
+        };
         Ok(request
             .questions
             .iter()
@@ -432,6 +531,52 @@ impl Drop for Decider {
             (inner.api.llama_model_free)(inner.model);
         }
     }
+}
+
+fn set_model_params(
+    mp: &mut Blob,
+    devices: *const Dev,
+    n_gpu_layers: i32,
+) -> std::result::Result<(), String> {
+    validate_model_params(mp)?;
+    mp.try_set(MODEL_DEVICES_OFFSET, devices)?;
+    mp.try_set(MODEL_N_GPU_LAYERS_OFFSET, n_gpu_layers)?;
+    Ok(())
+}
+
+fn set_context_params(cp: &mut Blob, n: u32, threads: i32) -> std::result::Result<(), String> {
+    validate_context_params(cp)?;
+    cp.try_set(CTX_N_CTX, n)?;
+    cp.try_set(CTX_N_BATCH, n)?;
+    cp.try_set(CTX_N_UBATCH, n)?;
+    cp.try_set(CTX_N_SEQ_MAX, 1u32)?;
+    // One logit row per question: the default (a row per batch token) would be GBs.
+    cp.try_set(CTX_N_OUTPUTS_MAX, MAX_QUESTIONS as u32)?;
+    cp.try_set(CTX_N_OUTPUTS_MAX_PER_SEQ, MAX_QUESTIONS as u32)?;
+    cp.try_set(CTX_N_THREADS, threads)?;
+    cp.try_set(CTX_N_THREADS_BATCH, threads)?;
+    Ok(())
+}
+
+fn set_mtmd_params(
+    mt: &mut Blob,
+    use_gpu: bool,
+    device: Dev,
+    threads: i32,
+) -> std::result::Result<(), String> {
+    validate_mtmd_params(mt)?;
+    mt.try_set(MTMD_USE_GPU, use_gpu)?;
+    mt.try_set(MTMD_DEVICE, device)?;
+    mt.try_set(MTMD_N_THREADS, threads)?;
+    Ok(())
+}
+
+fn set_quantize_params(p: &mut Blob) -> std::result::Result<(), String> {
+    validate_quantize_params(p)?;
+    p.try_set(QUANT_NTHREAD, 0i32)?;
+    p.try_set(QUANT_FTYPE, FTYPE_Q4_K_M)?;
+    p.try_set(QUANT_ALLOW_REQUANTIZE, true)?;
+    Ok(())
 }
 
 fn cstr(p: &Path) -> Result<CString> {
@@ -480,7 +625,7 @@ impl Inner {
 
     /// The marker token and the answer codes `A, B, .., Z, AA, ..` that are one token
     /// each (255 of them, as in `decision_config.json`).
-    fn read_vocab(&mut self) -> Result<()> {
+    fn read_vocab(&mut self) -> Result<Vec<String>> {
         let marker = unsafe {
             let mut t = [0 as LlamaToken; 4];
             let n = (self.api.llama_tokenize)(
@@ -507,22 +652,23 @@ impl Inner {
                 candidates.push(format!("{a}{b}"));
             }
         }
+        let mut codes = Vec::new();
         for code in candidates {
-            if self.codes.len() == protocol::MAX_OPTIONS {
+            if codes.len() == protocol::MAX_OPTIONS {
                 break;
             }
             let t = self.tokenize_plain(&code);
-            if t.len() == 1 {
-                self.codes.push(code);
+            if t.len() == 1 && t[0] >= 0 && (t[0] as usize) < self.n_vocab {
+                codes.push(code);
                 self.code_tokens.push(t[0]);
             }
         }
-        if self.codes.len() != protocol::MAX_OPTIONS {
+        if codes.len() != protocol::MAX_OPTIONS {
             return Err(DeciderError::Load(
                 "answer codes differ from the tokenizer".into(),
             ));
         }
-        Ok(())
+        Ok(codes)
     }
 
     /// The temperature the GGUF carries, if it names one.
@@ -556,62 +702,40 @@ impl Inner {
         }
     }
 
-    /// Decoded, resized pixels of every image of the request.
-    fn images(&self, request: &Request, extra: &[image::RgbImage]) -> Result<Vec<image::RgbImage>> {
-        let mut out = Vec::new();
-        for source in &request.images {
-            let img = if let Some(rest) = source.strip_prefix("data:image/") {
-                use base64::Engine;
-                let b64 = rest
-                    .split_once(',')
-                    .map(|(_, b)| b)
-                    .ok_or_else(|| RequestError("bad data URL".into()))?;
-                let bytes = base64::engine::general_purpose::STANDARD
-                    .decode(b64.trim())
-                    .map_err(|e| RequestError(format!("bad data URL: {e}")))?;
-                image::load_from_memory(&bytes)
-                    .map_err(|e| RequestError(format!("bad image: {e}")))?
-            } else {
-                image::open(source).map_err(|e| RequestError(format!("{source}: {e}")))?
-            };
-            out.push(img.to_rgb8());
-        }
-        out.extend(extra.iter().cloned());
-        Ok(out
-            .into_iter()
-            .map(|img| {
-                let (h, w) =
-                    protocol::smart_resize(img.height(), img.width(), MIN_PIXELS, self.max_pixels);
-                if (h, w) == (img.height(), img.width()) {
-                    img
-                } else {
-                    image::imageops::resize(&img, w, h, image::imageops::FilterType::CatmullRom)
-                }
-            })
-            .collect())
-    }
-
     /// One joint forward pass; the logits of each question's options, in question order.
     fn run(
         &self,
         request: &Request,
-        extra: &[image::RgbImage],
+        images: &[image::RgbImage],
+        text: &str,
     ) -> Result<(Vec<Vec<f32>>, usize, Timing)> {
-        protocol::validate(request, self.codes.len())?;
-        if request.questions.len() > MAX_QUESTIONS {
-            return Err(
-                RequestError(format!("at most {MAX_QUESTIONS} questions per request")).into(),
-            );
-        }
-        let images = self.images(request, extra)?;
-        let text = protocol::prompt(request, &self.codes, &self.image_marker, images.len());
         let api = &self.api;
         unsafe {
+            let free = |chunks: *mut c_void, bitmaps: &[*mut c_void]| {
+                if !chunks.is_null() {
+                    (api.mtmd_input_chunks_free)(chunks);
+                }
+                for b in bitmaps {
+                    if !b.is_null() {
+                        (api.mtmd_bitmap_free)(*b);
+                    }
+                }
+            };
             let bitmaps: Vec<*mut c_void> = images
                 .iter()
                 .map(|i| (api.mtmd_bitmap_init)(i.width(), i.height(), i.as_raw().as_ptr()))
                 .collect();
+            if bitmaps.iter().any(|b| b.is_null()) {
+                free(std::ptr::null_mut(), &bitmaps);
+                return Err(DeciderError::Run("mtmd_bitmap_init returned null".into()));
+            }
             let chunks = (api.mtmd_input_chunks_init)();
+            if chunks.is_null() {
+                free(chunks, &bitmaps);
+                return Err(DeciderError::Run(
+                    "mtmd_input_chunks_init returned null".into(),
+                ));
+            }
             let input = MtmdInputText {
                 text: text.as_ptr() as *const c_char,
                 text_len: text.len(),
@@ -620,12 +744,6 @@ impl Inner {
             };
             let ptrs: Vec<*const c_void> = bitmaps.iter().map(|b| *b as *const c_void).collect();
             let rc = (api.mtmd_tokenize)(self.mtmd, chunks, &input, ptrs.as_ptr(), ptrs.len());
-            let free = |chunks: *mut c_void, bitmaps: &[*mut c_void]| {
-                (api.mtmd_input_chunks_free)(chunks);
-                for b in bitmaps {
-                    (api.mtmd_bitmap_free)(*b);
-                }
-            };
             if rc != 0 {
                 free(chunks, &bitmaps);
                 return Err(DeciderError::Run(format!("mtmd_tokenize failed ({rc})")));
@@ -641,6 +759,12 @@ impl Inner {
             let mut result: Result<()> = Ok(());
             'chunks: for c in 0..(api.mtmd_input_chunks_size)(chunks) {
                 let chunk = (api.mtmd_input_chunks_get)(chunks, c);
+                if chunk.is_null() {
+                    result = Err(DeciderError::Run(
+                        "mtmd_input_chunks_get returned null".into(),
+                    ));
+                    break 'chunks;
+                }
                 let n = (api.mtmd_input_chunk_get_n_tokens)(chunk);
                 total += n;
                 if total > self.max_tokens {
@@ -654,15 +778,24 @@ impl Inner {
                     CHUNK_TEXT => {
                         let mut count = 0usize;
                         let tokens = (api.mtmd_input_chunk_get_tokens_text)(chunk, &mut count);
-                        for k in 0..count {
-                            let tok = *tokens.add(k);
+                        if count == 0 {
+                            continue;
+                        }
+                        if tokens.is_null() {
+                            result = Err(DeciderError::Run(
+                                "mtmd_input_chunk_get_tokens_text returned null".into(),
+                            ));
+                            break 'chunks;
+                        }
+                        for &tok in std::slice::from_raw_parts(tokens, count) {
                             let idx = (api.llama_batch_ext_add_token)(self.batch, 0, tok);
                             if idx < 0 {
                                 result =
                                     Err(DeciderError::Run(format!("batch add failed ({idx})")));
                                 break 'chunks;
                             }
-                            (api.llama_batch_ext_set_pos)(self.batch, idx, &pos);
+                            let p4: [LlamaPos; 4] = [pos, pos, pos, pos];
+                            (api.llama_batch_ext_set_pos)(self.batch, idx, p4.as_ptr());
                             if tok == self.marker {
                                 (api.llama_batch_ext_set_output_logits)(self.batch, idx, true);
                                 markers.push(idx);
@@ -672,13 +805,27 @@ impl Inner {
                     }
                     CHUNK_IMAGE => {
                         let image = (api.mtmd_input_chunk_get_tokens_image)(chunk);
+                        if self.mrope && image.is_null() {
+                            result = Err(DeciderError::Run(
+                                "mtmd_input_chunk_get_tokens_image returned null".into(),
+                            ));
+                            break 'chunks;
+                        }
                         let rc = (api.mtmd_encode_chunk)(self.mtmd, chunk);
                         let out = (api.mtmd_get_output_embd)(self.mtmd);
                         if rc != 0 || out.is_null() {
                             result = Err(DeciderError::Run(format!("image encode failed ({rc})")));
                             break 'chunks;
                         }
-                        keep.push(std::slice::from_raw_parts(out, n * self.n_embd).to_vec());
+                        if n == 0 {
+                            pos += (api.mtmd_input_chunk_get_n_pos)(chunk);
+                            continue;
+                        }
+                        let Some(embd_len) = n.checked_mul(self.n_embd) else {
+                            result = Err(DeciderError::Run("image embedding size overflow".into()));
+                            break 'chunks;
+                        };
+                        keep.push(std::slice::from_raw_parts(out, embd_len).to_vec());
                         let embd = keep.last().unwrap();
                         for k in 0..n {
                             let p4: [LlamaPos; 4] = if self.mrope {

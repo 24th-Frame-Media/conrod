@@ -1,8 +1,10 @@
 import os, sys, time
+from pathlib import Path
 sys.stdout.reconfigure(encoding='utf-8', errors='replace')
 from huggingface_hub import hf_hub_download
 
-M = r'E:\code\photo\conrod\target\taste\models\_hf'
+TASTE = Path(os.environ.get("CONROD_TASTE_DIR", Path(__file__).resolve().parents[2] / "target" / "taste"))
+M = os.path.join(TASTE, 'models', '_hf')
 want = [
     ('86Cao/IQA-ONNX-Models', 'musiq_model.onnx'),
     ('86Cao/IQA-ONNX-Models', 'musiq_model.onnx.data'),

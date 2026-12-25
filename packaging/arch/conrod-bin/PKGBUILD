@@ -3,7 +3,7 @@
 # Installs the prebuilt tarball from scripts/package-linux.sh to /opt/conrod.
 # Put conrod-<version>-x86_64-linux.tar.zst next to this file (makepkg reuses a
 # file of the same name instead of downloading it), then: makepkg -si
-_ver=1.0.0-beta.8
+_ver=1.0.7
 pkgname=conrod-bin
 pkgver=${_ver//-/_}
 pkgrel=1
@@ -11,9 +11,10 @@ pkgdesc="Cull, review and keyword your photographs (prebuilt, with the llama.cpp
 arch=('x86_64')
 url="https://github.com/24th-Frame-Media/conrod"
 license=('AGPL-3.0-only')
-depends=('webkit2gtk-4.1' 'gtk3' 'vulkan-icd-loader' 'perl-image-exiftool'
-         'libarchive' 'openssl' 'libayatana-appindicator' 'glibc' 'gcc-libs' 'libsoup3'
-         'dbus' 'glib2' 'cairo' 'gdk-pixbuf2' 'wayland')
+depends=('vulkan-icd-loader' 'perl-image-exiftool' 'libarchive' 'openssl'
+         'glibc' 'gcc-libs' 'dbus' 'fontconfig' 'freetype2' 'lcms2'
+         'libxkbcommon' 'wayland' 'libgl' 'libx11' 'libxcursor' 'libxi'
+         'libxrandr' 'libxext' 'libxrender' 'libxcb')
 optdepends=('vulkan-radeon: AMD GPU for the models'
             'nvidia-utils: NVIDIA GPU for the models'
             'vulkan-intel: Intel GPU for the models')
@@ -21,7 +22,7 @@ provides=('conrod')
 conflicts=('conrod')
 options=('!strip' '!debug')
 source=("$url/releases/download/v$_ver/conrod-$_ver-x86_64-linux.tar.zst")
-sha256sums=('SKIP')
+sha256sums=('83fc504efb066af1fb15bad01fc252be5dddf9fcdba4f9d116fed4c594336cb1')
 
 package() {
   local src="$srcdir/conrod-$_ver-x86_64-linux"

@@ -1,0 +1,98 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// What the pages that open from Settings have in common.
+
+import { ChromeKeys, Keys } from "../../globals.slint";
+import { Theme } from "../../theme.slint";
+import { Icon } from "../../controls.slint";
+
+/// The way back, flush with the page's name under it.
+component BackLink inherits Rectangle {
+    callback clicked();
+    width: said.x + said.preferred-width;
+    height: 22px;
+    accessible-role: button;
+    accessible-label: @tr("Back to Settings");
+    accessible-action-default => { root.clicked(); }
+    forward-focus: fs;
+    property <color> ink: ta.has-hover || (fs.has-focus && Keys.rings) ? Theme.text : Theme.text-secondary;
+    Icon {
+        x: -3px;
+        y: (parent.height - self.height) / 2;
+        icon-size: 14px;
+        source: @image-url("../../icons/chevron-left.svg");
+        tint: root.ink;
+    }
+    said := Text {
+        accessible-role: none;
+        x: 13px;
+        height: 100%;
+        text: @tr("Settings");
+        color: root.ink;
+        font-size: Theme.font-sm;
+        vertical-alignment: center;
+    }
+    fs := FocusScope {
+        key-pressed(e) => {
+            if (e.text == " " || e.text == Key.Return) {
+                root.clicked();
+                return accept;
+            }
+            return ChromeKeys.pass(e);
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+/// The head of such a page: the way back, its name and what it is for, and the
+/// host's buttons at the right, or under the words when there is no room.
+export component SubPageHead inherits Rectangle {
+    in property <string> title;
+    in property <string> lede;
+    callback back();
+    property <length> top: 22px + Theme.space-2;
+    property <bool> stacked: actions.preferred-width > 0px
+        && root.width < actions.preferred-width + Theme.space-6 + 360px;
+    preferred-height: root.top + (root.stacked
+        ? words.preferred-height + Theme.space-3 + actions.preferred-height
+        : max(words.preferred-height, actions.preferred-height));
+    min-height: self.preferred-height;
+    max-height: self.preferred-height;
+    BackLink {
+        x: 0px;
+        y: 0px;
+        clicked => { root.back(); }
+    }
+    words := VerticalLayout {
+        x: 0px;
+        y: root.top;
+        width: root.stacked || actions.preferred-width == 0px ? root.width
+            : root.width - actions.width - Theme.space-6;
+        height: self.preferred-height;
+        spacing: Theme.space-1;
+        Text {
+            text: root.title;
+            color: Theme.text;
+            font-size: 20px;
+            font-weight: Theme.weight-medium;
+        }
+        Text {
+            text: root.lede;
+            color: Theme.text-secondary;
+            font-size: Theme.font-sm;
+            wrap: word-wrap;
+            max-width: 640px;
+        }
+    }
+    actions := HorizontalLayout {
+        x: root.stacked ? 0px : root.width - self.width;
+        y: root.stacked ? root.top + words.height + Theme.space-3 : root.top;
+        width: self.preferred-width;
+        height: self.preferred-height;
+        spacing: Theme.space-2;
+        @children
+    }
+}

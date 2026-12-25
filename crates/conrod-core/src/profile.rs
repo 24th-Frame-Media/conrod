@@ -9,8 +9,6 @@
 /// A subject whose sharpness can decide a frame, most specific first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Subject {
-    Eye,
-    Face,
     Person,
     Vehicle,
     WholeFrame,
@@ -42,8 +40,6 @@ pub struct VlmTargets {
     pub plates: bool,
     pub make_model: bool,
     pub sponsors: bool,
-    /// Person names: riders, VIPs, graduates.
-    pub names: bool,
 }
 
 impl VlmTargets {
@@ -67,17 +63,11 @@ impl VlmTargets {
         self
     }
 
-    pub const fn with_names(mut self) -> VlmTargets {
-        self.names = true;
-        self
-    }
-
     pub const NONE: VlmTargets = VlmTargets {
         numbers: false,
         plates: false,
         make_model: false,
         sponsors: false,
-        names: false,
     };
     /// Competition vehicles: numbers, class and livery.
     pub const RACE: VlmTargets = VlmTargets {
@@ -85,15 +75,6 @@ impl VlmTargets {
         plates: false,
         make_model: true,
         sponsors: true,
-        names: false,
-    };
-    /// Racing with a crew to name: drivers, riders, teams.
-    pub const CREW: VlmTargets = VlmTargets {
-        numbers: true,
-        plates: false,
-        make_model: true,
-        sponsors: true,
-        names: true,
     };
     /// Registered vehicles: plate, make and model.
     pub const PLATES: VlmTargets = VlmTargets {
@@ -101,15 +82,6 @@ impl VlmTargets {
         plates: true,
         make_model: true,
         sponsors: false,
-        names: false,
-    };
-    /// People to name.
-    pub const NAMES: VlmTargets = VlmTargets {
-        numbers: false,
-        plates: false,
-        make_model: false,
-        sponsors: false,
-        names: true,
     };
 }
 
@@ -122,7 +94,6 @@ pub struct PresetPolicy {
     pub animals: bool,
     /// COCO 32 sports ball counts as context, never as the deciding subject.
     pub ball: bool,
-    pub faces_default: bool,
     pub pan_allowed: bool,
     /// "critical", "strict", "moderate" or "lenient"; a default for later
     /// wiring.
@@ -153,6 +124,12 @@ pub struct PresetPolicy {
 }
 
 impl PresetPolicy {
+    /// The subject is a vehicle that comes past, so a photo without one was
+    /// taken too early or too late.
+    pub fn moving_vehicles(&self) -> bool {
+        self.vehicles && self.pan_allowed
+    }
+
     const fn new(profile: ScanProfile) -> PresetPolicy {
         PresetPolicy {
             profile,
@@ -160,7 +137,6 @@ impl PresetPolicy {
             people: true,
             animals: false,
             ball: false,
-            faces_default: true,
             pan_allowed: false,
             default_blur: "moderate",
             group: GroupUnit::Moment,
@@ -198,11 +174,6 @@ impl PresetPolicy {
 
     const fn ball(mut self) -> Self {
         self.ball = true;
-        self
-    }
-
-    const fn no_faces(mut self) -> Self {
-        self.faces_default = false;
         self
     }
 
@@ -690,47 +661,38 @@ impl ShootPreset {
             // cars race without plates and drivers sit behind helmets.
             ShootPreset::Motorsport => PresetPolicy::new(Motorsport)
                 .vehicles()
-                .no_faces()
                 .pan()
                 .blur("critical")
                 .vlm(VlmTargets::RACE),
             // Burnout comps: numbered entries on street-registered cars; the
-            // crowd is part of the picture (people stay on). Faces are the
-            // photographer's choice: off until asked for.
+            // crowd is part of the picture (people stay on).
             ShootPreset::MotorsportBurnouts => PresetPolicy::new(Motorsport)
                 .vehicles()
-                .no_faces()
                 .pan()
                 .blur("lenient")
                 .vlm(none.with_numbers().with_plates().with_make_model()),
             // Track days: road cars (plates) with taped numbers, plus pit lane,
-            // paddock, drivers and crew (people stay on; faces are the
-            // photographer's choice).
+            // paddock, drivers and crew (people stay on).
             ShootPreset::MotorsportTrack => PresetPolicy::new(Motorsport)
                 .vehicles()
-                .no_faces()
                 .pan()
                 .blur("critical")
                 .min_box(0.7)
-                .vlm(VlmTargets::CREW.with_plates()),
+                .vlm(VlmTargets::RACE.with_plates()),
             // Rally: door numbers, plated cars, crews, service park, spectators
-            // (people stay on; faces are the photographer's choice).
+            // (people stay on).
             ShootPreset::MotorsportRally => PresetPolicy::new(Motorsport)
                 .vehicles()
-                .no_faces()
                 .pan()
                 .blur("lenient")
                 .min_box(0.7)
-                .vlm(VlmTargets::CREW.with_plates()),
+                .vlm(VlmTargets::RACE.with_plates()),
             // Meets and shows: plates and make/model; no race numbers; owners.
             ShootPreset::MotorsportMeet => PresetPolicy::new(Motorsport)
                 .vehicles()
                 .floor(16)
                 .vlm(VlmTargets::PLATES),
-            ShootPreset::Event => PresetPolicy::new(Event)
-                .animals()
-                .pan()
-                .vlm(VlmTargets::NAMES),
+            ShootPreset::Event => PresetPolicy::new(Event).animals().pan(),
             // Agricultural and stage shows: animals, riders, performers, crowd.
             ShootPreset::EventShows => PresetPolicy::new(Event)
                 .animals()
@@ -738,23 +700,18 @@ impl ShootPreset {
                 .blur("lenient")
                 .min_box(0.5)
                 .floor(24)
-                .dark_ok()
-                .vlm(VlmTargets::NAMES),
-            ShootPreset::EventParties => PresetPolicy::new(Event)
-                .min_box(0.5)
-                .floor(24)
-                .vlm(VlmTargets::NAMES),
+                .dark_ok(),
+            ShootPreset::EventParties => PresetPolicy::new(Event).min_box(0.5).floor(24),
             // Unknown mix: look for everything, read everything. Auto is the
             // same until the Decision stage suggests a concrete type.
             ShootPreset::Mix | ShootPreset::Auto => PresetPolicy::new(Mix)
                 .vehicles()
                 .animals()
                 .pan()
-                .vlm(VlmTargets::CREW.with_plates()),
+                .vlm(VlmTargets::RACE.with_plates()),
             // Players and the ball; jersey numbers are read off the players.
             ShootPreset::SportField => PresetPolicy::new(Event)
                 .ball()
-                .no_faces()
                 .players()
                 .min_box(0.7)
                 .floor(24)
@@ -764,40 +721,29 @@ impl ShootPreset {
                 .players()
                 .pan()
                 .blur("strict")
-                .vlm(VlmTargets::NAMES.with_numbers()),
-            ShootPreset::SportRodeo => PresetPolicy::new(Event)
-                .animals()
-                .min_box(0.7)
-                .vlm(VlmTargets::NAMES),
-            ShootPreset::SportEquestrian => PresetPolicy::new(Event)
-                .animals()
-                .pan()
-                .min_box(0.7)
-                .vlm(VlmTargets::NAMES),
+                .vlm(none.with_numbers()),
+            ShootPreset::SportRodeo => PresetPolicy::new(Event).animals().min_box(0.7),
+            ShootPreset::SportEquestrian => PresetPolicy::new(Event).animals().pan().min_box(0.7),
             // The bicycle is the vehicle here; riders hide behind helmets.
             ShootPreset::SportCycling => PresetPolicy::new(Motorsport)
                 .vehicles()
                 .classes(&[1])
-                .no_faces()
                 .pan()
                 .min_box(0.7)
                 .vlm(none.with_numbers()),
             ShootPreset::SportAction => PresetPolicy::new(Motorsport)
                 .vehicles()
                 .classes(&[1, 3])
-                .no_faces()
                 .pan()
                 .vlm(none.with_numbers()),
             ShootPreset::PropertyListing => PresetPolicy::new(Mix)
                 .no_people()
-                .no_faces()
                 .blur("strict")
                 .group(GroupUnit::KeepSet)
                 .high_key_ok()
                 .level(),
             ShootPreset::PropertyReport => PresetPolicy::new(Mix)
                 .no_people()
-                .no_faces()
                 .blur("strict")
                 .group(GroupUnit::KeepSet)
                 .deliver_most()
@@ -806,49 +752,40 @@ impl ShootPreset {
             ShootPreset::AutoDealer => PresetPolicy::new(Motorsport)
                 .vehicles()
                 .no_people()
-                .no_faces()
                 .group(GroupUnit::PerAngle)
                 .high_key_ok()
                 .vlm(VlmTargets::PLATES),
             ShootPreset::Wedding => PresetPolicy::new(Event)
                 .min_box(0.7)
                 .floor(24)
-                .high_key_ok()
-                .vlm(VlmTargets::NAMES),
+                .high_key_ok(),
             ShootPreset::Concert => PresetPolicy::new(Event)
                 .pan()
                 .blur("lenient")
                 .min_box(0.5)
                 .floor(24)
-                .dark_ok()
-                .vlm(VlmTargets::NAMES),
+                .dark_ok(),
             ShootPreset::WildlifeBirds => PresetPolicy::new(Mix)
                 .animals()
                 .no_people()
-                .no_faces()
                 .pan()
                 .min_box(0.5),
             ShootPreset::Landscape => PresetPolicy::new(Mix)
                 .no_people()
-                .no_faces()
                 .blur("strict")
                 .group(GroupUnit::KeepSet)
                 .deliver_most()
                 .level(),
             ShootPreset::Astro => PresetPolicy::new(Mix)
                 .no_people()
-                .no_faces()
                 .blur("lenient")
                 .dark_ok()
                 .group(GroupUnit::KeepSet),
             // Aircraft only; registrations ride the plate lane, type the
-            // make/model lane, the operator the livery lane. Crew are looked
-            // for (the cockpit-pilot moment asks about them) but faces stay
-            // off: an aircraft is the subject, not a portrait.
+            // make/model lane, the operator the livery lane.
             ShootPreset::Aviation => PresetPolicy::new(Motorsport)
                 .vehicles()
                 .classes(&[4])
-                .no_faces()
                 .pan()
                 .min_box(0.5)
                 .vlm(none.with_plates().with_make_model().with_sponsors()),
@@ -857,7 +794,6 @@ impl ShootPreset {
             ShootPreset::MotorsportDrift | ShootPreset::MotorsportDrag => {
                 PresetPolicy::new(Motorsport)
                     .vehicles()
-                    .no_faces()
                     .pan()
                     .blur("critical")
                     .vlm(none.with_numbers().with_plates().with_make_model())
@@ -867,7 +803,6 @@ impl ShootPreset {
             ShootPreset::MotorsportBikeRoad | ShootPreset::MotorsportBikeDirt => {
                 PresetPolicy::new(Motorsport)
                     .vehicles()
-                    .no_faces()
                     .pan()
                     .blur("critical")
                     .vlm(VlmTargets::RACE)
@@ -875,7 +810,6 @@ impl ShootPreset {
             // Bike stunts: a stunt paddock, so a lenient blur like burnouts.
             ShootPreset::MotorsportBikeStunt => PresetPolicy::new(Motorsport)
                 .vehicles()
-                .no_faces()
                 .pan()
                 .blur("lenient")
                 .vlm(none.with_numbers().with_plates().with_make_model()),
@@ -889,7 +823,6 @@ impl ShootPreset {
             ShootPreset::HeavyVehicle => PresetPolicy::new(Motorsport)
                 .vehicles()
                 .classes(&[5, 7])
-                .no_faces()
                 .blur("strict")
                 .min_box(0.5)
                 // The heavy prompt asks for a fleet/route number as well as the
@@ -905,32 +838,25 @@ impl ShootPreset {
             ShootPreset::Rail => PresetPolicy::new(Mix)
                 .vehicles()
                 .classes(&[6])
-                .no_faces()
                 .min_box(0.5)
                 .vlm(none.with_make_model()),
             ShootPreset::Maritime => PresetPolicy::new(Mix)
                 .vehicles()
                 .classes(&[8])
-                .no_faces()
                 .min_box(0.5)
                 .vlm(none.with_make_model()),
-            ShootPreset::Street => PresetPolicy::new(Mix)
-                .vehicles()
-                .no_faces()
-                .vlm(VlmTargets::PLATES),
+            ShootPreset::Street => PresetPolicy::new(Mix).vehicles().vlm(VlmTargets::PLATES),
             // Macro: the small animal is the subject (insects, pollinators),
-            // so a low box floor, animals on, and no people, faces or vehicles.
+            // so a low box floor, animals on, and no people or vehicles.
             ShootPreset::NatureMacro => PresetPolicy::new(Mix)
                 .animals()
                 .no_people()
-                .no_faces()
                 .blur("strict")
                 .min_box(0.3)
                 .group(GroupUnit::KeepSet),
             ShootPreset::WildlifeMammals => PresetPolicy::new(Mix)
                 .animals()
                 .no_people()
-                .no_faces()
                 .pan()
                 .min_box(0.5),
         }
@@ -979,13 +905,11 @@ impl ShootPreset {
 pub enum Feature {
     Vehicles,
     People,
-    Faces,
     Animals,
     Numbers,
     Plates,
     MakeModel,
     Sponsors,
-    Names,
     /// Ask a judge for the shoot's moments and show them as tags.
     MomentsDetect,
     /// Let confident moments lift a frame's rank among its burst.
@@ -993,33 +917,25 @@ pub enum Feature {
 }
 
 impl Feature {
-    pub const ALL: [Feature; 11] = [
+    pub const ALL: [Feature; 9] = [
         Feature::Vehicles,
         Feature::People,
-        Feature::Faces,
         Feature::Animals,
         Feature::Numbers,
         Feature::Plates,
         Feature::MakeModel,
         Feature::Sponsors,
-        Feature::Names,
         Feature::MomentsDetect,
         Feature::MomentsRank,
     ];
     /// What the detector looks for.
-    pub const DETECTS: [Feature; 4] = [
-        Feature::Vehicles,
-        Feature::People,
-        Feature::Faces,
-        Feature::Animals,
-    ];
+    pub const DETECTS: [Feature; 3] = [Feature::Vehicles, Feature::People, Feature::Animals];
     /// What the identification lane reads.
-    pub const READS: [Feature; 5] = [
+    pub const READS: [Feature; 4] = [
         Feature::Numbers,
         Feature::Plates,
         Feature::MakeModel,
         Feature::Sponsors,
-        Feature::Names,
     ];
 
     /// The moment judge's two switches.
@@ -1030,13 +946,11 @@ impl Feature {
         match self {
             Feature::Vehicles => "vehicles",
             Feature::People => "people",
-            Feature::Faces => "faces",
             Feature::Animals => "animals",
             Feature::Numbers => "numbers",
             Feature::Plates => "plates",
             Feature::MakeModel => "make_model",
             Feature::Sponsors => "sponsors",
-            Feature::Names => "names",
             Feature::MomentsDetect => "moments_detect",
             Feature::MomentsRank => "moments_rank",
         }
@@ -1060,7 +974,6 @@ impl Feature {
             (Feature::Vehicles, SportAction) => "Bikes",
             (Feature::Vehicles, _) => "Cars & bikes",
             (Feature::People, _) => "People",
-            (Feature::Faces, _) => "Faces & eyes",
             (Feature::Animals, _) => "Animals",
             (Feature::Numbers, _) => "Race numbers",
             (Feature::Plates, Aviation) => "Registrations",
@@ -1069,20 +982,17 @@ impl Feature {
             (Feature::MakeModel, _) => "Make & model",
             (Feature::Sponsors, Aviation) => "Operator & livery",
             (Feature::Sponsors, _) => "Sponsors & livery",
-            (Feature::Names, _) => "Names (from faces)",
             (Feature::MomentsDetect, _) => "Spot moments",
             (Feature::MomentsRank, _) => "Let moments help choose keepers",
         }
     }
 
-    /// The feature this one cannot work without: readers work on vehicle
-    /// crops, names work on faces.
+    /// The feature this one cannot work without: readers work on vehicle crops.
     pub fn requires(self) -> Option<Feature> {
         match self {
             Feature::Numbers | Feature::Plates | Feature::MakeModel | Feature::Sponsors => {
                 Some(Feature::Vehicles)
             }
-            Feature::Names => Some(Feature::Faces),
             Feature::MomentsRank => Some(Feature::MomentsDetect),
             _ => None,
         }
@@ -1142,22 +1052,15 @@ impl Overrides {
 }
 
 /// What a preset's policy says about a feature before any override.
-fn policy_default(
-    preset: ShootPreset,
-    p: &PresetPolicy,
-    include_people: bool,
-    feature: Feature,
-) -> bool {
+fn policy_default(preset: ShootPreset, p: &PresetPolicy, feature: Feature) -> bool {
     match feature {
         Feature::Vehicles => p.vehicles,
         Feature::People => p.people,
-        Feature::Faces => include_people || p.faces_default,
         Feature::Animals => p.animals,
         Feature::Numbers => p.vlm.numbers,
         Feature::Plates => p.vlm.plates,
         Feature::MakeModel => p.vlm.make_model,
         Feature::Sponsors => p.vlm.sponsors,
-        Feature::Names => p.vlm.names,
         // On wherever the type has moments worth judging.
         Feature::MomentsDetect | Feature::MomentsRank => {
             !crate::moments::vocabulary(preset).is_empty()
@@ -1173,7 +1076,6 @@ pub struct Lanes {
     pub preset: ShootPreset,
     pub vehicles: bool,
     pub people: bool,
-    pub faces: bool,
     pub animals: bool,
     /// Race numbers; need `vehicles` (or, on field and court sport, `people`:
     /// jersey numbers).
@@ -1181,16 +1083,14 @@ pub struct Lanes {
     pub plates: bool,
     pub make_model: bool,
     pub sponsors: bool,
-    /// Name suggestions from faces; needs `faces`.
-    pub names: bool,
     /// A judge is asked for the preset's moments (needs a vocabulary).
     pub moments_detect: bool,
     /// Confident moments break ties among equally sharp frames.
     pub moments_rank: bool,
     /// The probability a moment must reach to count (the album's setting).
     pub moments_threshold: f64,
-    /// Frames whose main subject is a person are judged like portraits
-    /// (eye, face, person) even on a vehicle-first shoot.
+    /// Frames whose main subject is a person are judged on the person even on
+    /// a vehicle-first shoot.
     pub people_judged: bool,
     /// COCO classes the vehicles lane asks for; empty = the album's own
     /// car / bike / truck switches.
@@ -1202,58 +1102,43 @@ pub struct Lanes {
 }
 
 impl Lanes {
-    /// `include_people` is the older motorsport-only "also look at people"
-    /// switch; it only changes the default for faces.
-    pub fn resolve(preset: ShootPreset, include_people: bool, overrides: &Overrides) -> Lanes {
-        Lanes::resolve_with(preset, include_people, overrides, &Overrides::default())
+    pub fn resolve(preset: ShootPreset, overrides: &Overrides) -> Lanes {
+        Lanes::resolve_with(preset, overrides, &Overrides::default())
     }
 
     /// [`Lanes::resolve`] with the photographer's own defaults for this shoot
     /// type (`user`, from the setup wizard). The order, first present wins:
-    /// the album's override, the older `include_people` switch (faces only),
-    /// the photographer's default for the type, the type's own policy.
-    pub fn resolve_with(
-        preset: ShootPreset,
-        include_people: bool,
-        overrides: &Overrides,
-        user: &Overrides,
-    ) -> Lanes {
+    /// the album's override, the photographer's default for the type, the
+    /// type's own policy.
+    pub fn resolve_with(preset: ShootPreset, overrides: &Overrides, user: &Overrides) -> Lanes {
         let p = preset.policy();
         let raw = |f: Feature| {
             overrides
                 .get(f)
-                .or((f == Feature::Faces && include_people).then_some(true))
                 .or_else(|| user.get(f))
-                .unwrap_or_else(|| policy_default(preset, &p, include_people, f))
+                .unwrap_or_else(|| policy_default(preset, &p, f))
         };
         let vehicles = raw(Feature::Vehicles);
         let people = raw(Feature::People);
-        let faces = raw(Feature::Faces);
         let moments_detect =
             raw(Feature::MomentsDetect) && !crate::moments::vocabulary(preset).is_empty();
-        let explicit_people = overrides.get(Feature::Faces) == Some(true)
-            || overrides.get(Feature::People) == Some(true);
-        let faces_by_type = user.get(Feature::Faces).unwrap_or(p.faces_default);
         // Numbers are read off a vehicle; on a players' type, off the people.
         let numbers_subject = vehicles || (p.players && people);
         Lanes {
             preset,
             vehicles,
             people,
-            faces,
             animals: raw(Feature::Animals),
             numbers: raw(Feature::Numbers) && numbers_subject,
             plates: raw(Feature::Plates) && vehicles,
             make_model: raw(Feature::MakeModel) && vehicles,
             sponsors: raw(Feature::Sponsors) && vehicles,
-            names: raw(Feature::Names) && faces,
             moments_detect,
             moments_rank: raw(Feature::MomentsRank) && moments_detect,
             moments_threshold: crate::moments::DEFAULT_THRESHOLD,
-            people_judged: faces
-                && (include_people
-                    || explicit_people
-                    || (p.profile == ScanProfile::Motorsport && faces_by_type)),
+            people_judged: people
+                && (p.profile != ScanProfile::Motorsport
+                    || overrides.get(Feature::People) == Some(true)),
             vehicle_classes: p.vehicle_classes,
             players: p.players,
             overrides: overrides.clone(),
@@ -1263,20 +1148,18 @@ impl Lanes {
 
     /// The preset's own defaults.
     pub fn defaults(preset: ShootPreset) -> Lanes {
-        Lanes::resolve(preset, false, &Overrides::default())
+        Lanes::resolve(preset, &Overrides::default())
     }
 
     pub fn on(&self, feature: Feature) -> bool {
         match feature {
             Feature::Vehicles => self.vehicles,
             Feature::People => self.people,
-            Feature::Faces => self.faces,
             Feature::Animals => self.animals,
             Feature::Numbers => self.numbers,
             Feature::Plates => self.plates,
             Feature::MakeModel => self.make_model,
             Feature::Sponsors => self.sponsors,
-            Feature::Names => self.names,
             Feature::MomentsDetect => self.moments_detect,
             Feature::MomentsRank => self.moments_rank,
         }
@@ -1329,7 +1212,6 @@ impl Lanes {
         base.iter()
             .copied()
             .filter(|kind| match kind {
-                Subject::Eye | Subject::Face => self.faces,
                 Subject::Person => self.people || self.animals,
                 Subject::Vehicle => self.vehicles,
                 Subject::WholeFrame => true,
@@ -1360,7 +1242,7 @@ impl Lanes {
                 "default": self
                     .user
                     .get(f)
-                    .unwrap_or_else(|| policy_default(self.preset, &policy, false, f)),
+                    .unwrap_or_else(|| policy_default(self.preset, &policy, f)),
                 "overridden": self.overridden(f),
                 "requires": requires.map(Feature::key),
                 "blocked": blocked,
@@ -1375,8 +1257,8 @@ impl Lanes {
             "moments": {
                 "detect": row(Feature::MomentsDetect),
                 "rank": row(Feature::MomentsRank),
-                // The UI summary keeps the request list: the frontend copy is
-                // generated from it. A meet still asks the routed preset.
+                // The UI summary keeps the request list. A meet still asks
+                // the routed preset.
                 "vocabulary": crate::moments::vocabulary(self.preset)
                     .iter()
                     .map(|m| json!({"key": m.key, "label": m.label, "weight": m.weight}))
@@ -1431,43 +1313,25 @@ impl ScanProfile {
         true
     }
 
-    /// Faces and eyes: the costly extra pass, skipped where no one looks at
-    /// a driver's eyes -- unless the album includes people.
-    pub fn wants_faces(self, include_people: bool) -> bool {
-        include_people || !matches!(self, ScanProfile::Motorsport)
-    }
-
     /// First present wins.
     pub fn priority(self) -> &'static [Subject] {
         use Subject::*;
         match self {
             ScanProfile::Motorsport => &[Vehicle, Person, WholeFrame],
-            ScanProfile::Portrait => &[Eye, Face, Person, WholeFrame],
-            ScanProfile::Event | ScanProfile::Mix => &[Eye, Face, Person, Vehicle, WholeFrame],
-        }
-    }
-
-    /// The priority for one frame. A motorsport album that includes people
-    /// is judged by the frame's main subject: when that is a person, the
-    /// frame is rated like a portrait (eye, then face, then person).
-    pub fn frame_priority(self, include_people: bool, main: Option<Subject>) -> &'static [Subject] {
-        if self == ScanProfile::Motorsport && include_people && main == Some(Subject::Person) {
-            ScanProfile::Portrait.priority()
-        } else {
-            self.priority()
+            ScanProfile::Portrait => &[Person, WholeFrame],
+            ScanProfile::Event | ScanProfile::Mix => &[Person, Vehicle, WholeFrame],
         }
     }
 
     /// Whether a sharp subject against a smeared background is a keeper.
-    /// Off for portraits: there the soft background is bokeh, and the face is
-    /// judged on its own.
+    /// Off for portraits: there the soft background is bokeh, and the person is
+    /// judged on their own.
     pub fn pan_compatible(self) -> bool {
         !matches!(self, ScanProfile::Portrait)
     }
 }
 
 /// A frame's main subject: the kind of its largest box, person or vehicle.
-/// Other kinds (faces, eyes) belong to a person and do not compete.
 pub fn main_subject(boxes: impl IntoIterator<Item = (Subject, f64)>) -> Option<Subject> {
     boxes
         .into_iter()
@@ -1557,7 +1421,7 @@ mod tests {
     fn with(preset: ShootPreset, feature: Feature, on: bool) -> Lanes {
         let mut o = Overrides::default();
         o.set(feature, Some(on));
-        Lanes::resolve(preset, false, &o)
+        Lanes::resolve(preset, &o)
     }
 
     /// Every preset is in exactly one of `on` / `off`.
@@ -1649,14 +1513,12 @@ mod tests {
         }
         // A type that is not about players cannot read them: portraits need a vehicle.
         assert!(!with(Portrait, Feature::Numbers, true).reads_players());
-        // Court sport still names people from faces, and reads their numbers.
-        assert!(lanes(SportCourt).names && !lanes(SportField).names);
     }
 
     #[test]
-    fn faces_at_motorsport_are_the_photographers_choice_and_people_stay_on() {
-        // Faces are off by default at every motorsport type with a crowd or a
-        // paddock; people are on (the crowd, the pit lane, the service park).
+    fn people_stay_on_at_motorsport_and_vehicle_decides_by_default() {
+        // People are on at every motorsport type with a crowd or paddock,
+        // while vehicles remain the deciding subject unless overridden.
         for preset in [
             Motorsport,
             MotorsportTrack,
@@ -1664,18 +1526,13 @@ mod tests {
             MotorsportBurnouts,
         ] {
             let l = lanes(preset);
-            assert!(l.people && !l.faces && !l.people_judged, "{preset:?}");
-            assert!(!l.names, "names ride on faces: {preset:?}");
+            assert!(l.people && !l.people_judged, "{preset:?}");
         }
-        // Car meets are owners with their cars: faces stay on.
-        assert!(lanes(MotorsportMeet).faces);
-        // One switch brings faces, names and the portrait-style judging back.
-        for preset in [MotorsportTrack, MotorsportRally] {
-            let l = with(preset, Feature::Faces, true);
-            assert!(l.faces && l.names && l.people_judged, "{preset:?}");
+        // Explicitly turning people on judges person-dominant frames on the person.
+        for preset in [MotorsportTrack, MotorsportRally, MotorsportBurnouts] {
+            let l = with(preset, Feature::People, true);
+            assert!(l.people && l.people_judged, "{preset:?}");
         }
-        let l = with(MotorsportBurnouts, Feature::Faces, true);
-        assert!(l.faces && l.people_judged && !l.names);
     }
 
     #[test]
@@ -1818,7 +1675,6 @@ mod tests {
             let l = lanes(preset);
             assert!(!l.vehicles, "{preset:?} has a vehicle lane by default");
             assert!(l.animals && l.people, "{preset:?}");
-            assert!(l.faces && l.names, "{preset:?} suggests names from faces");
             assert!(!l.identifies_vehicles(), "{preset:?}");
             assert!(!l.identifies(), "{preset:?} reads nothing off a vehicle");
             assert!(l.moments_detect && l.moments_rank, "{preset:?}");
@@ -1849,7 +1705,7 @@ mod tests {
                     if let Some(needed) = feature.requires() {
                         o.set(needed, Some(true));
                     }
-                    let l = Lanes::resolve(preset, false, &o);
+                    let l = Lanes::resolve(preset, &o);
                     assert_eq!(l.on(feature), on, "{preset:?} {feature:?}");
                     assert!(l.overridden(feature));
                     // Clearing goes back to the preset's own default.
@@ -1857,27 +1713,24 @@ mod tests {
                     if let Some(needed) = feature.requires() {
                         o.set(needed, None);
                     }
-                    assert_eq!(Lanes::resolve(preset, false, &o), lanes(preset));
+                    assert_eq!(Lanes::resolve(preset, &o), lanes(preset));
                 }
             }
         }
     }
 
     #[test]
-    fn readers_need_vehicles_and_names_need_faces() {
+    fn readers_need_vehicles() {
         let l = with(MotorsportTrack, Feature::Vehicles, false);
         assert!(!l.numbers && !l.plates && !l.make_model && !l.sponsors);
         assert!(!l.identifies_vehicles());
-        // Names ride the face pass.
-        let l = with(Wedding, Feature::Faces, false);
-        assert!(!l.names && l.people);
         // A reader switched on where it was off needs a vehicle to read.
         let l = with(Portrait, Feature::Numbers, true);
         assert!(!l.numbers);
         let mut o = Overrides::default();
         o.set(Feature::Vehicles, Some(true));
         o.set(Feature::Numbers, Some(true));
-        assert!(Lanes::resolve(Portrait, false, &o).identifies_vehicles());
+        assert!(Lanes::resolve(Portrait, &o).identifies_vehicles());
     }
 
     #[test]
@@ -1896,33 +1749,15 @@ mod tests {
     }
 
     #[test]
-    fn include_people_only_moves_the_faces_default() {
-        let none = Overrides::default();
-        assert!(!Lanes::resolve(Motorsport, false, &none).faces);
-        assert!(Lanes::resolve(Motorsport, true, &none).faces);
-        assert!(Lanes::resolve(Motorsport, true, &none).people_judged);
-        assert!(!Lanes::resolve(Motorsport, false, &none).people_judged);
-        // An explicit faces-off wins over the old switch.
-        let mut o = Overrides::default();
-        o.set(Feature::Faces, Some(false));
-        assert!(!Lanes::resolve(Motorsport, true, &o).faces);
-        assert!(!Lanes::resolve(Motorsport, true, &o).people_judged);
-        // Places that never had faces off are unchanged.
-        assert!(lanes(Portrait).faces && lanes(MotorsportMeet).faces);
-    }
-
-    #[test]
-    fn track_days_judge_person_frames_as_portraits_once_faces_are_on() {
-        // Faces are the photographer's choice; until they ask, a person is
-        // judged as a person and the car still decides.
+    fn track_days_judge_person_frames_as_portraits_when_people_are_overridden_on() {
         let l = lanes(MotorsportTrack);
-        assert!(l.vehicles && l.people && !l.faces && !l.people_judged);
+        assert!(l.vehicles && l.people && !l.people_judged);
         assert_eq!(
             l.frame_priority(Some(Subject::Person)),
             vec![Subject::Vehicle, Subject::Person, Subject::WholeFrame]
         );
-        let l = with(MotorsportTrack, Feature::Faces, true);
-        assert!(l.vehicles && l.people && l.faces && l.people_judged);
+        let l = with(MotorsportTrack, Feature::People, true);
+        assert!(l.vehicles && l.people && l.people_judged);
         // The car still decides when it is the biggest thing in the frame.
         assert_eq!(
             l.frame_priority(Some(Subject::Vehicle)),
@@ -1930,19 +1765,14 @@ mod tests {
         );
         assert_eq!(
             l.frame_priority(Some(Subject::Person)),
-            vec![
-                Subject::Eye,
-                Subject::Face,
-                Subject::Person,
-                Subject::WholeFrame
-            ]
+            vec![Subject::Person, Subject::WholeFrame]
         );
     }
 
     #[test]
     fn a_switched_off_detector_leaves_the_frame_priority() {
-        // Faces off on a portrait shoot: person, then the whole frame.
-        let l = with(Portrait, Feature::Faces, false);
+        // Portrait shoot: person, then the whole frame.
+        let l = lanes(Portrait);
         assert_eq!(
             l.frame_priority(None),
             vec![Subject::Person, Subject::WholeFrame]
@@ -1951,8 +1781,7 @@ mod tests {
         let mut o = Overrides::default();
         o.set(Feature::People, Some(false));
         o.set(Feature::Animals, Some(false));
-        o.set(Feature::Faces, Some(false));
-        let l = Lanes::resolve(Event, false, &o);
+        let l = Lanes::resolve(Event, &o);
         assert_eq!(l.frame_priority(None), vec![Subject::WholeFrame]);
         // Vehicles off on a car shoot: people decide.
         let l = with(Motorsport, Feature::Vehicles, false);
@@ -1998,12 +1827,12 @@ mod tests {
     #[test]
     fn stored_overrides_ignore_junk() {
         let map: serde_json::Map<String, serde_json::Value> = serde_json::from_str(
-            r#"{"vehicles": true, "faces": "yes", "nonsense": false, "numbers": false}"#,
+            r#"{"vehicles": true, "people": "yes", "faces": true, "nonsense": false, "numbers": false}"#,
         )
         .unwrap();
         let o = Overrides::from_map(&map);
         assert_eq!(o.get(Feature::Vehicles), Some(true));
-        assert_eq!(o.get(Feature::Faces), None);
+        assert_eq!(o.get(Feature::People), None);
         assert_eq!(o.get(Feature::Numbers), Some(false));
         assert_eq!(Overrides::from_map(&o.to_map()), o);
         for feature in Feature::ALL {
@@ -2021,10 +1850,10 @@ mod tests {
                 .map(|r| r["key"].as_str().unwrap().to_string())
                 .collect()
         };
-        assert_eq!(keys("detects"), ["vehicles", "people", "faces", "animals"]);
+        assert_eq!(keys("detects"), ["vehicles", "people", "animals"]);
         assert_eq!(
             keys("reads"),
-            ["numbers", "plates", "make_model", "sponsors", "names"]
+            ["numbers", "plates", "make_model", "sponsors"]
         );
         let vehicles = &s["detects"][0];
         assert_eq!(vehicles["on"], true);
@@ -2038,62 +1867,9 @@ mod tests {
         assert_eq!(a["detects"][0]["label"], "Aircraft");
         assert_eq!(a["reads"][1]["label"], "Registrations");
         assert_eq!(a["detects"][1]["default"], true, "the cockpit is crewed");
-        assert_eq!(
-            a["detects"][2]["default"], false,
-            "an aircraft is not a portrait"
-        );
         // Trains and boats name their own vehicle lane.
         assert_eq!(lanes(Rail).summary()["detects"][0]["label"], "Trains");
         assert_eq!(lanes(Maritime).summary()["detects"][0]["label"], "Boats");
-    }
-
-    /// The frontend's copy of every preset's default summary (browser mock,
-    /// facet tabs, first paint). The app itself asks the engine.
-    fn policies_module() -> String {
-        let mut all = serde_json::Map::new();
-        for preset in ShootPreset::ALL {
-            all.insert(preset.name().to_string(), lanes(preset).summary());
-        }
-        // Every `"label": "..."` is marked for translation with `tx(...)`, so the
-        // frontend's catalog tool can see it; the marker returns its text unchanged.
-        let json = serde_json::to_string_pretty(&all).unwrap();
-        let marked: Vec<String> = json
-            .lines()
-            .map(|line| {
-                let body = line.trim_start();
-                match body
-                    .strip_prefix("\"label\": ")
-                    .and_then(|v| v.strip_suffix(','))
-                {
-                    Some(text) if text.starts_with('"') => {
-                        let indent = &line[..line.len() - body.len()];
-                        format!("{indent}\"label\": tx({text}),")
-                    }
-                    _ => line.to_string(),
-                }
-            })
-            .collect();
-        format!(
-            "import {{ tx }} from './i18n.mjs';\n// Generated from the Rust policy table (conrod-core profile.rs). Do not edit:\n// UPDATE_PRESET_POLICIES=1 cargo test -p conrod-core presets_match_the_frontend_copy\nexport default {};\n",
-            marked.join("\n")
-        )
-    }
-
-    #[test]
-    fn presets_match_the_frontend_copy() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../frontend/src/lib/presetPolicies.mjs");
-        let want = policies_module();
-        if std::env::var_os("UPDATE_PRESET_POLICIES").is_some() {
-            std::fs::write(&path, &want).unwrap();
-        }
-        let have = std::fs::read_to_string(&path)
-            .unwrap_or_default()
-            .replace("\r\n", "\n");
-        assert!(
-            have == want,
-            "frontend/src/lib/presetPolicies.mjs is stale: run with UPDATE_PRESET_POLICIES=1"
-        );
     }
 
     #[test]
@@ -2112,14 +1888,6 @@ mod tests {
                 if p.players {
                     assert!(p.people, "{preset:?} reads jerseys with no people");
                 }
-            }
-            // Names ride the face pass: a type that names people but starts
-            // with faces off keeps the names idle until faces are switched on.
-            if !p.faces_default && p.vlm.names {
-                assert!(
-                    !lanes(preset).names,
-                    "{preset:?} names people it cannot see"
-                );
             }
         }
     }
@@ -2142,37 +1910,10 @@ mod tests {
             );
             assert!(!preset.label().is_empty(), "{preset:?}");
             assert!(!preset.prompt_context().is_empty(), "{preset:?}");
-            // A preset with no people never needs faces, and every animal
-            // preset keeps faces only where people are looked for.
-            if !p.people && p.faces_default {
-                panic!("{preset:?} finds faces without people");
-            }
             // The whole frame is always the fallback of a profile's priority.
             assert_eq!(preset.priority().last(), Some(&Subject::WholeFrame));
             assert_eq!(preset.max_subjects(0), p.max_subjects_floor, "{preset:?}");
         }
-    }
-
-    #[test]
-    fn only_motorsport_with_people_follows_the_main_subject() {
-        use ScanProfile::*;
-        for p in ScanProfile::ALL {
-            for main in [None, Some(Subject::Vehicle), Some(Subject::Person)] {
-                assert_eq!(p.frame_priority(false, main), p.priority(), "{p:?}");
-                if p != Motorsport {
-                    assert_eq!(p.frame_priority(true, main), p.priority(), "{p:?}");
-                }
-            }
-        }
-        assert_eq!(
-            Motorsport.frame_priority(true, Some(Subject::Vehicle))[0],
-            Subject::Vehicle
-        );
-        assert_eq!(Motorsport.frame_priority(true, None)[0], Subject::Vehicle);
-        assert_eq!(
-            Motorsport.frame_priority(true, Some(Subject::Person)),
-            Portrait.priority()
-        );
     }
 
     #[test]
@@ -2186,27 +1927,10 @@ mod tests {
             main_subject([(Vehicle, 300.0), (Person, 400.0)]),
             Some(Person)
         );
-        // A face's box never makes it the main subject on its own.
         assert_eq!(
-            main_subject([(Face, 5000.0), (Vehicle, 10.0)]),
+            main_subject([(WholeFrame, 5000.0), (Vehicle, 10.0)]),
             Some(Vehicle)
         );
-        assert_eq!(main_subject([(Eye, 1.0)]), None);
-        // Person larger: a present eye beats the face and the person.
-        let present = [Face, Eye, Person, Vehicle];
-        let first = first_judged(&present, main_subject([(Vehicle, 1.0), (Person, 2.0)]));
-        assert_eq!(first, Some(Eye));
-        let first = first_judged(&[Face, Person, Vehicle], Some(Person));
-        assert_eq!(first, Some(Face));
-        let first = first_judged(&present, Some(Vehicle));
-        assert_eq!(first, Some(Vehicle));
-    }
-
-    fn first_judged(present: &[Subject], main: Option<Subject>) -> Option<Subject> {
-        ScanProfile::Motorsport
-            .frame_priority(true, main)
-            .iter()
-            .copied()
-            .find(|k| present.contains(k))
+        assert_eq!(main_subject([(WholeFrame, 1.0)]), None);
     }
 }

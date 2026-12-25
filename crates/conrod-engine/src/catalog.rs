@@ -55,6 +55,37 @@ pub fn import(d: &Desktop, csv: &str) -> Result<Value> {
     tx.commit().map_err(err)?;
     Ok(json!({"written": incoming.len(), "skipped": skipped}))
 }
+/// The other ways a car's plate has been read, out of lists of them.
+pub(crate) fn spellings<'a>(plate: &str, lists: impl IntoIterator<Item = &'a str>) -> String {
+    let mut read: std::collections::BTreeSet<String> = lists
+        .into_iter()
+        .flat_map(|list| list.split(','))
+        .map(|spelling| registry::normalise(Some(spelling)))
+        .collect();
+    read.remove("");
+    read.remove(plate);
+    read.into_iter().collect::<Vec<_>>().join(", ")
+}
+
+/// The entry a reading belongs to when its plate has none of its own: a plate
+/// that was merged into another car's does not come back as a car.
+fn belongs(known: &[Value]) -> BTreeMap<String, String> {
+    let plate = |car: &Value| registry::normalise(car["plate"].as_str());
+    let mut belongs = BTreeMap::new();
+    for car in known {
+        for spelling in car["aliases"].as_str().unwrap_or_default().split(',') {
+            belongs
+                .entry(registry::normalise(Some(spelling)))
+                .or_insert_with(|| plate(car));
+        }
+    }
+    belongs.remove("");
+    for car in known {
+        belongs.remove(&plate(car));
+    }
+    belongs
+}
+
 pub fn seed(d: &Desktop, job: Option<i64>) -> Result<Value> {
     if let Some(job) = job {
         crate::library::require_job(d, job)?;
@@ -97,12 +128,18 @@ pub fn seed(d: &Desktop, job: Option<i64>) -> Result<Value> {
         }
     }
     readings.extend(loose);
+    let belongs = belongs(&rows(
+        &tx,
+        "SELECT plate,aliases FROM known_vehicles ORDER BY plate",
+        [],
+    )?);
     let mut written = 0;
     for r in &readings {
-        let plate = registry::normalise(Some(&r.plate));
-        if plate.is_empty() {
+        let read = registry::normalise(Some(&r.plate));
+        if read.is_empty() {
             continue;
         }
+        let plate = belongs.get(&read).unwrap_or(&read).clone();
         let fresh = Row {
             plate: plate.clone(),
             make: r.make.clone(),
@@ -137,20 +174,18 @@ pub fn seed(d: &Desktop, job: Option<i64>) -> Result<Value> {
             || fresh.clone(),
             |v| registry::merge_csv_row(&row(v), Some(&fresh)),
         );
-        let mut aliases: std::collections::BTreeSet<String> = r
-            .aliases
-            .iter()
-            .map(|a| registry::normalise(Some(a)))
-            .collect();
-        if let Some(old) = existing.first().and_then(|v| v["aliases"].as_str()) {
-            aliases.extend(old.split(',').map(|a| registry::normalise(Some(a))));
-        }
-        aliases.remove("");
-        aliases.remove(&plate);
-        let aliases = aliases.into_iter().collect::<Vec<_>>().join(", ");
+        let before = existing.first().and_then(|v| v["aliases"].as_str());
+        let aliases = spellings(
+            &plate,
+            r.aliases
+                .iter()
+                .map(String::as_str)
+                .chain([read.as_str()])
+                .chain(before),
+        );
         let visual = found.iter().find(|v| {
             let reading = registry::normalise(v["plate"].as_str());
-            reading == plate
+            reading == read
                 || r.aliases
                     .iter()
                     .any(|alias| registry::normalise(Some(alias)) == reading)
@@ -291,6 +326,43 @@ mod tests {
             .unwrap();
         assert!(map.keywords_for("7", "").contains(&"Alex".into()));
         assert!(entries(lib.d(), "driver\nAlex\n").is_err());
+    }
+
+    /// The album goes on saying what was read on its photos: one car stays one
+    /// all the same.
+    #[test]
+    fn a_plate_merged_into_another_car_does_not_come_back() {
+        let lib = Lib::new("known-merge");
+        for (name, plate) in [("a.jpg", "2FK1NH"), ("b.jpg", "2FK1NR")] {
+            let subject = lib.detection(lib.frame(name, None), "vehicle", 0.9);
+            lib.sql(
+                "UPDATE detections SET plate=?,attributes='{\"make\":\"Ford\",\"colour\":\"green\"}' WHERE id=?",
+                params![plate, subject],
+            );
+        }
+        let plates = || {
+            let all = lib.run("known", json!({})).unwrap();
+            let all = all.as_array().unwrap().iter();
+            all.map(|car| car["plate"].as_str().unwrap().to_string())
+                .collect::<Vec<_>>()
+        };
+        seed(lib.d(), None).unwrap();
+        assert_eq!(plates(), ["2FK1NH", "2FK1NR"]);
+
+        let merged = json!({ "plate": "2FK1NR", "old_plate": "2FK1NH", "make": "Ford" });
+        lib.run("save_known", merged).unwrap();
+        assert_eq!(seed(lib.d(), None).unwrap()["written"], 1);
+        assert_eq!(plates(), ["2FK1NR"]);
+        assert_eq!(
+            lib.one::<String>("SELECT aliases FROM known_vehicles", []),
+            "2FK1NH"
+        );
+        // The merge left the colour empty, and the albums know it.
+        assert_eq!(
+            lib.one::<String>("SELECT colour FROM known_vehicles", []),
+            "green"
+        );
+        assert_eq!(seed(lib.d(), None).unwrap()["written"], 0);
     }
 
     #[test]

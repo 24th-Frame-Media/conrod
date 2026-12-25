@@ -131,57 +131,66 @@ local function readText(path)
   return data
 end
 
--- Atomic write: <name>.json.tmp then a rename, so a reader never sees a
--- partial package. io.open is used because the SDK has no writeFile.
+local writeSequence = 0
+local STAGING_PREFIX = '.conrod-write-'
+
+-- Reserve a staging folder on the same volume as the inbox. Only the writer
+-- that created it may use it, even if two Lightroom processes start together.
+-- A package is published only after the complete file has been closed.
 local function writeTextAtomic(directory, name, text)
-  local finalPath = LrPathUtils.child(directory, name)
-  local temporaryPath = finalPath .. '.tmp'
   if type(io) ~= 'table' or type(io.open) ~= 'function' then
     return nil, 'file writing is unavailable'
   end
+  local staging
+  for _ = 1, 100 do
+    writeSequence = writeSequence + 1
+    local leaf = string.format('%s%d-%d', STAGING_PREFIX, os.time(), writeSequence)
+    local path = LrPathUtils.child(directory, leaf)
+    local ok, made = LrFileUtils.createAllDirectories(path)
+    if not ok then
+      return nil, string.format('cannot create staging folder (%s)', tostring(made))
+    end
+    if made then
+      staging = path
+      break
+    end
+  end
+  if not staging then
+    return nil, 'cannot reserve a staging folder'
+  end
+  local temporaryPath = LrPathUtils.child(staging, 'package.tmp')
+  local function clean()
+    pcall(function() LrFileUtils.delete(staging) end)
+  end
   local handle, openError = io.open(temporaryPath, 'wb')
   if not handle then
+    clean()
     return nil, string.format('cannot write %s (%s)', temporaryPath, tostring(openError))
   end
   local wrote, writeError = pcall(function()
-    handle:write(text)
+    assert(handle:write(text))
   end)
   local closed, closeError = handle:close()
   if not wrote or not closed then
-    pcall(function() LrFileUtils.delete(temporaryPath) end)
+    clean()
     return nil, string.format('write failed (%s)', tostring(writeError or closeError))
   end
-  -- Keep any existing file until the new one is in place: set it aside under
-  -- <name>.old, move the new file in, then drop the old one. If the move fails,
-  -- the old file is put back.
-  local backupPath = finalPath .. '.old'
-  local hadOld = exists(finalPath)
-  if hadOld then
-    if exists(backupPath) then
-      pcall(function() LrFileUtils.delete(backupPath) end)
+  local basePath = LrPathUtils.child(directory, name)
+  local failure
+  for _ = 1, 100 do
+    local finalPath = LrFileUtils.chooseUniqueFileName(basePath)
+    local called, moved, moveError = taskPcall(LrFileUtils.move, temporaryPath, finalPath)
+    if called and moved then
+      clean()
+      return finalPath
     end
-    local aside, asideResult = pcall(function()
-      return LrFileUtils.move(finalPath, backupPath)
-    end)
-    if not aside or asideResult == false or exists(finalPath) then
-      pcall(function() LrFileUtils.delete(temporaryPath) end)
-      return nil, string.format('cannot replace %s', finalPath)
+    failure = moveError or moved
+    if not exists(finalPath) then
+      break
     end
   end
-  local moved, moveResult, moveError = pcall(function()
-    return LrFileUtils.move(temporaryPath, finalPath)
-  end)
-  if not moved or moveResult == false or not exists(finalPath) then
-    pcall(function() LrFileUtils.delete(temporaryPath) end)
-    if hadOld then
-      pcall(function() LrFileUtils.move(backupPath, finalPath) end)
-    end
-    return nil, string.format('rename failed (%s)', tostring(moveError or moveResult))
-  end
-  if hadOld then
-    pcall(function() LrFileUtils.delete(backupPath) end)
-  end
-  return finalPath
+  clean()
+  return nil, string.format('rename failed (%s)', tostring(failure))
 end
 
 -- Lists a directory without ever breaking out of the LrFileUtils iterator
@@ -205,6 +214,27 @@ local function listDirectory(directory)
     result[#result + 1] = path
   end
   return result
+end
+
+-- Normal failures clean their own files. Reap staging files left by a crash
+-- on a later send, without touching published packages or legacy backups.
+local function cleanStaleWrites(directory)
+  local cutoff = os.time() - 86400
+  for _, path in ipairs(listDirectory(directory)) do
+    local leaf = LrPathUtils.leafName(path)
+    local stamp = tonumber(leaf:match('^%.conrod%-write%-(%d+)%-%d+$'))
+    if stamp and stamp < cutoff and isDirectory(path) then
+      local part = LrPathUtils.child(path, 'package.tmp')
+      pcall(function()
+        if LrFileUtils.exists(part) == 'file' then
+          LrFileUtils.delete(part)
+        end
+        if LrFileUtils.isEmptyDirectory(path) then
+          LrFileUtils.delete(path)
+        end
+      end)
+    end
+  end
 end
 
 local function fileModifiedUnix(path)
@@ -610,15 +640,8 @@ local function sendFlags(context)
   if not ensureDirectory(folders['in']) then
     error('cannot create ' .. folders['in'])
   end
-  -- Unique file name: two sends in the same second must not overwrite one.
-  local stamp = os.time()
-  local base = string.format('%s-%d', filePart(label), stamp)
-  local fileName = base .. '.json'
-  local counter = 1
-  while exists(LrPathUtils.child(folders['in'], fileName)) do
-    counter = counter + 1
-    fileName = string.format('%s-%d.json', base, counter)
-  end
+  cleanStaleWrites(folders['in'])
+  local fileName = string.format('%s-%d.json', filePart(label), os.time())
   local written, writeError = writeTextAtomic(folders['in'], fileName, text)
   if not written then
     error(writeError or 'the package could not be written')

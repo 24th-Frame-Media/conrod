@@ -1,0 +1,529 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Adapted from greycard crates/greycard-slint/ui/panel/grid.slint @0f3e037
+
+// One card on the Review grids: a square picture, and few marks over it, each
+// on its own small plate so the photograph stays the card. Every mark has its
+// corner, the same on a burst, a lone frame and a frame of an open burst: top
+// left the state (Pick, Keeper, Rejected or No keeper), top right a burst's
+// count with one dot a frame, bottom left the subject when one was read (the
+// number chip and the car's name), bottom right the lit stars. A burst's paper
+// edges peek out above the card in the room `reserve` keeps for them. The
+// file's name is the tooltip; the time and the rest are the inspector's.
+//
+// What each part says is worked out in `conrod_view::card` and handed over as
+// `CardMeta`, so this file draws what it is given. The plates, shade and inks
+// are the theme's `overlay-*`: they sit on a photograph, which is as bright in
+// Light as in Charcoal. The paper edges and the selection's ring follow the
+// theme.
+
+import { Theme } from "../theme.slint";
+import { DecisionPill, Icon, TipArea } from "../controls.slint";
+
+/// The car facts under a frame, as React's `FrameChips` shows them.
+export struct ThumbChips {
+    plate: string,
+    number: string,
+    vehicle: string,
+    colour: string,
+    /// The colour's swatch: one part for each colour the words name, at
+    /// most four, left to right. None parts and `swatch-unknown` set is the
+    /// neutral square for words that name no colour.
+    swatches: [color],
+    swatch-unknown: bool,
+    team: string,
+}
+
+/// What a card says over its picture, from `conrod_view::card`.
+export struct CardMeta {
+    /// A burst of more than one frame: the paper edges, the count and dots.
+    burst: bool,
+    count: int,
+    /// One dot a frame drawn, in burst order: 0 grey, 1 the amber pick, 2 a
+    /// green keeper, 3 a hollow soft-red ring.
+    dots: [int],
+    /// The frames past the dots, "+N".
+    dots-more: int,
+    /// "", "pick", "keeper", "no-keeper" or "rejected", and its words.
+    state: string,
+    state-text: string,
+    /// The picture dims and loses colour: a frame set aside, or a burst with
+    /// no keeper.
+    dim: bool,
+    /// The stars out of five: the lit ones and the dimmed rest.
+    stars-on: string,
+    stars-off: string,
+    /// The quiet second line: the time, then (after the colour's swatch) the
+    /// colour, the pan and what the card adds.
+    line-lead: string,
+    line-rest: string,
+    /// The hover tooltip: the file's name.
+    tip: string,
+}
+
+/// One frame's data for its cell: everything the grid draws, and nothing
+/// that needs a picture decoded here (the image is filled in as it lands).
+export struct Thumb {
+    name: string,
+    image: image,
+    /// The best star on the frame's subjects, 0 to 5.
+    stars: int,
+    /// The stars as the pill shows them ("★★★" or "-"), made in Rust.
+    stars-text: string,
+    /// "good", "fair", "poor" or "none": the stars' tint.
+    verdict: string,
+    /// The star was given by hand, so it is what Write XMP would use.
+    by-hand: bool,
+    picked: bool,
+    rejected: bool,
+    /// In the selection's set.
+    chosen: bool,
+    /// The burst's keeper, by the engine's pick or a hand pick.
+    keeper: bool,
+    /// The keeper is the engine's unaccepted suggestion: the green pill.
+    suggested: bool,
+    /// Every frame in the burst is too soft to propose: the grey pill.
+    no-keeper: bool,
+    /// The frame's place in its burst's top three, 2 or 3; 0 for none.
+    rank: int,
+    panning: bool,
+    /// Sharp at one end of a pan only.
+    sharp-end: string,
+    soft: bool,
+    af-miss: bool,
+    /// The burst's kind ("Car", "Person", ...), empty for none.
+    set-kind: string,
+    /// How many frames share the burst, 0 for a frame alone.
+    stack: int,
+    /// The frame's place in its burst from 1.
+    stack-place: int,
+    stack-open: bool,
+    /// The engine set the frame aside: the reason, empty for none.
+    cull: string,
+    failed: bool,
+    offline: bool,
+    /// The scan's word for the frame ("pending", "done", ...).
+    status: string,
+    chips: ThumbChips,
+    card: CardMeta,
+    /// Lightroom rating-driven colour label tint (transparent for none).
+    label-color: color,
+}
+
+/// One cell of the grid's window: the browser's row it shows, and that row.
+export struct CellRow {
+    row: int,
+    thumb: Thumb,
+}
+
+/// Where a frame sits on the sheet, from `conrod_view::grid::Layout`.
+export struct GridPlace {
+    x: length,
+    y: length,
+    /// The picture's room in the cell: its height at the cell's width,
+    /// never more than the cell.
+    pic: length,
+}
+
+/// One colour's share of a swatch.
+component SwatchPart inherits Rectangle {}
+
+/// The square before a car's colour: split into equal vertical bars, one for
+/// each colour (two read as halves, three as thirds), with a thin outline so
+/// a white or silver one shows on a light surface as on a dark one. Words
+/// that name no colour get an empty square crossed by a stroke, never black.
+export component ColourSwatch inherits Rectangle {
+    in property <[color]> parts;
+    in property <bool> unknown;
+    width: 12px;
+    height: 12px;
+    border-radius: 3px;
+    accessible-role: none;
+    for part[i] in root.parts: SwatchPart {
+        x: root.width * i / root.parts.length;
+        width: root.width / root.parts.length;
+        height: root.height;
+        background: part;
+    }
+    if root.unknown: Path {
+        width: root.width;
+        height: root.height;
+        viewbox-width: 12;
+        viewbox-height: 12;
+        stroke: Theme.text-muted;
+        stroke-width: 1px;
+        MoveTo { x: 2; y: 10; }
+        LineTo { x: 10; y: 2; }
+    }
+    Rectangle {
+        border-radius: 3px;
+        border-width: 1px;
+        border-color: Theme.text.with-alpha(0.4);
+    }
+}
+
+/// A pill over the picture: a plate with its marks in a row.
+export component CardPill inherits Rectangle {
+    in property <length> pill-height: 20px;
+    /// The mark has a plate of its own: this one goes.
+    in property <bool> bare: false;
+    in property <bool> pressable: false;
+    callback clicked();
+    /// The plate's width at its content's own size.
+    out property <length> natural: row.preferred-width;
+    height: root.pill-height;
+    width: row.preferred-width;
+    border-radius: root.pill-height / 2;
+    background: root.bare ? transparent : Theme.overlay-plate;
+    row := HorizontalLayout {
+        padding-left: root.bare ? 0px : root.pill-height < 18px ? 6px : 8px;
+        padding-right: self.padding-left;
+        spacing: 5px;
+        alignment: center;
+        cross-axis-alignment: center;
+        @children
+    }
+    if root.pressable: TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+/// One frame's dot: grey, the amber pick, a green keeper, or a soft-red ring.
+component CardDot inherits Rectangle {
+    in property <int> kind;
+    width: 5px;
+    height: 5px;
+    border-radius: 2.5px;
+    background: root.kind == 1 ? Theme.overlay-amber
+        : root.kind == 2 ? Theme.overlay-good
+        : root.kind == 3 ? transparent
+        : Theme.overlay-dot;
+    border-width: root.kind == 3 ? 1px : 0px;
+    border-color: Theme.overlay-bad;
+}
+
+export component ThumbCell inherits Rectangle {
+    in property <Thumb> thumb;
+    /// The current frame: the amber ring, a step outside the card.
+    in property <bool> selected;
+    /// Select mode: the cell shows whether it is picked, and no decisions.
+    in property <bool> picking;
+    in property <length> cell-width: 176px;
+    /// The picture's height at the cell's width.
+    in property <length> picture-height: 117px;
+    /// Room kept above the picture for a burst's paper edges, so they never
+    /// reach into the row above; the stack grid keeps it on every card.
+    in property <length> reserve: 0px;
+
+    /// A click on the picture: Ctrl and Shift as they were held.
+    callback clicked(bool, bool);
+    /// A double-click on the picture: open the frame.
+    callback opened();
+    callback keep();
+    callback cull();
+    /// Take the suggested keeper (the Pick pill).
+    callback pick();
+
+    // The parts a narrow card gives up: its second line under 170 px, its
+    // stars under 130 px, where the pills shrink too. The numbers are
+    // `conrod_view::card::LINE_TWO_MIN` and `STARS_MIN`.
+    property <bool> small: root.cell-width < 130px;
+    property <bool> has-stars: root.cell-width >= 130px;
+    // A frame's dot each, where the card has the room for all of them; the
+    // count alone says it on a smaller one.
+    property <bool> has-dots: root.cell-width >= 200px;
+    // A burst's count pill leaves a narrow card no room for the state's words.
+    // Keeper and Rejected read as their mark alone: the words (and a
+    // reject's reason) are the inspector's and the pill's tooltip. Only the
+    // Pick action keeps its word, where the card has the room.
+    property <bool> state-glyph: thumb.card.state != "pick" || root.small
+        || (thumb.card.burst && root.cell-width < 200px);
+    property <length> pill-h: root.small ? 16px : 20px;
+    property <bool> subject-read: thumb.chips.number != "" || root.named;
+    // The car's name needs room beside the stars; a smaller card keeps
+    // only its number chip (the inspector names it).
+    property <bool> has-name: root.cell-width >= 220px;
+    property <bool> named: root.has-name && thumb.chips.vehicle != "";
+    /// How far the marks stand off the picture's edges.
+    property <length> inset: 6px;
+    property <bool> has-colour: thumb.chips.swatches.length > 0 || thumb.chips.swatch-unknown;
+
+    width: cell-width;
+    height: root.reserve + picture-height;
+    background: transparent;
+
+    // The paper edges of a burst, behind the picture: two card edges peeking
+    // out above it, inset 8 and 16 px.
+    if thumb.card.burst: Rectangle {
+        x: 16px;
+        y: root.reserve - 10px;
+        width: parent.width - 32px;
+        height: 24px;
+        border-radius: 2px;
+        background: Theme.raised;
+        border-width: 1px;
+        border-color: Theme.border-strong;
+    }
+    if thumb.card.burst: Rectangle {
+        x: 8px;
+        y: root.reserve - 5px;
+        width: parent.width - 16px;
+        height: 24px;
+        border-radius: 2px;
+        background: Theme.hover;
+        border-width: 1px;
+        border-color: Theme.border-strong;
+    }
+
+    // The picture and what sits on it. It clips to its rounded corners.
+    face := Rectangle {
+        x: 0;
+        y: root.reserve;
+        width: parent.width;
+        height: picture-height;
+        // Square: a clip with no radius is a plain scissor, while a rounded
+        // one costs every visible card its own offscreen layer per frame.
+        // A picture still being decoded is a plain plate: a ring on each of a
+        // screenful of cards would be all there is to see.
+        background: thumb.image.width == 0 ? Theme.surface : #000000;
+        clip: true;
+
+        Image {
+            width: 100%;
+            height: 100%;
+            source: thumb.image;
+            image-fit: cover;
+            opacity: thumb.offline ? 0.4 : thumb.card.dim ? 0.5 : 1;
+        }
+        // A frame set aside loses its colour as well as its light.
+        if thumb.card.dim: Rectangle {
+            background: #80808038;
+        }
+
+        if thumb.failed: Rectangle {
+            background: Theme.sheet;
+            Text {
+                width: 100%;
+                height: 100%;
+                text: @tr("Unreadable");
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+
+        // The press: modifiers are read on the way down, as Slint's `clicked`
+        // carries none. It sits under the marks, so a mark's own press is its.
+        ct := TipArea {
+            property <bool> ctrl;
+            property <bool> shift;
+            words: thumb.card.tip;
+            mouse-cursor: MouseCursor.pointer;
+            down(e) => {
+                self.ctrl = e.modifiers.control;
+                self.shift = e.modifiers.shift;
+            }
+            clicked => { root.clicked(self.ctrl, self.shift); }
+            double-clicked => { root.opened(); }
+        }
+
+        // Foot, left: the subject, only when one was read: the number chip
+        // and the car's name on one small plate. Nothing is drawn for a
+        // frame with no subject; its time and file are the inspector's.
+        if root.subject-read: subject-plate := CardPill {
+            x: root.inset;
+            y: parent.height - self.height - root.inset;
+            width: min(parent.width - 2 * root.inset - (stars-plate.visible ? stars-plate.width + root.inset : 0px), self.natural);
+            pill-height: root.pill-h;
+            bare: !root.named;
+            if thumb.chips.number != "": Rectangle {
+                width: max(18px, number-text.preferred-width + 8px);
+                height: root.named ? root.pill-h - 6px : root.pill-h - 2px;
+                border-radius: 3px;
+                background: Theme.overlay-chip;
+                number-text := Text {
+                    width: 100%;
+                    height: 100%;
+                    text: thumb.chips.number;
+                    color: Theme.overlay-chip-ink;
+                    font-size: root.small ? 10px : Theme.font-xs;
+                    font-weight: Theme.weight-semibold;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+            if root.named: Text {
+                min-width: 0px;
+                horizontal-stretch: 1;
+                text: thumb.chips.vehicle;
+                color: thumb.card.dim ? Theme.overlay-dim : Theme.overlay-text;
+                font-size: Theme.font-xs;
+                font-weight: Theme.weight-medium;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+
+        // Foot, right: the lit stars only, on their own small plate, in the
+        // same place on every card. An unrated frame shows none.
+        stars-plate := CardPill {
+            visible: root.has-stars && thumb.card.stars-on != "";
+            x: parent.width - self.width - root.inset;
+            y: parent.height - self.height - root.inset;
+            pill-height: root.pill-h;
+            Text {
+                text: thumb.card.stars-on;
+                color: Theme.overlay-amber;
+                font-size: root.small ? 9px : 10px;
+                vertical-alignment: center;
+            }
+        }
+
+        // Top left: the one state.
+        if thumb.card.state != "": state-pill := CardPill {
+            x: root.inset;
+            y: root.inset;
+            pill-height: root.pill-h;
+            pressable: thumb.card.state == "pick";
+            clicked => { root.pick(); }
+            accessible-role: button;
+            accessible-label: thumb.card.state-text;
+            accessible-enabled: thumb.card.state == "pick";
+            accessible-action-default => { if (thumb.card.state == "pick") { root.pick(); } }
+            Text {
+                text: thumb.card.state == "pick" ? "★" : thumb.card.state == "keeper" ? "✓" : "✕";
+                color: thumb.card.state == "pick" ? Theme.overlay-amber
+                    : thumb.card.state == "keeper" ? Theme.overlay-good
+                    : Theme.overlay-bad;
+                font-size: root.small ? 10px : Theme.font-xs;
+                font-weight: Theme.weight-semibold;
+                vertical-alignment: center;
+            }
+            if !root.state-glyph: Text {
+                text: thumb.card.state-text;
+                color: thumb.card.state == "pick" ? Theme.overlay-amber
+                    : thumb.card.state == "keeper" ? Theme.overlay-good
+                    : Theme.overlay-bad;
+                font-size: Theme.font-xs;
+                font-weight: Theme.weight-semibold;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+
+        // Top right: a burst's count, and its dots.
+        if thumb.card.burst: count-pill := CardPill {
+            x: parent.width - self.width - root.inset;
+            y: root.inset;
+            pill-height: root.pill-h;
+            accessible-role: text;
+            accessible-label: @tr("{} photos", thumb.card.count);
+            if root.has-dots: HorizontalLayout {
+                spacing: 3px;
+                alignment: center;
+                cross-axis-alignment: center;
+                for kind in thumb.card.dots: CardDot {
+                    kind: kind;
+                }
+            }
+            if root.has-dots && thumb.card.dots-more > 0: Text {
+                text: "+" + thumb.card.dots-more;
+                color: Theme.overlay-dim;
+                font-size: Theme.font-xs;
+                vertical-alignment: center;
+            }
+            if !root.small: Icon {
+                icon-size: 12px;
+                source: @image-url("../icons/layers.svg");
+                tint: Theme.overlay-text;
+            }
+            Text {
+                text: thumb.card.count;
+                color: Theme.overlay-text;
+                font-size: root.small ? 10px : Theme.font-xs;
+                font-weight: Theme.weight-semibold;
+                vertical-alignment: center;
+            }
+        }
+
+        // Lightroom colour label bar along the bottom edge, clipped cleanly
+        // inside `face`'s rounded bottom corners.
+        if thumb.label-color != transparent: Rectangle {
+            x: 0;
+            y: parent.height - 3px;
+            width: parent.width;
+            height: 3px;
+            background: thumb.label-color;
+        }
+    }
+
+    // Top right, on hover: sibling of `face` so scrolling past a stationary
+    // cursor never invalidates `face`'s rounded-clip FBO. Kept mounted via
+    // `visible` so `decision-pill.hovered` holds it open while moving onto
+    // the keep/cull segments instead of flickering when `ct.has-hover` drops.
+    decision-pill := DecisionPill {
+        visible: (ct.has-hover || self.hovered) && !root.small && !thumb.card.burst
+            && !root.picking && !thumb.chosen;
+        x: parent.width - root.inset - self.width;
+        y: root.reserve + root.inset;
+        picks: false;
+        kept: thumb.picked;
+        culled: thumb.rejected;
+        keep => { root.keep(); }
+        cull => { root.cull(); }
+    }
+
+    // Top right, in the pill's place: whether the photo is picked. A press on
+    // it is this photo's alone, Select mode or not.
+    if root.picking || thumb.chosen: Rectangle {
+        x: parent.width - root.inset - self.width;
+        y: root.reserve + root.inset;
+        width: root.small ? 16px : 22px;
+        height: self.width;
+        border-radius: self.width / 2;
+        background: thumb.chosen ? Theme.accent : #00000066;
+        border-width: 1.5px;
+        border-color: thumb.chosen ? Theme.accent : #ffffffd9;
+        if thumb.chosen: Icon {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            icon-size: root.small ? 10px : 14px;
+            source: @image-url("../icons/check.svg");
+            tint: Theme.on-accent;
+        }
+        TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            clicked => { root.clicked(true, false); }
+        }
+    }
+
+    // A picked photo's ring, over the picture so the card's own edge never
+    // moves it.
+    if thumb.chosen && !selected: Rectangle {
+        x: -2px;
+        y: root.reserve - 2px;
+        width: parent.width + 4px;
+        height: picture-height + 4px;
+        border-width: 1px;
+        border-color: Theme.selection-ring;
+        background: transparent;
+    }
+    // The selection: amber, 2 px, 2 px off the card's edge.
+    if selected: Rectangle {
+        x: -3px;
+        y: root.reserve - 3px;
+        width: parent.width + 6px;
+        height: picture-height + 6px;
+        border-width: 2px;
+        border-color: Theme.accent-text;
+        background: transparent;
+    }
+
+    accessible-role: list-item;
+    accessible-label: thumb.name;
+    accessible-value: thumb.stars;
+    accessible-item-selectable: true;
+    accessible-item-selected: selected || thumb.chosen;
+    accessible-action-default => { root.clicked(false, false); }
+}

@@ -14,13 +14,16 @@ import base64
 import copy
 import difflib
 import io
+import ipaddress
 import json
 import math
 import os
 import re
 import statistics
+import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -34,7 +37,7 @@ OPENCODE_CFG = Path(
 )
 OLLAMA_URL = "http://127.0.0.1:11434/api/generate"
 STRATA_HOST = os.environ.get("CONROD_STRATA_HOST", "192.168.1.100:8088")
-STRATA_URL = f"http://{STRATA_HOST}/v1/chat/completions"
+STRATA_URL = os.environ.get("CONROD_STRATA_URL") or os.environ.get("STRATA_URL") or f"http://{STRATA_HOST}/v1/chat/completions"
 STRATA_MODEL = "qwen3.8-flash-next-coder-iq1_m"
 DEFAULT_MODELS = "qwen2.5vl:7b,mimo-iq4:latest,strata"
 DEFAULT_VARIANTS = "prod,tight"
@@ -165,7 +168,40 @@ def load_image_b64(rel):
     return base64.b64encode(buf.getvalue()).decode("ascii")
 
 
+_WARNED_CLEARTEXT = set()
+
+
+def _is_loopback_host(host):
+    if not host:
+        return False
+    h = host.strip("[]").lower()
+    if h == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(h).is_loopback
+    except ValueError:
+        return False
+
+
+def _warn_if_cleartext_bearer(url, headers):
+    if not headers:
+        return
+    auth = next((v for k, v in headers.items() if k.lower() == "authorization"), "")
+    if not str(auth).lower().startswith("bearer "):
+        return
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme.lower() == "http" and not _is_loopback_host(parsed.hostname):
+        key = (parsed.scheme.lower(), parsed.netloc)
+        if key not in _WARNED_CLEARTEXT:
+            _WARNED_CLEARTEXT.add(key)
+            print(
+                f"WARNING: sending Authorization Bearer token in cleartext over http:// to non-loopback host {parsed.netloc}",
+                file=sys.stderr,
+            )
+
+
 def post_json(url, body, headers=None):
+    _warn_if_cleartext_bearer(url, headers)
     data = json.dumps(body).encode("utf-8")
     hdr = {"Content-Type": "application/json"}
     hdr.update(headers or {})
@@ -232,9 +268,11 @@ def strata_key():
     raw = OPENCODE_CFG.read_text(encoding="utf-8")
     raw = "\n".join(line for line in raw.splitlines() if not line.lstrip().startswith("//"))
     cfg = json.loads(raw)
+    strata_netloc = urllib.parse.urlparse(STRATA_URL).netloc
     for prov in (cfg.get("providers") or {}).values():
         s = prov.get("settings") or {}
-        if STRATA_HOST in str(s.get("baseURL", "")):
+        base_url = str(s.get("baseURL", ""))
+        if STRATA_HOST in base_url or (strata_netloc and strata_netloc in base_url):
             key = str(s.get("apiKey") or "")
             m = re.fullmatch(r"\{env:(\w+)\}", key)
             if m:

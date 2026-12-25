@@ -634,15 +634,17 @@ fn archive_tool() -> Result<PathBuf, String> {
 fn finish(asset: &Asset, part: &Path, into: &Path) -> Result<PathBuf, String> {
     if !asset.extract {
         let target = into.join(&asset.name);
-        // Windows' rename refuses an existing destination; a stale or partial
-        // file of the same name must not block the verified one.
-        if target.exists() {
-            std::fs::remove_file(&target).map_err(|e| format!("{}: {e}", target.display()))?;
+        match target.symlink_metadata() {
+            Ok(meta) if !meta.is_file() => {
+                return Err(format!("{} is not a regular file", target.display()));
+            }
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("{}: {e}", target.display())),
         }
-        std::fs::rename(part, &target).map_err(|e| {
-            let _ = std::fs::remove_file(part);
-            format!("{}: {e}", target.display())
-        })?;
+        // Replace the file in one rename on the same volume. On failure,
+        // keep both the previous model and the verified partial download.
+        std::fs::rename(part, &target).map_err(|e| format!("{}: {e}", target.display()))?;
         return Ok(target);
     }
     // Windows 10+ ships bsdtar, which reads zips; GNU tar on PATH would not, so

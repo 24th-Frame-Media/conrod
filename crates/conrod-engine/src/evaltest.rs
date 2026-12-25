@@ -99,7 +99,7 @@ fn persist(db: &rusqlite::Connection, job: i64, f: &FrameResult) -> Result<(), S
         crate::desktop::insert_subject(&tx, image, s)?;
     }
     tx.execute(
-        "UPDATE images SET status='done',error=NULL,width=?,height=?,camera=?,taken_at=?,sharpness=?,rating=?,exposure_verdict=?,highlight_clip=?,shadow_clip=?,dark_frame=?,detail_edges=?,white_clip=?,black_clip=?,flaw=?,tilt_deg=?,converge_deg=?,level_verdict=?,eye_open_min=?,smile_max=?,buck_score=?,exposure_time=?,exposure_bias=?,f_number=?,focal_length=?,focus_distance=?,lens=?,iso=?,file_size=?,af_x1=?,af_y1=?,af_x2=?,af_y2=?,af_mode=?,af_sharpness=? WHERE id=?",
+        "UPDATE images SET status='done',error=NULL,width=?,height=?,camera=?,taken_at=?,sharpness=?,rating=?,exposure_verdict=?,highlight_clip=?,shadow_clip=?,dark_frame=?,detail_edges=?,white_clip=?,black_clip=?,obstructed=?,flaw=?,tilt_deg=?,converge_deg=?,level_verdict=?,buck_score=?,exposure_time=?,exposure_bias=?,f_number=?,focal_length=?,focus_distance=?,lens=?,iso=?,file_size=?,af_x1=?,af_y1=?,af_x2=?,af_y2=?,af_mode=?,af_sharpness=? WHERE id=?",
         rusqlite::params![
             f.size.0 as i64,
             f.size.1 as i64,
@@ -114,12 +114,11 @@ fn persist(db: &rusqlite::Connection, job: i64, f: &FrameResult) -> Result<(), S
             f.census.detail_edges,
             f.census.white_clip,
             f.census.black_clip,
+            f.census.obstructed.map(|v| v as i64),
             f.flaw.map(|flaw| flaw.reason()),
             f.level.as_ref().and_then(|l| l.tilt_deg),
             f.level.as_ref().and_then(|l| l.verticals_converge_deg),
             f.level.as_ref().map(|l| l.verdict),
-            f.eye_open_min,
-            f.smile_max,
             f.buck,
             f.exif.exposure_time,
             f.exif.exposure_bias,
@@ -264,15 +263,10 @@ fn measure_box(
         let focus = sharpness::measure(&crop, Some(inner), models.get(region));
         let tile = focus.score;
         (focus, tile)
-    } else if region == "face" || region == "eye" {
-        let patch = crop_gray(grey, bbox);
-        let focus = sharpness::measure(&patch, None, models.get(region));
-        let tile = focus.score;
-        (focus, tile)
     } else {
         return None;
     };
-    // As `cull_frame` / `face_subjects` scores a subject: edge blur inside the
+    // As `cull_frame` scores a subject: edge blur inside the
     // box on native pixels, the tile score kept as the fallback and for
     // everything else.
     if !focus.learned {
@@ -495,24 +489,13 @@ fn export_recall() {
     // app's own (lib.rs:554-607).
     let hub = desktop.hub.clone();
     let stop = AtomicBool::new(false);
-    let mut needs = crate::setup::SCAN.to_vec();
-    if settings.lanes().faces {
-        needs.extend(crate::setup::FACES);
-    }
+    let needs = crate::setup::SCAN.to_vec();
     crate::setup::ensure(&hub, &stop, &needs).expect("install the models the app installs");
     let detector =
         Mutex::new(Detector::load(&detector_model(), Device::Auto).expect("load the detector"));
     let device = lock(&detector).device;
-    let faces = settings
-        .lanes()
-        .faces
-        .then(|| crate::load_faces_pool(1).expect("load the face detector"));
-    let expression = faces
-        .is_some()
-        .then(|| crate::load_expression_pool(1))
-        .flatten();
     let models: std::collections::HashMap<String, conrod_core::ridge::SharpModel> =
-        ["vehicle", "person", "face", "eye"]
+        ["vehicle", "person"]
             .into_iter()
             .filter_map(|region| load_region_model(region).map(|m| (region.to_string(), m)))
             .collect();
@@ -527,9 +510,8 @@ fn export_recall() {
         })
         .flatten();
     println!(
-        "device {device}; detector {}; faces {}; learned sharpness models {:?}; quality {}",
+        "device {device}; detector {}; learned sharpness models {:?}; quality {}",
         crate::detector_model().display(),
-        faces.is_some(),
         models.keys().collect::<Vec<_>>(),
         quality.is_some()
     );
@@ -551,8 +533,6 @@ fn export_recall() {
             &settings,
             profile,
             &models,
-            faces.as_ref(),
-            expression.as_ref(),
             quality.as_ref(),
             |_| {},
         );
@@ -649,7 +629,7 @@ fn export_recall() {
                     // the scan now uses (one grey per frame, not one per subject).
                     let (blur_worst, blur_pooled, blur_score, blur_ms) =
                         match (&grey, s.region_type) {
-                            (Some(g), "person" | "vehicle" | "face" | "eye") => {
+                            (Some(g), "person" | "vehicle") => {
                                 let region = [
                                     (s.bbox[0].max(0.0) as usize).min(f.size.0),
                                     (s.bbox[1].max(0.0) as usize).min(f.size.1),

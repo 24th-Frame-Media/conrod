@@ -19,11 +19,13 @@ use crate::err;
 use crate::library::require_job;
 use crate::lock;
 use crate::operations::{launch, settings};
+use conrod_core::progress::IDENTIFY_DECISION;
+use conrod_core::tasks::Task;
 use conrod_core::{models, profile::ScanProfile, settings::Settings};
 use rusqlite::params;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// The operation-name prefix every stage rerun shares, so the busy guard and the
@@ -92,6 +94,15 @@ pub fn rerun_stage_only(
             only_stage,
         ),
         RerunStage::Moments => {
+            // The Decider is switched off for this album: a rerun would load
+            // the model and judge frames the photographer turned the stage
+            // off for. Say so, as an OCR or Vision rerun does.
+            if !cfg.identify_decision {
+                return Err(
+                    "Decision is off for this album. Turn it back on in Settings, then run it again."
+                        .into(),
+                );
+            }
             let rejudge = only_stage.is_none() || full;
             if !rejudge {
                 // An incremental Decision rerun on a judged album would ask
@@ -150,7 +161,12 @@ fn rerun_rate(d: &Arc<Desktop>, job: i64, cfg: Settings) -> Result<Value> {
 fn rerun_moments(d: &Arc<Desktop>, job: i64, cfg: Settings, rejudge: bool) -> Result<Value> {
     let lanes = cfg.lanes();
     let scope = crate::operations::run_scope(&cfg.identify_scope, None);
-    launch(d, job, &format!("{KIND} moments"), move |d, stop, task| {
+    let for_page = cfg.clone();
+    let judge = move |d: &Desktop, stop: &AtomicBool, task: &Task| -> Result<()> {
+        if let Some(p) = d.run_progress(job) {
+            p.begin();
+            crate::operations::describe_stages(&p, &cfg);
+        }
         // A rejudge is a new decision pass: its own frames and answers.
         crate::decider::service().begin_run();
         let judged = crate::moments::run(d, job, stop, task, &cfg, &lanes, scope, rejudge)?;
@@ -167,12 +183,25 @@ fn rerun_moments(d: &Arc<Desktop>, job: i64, cfg: Settings, rejudge: bool) -> Re
                 |r| r.get(0),
             )
             .map_err(err)?;
-        let picked = crate::passes::pick_of_pass(&lock(&d.db), job, &lanes, cfg.use_quality_score)?;
+        let picked = crate::passes::pick_of_pass(
+            &lock(&d.db),
+            job,
+            &lanes,
+            cfg.use_quality_score,
+            cfg.identify_decision,
+            cfg.auto_pick_min_stars,
+        )?;
         let keepers = picked["picks"].as_u64().unwrap_or_default();
         task.detail(format!(
             "Judged {judged} frames · {found} moments found · {keepers} keepers"
         ));
         Ok(())
+    };
+    launch(d, job, &format!("{KIND} moments"), move |d, stop, task| {
+        let lay_out = |paces| {
+            crate::progress::for_reading(job, &for_page, |id| id == IDENTIFY_DECISION, paces)
+        };
+        d.as_reading(job, stop, lay_out, || judge(d, stop, task))
     })
 }
 
@@ -186,7 +215,14 @@ fn rerun_pick(d: &Arc<Desktop>, job: i64, cfg: Settings) -> Result<Value> {
         if !d.stage_control(job).park_with("pick", stop, None) {
             return Ok(());
         }
-        let stats = crate::passes::pick_of_pass(&lock(&d.db), job, &lanes, cfg.use_quality_score)?;
+        let stats = crate::passes::pick_of_pass(
+            &lock(&d.db),
+            job,
+            &lanes,
+            cfg.use_quality_score,
+            cfg.identify_decision,
+            cfg.auto_pick_min_stars,
+        )?;
         task.detail(format!(
             "Picked {} keepers from {} frames across {} passes",
             stats["picks"], stats["considered"], stats["passes"]
@@ -219,7 +255,7 @@ fn rerun_detect(d: &Arc<Desktop>, job: i64, cfg: Settings) -> Result<Value> {
             .unwrap_or(1)
             .clamp(1, 16)
             .min(frames.len());
-        // The detector and face sessions share the card with the decision model.
+        // The detector session shares the card with the decision model.
         let _gpu = crate::gpu::stage();
         let mut detectors = Vec::with_capacity(lanes);
         for _ in 0..lanes {
@@ -228,16 +264,7 @@ fn rerun_detect(d: &Arc<Desktop>, job: i64, cfg: Settings) -> Result<Value> {
                 conrod_vision::detect::Device::Auto,
             )?));
         }
-        let faces = cfg
-            .lanes()
-            .faces
-            .then(|| crate::load_faces_pool(lanes).ok())
-            .flatten();
-        let expression = faces
-            .is_some()
-            .then(|| crate::load_expression_pool(lanes))
-            .flatten();
-        let models: HashMap<_, _> = ["vehicle", "person", "face", "eye"]
+        let models: HashMap<_, _> = ["vehicle", "person"]
             .into_iter()
             .filter_map(|region| crate::load_region_model(region).map(|m| (region.to_string(), m)))
             .collect();
@@ -264,15 +291,8 @@ fn rerun_detect(d: &Arc<Desktop>, job: i64, cfg: Settings) -> Result<Value> {
         let first_error = Mutex::new(None::<String>);
         std::thread::scope(|scope| {
             for detector in detectors.iter().take(lanes) {
-                let (frames, cfg, profile, models, faces, expression, quality) = (
-                    &frames,
-                    &cfg,
-                    profile,
-                    &models,
-                    &faces,
-                    &expression,
-                    &quality,
-                );
+                let (frames, cfg, profile, models, quality) =
+                    (&frames, &cfg, profile, &models, &quality);
                 let (next, done, matched, added, removed, kept, unread) =
                     (&next, &done, &matched, &added, &removed, &kept, &unread);
                 let first_error = &first_error;
@@ -291,8 +311,6 @@ fn rerun_detect(d: &Arc<Desktop>, job: i64, cfg: Settings) -> Result<Value> {
                         cfg,
                         profile,
                         models,
-                        faces.as_ref(),
-                        expression.as_ref(),
                         quality.as_ref(),
                         |_| {},
                     ) {
@@ -512,6 +530,30 @@ mod tests {
     use crate::testkit::Lib;
     use serde_json::json;
     use std::sync::atomic::AtomicBool;
+
+    #[test]
+    fn a_decision_rerun_is_refused_when_the_album_switched_the_stage_off() {
+        let lib = Lib::new("rerun-decision-off");
+        lib.run(
+            "update_job_settings",
+            json!({"jobId": lib.job, "patch": {"identify_decision": false}}),
+        )
+        .unwrap();
+        for (stage, only) in [
+            (RerunStage::Moments, None),
+            (
+                RerunStage::Moments,
+                Some(conrod_core::progress::IDENTIFY_DECISION),
+            ),
+        ] {
+            let err = rerun_stage_only(lib.d(), lib.job, stage, true, None, only).unwrap_err();
+            assert!(err.contains("Decision is off"), "{err}");
+        }
+        assert!(
+            lock(&lib.d().operations).is_empty(),
+            "a refused rerun starts no operation and loads no model"
+        );
+    }
 
     #[test]
     fn iou_matches_the_same_box_and_rejects_a_distant_one() {
@@ -813,14 +855,11 @@ mod tests {
             lens: None,
             file_size: 0,
             level: None,
-            eye_open_min: None,
-            smile_max: None,
             buck: None,
             whole_raw: None,
             pan_share: None,
             af: None,
             af_sharpness: None,
-            kept: Vec::new(),
             thumb_saved: true,
         }
     }
@@ -840,7 +879,6 @@ mod tests {
             heuristic: 0.9,
             region_type: region,
             quality: None,
-            eyes_open: [None, None],
             cut_sides: 0,
             subject_frac: 0.2,
             lead_room: None,

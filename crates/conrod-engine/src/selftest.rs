@@ -80,7 +80,6 @@ fn synthetic(width: usize, height: usize) -> Rgb {
 fn model_files() -> Check {
     let missing: Vec<&str> = [
         m::DETECTOR,
-        m::FACES,
         m::SIMILARITY,
         m::PLATE_DETECTOR,
         m::PLATE_READER,

@@ -1,0 +1,343 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// The Identifications sheet (`--sheet identifications`): a wall of the album's
+// subjects with what was read on each, those Conrod is least sure of first. What
+// has a tick is accepted in one go. The words are `conrod_view::identified`'s;
+// `src/screens/identifications.rs` keeps the ticks and gets the pictures.
+
+import { ChromeKeys, Keys } from "../../globals.slint";
+import { ScrollBars, Theme } from "../../theme.slint";
+import {
+    Checkbox, EmptyState, Icon, IconButton, Loading, ScrollPane, Segmented, Sheet, TickBox, TipArea,
+} from "../../controls.slint";
+
+/// One subject on the wall.
+export struct ReadingCard {
+    id: int,
+    name: string,
+    /// What else was read on it.
+    more: string,
+    /// "90%", or nothing where nobody said how sure it is.
+    sure: string,
+    /// Why somebody should look at it, if so.
+    doubt: string,
+    ticked: bool,
+    accepted: bool,
+    has-picture: bool,
+    picture: image,
+}
+
+export global IdentificationsState {
+    in-out property <string> lede;
+    /// Which subjects the wall shows: "open", which nobody has accepted yet, or
+    /// "all".
+    in-out property <string> view: "open";
+    in-out property <[string]> view-labels;
+    in-out property <[ReadingCard]> cards;
+    /// How many there are, whatever the wall shows, so it keeps its height.
+    in-out property <int> total;
+    /// How far the wall is scrolled, and the card the keys are on, -1 for none.
+    in-out property <length> wall-y;
+    in-out property <int> cursor: -1;
+    /// Goes up when the wall is to take the keys.
+    in-out property <int> called;
+    /// "22 of 26 selected", beside the tick for all of them.
+    in-out property <string> line;
+    in-out property <bool> can-tick;
+    in-out property <bool> all-ticked;
+    in-out property <bool> some-ticked;
+    in-out property <string> action: @tr("Accept");
+    in-out property <bool> can-accept;
+    /// The album is being asked, and nothing is known yet.
+    in-out property <bool> reading;
+    /// Why there is no wall.
+    in-out property <string> empty-title;
+    in-out property <string> empty-text;
+
+    callback opened();
+    callback dismissed();
+    callback view-picked(string);
+    /// Other cards came into view: the first of them, and how many fit.
+    callback looked(int, int);
+    callback ticked(int);
+    callback all-toggled();
+    /// Go to a subject's photo.
+    callback photo-opened(int);
+    callback accepted();
+    /// The sheet's focus ring stepped past its tail (1) or before its head (-1).
+    callback stepped(int);
+}
+
+component Card inherits Rectangle {
+    in property <ReadingCard> data;
+    in property <length> plate;
+    /// The keys are on it.
+    in property <bool> ring;
+    callback ticked();
+    callback opened();
+    property <length> words-y: Theme.space-2 + root.plate + 6px;
+    border-radius: Theme.radius-md;
+    background: area.has-hover ? Theme.hover : Theme.surface;
+    border-width: root.ring ? 2px : 0px;
+    border-color: Theme.focus-ring;
+
+    if root.data.has-picture: Image {
+        x: Theme.space-2;
+        y: Theme.space-2;
+        width: parent.width - 2 * Theme.space-2;
+        height: root.plate;
+        source: root.data.picture;
+        image-fit: contain;
+    }
+    if root.data.accepted: Icon {
+        x: Theme.space-2;
+        y: root.words-y + 2px;
+        icon-size: 16px;
+        source: @image-url("../../icons/check.svg");
+        tint: Theme.text-muted;
+    }
+    if !root.data.accepted: TickBox {
+        x: Theme.space-2;
+        y: root.words-y + 2px;
+        ticked: root.data.ticked;
+        hot: area.has-hover;
+    }
+    Text {
+        accessible-role: none;
+        x: 2 * Theme.space-2 + 16px;
+        y: root.words-y;
+        width: max(0px, sure.x - self.x - Theme.space-2);
+        height: 20px;
+        text: root.data.name;
+        color: Theme.text;
+        font-size: Theme.font-sm;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    sure := Text {
+        accessible-role: none;
+        x: parent.width - self.width - Theme.space-2;
+        y: root.words-y;
+        width: self.preferred-width;
+        height: 20px;
+        text: root.data.accepted ? @tr("Accepted") : root.data.sure;
+        color: root.data.doubt != "" && !root.data.accepted ? Theme.warn-yellow : Theme.text-muted;
+        font-size: Theme.font-xs;
+        vertical-alignment: center;
+    }
+    Text {
+        accessible-role: none;
+        x: 2 * Theme.space-2 + 16px;
+        y: root.words-y + 20px;
+        width: max(0px, parent.width - self.x - Theme.space-2);
+        height: 18px;
+        text: root.data.more;
+        color: Theme.text-muted;
+        font-size: Theme.font-xs;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    area := TipArea {
+        words: root.data.accepted ? "" : root.data.doubt;
+        mouse-cursor: root.data.accepted ? MouseCursor.default : MouseCursor.pointer;
+        accessible-role: checkbox;
+        accessible-label: root.data.name;
+        accessible-description: root.data.doubt;
+        accessible-checkable: true;
+        accessible-checked: root.data.ticked || root.data.accepted;
+        accessible-enabled: !root.data.accepted;
+        accessible-action-default => { root.ticked(); }
+        clicked => { root.ticked(); }
+        if area.has-hover: Rectangle {
+            x: parent.width - self.width - Theme.space-3;
+            y: Theme.space-3;
+            width: Theme.control-height;
+            height: Theme.control-height;
+            border-radius: Theme.radius-sm;
+            background: Theme.raised;
+            IconButton {
+                icon: @image-url("../../icons/eye.svg");
+                label: @tr("Open the photo");
+                clicked => { root.opened(); }
+            }
+        }
+    }
+}
+
+/// The cards, as many beside each other as fit. Only those in view are built.
+component Wall inherits Rectangle {
+    /// How tall it is with all cards of the album on screen.
+    out property <length> long: ceil(IdentificationsState.total / root.columns) * root.pitch - root.gap;
+    property <length> gap: Theme.space-3;
+    property <int> count: IdentificationsState.cards.length;
+    property <int> columns: max(1, floor((pane.visible-width + root.gap) / (240px + root.gap)));
+    property <length> card-width: (pane.visible-width - (root.columns - 1) * root.gap) / root.columns;
+    property <length> plate: round((root.card-width - 2 * Theme.space-2) / 2px) * 1px;
+    property <length> card-height: root.plate + 58px;
+    property <length> pitch: root.card-height + root.gap;
+    property <int> first: max(0, floor(-pane.content-y / root.pitch)) * root.columns;
+    property <int> slots: (ceil(pane.visible-height / root.pitch) + 1) * root.columns;
+    function look() { IdentificationsState.looked(root.first, root.slots); }
+    changed first => { root.look(); }
+    changed slots => { root.look(); }
+    changed count => { root.look(); }
+
+    function go(row: int) {
+        if (root.count == 0) { return; }
+        IdentificationsState.cursor = clamp(row, 0, root.count - 1);
+        let top = floor(IdentificationsState.cursor / root.columns) * root.pitch;
+        if (top < -pane.content-y) {
+            pane.content-y = -top;
+        } else if (top + root.card-height > pane.visible-height - pane.content-y) {
+            pane.content-y = pane.visible-height - top - root.card-height;
+        }
+    }
+    /// The first key starts at the first card in view. Up and down stay in
+    /// their column, but for a last line that ends before it.
+    function step(by: int) {
+        if (IdentificationsState.cursor < 0) {
+            root.go(root.first);
+        } else if (IdentificationsState.cursor + by >= 0 && (IdentificationsState.cursor + by < root.count
+            || floor(IdentificationsState.cursor / root.columns) < floor((root.count - 1) / root.columns))) {
+            root.go(IdentificationsState.cursor + by);
+        }
+    }
+    property <int> called: IdentificationsState.called;
+    changed called => { keys.focus(); }
+
+    keys := FocusScope {
+        focus-on-click: false;
+        key-pressed(e) => {
+            if (e.text == Key.LeftArrow) { root.step(-1); return accept; }
+            if (e.text == Key.RightArrow) { root.step(1); return accept; }
+            if (e.text == Key.UpArrow) { root.step(-root.columns); return accept; }
+            if (e.text == Key.DownArrow) { root.step(root.columns); return accept; }
+            if (e.text == Key.Home) { root.go(0); return accept; }
+            if (e.text == Key.End) { root.go(root.count - 1); return accept; }
+            if (e.text == Key.PageUp) { root.go(max(0, IdentificationsState.cursor) - max(root.columns, root.slots - 2 * root.columns)); return accept; }
+            if (e.text == Key.PageDown) { root.go(max(0, IdentificationsState.cursor) + max(root.columns, root.slots - 2 * root.columns)); return accept; }
+            if (e.text == " " && IdentificationsState.cursor >= 0) {
+                IdentificationsState.ticked(IdentificationsState.cursor);
+                return accept;
+            }
+            if (e.text == Key.Return && IdentificationsState.cursor >= 0) {
+                IdentificationsState.photo-opened(IdentificationsState.cursor);
+                return accept;
+            }
+            return ChromeKeys.pass(e);
+        }
+        pane := ScrollPane {
+            width: 100%;
+            height: 100%;
+            overhang: ScrollBars.margin;
+            edge-fade: true;
+            fade-color: Theme.sheet;
+            content-width: self.visible-width;
+            content-height: ceil(root.count / root.columns) * root.pitch - root.gap;
+            content-y <=> IdentificationsState.wall-y;
+            for i in root.slots: Card {
+                // A card keeps its place in the list of those built while
+                // others come and go beside it.
+                property <int> at: root.first + mod(i - root.first, root.slots);
+                visible: self.at < root.count;
+                x: mod(self.at, root.columns) * (root.card-width + root.gap);
+                y: floor(self.at / root.columns) * root.pitch;
+                width: root.card-width;
+                height: root.card-height;
+                plate: root.plate;
+                data: IdentificationsState.cards[self.at];
+                ring: keys.has-focus && Keys.rings && self.at == IdentificationsState.cursor;
+                ticked => {
+                    keys.focus();
+                    IdentificationsState.cursor = self.at;
+                    IdentificationsState.ticked(self.at);
+                }
+                opened => {
+                    IdentificationsState.cursor = self.at;
+                    IdentificationsState.photo-opened(self.at);
+                }
+            }
+        }
+    }
+    if root.count == 0: Rectangle {
+        Loading {
+            loading: IdentificationsState.reading;
+            label: @tr("Looking at what was read…");
+        }
+        if !IdentificationsState.reading: EmptyState {
+            icon: IdentificationsState.total > 0 ? @image-url("../../icons/check.svg") : @image-url("../../icons/car.svg");
+            title: IdentificationsState.empty-title;
+            text: IdentificationsState.empty-text;
+        }
+    }
+}
+
+/// The Identifications sheet.
+export component IdentificationsSheet inherits Rectangle {
+    in-out property <bool> open: false;
+    callback closed();
+    width: 100%;
+    height: 100%;
+    background: transparent;
+
+    changed open => {
+        if (root.open) { IdentificationsState.opened(); }
+        else { IdentificationsState.dismissed(); }
+    }
+
+    Sheet {
+        open <=> root.open;
+        sheet-width: 1120px;
+        title: @tr("Identifications");
+        filling: IdentificationsState.reading;
+        cancel-text: @tr("Close");
+        confirm-text: IdentificationsState.total > 0 ? IdentificationsState.action : "";
+        can-confirm: IdentificationsState.can-accept;
+        foot-note: IdentificationsState.total > 0 ? @tr("What is accepted is not read again.") : "";
+        confirmed => { IdentificationsState.accepted(); }
+        closed => { root.closed(); }
+        stepped(dir) => { IdentificationsState.stepped(dir); }
+
+        Text {
+            text: IdentificationsState.lede;
+            color: Theme.text-secondary;
+            font-size: Theme.font-sm;
+            overflow: elide;
+        }
+
+        if IdentificationsState.total > 0: HorizontalLayout {
+            padding-top: Theme.space-2;
+            padding-bottom: Theme.space-1;
+            spacing: Theme.space-4;
+            cross-axis-alignment: center;
+            Segmented {
+                label: @tr("Subjects shown");
+                options: ["open", "all"];
+                labels: IdentificationsState.view-labels;
+                current: IdentificationsState.view;
+                picks: false;
+                selected(view) => { IdentificationsState.view-picked(view); }
+            }
+            if IdentificationsState.can-tick: Checkbox {
+                label: IdentificationsState.line;
+                a11y-label: @tr("Select all");
+                checked: IdentificationsState.all-ticked;
+                indeterminate: IdentificationsState.some-ticked;
+                follows: true;
+                toggled => { IdentificationsState.all-toggled(); }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            if IdentificationsState.can-tick: Text {
+                text: @tr("Least sure first");
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                vertical-alignment: center;
+            }
+        }
+
+        // As tall for some of them as for them all, so the sheet does not jump.
+        wall := Wall {
+            height: clamp(wall.long, 200px, max(200px, root.height - 292px));
+        }
+    }
+}

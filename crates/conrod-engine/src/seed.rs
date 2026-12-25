@@ -9,6 +9,7 @@
 
 use crate::desktop::{rows, Desktop};
 use crate::lock;
+use conrod_io::writer::{own_stars, Before};
 use rusqlite::{params, Connection};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -27,6 +28,7 @@ pub(crate) fn seed_cancellable(
     d: &Desktop,
     job: i64,
     stop: Option<&AtomicBool>,
+    progress: &crate::progress::Progress,
     tick: &(dyn Fn(u64, u64) + Sync),
 ) -> Result<usize, String> {
     let todo = rows(
@@ -42,12 +44,59 @@ pub(crate) fn seed_cancellable(
         // `import_existing_ratings` (on by default): a star already in the file
         // is read into `rating_in_file` and counts as a hand star in the pick.
         let import = crate::operations::settings(d, job).is_ok_and(|s| s.import_existing_ratings);
-        read_headers(d, &todo, stop, import, tick)?;
+        read_headers(d, &todo, stop, import, progress, tick)?;
     }
     if stop.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
         return Ok(0);
     }
+    disown_measured_stars(d, job)?;
     assign_units(&lock(&d.db), job)
+}
+
+/// The stars Conrod measured and wrote itself come back with the file. They
+/// are not the photographer's and must not outrank a new measurement.
+pub(crate) fn disown_measured_stars(d: &Desktop, job: i64) -> Result<usize, String> {
+    let starred = rows(
+        &lock(&d.reader),
+        "SELECT i.id,i.path,i.rating_in_file,i.written_at,w.said
+           FROM images i LEFT JOIN written_files w ON w.path=i.path
+          WHERE i.job_id=? AND i.rating_in_file IS NOT NULL
+            AND (w.said IS NOT NULL OR i.written_at IS NOT NULL)",
+        [job],
+    )?;
+    let own: Vec<(i64, &str, String)> = starred
+        .iter()
+        .filter_map(|row| {
+            let path = row["path"].as_str()?;
+            let before = Before {
+                written: match row["said"].as_str() {
+                    Some(said) => Some(serde_json::from_str(said).ok()?),
+                    None => None,
+                },
+                at: row["written_at"].as_f64(),
+                star: None,
+            };
+            let own = own_stars(Path::new(path), row["rating_in_file"].as_i64()?, &before)?;
+            Some((row["id"].as_i64()?, path, serde_json::to_string(&own).ok()?))
+        })
+        .collect();
+    if own.is_empty() {
+        return Ok(0);
+    }
+    let db = lock(&d.db);
+    let tx = db.unchecked_transaction().map_err(crate::err)?;
+    for (id, path, said) in &own {
+        tx.execute("UPDATE images SET rating_in_file=NULL WHERE id=?", [id])
+            .map_err(crate::err)?;
+        tx.execute(
+            "INSERT INTO written_files(path,said) VALUES(?,?)
+             ON CONFLICT(path) DO UPDATE SET said=excluded.said",
+            params![path, said],
+        )
+        .map_err(crate::err)?;
+    }
+    tx.commit().map_err(crate::err)?;
+    Ok(own.len())
 }
 
 /// The columns one header read fills: id, camera, taken_at, lens, iso,
@@ -69,6 +118,7 @@ fn read_headers(
     todo: &[serde_json::Value],
     stop: Option<&AtomicBool>,
     import_ratings: bool,
+    progress: &crate::progress::Progress,
     tick: &(dyn Fn(u64, u64) + Sync),
 ) -> Result<(), String> {
     let workers = std::thread::available_parallelism()
@@ -88,8 +138,9 @@ fn read_headers(
     let next = AtomicUsize::new(0);
     let read = AtomicUsize::new(0);
     let updates = Mutex::new(Vec::new());
+    progress.seed_workers(workers);
     std::thread::scope(|scope| {
-        for _ in 0..workers {
+        for worker in 0..workers {
             let (todo, next, read, updates, sidecars) = (todo, &next, &read, &updates, &sidecars);
             scope.spawn(move || {
                 let mut mine = Vec::new();
@@ -99,9 +150,16 @@ fn read_headers(
                     }
                     let n = next.fetch_add(1, Ordering::Relaxed);
                     let Some(row) = todo.get(n) else { break };
+                    if let Some(file) = row["path"]
+                        .as_str()
+                        .and_then(|path| Path::new(path).file_name().and_then(|name| name.to_str()))
+                    {
+                        progress.seed_worker_file(worker, file);
+                    }
                     if let Some(update) = read_header(row, sidecars.as_ref()) {
                         mine.push(update);
                     }
+                    progress.seed_worker_idle(worker);
                     tick(read.fetch_add(1, Ordering::Relaxed) as u64 + 1, total);
                 }
                 lock(updates).extend(mine);
@@ -284,6 +342,38 @@ mod tests {
             3,
             "three different shots, three different keys: {keys:?}"
         );
+    }
+
+    #[test]
+    fn stars_conrod_wrote_itself_are_not_the_photographers() {
+        let lib = Lib::new("seed-own-stars");
+        let star = |name: &str, said: &str| {
+            let id = lib.frame(name, None);
+            lib.sql("UPDATE images SET rating_in_file=4 WHERE id=?", [id]);
+            if !said.is_empty() {
+                let path: String = lib.one("SELECT path FROM images WHERE id=?", [id]);
+                lib.sql(
+                    "INSERT INTO written_files(path,said) VALUES(?,?)",
+                    rusqlite::params![path, said],
+                );
+            }
+            id
+        };
+        let own = star("own.CR3", r#"{"rating":4}"#);
+        let theirs = [
+            star("none.CR3", ""),
+            star("changed.CR3", r#"{"rating":3}"#),
+            star("hand.CR3", r#"{"rating":4,"by_hand":true}"#),
+            star("kept.CR3", r#"{"rating":4,"kept":["rating"]}"#),
+        ];
+        assert_eq!(super::disown_measured_stars(lib.d(), lib.job).unwrap(), 1);
+        let left = |id: i64| -> Option<i64> {
+            lib.one("SELECT rating_in_file FROM images WHERE id=?", [id])
+        };
+        assert_eq!(left(own), None);
+        for id in theirs {
+            assert_eq!(left(id), Some(4));
+        }
     }
 
     #[test]

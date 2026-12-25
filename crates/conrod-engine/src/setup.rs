@@ -8,6 +8,7 @@ use crate::lock;
 use conrod_core::model_size::{self, SizedModel};
 use conrod_core::models;
 use conrod_core::packs::{self, VisionPack};
+use conrod_core::settings::Settings;
 use conrod_core::tasks::TaskHub;
 use conrod_io::assets::{self, Asset};
 use serde_json::{json, Value};
@@ -16,15 +17,17 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 pub const SCAN: &[&str] = &[models::DETECTOR];
-// ocec_l.onnx and face_recognition_sface_2021dec.onnx are pinned with upstream
-// sources; the release mirror does not carry them yet (scripts/stage-assets.ps1).
-pub const FACES: &[&str] = &[models::FACES, models::EYES, models::FACE_ID];
 /// Extras a run is better with but works without: failing to install them is
 /// shown in the status area and is not an error.
-const OPTIONAL: &[&str] = &[models::EYES, models::FACE_ID];
+const OPTIONAL: &[&str] = &[];
 pub const IDENTIFY_PLATES: &[&str] = &[models::PLATE_DETECTOR, models::PLATE_READER];
 pub const TEXT: &[&str] = &[models::OCR_DETECTOR, models::OCR_RECOGNISER];
 pub const SIMILARITY: &[&str] = &[models::SIMILARITY];
+/// The local make/model head. The tower is [`SIMILARITY`]; this is the small
+/// JSON beside it. Optional: absent means the feature is off, never an error.
+pub const CLASSIFIER: &[&str] = &[models::VEHICLE_HEAD];
+/// The motorsport pair: the fine-tuned tower and its family head.
+pub const CLASSIFIER_RACE: &[&str] = &[models::VEHICLE_RACE_TOWER, models::VEHICLE_RACE_HEAD];
 pub const WRITE: &[&str] = &["exiftool"];
 /// NIMA technical quality. Opt-in: not in `GROUPS`/`everything()`, so a
 /// fresh install or "install everything" never fetches it; only a settings
@@ -55,10 +58,11 @@ fn pack_files_all(pack: &VisionPack) -> Vec<&'static str> {
 }
 
 /// The rows of the Setup card: what a person would name it, and the assets it needs.
-const GROUPS: [(&str, &[&str]); 6] = [
+const GROUPS: [(&str, &[&str]); 7] = [
     ("Detector", SCAN),
-    ("Faces", FACES),
     ("Similarity", SIMILARITY),
+    ("Vehicle classifier", CLASSIFIER),
+    ("Motorsport classifier", CLASSIFIER_RACE),
     ("Plates", IDENTIFY_PLATES),
     ("Text (OCR)", TEXT),
     ("ExifTool", WRITE),
@@ -68,8 +72,9 @@ const GROUPS: [(&str, &[&str]); 6] = [
 pub fn group_id(name: &str) -> &'static str {
     match name {
         "Detector" => "detector",
-        "Faces" => "faces",
         "Similarity" => "similarity",
+        "Vehicle classifier" => "vehicle-classifier",
+        "Motorsport classifier" => "vehicle-classifier-race",
         "Plates" => "plates",
         "Text (OCR)" => "text",
         "ExifTool" => "exiftool",
@@ -215,13 +220,26 @@ pub(crate) fn present(asset: &Asset) -> bool {
 }
 
 /// Whether `exiftool` runs from PATH (a dev machine; a release bundles its own).
+/// Cached for 30s so status polls do not spawn `exiftool -ver` on every call
+/// while still detecting a newly installed binary.
 pub(crate) fn exiftool_on_path() -> bool {
-    std::process::Command::new("exiftool")
+    const TTL: std::time::Duration = std::time::Duration::from_secs(30);
+    static CACHE: OnceLock<Mutex<Option<(std::time::Instant, bool)>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(None));
+    let mut guard = lock(cache);
+    if let Some((checked_at, found)) = *guard {
+        if checked_at.elapsed() < TTL {
+            return found;
+        }
+    }
+    let found = std::process::Command::new("exiftool")
         .arg("-ver")
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .status()
-        .is_ok_and(|s| s.success())
+        .is_ok_and(|s| s.success());
+    *guard = Some((std::time::Instant::now(), found));
+    found
 }
 
 pub(crate) fn name_of(id: &str) -> &str {
@@ -237,10 +255,21 @@ pub(crate) fn name_of(id: &str) -> &str {
 pub fn rows() -> Value {
     let manifest = assets::manifest();
     let asset_for = |id: &str| manifest.iter().find(|a| a.id() == id);
-    let ready = |ids: &[&str]| ids.iter().all(|id| asset_for(id).is_none_or(present));
+    // A file with no manifest entry (the classifier heads are trained here, not
+    // published) is ready only when it is really on disk: saying a row is ready
+    // for a head this PC has never seen is a lie the card would show.
+    let ready = |ids: &[&str]| {
+        ids.iter().all(|id| match asset_for(id) {
+            Some(asset) => present(asset),
+            None => models::find(id).is_some(),
+        })
+    };
+    // Available means "a Download could fetch it", so a file with no manifest
+    // entry is not available: the card must not offer a button that can only
+    // fail.
     let available = |ids: &[&str]| {
         ids.iter()
-            .all(|id| asset_for(id).is_none_or(|a| a.pinned()))
+            .all(|id| asset_for(id).is_some_and(Asset::pinned))
     };
     Value::Array(
         GROUPS
@@ -326,7 +355,7 @@ pub fn vision_row() -> Value {
 
 /// One reader pack row: disk truth from the manifest, with the pack's own name,
 /// size, licence and source. Unpublished packs read as "not trained yet".
-pub fn pack_row(pack: &VisionPack) -> Value {
+pub fn pack_row(pack: &VisionPack, settings: &Settings) -> Value {
     let [weights, mmproj] = pack_assets(pack);
     let manifest = assets::manifest();
     let have_weights = models::find(weights).is_some();
@@ -374,7 +403,7 @@ pub fn pack_row(pack: &VisionPack) -> Value {
         "assets": [weights, mmproj], "bytes": missing_bytes, "total_bytes": total_bytes,
         // The fields a pack card needs; none of them is a file name in the
         // primary view.
-        "pack": pack.id, "reads": pack.reads, "presets": pack.presets.iter().map(|p| p.name()).collect::<Vec<_>>(),
+        "pack": pack.id, "reads": pack.reads, "presets": pack.presets.iter().filter(|preset| conrod_core::capabilities::preset_enabled(**preset, settings)).map(|p| p.name()).collect::<Vec<_>>(),
         "licence": pack.licence, "source": pack.source, "version": pack.version,
         "published": pack.published, "vramBytes": models::pack_vram(pack),
         "size": size,
@@ -385,12 +414,12 @@ pub fn pack_row(pack: &VisionPack) -> Value {
 
 /// Every published reader pack a photographer may choose. The stock model is
 /// deliberately absent: it is the safety net, not a reader.
-pub fn pack_rows() -> Value {
+pub fn pack_rows(settings: &Settings) -> Value {
     Value::Array(
         packs::PACKS
             .iter()
             .filter(|pack| pack.published && !pack.is_stock())
-            .map(pack_row)
+            .map(|pack| pack_row(pack, settings))
             .collect(),
     )
 }
@@ -399,12 +428,12 @@ pub fn pack_rows() -> Value {
 /// Unpublished entries carry `published: false` and the "Not trained yet"
 /// detail, so the card can show them without offering a download. The stock
 /// model stays out: it is the fallback, not a reader.
-pub fn pack_catalogue() -> Value {
+pub fn pack_catalogue(settings: &Settings) -> Value {
     Value::Array(
         packs::PACKS
             .iter()
             .filter(|pack| !pack.is_stock())
-            .map(pack_row)
+            .map(|pack| pack_row(pack, settings))
             .collect(),
     )
 }
@@ -780,6 +809,7 @@ mod tests {
     // (`cargo test -p conrod-engine --lib setup::tests -- --test-threads=1`,
     // the main pass skips `setup::tests`). HOME_LOCK serialises them against
     // the decider row test, which moves the same variables.
+    use crate::testkit::PinBestSize;
     use crate::HOME_LOCK;
 
     struct Home {
@@ -1035,23 +1065,53 @@ mod tests {
     fn reader_pack_rows_and_progress_ids_use_the_pack_and_hide_stock() {
         let _guard = HOME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let home = Home::new("pack-rows");
-        let rows = pack_rows();
+        let _best_size = PinBestSize::new();
+        let rows = pack_rows(&Settings::default());
         let list = rows.as_array().unwrap();
         assert_eq!(list.len(), 1, "only the vehicles reader is published");
         let row = &list[0];
         assert_eq!(row["id"], "pack:vehicles");
         assert_eq!(row["name"], "Cars and bikes");
         assert_eq!(row["pack"], "vehicles");
+        assert_eq!(
+            row["presets"].as_array().unwrap().len(),
+            13,
+            "only the offered shoot types are listed"
+        );
         assert_eq!(row["downloaded"], false);
         assert_eq!(row["available"], true);
         assert_eq!(row["vramBytes"], 35u64 * (1 << 30) / 10);
         // No stock row: it is the safety net, not a reader.
         assert!(list.iter().all(|row| row["pack"] != "stock"));
         std::fs::write(home.dir.join("models").join(models::SPOTTER), b"x").unwrap();
-        assert_eq!(pack_rows()[0]["downloaded"], false, "both files are needed");
+        assert_eq!(
+            pack_rows(&Settings::default())[0]["downloaded"],
+            false,
+            "both files are needed"
+        );
         std::fs::write(home.dir.join("models").join(models::SPOTTER_MMPROJ), b"x").unwrap();
-        assert_eq!(pack_rows()[0]["downloaded"], true);
-        assert_eq!(pack_rows()[0]["detail"], "On this PC.");
+        assert_eq!(pack_rows(&Settings::default())[0]["downloaded"], true);
+        assert_eq!(pack_rows(&Settings::default())[0]["detail"], "On this PC.");
+        // An unpublished pack lists nothing until an override re-enables one
+        // of its types.
+        let catalogue = pack_catalogue(&Settings::default());
+        let people = catalogue
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["pack"] == "people")
+            .unwrap();
+        assert_eq!(people["presets"], json!([]));
+        let mut weddings_on = Settings::default();
+        weddings_on.preset_overrides.insert("wedding".into(), true);
+        let catalogue = pack_catalogue(&weddings_on);
+        let people = catalogue
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["pack"] == "people")
+            .unwrap();
+        assert_eq!(people["presets"], json!(["wedding"]));
         // Progress is keyed by the pack, and the stock pair keeps the old row.
         assert_eq!(row_id_for(models::SPOTTER), "pack:vehicles");
         assert_eq!(row_id_for(models::SPOTTER_MMPROJ), "pack:vehicles");
@@ -1096,9 +1156,55 @@ mod tests {
     }
 
     #[test]
+    fn the_motorsport_row_is_ready_only_when_its_two_local_files_exist() {
+        let _guard = HOME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let home = Home::new("motorsport-row");
+        let row = |id: &str| {
+            rows()
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["id"] == id)
+                .cloned()
+                .unwrap_or(Value::Null)
+        };
+        // The heads are trained here, not published, so there is no manifest
+        // entry to trust: the row has to read the disk.
+        assert_eq!(row("vehicle-classifier-race")["ready"], false);
+        assert_eq!(
+            row("vehicle-classifier-race")["available"],
+            false,
+            "a head trained on this PC has no download to offer"
+        );
+        assert_eq!(row("vehicle-classifier")["ready"], false);
+        std::fs::write(
+            home.dir.join("models").join(models::VEHICLE_RACE_TOWER),
+            b"x",
+        )
+        .unwrap();
+        assert_eq!(
+            row("vehicle-classifier-race")["ready"],
+            false,
+            "the tower alone is not the pair"
+        );
+        std::fs::write(
+            home.dir.join("models").join(models::VEHICLE_RACE_HEAD),
+            b"x",
+        )
+        .unwrap();
+        assert_eq!(row("vehicle-classifier-race")["ready"], true);
+        assert_eq!(
+            row("vehicle-classifier")["ready"],
+            false,
+            "the road head is a separate row"
+        );
+    }
+
+    #[test]
     fn a_pack_id_expands_to_its_two_files_and_the_runtime_only_once() {
         let _guard = HOME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let _home = Home::new("expand");
+        let _best_size = PinBestSize::new();
         let (ids, row) = expand_ids(vec!["pack:vehicles".into()]);
         assert_eq!(row.as_deref(), Some("pack:vehicles"));
         assert_eq!(ids[0], models::SPOTTER);

@@ -60,9 +60,11 @@ fn hsv(r: u8, g: u8, b: u8) -> (f64, f64, f64) {
 fn quantise<const N: usize>(counts: [f64; N]) -> [u8; N] {
     let total: f64 = counts.iter().sum();
     let mut out = [0u8; N];
-    if total > 0.0 {
+    if total.is_finite() && total > 0.0 {
         for (o, c) in out.iter_mut().zip(counts) {
-            *o = (c / total * 255.0).round() as u8;
+            if c.is_finite() {
+                *o = (c / total * 255.0).round() as u8;
+            }
         }
     }
     out
@@ -101,6 +103,9 @@ pub fn scene(image: &Rgb) -> [u8; LOOK_SCENE_BINS] {
 /// (fractions of the frame), plus how much of it is dark, mid or light and
 /// colourless. `None` when the box holds no pixel.
 pub fn subject(image: &Rgb, bbox: [f64; 4]) -> Option<[u8; LOOK_SUBJECT_BINS]> {
+    if image.width == 0 || image.height == 0 || !bbox.iter().all(|v| v.is_finite()) {
+        return None;
+    }
     let (w, h) = (image.width as f64, image.height as f64);
     let (cx, cy) = ((bbox[0] + bbox[2]) / 2.0, (bbox[1] + bbox[3]) / 2.0);
     let (bw, bh) = ((bbox[2] - bbox[0]).abs(), (bbox[3] - bbox[1]).abs());
@@ -149,12 +154,19 @@ pub struct Stored {
 
 /// A box as the 16-bit fractions it is stored under.
 pub fn quantise_box(bbox: [f64; 4]) -> [u16; 4] {
-    bbox.map(|v| (v.clamp(0.0, 1.0) * 65535.0).round() as u16)
+    bbox.map(|v| {
+        if v.is_finite() {
+            (v.clamp(0.0, 1.0) * 65535.0).round() as u16
+        } else {
+            0
+        }
+    })
 }
 
 /// Measure one thumbnail. `bbox` is the main subject's box as fractions of the
 /// frame, when the frame has one.
 pub fn measure(image: &Rgb, bbox: Option<[f64; 4]>) -> Stored {
+    let bbox = bbox.filter(|b| b.iter().all(|v| v.is_finite()));
     Stored {
         bbox: bbox.map(quantise_box),
         scene: scene(image),

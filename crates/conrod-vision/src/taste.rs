@@ -92,12 +92,19 @@ impl Head {
         if std.iter().any(|s| !s.is_finite() || *s <= 0.0) {
             return Err("taste head has a zero spread".into());
         }
+        if mean.iter().any(|m| !m.is_finite()) || weights.iter().any(|w| !w.is_finite()) {
+            return Err("taste head has non-finite weights".into());
+        }
+        let bias = doc["bias"].as_f64().unwrap_or(0.0) as f32;
+        if !bias.is_finite() {
+            return Err("taste head has non-finite bias".into());
+        }
         Ok(Head {
             feature_order,
             mean,
             std,
             weights,
-            bias: doc["bias"].as_f64().unwrap_or(0.0) as f32,
+            bias,
         })
     }
 
@@ -126,7 +133,11 @@ impl Head {
             }
             z += self.weights[i] * ((raw - self.mean[i]) / self.std[i]);
         }
-        Some(1.0 / (1.0 + (-z).exp()))
+        if !z.is_finite() {
+            return None;
+        }
+        let prob = 1.0 / (1.0 + (-z).exp());
+        prob.is_finite().then_some(prob)
     }
 }
 
@@ -219,19 +230,7 @@ impl TasteModel {
             .session
             .run(ort::inputs![tensor])
             .map_err(|e| e.to_string())?;
-        let (shape, raw) = outputs[0]
-            .try_extract_tensor::<f32>()
-            .map_err(|e| e.to_string())?;
-        let vector: &[f32] = if shape.len() == 3 {
-            &raw[..shape[2] as usize]
-        } else {
-            raw
-        };
-        let norm = vector.iter().map(|v| v * v).sum::<f32>().sqrt();
-        if norm <= 0.0 {
-            return Err("zero-norm embedding".into());
-        }
-        Ok(vector.iter().map(|v| v / norm).collect())
+        crate::similarity::extract_cls_embedding(&outputs)
     }
 }
 

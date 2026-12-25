@@ -11,16 +11,54 @@ use conrod_io::settings::Settings as IoSettings;
 use conrod_io::vlm::{self, VehicleDescription, VlmClient};
 use conrod_vision::imageops::Rgb;
 use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use crate::commands::{BenchItem, BenchRunArgs, BenchTruth};
+use crate::commands::{BenchItem, BenchPickArgs, BenchRunArgs, BenchTruth};
 
-pub fn pick(d: &Desktop) -> Result<Value> {
-    let picks = conrod_store::bench_pick(&lock(&d.reader)).map_err(err)?;
-    Ok(json!(picks
-        .into_iter()
-        .map(|(image_id, path, thumb, sharp)| json!({"imageId": image_id, "path": path, "thumb": thumb, "sharp": sharp}))
-        .collect::<Vec<_>>()))
+pub fn pick(d: &Desktop, args: &BenchPickArgs) -> Result<Value> {
+    let mut picks = conrod_store::bench_pick(&lock(&d.reader)).map_err(err)?;
+    picks.retain(|pick| !args.without.contains(&pick.image));
+    let mut items = Vec::new();
+    // A few at a time: a close-up that is not there yet is cut from the whole
+    // photo.
+    for some in picks.chunks(args.count.clamp(1, 3)) {
+        if items.len() >= args.count {
+            break;
+        }
+        let close_ups: Vec<Option<PathBuf>> = std::thread::scope(|scope| {
+            let cuts: Vec<_> = some
+                .iter()
+                .map(|pick| scope.spawn(|| close_up(d, pick)))
+                .collect();
+            cuts.into_iter()
+                .map(|cut| cut.join().ok().flatten())
+                .collect()
+        });
+        items.extend(some.iter().zip(close_ups).filter_map(|(pick, close_up)| {
+            Some(json!({"imageId": pick.image, "path": pick.path, "thumb": close_up?, "sharp": true}))
+        }));
+    }
+    items.truncate(args.count);
+    Ok(json!(items))
+}
+
+/// The car the models are shown, as a file, or nothing when the photo cannot be
+/// opened now. The naming step has left one for the photos it has read. Another
+/// is not recorded on the car, and goes with the next cleaning of the cache.
+fn close_up(d: &Desktop, pick: &conrod_store::BenchPick) -> Option<PathBuf> {
+    if !Path::new(&pick.path).is_file() {
+        return None;
+    }
+    let saved = pick.close_up.as_ref().map(PathBuf::from);
+    if let Some(saved) = saved.filter(|path| path.is_file()) {
+        return Some(saved);
+    }
+    let path = d.root.join(format!("cache/native/crop-{}.jpg", pick.car));
+    if !path.is_file() {
+        crate::desktop::save_jpeg(&load(d, &pick.path).ok()?, &path).ok()?;
+    }
+    Some(path)
 }
 
 /// `describe_image` comes from the webview with a path it chose, so it may only
@@ -403,6 +441,44 @@ mod tests {
             rows.iter().map(|r| r.model.as_str()).collect::<Vec<_>>(),
             vec!["fast-perfect", "slow-perfect", "worse"]
         );
+    }
+
+    /// An album whose sharp photos all have the highest score is picked from
+    /// like any other, and each photo comes with the car the models are shown.
+    #[test]
+    fn photos_that_share_the_best_score_are_picked_with_their_car() {
+        let lib = crate::testkit::Lib::new("bench-pick");
+        let grey = Rgb::new(60, 40, vec![90; 60 * 40 * 3]);
+        for name in ["0.jpg", "1.jpg", "2.jpg", "3.jpg", "4.jpg", "crowd.jpg"] {
+            crate::desktop::save_jpeg(&grey, &lib.root.join(name)).unwrap();
+            let region = if name == "crowd.jpg" {
+                "person"
+            } else {
+                "vehicle"
+            };
+            lib.detection(lib.frame(name, None), region, 1.0);
+        }
+        lib.detection(lib.frame("drive-away.jpg", None), "vehicle", 1.0);
+        lib.sql("UPDATE images SET width=60, height=40", []);
+        lib.sql("UPDATE detections SET x1=10, y1=10, x2=50, y2=30", []);
+        let some = |count, without: &[i64]| {
+            let without = without.to_vec();
+            let picks = pick(lib.d(), &BenchPickArgs { count, without }).unwrap();
+            picks.as_array().unwrap().clone()
+        };
+        let picks = some(10, &[]);
+        assert_eq!(picks.len(), 5);
+        for photo in &picks {
+            assert!(Path::new(photo["thumb"].as_str().unwrap()).is_file());
+        }
+
+        let shown: Vec<i64> = picks[..4]
+            .iter()
+            .map(|p| p["imageId"].as_i64().unwrap())
+            .collect();
+        let other = some(1, &shown);
+        assert_eq!(other.len(), 1);
+        assert_eq!(other[0]["imageId"], picks[4]["imageId"]);
     }
 
     #[test]

@@ -1,0 +1,849 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// The Settings page: a 240 px section list with a search box on the left, one
+// column of setting cards on the right, and a save bar along the bottom. React
+// has it as a full page (Settings.tsx), not a sheet, so it keeps its own nav.
+// `src/screens/settings.rs` fills the models from the engine's settings map and
+// answers every action; the defaults here keep the page whole before it runs.
+
+import { Theme } from "../../theme.slint";
+import { AppState, Keys, Programs } from "../../globals.slint";
+import { AiSettingsCardView } from "ai.slint";
+import { FormHeading, TabRow } from "tab-rows.slint";
+import { MaintenanceState } from "maintenance.slint";
+import { AboutState, AboutTab, LanguageCard } from "about.slint";
+import { AdvancedState, AdvancedTab, DisplayCard } from "advanced.slint";
+import { LightroomPluginCard } from "../lightroom.slint";
+import {
+    Button, ButtonKind, ConfirmSheet, Icon, IconButton, Segmented, Select,
+    Switch, TextField, NumberField, ScrollPane, TipArea,
+} from "../../controls.slint";
+
+/// One entry of the section list.
+export struct SettingsNavRow {
+    id: string,
+    label: string,
+    hint: string,
+    /// Unsaved changes in this section's settings.
+    dirty: int,
+    selected: bool,
+}
+
+/// One field of a card: a label, its help, and the control the kind picks.
+export struct SettingsRowData {
+    key: string,
+    label: string,
+    hint: string,
+    /// The first row of a card has no rule above it.
+    first: bool,
+    has-changes: bool,
+    album: bool,
+    /// "toggle", "number", "text", "segmented", "colour", "profile" or "page".
+    kind: string,
+    text: string,
+    number: float,
+    /// Digits after the point for a number, what it may be, and how far an
+    /// arrow key moves it.
+    decimals: int,
+    least: float,
+    most: float,
+    step: float,
+    checked: bool,
+    unit: string,
+    options: [string],
+    labels: [string],
+    /// A profile's current option.
+    index: int,
+}
+
+/// One card of related settings, or one folded advanced group.
+export struct SettingsCardData {
+    id: string,
+    title: string,
+    hint: string,
+    advanced: bool,
+    opened: bool,
+    has-changes: bool,
+    dirty: int,
+    rows: [SettingsRowData],
+}
+
+/// One column of the wide page's card grid.
+export struct SettingsCardCol {
+    cards: [SettingsCardData],
+}
+
+/// The page's data and actions.
+export global SettingsState {
+    in-out property <[SettingsNavRow]> nav: [
+        { id: "general", label: @tr("General"), hint: @tr("Display, new albums and desktop"), dirty: 0, selected: true },
+        { id: "culling", label: @tr("Culling"), hint: @tr("What counts as a keeper"), dirty: 0, selected: false },
+        { id: "photo-reading", label: @tr("AI models"), hint: @tr("What reads your photos, and what it reads"), dirty: 0, selected: false },
+        { id: "files", label: @tr("Files and metadata"), hint: @tr("What is written into your files, and when"), dirty: 0, selected: false },
+        { id: "lightroom", label: @tr("External"), hint: @tr("Greycard and other photo programs"), dirty: 0, selected: false },
+        { id: "advanced", label: @tr("Advanced"), hint: @tr("Reading order, maintenance and developer options"), dirty: 0, selected: false },
+        { id: "about", label: @tr("About Conrod"), hint: @tr("Updates, this library and album overrides"), dirty: 0, selected: false },
+    ];
+    in-out property <[SettingsCardData]> cards;
+    /// The same cards dealt into 2 balanced masonry columns for a wide page.
+    in-out property <[SettingsCardCol]> card-cols2;
+    in-out property <string> active: "general";
+    in-out property <string> query: "";
+    in-out property <bool> searching: false;
+    /// The content head: the section's name, or "Settings" while searching.
+    in-out property <string> heading: @tr("General");
+    /// A line under the name, where there is something to say.
+    in-out property <string> lede;
+    /// The search results' own header, and the hint when nothing matches.
+    in-out property <string> search-title: "";
+    in-out property <bool> search-empty: false;
+    /// The save bar: "1 unsaved change" or "All changes saved", and where.
+    in-out property <string> save-words: @tr("All changes saved");
+    in-out property <string> save-where: "";
+    in-out property <bool> dirty: false;
+    in-out property <int> changed-count: 0;
+    /// The dev banner (only drawn when this is the --dev instance).
+    in-out property <string> dev-home: "";
+
+    /// A section was clicked.
+    callback pick(string);
+    /// A key on the section list: "down", "up", "home" or "end".
+    callback nav-key(string);
+    /// The search box: these words.
+    callback search-asked(string);
+    callback clear-search();
+    /// A field was typed in, a switch pressed or a choice made: the draft
+    /// changes, and the page follows it in place.
+    callback edited(string, string);
+    callback numbered(string, float);
+    callback toggled(string, bool);
+    callback selected(string, string);
+    /// A whole list value (the identify stage order) was reordered.
+    callback ordered(string, [string]);
+    /// A value another view edited (the AI card): its key and its JSON text,
+    /// merged into the draft like any other edit, so the save bar counts it.
+    callback value-set(string, string);
+    /// An advanced group's summary was clicked.
+    callback folded(string);
+    callback save();
+    callback discard();
+    /// The dev banner's "Open data folder".
+    callback open-data-folder();
+    /// A row that is a way to another page, by its key.
+    callback open-page(string);
+
+    /// The page's own functions, for a test with no hands: set the search
+    /// words, or open a section, exactly as typing and a click would.
+    public function find-a-setting(words: string) {
+        root.query = words;
+        root.search-asked(words);
+    }
+    public function pick-section(id: string) {
+        root.pick(id);
+    }
+    public function fold-section(id: string) {
+        root.folded(id);
+    }
+}
+
+// ── the section list ────────────────────────────────────────────────
+
+component NavTab inherits Rectangle {
+    in property <SettingsNavRow> data;
+    callback picked(string);
+    callback focused();
+    in property <bool> keyboard-focus;
+    height: 36px;
+    border-width: root.keyboard-focus && root.data.selected ? 2px : 0px;
+    border-color: Theme.focus-ring;
+    border-radius: Theme.radius-sm;
+    background: root.data.selected ? Theme.raised
+        : ta.has-hover ? Theme.hover : transparent;
+    accessible-role: tab;
+    accessible-label: root.data.label;
+    accessible-checkable: true;
+    accessible-checked: root.data.selected;
+    accessible-action-default => { root.picked(root.data.id); }
+    Text {
+        accessible-role: none;
+        x: Theme.space-3;
+        width: max(0px, parent.width - 2 * Theme.space-3 - (root.data.dirty > 0 ? 14px : 0px));
+        height: 100%;
+        text: root.data.label;
+        color: root.data.selected ? Theme.text : Theme.text-secondary;
+        font-size: Theme.font-sm;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    if root.data.selected: Rectangle {
+        x: 4px;
+        y: 10px;
+        width: 2px;
+        height: 16px;
+        background: Theme.accent;
+    }
+    if root.data.dirty > 0: Rectangle {
+        accessible-role: none;
+        x: parent.width - Theme.space-3 - 6px;
+        y: (parent.height - self.height) / 2;
+        width: 6px;
+        height: 6px;
+        border-radius: 3px;
+        background: Theme.accent;
+    }
+    ta := TipArea {
+        words: root.data.hint;
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            root.focused();
+            root.picked(root.data.id);
+        }
+    }
+}
+
+component SettingsNav inherits Rectangle {
+    background: Theme.canvas;
+    Rectangle {
+        x: parent.width - 1px;
+        width: 1px;
+        height: parent.height;
+        background: Theme.border;
+    }
+    VerticalLayout {
+        padding: Theme.space-3;
+        spacing: Theme.space-3;
+        // The find box, with its clear button over the field's right edge.
+        search-box := Rectangle {
+            height: Theme.control-height;
+            field := TextField {
+                width: 100%;
+                text <=> SettingsState.query;
+                placeholder-text: @tr("Find a setting…");
+                label: @tr("Find a setting");
+                edited(words) => { SettingsState.search-asked(words); }
+            }
+            if SettingsState.query != "": IconButton {
+                x: parent.width - self.width - 1px;
+                y: (parent.height - self.height) / 2;
+                width: Theme.control-height - 4px;
+                height: Theme.control-height - 4px;
+                icon: @image-url("../../icons/x.svg");
+                label: @tr("Clear the search");
+                clicked => { SettingsState.clear-search(); }
+            }
+        }
+        // The tablist: Up/Down wrap, Home/End jump, as React's onTabKey does.
+        list-fs := FocusScope {
+            focus-on-click: false;
+            key-pressed(e) => {
+                let plain = !e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta;
+                if (!plain) { return reject; }
+                if (e.text == Key.DownArrow) { SettingsState.nav-key("down"); return accept; }
+                if (e.text == Key.UpArrow) { SettingsState.nav-key("up"); return accept; }
+                if (e.text == Key.Home) { SettingsState.nav-key("home"); return accept; }
+                if (e.text == Key.End) { SettingsState.nav-key("end"); return accept; }
+                return reject;
+            }
+            tabs := VerticalLayout {
+                spacing: 2px;
+                for entry in SettingsState.nav: NavTab {
+                    data: entry;
+                    keyboard-focus: list-fs.has-focus && Keys.rings;
+                    picked(id) => { SettingsState.pick(id); }
+                    focused => { list-fs.focus(); }
+                }
+            }
+        }
+    }
+}
+
+// ── setting rows ────────────────────────────────────────────────────
+
+/// One setting: its words, and the control its kind picks.
+component SettingRow inherits TabRow {
+    in property <SettingsRowData> data;
+    callback edited(string, string);
+    callback numbered(string, float);
+    callback toggled(string, bool);
+    callback selected(string, string);
+    label: root.data.label;
+    hint: root.data.hint;
+    first: root.data.first;
+    unsaved: root.data.has-changes;
+    badge: root.data.album ? @tr("per album") : "";
+    badge-tip: @tr("Each album can override this");
+
+    if root.data.kind == "toggle": Switch {
+        label: root.data.label;
+        checked: root.data.checked;
+        follows: true;
+        toggled => { root.toggled(root.data.key, !root.data.checked); }
+    }
+
+    if root.data.kind == "number": NumberField {
+        width: 128px;
+        value: root.data.number;
+        minimum: root.data.least;
+        maximum: root.data.most;
+        step: root.data.step;
+        big-step: 10 * root.data.step;
+        decimals: root.data.decimals;
+        suffix: root.data.unit;
+        label: root.data.label;
+        changed(value) => { root.numbered(root.data.key, value); }
+    }
+
+    if root.data.kind == "text": TextField {
+        width: 280px;
+        given: root.data.text;
+        label: root.data.label;
+        edited(words) => { root.edited(root.data.key, words); }
+    }
+
+    if root.data.kind == "segmented" || root.data.kind == "colour": Segmented {
+        options: root.data.options;
+        labels: root.data.labels;
+        current: root.data.text;
+        label: root.data.label;
+        // The colour labels, as the setting lists them.
+        dots: root.data.kind == "colour" ? [transparent, Theme.label-red, Theme.label-yellow,
+            Theme.label-green, Theme.label-blue, Theme.label-purple] : [];
+        selected(option) => { root.selected(root.data.key, option); }
+    }
+
+    if root.data.kind == "page": Button {
+        text: @tr("Open");
+        label: @tr("Open {}", root.data.label);
+        clicked => { SettingsState.open-page(root.data.key); }
+    }
+
+    if root.data.kind == "profile": Select {
+        width: 280px;
+        options: root.data.options;
+        labels: root.data.labels;
+        current: root.data.index;
+        label: root.data.label;
+        picked(index) => { root.selected(root.data.key, root.data.options[index]); }
+    }
+}
+
+// ── cards ──────────────────────────────────────────────────────────
+
+component SettingsCard inherits Rectangle {
+    in property <SettingsCardData> data;
+    /// A last row that sets nothing: how things stand on this computer, and
+    /// what can be done about it.
+    in property <string> foot-label;
+    in property <string> foot;
+    in property <string> foot-action;
+    callback foot-pressed();
+    callback folded(string);
+    callback edited(string, string);
+    callback numbered(string, float);
+    callback toggled(string, bool);
+    callback selected(string, string);
+
+    width: 100%;
+    background: root.data.advanced
+        ? Theme.surface.mix(transparent, 0.55) : Theme.surface;
+    border-radius: Theme.radius-lg;
+    border-width: 1px;
+    border-color: Theme.border;
+    clip: true;
+    preferred-height: body.preferred-height;
+    min-height: body.preferred-height;
+    max-height: body.preferred-height;
+
+    body := VerticalLayout {
+        height: self.preferred-height;
+        spacing: 0px;
+        padding-left: root.data.advanced ? 0px : Theme.space-5;
+        padding-right: root.data.advanced ? 0px : Theme.space-5;
+        padding-top: root.data.advanced ? 0px : Theme.space-4;
+        padding-bottom: root.data.advanced ? (root.data.opened ? Theme.space-2 : 0px) : Theme.space-2;
+
+        // The head: a plain section title and hint, or a fold's summary.
+        if !root.data.advanced: FormHeading {
+            title: root.data.title;
+            hint: root.data.hint;
+            room: root.width - 2 * Theme.space-5;
+        }
+
+        if root.data.advanced: Rectangle {
+            width: 100%;
+            height: summary.preferred-height;
+            border-radius: Theme.radius-lg;
+            border-width: fold-keys.has-focus && Keys.rings ? 2px : 0px;
+            border-color: Theme.focus-ring;
+            background: fold-ta.has-hover ? Theme.hover : transparent;
+            fold-keys := FocusScope {
+                key-pressed(e) => {
+                    if (e.text == " " || e.text == Key.Return) {
+                        root.folded(root.data.id);
+                        return accept;
+                    }
+                    return reject;
+                }
+            }
+            accessible-role: button;
+            accessible-label: root.data.title;
+            accessible-expandable: true;
+            accessible-expanded: root.data.opened;
+            accessible-action-default => { root.folded(root.data.id); }
+            summary := HorizontalLayout {
+                padding-left: Theme.space-5;
+                padding-right: Theme.space-5;
+                padding-top: 14px;
+                padding-bottom: 14px;
+                spacing: Theme.space-2;
+                cross-axis-alignment: center;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 2px;
+                    Text {
+                        text: root.data.title;
+                        color: root.data.opened ? Theme.text : Theme.text-secondary;
+                        font-size: Theme.font-md;
+                        font-weight: Theme.weight-medium;
+                    }
+                    if root.data.hint != "": Text {
+                        text: root.data.hint;
+                        color: Theme.text-muted;
+                        font-size: Theme.font-xs;
+                        wrap: word-wrap;
+                    }
+                }
+                if root.data.dirty > 0: Rectangle {
+                    accessible-role: none;
+                    width: 6px;
+                    height: 6px;
+                    border-radius: 3px;
+                    background: Theme.accent;
+                }
+                Icon {
+                    source: root.data.opened ? @image-url("../../icons/chevron-down.svg") : @image-url("../../icons/chevron-right.svg");
+                    tint: Theme.text-secondary;
+                }
+            }
+            fold-ta := TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => { fold-keys.focus(); root.folded(root.data.id); }
+            }
+        }
+
+        // A folded group's rows take no room: they still measured their
+        // height into the card while merely invisible, leaving an empty
+        // card as tall as its unfolded self.
+        for row in root.data.rows: Rectangle {
+            height: (!root.data.advanced || root.data.opened) ? row-slot.preferred-height : 0px;
+            clip: true;
+            row-slot := SettingRow {
+                x: root.data.advanced ? Theme.space-5 : 0px;
+                width: root.data.advanced ? parent.width - 2 * Theme.space-5 : parent.width;
+                data: row;
+                edited(key, words) => { root.edited(key, words); }
+                numbered(key, value) => { root.numbered(key, value); }
+                toggled(key, on) => { root.toggled(key, on); }
+                selected(key, option) => { root.selected(key, option); }
+            }
+        }
+        if root.foot != "": TabRow {
+            first: root.data.rows.length == 0;
+            label: root.foot-label;
+            hint: root.foot;
+            if root.foot-action != "": Button {
+                text: root.foot-action;
+                clicked => { root.foot-pressed(); }
+            }
+        }
+    }
+}
+
+/// A card wired to the page's state.
+component BoundCard inherits SettingsCard {
+    folded(id) => { SettingsState.folded(id); }
+    edited(key, words) => { SettingsState.edited(key, words); }
+    numbered(key, value) => { SettingsState.numbered(key, value); }
+    toggled(key, on) => { SettingsState.toggled(key, on); }
+    selected(key, option) => { SettingsState.selected(key, option); }
+}
+
+/// Greycard's card says what of it this computer has.
+component GreycardCard inherits BoundCard {
+    foot-label: @tr("On this computer");
+    foot: Programs.greycard-line;
+    foot-action: Programs.greycard-found || Programs.greycard-line == @tr("Checking…") ? "" : @tr("Get Greycard");
+    foot-pressed => { Programs.get-greycard(); }
+}
+
+/// One card of the External tab.
+component ExternalCard inherits VerticalLayout {
+    in property <SettingsCardData> data;
+    if root.data.id == "greycard": GreycardCard { data: root.data; }
+    if root.data.id != "greycard": BoundCard { data: root.data; }
+}
+
+// ── save bar and dev banner ─────────────────────────────────────────
+
+component SaveBar inherits Rectangle {
+    in property <length> rail;
+    in property <length> measure;
+    height: 52px;
+    background: Theme.canvas;
+    Rectangle {
+        y: 0;
+        width: parent.width;
+        height: 1px;
+        background: Theme.border;
+    }
+    HorizontalLayout {
+        // At minimum width the status and both buttons need the whole bar.
+        x: root.measure < 520px ? Theme.space-5 : root.rail + Theme.space-5;
+        width: root.measure < 520px ? root.width - 2 * Theme.space-5 : root.measure;
+        height: root.height;
+        spacing: Theme.space-3;
+        cross-axis-alignment: center;
+        Rectangle {
+            width: 7px;
+            height: 7px;
+            border-radius: 4px;
+            background: SettingsState.dirty ? Theme.accent : Theme.border-strong;
+        }
+        Text {
+            text: SettingsState.save-words;
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            font-weight: SettingsState.dirty ? Theme.weight-medium : Theme.weight-regular;
+            vertical-alignment: center;
+        }
+        if SettingsState.save-where != "": Text {
+            text: SettingsState.save-where;
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        // The spacer is unconditional (L70final settings M1): with the
+        // "in …" words present the buttons still belong at the bar's
+        // right edge, not packed after the status text.
+        Rectangle { horizontal-stretch: 1; }
+        Button {
+            text: @tr("Discard");
+            kind: ButtonKind.ghost;
+            enabled: SettingsState.dirty;
+            clicked => { SettingsState.discard(); }
+        }
+        Button {
+            text: @tr("Save changes");
+            kind: ButtonKind.primary;
+            // Greyed out until the draft differs from what is saved
+            // (L74b): with nothing to save the button takes no hand, and
+            // the kit draws a disabled primary as a grey fill.
+            enabled: SettingsState.dirty;
+            min-width: 132px;
+            clicked => { SettingsState.save(); }
+        }
+    }
+}
+
+component DevBanner inherits Rectangle {
+    height: banner.preferred-height + 2 * Theme.space-3;
+    border-radius: Theme.radius-md;
+    background: Theme.accent.mix(Theme.surface, 0.1);
+    border-width: 1px;
+    border-color: Theme.accent.mix(transparent, 0.35);
+    banner := HorizontalLayout {
+        x: Theme.space-3;
+        y: Theme.space-3;
+        width: parent.width - 2 * Theme.space-3;
+        spacing: Theme.space-3;
+        alignment: center;
+        Text {
+            text: "DEV";
+            color: Theme.accent;
+            font-size: Theme.font-xs;
+            font-weight: Theme.weight-medium;
+            vertical-alignment: center;
+        }
+        Text {
+            text: @tr("Development instance: albums, settings and cache live in");
+            color: Theme.text-secondary;
+            font-size: Theme.font-xs;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Text {
+            text: SettingsState.dev-home;
+            color: Theme.accent-text;
+            font-size: Theme.font-xs;
+            font-family: Theme.font-mono;
+            vertical-alignment: center;
+        }
+        Text {
+            text: @tr(". Your production library (");
+            color: Theme.text-secondary;
+            font-size: Theme.font-xs;
+            vertical-alignment: center;
+        }
+        Text {
+            text: "~/.conrod";
+            color: Theme.accent-text;
+            font-size: Theme.font-xs;
+            font-family: Theme.font-mono;
+            vertical-alignment: center;
+        }
+        Text {
+            text: @tr(") is untouched.");
+            color: Theme.text-secondary;
+            font-size: Theme.font-xs;
+            vertical-alignment: center;
+        }
+        Rectangle { horizontal-stretch: 1; }
+        Button {
+            text: @tr("Open data folder");
+            kind: ButtonKind.ghost;
+            clicked => { SettingsState.open-data-folder(); }
+        }
+    }
+}
+
+// ── the page ───────────────────────────────────────────────────────
+
+export component SettingsPage inherits Rectangle {
+    /// The window's width (the shell passes `Shell.window-width`): a narrow
+    /// one gets a narrow section list.
+    in property <length> window-width: 1440px;
+    width: 100%;
+    height: 100%;
+    background: Theme.canvas;
+
+    // A tab or search change opens its column at the top, as React's does:
+    // the pane's offset resets rather than carrying the last tab's place.
+    property <string> active-tab <=> SettingsState.active;
+    property <bool> searching <=> SettingsState.searching;
+    changed active-tab => { pane.content-y = 0px; pane.content-x = 0px; }
+    changed searching => { pane.content-y = 0px; pane.content-x = 0px; }
+
+    // The card grid. Capped at 2 balanced masonry columns so wide monitors stay
+    // clean and readable instead of scattering into 3-4 skinny columns. The
+    // save bar follows the grid's own width.
+    property <length> margin: Theme.space-5;
+    property <length> gutter: pane.visible-width >= 2400px ? Theme.space-5 : Theme.space-4;
+    property <length> avail: max(0px, pane.visible-width - 2 * root.margin);
+    property <int> fit: root.avail >= 2 * 560px + root.gutter ? 2 : 1;
+    // How many columns the tab has to place, so a page of one card does not
+    // leave an empty column and the save bar follows what is shown.
+    property <int> pieces: SettingsState.searching ? min(2, SettingsState.cards.length)
+        : (SettingsState.active == "general" || SettingsState.active == "culling"
+            || SettingsState.active == "files" || SettingsState.active == "lightroom"
+            || SettingsState.active == "advanced" || SettingsState.active == "about"
+            || SettingsState.active == "photo-reading") ? 2 : 1;
+    property <int> cols: max(1, min(root.fit, root.pieces));
+    property <length> col-cap: root.cols == 1 ? 860px : 720px;
+    property <length> col-w: min(root.col-cap, (root.avail - (root.cols - 1) * root.gutter) / root.cols);
+    property <bool> generic-cards: (SettingsState.searching
+        || (SettingsState.active != "general" && SettingsState.active != "lightroom"))
+        && SettingsState.cards.length > 0;
+
+    // A layout fills its parent by itself (Slint's default-fill-parent), but
+    // only while nothing else claims its width or height: a binding on them
+    // wins and shrinks the page to its content. So no size bindings here.
+    root-layout := VerticalLayout {
+        spacing: 0px;
+        if AppState.dev: DevBanner { }
+
+        HorizontalLayout {
+            vertical-stretch: 1;
+            // Uncapped, so the row takes the page's spare height instead of
+            // stopping at its content's preferred size; the save bar keeps
+            // its 52 px at the bottom.
+            max-height: 100000px;
+            nav-rail := SettingsNav { width: root.window-width < 1200px ? 184px : 216px; }
+
+            // The one 980 px column of cards, scrolling under its own bar.
+            // The content's size is stated, as the Library wall states its
+            // own: left to the pane's guessing, the column measured taller
+            // than the viewport and opened part-way down, heading lost.
+            pane := ScrollPane {
+                horizontal-stretch: 1;
+                // The cards keep 8 px clear of the bar, whatever its size:
+                // the 24 px margin alone is not enough for the Wide bar.
+                gutter: max(0px, self.band-width + Theme.space-2 - root.margin);
+                content-width: self.visible-width;
+                // The last card rests a full margin above the save bar's
+                // rule instead of being halved by it at the fold (N2).
+                content-height: column.height + 52px + Theme.space-4;
+                column := Rectangle {
+                    x: root.margin;
+                    y: 0px;
+                    width: root.cols * root.col-w + (root.cols - 1) * root.gutter;
+                    height: stack.preferred-height + 2 * Theme.space-5;
+                    background: transparent;
+                    stack := VerticalLayout {
+                        y: Theme.space-5;
+                        width: 100%;
+                        height: self.preferred-height;
+                        alignment: start;
+                        spacing: Theme.space-4;
+
+                        // The head: the section's name, or Settings while searching.
+                        VerticalLayout {
+                            height: self.preferred-height;
+                            alignment: start;
+                            spacing: 4px;
+                            Text {
+                                height: self.preferred-height;
+                                text: SettingsState.heading;
+                                color: Theme.text;
+                                // React's h2: --fs-xl (20 px), weight 500.
+                                font-size: 20px;
+                                font-weight: Theme.weight-medium;
+                            }
+                            if SettingsState.lede != "": Text {
+                                width: column.width;
+                                height: self.preferred-height;
+                                wrap: word-wrap;
+                                text: SettingsState.lede;
+                                color: Theme.text-secondary;
+                                font-size: Theme.font-sm;
+                            }
+                        }
+
+                        // The AI card (L52a/L52b) is another lane's view, hosted where
+                        // the catalogue puts the ai-models section: first in Photo reading.
+                        // The card variant carries no scroll pane of its own (L51a):
+                        // this page scrolls, so the card takes its natural height.
+                        if SettingsState.active == "photo-reading" && !SettingsState.searching: AiSettingsCardView { max-width: 2 * 720px + root.gutter; }
+
+                        if SettingsState.searching: VerticalLayout {
+                            spacing: Theme.space-4;
+                            HorizontalLayout {
+                                spacing: Theme.space-3;
+                                Text {
+                                    text: SettingsState.search-title;
+                                    color: Theme.text-secondary;
+                                    font-size: Theme.font-sm;
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 1;
+                                }
+                                Button {
+                                    text: @tr("Clear search");
+                                    kind: ButtonKind.ghost;
+                                    clicked => { SettingsState.clear-search(); }
+                                }
+                            }
+                            if SettingsState.search-empty: Rectangle {
+                                height: empty-words.preferred-height + 24px + 36px;
+                                empty-words := Text {
+                                    y: 24px;
+                                    width: 100%;
+                                    text: @tr("Try “burst”, “plate”, “strictness” or “tray”.");
+                                    color: Theme.text-muted;
+                                    font-size: Theme.font-sm;
+                                }
+                            }
+                        }
+
+                        // General carries Display, and Language once there is a
+                        // second one to choose, alongside its catalogue cards
+                        // (New albums, Desktop) in a 2-col masonry.
+                        if SettingsState.active == "general" && !SettingsState.searching && root.cols < 2: VerticalLayout {
+                            spacing: Theme.space-4;
+                            DisplayCard { }
+                            if AboutState.language-options.length > 2: LanguageCard { }
+                            for card in SettingsState.cards: BoundCard {
+                                data: card;
+                            }
+                        }
+                        if SettingsState.active == "general" && !SettingsState.searching && root.cols >= 2: HorizontalLayout {
+                            spacing: root.gutter;
+                            alignment: start;
+                            VerticalLayout {
+                                width: root.col-w;
+                                spacing: Theme.space-4;
+                                alignment: start;
+                                DisplayCard { }
+                            }
+                            VerticalLayout {
+                                width: root.col-w;
+                                spacing: Theme.space-4;
+                                alignment: start;
+                                if AboutState.language-options.length > 2: LanguageCard { }
+                                for card in SettingsState.cards: BoundCard {
+                                    data: card;
+                                }
+                            }
+                        }
+
+                        // External pairs Greycard on the left with Lightroom on
+                        // the right: its plug-in where it is on this computer,
+                        // else only the question whether it is used.
+                        if SettingsState.active == "lightroom" && !SettingsState.searching && root.cols < 2: VerticalLayout {
+                            spacing: Theme.space-4;
+                            for card in SettingsState.cards: ExternalCard { data: card; }
+                            if Programs.lightroom-found: LightroomPluginCard { }
+                        }
+                        if SettingsState.active == "lightroom" && !SettingsState.searching && root.cols >= 2: HorizontalLayout {
+                            spacing: root.gutter;
+                            alignment: start;
+                            for card in SettingsState.cards: VerticalLayout {
+                                width: root.col-w;
+                                alignment: start;
+                                ExternalCard { data: card; }
+                            }
+                            if Programs.lightroom-found: VerticalLayout {
+                                width: root.col-w;
+                                alignment: start;
+                                LightroomPluginCard { }
+                            }
+                        }
+
+                        // The non-generic tab bodies (L51b): about and advanced
+                        // (which hosts maintenance) are their own components.
+                        if SettingsState.active == "about" && !SettingsState.searching: AboutTab { cols: root.cols; col-w: root.col-w; gutter: root.gutter; }
+                        if SettingsState.active == "advanced" && !SettingsState.searching: AdvancedTab { cols: root.cols; col-w: root.col-w; gutter: root.gutter; }
+
+                        if root.generic-cards && root.cols < 2: VerticalLayout {
+                            spacing: Theme.space-4;
+                            for card in SettingsState.cards: BoundCard {
+                                data: card;
+                            }
+                        }
+                        if root.generic-cards && root.cols >= 2: HorizontalLayout {
+                            spacing: root.gutter;
+                            alignment: start;
+                            for slot in SettingsState.card-cols2: VerticalLayout {
+                                width: root.col-w;
+                                spacing: Theme.space-4;
+                                alignment: start;
+                                for card in slot.cards: BoundCard {
+                                    data: card;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        SaveBar {
+            rail: nav-rail.width;
+            measure: column.width;
+        }
+    }
+
+    // The Maintenance tab's confirms (clear cache, reset the library) dim the
+    // whole page, as React's modal does. `settings_extra.rs` sets the words.
+    ConfirmSheet {
+        open: MaintenanceState.confirm-open;
+        title: MaintenanceState.confirm-title;
+        text: MaintenanceState.confirm-text;
+        confirm-text: MaintenanceState.confirm-action;
+        danger: MaintenanceState.confirm-danger;
+        answered(go) => { MaintenanceState.confirm-answered(go); }
+        closed => { MaintenanceState.confirm-closed(); }
+    }
+
+    // The Lightroom plug-in's remove confirm is the shell's confirm sheet
+    // (L36a), not this page's: React's `window.confirm` asked the same way.
+}

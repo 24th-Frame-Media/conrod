@@ -161,9 +161,11 @@ pub fn geometry(af: FocusArea, frame: (usize, usize), boxes: &[[f64; 4]]) -> Opt
 }
 
 /// One AF box's edge-blur rating on native luma: the same measure as a
-/// detected subject's whole box. `None` for a box too small to measure or
-/// without edges (a completely blurred or featureless patch has a sigma at the
-/// floor, which is not evidence of focus).
+/// detected subject's box, and the same guard against a sharp margin vouching
+/// for a blurred subject -- the worse of the whole area and its centre 60%.
+/// `None` for a box too small to measure or without edges (a completely blurred
+/// or featureless patch has a sigma at the floor, which is not evidence of
+/// focus).
 pub fn rate_box(grey: &Gray, af: [f64; 4], strictness: &str) -> Option<f64> {
     let (fw, fh) = (grey.width, grey.height);
     let px = |v: f64, edge: usize| (v.max(0.0) as usize).min(edge);
@@ -171,18 +173,18 @@ pub fn rate_box(grey: &Gray, af: [f64; 4], strictness: &str) -> Option<f64> {
     if region[2] <= region[0] + 8 || region[3] <= region[1] + 8 {
         return None;
     }
-    let blur = conrod_vision::edgeblur::measure(grey, Some(region));
-    if blur.flat() {
+    let blur = crate::subject_blur(grey, af, fw.max(fh));
+    if blur.contrast.is_nan()
+        || blur.contrast < conrod_vision::edgeblur::MIN_CONTRAST
+        || blur.worst.is_nan()
+    {
         return None;
     }
-    sharpness::rating_from_blur(
-        blur.sigma_worst_at_reference(fw.max(fh)),
-        sharpness::BlurStrictness::parse(strictness),
-    )
+    sharpness::rating_from_blur(blur.worst, sharpness::BlurStrictness::parse(strictness))
 }
 
 /// The whole rule. `af` is the AF area in the preview's pixels, `boxes` the
-/// detections' person and vehicle boxes (faces and eyes sit inside those).
+/// detections' person and vehicle boxes.
 pub fn decide(grey: &Gray, af: Option<FocusArea>, boxes: &[[f64; 4]], strictness: &str) -> Call {
     let Some(af) = af else {
         return Call::Unused;
@@ -194,24 +196,107 @@ pub fn decide(grey: &Gray, af: Option<FocusArea>, boxes: &[[f64; 4]], strictness
     }
 }
 
+/// One detection's identity and box for the AF subject rules, so the scan
+/// (`crate::Subject`) and a re-score (database rows) share one rule.
+#[derive(Debug, Clone, Copy)]
+pub struct Detection<'a> {
+    pub region_type: &'a str,
+    pub class: &'a str,
+    pub bbox: [f64; 4],
+}
+
+/// True when `class` is a two-wheeler whose rider is part of the same vehicle
+/// subject (a motorcycle or bicycle).
+fn is_bike_class(class: &str) -> bool {
+    matches!(class, "motorcycle" | "bicycle")
+}
+
+/// True when `person_bbox` overlaps or sits directly above/adjacent to a
+/// motorcycle or bicycle detection in `detections` (a rider on a bike).
+pub fn is_rider_on_bike(person_bbox: [f64; 4], detections: &[Detection<'_>]) -> bool {
+    detections.iter().any(|d| {
+        if !is_bike_class(d.class) {
+            return false;
+        }
+        let [bx1, by1, bx2, by2] = d.bbox;
+        let bw = (bx2 - bx1).max(0.0);
+        let bh = (by2 - by1).max(0.0);
+        // Expand the bike slightly upward and sideways so a rider whose box
+        // sits just above the fairing/seat still pairs with the bike.
+        let expanded = [bx1 - 0.10 * bw, by1 - 0.25 * bh, bx2 + 0.10 * bw, by2];
+        person_bbox[0] < expanded[2]
+            && person_bbox[2] > expanded[0]
+            && person_bbox[1] < expanded[3]
+            && person_bbox[3] > expanded[1]
+    })
+}
+
+/// True when a usable AF area lands on a `person` (and not on any `vehicle`)
+/// who is not paired with a motorcycle or bicycle: the person is the frame's
+/// intended subject, so any vehicles in the frame are background bystanders.
+pub fn af_parks_vehicles(
+    af: Option<FocusArea>,
+    frame: (usize, usize),
+    detections: &[Detection<'_>],
+) -> bool {
+    let Some(af) = af else {
+        return false;
+    };
+    let boxes: Vec<[f64; 4]> = detections
+        .iter()
+        .filter(|d| matches!(d.region_type, "vehicle" | "person"))
+        .map(|d| d.bbox)
+        .collect();
+    if !usable(af, frame, &boxes) {
+        return false;
+    }
+    let on_vehicle = detections
+        .iter()
+        .any(|d| d.region_type == "vehicle" && holds_middle(d.bbox, af.area));
+    if on_vehicle {
+        return false;
+    }
+    detections.iter().any(|d| {
+        d.region_type == "person"
+            && holds_middle(d.bbox, af.area)
+            && !is_rider_on_bike(d.bbox, detections)
+    })
+}
+
 /// The scan's half of the rule, once the detector's subjects are measured:
 /// decide, and where the AF area is the subject mark every detection a
-/// bystander and drop the cull reason it would have carried. A bystander does
-/// not drive the frame's rating, the keeper or the cull.
+/// bystander and drop the cull reason it would have carried. Where the AF area
+/// lands on a standalone person (not a rider on a bike), park all vehicles as
+/// bystanders so the person drives the frame's rating. A bystander does not
+/// drive the frame's rating, the keeper or the cull.
 pub(crate) fn apply(
     subjects: &mut [crate::Subject],
     grey: &Gray,
     af: Option<FocusArea>,
     strictness: &str,
 ) -> Call {
-    let boxes: Vec<[f64; 4]> = subjects
+    let dets: Vec<Detection<'_>> = subjects
         .iter()
-        .filter(|s| matches!(s.region_type, "vehicle" | "person"))
-        .map(|s| s.bbox)
+        .map(|s| Detection {
+            region_type: s.region_type,
+            class: s.class,
+            bbox: s.bbox,
+        })
+        .collect();
+    let boxes: Vec<[f64; 4]> = dets
+        .iter()
+        .filter(|d| matches!(d.region_type, "vehicle" | "person"))
+        .map(|d| d.bbox)
         .collect();
     let call = decide(grey, af, &boxes, strictness);
     if call.subject().is_some() {
         for s in subjects {
+            s.bystander = true;
+            s.af_bystander = true;
+            s.cull_reason.clear();
+        }
+    } else if call == Call::OnSubject && af_parks_vehicles(af, (grey.width, grey.height), &dets) {
+        for s in subjects.iter_mut().filter(|s| s.region_type == "vehicle") {
             s.bystander = true;
             s.af_bystander = true;
             s.cull_reason.clear();
@@ -521,7 +606,6 @@ mod tests {
             heuristic: 0.3,
             region_type: region,
             quality: None,
-            eyes_open: [None, None],
             cut_sides: 0,
             subject_frac: 0.0,
             lead_room: None,
@@ -534,11 +618,11 @@ mod tests {
     #[test]
     fn the_scan_marks_every_detection_a_bystander_when_the_area_is_the_subject() {
         let grey = textured();
-        // A truck at the right edge, and a face inside it; the camera focused
+        // A truck at the right edge, and a person inside it; the camera focused
         // on a sharp patch on the left.
         let mut subjects = vec![
             subject("vehicle", [1900.0, 700.0, 2400.0, 1100.0], "2 stars"),
-            subject("face", [2000.0, 750.0, 2100.0, 850.0], ""),
+            subject("person", [2000.0, 750.0, 2100.0, 850.0], ""),
         ];
         let af = [300.0, 600.0, 700.0, 900.0];
         let call = apply(&mut subjects, &grey, Some(point(af)), "moderate");
@@ -706,5 +790,71 @@ mod tests {
             ),
             Call::Unused
         );
+    }
+
+    #[test]
+    fn af_on_person_parks_background_car_in_motorsport() {
+        let grey = textured();
+        let mut person = subject("person", [200.0, 100.0, 1100.0, 1500.0], "");
+        person.class = "person";
+        person.rating = 0.88;
+        let mut car = subject("vehicle", [1700.0, 700.0, 2200.0, 1000.0], "1 star");
+        car.class = "car";
+        car.rating = 0.25;
+        let mut subjects = vec![person, car];
+        // AF box sits on the person, outside the background car.
+        let af_box = [500.0, 400.0, 700.0, 600.0];
+        main_vehicle(&mut subjects, Some(point(af_box)));
+        let call = apply(&mut subjects, &grey, Some(point(af_box)), "moderate");
+        assert_eq!(call, Call::OnSubject);
+        assert!(!subjects[0].bystander, "person holding AF stays active");
+        assert!(!subjects[0].af_bystander);
+        assert!(subjects[1].bystander, "background car is parked");
+        assert!(subjects[1].af_bystander, "parked by AF rule");
+        assert!(subjects[1].cull_reason.is_empty());
+
+        let lanes =
+            conrod_core::profile::Lanes::defaults(conrod_core::profile::ShootPreset::Motorsport);
+        let rated: Vec<_> = subjects
+            .iter()
+            .filter(|s| !s.bystander)
+            .map(|s| (s.region_type, s.bbox, s.rating))
+            .collect();
+        assert_eq!(crate::frame_rating(&lanes, &rated, None), 0.88);
+    }
+
+    #[test]
+    fn af_on_rider_above_motorcycle_keeps_motorcycle_active() {
+        let grey = textured();
+        // Rider overlapping the top of a motorcycle; AF lands on the rider's
+        // helmet/chest (inside person, outside motorcycle).
+        let mut rider = subject("person", [900.0, 300.0, 1300.0, 1050.0], "");
+        rider.class = "person";
+        rider.rating = 0.85;
+        let mut bike = subject("vehicle", [850.0, 750.0, 1450.0, 1350.0], "");
+        bike.class = "motorcycle";
+        bike.rating = 0.90;
+        let mut subjects = vec![rider, bike];
+        let af_box = [1050.0, 400.0, 1150.0, 520.0];
+        main_vehicle(&mut subjects, Some(point(af_box)));
+        let call = apply(&mut subjects, &grey, Some(point(af_box)), "moderate");
+        assert_eq!(call, Call::OnSubject);
+        assert!(!subjects[0].bystander);
+        assert!(
+            !subjects[1].bystander,
+            "motorcycle paired with rider must stay active"
+        );
+        assert!(!subjects[1].af_bystander);
+
+        // Also when the rider box sits directly above the motorcycle without overlap.
+        let mut upper_rider = subject("person", [950.0, 300.0, 1300.0, 720.0], "");
+        upper_rider.class = "person";
+        let mut lower_bike = subject("vehicle", [850.0, 750.0, 1450.0, 1350.0], "");
+        lower_bike.class = "motorcycle";
+        let mut stacked = vec![upper_rider, lower_bike];
+        let call = apply(&mut stacked, &grey, Some(point(af_box)), "moderate");
+        assert_eq!(call, Call::OnSubject);
+        assert!(!stacked[1].bystander);
+        assert!(!stacked[1].af_bystander);
     }
 }

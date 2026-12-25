@@ -117,17 +117,41 @@ impl PlateDetector {
     /// caller in this file passes `settings.plate_conf` (0.35), which is
     /// stricter, so the intermediate threshold changes nothing kept.
     pub fn detect_on(&mut self, image: &Rgb, conf: f32) -> Result<Vec<([i64; 4], f32)>, String> {
-        let lb = letterbox(image);
-        let tensor = Tensor::from_array(([1usize, 3, DET_SIZE, DET_SIZE], lb.tensor.clone()))
+        if image.width == 0 || image.height == 0 {
+            return Ok(Vec::new());
+        }
+        let Letterboxed { tensor, r, dw, dh } = letterbox(image);
+        let tensor = Tensor::from_array(([1usize, 3, DET_SIZE, DET_SIZE], tensor))
             .map_err(|e| e.to_string())?;
         let outputs = self
             .session
             .run(ort::inputs![tensor])
             .map_err(|e| e.to_string())?;
-        let (shape, raw) = outputs[0]
+        let output = outputs
+            .values()
+            .next()
+            .ok_or_else(|| "plate detector returned no outputs".to_string())?;
+        let (shape, raw) = output
             .try_extract_tensor::<f32>()
             .map_err(|e| e.to_string())?;
-        Ok(decode(raw, shape[0] as usize, &lb, conf))
+        if shape.len() != 2 || shape[0] < 0 || shape[1] != 7 {
+            return Err(format!(
+                "unexpected plate detector output shape {:?}",
+                &shape[..]
+            ));
+        }
+        let n = shape[0] as usize;
+        let needed = n
+            .checked_mul(7)
+            .ok_or_else(|| "plate detector output size overflow".to_string())?;
+        if raw.len() < needed {
+            return Err(format!(
+                "plate detector output truncated: {} < {}",
+                raw.len(),
+                needed
+            ));
+        }
+        Ok(decode(raw, n, r, dw, dh, conf))
     }
 }
 
@@ -145,9 +169,17 @@ struct Letterboxed {
 /// aspect (always allowed to scale up), pad to exactly 640x640 with 114.
 fn letterbox(frame: &Rgb) -> Letterboxed {
     let (fw, fh) = (frame.width, frame.height);
+    if fw == 0 || fh == 0 {
+        return Letterboxed {
+            tensor: vec![DET_PAD; DET_SIZE * DET_SIZE * 3],
+            r: 1.0,
+            dw: 0.0,
+            dh: 0.0,
+        };
+    }
     let r = (DET_SIZE as f64 / fh as f64).min(DET_SIZE as f64 / fw as f64);
-    let new_w = ((fw as f64 * r).round() as usize).min(DET_SIZE);
-    let new_h = ((fh as f64 * r).round() as usize).min(DET_SIZE);
+    let new_w = ((fw as f64 * r).round() as usize).clamp(1, DET_SIZE);
+    let new_h = ((fh as f64 * r).round() as usize).clamp(1, DET_SIZE);
     let resized = if (new_w, new_h) == (fw, fh) {
         frame.clone()
     } else {
@@ -172,21 +204,25 @@ fn letterbox(frame: &Rgb) -> Letterboxed {
 
 /// `[N, 7]` = batch, x1, y1, x2, y2, class, score -> boxes in frame pixels.
 /// NMS already ran inside the graph, so this is just unletterbox and filter.
-fn decode(raw: &[f32], n: usize, lb: &Letterboxed, conf: f32) -> Vec<([i64; 4], f32)> {
+fn decode(raw: &[f32], n: usize, r: f64, dw: f64, dh: f64, conf: f32) -> Vec<([i64; 4], f32)> {
+    if !r.is_finite() || r <= 0.0 {
+        return Vec::new();
+    }
+    let n = n.min(raw.len() / 7);
     (0..n)
         .filter_map(|i| {
             let row = &raw[i * 7..i * 7 + 7];
             let score = row[6];
-            if score < conf {
+            if !score.is_finite() || score < conf || !row[1..=4].iter().all(|v| v.is_finite()) {
                 return None;
             }
             // Truncating cast on each coordinate.
-            let at = |v: f32, pad: f64| ((f64::from(v) - pad) / lb.r) as i64;
+            let at = |v: f32, pad: f64| ((f64::from(v) - pad) / r) as i64;
             let b = [
-                at(row[1], lb.dw),
-                at(row[2], lb.dh),
-                at(row[3], lb.dw),
-                at(row[4], lb.dh),
+                at(row[1], dw),
+                at(row[2], dh),
+                at(row[3], dw),
+                at(row[4], dh),
             ];
             Some((b, score))
         })
@@ -262,11 +298,14 @@ pub fn find_plates_native(
     opts: &PlateOptions,
     detector: &mut PlateDetector,
 ) -> Result<Vec<([i64; 4], f32)>, String> {
-    if !opts.plate_native_search {
+    if !opts.plate_native_search || native.width == 0 || native.height == 0 {
         return Ok(Vec::new());
     }
     let top = (native.height as f64 * (1.0 - opts.plate_native_lower)) as usize;
     let region = native.crop(0, top, native.width, native.height);
+    if region.width == 0 || region.height == 0 {
+        return Ok(Vec::new());
+    }
     let mut found = Vec::new();
     for (ox, oy) in tile_offsets(
         region.width,
@@ -338,6 +377,9 @@ impl PlateReader {
     /// the recogniser always returns *something*, so a confidence floor is
     /// not optional.
     pub fn read(&mut self, crop: &Rgb, min_conf: f32) -> Result<(String, f32), String> {
+        if crop.width == 0 || crop.height == 0 {
+            return Ok((String::new(), 0.0));
+        }
         let gray = crop.to_gray().resize_cv2_linear(OCR_W, OCR_H);
         let tensor = Tensor::from_array(([1usize, OCR_H, OCR_W, 1usize], gray.data))
             .map_err(|e| e.to_string())?;
@@ -345,11 +387,23 @@ impl PlateReader {
             .session
             .run(ort::inputs![tensor])
             .map_err(|e| e.to_string())?;
-        let (_, raw) = outputs[0]
+        let output = outputs
+            .values()
+            .next()
+            .ok_or_else(|| "plate reader returned no outputs".to_string())?;
+        let (_, raw) = output
             .try_extract_tensor::<f32>()
             .map_err(|e| e.to_string())?;
+        let expected = OCR_SLOTS * OCR_ALPHABET.len();
+        if raw.len() < expected {
+            return Err(format!(
+                "plate reader output truncated: {} < {}",
+                raw.len(),
+                expected
+            ));
+        }
         let (plate, confidence) = decode_ocr(raw);
-        if confidence < min_conf {
+        if !confidence.is_finite() || confidence < min_conf {
             return Ok((String::new(), 0.0));
         }
         let cleaned: String = plate
@@ -365,6 +419,9 @@ impl PlateReader {
 /// the max probability over ALL 9 slots (not just the kept ones).
 fn decode_ocr(raw: &[f32]) -> (String, f32) {
     let alphabet_len = OCR_ALPHABET.len();
+    if raw.len() < OCR_SLOTS * alphabet_len {
+        return (String::new(), 0.0);
+    }
     let mut text = String::with_capacity(OCR_SLOTS);
     let mut sum = 0.0f32;
     for slot in 0..OCR_SLOTS {
@@ -373,12 +430,15 @@ fn decode_ocr(raw: &[f32]) -> (String, f32) {
             row.iter()
                 .enumerate()
                 .fold((0usize, f32::NEG_INFINITY), |(bi, bv), (i, &v)| {
-                    if v > bv {
+                    if v.is_finite() && v > bv {
                         (i, v)
                     } else {
                         (bi, bv)
                     }
                 });
+        if !best.is_finite() {
+            return (String::new(), 0.0);
+        }
         text.push(OCR_ALPHABET[idx] as char);
         sum += best;
     }

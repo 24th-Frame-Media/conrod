@@ -37,6 +37,7 @@ pub enum Value {
     Text(String),
     Numbers(Vec<u64>),
     Ratios(Vec<Ratio>),
+    UnsignedRatios(Vec<(u32, u32)>),
 }
 
 impl Value {
@@ -59,6 +60,13 @@ impl Value {
     pub fn ratio(&self) -> Option<f64> {
         match self {
             Value::Ratios(r) => r.first().and_then(|&(n, d)| {
+                if d == 0 {
+                    None
+                } else {
+                    Some(f64::from(n) / f64::from(d))
+                }
+            }),
+            Value::UnsignedRatios(r) => r.first().and_then(|&(n, d)| {
                 if d == 0 {
                     None
                 } else {
@@ -244,12 +252,12 @@ impl<'a> Tiff<'a> {
                         .collect(),
                 ),
                 // RATIONAL: two u32 per value, numerator first.
-                5 => Value::Ratios(
+                5 => Value::UnsignedRatios(
                     (0..n)
                         .filter_map(|k| {
                             let (num, den) =
                                 (self.u32_at(at + k * 8)?, self.u32_at(at + k * 8 + 4)?);
-                            Some((num as i32, den as i32))
+                            Some((num, den))
                         })
                         .collect(),
                 ),
@@ -352,5 +360,14 @@ mod tests {
         let bytes = one_entry(3, 1, 6);
         let t = Tiff::new(&bytes).unwrap();
         assert_eq!(t.ifd(8).get(&ORIENTATION).and_then(Value::first), Some(6));
+    }
+
+    #[test]
+    fn unsigned_rational_above_i32_max_does_not_turn_negative() {
+        let mut bytes = one_entry(5, 1, 26);
+        bytes.extend_from_slice(&3_000_000_000u32.to_le_bytes());
+        bytes.extend_from_slice(&1_000_000_000u32.to_le_bytes());
+        let t = Tiff::new(&bytes).unwrap();
+        assert_eq!(t.ifd(8).get(&ORIENTATION).and_then(Value::ratio), Some(3.0));
     }
 }

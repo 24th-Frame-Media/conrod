@@ -12,9 +12,8 @@ use conrod_core::settings::Settings;
 use conrod_core::tasks::TaskHub;
 use conrod_io::raw;
 use conrod_vision::detect::{self, DetectOptions, Detector, Device};
-use conrod_vision::faces::FaceDetector;
 use conrod_vision::imageops::{Filter, Gray, Rgb};
-use conrod_vision::{exposure, expression, framing as vis_framing, level, sharpness};
+use conrod_vision::{exposure, framing as vis_framing, level, sharpness};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Condvar;
@@ -41,6 +40,7 @@ pub struct Pool<T> {
 }
 
 impl<T> Pool<T> {
+    #[cfg(test)]
     pub(crate) fn new(items: Vec<T>) -> Self {
         assert!(!items.is_empty(), "a pool needs at least one item");
         Pool {
@@ -73,31 +73,6 @@ impl<T> Pool<T> {
     }
 }
 
-/// `n` face detectors (at least one); a failure past the first just makes
-/// the pool smaller.
-pub(crate) fn load_faces_pool(n: usize) -> Result<Pool<FaceDetector>, String> {
-    let mut items = vec![load_faces()?];
-    while items.len() < n {
-        match load_faces() {
-            Ok(d) => items.push(d),
-            Err(_) => break,
-        }
-    }
-    Ok(Pool::new(items))
-}
-
-/// `n` expression models, or `None` when they are not installed.
-pub(crate) fn load_expression_pool(n: usize) -> Option<Pool<expression::ExpressionModel>> {
-    let mut items = vec![load_expression()?];
-    while items.len() < n {
-        match load_expression() {
-            Some(m) => items.push(m),
-            None => break,
-        }
-    }
-    Some(Pool::new(items))
-}
-
 /// Any error as the string the IPC layer sends.
 pub(crate) fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
@@ -126,25 +101,33 @@ pub mod desktop;
 #[cfg(test)]
 mod edgetest;
 pub mod edits;
+mod empty_view;
 #[cfg(test)]
 mod evaltest;
 pub mod flaw;
 pub mod gpu;
+pub mod greycard;
 pub mod housekeeping;
 pub mod identify_live;
+pub mod importing;
 pub mod library;
 pub mod lightroom;
 mod looks;
+pub mod metadata;
 pub mod moments;
 mod ocr_gate;
 pub mod operations;
+pub mod pace;
 #[cfg(test)]
 mod pantest;
 pub mod passes;
 pub mod progress;
+pub mod recull;
 pub mod region_training;
 pub mod rerun;
 pub mod rescore;
+pub mod review_types;
+pub mod scan_feed;
 pub mod seed;
 pub mod selftest;
 pub mod setup;
@@ -157,10 +140,12 @@ pub mod taste;
 #[cfg(test)]
 mod testkit;
 pub mod updates;
+pub mod verdict;
 #[cfg(test)]
 mod vlmeval;
 pub mod vram_fit;
 pub mod watching;
+pub mod worklog;
 
 pub const EXTENSIONS: [&str; 4] = ["cr3", "cr2", "jpg", "jpeg"];
 /// Long edge of the thumbnail handed to the UI with each frame.
@@ -169,6 +154,13 @@ pub const THUMB_EDGE: usize = 420;
 /// Every frame under `root`, sorted.
 pub fn files(root: &Path) -> Vec<PathBuf> {
     files_with_recursion(root, true)
+}
+
+/// Whether the cull reads files of this name.
+pub(crate) fn is_photo(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
 }
 
 pub fn files_with_recursion(root: &Path, recursive: bool) -> Vec<PathBuf> {
@@ -199,11 +191,7 @@ pub fn files_with_recursion(root: &Path, recursive: bool) -> Vec<PathBuf> {
                 if recursive {
                     walk(&path, recursive, out, seen);
                 }
-            } else if path
-                .extension()
-                .and_then(|e| e.to_str())
-                .is_some_and(|e| EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
-            {
+            } else if is_photo(&path) {
                 out.push(path);
             }
         }
@@ -238,8 +226,6 @@ pub struct Subject {
     pub region_type: &'static str,
     /// NIMA technical quality, 0..1; `None` when the model is off or absent.
     pub quality: Option<f64>,
-    /// A face's OCEC `prob_open`, right eye then left; `None` where not judged.
-    pub eyes_open: [Option<f32>; 2],
     /// Frame edges this subject's box runs off (0..=4). See `framing`.
     pub cut_sides: u8,
     /// The subject's box as a share of the frame.
@@ -287,9 +273,6 @@ pub struct FrameResult {
     /// Tilt/convergence, for the presets where a crooked frame is worth
     /// flagging. `None` elsewhere.
     pub level: Option<level::Level>,
-    /// Lowest eye-open and highest smile among the frame's faces.
-    pub eye_open_min: Option<f32>,
-    pub smile_max: Option<f32>,
     /// Rodeo/equestrian only: how much the animal is rearing under its rider.
     pub buck: Option<f64>,
     /// The whole-frame score of a subject-less frame before its in-focus-area
@@ -303,9 +286,6 @@ pub struct FrameResult {
     /// The edge-blur rating inside that area when it is the frame's subject
     /// (see `afsubject`); `None` when a detection holds it or it is unusable.
     pub af_sharpness: Option<f64>,
-    /// The detections the detector kept, as fractions of the upright frame:
-    /// what the live view draws. Display only; no decision reads it.
-    pub kept: Vec<conrod_core::progress::LiveBox>,
     /// The thumbnail is already on disk (the lane wrote it as soon as it had
     /// it, so the live view could show it); the persist step does not write it
     /// again.
@@ -321,7 +301,7 @@ pub enum Live<'a> {
     Af(conrod_io::af::AfArea),
     /// The kept detections.
     Boxes(&'a [conrod_core::progress::LiveBox]),
-    /// The frame has passed `read`, `detect`, `sharpness` or `faces`.
+    /// The frame has passed `read`, `detect` or `sharpness`.
     Stage(&'static str),
     /// The frame's rating.
     Rated {
@@ -332,8 +312,8 @@ pub enum Live<'a> {
 }
 
 /// The stages a cull lane carries a frame through, in the order it finishes
-/// them; `faces` only on shoots that read faces.
-const CULL_STAGES: [&str; 4] = ["read", "detect", "sharpness", "faces"];
+/// them.
+const CULL_STAGES: [&str; 3] = ["read", "detect", "sharpness"];
 
 /// What a lane needs to know about a frame before it reads it.
 pub(crate) struct Pickup {
@@ -496,177 +476,6 @@ pub fn detect_options(settings: &Settings) -> DetectOptions {
     }
 }
 
-/// YuNet, and OCEC with it when installed: without OCEC eyes go unjudged.
-pub(crate) fn load_faces() -> Result<FaceDetector, String> {
-    use conrod_core::models;
-    let mut detector = FaceDetector::load(&models::expected(models::FACES))?;
-    if let Some(eyes) = models::find(models::EYES) {
-        let _ = detector.load_eyes(&eyes);
-    }
-    Ok(detector)
-}
-
-/// The blendshape expression model, when its two ONNX files are installed.
-/// Optional by design: a shoot with no expression models is scanned exactly as
-/// before, on the binary OCEC eye verdict.
-pub(crate) fn load_expression() -> Option<expression::ExpressionModel> {
-    use conrod_core::models;
-    let landmarks = models::find(expression::LANDMARKS)?;
-    let mut model = expression::ExpressionModel::load(&landmarks).ok()?;
-    if let Some(blendshapes) = models::find(expression::BLENDSHAPES) {
-        let _ = model.load_blendshapes(&blendshapes);
-    }
-    Some(model)
-}
-
-/// The cull reason of a face whose eyes are shut.
-pub const EYES_CLOSED: &str = "eyes closed";
-
-/// Every eye OCEC judged is shut, and it judged at least one.
-pub(crate) fn eyes_closed(open: [Option<f32>; 2]) -> bool {
-    let judged: Vec<f32> = open.into_iter().flatten().collect();
-    !judged.is_empty()
-        && judged
-            .iter()
-            .all(|p| *p < conrod_vision::faces::EYES_CLOSED_BELOW)
-}
-
-/// The faces and eyes of one frame, and the expression extremes across them.
-#[derive(Debug, Default)]
-pub(crate) struct Faces {
-    pub subjects: Vec<Subject>,
-    /// The lowest eye-open of any face: a portrait is as good as its blink.
-    pub eye_open_min: Option<f32>,
-    pub smile_max: Option<f32>,
-}
-
-/// Faces and eyes found inside each person box, measured like any subject.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn face_subjects(
-    image: &Rgb,
-    grey: &Gray,
-    people: impl IntoIterator<Item = [f64; 4]>,
-    detector: &Pool<FaceDetector>,
-    expression: Option<&Pool<expression::ExpressionModel>>,
-    settings: &Settings,
-    strictness: &str,
-    models: &std::collections::HashMap<String, conrod_core::ridge::SharpModel>,
-    // Told when a face or expression session has to be waited for.
-    waiting: &dyn Fn(bool),
-) -> Result<Faces, String> {
-    let (fw, fh) = (image.width, image.height);
-    let mut out = Faces::default();
-    for bbox in people {
-        let [x0, y0, x1, y1] = bbox.map(|v| v.max(0.0) as usize);
-        if x1 <= x0 || y1 <= y0 {
-            continue;
-        }
-        let crop = image.crop(x0, y0, x1.min(fw), y1.min(fh));
-        let found = detector.lock_noting(waiting).detect(&crop)?;
-        for face in found {
-            let open = detector.lock_noting(waiting).eyes_open(&crop, &face);
-            // When the blendshape mesh agrees with the detector, its continuous
-            // eye-open replaces the binary OCEC verdict.
-            let judged = expression.and_then(|model| {
-                let mut model = model.lock_noting(waiting);
-                model.read(&crop, &face).ok()
-            });
-            let closed = match judged {
-                Some(ref read) if read.confidence >= expression::TRUST_CONFIDENCE => {
-                    out.eye_open_min = Some(
-                        out.eye_open_min
-                            .map_or(read.eye_open_min(), |m: f32| m.min(read.eye_open_min())),
-                    );
-                    out.smile_max =
-                        Some(out.smile_max.map_or(read.smile, |m: f32| m.max(read.smile)));
-                    // The mesh confirms or rescues the OCEC verdict, never
-                    // invents a cull: on a turned head it reads a shut eye in
-                    // a frame the photographer delivered, while OCEC said
-                    // open. A face OCEC did not judge takes the mesh's word.
-                    let ocec_closed = eyes_closed(open);
-                    let ocec_judged = open.iter().any(Option::is_some);
-                    read.eye_open_min() < expression::CLOSED_EYE_BELOW
-                        && (!ocec_judged || ocec_closed)
-                }
-                _ => eyes_closed(open),
-            };
-            let face_box = [
-                face.bbox[0] + x0 as f64,
-                face.bbox[1] + y0 as f64,
-                face.bbox[2] + x0 as f64,
-                face.bbox[3] + y0 as f64,
-            ];
-            let mut regions = vec![("face", face_box)];
-            let side = (face.bbox[2] - face.bbox[0]) / 3.0;
-            for (x, y) in face.eyes {
-                let (x, y) = (x + x0 as f64, y + y0 as f64);
-                regions.push((
-                    "eye",
-                    [
-                        x - side / 2.0,
-                        y - side / 2.0,
-                        x + side / 2.0,
-                        y + side / 2.0,
-                    ],
-                ));
-            }
-            for (kind, bbox) in regions {
-                let [a, b, c, d] = [
-                    bbox[0].clamp(0.0, fw as f64),
-                    bbox[1].clamp(0.0, fh as f64),
-                    bbox[2].clamp(0.0, fw as f64),
-                    bbox[3].clamp(0.0, fh as f64),
-                ]
-                .map(|v| v as usize);
-                if c <= a + 24 || d <= b + 24 {
-                    continue;
-                }
-                // The one function a re-score rates a face or an eye by.
-                let Some(focus) = rate_patch(grey, [a, b, c, d], models.get(kind), strictness)
-                else {
-                    continue;
-                };
-                let stars = sharpness::stars_for(focus.score);
-                let reason = small_cull_reason(kind, focus.score, settings);
-                let reason = if kind == "face" && closed {
-                    EYES_CLOSED.to_string()
-                } else {
-                    reason
-                };
-                out.subjects.push(Subject {
-                    class: kind,
-                    conf: face.score,
-                    bbox: [a as f64, b as f64, c as f64, d as f64],
-                    sharpness: focus.score,
-                    panning: false,
-                    sharp_end: focus.sharp_end,
-                    rating: focus.score,
-                    stars,
-                    cull_reason: reason,
-                    features: focus.features,
-                    heuristic: if focus.learned {
-                        focus.heuristic
-                    } else {
-                        focus.score
-                    },
-                    region_type: kind,
-                    // Quality scoring is only wired up for the frame's main
-                    // subjects (see `cull_frame`), not each face/eye crop.
-                    quality: None,
-                    eyes_open: if kind == "face" { open } else { [None, None] },
-                    cut_sides: 0,
-                    subject_frac: 0.0,
-                    lead_room: None,
-                    framing_score: None,
-                    bystander: false,
-                    af_bystander: false,
-                });
-            }
-        }
-    }
-    Ok(out)
-}
-
 /// The frame's rating: the best subject of the first kind its priority finds.
 /// Subjects are `(region_type, bbox, rating)`.
 pub(crate) fn frame_rating(
@@ -692,13 +501,7 @@ pub(crate) fn frame_rating(
             }
             let name = crate::passes::region_name(*kind);
             let scores = subjects.iter().filter(|s| s.0 == name).map(|s| s.2);
-            // A portrait is as sharp as its softer eye: one eye out of focus
-            // is a miss the sharper one must not hide.
-            if *kind == Kind::Eye {
-                scores.min_by(f64::total_cmp)
-            } else {
-                scores.max_by(f64::total_cmp)
-            }
+            scores.max_by(f64::total_cmp)
         })
         .unwrap_or(0.0)
 }
@@ -715,15 +518,23 @@ pub struct BareFrame {
 }
 
 /// One function rates every subject-less frame, so the scan and a re-score
-/// cannot disagree about it.
+/// cannot disagree about it. `af_subject` is the camera's focus area's score
+/// when that area *is* the subject (`afsubject::apply`/`decide`); it is the
+/// only word on what such a frame is of, so a sharp fence, gantry or spectator
+/// elsewhere must not stand in for it.
 #[doc(hidden)]
-pub fn bare_frame(grey: &Gray, strictness: &str) -> BareFrame {
+pub fn bare_frame(grey: &Gray, strictness: &str, af_subject: Option<f64>) -> BareFrame {
     let focus = sharpness::measure(grey, None, None);
     // The raw whole-frame score is kept before any rescue: a burst where the
     // other frames have a subject rates the missed frame on this.
     let whole = focus.measured.then_some(focus.score);
     let focal = sharpness::focal_score(grey);
-    let score = if focus.panning {
+    let score = if let Some(af) = af_subject {
+        // The camera focused here, and the detector found nothing: this area
+        // is the subject. Any sharp detail outside it is foreground or
+        // background, not evidence that the intended subject is sharp.
+        Some(af)
+    } else if focus.panning {
         // A pan is rated on the picture, and its cap is the whole point: the
         // car is sharp, the frame around it is not, and "how much of the frame
         // is sharp" decides the stars. The detail-shot rescue must not undo
@@ -735,12 +546,24 @@ pub fn bare_frame(grey: &Gray, strictness: &str) -> BareFrame {
         //
         // Flat subject matter -- an empty wall, a worktop, a ceiling -- has
         // too little texture for either tile ratio, and a sharp interior
-        // frame reads as soft. The edge blur of the frame's sharpest
-        // direction asks only whether any edge is sharp, which is the same
-        // question `focal_score` asks of the tiles.
+        // frame reads as soft. The edge blur asks only whether any edge is
+        // sharp, which is the same question `focal_score` asks of the tiles.
+        //
+        // It must hold in every measured direction, not just the one that
+        // happens to be crisp: a horizontally smeared subject still has sharp
+        // vertical edges, and a fence has one crisp direction. Using the
+        // best direction alone let those frames read perfectly sharp. Where
+        // only one direction is measurable (a genuinely flat subject), that
+        // direction is all there is, so it stands.
         let edges = conrod_vision::edgeblur::measure(grey, None);
+        let directions = edges.dirs.iter().filter(|sigma| sigma.is_finite()).count();
+        let sigma = if directions >= 2 {
+            edges.sigma_worst
+        } else {
+            edges.sigma_best
+        };
         let edge = sharpness::rating_from_blur(
-            conrod_vision::edgeblur::at_reference(edges.sigma_best, grey.width.max(grey.height)),
+            conrod_vision::edgeblur::at_reference(sigma, grey.width.max(grey.height)),
             sharpness::BlurStrictness::parse(strictness),
         );
         let mut score = sharpness::subjectless_score(&focus, focal);
@@ -863,29 +686,6 @@ pub(crate) fn box_rating(grey: &Gray, region: [usize; 4], strictness: &str) -> O
     )
 }
 
-/// A face or an eye patch, rated. The scan and every re-score rate these here:
-/// the tile measure first, then (with no learned model for the region) the
-/// edge-blur rating of the same patch replaces its score, because the tile
-/// ratio is not trusted on a small patch. `None` when the patch is unmeasured.
-pub(crate) fn rate_patch(
-    grey: &Gray,
-    region: [usize; 4],
-    model: Option<&conrod_core::ridge::SharpModel>,
-    strictness: &str,
-) -> Option<sharpness::Sharpness> {
-    let patch = crop_gray(grey, region.map(|v| v as f64));
-    let mut focus = sharpness::measure(&patch, None, model);
-    if !focus.measured {
-        return None;
-    }
-    if !focus.learned {
-        if let Some(score) = box_rating(grey, region, strictness) {
-            focus.score = score;
-        }
-    }
-    Some(focus)
-}
-
 /// Replace a detected subject's tile score with its edge-blur rating, exactly
 /// as the scan does and a re-score must: the worse of the detector box and its
 /// centre 60% (the centre only when the tiles already suspect softness), then
@@ -1003,7 +803,6 @@ pub(crate) fn rodeo_read(
             heuristic: score,
             region_type: "person",
             quality: None,
-            eyes_open: [None, None],
             cut_sides: 0,
             subject_frac: 0.0,
             lead_room: None,
@@ -1017,17 +816,6 @@ pub(crate) fn rodeo_read(
 /// "2 stars", "1 star": the cull reason of a subject under the star floor.
 pub(crate) fn star_reason(stars: u8) -> String {
     format!("{stars} star{}", if stars == 1 { "" } else { "s" })
-}
-
-/// Whether a face or an eye is culled: under the floor, or blurred.
-pub(crate) fn small_cull_reason(kind: &str, score: f64, settings: &Settings) -> String {
-    if sharpness::stars_for(score) < (settings.auto_reject_below_stars as u8)
-        || (settings.cull_blurred && score < settings.blurred_below)
-    {
-        format!("{kind} soft")
-    } else {
-        String::new()
-    }
 }
 
 /// The rider-on-animal subject is culled on the star floor alone.
@@ -1163,7 +951,6 @@ pub(crate) fn rate_detection(det: &detect::Detection, c: &DetectCtx) -> Option<S
     // that runs off the frame edge keeps its focus rating. How much of it
     // the edge took rides `cut_sides` and the framing score, which rank
     // frames of a burst without pulling one below the keeper bar.
-    let rating = focus.score;
     // A held pan is a *sharp subject over a streaked background*, not a
     // blurred subject: the camera moved with the subject, so the subject
     // stays sharp while everything else is one set of parallel streaks.
@@ -1188,6 +975,18 @@ pub(crate) fn rate_detection(det: &detect::Detection, c: &DetectCtx) -> Option<S
     focus.panning = c.preset.pan_compatible()
         && subject_not_blurred
         && pan.is_some_and(|p| p.coherence >= conrod_vision::streaks::PAN_COHERENCE);
+    // A foreground edge crossed over the body -- a fence, armco, pole or
+    // marshal in front -- is not the car, whether the foreground is sharp or
+    // defocused. The pan flag is the legitimate exception: there the subject
+    // is sharp and the background is the smear. Rectangular person boxes
+    // naturally include bokeh corners and handheld gear, so skip them.
+    if kind != "person"
+        && !focus.panning
+        && sharpness::obstructed(grey, Some(det.bbox)) == Some(true)
+    {
+        focus.score = focus.score.min(flaw::OBSTRUCTION_CAP);
+    }
+    let rating = focus.score;
     let motion = pan_motion(focus.panning, pan);
     let placed = vis_framing::framing([fw as f64, fh as f64], det.bbox, &others, motion, c.tilt);
     let framing_score = c
@@ -1227,7 +1026,6 @@ pub(crate) fn rate_detection(det: &detect::Detection, c: &DetectCtx) -> Option<S
             focus.score
         },
         quality: quality_score,
-        eyes_open: [None, None],
         cut_sides: placed.cut_sides,
         subject_frac: placed.subject_frac,
         lead_room: placed.lead_room,
@@ -1260,9 +1058,6 @@ pub fn cull_frame(
     settings: &Settings,
     profile: ScanProfile,
     models: &std::collections::HashMap<String, conrod_core::ridge::SharpModel>,
-    faces: Option<&Pool<FaceDetector>>,
-    // The blendshape expression model; `None` when its files are absent.
-    expression: Option<&Pool<expression::ExpressionModel>>,
     quality: Option<&Mutex<conrod_vision::quality::QualityModel>>,
     step: impl Fn(&'static str),
 ) -> Result<FrameResult, String> {
@@ -1272,8 +1067,6 @@ pub fn cull_frame(
         settings,
         profile,
         models,
-        faces,
-        expression,
         quality,
         step,
         &|_| {},
@@ -1289,8 +1082,6 @@ pub fn cull_frame_live(
     settings: &Settings,
     profile: ScanProfile,
     models: &std::collections::HashMap<String, conrod_core::ridge::SharpModel>,
-    faces: Option<&Pool<FaceDetector>>,
-    expression: Option<&Pool<expression::ExpressionModel>>,
     quality: Option<&Mutex<conrod_vision::quality::QualityModel>>,
     step: impl Fn(&'static str),
     live: &dyn Fn(Live<'_>),
@@ -1396,30 +1187,6 @@ pub fn cull_frame_live(
         .filter_map(|det| rate_detection(det, &ctx))
         .collect();
     live(Live::Stage("sharpness"));
-    let mut eye_open_min = None;
-    let mut smile_max = None;
-    if let Some(detector) = faces {
-        step("faces");
-        let people = found
-            .iter()
-            .filter(|d| d.class_id == detect::PERSON)
-            .map(|d| d.bbox);
-        let read = face_subjects(
-            &image,
-            &grey,
-            people,
-            detector,
-            expression,
-            settings,
-            &strictness,
-            models,
-            &|waiting| step(if waiting { "faces:wait" } else { "faces" }),
-        )?;
-        subjects.extend(read.subjects);
-        eye_open_min = read.eye_open_min;
-        smile_max = read.smile_max;
-        live(Live::Stage("faces"));
-    }
     // Rodeo and equestrian: the rider and the animal are one subject, and how
     // much the animal is rearing ranks the frames of a ride.
     let mut buck = None;
@@ -1435,8 +1202,17 @@ pub fn cull_frame_live(
     step("sharpness");
     // A frame with no subject is rated by the same function a re-score rates it
     // by, so the two cannot differ; a frame with subjects keeps the plain
-    // measured whole-frame score it always had.
-    let bare = subjects.is_empty().then(|| bare_frame(&grey, &strictness));
+    // measured whole-frame score it always had. The camera's focus area is
+    // decided first because a missed frame is rated on it, not on whatever
+    // sharp edge happens to be elsewhere in the picture.
+    afsubject::main_vehicle(&mut subjects, af);
+    // Where the camera focused outside every detection, the focus area is the
+    // subject: the detections are bystanders and the frame is rescued to its
+    // score, never dragged down by it (see `afsubject::rescue`).
+    let af_sharpness = afsubject::apply(&mut subjects, &grey, af, &strictness).subject();
+    let bare = subjects
+        .is_empty()
+        .then(|| bare_frame(&grey, &strictness, af_sharpness));
     let whole = match &bare {
         Some(bare) => bare.score,
         None => {
@@ -1447,12 +1223,6 @@ pub fn cull_frame_live(
     // Only the vehicle the camera focused on is the frame's subject; every
     // other car in the picture is a background car the photographer did not
     // point at. Without a usable AF area the sharpest car is the subject.
-    afsubject::main_vehicle(&mut subjects, af);
-    // Where the camera focused outside every detection, the focus area is the
-    // subject: the detections are bystanders and the frame is rescued to its
-    // score, never dragged down by it (see `afsubject::rescue`).
-    let af_sharpness = afsubject::apply(&mut subjects, &grey, af, &strictness).subject();
-    // The frame as its main subject reads it; background cars never rate it.
     let detected_panning = subjects
         .iter()
         .any(|s| !s.bystander && matches!(s.region_type, "vehicle" | "person") && s.panning);
@@ -1466,7 +1236,7 @@ pub fn cull_frame_live(
         .collect();
     // Exposure on the main subject, so a backlit rider's clipped whites are
     // told from a blown sky. A frame the focus area rates is of that area.
-    let subject_box = flaw::subject_box(
+    let subject_region = flaw::subject_box(
         match (af_sharpness, af) {
             (Some(_), Some(af)) => Some([
                 af.area[0] / fw as f64,
@@ -1478,15 +1248,15 @@ pub fn cull_frame_live(
         },
         subjects
             .iter()
-            .filter(|s| !s.bystander && s.region_type != "face" && s.region_type != "eye")
-            .map(|s| s.bbox),
+            .filter(|s| !s.bystander)
+            .map(|s| (s.region_type, s.bbox)),
         (fw, fh),
     );
-    let exposure = Some(exposure::measure(&image, subject_box));
+    let exposure = Some(exposure::measure(&image, subject_region.map(|s| s.bbox)));
     // The frame's own fault is judged from the same numbers a re-score stores
     // and re-reads (`flaw`), so nothing in focus anywhere, or a blown or
     // crushed frame, cannot be rated high by any of the paths above.
-    let census = flaw::census(&grey, exposure.as_ref(), subject_box);
+    let census = flaw::census(&grey, exposure.as_ref(), subject_region, detected_panning);
     let frame_flaw = flaw::judge(
         &census,
         exposure.as_ref().map(|e| e.shadow_clip),
@@ -1535,14 +1305,11 @@ pub fn cull_frame_live(
         lens,
         file_size,
         level,
-        eye_open_min,
-        smile_max,
         buck,
         whole_raw: bare.as_ref().and_then(|bare| bare.whole),
         pan_share,
         af: af_area,
         af_sharpness,
-        kept,
         thumb_saved: false,
     })
 }
@@ -1725,12 +1492,11 @@ pub(crate) fn scan_files_with_setup(
             .as_deref()
             .filter(|_| drive.gentle())
             .map(conrod_io::drive::gentle);
-        let faces_planned = settings.lanes().faces;
         if let Some(p) = &progress {
             p.drive(drive.as_str());
             // Every step has its count from the start, not once the detector
             // has loaded.
-            for stage in &CULL_STAGES[..if faces_planned { 4 } else { 3 }] {
+            for stage in &CULL_STAGES {
                 p.plan(stage, paths.len() as u64);
             }
         }
@@ -1740,10 +1506,7 @@ pub(crate) fn scan_files_with_setup(
             return;
         }
         let loading = hub.start("Loading the detector", 0);
-        let mut needs = setup::SCAN.to_vec();
-        if faces_planned {
-            needs.extend(setup::FACES);
-        }
+        let needs = setup::SCAN.to_vec();
         if let Err(e) = setup::ensure(&hub, &flag, &needs) {
             *lock(&failure) = Some(e.clone());
             loading.fail(format!("could not install the models: {e}"));
@@ -1777,30 +1540,7 @@ pub(crate) fn scan_files_with_setup(
         let detector_name = detector_model()
             .file_name()
             .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-        let faces = if settings.lanes().faces {
-            let task = hub.start("Loading face detector", 0);
-            match load_faces_pool(detectors.len()) {
-                Ok(pool) => {
-                    task.finish();
-                    Some(pool)
-                }
-                Err(e) => {
-                    *lock(&failure) = Some(e.clone());
-                    task.fail(e);
-                    return;
-                }
-            }
-        } else {
-            None
-        };
-        // Expression is optional: without the landmarker and blendshape files
-        // the scan silently keeps the binary OCEC eye verdict.
-        let expression = if faces.is_some() {
-            load_expression_pool(detectors.len())
-        } else {
-            None
-        };
-        let models: std::collections::HashMap<_, _> = ["vehicle", "person", "face", "eye"]
+        let models: std::collections::HashMap<_, _> = ["vehicle", "person"]
             .into_iter()
             .filter_map(|region| load_region_model(region).map(|m| (region.to_string(), m)))
             .collect();
@@ -1831,9 +1571,8 @@ pub(crate) fn scan_files_with_setup(
         // album's `workers` setting overrides it within that cap.
         let workers = settings.cull_workers() as usize;
         let workers = workers.min(paths.len().max(1));
-        // The stages a frame passes through here: the faces stage is off on
-        // shoots that do not read faces, and then has no frames at all.
-        let stages = &CULL_STAGES[..if faces.is_some() { 4 } else { 3 }];
+        // The stages a frame passes through here.
+        let stages = &CULL_STAGES;
         if let Some(p) = &progress {
             p.phase("detect");
             p.describe("detect", detector_name.clone(), device);
@@ -1847,15 +1586,6 @@ pub(crate) fn scan_files_with_setup(
                 },
                 "CPU",
             );
-            p.describe(
-                "faces",
-                if faces.is_some() {
-                    "YuNet 2023mar + OCEC"
-                } else {
-                    "off for this shoot"
-                },
-                "CPU",
-            );
             p.describe("group", "burst gaps + subject framing", "CPU");
             p.describe("pick", "keepers by pass", "CPU");
         }
@@ -1865,15 +1595,8 @@ pub(crate) fn scan_files_with_setup(
             for lane in 0..workers {
                 // Borrows, not moves: every worker shares the same pools. `lane`
                 // is copied so its borrow does not outlive the loop iteration.
-                let (paths, settings, detectors, models, faces, expression, quality) = (
-                    &paths,
-                    &settings,
-                    &detectors,
-                    &models,
-                    &faces,
-                    &expression,
-                    &quality,
-                );
+                let (paths, settings, detectors, models, quality) =
+                    (&paths, &settings, &detectors, &models, &quality);
                 let (progress, on_frame, should_scan, task) =
                     (&progress, &on_frame, &should_scan, &task);
                 let (pausing, flag, next, done, hub) = (&pausing, &flag, &next, &done, &hub);
@@ -1889,7 +1612,7 @@ pub(crate) fn scan_files_with_setup(
                         paused = pausing
                             .1
                             .wait_timeout(paused, std::time::Duration::from_millis(100))
-                            .unwrap()
+                            .unwrap_or_else(|e| e.into_inner())
                             .0;
                     }
                     drop(paused);
@@ -1921,12 +1644,8 @@ pub(crate) fn scan_files_with_setup(
                             "detect:wait" => {
                                 p.waiting("read", lane, "detect", "detector", step, &file);
                             }
-                            "faces:wait" => {
-                                p.waiting("read", lane, "faces", "faces", step, &file);
-                            }
                             "detect" => p.busy("read", lane, "detect", step, &file),
                             "sharpness" => p.busy("read", lane, "sharpness", step, &file),
-                            "faces" => p.busy("read", lane, "faces", step, &file),
                             _ => p.busy("read", lane, "read", step, &file),
                         }
                     };
@@ -1975,8 +1694,6 @@ pub(crate) fn scan_files_with_setup(
                         settings,
                         profile,
                         models,
-                        faces.as_ref(),
-                        expression.as_ref(),
                         quality.as_ref(),
                         step,
                         &live,
@@ -2063,8 +1780,7 @@ mod tests {
         paths.push(bad);
 
         let settings = Settings::default();
-        let faces = settings.lanes().faces;
-        let progress = crate::progress::for_scan(1, &settings, faces);
+        let progress = crate::progress::for_scan(1, &settings, true, crate::pace::Paces::default());
         let results = Arc::new(Mutex::new(Vec::new()));
         let sink = results.clone();
         let thumbs = dir.join("thumbs");
@@ -2118,16 +1834,35 @@ mod tests {
                 (5, 5, 0)
             );
         }
-        if faces {
-            assert_eq!((stage("faces").done, stage("faces").total), (5, 5));
-        } else {
-            assert_eq!((stage("faces").done, stage("faces").total), (0, 0));
-        }
         std::fs::remove_dir_all(&dir).unwrap();
 
         fn thumbs_dir_has(dir: &Path, id: usize) -> bool {
             dir.join("thumbs").join(format!("thumb-{id}.jpg")).is_file()
         }
+    }
+
+    #[test]
+    fn the_default_settings_cull_a_two_star_subject_and_keep_a_three_star_one() {
+        let cfg = Settings::default();
+        let reason = |stars: u8| subject_cull_reason(&cfg, false, stars, "fair", false, None);
+        assert_eq!(reason(2), "2 stars");
+        assert_eq!(reason(1), "1 star");
+        assert_eq!(reason(3), "");
+        assert_eq!(rider_cull_reason(2, &cfg), "2 stars");
+        assert_eq!(rider_cull_reason(3, &cfg), "");
+        let kept = Settings {
+            auto_reject_below_stars: 2,
+            ..Settings::default()
+        };
+        assert_eq!(
+            subject_cull_reason(&kept, false, 2, "fair", false, None),
+            ""
+        );
+        assert_eq!(
+            subject_cull_reason(&cfg, true, 2, "fair", false, None),
+            "",
+            "a condition report ignores the star line"
+        );
     }
 
     #[test]
@@ -2264,7 +1999,7 @@ mod tests {
     #[test]
     fn a_bare_frame_keeps_its_sharp_detail_but_reads_soft_as_a_whole() {
         let shot = detail_shot(768, 0.06);
-        let bare = bare_frame(&shot, "critical");
+        let bare = bare_frame(&shot, "critical", None);
         let score = bare.score.expect("a measurable frame");
         let whole = bare.whole.expect("a measurable frame");
         assert!(
@@ -2278,6 +2013,25 @@ mod tests {
         assert!(
             whole < score,
             "the whole frame reads softer than its detail: {whole} vs {score}"
+        );
+    }
+
+    #[test]
+    fn a_bare_frame_rates_the_focus_area_not_a_sharp_detail_elsewhere() {
+        // A sharp badge against a thrown-out background, and the camera focused
+        // on a different, soft part of the frame: the sharp badge is not the
+        // intended subject.
+        let shot = detail_shot(768, 0.06);
+        let detail = bare_frame(&shot, "critical", None)
+            .score
+            .expect("a measurable frame");
+        let focused = bare_frame(&shot, "critical", Some(0.40))
+            .score
+            .expect("the focus area is the subject");
+        assert_eq!(focused, 0.40);
+        assert!(
+            detail > focused,
+            "the old rescue found the sharp detail: {detail} vs {focused}"
         );
     }
 
@@ -2489,18 +2243,7 @@ mod tests {
     }
 
     #[test]
-    fn a_portrait_is_as_sharp_as_its_softer_eye() {
-        let portrait = [
-            ("face", [0.0, 0.0, 10.0, 10.0], 0.99),
-            ("eye", [1.0, 1.0, 3.0, 3.0], 0.99),
-            ("eye", [5.0, 1.0, 7.0, 3.0], 0.91),
-            ("person", [0.0, 0.0, 100.0, 100.0], 0.88),
-        ];
-        assert_eq!(
-            frame_rating(&portrait_lanes(), &portrait, Some(0.5)),
-            0.91,
-            "one soft eye is a miss the sharp one must not hide"
-        );
+    fn a_frame_takes_its_sharpest_subject() {
         // Every other kind still takes its sharpest subject.
         let people = [
             ("person", [0.0, 0.0, 10.0, 10.0], 0.91),

@@ -16,15 +16,19 @@ the GGUF models too (see "Hugging Face token" in the README).
 
 ## Using it from a NixOS flake
 
+`main` holds 2.0, which is still a beta. To stay on the current version, use
+`github:24th-Frame-Media/conrod/v1.0.7` as the input below.
+
 Add the input and the module to the host's flake (the fleet config is
 `~/.nixos-config`):
 
 ```nix
 {
   inputs = {
-    # a local checkout of this branch
-    conrod.url = "git+file:///mnt/nvme-1tb/code/src/photo/conrod?ref=wt/linux";
-    # or: conrod.url = "path:/mnt/nvme-1tb/code/worktrees/conrod-wt/linux";
+    # upstream flake, or a local checkout
+    conrod.url = "github:24th-Frame-Media/conrod";
+    # or: conrod.url = "git+file:///path/to/conrod";
+    # or: conrod.url = "path:/path/to/conrod";
     conrod.inputs.nixpkgs.follows = "nixpkgs";
   };
 
@@ -55,8 +59,7 @@ other program modules are imported. Deploy as usual
 
 ## Updating
 
-`nix flake update conrod` in the fleet config picks up a new commit. When
-`frontend/package-lock.json` changes, update `npmDepsHash` in `nix/package.nix`
-(`nix run nixpkgs#prefetch-npm-deps -- frontend/package-lock.json`). When the
-`ort` crate version changes, update the ONNX Runtime archive hash there from
-`build/download/dist.tsv` in the crate's source.
+`nix flake update conrod` in the fleet config picks up a new commit. There is
+no frontend build to hash. When the `ort` crate version changes, update the
+ONNX Runtime archive hash in `nix/package.nix` from `build/download/dist.tsv`
+in the crate's source.

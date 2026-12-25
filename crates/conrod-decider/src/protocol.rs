@@ -203,18 +203,36 @@ pub fn prompt(request: &Request, codes: &[String], image_marker: &str, n_images:
 }
 
 pub fn softmax(logits: &[f32], temperature: f64) -> Vec<f64> {
+    if logits.is_empty() {
+        return Vec::new();
+    }
+    let temperature = if temperature.is_finite() && temperature > 0.0 {
+        temperature
+    } else {
+        1.0
+    };
     let scaled: Vec<f64> = logits.iter().map(|l| *l as f64 / temperature).collect();
     let max = scaled.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
     let exp: Vec<f64> = scaled.iter().map(|s| (s - max).exp()).collect();
     let sum: f64 = exp.iter().sum();
-    exp.iter().map(|e| e / sum).collect()
+    if sum > 0.0 && sum.is_finite() {
+        exp.iter().map(|e| e / sum).collect()
+    } else {
+        vec![1.0 / logits.len() as f64; logits.len()]
+    }
 }
 
 /// The Decisions-API answer of one question from its probabilities over the options.
 pub fn answer(question: &Question, probabilities: &[f64]) -> Answer {
     let (keys, descriptions) = options(question);
     let total: f64 = probabilities.iter().sum();
-    let values: Vec<f64> = probabilities.iter().map(|p| p / total).collect();
+    let values: Vec<f64> = if total > 0.0 && total.is_finite() {
+        probabilities.iter().map(|p| p / total).collect()
+    } else if probabilities.is_empty() {
+        Vec::new()
+    } else {
+        vec![1.0 / probabilities.len() as f64; probabilities.len()]
+    };
     let best = values
         .iter()
         .enumerate()
@@ -246,16 +264,25 @@ pub fn answer(question: &Question, probabilities: &[f64]) -> Answer {
             }
         }
         Question::Score { .. } => {
-            let distance: f64 = values
-                .iter()
-                .enumerate()
-                .map(|(i, p)| p * (i as f64 - best as f64).abs())
-                .sum();
-            let midpoint = (values.len() as f64 - 1.0) / 2.0;
-            let baseline: f64 = (0..values.len())
-                .map(|i| (i as f64 - midpoint).abs())
-                .sum::<f64>()
-                / values.len() as f64;
+            let confidence = if values.len() <= 1 {
+                1.0
+            } else {
+                let distance: f64 = values
+                    .iter()
+                    .enumerate()
+                    .map(|(i, p)| p * (i as f64 - best as f64).abs())
+                    .sum();
+                let midpoint = (values.len() as f64 - 1.0) / 2.0;
+                let baseline: f64 = (0..values.len())
+                    .map(|i| (i as f64 - midpoint).abs())
+                    .sum::<f64>()
+                    / values.len() as f64;
+                if baseline > 0.0 {
+                    (1.0 - distance / baseline).clamp(0.0, 1.0)
+                } else {
+                    1.0
+                }
+            };
             let legend: Ordered<Value> = keys
                 .iter()
                 .cloned()
@@ -266,7 +293,7 @@ pub fn answer(question: &Question, probabilities: &[f64]) -> Answer {
                 score: Some(values.iter().enumerate().map(|(i, p)| i as f64 * p).sum()),
                 legend: serde_json::to_value(legend).ok(),
                 probabilities: Some(distribution()),
-                confidence: Some((1.0 - distance / baseline).clamp(0.0, 1.0)),
+                confidence: Some(confidence),
                 ..Answer::default()
             }
         }
@@ -370,5 +397,21 @@ mod tests {
         assert!(validate(&one_level, 255).is_err());
         let ok = Request::new("s").ask("q", Question::noul("x"));
         assert!(validate(&ok, 255).is_ok());
+    }
+
+    #[test]
+    fn softmax_and_score_handle_degenerate_inputs_without_nan() {
+        for bad_t in [0.0, -1.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let p = softmax(&[1.0, 2.0], bad_t);
+            assert_eq!(p.len(), 2);
+            assert!(
+                p.iter().all(|x| x.is_finite()),
+                "bad temperature {bad_t}: {p:?}"
+            );
+        }
+        assert!(softmax(&[], 1.0).is_empty());
+
+        let single = answer(&Question::score("x", &["only"]), &[1.0]);
+        assert_eq!(single.confidence, Some(1.0));
     }
 }

@@ -91,12 +91,7 @@ fn query_sysfs(drm: &std::path::Path) -> Option<GpuMemory> {
             .ok()
             .map(|n| n.trim().to_string())
             .filter(|n| !n.is_empty())
-            .unwrap_or_else(|| {
-                let id = std::fs::read_to_string(dev.join("device"))
-                    .map(|d| d.trim().to_string())
-                    .unwrap_or_default();
-                format!("AMD GPU {id}").trim().to_string()
-            });
+            .unwrap_or_else(|| "AMD graphics card".to_string());
         let free = total.saturating_sub(used);
         if total > 0 && best.as_ref().is_none_or(|b| total > b.total) {
             best = Some(GpuMemory { name, total, free });
@@ -131,10 +126,12 @@ fn parse_nvidia_smi(text: &str) -> Option<GpuMemory> {
             let used: u64 = f.next()?.trim().parse().ok()?;
             let total: u64 = f.next()?.trim().parse().ok()?;
             let name = f.next()?.trim().to_string();
+            let total_bytes = total.checked_mul(MIB)?;
+            let free_bytes = total.saturating_sub(used).saturating_mul(MIB);
             Some(GpuMemory {
                 name,
-                total: total * MIB,
-                free: total.saturating_sub(used) * MIB,
+                total: total_bytes,
+                free: free_bytes,
             })
         })
         .filter(|g| g.total > 0)
@@ -176,7 +173,7 @@ mod tests {
         let gpu = query_sysfs(&root).unwrap();
         assert_eq!(gpu.total, 12868124672);
         assert_eq!(gpu.free, 12868124672 - 2147483648);
-        assert_eq!(gpu.name, "AMD GPU 0x73df");
+        assert_eq!(gpu.name, "AMD graphics card");
         std::fs::remove_dir_all(&root).unwrap();
         assert_eq!(query_sysfs(&root), None);
     }

@@ -8,7 +8,7 @@
 
 Each album points to one folder tree. Its name starts as the folder name; renaming the album does not rename the folder. The album stores its shoot type, switches, grouping choices, and results. Conrod never moves or changes the original photographs.
 
-**New scan** creates and starts an album. Reopen it to resume, rescan, redetect, regroup, identify, or write without importing frames again.
+**Import photos** creates an album and starts its scan. Everything after that — a scan of the photos you added, one step again, a write — works on the same album; nothing is imported twice.
 
 ## Shoot types
 
@@ -33,21 +33,27 @@ Only one album scans at a time. Other albums wait in the queue:
 
 - The Library shows each album's status: *queued*, *scanning*, *stopped*, or *done*.
 - The queue runs first come, first served.
-- **Unqueue** takes a waiting album out of the line. It keeps its frames and results and goes back to *stopped*, ready to start by hand.
+- **Remove from queue** takes a waiting album out of the line. It keeps its photos and results and goes back to *stopped*, ready to start by hand.
 - Asking again for an album already in the queue keeps its place; it does not jump the line.
 - If an album in the queue is deleted before its turn, it is skipped.
 
 The same queue is visible in `status.queue` for scripts and the CLI.
 
-## Pause, resume, stop
+## The Scan page
 
-While a scan runs:
+While an album scans, opening it shows the scan. When the scan is done, opening it shows Review.
 
-- **Pause** stops work but keeps everything already measured.
-- **Resume** continues from where it stopped.
-- **Stop** ends the run. Frames already done stay done; the rest can be scanned later.
+- **The bar** says what is being done, how much of the whole scan is behind you, and how long the rest takes. Its share is counted in time: a minute of naming cars weighs as much as a minute of reading photos.
+- **The wall** shows the newest photos with what was just found in them: the subject that was boxed, the number or plate that was read, what was seen happening, the car that was named.
+- **The steps** stand at the right (**Steps** brings them out in a small window), each with its count, its speed and the time it took. Press one to hold the wall to that step and to see what each of its workers has in hand.
 
-Stopping an album does not lose its results.
+The steps are: reading the photos, finding subjects, checking sharpness, grouping bursts, picking keepers, reading numbers, spotting moments and naming subjects.
+
+- **Pause** holds every step at the photo it is on. **Resume** goes on from there.
+- **Stop** ends the run. What was done stays; **Resume** does the rest later.
+- A step can be paused on its own, left out of this run, or given another number of workers. The number of workers holds from the next scan on.
+
+A rescan has the same page, without the steps.
 
 ## Unfinished scans
 
@@ -61,22 +67,23 @@ If Conrod closes or crashes mid-scan, the next start finds unfinished albums and
 
 The same frame can arrive twice under different names. **Collapse copies** hides the duplicate; bursts, picks, counts, and writes ignore it. **Restore copies** shows it again and regroups.
 
-## Re-running work
+## Doing it again
 
-Run one pass again without re-importing:
+The status button in Review's bar has everything that can be run again. Your stars, picks and edits stay.
 
-- **Rescan** re-reads every photo and measures sharpness inside the stored boxes.
-- **Redetect** runs the detector lower on frames where it found nothing.
-- **Regroup** rebuilds embeddings, groups, and consensus.
-- **Identify new only** reads only subjects nobody has read yet; **Identify** under the album's scope reads the eligible subjects again.
-- **Reset identifications**, **Reset detections**, or **Reset album** clears results without deleting photographs.
+- **Scan again** measures and rates every photo again.
+- **Read the new ones** reads the subjects nobody has read yet.
+- **Run one step again**: find the cars, check sharpness, read the cars, judge the moments, or pick the best of each burst.
+- **Regroup** works out which photos show the same car, across bursts.
+
+**Shoot** > **Album resets** clears results instead: your ratings, the identifications, the detections with their crops, or all of it. The photographs and their sidecars are not touched.
 
 ## Album settings worth knowing
 
 - **Blur strictness**: per album, from lenient to critical.
 - **Burst gap**: seconds between frames of one camera that still belong to one burst (default 1.5).
 - **Grouping sensitivity**: off, gentle, normal, or eager — how readily one time burst is split into moments.
-- **Workflow mode**: both, cull only, or identify only.
+- **Workflow**: Identify + cull, cull only, or identify only.
 - **Identify scope**: keepers or everything.
 
 The exact defaults and meanings are in the [settings reference](Settings-reference) and [shoot types](../shoot-types.md).

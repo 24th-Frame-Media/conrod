@@ -1,0 +1,340 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// The Settings page's Advanced tab: the reading order, the upkeep of the
+// library, and the deliberate developer toggle with its model overrides. The
+// Display card is here too, for the General tab.
+//
+// Everything is decided in `src/screens/settings_extra.rs`; the settings
+// draft itself stays the page controller's, so an edit here dirties the save
+// bar exactly like a row on any other tab.
+
+import { Theme } from "../../theme.slint";
+import { Chrome } from "../titlebar.slint";
+import {
+    Button, ButtonKind, Select, Switch, TextField,
+} from "../../controls.slint";
+import { PillOptions, TabCard, TabRow } from "tab-rows.slint";
+import { MaintenanceTab } from "maintenance.slint";
+import { StageRow, WorkflowSettings } from "workflow-settings.slint";
+
+/// One developer override field: a path or a name, in the settings draft.
+export struct DevFieldRow {
+    key: string,
+    label: string,
+    hint: string,
+    text: string,
+    changed: bool,
+}
+
+/// The Advanced tab's data and actions.
+export global AdvancedState {
+    // ── Display ───────────────────────────────────────────────────
+    /// Colours are managed by default; the switch turns the conversion off.
+    in-out property <bool> manage-previews: true;
+
+    // ── Reading order ─────────────────────────────────────────────
+    in-out property <[StageRow]> stages;
+    /// The steps take turns, so their order means something.
+    in-out property <bool> ordered: true;
+    in-out property <bool> usual-order: true;
+    in-out property <bool> parallel: false;
+    in-out property <string> parallel-hint: "";
+    in-out property <string> nothing-note: "";
+    /// Every OCR reader (plates, numbers, text) is off, so the OCR step has
+    /// nothing to read and ticking it also turns the plate and number
+    /// readers on.
+    in-out property <bool> ocr-readers-off: false;
+
+    // ── Developer ────────────────────────────────────────────────
+    in-out property <bool> developer-shown: false;
+    in-out property <string> vlm-status: "";
+    in-out property <[string]> vlm-warnings: [];
+    in-out property <[DevFieldRow]> vlm-rows;
+    in-out property <string> decider-status: "";
+    in-out property <[string]> decider-warnings: [];
+    in-out property <[DevFieldRow]> decider-rows;
+
+    // Display
+    callback theme-picked(string);
+    /// The window buttons: "auto", "windows", "kde" or "mac".
+    callback controls-picked(string);
+    callback previews-toggled(bool);
+    // Workflow
+    callback parallel-toggled(bool);
+    /// A step moved earlier (-1) or later (1).
+    callback stage-moved(string, int);
+    /// A step's tick: off leaves it out.
+    callback stage-toggled(string, bool);
+    callback order-reset();
+    // Developer
+    callback developer-toggled(bool);
+    callback field-edited(string, string);
+    /// "vlm" or "decider": every override of that group back to the default.
+    callback developer-reset(string);
+}
+
+/// A full-width row inside a card, with the card's own side margins.
+/// Padding inside the layout, symmetric top and bottom (L74b).
+component Padding inherits Rectangle {
+    background: transparent;
+    preferred-height: pad.preferred-height;
+    min-height: self.preferred-height;
+    max-height: self.preferred-height;
+    pad := VerticalLayout {
+        padding-top: Theme.space-2;
+        padding-bottom: Theme.space-2;
+        width: 100%;
+        @children
+    }
+}
+
+/// One developer override: its name, help and text field.
+component DevField inherits Rectangle {
+    in property <DevFieldRow> data;
+    callback edited(string, string);
+    background: data.changed
+        ? Theme.accent.mix(transparent, 0.04)
+        : transparent;
+    // Padding inside the row, symmetric top and bottom (L74b).
+    preferred-height: field-row.preferred-height;
+    min-height: self.preferred-height;
+    max-height: self.preferred-height;
+    if data.changed: Rectangle {
+        // Pinned to the field's left edge (L74), as in SettingRow:
+        // unplaced, the bar sat at the row's centre.
+        x: 0px;
+        y: 0px;
+        width: 2px;
+        height: parent.height;
+        background: Theme.accent;
+    }
+    field-row := HorizontalLayout {
+        padding-top: Theme.space-2;
+        padding-bottom: Theme.space-2;
+        width: parent.width;
+        spacing: Theme.space-5;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 2px;
+            Text {
+                text: data.label;
+                color: Theme.text;
+                font-size: Theme.font-sm;
+            }
+            if data.hint != "": Text {
+                text: data.hint;
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                wrap: word-wrap;
+            }
+        }
+        TextField {
+            width: 320px;
+            given: data.text;
+            label: data.label;
+            edited(words) => { edited(data.key, words); }
+        }
+    }
+}
+
+/// Display settings card, hosted on the General tab.
+export component DisplayCard inherits TabCard {
+    title: @tr("Display");
+    hint: @tr("How Conrod looks on this computer.");
+    TabRow {
+        first: true;
+        label: @tr("Theme");
+        hint: @tr("The button in the title bar switches between Charcoal and Light.");
+        PillOptions {
+            options: ["charcoal", "grey", "light"];
+            labels: [@tr("Charcoal"), @tr("Grey"), @tr("Light")];
+            current: Theme.name;
+            label: @tr("Theme");
+            selected(option) => { AdvancedState.theme-picked(option); }
+        }
+    }
+    TabRow {
+        label: @tr("Window buttons");
+        hint: @tr("The style of the minimise, maximise and close buttons. Automatic follows your system.");
+        PillOptions {
+            options: ["auto", "windows", "kde", "mac"];
+            labels: [@tr("Automatic"), "Windows", "KDE", "macOS"];
+            current: Chrome.controls-choice;
+            label: @tr("Window buttons");
+            selected(option) => { AdvancedState.controls-picked(option); }
+        }
+    }
+    TabRow {
+        label: @tr("Colour-manage previews");
+        hint: @tr("Show photos in your monitor's own colours. Turn it off only if previews look wrong.");
+        Switch {
+            label: @tr("Colour-manage previews");
+            checked: AdvancedState.manage-previews;
+            follows: true;
+            toggled => { AdvancedState.previews-toggled(!AdvancedState.manage-previews); }
+        }
+    }
+}
+
+component BoundWorkflowSettings inherits WorkflowSettings {
+    stages: AdvancedState.stages;
+    ordered: AdvancedState.ordered;
+    usual-order: AdvancedState.usual-order;
+    parallel: AdvancedState.parallel;
+    parallel-hint: AdvancedState.parallel-hint;
+    nothing-note: AdvancedState.nothing-note;
+    parallel-toggled(on) => { AdvancedState.parallel-toggled(on); }
+    stage-moved(id, delta) => { AdvancedState.stage-moved(id, delta); }
+    stage-toggled(id, on) => { AdvancedState.stage-toggled(id, on); }
+    order-reset => { AdvancedState.order-reset(); }
+}
+
+component DeveloperCard inherits TabCard {
+    title: @tr("Developer");
+    hint: @tr("Try another model file or prompt in place of the built-in ones.");
+    TabRow {
+        first: true;
+        label: @tr("Show developer options");
+        hint: @tr("With a file that does not fit, photos go unread.");
+        Switch {
+            label: @tr("Show developer options");
+            checked: AdvancedState.developer-shown;
+            follows: true;
+            toggled => { AdvancedState.developer-toggled(!AdvancedState.developer-shown); }
+        }
+    }
+
+    if AdvancedState.developer-shown: Padding {
+        VerticalLayout {
+            spacing: 4px;
+            Text {
+                text: @tr("Spotter (vision)");
+                color: Theme.text;
+                font-size: Theme.font-sm;
+                font-weight: Theme.weight-medium;
+            }
+            Text {
+                text: AdvancedState.vlm-status;
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                wrap: word-wrap;
+            }
+            for warning in AdvancedState.vlm-warnings: Text {
+                text: warning;
+                color: Theme.warn-yellow;
+                font-size: Theme.font-xs;
+                wrap: word-wrap;
+            }
+        }
+    }
+    if AdvancedState.developer-shown: Padding {
+        VerticalLayout {
+            spacing: 0px;
+            for entry in AdvancedState.vlm-rows: DevField {
+                data: entry;
+                edited(key, words) => { AdvancedState.field-edited(key, words); }
+            }
+        }
+    }
+    if AdvancedState.developer-shown: Padding {
+        HorizontalLayout {
+            Button {
+                text: @tr("Reset to default");
+                kind: ButtonKind.ghost;
+                clicked => { AdvancedState.developer-reset("vlm"); }
+            }
+            Rectangle { horizontal-stretch: 1; }
+        }
+    }
+
+    if AdvancedState.developer-shown: Padding {
+        VerticalLayout {
+            spacing: 4px;
+            Text {
+                text: @tr("Decision model");
+                color: Theme.text;
+                font-size: Theme.font-sm;
+                font-weight: Theme.weight-medium;
+            }
+            Text {
+                text: AdvancedState.decider-status;
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                wrap: word-wrap;
+            }
+            for warning in AdvancedState.decider-warnings: Text {
+                text: warning;
+                color: Theme.warn-yellow;
+                font-size: Theme.font-xs;
+                wrap: word-wrap;
+            }
+        }
+    }
+    if AdvancedState.developer-shown: Padding {
+        VerticalLayout {
+            spacing: 0px;
+            for entry in AdvancedState.decider-rows: DevField {
+                data: entry;
+                edited(key, words) => { AdvancedState.field-edited(key, words); }
+            }
+        }
+    }
+    if AdvancedState.developer-shown: Padding {
+        HorizontalLayout {
+            Button {
+                text: @tr("Reset to default");
+                kind: ButtonKind.ghost;
+                clicked => { AdvancedState.developer-reset("decider"); }
+            }
+            Rectangle { horizontal-stretch: 1; }
+        }
+    }
+    if AdvancedState.developer-shown: Padding {
+        Text {
+            text: @tr("An empty field uses the built-in one. So does a file that cannot be read, and it says so here.");
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            wrap: word-wrap;
+        }
+    }
+}
+
+export component AdvancedTab inherits VerticalLayout {
+    in property <int> cols: 1;
+    /// One column's width, and the gap between columns, from the page.
+    in property <length> col-w: 860px;
+    in property <length> gutter: Theme.space-4;
+    spacing: Theme.space-4;
+
+    if root.cols < 2: VerticalLayout {
+        spacing: Theme.space-4;
+        BoundWorkflowSettings { }
+        MaintenanceTab {
+            cols: 1;
+            col-w: root.col-w;
+            gutter: root.gutter;
+        }
+        DeveloperCard { }
+    }
+    if root.cols >= 2: HorizontalLayout {
+        spacing: root.gutter;
+        alignment: start;
+        VerticalLayout {
+            width: root.col-w;
+            spacing: Theme.space-4;
+            alignment: start;
+            BoundWorkflowSettings { }
+        }
+        VerticalLayout {
+            width: root.col-w;
+            spacing: Theme.space-4;
+            alignment: start;
+            MaintenanceTab {
+                cols: 1;
+                col-w: root.col-w;
+                gutter: root.gutter;
+            }
+            DeveloperCard { }
+        }
+    }
+}

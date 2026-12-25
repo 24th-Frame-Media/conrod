@@ -14,6 +14,7 @@ import os
 import sys
 import time
 from collections import defaultdict
+from pathlib import Path
 
 import numpy as np
 import urllib.request
@@ -22,7 +23,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.stdout.reconfigure(encoding='utf-8', errors='replace')
 import eval_taste as ET
 
-TASTE = r'E:\code\photo\conrod\target\taste'
+TASTE = Path(os.environ.get("CONROD_TASTE_DIR", Path(__file__).resolve().parents[2] / "target" / "taste"))
 OLLAMA = 'http://127.0.0.1:11434'
 MODEL = 'qwen3-vl:8b-instruct-q4_K_M'
 

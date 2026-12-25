@@ -1,7 +1,7 @@
 //! The handful of shared `conrod_core::settings::Settings` fields the VLM
-//! and writer need. Not the whole settings struct -- nothing else in this
-//! crate reads settings yet, and the other ~30 fields (culling thresholds,
-//! detector switches, and so on) belong to code that has not moved here.
+//! needs. Not the whole settings struct -- nothing else in this crate reads
+//! settings, and the other ~30 fields (culling thresholds, detector switches,
+//! and so on) belong to code that has not moved here.
 
 #[derive(Debug, Clone)]
 pub struct Settings {
@@ -26,13 +26,6 @@ pub struct Settings {
     /// `auto`, or the pack id the album reads with. Mirrors the core setting so
     /// prompt selection can resolve the same pack the run will use.
     pub vlm_pack: String,
-
-    pub write_sidecar_for_raw: bool,
-    pub overwrite_caption: bool,
-    pub write_rating: bool,
-    pub write_label: bool,
-    pub overwrite_rating: bool,
-    pub overwrite_label: bool,
 }
 
 impl Default for Settings {
@@ -57,13 +50,6 @@ impl Default for Settings {
             read_action: true,
             scan_profile: "motorsport".into(),
             vlm_pack: conrod_core::packs::PACK_AUTO.into(),
-
-            write_sidecar_for_raw: true,
-            overwrite_caption: false,
-            write_rating: true,
-            write_label: true,
-            overwrite_rating: false,
-            overwrite_label: false,
         }
     }
 }
@@ -107,12 +93,6 @@ impl Settings {
             read_action: settings.read_action,
             scan_profile: settings.scan_profile.clone(),
             vlm_pack: settings.vlm_pack.clone(),
-            write_sidecar_for_raw: settings.write_sidecar_for_raw,
-            overwrite_caption: settings.overwrite_caption,
-            write_rating: settings.write_rating,
-            write_label: settings.write_label,
-            overwrite_rating: settings.overwrite_rating,
-            overwrite_label: settings.overwrite_label,
         }
     }
 

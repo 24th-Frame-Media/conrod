@@ -4,6 +4,10 @@ use crate::commands::{Command, KnownArgs, MarkArgs, ScanArgs};
 use crate::err;
 use crate::lock;
 use crate::now;
+use crate::review_types::{
+    self, attach_known, KnownMatch, KnownMatchCandidate, ReviewDetection, ReviewPayload,
+};
+use crate::verdict::{KEEPER, REJECTED};
 use crate::{FrameResult, Scan};
 use conrod_core::{
     profile::{ScanProfile, ShootPreset},
@@ -22,6 +26,23 @@ pub type Result<T> = std::result::Result<T, String>;
 fn scalar(db: &Connection, sql: &str, args: impl rusqlite::Params) -> Result<i64> {
     db.query_row(sql, args, |row| row.get(0)).map_err(err)
 }
+/// The seconds spent shooting, for each album with two timed photos or more:
+/// from its first photo to its last without the breaks of four hours and longer.
+/// A night between two days is not time at the track.
+fn shooting_times(db: &Connection, visible: &str, args: impl rusqlite::Params) -> Result<Vec<f64>> {
+    let sql = format!(
+        "SELECT SUM(CASE WHEN gap<14400 THEN gap ELSE 0 END) AS seconds FROM (
+             SELECT i.job_id AS job, i.taken_at - LAG(i.taken_at)
+                    OVER (PARTITION BY i.job_id ORDER BY i.taken_at) AS gap
+               FROM images i WHERE {visible} AND i.taken_at IS NOT NULL
+         ) WHERE gap IS NOT NULL GROUP BY job"
+    );
+    Ok(rows(db, &sql, args)?
+        .iter()
+        .filter_map(|row| row["seconds"].as_f64())
+        .collect())
+}
+
 /// Does `subject` contain the centre of `af`? Both are fractions of the frame.
 /// The same rule as `rescore::holds_middle`, which decides whether the camera
 /// focused on a stored subject.
@@ -59,6 +80,17 @@ fn wants_identify(mode: &str, profile_identifies: bool, reads_text: bool) -> boo
     conrod_core::settings::workflow_mode_word(mode) != conrod_core::settings::WORKFLOW_CULL
         && profile_identifies
         && reads_text
+}
+
+/// [`wants_identify`] for an album's own settings: whether its one-shot scan
+/// goes on to the numbers, moments and names.
+fn scan_identifies(cfg: &Settings) -> bool {
+    let lanes = cfg.lanes();
+    wants_identify(
+        cfg.workflow(),
+        lanes.identifies() || lanes.moments_detect,
+        cfg.read_plates || cfg.read_numbers || lanes.moments_detect,
+    ) && cfg.identify_any_stage()
 }
 
 /// The album setting that records how far its pipeline got, so Resume can
@@ -216,10 +248,10 @@ fn album_status(
 /// What importing a folder would do to the library: the album that already
 /// holds this root, the files already in *any* album (never imported twice),
 /// and the files that are genuinely new.
-struct ImportPlan {
-    album: Option<i64>,
+pub(crate) struct ImportPlan {
+    pub(crate) album: Option<i64>,
     duplicates: usize,
-    fresh: Vec<PathBuf>,
+    pub(crate) fresh: Vec<PathBuf>,
 }
 
 /// Canonical key for comparing file paths across imports: case-insensitive and
@@ -232,7 +264,7 @@ fn path_key(path: &str) -> String {
     }
 }
 
-fn plan_import(db: &Connection, root: &Path, paths: &[PathBuf]) -> Result<ImportPlan> {
+pub(crate) fn plan_import(db: &Connection, root: &Path, paths: &[PathBuf]) -> Result<ImportPlan> {
     let album: Option<i64> = db
         .query_row(
             "SELECT id FROM jobs WHERE root=?1 COLLATE NOCASE ORDER BY id LIMIT 1",
@@ -369,6 +401,10 @@ pub struct Desktop {
     queue: Mutex<std::collections::VecDeque<i64>>,
     /// The scan in progress (or just finished), for `scan-progress` events.
     progress: Mutex<Option<Arc<crate::progress::Progress>>>,
+    /// The albums whose subjects are read by themselves, outside a scan.
+    readings: Mutex<Vec<Arc<crate::progress::Progress>>>,
+    /// What the running work has finished, for the Scan page's wall.
+    pub(crate) worklog: Mutex<crate::worklog::WorkLog>,
     /// The identify run in progress (or just finished), for `identify-progress`
     /// events: the car being read, its prompt and reply, and its final fields.
     pub(crate) identify: Mutex<Option<Arc<crate::identify_live::IdentifyLive>>>,
@@ -449,58 +485,59 @@ pub fn rows_compact(
 /// Everything the Review screen opens with: the album's frames and detections.
 ///
 /// Only what the UI reads: `SELECT *` was 17 MB and 0.8 s for 4,808 frames,
-/// 3.6 MB of it the raw sharpness `features`. Detections carrying an identity
-/// embedding are matched against the known vehicles and people here, and the
-/// embedding itself never leaves this function.
+/// 3.6 MB of it the raw sharpness `features`. The same SQL maps into
+/// [`ReviewPayload`]; detections carrying an identity embedding are matched
+/// against the known vehicles and people here, and the embedding itself never
+/// leaves this function.
+pub fn review_payload_typed(db: &Connection, job: i64) -> Result<ReviewPayload> {
+    let frames = review_types::frames(db, job)?;
+    let mut detections = review_types::detections(db, job, true)?;
+    let known = known_candidates(db)?;
+    attach_known(&mut detections, &known);
+    Ok(ReviewPayload {
+        frames,
+        detections,
+        taste_head: crate::taste::available(),
+    })
+}
+
+/// The wire shape of [`review_payload_typed`]: the same JSON the frontend has
+/// always received, now generated from the typed payload.
 pub fn review_payload(db: &Connection, job: i64) -> Result<Value> {
-    let frames = rows_compact(db,"SELECT i.id,i.path,i.status,i.thumb_path,i.preview_path,i.width,i.height,i.rating,i.rejected,i.picked,i.burst_key,i.dupe_key,i.error, COALESCE(i.stars,(SELECT max(d.stars) FROM detections d WHERE d.image_id=i.id)) AS manual_stars, COALESCE((SELECT max(d.burst_pick) FROM detections d WHERE d.image_id=i.id AND d.burst_pick=1), i.burst_pick) AS burst_pick, i.set_id,i.set_kind,i.moments,i.exposure_verdict,i.highlight_clip,i.shadow_clip,i.dark_frame,i.flaw,i.tilt_deg,i.converge_deg,i.level_verdict,i.eye_open_min,i.smile_max,i.buck_score,i.taste,i.comp_placement,i.comp_mode,i.comp_balance_x,i.comp_balance_y,i.comp_symmetry,i.comp_clutter,i.comp_lines,i.comp_subject_share,i.comp_at,i.af_x1,i.af_y1,i.af_x2,i.af_y2,i.af_sharpness,i.camera,i.lens,i.iso,i.file_size,i.exposure_time,i.exposure_bias,i.f_number,i.focal_length,i.focus_distance,i.taken_at,i.catalog_label FROM images i WHERE job_id=? AND COALESCE(i.copy_of,0)=0 AND COALESCE(i.visible,1)=1 ORDER BY path",[job])?;
-    let mut detections = rows_compact(db,"SELECT d.id,d.image_id,d.cls,d.crop_path,d.x1,d.y1,d.x2,d.y2,d.sharpness,d.panning,d.number,d.plate,d.cull_reason,d.attributes,d.burst_pick,d.region_type,d.reviewed,d.read_at,d.rejected,d.bystander,d.stars,d.group_key,d.group_size,d.group_agreement,d.embedding,d.rating,d.rating_verdict,d.sharp_end,d.quality,d.cut_sides,d.subject_frac,d.lead_room,d.framing_score FROM detections d JOIN images i ON i.id=d.image_id WHERE i.job_id=? AND COALESCE(i.copy_of,0)=0 AND COALESCE(i.visible,1)=1 ORDER BY d.image_id,d.id",[job])?;
-    let known: Vec<(Value, Vec<f32>)> = rows(db, "SELECT plate,make,model,colour,team,race_number,driver,country,embedding FROM known_vehicles WHERE embedding IS NOT NULL AND embedding!=''", [])?
+    serde_json::to_value(review_payload_typed(db, job)?).map_err(err)
+}
+
+/// Every known car with a fingerprint, read once for the whole album.
+fn known_candidates(db: &Connection) -> Result<Vec<KnownMatchCandidate>> {
+    let mut stmt = db
+        .prepare("SELECT plate,make,model,colour,team,race_number,driver,country,embedding FROM known_vehicles WHERE embedding IS NOT NULL AND embedding!=''")
+        .map_err(err)?;
+    let found = stmt
+        .query_map([], |row| {
+            Ok((
+                KnownMatch {
+                    plate: row.get("plate")?,
+                    make: row.get("make")?,
+                    model: row.get("model")?,
+                    colour: row.get("colour")?,
+                    team: row.get("team")?,
+                    race_number: row.get("race_number")?,
+                    driver: row.get("driver")?,
+                    country: row.get("country")?,
+                    similarity: 0.0,
+                },
+                row.get::<_, Option<String>>("embedding")?,
+            ))
+        })
+        .map_err(err)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(err)?;
+    Ok(found
         .into_iter()
-        .filter_map(|row| similarity::unpack(row["embedding"].as_str()?).map(|vector| (row, vector)))
-        .collect();
-    let people: Vec<(Value, Vec<f32>)> =
-        rows(db, "SELECT name,country,embedding FROM known_people", [])?
-            .into_iter()
-            .filter_map(|row| {
-                similarity::unpack(row["embedding"].as_str()?).map(|vector| (row, vector))
-            })
-            .collect();
-    for detection in &mut detections {
-        if let Some(vector) = detection["embedding"].as_str().and_then(similarity::unpack) {
-            let is_face = detection["region_type"].as_str() == Some("face");
-            let candidates = if is_face { &people } else { &known };
-            // SFace faces match at its own threshold; an older DINOv2 one
-            // must be near-identical.
-            let threshold = if is_face && vector.len() == conrod_vision::faces::IDENTITY_DIM {
-                f64::from(conrod_vision::faces::SAME_PERSON)
-            } else if is_face {
-                0.97
-            } else {
-                conrod_core::grouping::SAME_CAR
-            };
-            let best = candidates
-                .iter()
-                .filter(|(_, candidate)| candidate.len() == vector.len())
-                .filter_map(|(item, candidate)| {
-                    let score = similarity::nearness(&vector, candidate);
-                    (f64::from(score) >= threshold).then_some((score, item))
-                })
-                .max_by(|a, b| a.0.total_cmp(&b.0));
-            if let Some((score, item)) = best {
-                let mut item = item.clone();
-                item.as_object_mut().map(|v| v.remove("embedding"));
-                item["similarity"] = json!((score * 1000.0).round() / 1000.0);
-                detection[if is_face {
-                    "known_person_match"
-                } else {
-                    "known_match"
-                }] = item;
-            }
-        }
-        detection.as_object_mut().map(|d| d.remove("embedding"));
-    }
-    Ok(json!({"frames":frames,"detections":detections,"tasteHead":crate::taste::available()}))
+        .filter_map(|(car, embedding)| {
+            similarity::unpack(embedding.as_deref()?).map(|vector| KnownMatchCandidate(car, vector))
+        })
+        .collect())
 }
 
 /// Checks every vehicle (and numbered person) in a review payload against the
@@ -525,6 +562,26 @@ pub fn reconcile_detections(detections: &mut Value, list: &conrod_core::entrylis
     }
 }
 
+/// [`reconcile_detections`] over the typed detections, for the UI's typed
+/// payload: the same entry-list reconciliation, without a `Value` detour.
+pub fn reconcile_typed(
+    detections: &mut [ReviewDetection],
+    list: &conrod_core::entrylist::EntryList,
+) {
+    for detection in detections {
+        let region = detection.region_type.as_deref().unwrap_or("vehicle");
+        if region != "vehicle" && region != "person" {
+            continue;
+        }
+        let mut attrs = crate::edits::attributes_of(detection.attributes.as_deref());
+        let before = attrs.clone();
+        conrod_core::reconcile::reconcile(list, &mut attrs, detection.number.as_deref());
+        if attrs != before {
+            detection.attributes = Some(Value::Object(attrs).to_string());
+        }
+    }
+}
+
 /// The first identify sub-stage a Continue would do real work in, from counts
 /// only. OCR that a previous run stored is already done per subject, so a
 /// resume at naming does not read them again.
@@ -532,18 +589,20 @@ pub(crate) fn resume_stage_for(
     unread: i64,
     ocr_pending: i64,
     moments_pending: i64,
-    decision_on: bool,
+    on: crate::operations::StagesOn,
 ) -> Option<&'static str> {
     if unread == 0 {
         return None;
     }
-    if ocr_pending > 0 {
+    // A stage the album switched off is never where a Continue starts, and
+    // with every stage off there is nothing to continue.
+    if on.ocr && ocr_pending > 0 {
         return Some(conrod_core::progress::IDENTIFY_OCR);
     }
-    if decision_on && moments_pending > 0 {
+    if on.decision && moments_pending > 0 {
         return Some(conrod_core::progress::IDENTIFY_DECISION);
     }
-    Some(conrod_core::progress::IDENTIFY_VISION)
+    on.vision.then_some(conrod_core::progress::IDENTIFY_VISION)
 }
 
 /// The first identify sub-stage a Continue would do real work in, from the
@@ -552,6 +611,7 @@ pub(crate) fn resume_stage_for(
 pub(crate) fn identify_resume_stage(
     reader: &rusqlite::Connection,
     job: i64,
+    on: crate::operations::StagesOn,
 ) -> Option<&'static str> {
     let unread: i64 = reader
         .query_row(
@@ -591,11 +651,11 @@ pub(crate) fn identify_resume_stage(
         .and_then(Value::as_array)
         .map(|ids| ids.iter().filter_map(Value::as_str).collect())
         .unwrap_or_default();
-    let decision_on = settings
-        .get("identify_decision")
-        .and_then(Value::as_bool)
-        .unwrap_or(true)
-        && !skipped.contains(&conrod_core::progress::IDENTIFY_DECISION);
+    // The photographer's own skip of the Decision stage reads as off too.
+    let on = crate::operations::StagesOn {
+        decision: on.decision && !skipped.contains(&conrod_core::progress::IDENTIFY_DECISION),
+        ..on
+    };
     let moments_pending: i64 = reader
         .query_row(
             "SELECT count(*) FROM images i
@@ -605,7 +665,7 @@ pub(crate) fn identify_resume_stage(
             |r| r.get(0),
         )
         .unwrap_or(0);
-    resume_stage_for(unread, ocr_pending, moments_pending, decision_on)
+    resume_stage_for(unread, ocr_pending, moments_pending, on)
 }
 
 impl Desktop {
@@ -646,6 +706,8 @@ impl Desktop {
             active: Mutex::new(None),
             queue: Mutex::new(std::collections::VecDeque::new()),
             progress: Mutex::new(None),
+            readings: Mutex::default(),
+            worklog: Mutex::new(Default::default()),
             identify: Mutex::new(None),
             stage_controls: Mutex::new(std::collections::HashMap::new()),
             operations: Mutex::new(std::collections::BTreeMap::new()),
@@ -787,6 +849,129 @@ impl Desktop {
         lock(&self.progress).clone()
     }
 
+    /// The progress of the run on `job`: its scan, or else the reading of its
+    /// subjects by itself. An album that is read never moves the bar of the one
+    /// that scans, or of its own scan that ended.
+    pub(crate) fn run_progress(&self, job: i64) -> Option<Arc<crate::progress::Progress>> {
+        let going = |progress: &Arc<crate::progress::Progress>| {
+            progress.job() == job && !progress.finished()
+        };
+        self.progress()
+            .filter(going)
+            .or_else(|| lock(&self.readings).iter().find(|p| going(p)).cloned())
+    }
+
+    /// Read an album's subjects outside a scan, with a progress of its own for
+    /// the Scan page. Inside one the scan's own covers it.
+    pub(crate) fn as_reading(
+        &self,
+        job: i64,
+        stop: &AtomicBool,
+        lay_out: impl FnOnce(crate::pace::Paces) -> Arc<crate::progress::Progress>,
+        work: impl FnOnce() -> Result<()>,
+    ) -> Result<()> {
+        /// A worker that panics must not leave the album reading for ever.
+        struct Ends(Arc<crate::progress::Progress>);
+        impl Drop for Ends {
+            fn drop(&mut self) {
+                if !self.0.finished() {
+                    self.0.finish("error");
+                }
+            }
+        }
+        if self.run_progress(job).is_some() {
+            return work();
+        }
+        let progress = lay_out(crate::pace::Paces::load(&self.root));
+        progress.add_found(|found| *found = self.found_in(job));
+        self.stage_control(job).hold(false);
+        lock(&self.worklog).begin(job);
+        lock(&self.readings).push(progress.clone());
+        let ends = Ends(progress);
+        let outcome = work();
+        let stopped = stop.load(Ordering::Relaxed);
+        if outcome.is_ok() && !stopped {
+            ends.0.remember(&self.root);
+        }
+        ends.0.finish(match (&outcome, stopped) {
+            (_, true) => "stopped",
+            (Ok(()), _) => "done",
+            (Err(_), _) => "error",
+        });
+        self.stage_control(job).hold(false);
+        outcome
+    }
+
+    /// A run finished one photo or subject: the Scan page's wall follows these.
+    /// `note` is what the album's tables do not hold.
+    pub(crate) fn finished(&self, job: i64, kind: crate::worklog::Kind, id: i64, note: Value) {
+        lock(&self.worklog).note(job, kind, id, note);
+    }
+
+    /// What the album's tables hold of the things a run finds.
+    fn found_in(&self, job: i64) -> conrod_core::progress::Found {
+        let sharp_at = lock(&self.settings).sharp_at;
+        let db = lock(&self.reader);
+        let count = |sql: &str| {
+            db.query_row(sql, [job], |r| r.get::<_, i64>(0))
+                .unwrap_or(0)
+                .max(0) as u64
+        };
+        let subjects = |region: &str| {
+            count(&format!(
+                "SELECT count(*) FROM detections d JOIN images i ON i.id=d.image_id
+                  WHERE i.job_id=? AND COALESCE(i.copy_of,0)=0 AND COALESCE(d.bystander,0)=0
+                    AND COALESCE(d.region_type,'vehicle')='{region}'"
+            ))
+        };
+        let different = |column: &str| {
+            count(&format!(
+                "SELECT count(DISTINCT NULLIF(TRIM(d.{column}),'')) FROM detections d
+                   JOIN images i ON i.id=d.image_id
+                  WHERE i.job_id=? AND COALESCE(i.copy_of,0)=0"
+            ))
+        };
+        let (cars, people) = (subjects("vehicle"), subjects("person"));
+        conrod_core::progress::Found {
+            subjects: cars + people,
+            cars,
+            people,
+            soft: count(&format!(
+                "SELECT count(*) FROM images WHERE job_id=? AND status='done'
+                    AND COALESCE(copy_of,0)=0 AND COALESCE(rating,0)<{sharp_at}"
+            )),
+            numbers: different("number"),
+            plates: different("plate"),
+            // Photos that belong together: one by itself is not a burst.
+            bursts: count(
+                "SELECT count(*) FROM (SELECT 1 FROM images WHERE job_id=? AND status='done'
+                    AND COALESCE(copy_of,0)=0 AND burst_key IS NOT NULL
+                  GROUP BY burst_key HAVING count(*)>1)",
+            ),
+            keepers: count(
+                "SELECT count(*) FROM images i WHERE i.job_id=? AND COALESCE(i.copy_of,0)=0
+                    AND (COALESCE(i.picked,0)=1 OR COALESCE(i.burst_pick,0)=1
+                     OR EXISTS (SELECT 1 FROM detections d
+                                 WHERE d.image_id=i.id AND COALESCE(d.burst_pick,0)=1))",
+            ),
+        }
+    }
+
+    /// Count what the later stages of a running scan have found. The subjects
+    /// are counted photo by photo in [`Desktop::report_frame`].
+    pub(crate) fn recount_found(&self, job: i64) {
+        let Some(progress) = self.run_progress(job) else {
+            return;
+        };
+        let now = self.found_in(job);
+        progress.add_found(|found| {
+            found.numbers = now.numbers;
+            found.plates = now.plates;
+            found.bursts = now.bursts;
+            found.keepers = now.keepers;
+        });
+    }
+
     /// One album's pause/skip stage controls. Created from the album's stored
     /// `settings_json` the first time it is asked for, then shared: the run and
     /// every control command act on the same object.
@@ -869,7 +1054,7 @@ impl Desktop {
 
     /// Pause or resume the running scan's cull lanes. A per-stage pause on a
     /// cull stage is the same hold as the run-level Pause, because the lanes
-    /// read/detect/sharpness/faces run in one pool.
+    /// read/detect/sharpness run in one pool.
     pub(crate) fn set_scan_paused(&self, paused: bool) {
         if let Some((_, scan)) = lock(&self.active).as_ref() {
             if !scan.is_finished() {
@@ -883,6 +1068,19 @@ impl Desktop {
     pub fn progress_snapshot(&self) -> Option<Value> {
         let progress = self.progress()?;
         progress.emit_snapshot().map(|snapshot| json!(snapshot))
+    }
+
+    /// The same for every album that is read by itself, `None` while there is
+    /// none. One that ended is sent once more and then forgotten.
+    pub fn reading_snapshots(&self) -> Option<Value> {
+        let mut readings = lock(&self.readings);
+        let sent: Vec<Value> = readings
+            .iter()
+            .filter_map(|progress| progress.emit_snapshot())
+            .map(|snapshot| json!(snapshot))
+            .collect();
+        readings.retain(|progress| !progress.said_all());
+        (!sent.is_empty()).then(|| Value::Array(sent))
     }
 
     /// The identify run in progress (or the one that just ended), if any.
@@ -899,6 +1097,7 @@ impl Desktop {
 
     pub fn request_quit(&self) {
         self.quit.store(true, Ordering::Release);
+        lock(&self.watching).stop();
         crate::builtin_vlm::service().shutdown();
     }
     pub fn quit_requested(&self) -> bool {
@@ -1018,7 +1217,6 @@ impl Desktop {
             recursive: true,
             read_plates: None,
             read_numbers: None,
-            include_people: None,
             overrides: None,
             scan_profile: None,
             blur_strictness: None,
@@ -1035,6 +1233,7 @@ impl Desktop {
             write_label: None,
             mark_burst_picks: None,
             auto_apply: None,
+            leave_out: Vec::new(),
         })
         .map(|_| ())
     }
@@ -1081,8 +1280,9 @@ impl Desktop {
                 let settings = lock(&self.settings).clone();
                 let identify_vram = crate::vram_fit::snapshot(&settings);
                 let model_updates = crate::updates::snapshot(&settings);
+                let models = self.models(&settings);
                 Ok(
-                    json!({"settings": settings, "jobs": self.jobs()?, "models": self.models(), "status": self.status(),
+                    json!({"settings": settings, "jobs": self.jobs()?, "models": models, "status": self.status(),
                     "identifyVram": identify_vram, "modelUpdates": model_updates,
                     "install_kind": install_kind(),
                     "dev": dev, "devUrl": dev_url, "devServer": dev_server, "devHome": dev_home}),
@@ -1090,7 +1290,7 @@ impl Desktop {
             }
             Command::Health {} => {
                 let settings = lock(&self.settings).clone();
-                let mut models = self.models();
+                let mut models = self.models(&settings);
                 let pack = conrod_core::packs::default_for(&settings);
                 models
                     .as_array_mut()
@@ -1108,8 +1308,8 @@ impl Desktop {
             Command::Jobs {} => Ok(json!(self.jobs()?)),
             Command::Review(a) => self.review(a.job_id),
             Command::Scan(a) => self.start_scan(&a),
-            Command::Pause {} => self.control(|scan| scan.pause(true)),
-            Command::ResumeScan {} => self.control(|scan| scan.pause(false)),
+            Command::Pause(a) => self.hold_run(a.job_id, true),
+            Command::ResumeScan(a) => self.hold_run(a.job_id, false),
             Command::Stop {} => {
                 self.hub.note("Stopping scan...");
                 // Stop now, not when a busy model finishes: stop waiting on any
@@ -1177,8 +1377,14 @@ impl Desktop {
                 Err(e) => json!({"ok": false, "error": e}),
             }),
             Command::Write(a) => {
-                crate::operations::write(self, a.job_id, a.dry_run, a.embed_in_raw)
+                let order = crate::metadata::Order {
+                    dry_run: a.dry_run,
+                    embed_in_raw: a.embed_in_raw,
+                    automatic: false,
+                };
+                crate::metadata::write(self, a.job_id, order)
             }
+            Command::WritePreview(a) => crate::metadata::preview(self, a.job_id, a.compare),
             Command::CancelOperation(k) => {
                 if let Some(flag) = lock(&self.operations).get(&k.key) {
                     flag.store(true, Ordering::Relaxed);
@@ -1241,6 +1447,14 @@ impl Desktop {
             Command::TasteRank(a) => crate::taste::taste_rank(self, a.job_id, a.force),
             Command::Group(a) => crate::passes::group(self, a.job_id),
             Command::Regroup(a) => self.regroup(a.job_id),
+            Command::RejectLine(a) => crate::recull::line(self, a.job_id),
+            Command::Recull(a) => {
+                let out = crate::recull::recull(self, a.job_id, a.apply, a.restore)?;
+                if out["applied"] == true {
+                    self.hub.note("Library changed: recull".to_string());
+                }
+                Ok(out)
+            }
             Command::RerunStage(a) => {
                 crate::rerun::rerun_stage(self, a.job_id, a.stage, a.full, a.scope.as_deref())
             }
@@ -1256,7 +1470,8 @@ impl Desktop {
                 // A burst gap or preset is what the library regroups on; a
                 // grouping choice needs the same, and it lives here so the
                 // album on screen changes as the control does.
-                const LIBRARY_REGROUPS: [&str; 2] = ["burst_gap", "scan_profile"];
+                const LIBRARY_REGROUPS: [&str; 3] =
+                    ["burst_gap", "scan_profile", "auto_pick_min_stars"];
                 const GROUPING: [&str; 6] = [
                     "grouping_sensitivity",
                     "grouping_pause",
@@ -1276,24 +1491,28 @@ impl Desktop {
                 }
                 Ok(out)
             }
-            Command::SetIncludePeople(a) => {
-                crate::passes::set_include_people(self, a.job_id, a.value)
-            }
             Command::PresetPolicy(a) => {
                 let preset = ShootPreset::parse(&a.preset);
+                let enabled =
+                    conrod_core::capabilities::preset_enabled(preset, &lock(&self.settings));
                 // An album carries its own copy of the photographer's defaults;
                 // the import sheet shows what a new album would take.
                 let user = match &a.user_defaults {
                     Some(map) => conrod_core::profile::Overrides::from_map(map),
                     None => lock(&self.settings).profile().defaults_for(preset),
                 };
-                Ok(conrod_core::profile::Lanes::resolve_with(
+                let mut summary = conrod_core::profile::Lanes::resolve_with(
                     preset,
-                    a.include_people,
                     &conrod_core::profile::Overrides::from_map(&a.overrides),
                     &user,
                 )
-                .summary())
+                .summary();
+                // The old frontend ignores the extra field; a new one can gray
+                // out what this build does not offer without a new command.
+                if let Some(map) = summary.as_object_mut() {
+                    map.insert("enabled".into(), json!(enabled));
+                }
+                Ok(summary)
             }
             Command::SetFeature(a) => {
                 crate::passes::set_feature(self, a.job_id, &a.feature, a.value)
@@ -1323,9 +1542,11 @@ impl Desktop {
             }
             Command::WatchStatus {} => Ok(crate::watching::status(self)),
             Command::SetWatch(a) => crate::watching::set(self, &a),
-            Command::BenchPick {} => crate::bench::pick(self),
+            Command::BenchPick(a) => crate::bench::pick(self, &a),
             Command::BenchRun(a) => crate::bench::run(self, &a),
             Command::WorkerLimits {} => Ok(self.worker_limits()),
+            Command::FolderPhotos(a) => crate::importing::folder_photos(self, &a),
+            Command::ImportPlaces {} => crate::importing::import_places(self),
             Command::DescribeImage { path } => crate::bench::describe_one(self, &path),
             Command::LightroomExport(a) => crate::lightroom::export(self, a.job_id),
             Command::LightroomPending(a) => crate::lightroom::pending(self, a.dir.as_deref()),
@@ -1335,13 +1556,48 @@ impl Desktop {
             Command::LightroomPluginStatus {} => crate::lightroom::status(self, None, None),
             Command::InstallLightroomPlugin {} => crate::lightroom::install(None, None),
             Command::RemoveLightroomPlugin {} => crate::lightroom::remove(None),
+            Command::Programs {} => Ok(json!({
+                "lightroom": crate::lightroom::presence(self),
+                "greycard": crate::greycard::status(),
+            })),
+            Command::OpenInGreycard { path } => {
+                crate::greycard::open_in_ui(Path::new(&path))?;
+                Ok(json!({ "ok": true }))
+            }
+            Command::ScanFeed(a) => crate::scan_feed::scan_feed(self, &a),
         }
     }
 
-    /// Pause, resume or stop whatever scan is running.
-    fn control(&self, act: impl FnOnce(&Scan)) -> Result<Value> {
-        if let Some((_, scan)) = lock(&self.active).as_ref() {
-            act(scan);
+    /// Hold the running scan, whichever stage it is in, or let it go on; or the
+    /// reading of `job` when that runs by itself. Every worker finishes the photo
+    /// or question it has in hand first.
+    fn hold_run(&self, job: Option<i64>, held: bool) -> Result<Value> {
+        let reading = job.and_then(|job| {
+            let readings = lock(&self.readings);
+            let mut mine = readings.iter().filter(|p| p.job() == job && !p.finished());
+            mine.next().cloned()
+        });
+        if let Some(progress) = reading {
+            self.stage_control(progress.job()).hold(held);
+            progress.paused(held);
+            return Ok(self.status());
+        }
+        let running = {
+            let active = lock(&self.active);
+            active
+                .as_ref()
+                .filter(|(_, scan)| !scan.is_finished() || self.finishing.load(Ordering::Acquire))
+                .map(|(job, scan)| (*job, scan.clone()))
+        };
+        if let Some((job, scan)) = running {
+            let control = self.stage_control(job);
+            control.hold(held);
+            // Read, detect and sharpness share one pool: it goes on only when
+            // none of them is paused by itself.
+            scan.pause(control.cull_paused());
+            if let Some(progress) = self.run_progress(job) {
+                progress.paused(held);
+            }
         }
         Ok(self.status())
     }
@@ -1359,9 +1615,10 @@ impl Desktop {
         // A save writes a clean file, so the "settings were unreadable" warning
         // is over: the caller has just replaced what was there.
         next.corrupt = None;
-        // The Settings screen saves the whole object, so only a changed value
-        // is a choice.
-        if next.blur_strictness != stored.blur_strictness {
+        // A new level is a choice, unless the save says it is none: the default
+        // goes back in when each shoot type is to bring its own.
+        if next.blur_strictness != stored.blur_strictness && !updates.contains_key("blur_explicit")
+        {
             next.blur_explicit = true;
         }
         if !(0.0..=1.0).contains(&next.detect_conf)
@@ -1407,32 +1664,59 @@ impl Desktop {
     }
 
     fn save_known(&self, a: &KnownArgs) -> Result<Value> {
-        let plate = a.plate.trim();
+        let plate = a.plate.trim().to_uppercase();
         if plate.is_empty() {
             return Err("Plate is required".into());
         }
         let db = lock(&self.db);
-        if let Some(ref old) = a.old_plate {
-            let old = old.trim();
-            if !old.is_empty() && !old.eq_ignore_ascii_case(plate) {
-                db.execute(
-                    "DELETE FROM known_vehicles WHERE plate=?",
-                    [old.to_uppercase()],
-                )
+        let tx = db.unchecked_transaction().map_err(err)?;
+        tx.execute(
+            "INSERT INTO known_vehicles(plate,make,model,colour,team,race_number,driver,country,body_type,sponsors,embedding,aliases,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(plate) DO UPDATE SET make=excluded.make,model=excluded.model,colour=excluded.colour,team=excluded.team,race_number=excluded.race_number,driver=excluded.driver,country=excluded.country,body_type=COALESCE(excluded.body_type,body_type),sponsors=COALESCE(excluded.sponsors,sponsors),embedding=COALESCE(excluded.embedding,embedding),aliases=COALESCE(excluded.aliases,aliases),updated_at=excluded.updated_at",
+            params![plate, a.make, a.model, a.colour, a.team, a.race_number, a.driver, a.country, a.body_type, a.sponsors, a.embedding, a.aliases, now()],
+        )
+        .map_err(err)?;
+        let old = a
+            .old_plate
+            .as_deref()
+            .unwrap_or_default()
+            .trim()
+            .to_uppercase();
+        if !old.is_empty() && old != plate {
+            // It is the same car: how it looks, who sponsors it and the other
+            // ways its plate has been read come along.
+            tx.execute(
+                "UPDATE known_vehicles SET body_type=COALESCE(NULLIF(known_vehicles.body_type,''),was.body_type),sponsors=COALESCE(NULLIF(known_vehicles.sponsors,''),was.sponsors),embedding=COALESCE(NULLIF(known_vehicles.embedding,''),was.embedding) FROM known_vehicles AS was WHERE known_vehicles.plate=?1 AND was.plate=?2",
+                [&plate, &old],
+            )
+            .map_err(err)?;
+            let both = rows(
+                &tx,
+                "SELECT plate,aliases FROM known_vehicles WHERE plate IN(?,?)",
+                [&plate, &old],
+            )?;
+            let read = both
+                .iter()
+                .flat_map(|car| [car["plate"].as_str(), car["aliases"].as_str()]);
+            tx.execute(
+                "UPDATE known_vehicles SET aliases=? WHERE plate=?",
+                [&crate::catalog::spellings(&plate, read.flatten()), &plate],
+            )
+            .map_err(err)?;
+            tx.execute("DELETE FROM known_vehicles WHERE plate=?", [&old])
                 .map_err(err)?;
-            }
         }
-        db.execute("INSERT INTO known_vehicles(plate,make,model,colour,team,race_number,driver,country,updated_at) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(plate) DO UPDATE SET make=excluded.make,model=excluded.model,colour=excluded.colour,team=excluded.team,race_number=excluded.race_number,driver=excluded.driver,country=excluded.country,updated_at=excluded.updated_at",params![plate.to_uppercase(),a.make,a.model,a.colour,a.team,a.race_number,a.driver,a.country,now()]).map_err(err)?;
+        tx.commit().map_err(err)?;
         Ok(Value::Null)
     }
 
+    /// The deleted entry, which `save_known` takes back as it is.
     fn delete_known(&self, plate: &str) -> Result<Value> {
-        self.db
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .execute("DELETE FROM known_vehicles WHERE plate=?", [plate])
-            .map_err(err)?;
-        Ok(Value::Null)
+        let deleted = rows(
+            &lock(&self.db),
+            "DELETE FROM known_vehicles WHERE plate=? RETURNING *",
+            [plate],
+        )?;
+        Ok(deleted.into_iter().next().unwrap_or(Value::Null))
     }
 
     fn delete_all_known(&self) -> Result<Value> {
@@ -1445,12 +1729,12 @@ impl Desktop {
         Ok(json!({"removed": removed}))
     }
 
-    fn models(&self) -> Value {
+    fn models(&self, settings: &Settings) -> Value {
         let mut rows = crate::setup::rows();
         if let Some(list) = rows.as_array_mut() {
             // One row per published reader pack, then the decider, then the
             // built-in row kept as an alias for the wizard and the old AI card.
-            if let Some(packs) = crate::setup::pack_rows().as_array().cloned() {
+            if let Some(packs) = crate::setup::pack_rows(settings).as_array().cloned() {
                 list.extend(packs);
             }
             list.push(crate::decider::service().model_row());
@@ -1507,11 +1791,11 @@ impl Desktop {
         let settings = lock(&self.settings).clone();
         let identify_vram = crate::vram_fit::snapshot(&settings);
         json!({
-            "rows": self.models(),
+            "rows": self.models(&settings),
             // The same reader-pack rows, for the Reader packs section.
-            "packs": crate::setup::pack_rows(),
+            "packs": crate::setup::pack_rows(&settings),
             // Every reader in the table, so unpublished ones show as not out yet.
-            "catalogue": crate::setup::pack_catalogue(),
+            "catalogue": crate::setup::pack_catalogue(&settings),
             // Downloads waiting their turn, by row id ("pack:vehicles").
             "queue": crate::setup::queue(),
             "install": crate::setup::install_progress(),
@@ -1556,6 +1840,8 @@ impl Desktop {
                 4,
             ),
             "identify": pool(settings.identify_worker_count(), caps.identify, 3),
+            "decision": pool(settings.identify_decision_worker_count(), caps.identify, 1),
+            "naming": pool(settings.identify_vision_worker_count(), caps.identify, 2),
             "note": "Worker counts apply to the next scan; a running pool cannot be resized.",
         })
     }
@@ -1604,9 +1890,10 @@ impl Desktop {
                     *running == job
                         && (!scan.is_finished() || self.finishing.load(Ordering::Acquire))
                 })
-                .map(|(_, scan)| scan.paused())
+                .map(|_| ())
         };
-        if let Some(paused) = running {
+        if running.is_some() {
+            let paused = self.stage_control(job).held();
             let snapshot = self
                 .progress()
                 .filter(|progress| progress.job() == job)
@@ -1686,7 +1973,8 @@ impl Desktop {
     }
 
     fn jobs(&self) -> Result<Vec<Value>> {
-        let fallback_gap = lock(&self.settings).burst_gap;
+        let current = lock(&self.settings).clone();
+        let fallback_gap = current.burst_gap;
         let reader = lock(&self.reader);
         let mut jobs = rows(&reader, "SELECT j.*, (SELECT count(*) FROM images i WHERE i.job_id=j.id AND COALESCE(i.copy_of,0)=0) AS total, (SELECT count(*) FROM images i WHERE i.job_id=j.id AND i.status='done' AND COALESCE(i.copy_of,0)=0) AS done, (SELECT count(*) FROM images i WHERE i.job_id=j.id AND i.status='error' AND COALESCE(i.rejected,0)=0 AND COALESCE(i.copy_of,0)=0) AS errors, (SELECT count(*) FROM images i WHERE i.job_id=j.id AND COALESCE(i.copy_of,0)<>0) AS copies FROM jobs j ORDER BY j.id DESC", [])?;
         for job in &mut jobs {
@@ -1704,10 +1992,15 @@ impl Desktop {
             // The album's own burst gap, or the global default when it has none.
             job["burst_gap"] = json!(conrod_core::settings::burst_gap_or_default(fallback_gap));
             // What a Continue would do first, so its button can name the stage.
+            let on = crate::operations::stages_on(&current, job["settings_json"].as_str());
             job["identify_resume_stage"] = job["id"]
                 .as_i64()
-                .and_then(|id| identify_resume_stage(&reader, id))
+                .and_then(|id| identify_resume_stage(&reader, id, on))
                 .map_or(Value::Null, |stage| json!(stage));
+            // The stages this album does not run, so a screen can say so.
+            job["identify_off"] = json!(on.off());
+            job["identify_why"] =
+                crate::operations::stages_why(&current, job["settings_json"].as_str()).into();
             if let Some(sj) = job.get("settings_json").and_then(|v| v.as_str()) {
                 if let Ok(mut val) = serde_json::from_str::<Map<String, Value>>(sj) {
                     // An album stored before per-album gaps means the old
@@ -1716,10 +2009,6 @@ impl Desktop {
                     if let Some(profile) = val.get("scan_profile").and_then(|p| p.as_str()) {
                         job["scan_profile"] = json!(profile);
                     }
-                    job["include_people"] = json!(val
-                        .get("include_people")
-                        .and_then(Value::as_bool)
-                        .unwrap_or(false));
                     if let Some(gap) = val.get("burst_gap").and_then(Value::as_f64) {
                         job["burst_gap"] = json!(conrod_core::settings::burst_gap_or_default(gap));
                     }
@@ -1729,53 +2018,56 @@ impl Desktop {
         Ok(jobs)
     }
 
-    fn review(&self, job: i64) -> Result<Value> {
-        let mut payload = review_payload(&lock(&self.reader), job)?;
+    /// The review payload, typed for the UI: the same SQL as [`review_payload`],
+    /// with the album's entry list reconciled in.
+    pub fn review_data(&self, job: i64) -> Result<ReviewPayload> {
+        let mut payload = review_payload_typed(&lock(&self.reader), job)?;
         let settings = crate::operations::settings(self, job)?;
         if let Some(list) = crate::analyze::entries_for(&settings) {
-            reconcile_detections(&mut payload["detections"], &list);
+            reconcile_typed(&mut payload.detections, &list);
         }
         Ok(payload)
     }
 
+    /// A number that moves with every write to the library, for next to nothing.
+    /// The reader never writes, so SQLite counts all of them.
+    pub fn library_version(&self) -> Option<i64> {
+        lock(&self.reader)
+            .query_row("PRAGMA data_version", [], |row| row.get(0))
+            .ok()
+    }
+
+    fn review(&self, job: i64) -> Result<Value> {
+        serde_json::to_value(self.review_data(job)?).map_err(err)
+    }
+
     /// What the identify pass has read in this album: numbers, plates and the
-    /// vision model's attributes, newest work first. A light query for the
-    /// identifications list, not the whole review payload.
+    /// vision model's attributes. A light query for the identifications list,
+    /// not the whole review payload.
     fn identified(&self, job: i64) -> Result<Value> {
-        const CAP: i64 = 400;
         let db = lock(&self.reader);
-        let read = "COALESCE(d.number,'')<>'' OR COALESCE(d.plate,'')<>'' OR COALESCE(d.attributes,'') NOT IN ('','{}','null')";
-        let keep = "COALESCE(i.copy_of,0)=0";
-        let count = |extra: &str| -> Result<i64> {
-            let sql = format!(
-                "SELECT count(*) FROM detections d JOIN images i ON i.id=d.image_id WHERE i.job_id=?1 AND ({read}) AND {keep} {extra}"
-            );
-            let found = rows(&db, &sql, [job])?;
-            Ok(found
-                .first()
-                .and_then(Value::as_object)
-                .and_then(|obj| obj.values().next())
-                .and_then(Value::as_i64)
-                .unwrap_or(0))
-        };
-        let total = count("")?;
-        let unreviewed = count("AND COALESCE(d.reviewed,0)=0")?;
-        let sql = format!(
+        let rows = rows_compact(
+            &db,
             "SELECT d.id,d.image_id,d.cls,d.region_type,d.crop_path,d.number,d.plate,d.number_conf,d.plate_conf,
                     d.attributes,d.quality,d.reviewed,d.rejected,d.group_key,
                     i.path AS frame_path,i.thumb_path AS frame_thumb
              FROM detections d JOIN images i ON i.id=d.image_id
-             WHERE i.job_id=?1 AND ({read}) AND {keep}
+             WHERE i.job_id=?1 AND COALESCE(i.copy_of,0)=0
+               AND (COALESCE(d.number,'')<>'' OR COALESCE(d.plate,'')<>''
+                    OR COALESCE(d.attributes,'') NOT IN ('','{}','null'))
              ORDER BY COALESCE(d.reviewed,0) ASC,
                       (COALESCE(d.number,'')='' AND COALESCE(d.plate,'')='') ASC,
-                      d.image_id, d.id LIMIT {CAP}"
-        );
-        let rows = rows_compact(&db, &sql, [job])?;
+                      d.image_id, d.id",
+            [job],
+        )?;
+        let unreviewed = rows
+            .iter()
+            .filter(|row| row["reviewed"].as_i64() != Some(1))
+            .count();
         Ok(json!({
-            "rows": rows,
-            "total": total,
+            "total": rows.len(),
             "unreviewed": unreviewed,
-            "shown": CAP.min(total),
+            "rows": rows,
         }))
     }
 
@@ -1846,7 +2138,7 @@ impl Desktop {
                 return Err("Choose a photo folder".into());
             }
             if let Some(strictness) = a.blur_strictness.as_deref() {
-                if !["critical", "strict", "moderate", "lenient"].contains(&strictness) {
+                if !conrod_core::settings::BLUR_WORDS.contains(&strictness) {
                     return Err("Strictness must be critical, strict, moderate or lenient".into());
                 }
             }
@@ -1909,12 +2201,23 @@ impl Desktop {
                 })
             } else {
                 let root = validated_root.expect("validated above");
-                let found = crate::files_with_recursion(&root, a.recursive);
+                let mut found = crate::files_with_recursion(&root, a.recursive);
+                if !a.leave_out.is_empty() {
+                    let out: std::collections::HashSet<&str> =
+                        a.leave_out.iter().map(String::as_str).collect();
+                    found.retain(|path| {
+                        !out.contains(crate::importing::within(&root, path).as_str())
+                    });
+                }
                 if found.is_empty() {
                     return Err("No CR2, CR3 or JPEG photos found in that folder".into());
                 }
-                let db = lock(&self.db);
-                let plan = plan_import(&db, &root, &found)?;
+                // Import planning and writes must see the same database state.
+                let mut db = lock(&self.db);
+                let tx = db
+                    .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                    .map_err(err)?;
+                let plan = plan_import(&tx, &root, &found)?;
                 if let Some(job) = plan.album {
                     // The folder already is an album: it gains only the frames it
                     // has not seen, and keeps the settings it was created with.
@@ -1938,14 +2241,13 @@ impl Desktop {
                             })),
                         });
                     }
-                    let tx = db.unchecked_transaction().map_err(err)?;
                     conrod_store::add_images(&tx, job, &plan.fresh).map_err(err)?;
-                    tx.commit().map_err(err)?;
-                    let stored: String = db
+                    let stored: String = tx
                         .query_row("SELECT settings_json FROM jobs WHERE id=?", [job], |r| {
                             r.get(0)
                         })
                         .map_err(err)?;
+                    tx.commit().map_err(err)?;
                     let map =
                         serde_json::from_str::<Map<String, Value>>(&stored).unwrap_or_default();
                     settings = settings.apply(&map);
@@ -1975,7 +2277,7 @@ impl Desktop {
                     } else {
                         "SELECT job_id FROM images WHERE path=? LIMIT 1"
                     };
-                    let holder: Option<i64> = db
+                    let holder: Option<i64> = tx
                         .query_row(sql, [found[0].to_string_lossy().as_ref()], |r| r.get(0))
                         .optional()
                         .map_err(err)?;
@@ -2004,10 +2306,22 @@ impl Desktop {
                         .as_deref()
                         .or(a.profile.as_deref())
                         .unwrap_or(&settings.scan_profile);
-                    settings.scan_profile = ShootPreset::parse(profile).name().into();
+                    // A type with no trained reader falls back for a NEW album only:
+                    // an existing album keeps its stored type when it is opened or
+                    // rescanned (its lanes are read from settings_json as written).
+                    let chosen = ShootPreset::parse(profile);
+                    let preset = conrod_core::capabilities::resolve_preset(chosen, &settings);
+                    if preset != chosen {
+                        task.detail(format!(
+                            "Shoot type `{}` is not available in this build; using `{}`",
+                            chosen.name(),
+                            preset.name()
+                        ));
+                    }
+                    settings.scan_profile = preset.name().into();
                     // The photographer's own defaults for this type, copied in now:
                     // the album keeps them whatever the profile does later.
-                    settings.take_profile_defaults(a.blur_strictness.is_some());
+                    settings.take_profile_defaults();
                     // The profile is global; the album keeps only its copy.
                     settings.user_profile = Map::new();
                     if let Some(read) = a.read_plates {
@@ -2015,9 +2329,6 @@ impl Desktop {
                     }
                     if let Some(read) = a.read_numbers {
                         settings.read_numbers = read;
-                    }
-                    if let Some(people) = a.include_people {
-                        settings.include_people = people;
                     }
                     if let Some(map) = &a.overrides {
                         // Only known features, only booleans.
@@ -2092,7 +2403,6 @@ impl Desktop {
                         conrod_core::settings::follow_global_vlm(map);
                         map.insert("native_scan_stage".into(), json!(stage_word));
                     }
-                    let tx = db.unchecked_transaction().map_err(err)?;
                     let job = conrod_store::create_job(&tx, &root, a.label.as_deref(), &stored)
                         .map_err(err)?;
                     conrod_store::add_images(&tx, job, &plan.fresh).map_err(err)?;
@@ -2222,8 +2532,14 @@ impl Desktop {
         let seeder = self.clone();
         // One progress object per scan: the pools write to it and the app
         // emits its snapshot as `scan-progress`.
-        let faces_on = settings.lanes().faces;
-        let progress = crate::progress::for_scan(job, &settings, faces_on);
+        let cfg = crate::operations::settings(self, job).unwrap_or_else(|_| settings.clone());
+        let progress = crate::progress::for_scan(
+            job,
+            &cfg,
+            stage == ScanStage::All && scan_identifies(&cfg),
+            crate::pace::Paces::load(&self.root),
+        );
+        crate::operations::describe_stages(&progress, &cfg);
         // Frames an earlier run of this album already read count as done, so a
         // resume reads `500 / 1000` and the counters add up to the album.
         let carried = scalar(
@@ -2233,20 +2549,27 @@ impl Desktop {
         )
         .unwrap_or(0)
         .max(0) as u64;
-        for stage in ["read", "detect", "sharpness"]
-            .into_iter()
-            .chain(faces_on.then_some("faces"))
-        {
+        for stage in ["read", "detect", "sharpness"] {
             progress.carry(stage, carried);
         }
-        // Grouping and picking each pass the whole album once, at the end.
+        let photos = carried + paths.len() as u64;
+        progress.album(photos);
+        // Grouping and picking each pass the whole album once, at the end; a run
+        // that goes on after them has both behind it.
         for stage in ["group", "pick"] {
-            progress.plan(stage, carried + paths.len() as u64);
+            if from > Tail::Group {
+                progress.settle(stage, photos);
+            } else {
+                progress.plan(stage, photos);
+            }
         }
+        progress.add_found(|found| *found = self.found_in(job));
+        lock(&self.worklog).begin(job);
         *lock(&self.progress) = Some(progress.clone());
         // The photographer's persisted controls apply from the first frame: a
         // skipped stage starts skipped, and a paused cull stage starts parked.
         let control = self.stage_control(job);
+        control.hold(false);
         for stage in control.skipped_stages() {
             progress.skip_stage(stage);
         }
@@ -2260,6 +2583,7 @@ impl Desktop {
             Some(progress.clone()),
             move |stop| {
                 if !run_seed {
+                    seed_progress.end_seed();
                     return;
                 }
                 // Capture times and seeded units on the background scan thread
@@ -2272,7 +2596,10 @@ impl Desktop {
                     seeding.progress(done, total);
                     seed_progress.seed(done, total);
                 };
-                match crate::seed::seed_cancellable(&seeder, job, Some(stop), &tick) {
+                let seeded =
+                    crate::seed::seed_cancellable(&seeder, job, Some(stop), &seed_progress, &tick);
+                seed_progress.end_seed();
+                match seeded {
                     Ok(_units) if stop.load(Ordering::Relaxed) => {
                         seeding.cancel();
                     }
@@ -2312,6 +2639,19 @@ impl Desktop {
             move |result| match result {
                 Ok(frame) => {
                     if let Err(e) = desktop.persist_frame(job, &frame, &settings, true) {
+                        // The frame was read but its result could not be
+                        // stored. Leaving the row `pending` made the whole
+                        // album look unfinished ("The scan did not finish")
+                        // even though every other frame was saved. Mark just
+                        // this frame failed so the album finishes as
+                        // done-with-errors and Resume retries it.
+                        let saved = lock(&desktop.db).execute(
+                            "UPDATE images SET status='error',error=? WHERE job_id=? AND path=?",
+                            params![err(&e), job, frame.path.to_string_lossy()],
+                        );
+                        if let Err(saved) = saved {
+                            desktop.hub.start("Saving scan result", 0).fail(err(saved));
+                        }
                         desktop.hub.start("Saving scan result", 0).fail(e);
                     }
                 }
@@ -2408,56 +2748,54 @@ impl Desktop {
                     }
                 }
                 if final_status == "done" && from <= Tail::Identify {
-                    // Identify when this shoot's presets read numbers or plates:
-                    // identification is the slow lane, so it runs last and the
-                    // scan is not "done" until it is.
-                    let wants_identify = one_shot
-                        && crate::operations::settings(&desktop, job).is_ok_and(|cfg| {
-                            wants_identify(
-                                cfg.workflow(),
-                                cfg.lanes().identifies()
-                                    || cfg.lanes().names
-                                    || cfg.lanes().moments_detect,
-                                cfg.read_plates
-                                    || cfg.read_numbers
-                                    || cfg.lanes().names
-                                    || cfg.lanes().moments_detect,
-                            )
-                        });
-                    if wants_identify {
-                        desktop.note_resume_stage(job, Tail::Identify);
-                        // No scope argument: the album's own setting applies
-                        // (keepers unless it chose everything).
-                        if let Err(e) = crate::operations::identify(&desktop, job, None, true) {
-                            desktop.hub.start("Identification", 0).fail(e);
-                            final_status = "error";
-                        } else {
-                            // `identify` runs as its own operation; hold the scan
-                            // open until it has finished, propagating Stop into
-                            // the identify operation's cancel flag.
-                            let key = format!("Identifying:{job}");
-                            let op_flag = lock(&desktop.operations).get(&key).cloned();
-                            while lock(&desktop.operations).contains_key(&key) {
-                                if scan.stop.load(Ordering::Relaxed) {
-                                    if let Some(flag) = &op_flag {
-                                        flag.store(true, Ordering::Relaxed);
-                                    }
-                                }
-                                std::thread::sleep(std::time::Duration::from_millis(100));
-                            }
-                            if scan.stop.load(Ordering::Relaxed)
-                                || op_flag
-                                    .as_ref()
-                                    .is_some_and(|flag| flag.load(Ordering::Relaxed))
-                            {
+                    if scan.stop.load(Ordering::Relaxed) {
+                        final_status = "stopped";
+                    } else {
+                        // Identify when this shoot's presets read numbers or plates:
+                        // identification is the slow lane, so it runs last and the
+                        // scan is not "done" until it is.
+                        let wants_identify = one_shot
+                            && crate::operations::settings(&desktop, job)
+                                .is_ok_and(|cfg| scan_identifies(&cfg));
+                        if wants_identify {
+                            desktop.note_resume_stage(job, Tail::Identify);
+                            // No scope argument: the album's own setting applies
+                            // (keepers unless it chose everything).
+                            if scan.stop.load(Ordering::Relaxed) {
                                 final_status = "stopped";
-                            } else if let Some(live) = desktop.identify_live() {
-                                let snap = live.snapshot();
-                                if snap["job_id"].as_i64() == Some(job) {
-                                    match snap["state"].as_str() {
-                                        Some("stopped") => final_status = "stopped",
-                                        Some("error") => final_status = "error",
-                                        _ => {}
+                            } else if let Err(e) =
+                                crate::operations::identify(&desktop, job, None, true)
+                            {
+                                desktop.hub.start("Identification", 0).fail(e);
+                                final_status = "error";
+                            } else {
+                                // `identify` runs as its own operation; hold the scan
+                                // open until it has finished, propagating Stop into
+                                // the identify operation's cancel flag.
+                                let key = format!("Identifying:{job}");
+                                let op_flag = lock(&desktop.operations).get(&key).cloned();
+                                while lock(&desktop.operations).contains_key(&key) {
+                                    if scan.stop.load(Ordering::Relaxed) {
+                                        if let Some(flag) = &op_flag {
+                                            flag.store(true, Ordering::Relaxed);
+                                        }
+                                    }
+                                    std::thread::sleep(std::time::Duration::from_millis(100));
+                                }
+                                if scan.stop.load(Ordering::Relaxed)
+                                    || op_flag
+                                        .as_ref()
+                                        .is_some_and(|flag| flag.load(Ordering::Relaxed))
+                                {
+                                    final_status = "stopped";
+                                } else if let Some(live) = desktop.identify_live() {
+                                    let snap = live.snapshot();
+                                    if snap["job_id"].as_i64() == Some(job) {
+                                        match snap["state"].as_str() {
+                                            Some("stopped") => final_status = "stopped",
+                                            Some("error") => final_status = "error",
+                                            _ => {}
+                                        }
                                     }
                                 }
                             }
@@ -2474,7 +2812,7 @@ impl Desktop {
                     if let Some(p) = &desktop.progress() {
                         p.phase("pick");
                     }
-                    crate::taste::after_scan(&desktop, job);
+                    crate::taste::after_scan_with_stop(&desktop, job, &scan.stop);
                 }
             }
             // Re-evaluate `stopped` after all post-scan stages so stopping
@@ -2530,38 +2868,28 @@ impl Desktop {
             {
                 desktop.hub.start("Saving scan status", 0).fail(err(e));
             }
-            if let Some(progress) = desktop.progress() {
+            desktop.recount_found(job);
+            if let Some(progress) = desktop.run_progress(job) {
+                progress.end_last_pass();
+                if final_status != "error" {
+                    progress.remember(&desktop.root);
+                }
                 progress.finish(outcome);
             }
+            desktop.stage_control(job).hold(false);
             drop(_finishing_guard);
             // The photographer's folders get their verdicts without a second
-            // command: stars, and a pick colour because Lightroom stores pick
-            // flags in the catalog only. The bridge package follows, so an
-            // open Lightroom can apply the flag itself.
-            if !stopped
-                && outcome == "done"
-                && auto_apply
-                && crate::operations::auto_apply_enabled()
+            // command.
+            if !stopped && outcome == "done" && auto_apply && crate::metadata::auto_apply_enabled()
             {
-                let worker = desktop.clone();
-                let bridge = lock(&worker.settings).lightroom_bridge;
-                std::thread::spawn(move || {
-                    if let Err(e) = crate::operations::write(&worker, job, false, false) {
-                        worker.hub.start("Applying stars and picks", 0).fail(e);
-                        return;
-                    }
-                    // `write` runs as its own operation; wait for it before the
-                    // package claims the sidecars were written.
-                    let key = format!("Writing metadata:{job}");
-                    while lock(&worker.operations).contains_key(&key) {
-                        std::thread::sleep(std::time::Duration::from_millis(150));
-                    }
-                    if bridge {
-                        if let Err(e) = crate::lightroom::export(&worker, job) {
-                            worker.hub.start("Sending verdicts to Lightroom", 0).fail(e);
-                        }
-                    }
-                });
+                use crate::metadata::{write, Order, AUTOMATIC};
+                let order = Order {
+                    automatic: true,
+                    ..Order::default()
+                };
+                if let Err(e) = write(&desktop, job, order) {
+                    desktop.hub.start(AUTOMATIC, 0).fail(e);
+                }
             }
             desktop.hub.note(if stopped {
                 "Scan stopped"
@@ -2774,17 +3102,12 @@ impl Desktop {
             .count() as i64;
         let keepers = scalar(
             &db,
-            &format!(
-                "SELECT COUNT(*) FROM images i WHERE {VISIBLE}
-                    AND (COALESCE(i.burst_pick,0)=1
-                     OR EXISTS (SELECT 1 FROM detections d
-                                 WHERE d.image_id=i.id AND COALESCE(d.burst_pick,0)=1))"
-            ),
+            &format!("SELECT COUNT(*) FROM images i WHERE {VISIBLE} AND {KEEPER}"),
             [job],
         )?;
         let rejected = scalar(
             &db,
-            &format!("SELECT COUNT(*) FROM images i WHERE {VISIBLE} AND COALESCE(i.rejected,0)=1"),
+            &format!("SELECT COUNT(*) FROM images i WHERE {VISIBLE} AND {REJECTED}"),
             [job],
         )?;
         // A hand star wins over any subject's; no star anywhere is zero, which
@@ -2837,6 +3160,7 @@ impl Desktop {
             "stars": stars,
             "taken_from": totals["taken_from"].clone(),
             "taken_to": totals["taken_to"].clone(),
+            "shooting_seconds": shooting_times(&db, VISIBLE, [job])?.iter().sum::<f64>().round() as i64,
             "catalog_match": crate::lightroom::catalog_match(&db, job)?,
         }))
     }
@@ -3103,51 +3427,17 @@ impl Desktop {
             .values()
             .filter(|(detected, holds)| *detected && !holds)
             .count() as i64;
-        // The effective keeper, as identification reads it: a hand pick, or --
-        // when no frame of its burst was picked by hand -- the engine's
-        // suggestion. A NULL burst key matches no other NULL, so burstless
-        // frames never suppress each other.
         let keepers = scalar(
             &db,
-            &format!(
-                "SELECT COUNT(*) FROM images i WHERE {VISIBLE}
-                    AND (COALESCE(i.picked,0)=1
-                     OR (NOT EXISTS (SELECT 1 FROM images p
-                                      WHERE p.job_id=i.job_id AND p.burst_key=i.burst_key
-                                        AND COALESCE(p.picked,0)=1)
-                         AND (COALESCE(i.burst_pick,0)=1
-                           OR EXISTS (SELECT 1 FROM detections d
-                                       WHERE d.image_id=i.id
-                                         AND COALESCE(d.burst_pick,0)=1))))"
-            ),
+            &format!("SELECT COUNT(*) FROM images i WHERE {VISIBLE} AND {KEEPER}"),
             [],
         )?;
         let rejected = scalar(
             &db,
-            &format!("SELECT COUNT(*) FROM images i WHERE {VISIBLE} AND COALESCE(i.rejected,0)=1"),
+            &format!("SELECT COUNT(*) FROM images i WHERE {VISIBLE} AND {REJECTED}"),
             [],
         )?;
-        // Time in the field: the span from a job's first to its last frame,
-        // for the jobs that have at least two timed frames. `taken_at` is wall
-        // clock encoded as an epoch, and only differences are used.
-        let spans: Vec<f64> = rows(
-            &db,
-            &format!(
-                "SELECT i.job_id AS job, COUNT(i.taken_at) AS timed,
-                        MIN(i.taken_at) AS first, MAX(i.taken_at) AS last
-                   FROM images i WHERE {VISIBLE} AND i.taken_at IS NOT NULL
-                  GROUP BY i.job_id"
-            ),
-            [],
-        )?
-        .iter()
-        .filter_map(|row| {
-            if row["timed"].as_i64().unwrap_or_default() < 2 {
-                return None;
-            }
-            Some(row["last"].as_f64()? - row["first"].as_f64()?)
-        })
-        .collect();
+        let spans = shooting_times(&db, VISIBLE, [])?;
         let total_span: f64 = spans.iter().sum();
         let timed_albums = spans.len() as i64;
         Ok(json!({
@@ -3301,15 +3591,15 @@ impl Desktop {
         write_frame_measurements(&tx, image, f, &thumb)?;
         tx.commit().map_err(err)?;
         if report {
-            self.report_frame(image, &thumb, f, settings);
+            self.report_frame(job, image, f, settings);
         }
         Ok(())
     }
 
-    /// Tell the scan screen what this frame was: its verdict, its main subject
-    /// and the running found counts.
-    fn report_frame(&self, image: i64, thumb: &Path, f: &FrameResult, settings: &Settings) {
-        let Some(progress) = self.progress() else {
+    /// Tell the scan screen what this frame was: its stars and verdict, and the
+    /// running found counts.
+    fn report_frame(&self, job: i64, image: i64, f: &FrameResult, settings: &Settings) {
+        let Some(progress) = self.run_progress(job) else {
             return;
         };
         // A pan is an extra flag, never a replacement for the sharpness verdict:
@@ -3320,43 +3610,28 @@ impl Desktop {
             settings.sharp_at,
             settings.blurred_below,
         );
-        let subject = f
-            .subjects
-            .iter()
-            .max_by(|a, b| {
-                let area = |s: &crate::Subject| (s.bbox[2] - s.bbox[0]) * (s.bbox[3] - s.bbox[1]);
-                area(a).total_cmp(&area(b))
-            })
-            .map_or("frame", |s| s.region_type);
-        // "Soft" in the found counts is anything short of sharp, as it always
-        // was; the strip itself can now say blurred.
+        // "Soft" in the found counts is anything short of sharp; the wall's own
+        // card can say blurred.
         let soft = verdict != "sharp";
-        let closed = f
-            .subjects
-            .iter()
-            .filter(|s| s.cull_reason == crate::EYES_CLOSED)
-            .count();
+        let subjects = |region: &str| {
+            f.subjects
+                .iter()
+                .filter(|s| !s.bystander && s.region_type == region)
+                .count() as u64
+        };
+        let (cars, people) = (subjects("vehicle"), subjects("person"));
         progress.add_found(|found| {
-            found.subjects += f.subjects.iter().filter(|s| !s.bystander).count() as u64;
+            found.cars += cars;
+            found.people += people;
+            found.subjects += cars + people;
             found.soft += u64::from(soft);
-            found.closed_eyes += closed as u64;
         });
-        progress.recent(conrod_core::progress::RecentFrame {
-            image_id: image,
-            thumb_url: thumb.to_string_lossy().into_owned(),
-            subject: subject.to_string(),
-            verdict: verdict.to_string(),
-            panning,
-            label: None,
-            file: f
-                .path
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned()),
-            stars: Some(f.stars),
-            boxes: f.kept.clone(),
-            af: f.af.map(|a| [a.x1, a.y1, a.x2, a.y2]),
-            af_kind: f.af.map(|a| crate::progress::af_kind(a.kind)),
-        });
+        self.finished(
+            job,
+            crate::worklog::Kind::Photo,
+            image,
+            json!({"stars": f.stars, "verdict": verdict, "panning": panning}),
+        );
     }
 
     /// In an "identify" album, clear the automatic cull a scan measured: the
@@ -3397,51 +3672,52 @@ impl Desktop {
     /// burst-gap or preset change.
     pub(crate) fn regroup(&self, job: i64) -> Result<Value> {
         let task = self.hub.start("Grouping bursts", 0);
-        // Settings before the write lock: reading them takes it too.
-        let cfg = crate::operations::settings(self, job)?;
-        let gap = burst_gap(cfg.burst_gap);
-        // What this album's stacking rules are: the sensitivity ladder plus its
-        // own pause and pan choices.
-        let rules = conrod_core::bursts::MomentRules::from_sensitivity(
-            &cfg.grouping_sensitivity,
-            cfg.grouping_pause,
-            cfg.grouping_keep_pans,
-        );
-        // The grouping is worked out on the reader connection, so the writer
-        // is only held to store the result.
-        let db = lock(&self.reader);
-        let images = rows(
+        let result = (|| -> Result<Value> {
+            // Settings before the write lock: reading them takes it too.
+            let cfg = crate::operations::settings(self, job)?;
+            let gap = burst_gap(cfg.burst_gap);
+            // What this album's stacking rules are: the sensitivity ladder plus its
+            // own pause and pan choices.
+            let rules = conrod_core::bursts::MomentRules::from_sensitivity(
+                &cfg.grouping_sensitivity,
+                cfg.grouping_pause,
+                cfg.grouping_keep_pans,
+            );
+            // The grouping is worked out on the reader connection, so the writer
+            // is only held to store the result.
+            let db = lock(&self.reader);
+            let images = rows(
             &db,
             "SELECT id,path,camera,taken_at,rating,width,height,exposure_time,exposure_bias,f_number,focal_length,focus_distance,burst_key FROM images WHERE job_id=? AND status='done' AND COALESCE(copy_of,0)=0 ORDER BY path",
             [job],
         )?;
-        // Keep-together sets from the EXIF: a bracket is meant to hold a dark
-        // and a bright frame, so its frames are one unit and are never culled
-        // for exposure or blur individually.
-        let sets = keep_sets(&images);
-        let mut frames: Vec<_> = images
-            .iter()
-            .map(|v| conrod_core::bursts::Frame {
-                path: v["path"].as_str().unwrap_or_default().into(),
-                camera: v["camera"].as_str().unwrap_or_default().into(),
-                taken: v["taken_at"].as_f64(),
-                burst: 0,
-                unit: 0,
-            })
-            .collect();
-        conrod_core::bursts::assign_bursts(&mut frames, gap);
-        // Each image's largest subject, as a box: pixels until normalised below.
-        let mut main: std::collections::HashMap<i64, (f64, [f64; 4])> =
-            std::collections::HashMap::new();
-        // Frames taken as a pan: one continuous action, so their moments merge.
-        let mut pans: std::collections::HashSet<i64> = std::collections::HashSet::new();
-        // Images whose largest subject is a vehicle: only liveries of vehicles
-        // tell one car from another.
-        let mut vehicles: std::collections::HashSet<i64> = std::collections::HashSet::new();
-        // Frames whose detections the camera's focus area made bystanders: the
-        // AF box is their subject, whatever the album's anchor setting says.
-        let mut af_subject: std::collections::HashSet<i64> = std::collections::HashSet::new();
-        for d in rows(
+            // Keep-together sets from the EXIF: a bracket is meant to hold a dark
+            // and a bright frame, so its frames are one unit and are never culled
+            // for exposure or blur individually.
+            let sets = keep_sets(&images);
+            let mut frames: Vec<_> = images
+                .iter()
+                .map(|v| conrod_core::bursts::Frame {
+                    path: v["path"].as_str().unwrap_or_default().into(),
+                    camera: v["camera"].as_str().unwrap_or_default().into(),
+                    taken: v["taken_at"].as_f64(),
+                    burst: 0,
+                    unit: 0,
+                })
+                .collect();
+            conrod_core::bursts::assign_bursts(&mut frames, gap);
+            // Each image's largest subject, as a box: pixels until normalised below.
+            let mut main: std::collections::HashMap<i64, (f64, [f64; 4])> =
+                std::collections::HashMap::new();
+            // Frames taken as a pan: one continuous action, so their moments merge.
+            let mut pans: std::collections::HashSet<i64> = std::collections::HashSet::new();
+            // Images whose largest subject is a vehicle: only liveries of vehicles
+            // tell one car from another.
+            let mut vehicles: std::collections::HashSet<i64> = std::collections::HashSet::new();
+            // Frames whose detections the camera's focus area made bystanders: the
+            // AF box is their subject, whatever the album's anchor setting says.
+            let mut af_subject: std::collections::HashSet<i64> = std::collections::HashSet::new();
+            for d in rows(
             &db,
             "SELECT d.image_id AS image,d.x1,d.y1,d.x2,d.y2,d.panning AS pan,COALESCE(d.region_type,'vehicle') AS region,COALESCE(d.bystander,0) AS bystander,COALESCE(d.af_bystander,0) AS af_bystander FROM detections d JOIN images i ON i.id=d.image_id WHERE i.job_id=?",
             [job],
@@ -3469,27 +3745,27 @@ impl Desktop {
                 }
             }
         }
-        // Each image's main subject as fractions of the frame.
-        let mut fractions: std::collections::HashMap<i64, [f64; 4]> = images
-            .iter()
-            .filter_map(|v| {
-                let id = v["id"].as_i64()?;
-                let (w, h) = (v["width"].as_f64()?, v["height"].as_f64()?);
-                let &(_, [x1, y1, x2, y2]) = main.get(&id)?;
-                (w > 0.0 && h > 0.0).then_some((id, [x1 / w, y1 / h, x2 / w, y2 / h]))
-            })
-            .collect();
-        // A frame the detector missed but the camera focused: the AF box (already
-        // fractions of the upright frame) is the moment's anchor, so such a frame
-        // stays in its car's moment instead of standing beside it, unless the
-        // album turned `grouping_focus_anchor` off. Only a frame with no usable
-        // detection box falls back to it. The looks below keep to
-        // detection boxes on purpose: an AF-only frame's livery is still the
-        // car, but measuring a look from a box the detector never confirmed is a
-        // larger change than this needs.
-        let mut af_boxes: std::collections::HashMap<i64, [f64; 4]> =
-            std::collections::HashMap::new();
-        for v in rows(
+            // Each image's main subject as fractions of the frame.
+            let mut fractions: std::collections::HashMap<i64, [f64; 4]> = images
+                .iter()
+                .filter_map(|v| {
+                    let id = v["id"].as_i64()?;
+                    let (w, h) = (v["width"].as_f64()?, v["height"].as_f64()?);
+                    let &(_, [x1, y1, x2, y2]) = main.get(&id)?;
+                    (w > 0.0 && h > 0.0).then_some((id, [x1 / w, y1 / h, x2 / w, y2 / h]))
+                })
+                .collect();
+            // A frame the detector missed but the camera focused: the AF box (already
+            // fractions of the upright frame) is the moment's anchor, so such a frame
+            // stays in its car's moment instead of standing beside it, unless the
+            // album turned `grouping_focus_anchor` off. Only a frame with no usable
+            // detection box falls back to it. The looks below keep to
+            // detection boxes on purpose: an AF-only frame's livery is still the
+            // car, but measuring a look from a box the detector never confirmed is a
+            // larger change than this needs.
+            let mut af_boxes: std::collections::HashMap<i64, [f64; 4]> =
+                std::collections::HashMap::new();
+            for v in rows(
             &db,
             "SELECT id,af_x1,af_y1,af_x2,af_y2 FROM images WHERE job_id=? AND af_x1 IS NOT NULL",
             [job],
@@ -3505,119 +3781,127 @@ impl Desktop {
             };
             af_boxes.insert(id, [x1, y1, x2, y2]);
         }
-        // A frame the focus area rates has no detection box to measure a look
-        // from: it is measured on the AF box instead.
-        for id in &af_subject {
-            if let (false, Some(af)) = (fractions.contains_key(id), af_boxes.get(id)) {
-                fractions.insert(*id, *af);
+            // A frame the focus area rates has no detection box to measure a look
+            // from: it is measured on the AF box instead.
+            for id in &af_subject {
+                if let (false, Some(af)) = (fractions.contains_key(id), af_boxes.get(id)) {
+                    fractions.insert(*id, *af);
+                }
             }
-        }
-        // What each frame looks like, measured from its thumbnail once and kept.
-        drop(db);
-        let looks = crate::looks::load(&self.reader, &self.db, job, &fractions)?;
-        let mut order: Vec<usize> = (0..frames.len()).collect();
-        order.sort_by(|&a, &b| {
-            frames[a]
-                .taken
-                .unwrap_or_default()
-                .total_cmp(&frames[b].taken.unwrap_or_default())
-                .then_with(|| frames[a].path.cmp(&frames[b].path))
-        });
-        let mut moment_frames: Vec<_> = {
-            // An album-local id per camera: two bodies' bursts are never joined.
-            let mut camera_ids: std::collections::HashMap<String, u32> =
-                std::collections::HashMap::new();
-            let mut next_camera = 0u32;
-            order
+            // What each frame looks like, measured from its thumbnail once and kept.
+            drop(db);
+            let looks = crate::looks::load(&self.reader, &self.db, job, &fractions)?;
+            // A photo of the empty track is told by the others of its album, so
+            // it can only be told now that they are all measured.
+            if crate::empty_view::look(self, job, &cfg)? {
+                crate::flaw::refresh(&lock(&self.db), job, &cfg)?;
+            }
+            let mut order: Vec<usize> = (0..frames.len()).collect();
+            order.sort_by(|&a, &b| {
+                frames[a]
+                    .taken
+                    .unwrap_or_default()
+                    .total_cmp(&frames[b].taken.unwrap_or_default())
+                    .then_with(|| frames[a].path.cmp(&frames[b].path))
+            });
+            let mut moment_frames: Vec<_> = {
+                // An album-local id per camera: two bodies' bursts are never joined.
+                let mut camera_ids: std::collections::HashMap<String, u32> =
+                    std::collections::HashMap::new();
+                let mut next_camera = 0u32;
+                order
+                    .iter()
+                    .map(|&i| {
+                        let (w, h) = (images[i]["width"].as_f64(), images[i]["height"].as_f64());
+                        let id = images[i]["id"].as_i64().unwrap_or_default();
+                        let subject = match (main.get(&id), w, h) {
+                            (Some(&(_, [x1, y1, x2, y2])), Some(w), Some(h))
+                                if w > 0.0 && h > 0.0 =>
+                            {
+                                Some([x1 / w, y1 / h, x2 / w, y2 / h])
+                            }
+                            // The album can turn the focus-area anchor off, leaving a
+                            // frame the detector missed with no subject at all.
+                            _ if cfg.grouping_focus_anchor || af_subject.contains(&id) => {
+                                af_boxes.get(&id).copied()
+                            }
+                            _ => None,
+                        };
+                        let camera =
+                            *camera_ids
+                                .entry(frames[i].camera.clone())
+                                .or_insert_with(|| {
+                                    next_camera += 1;
+                                    next_camera - 1
+                                });
+                        conrod_core::bursts::MomentFrame {
+                            burst: i64::from(frames[i].burst),
+                            camera,
+                            portrait: h.is_some_and(|h| w.is_some_and(|w| h > w)),
+                            taken: frames[i].taken,
+                            look: looks.get(&id).map(|look| conrod_core::bursts::Look {
+                                vehicle: vehicles.contains(&id),
+                                ..*look
+                            }),
+                            subject,
+                            panning: pans.contains(&id),
+                        }
+                    })
+                    .collect()
+            };
+            // The time cut is a fixed gap: join the neighbouring time bursts that
+            // are the same subject a few seconds apart before moments are cut, so
+            // two stacks of one car become one. The joined group is one time burst
+            // from here on, which is what the album shows as its stack.
+            if cfg.grouping_merge {
+                for (position, &key) in conrod_core::bursts::merge_bursts(&moment_frames)
+                    .iter()
+                    .enumerate()
+                {
+                    moment_frames[position].burst = key;
+                    frames[order[position]].burst = key as u32;
+                }
+            }
+            let moment_keys = conrod_core::bursts::split_moments_with(&moment_frames, &rules);
+            let mut key = vec![0; frames.len()];
+            for (&i, moment) in order.iter().zip(moment_keys) {
+                key[i] = moment;
+            }
+            // A bracket, focus stack or interval is one stack in every preset: the
+            // frames were shot to be judged together, whatever the shoot type.
+            for (i, set) in sets.iter().enumerate() {
+                if let Some((first, _)) = set {
+                    key[i] = SET_KEY_BASE + first;
+                }
+            }
+            if !cfg.grouping_stacks {
+                // Stacking turned off for this album: every frame is its own stack,
+                // even a bracket's. The key is the frame's place in the order the
+                // moments are numbered (time, then path), so it is dense from 1 and
+                // the same on every run for the same album.
+                for (position, &i) in order.iter().enumerate() {
+                    key[i] = position as i64 + 1;
+                }
+            }
+            let bursts = frames
                 .iter()
-                .map(|&i| {
-                    let (w, h) = (images[i]["width"].as_f64(), images[i]["height"].as_f64());
-                    let id = images[i]["id"].as_i64().unwrap_or_default();
-                    let subject = match (main.get(&id), w, h) {
-                        (Some(&(_, [x1, y1, x2, y2])), Some(w), Some(h)) if w > 0.0 && h > 0.0 => {
-                            Some([x1 / w, y1 / h, x2 / w, y2 / h])
-                        }
-                        // The album can turn the focus-area anchor off, leaving a
-                        // frame the detector missed with no subject at all.
-                        _ if cfg.grouping_focus_anchor || af_subject.contains(&id) => {
-                            af_boxes.get(&id).copied()
-                        }
-                        _ => None,
-                    };
-                    let camera = *camera_ids
-                        .entry(frames[i].camera.clone())
-                        .or_insert_with(|| {
-                            next_camera += 1;
-                            next_camera - 1
-                        });
-                    conrod_core::bursts::MomentFrame {
-                        burst: i64::from(frames[i].burst),
-                        camera,
-                        portrait: h.is_some_and(|h| w.is_some_and(|w| h > w)),
-                        taken: frames[i].taken,
-                        look: looks.get(&id).map(|look| conrod_core::bursts::Look {
-                            vehicle: vehicles.contains(&id),
-                            ..*look
-                        }),
-                        subject,
-                        panning: pans.contains(&id),
-                    }
-                })
-                .collect()
-        };
-        // The time cut is a fixed gap: join the neighbouring time bursts that
-        // are the same subject a few seconds apart before moments are cut, so
-        // two stacks of one car become one. The joined group is one time burst
-        // from here on, which is what the album shows as its stack.
-        if cfg.grouping_merge {
-            for (position, &key) in conrod_core::bursts::merge_bursts(&moment_frames)
+                .map(|frame| frame.burst)
+                .collect::<std::collections::BTreeSet<_>>()
+                .len();
+            let moments = key.iter().collect::<std::collections::BTreeSet<_>>().len();
+            // The frames whose moment this regroup changed: a car group cut for the
+            // old moment says nothing about the new one.
+            let changed: Vec<i64> = images
                 .iter()
                 .enumerate()
-            {
-                moment_frames[position].burst = key;
-                frames[order[position]].burst = key as u32;
-            }
-        }
-        let moment_keys = conrod_core::bursts::split_moments_with(&moment_frames, &rules);
-        let mut key = vec![0; frames.len()];
-        for (&i, moment) in order.iter().zip(moment_keys) {
-            key[i] = moment;
-        }
-        // A bracket, focus stack or interval is one stack in every preset: the
-        // frames were shot to be judged together, whatever the shoot type.
-        for (i, set) in sets.iter().enumerate() {
-            if let Some((first, _)) = set {
-                key[i] = SET_KEY_BASE + first;
-            }
-        }
-        if !cfg.grouping_stacks {
-            // Stacking turned off for this album: every frame is its own stack,
-            // even a bracket's. The key is the frame's place in the order the
-            // moments are numbered (time, then path), so it is dense from 1 and
-            // the same on every run for the same album.
-            for (position, &i) in order.iter().enumerate() {
-                key[i] = position as i64 + 1;
-            }
-        }
-        let bursts = frames
-            .iter()
-            .map(|frame| frame.burst)
-            .collect::<std::collections::BTreeSet<_>>()
-            .len();
-        let moments = key.iter().collect::<std::collections::BTreeSet<_>>().len();
-        // The frames whose moment this regroup changed: a car group cut for the
-        // old moment says nothing about the new one.
-        let changed: Vec<i64> = images
-            .iter()
-            .enumerate()
-            .filter(|(i, v)| v["burst_key"].as_i64() != Some(key[*i]))
-            .filter_map(|(_, v)| v["id"].as_i64())
-            .collect();
-        let db = lock(&self.db);
-        let tx = db.unchecked_transaction().map_err(err)?;
-        for (i, frame) in frames.iter().enumerate() {
-            let set = sets[i];
-            tx.execute(
+                .filter(|(i, v)| v["burst_key"].as_i64() != Some(key[*i]))
+                .filter_map(|(_, v)| v["id"].as_i64())
+                .collect();
+            let db = lock(&self.db);
+            let tx = db.unchecked_transaction().map_err(err)?;
+            for (i, frame) in frames.iter().enumerate() {
+                let set = sets[i];
+                tx.execute(
                 "UPDATE images SET burst_key=?,time_burst=?,set_id=?,set_kind=? WHERE job_id=? AND path=?",
                 params![
                     key[i],
@@ -3629,55 +3913,64 @@ impl Desktop {
                 ],
             )
             .map_err(err)?;
-        }
-        // A hidden copy keeps no key of its own: nothing may see it as a burst
-        // or moment member, even if it is shown again before the next regroup.
-        tx.execute(
+            }
+            // A hidden copy keeps no key of its own: nothing may see it as a burst
+            // or moment member, even if it is shown again before the next regroup.
+            tx.execute(
             "UPDATE images SET burst_key=NULL,time_burst=NULL,set_id=NULL,set_kind=NULL WHERE job_id=? AND COALESCE(copy_of,0)<>0",
             [job],
         )
         .map_err(err)?;
-        tx.commit().map_err(err)?;
-        if let Some(progress) = self.progress() {
-            progress.settle("group", frames.len() as u64);
-        }
-        // A frame with no subject in a burst where another frame has one is a
-        // shot the detector missed: rate it on the whole frame before the
-        // keepers below are picked on the ratings.
-        crate::passes::rate_missed_frames(&db, job)?;
-        // Car groups were cut per old moment (`Group` numbers them per burst):
-        // where a frame changed moment, its group is stale -- a merged moment
-        // would keep two cars' groups and so two keepers, a split one a group
-        // across two moments. Take them back and cut them afresh from the
-        // stored looks; with none to cut from, the moment is one unit.
-        let cleared = clear_stale_groups(&db, job, &changed)?;
-        let db = if cleared > 0 && cfg.grouping_stacks {
+            tx.commit().map_err(err)?;
+            if let Some(progress) = self.run_progress(job) {
+                progress.settle("group", frames.len() as u64);
+            }
+            // A frame with no subject in a burst where another frame has one is a
+            // shot the detector missed: rate it on the whole frame before the
+            // keepers below are picked on the ratings.
+            crate::passes::rate_missed_frames(&db, job)?;
+            // Car groups were cut per old moment (`Group` numbers them per burst):
+            // where a frame changed moment, its group is stale -- a merged moment
+            // would keep two cars' groups and so two keepers, a split one a group
+            // across two moments. Take them back and cut them afresh from the
+            // stored looks; with none to cut from, the moment is one unit.
+            let cleared = clear_stale_groups(&db, job, &changed)?;
+            let db = if cleared > 0 && cfg.grouping_stacks {
+                drop(db);
+                let _ = crate::passes::consolidate(self, job, &task);
+                lock(&self.db)
+            } else {
+                db
+            };
+            // The same rule the identify stage uses, so the keeper regroup leaves
+            // is the one a later pick would choose anyway. With stacking off it
+            // suggests none (every frame is its own stack, so "best of the stack"
+            // would mark every frame and tell the photographer nothing).
+            let keepers = crate::passes::pick_of_pass(
+                &db,
+                job,
+                &cfg.lanes(),
+                cfg.use_quality_score,
+                cfg.identify_decision,
+                cfg.auto_pick_min_stars,
+            )?["picks"]
+                .as_u64()
+                .unwrap_or_default();
+            task.detail(format!(
+                "{bursts} bursts · {moments} moments · {keepers} keepers"
+            ));
+            if let Some(progress) = self.run_progress(job) {
+                progress.settle("pick", frames.len() as u64);
+            }
             drop(db);
-            let _ = crate::passes::consolidate(self, job, &task);
-            lock(&self.db)
-        } else {
-            db
-        };
-        // The same rule the identify stage uses, so the keeper regroup leaves
-        // is the one a later pick would choose anyway. With stacking off it
-        // suggests none (every frame is its own stack, so "best of the stack"
-        // would mark every frame and tell the photographer nothing).
-        let keepers = crate::passes::pick_of_pass(&db, job, &cfg.lanes(), cfg.use_quality_score)?
-            ["picks"]
-            .as_u64()
-            .unwrap_or_default();
-        task.detail(format!(
-            "{bursts} bursts · {moments} moments · {keepers} keepers"
-        ));
-        if let Some(progress) = self.progress() {
-            progress.add_found(|found| {
-                found.bursts = bursts as u64;
-                found.keepers = keepers;
-            });
-            progress.settle("pick", frames.len() as u64);
+            self.recount_found(job);
+            Ok(json!({"bursts": bursts, "moments": moments, "keepers": keepers}))
+        })();
+        match &result {
+            Ok(_) => task.finish(),
+            Err(e) => task.fail(e.clone()),
         }
-        task.finish();
-        Ok(json!({"bursts": bursts, "moments": moments, "keepers": keepers}))
+        result
     }
 
     fn preview(&self, image: i64) -> Result<Value> {
@@ -3685,29 +3978,72 @@ impl Desktop {
         if !output.is_file() {
             let task = self.hub.start("Loading preview", 0);
             let path: String = self
-                .db
+                .reader
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .query_row("SELECT path FROM images WHERE id=?", [image], |r| r.get(0))
                 .map_err(err)?;
             let raw = conrod_io::raw::read(Path::new(&path))?;
-            let rgb = Rgb::decode_jpeg(&raw.preview, 1)?.orient(raw.orientation);
-            save_jpeg(&rgb, &output)?;
+            if matches!(raw.orientation, 3 | 6 | 8) || !raw.preview.starts_with(&[0xFF, 0xD8]) {
+                let rgb = Rgb::decode_jpeg(&raw.preview, 1)?.orient(raw.orientation);
+                save_jpeg(&rgb, &output)?;
+            } else {
+                // An upright frame's embedded JPEG is the view as it is:
+                // written whole, it skips a full decode and re-encode, the
+                // most of the wait for a frame opened before it was warmed.
+                save_bytes(&raw.preview, &output)?;
+            }
             task.finish();
         }
         Ok(json!(output))
     }
+
+    /// The cached loupe preview of one frame, when one has been made:
+    /// the path `preview` writes, without making it. Row builders on the
+    /// window's thread use this so a missing preview never turns into a
+    /// synchronous decode-and-encode of every frame in an album (L81);
+    /// generation stays with `preview`, called off that thread.
+    pub fn preview_cached_path(&self, image: i64) -> Option<PathBuf> {
+        let output = self.preview_candidate(image);
+        output.is_file().then_some(output)
+    }
+
+    /// The decoder can try this path even before a warm job has written it.
+    pub fn preview_candidate(&self, image: i64) -> PathBuf {
+        self.root.join(format!("cache/native/view-{image}.jpg"))
+    }
+
+    /// The cached thumbnail of one frame, for the window's thumbnail service.
+    pub fn thumb_path(&self, image: i64) -> Option<PathBuf> {
+        cached_path(
+            &self.reader,
+            "SELECT thumb_path FROM images WHERE id=?",
+            image,
+        )
+    }
+
+    /// The cached subject crop of one detection, for the window's crop service.
+    pub fn crop_path(&self, detection: i64) -> Option<PathBuf> {
+        cached_path(
+            &self.reader,
+            "SELECT crop_path FROM detections WHERE id=?",
+            detection,
+        )
+    }
+}
+
+/// One cached asset's recorded path, if the library has one: the same column
+/// the review payload carries, read for one id.
+fn cached_path(reader: &Mutex<Connection>, sql: &str, id: i64) -> Option<PathBuf> {
+    let reader = reader.lock().unwrap_or_else(|e| e.into_inner());
+    reader
+        .query_row(sql, [id], |row| row.get::<_, Option<String>>(0))
+        .ok()
+        .flatten()
+        .map(PathBuf::from)
 }
 
 /// Store one measured subject of a frame.
-/// A face's `attributes`: OCEC's verdict, which re-measuring keeps (see
-/// `rescore::write`). `None` for anything not judged.
-fn eyes_json(open: [Option<f32>; 2]) -> Option<String> {
-    open.iter()
-        .any(Option::is_some)
-        .then(|| json!({"eyes_open": open, "eyes_closed": crate::eyes_closed(open)}).to_string())
-}
-
 /// Store one frame's measured columns (size, sharpness, rating, exposure, EXIF,
 /// focus area) without touching its detections or anything a person decided
 /// (stars, picked, rejected). The scan's `persist_frame` writes this after
@@ -3719,14 +4055,14 @@ pub(crate) fn write_frame_measurements(
     f: &crate::FrameResult,
     thumb: &Path,
 ) -> Result<()> {
-    tx.execute("UPDATE images SET status='done',error=NULL,width=?,height=?,camera=?,taken_at=?,sharpness=?,rating=?,sharpness_whole=?,pan_share=?,thumb_path=?,exposure_verdict=?,highlight_clip=?,shadow_clip=?,dark_frame=?,detail_edges=?,white_clip=?,black_clip=?,flaw=?,tilt_deg=?,converge_deg=?,level_verdict=?,eye_open_min=?,smile_max=?,buck_score=?,exposure_time=?,exposure_bias=?,f_number=?,focal_length=?,focus_distance=?,lens=?,iso=?,file_size=?,af_x1=COALESCE(?,af_x1),af_y1=COALESCE(?,af_y1),af_x2=COALESCE(?,af_x2),af_y2=COALESCE(?,af_y2),af_mode=CASE WHEN ? THEN ? ELSE af_mode END,af_sharpness=CASE WHEN ? THEN ? ELSE af_sharpness END WHERE id=?",params![f.size.0 as i64,f.size.1 as i64,f.camera,f.taken,f.whole,f.rating,f.whole_raw,f.pan_share,thumb.to_string_lossy(),f.exposure.as_ref().map(|e| e.verdict),f.exposure.as_ref().map(|e| e.highlight_clip),f.exposure.as_ref().map(|e| e.shadow_clip),f.exposure.as_ref().map(|e| e.dark_frame),f.census.detail_edges,f.census.white_clip,f.census.black_clip,f.flaw.map(|flaw| flaw.reason()),f.level.as_ref().and_then(|l| l.tilt_deg),f.level.as_ref().and_then(|l| l.verticals_converge_deg),f.level.as_ref().map(|l| l.verdict),f.eye_open_min,f.smile_max,f.buck,f.exif.exposure_time,f.exif.exposure_bias,f.exif.f_number,f.exif.focal_length,f.exif.focus_distance,f.lens,f.exif.iso,f.file_size,f.af.map(|a| a.x1),f.af.map(|a| a.y1),f.af.map(|a| a.x2),f.af.map(|a| a.y2),f.af.is_some(),f.af.and_then(|a| a.mode).map(i64::from),f.af.is_some(),f.af_sharpness,image]).map_err(err)?;
+    tx.execute("UPDATE images SET status='done',error=NULL,width=?,height=?,camera=?,taken_at=?,sharpness=?,rating=?,sharpness_whole=?,pan_share=?,thumb_path=?,exposure_verdict=?,highlight_clip=?,shadow_clip=?,dark_frame=?,detail_edges=?,white_clip=?,black_clip=?,obstructed=?,empty_view=NULL,flaw=?,tilt_deg=?,converge_deg=?,level_verdict=?,buck_score=?,exposure_time=?,exposure_bias=?,f_number=?,focal_length=?,focus_distance=?,lens=?,iso=?,file_size=?,af_x1=COALESCE(?,af_x1),af_y1=COALESCE(?,af_y1),af_x2=COALESCE(?,af_x2),af_y2=COALESCE(?,af_y2),af_mode=CASE WHEN ? THEN ? ELSE af_mode END,af_sharpness=CASE WHEN ? THEN ? ELSE af_sharpness END WHERE id=?",params![f.size.0 as i64,f.size.1 as i64,f.camera,f.taken,f.whole,f.rating,f.whole_raw,f.pan_share,thumb.to_string_lossy(),f.exposure.as_ref().map(|e| e.verdict),f.exposure.as_ref().map(|e| e.highlight_clip),f.exposure.as_ref().map(|e| e.shadow_clip),f.exposure.as_ref().map(|e| e.dark_frame),f.census.detail_edges,f.census.white_clip,f.census.black_clip,f.census.obstructed.map(|v| v as i64),f.flaw.map(|flaw| flaw.reason()),f.level.as_ref().and_then(|l| l.tilt_deg),f.level.as_ref().and_then(|l| l.verticals_converge_deg),f.level.as_ref().map(|l| l.verdict),f.buck,f.exif.exposure_time,f.exif.exposure_bias,f.exif.f_number,f.exif.focal_length,f.exif.focus_distance,f.lens,f.exif.iso,f.file_size,f.af.map(|a| a.x1),f.af.map(|a| a.y1),f.af.map(|a| a.x2),f.af.map(|a| a.y2),f.af.is_some(),f.af.and_then(|a| a.mode).map(i64::from),f.af.is_some(),f.af_sharpness,image]).map_err(err)?;
     Ok(())
 }
 
 /// Take back the car groups of every detection whose group touches a frame
 /// that changed moment (`changed` image ids): the group, its size, agreement and
-/// colour. Faces keep theirs -- a face's `group_key` names a person, which no
-/// moment cut changes. Returns how many detections lost a group.
+/// colour. Legacy face and eye rows are left alone. Returns how many
+/// detections lost a group.
 fn clear_stale_groups(db: &rusqlite::Connection, job: i64, changed: &[i64]) -> Result<usize> {
     if changed.is_empty() {
         return Ok(0);
@@ -3760,20 +4096,69 @@ pub(crate) fn insert_subject(
     image: i64,
     s: &crate::Subject,
 ) -> Result<()> {
-    db.execute("INSERT INTO detections(image_id,x1,y1,x2,y2,cls,conf,sharpness,rating,rating_verdict,panning,sharp_end,cull_reason,features,heuristic,region_type,quality,attributes,cut_sides,subject_frac,lead_room,framing_score,bystander,af_bystander) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",params![image,s.bbox[0],s.bbox[1],s.bbox[2],s.bbox[3],s.class,s.conf,s.sharpness,s.rating,conrod_vision::sharpness::rating_for(s.rating,0.825,0.606),s.panning,s.sharp_end,s.cull_reason,serde_json::to_string(&s.features).map_err(err)?,s.heuristic,s.region_type,s.quality,eyes_json(s.eyes_open),s.cut_sides,s.subject_frac,s.lead_room,s.framing_score,s.bystander.then_some(1),s.af_bystander.then_some(1)]).map_err(err)?;
+    db.execute("INSERT INTO detections(image_id,x1,y1,x2,y2,cls,conf,sharpness,rating,rating_verdict,panning,sharp_end,cull_reason,features,heuristic,region_type,quality,attributes,cut_sides,subject_frac,lead_room,framing_score,bystander,af_bystander) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",params![image,s.bbox[0],s.bbox[1],s.bbox[2],s.bbox[3],s.class,s.conf,s.sharpness,s.rating,conrod_vision::sharpness::rating_for(s.rating,0.825,0.606),s.panning,s.sharp_end,s.cull_reason,serde_json::to_string(&s.features).map_err(err)?,s.heuristic,s.region_type,s.quality,Option::<String>::None,s.cut_sides,s.subject_frac,s.lead_room,s.framing_score,s.bystander.then_some(1),s.af_bystander.then_some(1)]).map_err(err)?;
     Ok(())
 }
 
-pub fn save_jpeg(rgb: &Rgb, path: &Path) -> Result<()> {
-    let file = std::fs::File::create(path).map_err(err)?;
-    image::codecs::jpeg::JpegEncoder::new_with_quality(std::io::BufWriter::new(file), 90)
-        .encode(
-            &rgb.data,
-            rgb.width as u32,
-            rgb.height as u32,
-            image::ExtendedColorType::Rgb8,
-        )
+/// Write `bytes` to `path` through a temporary file in the same folder, so a
+/// reader never sees half a file.
+fn save_bytes(bytes: &[u8], path: &Path) -> Result<()> {
+    if let Some(dir) = path.parent() {
+        if !dir.as_os_str().is_empty() {
+            std::fs::create_dir_all(dir).map_err(err)?;
+        }
+    }
+    static NEXT_TMP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = NEXT_TMP.fetch_add(1, Ordering::Relaxed);
+    let mut name = path
+        .file_name()
+        .map(|n| n.to_os_string())
+        .unwrap_or_else(|| std::ffi::OsString::from("image.jpg"));
+    name.push(format!(".{}.{}.bytes.tmp", std::process::id(), seq));
+    let temp = path.with_file_name(name);
+    let res = std::fs::write(&temp, bytes)
         .map_err(err)
+        .and_then(|()| std::fs::rename(&temp, path).map_err(err));
+    if res.is_err() {
+        let _ = std::fs::remove_file(&temp);
+    }
+    res
+}
+
+pub fn save_jpeg(rgb: &Rgb, path: &Path) -> Result<()> {
+    if let Some(dir) = path.parent() {
+        if !dir.as_os_str().is_empty() {
+            std::fs::create_dir_all(dir).map_err(err)?;
+        }
+    }
+    static NEXT_TMP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = NEXT_TMP.fetch_add(1, Ordering::Relaxed);
+    let mut name = path
+        .file_name()
+        .map(|n| n.to_os_string())
+        .unwrap_or_else(|| std::ffi::OsString::from("image.jpg"));
+    name.push(format!(".{}.{}.tmp", std::process::id(), seq));
+    let temp = path.with_file_name(name);
+    let res = (|| -> Result<()> {
+        {
+            let file = std::fs::File::create(&temp).map_err(err)?;
+            let mut writer = std::io::BufWriter::new(file);
+            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut writer, 90)
+                .encode(
+                    &rgb.data,
+                    rgb.width as u32,
+                    rgb.height as u32,
+                    image::ExtendedColorType::Rgb8,
+                )
+                .map_err(err)?;
+            std::io::Write::flush(&mut writer).map_err(err)?;
+        }
+        std::fs::rename(&temp, path).map_err(err)
+    })();
+    if res.is_err() {
+        let _ = std::fs::remove_file(&temp);
+    }
+    res
 }
 
 #[cfg(test)]
@@ -3816,7 +4201,11 @@ mod tests {
     fn an_exposure_bracket_becomes_one_keep_set_and_is_never_culled_alone() {
         use crate::testkit::Lib;
         let lib = Lib::new("bracket-set");
-        // A landscape album: keep-sets, deliver-most, level.
+        // A landscape album: keep-sets, deliver-most, level. Landscape is off
+        // by default, so the override is what brings its policy back.
+        crate::lock(&lib.d().settings)
+            .preset_overrides
+            .insert("landscape".into(), true);
         lib.run(
             "update_job_settings",
             json!({"jobId": lib.job, "patch": {"scan_profile": "landscape"}}),
@@ -3976,7 +4365,7 @@ mod tests {
                     "root": root.to_string_lossy(),
                     "label": "Sheet album",
                     "stage": "index",
-                    "scanProfile": "portrait",
+                    "scanProfile": "motorsport-track",
                     "blurStrictness": "lenient",
                     "burstGap": 2.5,
                 }),
@@ -3990,12 +4379,9 @@ mod tests {
             })
             .unwrap();
         let map: Map<String, Value> = serde_json::from_str(&stored).unwrap();
-        assert!(
-            map["scan_profile"]
-                .as_str()
-                .unwrap()
-                .starts_with("portrait"),
-            "{map:?}"
+        assert_eq!(
+            map["scan_profile"], "motorsport-track",
+            "an enabled type is stored as chosen"
         );
         assert_eq!(map["blur_strictness"], "lenient");
         assert_eq!(
@@ -4023,6 +4409,55 @@ mod tests {
         ] {
             assert!(desktop.dispatch("scan", args).is_err());
         }
+        drop(desktop);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_new_album_falls_back_from_a_disabled_shoot_type_but_an_old_album_keeps_its_own() {
+        let root =
+            std::env::temp_dir().join(format!("conrod-fallback-{}-{}", std::process::id(), now()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("a.jpg"), b"x").unwrap();
+        let desktop = Desktop::open(root.clone()).unwrap();
+
+        let out = desktop
+            .dispatch(
+                "scan",
+                json!({"root": root.to_string_lossy(), "stage": "index", "scanProfile": "wedding"}),
+            )
+            .unwrap();
+        let job = out["jobId"].as_i64().unwrap();
+        let stored: String = lock(&desktop.db)
+            .query_row("SELECT settings_json FROM jobs WHERE id=?", [job], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        let map: Map<String, Value> = serde_json::from_str(&stored).unwrap();
+        assert_eq!(
+            map["scan_profile"], "motorsport",
+            "a type with no trained reader falls back for a new album"
+        );
+        assert!(
+            desktop.status()["tasks"]
+                .to_string()
+                .contains("is not available in this build"),
+            "the fallback says why"
+        );
+
+        // An album already stored with the disabled type still opens and
+        // rescans with its own policy: only NEW albums fall back.
+        lock(&desktop.db)
+            .execute(
+                "UPDATE jobs SET settings_json=json_set(settings_json,'$.scan_profile','wedding') WHERE id=?",
+                [job],
+            )
+            .unwrap();
+        let effective = crate::operations::settings(&desktop, job).unwrap();
+        assert_eq!(effective.scan_profile, "wedding");
+        assert_eq!(effective.lanes().preset, ShootPreset::Wedding);
+
         drop(desktop);
         std::fs::remove_dir_all(root).unwrap();
     }
@@ -4168,6 +4603,25 @@ mod tests {
     }
 
     #[test]
+    fn the_blur_level_can_be_left_to_the_shoot_types_again() {
+        let root =
+            std::env::temp_dir().join(format!("conrod-blur-back-{}-{}", std::process::id(), now()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let desktop = Desktop::open(root.clone()).unwrap();
+        let save = |patch: Value| desktop.dispatch("save_settings", patch).unwrap();
+        assert_eq!(
+            save(json!({"blur_strictness": "strict"}))["blur_explicit"],
+            true,
+            "a new level is a choice"
+        );
+        let back = save(json!({"blur_strictness": "moderate", "blur_explicit": false}));
+        assert_eq!(back["blur_explicit"], false);
+        drop(desktop);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn a_new_album_copies_the_photographers_defaults_and_keeps_them_when_the_profile_changes() {
         let root = std::env::temp_dir().join(format!(
             "conrod-user-profile-{}-{}",
@@ -4189,17 +4643,16 @@ mod tests {
                 json!({"user_profile": {
                     "done": true,
                     "default_preset": "motorsport-track",
-                    "blur": "strict",
-                    "presets": {"motorsport-track": {"faces": true}, "nonsense": {"animals": true}},
+                    "presets": {"motorsport-track": {"animals": true}, "nonsense": {"people": false}},
                     "junk": 1,
-                }, "user_defaults": {"faces": true}}),
+                }, "user_defaults": {"animals": true}, "blur_strictness": "strict"}),
             )
             .unwrap();
         // Unknown keys are dropped. An unknown shoot type is kept for the build
         // that wrote it; the global file never carries an album's copy.
         assert_eq!(
             saved["user_profile"]["presets"],
-            json!({"motorsport-track": {"faces": true}, "nonsense": {"animals": true}})
+            json!({"motorsport-track": {"animals": true}, "nonsense": {"people": false}})
         );
         assert!(saved["user_profile"].get("junk").is_none());
         assert_eq!(saved["user_defaults"], json!({}));
@@ -4214,39 +4667,41 @@ mod tests {
         };
         let job = scan(&first, json!({}));
         let effective = crate::operations::settings(&desktop, job).unwrap();
-        assert_eq!(effective.user_defaults["faces"], true);
+        assert_eq!(effective.user_defaults["animals"], true);
         assert!(
             effective.user_profile.is_empty(),
             "an album keeps a copy, not the profile"
         );
-        // The photographer's default for the type: faces on at a track day.
-        assert!(effective.lanes().faces && effective.lanes().people_judged);
+        // The photographer's default for the type: animals on at a track day.
+        assert!(effective.lanes().animals);
         // The unknown type is not the album's type: its switches stay on disk
         // and are never copied into the album.
-        assert!(effective.user_defaults.get("animals").is_none());
-        assert!(!effective.lanes().animals);
-        // The profile's blur level applies where the sheet chose none.
+        assert!(
+            effective.user_defaults.get("people").is_none(),
+            "the unknown type's switch is not copied into the album"
+        );
+        // The level chosen for all shoot types applies where the sheet chose none.
         assert_eq!(effective.effective_blur(), "strict");
 
         // The profile changes; the existing album does not.
         desktop
             .dispatch(
                 "save_settings",
-                json!({"user_profile": {"presets": {"motorsport-track": {"faces": false}}}}),
+                json!({"user_profile": {"presets": {"motorsport-track": {"animals": false}}}}),
             )
             .unwrap();
         let effective = crate::operations::settings(&desktop, job).unwrap();
-        assert!(effective.lanes().faces, "{:?}", effective.user_defaults);
-        // A new album follows the new profile; a sheet choice beats the profile's blur.
+        assert!(effective.lanes().animals, "{:?}", effective.user_defaults);
+        // A new album follows the new profile; a sheet choice beats the general level.
         let job2 = scan(&second, json!({"blurStrictness": "lenient"}));
         let effective = crate::operations::settings(&desktop, job2).unwrap();
-        assert!(!effective.lanes().faces);
+        assert!(!effective.lanes().animals);
         assert_eq!(effective.effective_blur(), "lenient");
         // The album's own override still wins, both ways.
-        let on = crate::passes::set_feature(&desktop, job2, "faces", Some(true)).unwrap();
+        let on = crate::passes::set_feature(&desktop, job2, "animals", Some(true)).unwrap();
         assert_eq!(on["lanes"]["detects"][2]["on"], true);
         assert_eq!(on["lanes"]["detects"][2]["default"], false);
-        let off = crate::passes::set_feature(&desktop, job, "faces", Some(false)).unwrap();
+        let off = crate::passes::set_feature(&desktop, job, "animals", Some(false)).unwrap();
         assert_eq!(off["lanes"]["detects"][2]["on"], false);
         assert_eq!(off["lanes"]["detects"][2]["default"], true);
         // The policy command reports the saved profile for the import sheet.
@@ -4254,17 +4709,13 @@ mod tests {
             .dispatch("preset_policy", json!({"preset": "motorsport-track"}))
             .unwrap();
         assert_eq!(sheet["detects"][2]["on"], false);
-        // Turning faces on started the people pass on the second album; let it
-        // end so the library's database is closed before the folder is removed.
-        for _ in 0..2400 {
-            if lock(&desktop.operations).is_empty() {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(25));
-        }
-        assert!(
-            lock(&desktop.operations).is_empty(),
-            "the people pass did not finish"
+        assert_eq!(sheet["enabled"], true, "an offered type says so");
+        let disabled = desktop
+            .dispatch("preset_policy", json!({"preset": "wedding"}))
+            .unwrap();
+        assert_eq!(
+            disabled["enabled"], false,
+            "a type with no trained reader is still summarised, marked off"
         );
         drop(desktop);
         std::fs::remove_dir_all(root).unwrap();
@@ -4434,6 +4885,131 @@ mod tests {
     }
 
     #[test]
+    fn an_album_that_is_read_by_itself_has_its_own_progress_and_its_own_pause() {
+        use crate::testkit::Lib;
+        use conrod_core::progress::IDENTIFY_OCR;
+        let lib = Lib::new("reading");
+        let d = lib.d();
+        let stop = AtomicBool::new(false);
+        let lay_out = |paces| {
+            let settings = Settings::default();
+            crate::progress::for_reading(lib.job, &settings, |id| id == IDENTIFY_OCR, paces)
+        };
+        assert_eq!(d.reading_snapshots(), None);
+        let read = |work: &dyn Fn() -> Result<()>| {
+            let outcome = d.as_reading(lib.job, &stop, lay_out, work);
+            let said = d.reading_snapshots().expect("its last word");
+            assert_eq!(d.reading_snapshots(), None, "it is said once");
+            assert!(d.run_progress(lib.job).is_none());
+            (
+                outcome.is_ok(),
+                said[0]["state"].as_str().unwrap().to_string(),
+            )
+        };
+        let went = read(&|| {
+            let progress = d.run_progress(lib.job).expect("the work finds it");
+            progress.begin();
+            let said = d.reading_snapshots().unwrap();
+            assert_eq!(said[0]["job_id"], lib.job);
+            assert_eq!(
+                (&said[0]["reading"], &said[0]["state"]),
+                (&json!(true), &json!("running"))
+            );
+            assert_eq!(
+                d.progress_snapshot(),
+                None,
+                "the scan's own bar stays out of it"
+            );
+            for (action, held) in [("pause", true), ("resume_scan", false)] {
+                lib.run(action, json!({"jobId": lib.job})).unwrap();
+                assert_eq!(
+                    d.reading_snapshots().unwrap()[0]["paused"],
+                    held,
+                    "{action}"
+                );
+            }
+            // A run inside this one reports to it and does not end it.
+            d.as_reading(lib.job, &stop, |_| unreachable!(), || Ok(()))?;
+            assert!(!progress.finished());
+            Ok(())
+        });
+        assert_eq!(went, (true, "done".into()));
+        assert_eq!(read(&|| Err("no model".into())), (false, "error".into()));
+        let went = read(&|| {
+            stop.store(true, Ordering::Relaxed);
+            Ok(())
+        });
+        assert_eq!(went, (true, "stopped".into()));
+    }
+
+    #[test]
+    fn an_album_says_why_a_naming_step_is_off() {
+        use crate::testkit::Lib;
+        let lib = Lib::new("why-off");
+        // It goes by the library's switches until it has some of its own.
+        lib.sql("UPDATE jobs SET settings_json='{}' WHERE id=?", [lib.job]);
+        lib.run(
+            "save_settings",
+            json!({"identify_ocr": false, "use_vlm": false}),
+        )
+        .unwrap();
+        let why = || {
+            let jobs = lib.run("jobs", json!({})).unwrap();
+            jobs.as_array()
+                .unwrap()
+                .iter()
+                .find(|job| job["id"] == lib.job)
+                .unwrap()["identify_why"]
+                .clone()
+        };
+        assert_eq!(why()["identify:ocr"], "settings");
+        assert_eq!(why()["identify:vision"], "settings");
+        lib.run(
+            "save_settings",
+            json!({"identify_ocr": true, "identify_decision": true}),
+        )
+        .unwrap();
+        lib.run(
+            "update_job_settings",
+            json!({"jobId": lib.job, "patch": {"identify_decision": false}}),
+        )
+        .unwrap();
+        assert_eq!(why()["identify:ocr"], Value::Null, "it runs");
+        assert_eq!(why()["identify:decision"], "album");
+    }
+
+    #[test]
+    fn every_reading_of_an_album_is_listed_until_it_is_accepted() {
+        use crate::testkit::Lib;
+        let lib = Lib::new("identified");
+        let mut first = 0;
+        for n in 0..450 {
+            let image = lib.frame(&format!("IMG_{n:04}.CR3"), None);
+            let subject = lib.detection(image, "vehicle", 0.9);
+            lib.sql(
+                "UPDATE detections SET number=? WHERE id=?",
+                params![n.to_string(), subject],
+            );
+            if n == 0 {
+                first = subject;
+            }
+        }
+        let told = || lib.run("identified", json!({"jobId": lib.job})).unwrap();
+        let all = told();
+        assert_eq!(all["rows"].as_array().unwrap().len(), 450);
+        assert_eq!(
+            (&all["total"], &all["unreviewed"]),
+            (&json!(450), &json!(450))
+        );
+        lib.run("bulk_edit", json!({"ids": [first], "reviewed": true}))
+            .unwrap();
+        let all = told();
+        assert_eq!(all["unreviewed"], 449);
+        let last = all["rows"].as_array().unwrap().last().unwrap();
+        assert_eq!(last["id"], first, "what is accepted comes last");
+    }
+
+    #[test]
     fn scan_status_tells_the_worker_screen_what_the_album_is_doing() {
         use crate::testkit::Lib;
         let lib = Lib::new("scan-status");
@@ -4441,17 +5017,24 @@ mod tests {
 
         // Running: the one-scan slot holds this album, its progress carries the
         // live snapshot, and a pause is reported as one.
-        let progress = crate::progress::for_scan(lib.job, &Settings::default(), false);
+        let progress = crate::progress::for_scan(
+            lib.job,
+            &Settings::default(),
+            true,
+            crate::pace::Paces::default(),
+        );
         *lock(&lib.d().progress) = Some(progress);
-        let scan = Arc::new(Scan::held());
-        scan.pause(true);
-        *lock(&lib.d().active) = Some((lib.job, scan));
+        *lock(&lib.d().active) = Some((lib.job, Arc::new(Scan::held())));
+        lib.run("pause", json!({})).unwrap();
         lib.sql("UPDATE jobs SET status='scanning' WHERE id=?", [lib.job]);
         let running = status(lib.job);
         assert_eq!(running["state"], "running");
         assert_eq!(running["paused"], true);
         assert_eq!(running["progress"]["job_id"], lib.job);
+        assert_eq!(running["progress"]["paused"], true);
         assert_eq!(running["queue_position"], Value::Null);
+        lib.run("resume_scan", json!({})).unwrap();
+        assert_eq!(status(lib.job)["paused"], false);
         *lock(&lib.d().active) = None;
         *lock(&lib.d().progress) = None;
 
@@ -5006,6 +5589,49 @@ mod tests {
     }
 
     #[test]
+    fn a_known_car_keeps_its_look_through_a_new_plate_and_an_undone_delete() {
+        let lib = crate::testkit::Lib::new("known-rename");
+        lib.sql(
+            "INSERT INTO known_vehicles(plate,make,sponsors,embedding,aliases,updated_at) VALUES('2FK1NH','Ford','Shell','[1,2]','2FK1NE, 2FK1NR',1),('2FK1NR','Ford',NULL,NULL,NULL,1)",
+            [],
+        );
+        let held = |plate: &str| {
+            let all = lib.d().dispatch("known", json!({})).unwrap();
+            let all = all.as_array().unwrap().clone();
+            (all.len(), all.into_iter().find(|car| car["plate"] == plate))
+        };
+        // Two spellings of one plate made one.
+        let car =
+            json!({ "plate": "2fk1nr", "old_plate": "2fk1nh", "make": "Ford", "model": "Ranger" });
+        lib.d().dispatch("save_known", car).unwrap();
+        let (count, car) = held("2FK1NR");
+        let car = car.unwrap();
+        assert_eq!(count, 1);
+        assert_eq!(
+            (&car["model"], &car["sponsors"], &car["embedding"]),
+            (&json!("Ranger"), &json!("Shell"), &json!("[1,2]"))
+        );
+        assert_eq!(car["aliases"], "2FK1NE, 2FK1NH");
+
+        let deleted = lib
+            .d()
+            .dispatch("delete_known", json!({ "plate": "2FK1NR" }))
+            .unwrap();
+        assert_eq!(held("2FK1NR").0, 0);
+        lib.d().dispatch("save_known", deleted).unwrap();
+        let back = held("2FK1NR").1.unwrap();
+        for key in ["make", "model", "sponsors", "embedding", "aliases"] {
+            assert_eq!(back[key], car[key], "{key}");
+        }
+        assert_eq!(
+            lib.d()
+                .dispatch("delete_known", json!({ "plate": "NOBODY" }))
+                .unwrap(),
+            Value::Null
+        );
+    }
+
+    #[test]
     fn delete_all_known_removes_every_vehicle() {
         let root =
             std::env::temp_dir().join(format!("conrod-known-{}-{}", std::process::id(), now()));
@@ -5067,7 +5693,7 @@ mod tests {
         );
         // A later pick by the identify rule keeps exactly that frame.
         let lanes = Settings::default().lanes();
-        crate::passes::pick_of_pass(&lock(&lib.d().db), lib.job, &lanes, false).unwrap();
+        crate::passes::pick_of_pass(&lock(&lib.d().db), lib.job, &lanes, false, true, 3).unwrap();
         assert_eq!(
             lib.one::<i64>("SELECT id FROM detections WHERE burst_pick=1", []),
             strong
@@ -5568,7 +6194,7 @@ mod tests {
             .unwrap_or(106);
         let db = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY)
             .expect("open the album read-only");
-        const FRAME_SQL: &str = "SELECT i.id,i.path,i.status,i.thumb_path,i.preview_path,i.width,i.height,i.rating,i.rejected,i.picked,i.burst_key,i.dupe_key,i.error, COALESCE(i.stars,(SELECT max(d.stars) FROM detections d WHERE d.image_id=i.id)) AS manual_stars, COALESCE((SELECT max(d.burst_pick) FROM detections d WHERE d.image_id=i.id AND d.burst_pick=1), i.burst_pick) AS burst_pick, i.set_id,i.set_kind,i.moments,i.exposure_verdict,i.highlight_clip,i.shadow_clip,i.dark_frame,i.flaw,i.tilt_deg,i.converge_deg,i.level_verdict,i.eye_open_min,i.smile_max,i.buck_score,i.taste,i.comp_placement,i.comp_mode,i.comp_balance_x,i.comp_balance_y,i.comp_symmetry,i.comp_clutter,i.comp_lines,i.comp_subject_share,i.comp_at,i.af_x1,i.af_y1,i.af_x2,i.af_y2,i.camera,i.lens,i.iso,i.file_size,i.exposure_time,i.exposure_bias,i.f_number,i.focal_length,i.focus_distance,i.taken_at FROM images i WHERE job_id=? AND COALESCE(i.copy_of,0)=0 AND COALESCE(i.visible,1)=1 ORDER BY path";
+        const FRAME_SQL: &str = "SELECT i.id,i.path,i.status,i.thumb_path,i.preview_path,i.width,i.height,i.rating,i.rejected,i.picked,i.burst_key,i.dupe_key,i.error, COALESCE(i.stars,(SELECT max(d.stars) FROM detections d WHERE d.image_id=i.id)) AS manual_stars, COALESCE((SELECT max(d.burst_pick) FROM detections d WHERE d.image_id=i.id AND d.burst_pick=1), i.burst_pick) AS burst_pick, i.set_id,i.set_kind,i.moments,i.exposure_verdict,i.highlight_clip,i.shadow_clip,i.dark_frame,i.flaw,i.tilt_deg,i.converge_deg,i.level_verdict,i.buck_score,i.taste,i.comp_placement,i.comp_mode,i.comp_balance_x,i.comp_balance_y,i.comp_symmetry,i.comp_clutter,i.comp_lines,i.comp_subject_share,i.comp_at,i.af_x1,i.af_y1,i.af_x2,i.af_y2,i.camera,i.lens,i.iso,i.file_size,i.exposure_time,i.exposure_bias,i.f_number,i.focal_length,i.focus_distance,i.taken_at FROM images i WHERE job_id=? AND COALESCE(i.copy_of,0)=0 AND COALESCE(i.visible,1)=1 ORDER BY path";
         const DET_SQL: &str = "SELECT d.id,d.image_id,d.cls,d.crop_path,d.x1,d.y1,d.x2,d.y2,d.sharpness,d.panning,d.number,d.plate,d.cull_reason,d.attributes,d.burst_pick,d.region_type,d.reviewed,d.read_at,d.rejected,d.bystander,d.stars,d.group_key,d.group_size,d.group_agreement,d.embedding,d.rating,d.rating_verdict,d.sharp_end,d.quality,d.cut_sides,d.subject_frac,d.lead_room,d.framing_score FROM detections d JOIN images i ON i.id=d.image_id WHERE i.job_id=? AND COALESCE(i.copy_of,0)=0 AND COALESCE(i.visible,1)=1 ORDER BY d.image_id,d.id";
 
         let mut sql = f64::MAX;
@@ -5755,6 +6381,11 @@ mod tests {
         );
         assert_eq!(out["taken_from"].as_f64(), Some(100.0));
         assert_eq!(out["taken_to"].as_f64(), Some(200.0));
+        assert_eq!(out["shooting_seconds"], 100);
+        assert_eq!(
+            out["catalog_match"]["compared"], 0,
+            "Lightroom was never asked"
+        );
 
         // The old row now knows its size, and a second call has nothing to do.
         let (size, lens, iso): (i64, Option<String>, Option<i64>) = lib
@@ -5948,6 +6579,25 @@ mod tests {
     }
 
     #[test]
+    fn a_night_between_two_days_is_not_time_spent_shooting() {
+        use crate::testkit::Lib;
+        let lib = Lib::new("shooting-time");
+        for (name, at) in [("1", 1000), ("2", 4600), ("3", 90_000), ("4", 90_600)] {
+            let photo = lib.frame(name, None);
+            lib.sql(
+                "UPDATE images SET taken_at=? WHERE id=?",
+                params![at, photo],
+            );
+        }
+        let album = lib.run("shoot_stats", json!({"jobId": lib.job})).unwrap();
+        assert_eq!(album["shooting_seconds"], 3600 + 600);
+        let library = lib.run("global_stats", json!({})).unwrap();
+        assert_eq!(library["shooting_seconds"], 3600 + 600);
+        assert_eq!(library["longest_shoot_seconds"], 3600 + 600);
+        assert_eq!(library["timed_albums"], 1);
+    }
+
+    #[test]
     fn global_stats_without_a_complete_album_has_no_gear() {
         use crate::testkit::Lib;
         let lib = Lib::new("global-stats-empty");
@@ -6011,15 +6661,51 @@ mod tests {
     fn a_resume_starts_at_the_first_stage_with_unfinished_work() {
         use conrod_core::progress::{IDENTIFY_DECISION, IDENTIFY_OCR, IDENTIFY_VISION};
         // Nothing unread: no Continue work.
-        assert_eq!(resume_stage_for(0, 0, 0, true), None);
+        use crate::operations::StagesOn;
+        let all = StagesOn {
+            ocr: true,
+            decision: true,
+            vision: true,
+        };
+        let no_decision = StagesOn {
+            decision: false,
+            ..all
+        };
+        // Nothing unread: no Continue work.
+        assert_eq!(resume_stage_for(0, 0, 0, all), None);
         // Any subject without an OCR pass: reading numbers comes first.
-        assert_eq!(resume_stage_for(10, 3, 4, true), Some(IDENTIFY_OCR));
+        assert_eq!(resume_stage_for(10, 3, 4, all), Some(IDENTIFY_OCR));
         // Every unread subject has its OCR pass (the report's stop at naming),
         // so naming is the first real work: no duplicate OCR.
-        assert_eq!(resume_stage_for(161, 0, 0, true), Some(IDENTIFY_VISION));
+        assert_eq!(resume_stage_for(161, 0, 0, all), Some(IDENTIFY_VISION));
         // Unjudged frames come before naming when moments is on...
-        assert_eq!(resume_stage_for(10, 0, 6, true), Some(IDENTIFY_DECISION));
+        assert_eq!(resume_stage_for(10, 0, 6, all), Some(IDENTIFY_DECISION));
         // ...but a skipped moments stage never claims first place.
-        assert_eq!(resume_stage_for(10, 0, 6, false), Some(IDENTIFY_VISION));
+        assert_eq!(
+            resume_stage_for(10, 0, 6, no_decision),
+            Some(IDENTIFY_VISION)
+        );
+        // An album with OCR switched off never resumes at OCR, whatever the
+        // subjects lack: its Continue would only be refused.
+        let no_ocr = StagesOn { ocr: false, ..all };
+        assert_eq!(resume_stage_for(10, 3, 4, no_ocr), Some(IDENTIFY_DECISION));
+        assert_eq!(resume_stage_for(10, 3, 0, no_ocr), Some(IDENTIFY_VISION));
+        // Vision off as well: only the Decision stage is left to continue.
+        let ocr_vision_off = StagesOn {
+            ocr: false,
+            vision: false,
+            ..all
+        };
+        assert_eq!(
+            resume_stage_for(10, 3, 4, ocr_vision_off),
+            Some(IDENTIFY_DECISION)
+        );
+        // Every stage off: nothing to continue, so no Continue button.
+        let none = StagesOn {
+            ocr: false,
+            decision: false,
+            vision: false,
+        };
+        assert_eq!(resume_stage_for(10, 3, 4, none), None);
     }
 }

@@ -1,0 +1,838 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// The setup wizard: five short screens that tune Conrod to the photographer, in
+// one plate over whatever page is open. The plate keeps its size and its buttons
+// their place from screen to screen; what is longer scrolls between them.
+// `--page wizard` opens it for a snapshot, `--step N` starts on a screen.
+//
+// Every word and every answer comes from `src/screens/wizard.rs`, which owns
+// the state and the engine calls: this file only draws the models it is given,
+// so a screen is whole before the controller runs and a test can set the
+// global straight.
+
+import { Theme } from "../theme.slint";
+import {
+    Button, ButtonKind, CheckLine, Checkbox, Chip, IconButton, Radio, Segmented, Select,
+    StrictnessSlider, ScrollPane, Toast,
+} from "../controls.slint";
+
+/// One shoot type the wizard offers, as a chip: its id, its name and whether
+/// the photographer picked it.
+export struct WizardChip {
+    id: string,
+    text: string,
+    hint: string,
+    on: bool,
+}
+
+/// One heading of the first screen and the shoot types under it.
+export struct WizardGroup {
+    category: string,
+    chips: [WizardChip],
+}
+
+/// One shoot type that is asked who is in its pictures. `legend` is the whole
+/// question, for a screen reader.
+export struct WizardAsk {
+    id: string,
+    title: string,
+    legend: string,
+    people: bool,
+}
+
+/// One reader on the second screen: its name, where it applies, and whether it
+/// is on. A dead one is dimmed and cannot be ticked.
+export struct WizardRead {
+    key: string,
+    label: string,
+    note: string,
+    checked: bool,
+    dead: bool,
+}
+
+/// One model-size radio on the fourth screen.
+export struct WizardSize {
+    size: string,
+    label: string,
+    detail: string,
+    ready: bool,
+    selected: bool,
+    recommended: bool,
+}
+
+/// One line of the last screen: a shoot type and what Conrod will do there.
+export struct WizardSummary {
+    title: string,
+    sentence: string,
+}
+
+/// Everything the five screens show and all their answers. The controller in
+/// `src/screens/wizard.rs` fills it on open and after every answer; a test sets
+/// it directly.
+export global WizardState {
+    // ── The head and the footer, the same on every screen ──────────────
+    /// Which of the five screens is up, 0-based.
+    in-out property <int> step: 0;
+    /// "Step 1 of 5", and the screens by name.
+    in-out property <string> step-word: "Step 1 of 5";
+    in-out property <[string]> step-names;
+    /// The screen's heading and lede.
+    in-out property <string> title: "";
+    in-out property <string> lede: "";
+    in-out property <bool> back-visible: false;
+    in-out property <string> next-text: "Next";
+    in-out property <bool> next-primary: true;
+    in-out property <bool> saving: false;
+    /// Moved by the controller when another screen comes up: the sheet's keys
+    /// follow.
+    in-out property <int> focus-tick: 0;
+    /// A note at the window's foot: a failed save, while the sheet stays up.
+    in-out property <string> notice: "";
+    in-out property <bool> notice-bad: false;
+
+    // ── Step 1: what you shoot ─────────────────────────────────────────
+    in-out property <[WizardGroup]> groups: [];
+    /// The default shoot type, when there is more than one: the list is the
+    /// picks in their saved order, the first one is the default.
+    in-out property <bool> show-default: false;
+    in-out property <[string]> default-options: [];
+    in-out property <int> default-index: 0;
+    /// The one-pick case: "New imports will start as {type}."
+    in-out property <bool> show-single: false;
+    in-out property <string> single-note: "";
+
+    // ── Step 2: people and reading ─────────────────────────────────────
+    /// Nothing to ask about before a shoot is picked.
+    in-out property <bool> picked: true;
+    in-out property <[WizardAsk]> asks: [];
+    in-out property <[WizardRead]> reads: [];
+
+    // ── Step 3: how picky ──────────────────────────────────────────────
+    /// "Always the same level": one blur strictness for every album.
+    in-out property <bool> blur-same: false;
+    in-out property <int> strictness: 2;
+    in-out property <[string]> strictness-labels: ["Critical", "Strict", "Moderate", "Lenient"];
+    in-out property <string> strictness-hint: "";
+    in-out property <bool> moments: true;
+
+    // ── Step 4: this computer ──────────────────────────────────────────
+    /// "Checking your graphics card", until the engine has answered.
+    in-out property <bool> checking: true;
+    in-out property <string> gpu-name: "";
+    in-out property <string> gpu-memory: "";
+    in-out property <bool> show-sizes: false;
+    in-out property <[WizardSize]> sizes: [];
+    /// Why the built-in reader cannot run here; empty when it can (or is not
+    /// known yet).
+    in-out property <string> vision-warning: "";
+    in-out property <string> vision-consequence: "";
+    in-out property <bool> vision-unavailable: false;
+    in-out property <bool> show-vision: false;
+    in-out property <string> vision-title: "";
+    in-out property <string> vision-hint: "";
+    in-out property <string> vision-needs: "";
+    in-out property <bool> vision: false;
+    /// Why the moment judge cannot run here; empty when it can.
+    in-out property <string> decider-warning: "";
+    in-out property <bool> show-decider: false;
+    in-out property <string> decider-title: "";
+    in-out property <string> decider-hint: "";
+    in-out property <string> decider-needs: "";
+    in-out property <bool> decider: false;
+
+    // ── Step 5: all set ────────────────────────────────────────────────
+    in-out property <[WizardSummary]> summary: [];
+    in-out property <string> note-vision: "";
+    in-out property <string> note-decider: "";
+
+    // ── The answers, to the controller ─────────────────────────────────
+    callback toggle-shoot(string);
+    callback pick-default(int);
+    /// Whether people are around at this shoot type.
+    callback pick-people(string, bool);
+    callback toggle-read(string);
+    callback pick-blur(bool);
+    callback set-strictness(int);
+    callback toggle-moments(bool);
+    callback set-size(string);
+    callback toggle-vision(bool);
+    callback toggle-decider(bool);
+    /// The sheet went up.
+    callback opened();
+    callback back();
+    /// Another screen, by its name in the head.
+    callback step-picked(int);
+    callback next();
+    callback skip();
+    /// Escape: put the sheet down for this session only. Nothing
+    /// is saved, so a later launch offers the setup again; the skip cross
+    /// is the deliberate "never ask again".
+    callback dismiss();
+    /// Save, close, and open Settings at the AI models.
+    callback open-settings();
+    /// A note for the window's toast host (the shell owns the host).
+    callback toast(string, bool);
+    /// The sheet's focus ring stepped past its tail (1) or before its head (-1).
+    callback stepped(int);
+}
+
+/// What a group of answers is about.
+component Heading inherits Text {
+    color: Theme.text;
+    font-size: Theme.font-md;
+    font-weight: Theme.weight-medium;
+}
+
+/// A quiet sentence, as tall as its words.
+component Hint inherits Text {
+    color: Theme.text-muted;
+    font-size: Theme.font-xs;
+    wrap: word-wrap;
+    height: self.preferred-height;
+}
+
+/// One answer on a plate of its own: a radio or a tick, and what it means under
+/// its words. The whole plate takes the press.
+component Answer inherits Rectangle {
+    in property <string> label;
+    in property <string> hint;
+    in property <bool> chosen: false;
+    /// One of several, rather than on or off by itself.
+    in property <bool> radio: false;
+    in property <bool> enabled: true;
+    /// The hint is good news.
+    in property <bool> praise: false;
+    callback toggled();
+    border-radius: Theme.radius-md;
+    border-width: 1px;
+    border-color: root.chosen ? Theme.border-strong : Theme.border;
+    background: root.chosen ? Theme.raised : area.has-hover ? Theme.hover : Theme.base;
+    opacity: root.enabled ? 1 : 0.55;
+    area := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => { root.toggled(); }
+    }
+    VerticalLayout {
+        padding: Theme.space-2 + 2px;
+        padding-left: Theme.space-3;
+        padding-right: Theme.space-3;
+        spacing: 2px;
+        if root.radio: Radio {
+            label: root.label;
+            checked: root.chosen;
+            enabled: root.enabled;
+            toggled => { root.toggled(); }
+        }
+        if !root.radio: Checkbox {
+            label: root.label;
+            checked: root.chosen;
+            follows: true;
+            enabled: root.enabled;
+            toggled => { root.toggled(); }
+        }
+        if root.hint != "": VerticalLayout {
+            padding-left: 16px + Theme.space-2;
+            Hint {
+                text: root.hint;
+                color: root.praise ? Theme.accent-text : Theme.text-muted;
+            }
+        }
+        @children
+    }
+}
+
+/// One screen's place in the head: a bar over its name. A press goes there.
+component Stage inherits Rectangle {
+    in property <string> name;
+    in property <int> index;
+    callback picked();
+    accessible-role: button;
+    accessible-label: root.name;
+    accessible-action-default => { root.picked(); }
+    Rectangle {
+        y: 0px;
+        height: 3px;
+        border-radius: 1.5px;
+        background: root.index == WizardState.step ? Theme.accent
+            : root.index < WizardState.step ? Theme.text-dim : Theme.border;
+    }
+    Text {
+        accessible-role: none;
+        y: 3px + Theme.space-1;
+        width: 100%;
+        text: root.name;
+        color: root.index == WizardState.step ? Theme.text
+            : area.has-hover ? Theme.text-secondary : Theme.text-muted;
+        font-size: Theme.font-xs;
+        overflow: elide;
+    }
+    area := TouchArea {
+        enabled: !WizardState.saving && root.index != WizardState.step;
+        mouse-cursor: self.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => { root.picked(); }
+    }
+}
+
+/// What do you shoot?
+component ShootScreen inherits VerticalLayout {
+    spacing: Theme.space-4;
+    for group in WizardState.groups: VerticalLayout {
+        spacing: Theme.space-2;
+        Hint { text: group.category; }
+        FlexboxLayout {
+            spacing: Theme.space-2;
+            flex-wrap: wrap;
+            for chip in group.chips: HorizontalLayout {
+                Chip {
+                    large: true;
+                    text: chip.text;
+                    shows-count: false;
+                    on: chip.on;
+                    name: chip.text;
+                    clicked(ctrl) => { WizardState.toggle-shoot(chip.id); }
+                }
+            }
+        }
+    }
+    if WizardState.show-default: HorizontalLayout {
+        alignment: start;
+        spacing: Theme.space-3;
+        cross-axis-alignment: center;
+        Text {
+            text: @tr("New imports start as");
+            color: Theme.text;
+            font-size: Theme.font-sm;
+            vertical-alignment: center;
+        }
+        Select {
+            width: 220px;
+            options: WizardState.default-options;
+            current: WizardState.default-index;
+            label: @tr("New imports start as");
+            picked(i) => { WizardState.pick-default(i); }
+        }
+    }
+    if WizardState.show-single: Text {
+        text: WizardState.single-note;
+        color: Theme.text-secondary;
+        font-size: Theme.font-sm;
+        wrap: word-wrap;
+        height: self.preferred-height;
+    }
+}
+
+/// People, and what to read.
+component PeopleScreen inherits VerticalLayout {
+    spacing: Theme.space-5;
+    if !WizardState.picked: HorizontalLayout {
+        alignment: start;
+        spacing: Theme.space-3;
+        cross-axis-alignment: center;
+        Text {
+            text: @tr("Pick what you shoot first.");
+            color: Theme.text;
+            font-size: Theme.font-sm;
+            vertical-alignment: center;
+        }
+        Button {
+            kind: ButtonKind.secondary;
+            text: @tr("What you shoot");
+            clicked => { WizardState.step-picked(0); }
+        }
+    }
+    if WizardState.picked && WizardState.asks.length > 0: VerticalLayout {
+        spacing: Theme.space-3;
+        VerticalLayout {
+            spacing: 2px;
+            Heading { text: @tr("Who is in your pictures?"); }
+            Hint { text: @tr("With people, Conrod also finds those in the pit lane, the paddock and the crowd. Vehicles only is faster."); }
+        }
+        VerticalLayout {
+            spacing: Theme.space-2;
+            for ask in WizardState.asks: HorizontalLayout {
+                alignment: start;
+                cross-axis-alignment: center;
+                Text {
+                    accessible-role: none;
+                    width: 160px;
+                    text: ask.title;
+                    color: Theme.text;
+                    font-size: Theme.font-sm;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                Segmented {
+                    label: ask.legend;
+                    options: ["none", "around"];
+                    labels: [@tr("Vehicles only"), @tr("With people")];
+                    width: 260px;
+                    equal-width: true;
+                    picks: false;
+                    current: ask.people ? "around" : "none";
+                    selected(answer) => { WizardState.pick-people(ask.id, answer == "around"); }
+                }
+            }
+        }
+    }
+    if WizardState.picked: VerticalLayout {
+        spacing: Theme.space-3;
+        VerticalLayout {
+            spacing: 2px;
+            Heading { text: @tr("What should Conrod read?"); }
+            Hint { text: @tr("What suits the shoots you picked is ticked already."); }
+        }
+        reads := Rectangle {
+            property <length> cell: (self.width - Theme.space-5) / 2;
+            height: ceil(WizardState.reads.length / 2) * 46px;
+            for read[i] in WizardState.reads: CheckLine {
+                x: mod(i, 2) * (reads.cell + Theme.space-5);
+                y: floor(i / 2) * 46px;
+                width: reads.cell;
+                height: self.preferred-height;
+                label: read.label;
+                hint: read.note;
+                checked: read.checked && !read.dead;
+                enabled: !read.dead;
+                toggled(on) => { WizardState.toggle-read(read.key); }
+            }
+        }
+    }
+}
+
+/// How picky should Conrod be?
+component PickyScreen inherits VerticalLayout {
+    spacing: Theme.space-5;
+    VerticalLayout {
+        spacing: Theme.space-2;
+        Heading { text: @tr("Blur check"); }
+        Answer {
+            radio: true;
+            label: @tr("Match each shoot type");
+            hint: @tr("Strictest at the race track, forgiving at rallies and burnouts. The usual choice.");
+            chosen: !WizardState.blur-same;
+            toggled => { WizardState.pick-blur(false); }
+        }
+        Answer {
+            radio: true;
+            label: @tr("Always the same level");
+            hint: @tr("One level for every new album. You can still change it per album.");
+            chosen: WizardState.blur-same;
+            toggled => { WizardState.pick-blur(true); }
+            if WizardState.blur-same: VerticalLayout {
+                padding-left: 16px + Theme.space-2;
+                padding-top: Theme.space-2;
+                StrictnessSlider {
+                    level: WizardState.strictness;
+                    labels: WizardState.strictness-labels;
+                    label: @tr("Strictness");
+                    selected(level) => { WizardState.set-strictness(level); }
+                }
+                if WizardState.strictness-hint != "": Hint { text: WizardState.strictness-hint; }
+            }
+        }
+    }
+    VerticalLayout {
+        spacing: Theme.space-2;
+        Heading { text: @tr("Moments"); }
+        Answer {
+            label: @tr("Let moments help choose keepers");
+            hint: @tr("Conrod spots tyre smoke, flames or a jump at its peak, and chooses by them between photos that are equally sharp. A moment it is not sure about is only labelled Maybe. None of them rescues a blurred photo or pushes a sharp one down.");
+            chosen: WizardState.moments;
+            toggled => { WizardState.toggle-moments(!WizardState.moments); }
+        }
+    }
+}
+
+/// This computer.
+component ComputerScreen inherits VerticalLayout {
+    spacing: Theme.space-5;
+    if WizardState.checking: Text {
+        text: @tr("Checking your graphics card");
+        color: Theme.text-muted;
+        font-size: Theme.font-sm;
+    }
+    if !WizardState.checking: HorizontalLayout {
+        alignment: start;
+        spacing: Theme.space-3;
+        Text {
+            text: WizardState.gpu-name;
+            color: Theme.text;
+            font-size: Theme.font-sm;
+            font-weight: Theme.weight-medium;
+            overflow: elide;
+        }
+        if WizardState.gpu-memory != "": Text {
+            text: WizardState.gpu-memory;
+            color: Theme.text-muted;
+            font-size: Theme.font-sm;
+        }
+    }
+    if WizardState.show-sizes: VerticalLayout {
+        spacing: Theme.space-2;
+        VerticalLayout {
+            spacing: 2px;
+            Heading { text: @tr("Model size"); }
+            Hint { text: @tr("Smaller and faster needs less video memory and reads about as well. Change it any time in Settings."); }
+        }
+        for option in WizardState.sizes: Answer {
+            radio: true;
+            label: option.label;
+            hint: option.detail;
+            praise: option.recommended;
+            chosen: option.selected;
+            enabled: option.ready;
+            toggled => { WizardState.set-size(option.size); }
+        }
+    }
+    if WizardState.vision-warning != "" || WizardState.vision-unavailable || WizardState.show-vision
+        || WizardState.decider-warning != "" || WizardState.show-decider: VerticalLayout {
+        spacing: Theme.space-2;
+        Heading { text: @tr("What runs here"); }
+        if WizardState.vision-warning != "": Hint { text: WizardState.vision-warning; }
+        if WizardState.vision-consequence != "": Hint { text: WizardState.vision-consequence; }
+        if WizardState.vision-unavailable: Hint { text: @tr("The photo helper for this computer is not out yet."); }
+        if WizardState.show-vision: Answer {
+            label: WizardState.vision-title;
+            hint: WizardState.vision-hint;
+            chosen: WizardState.vision;
+            toggled => { WizardState.toggle-vision(!WizardState.vision); }
+            VerticalLayout {
+                padding-left: 16px + Theme.space-2;
+                Hint { text: WizardState.vision-needs; }
+            }
+        }
+        if WizardState.decider-warning != "": Hint { text: WizardState.decider-warning; }
+        if WizardState.show-decider: Answer {
+            label: WizardState.decider-title;
+            hint: WizardState.decider-hint;
+            chosen: WizardState.decider;
+            toggled => { WizardState.toggle-decider(!WizardState.decider); }
+            VerticalLayout {
+                padding-left: 16px + Theme.space-2;
+                Hint { text: WizardState.decider-needs; }
+            }
+        }
+    }
+    HorizontalLayout {
+        spacing: Theme.space-3;
+        cross-axis-alignment: center;
+        Text {
+            text: @tr("Other vision models and services are set up in Settings.");
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Button {
+            kind: ButtonKind.secondary;
+            text: @tr("Finish and open Settings");
+            enabled: !WizardState.saving;
+            clicked => { WizardState.open-settings(); }
+        }
+    }
+}
+
+/// All set.
+component SummaryScreen inherits VerticalLayout {
+    spacing: Theme.space-4;
+    for line[i] in WizardState.summary: VerticalLayout {
+        spacing: Theme.space-1;
+        HorizontalLayout {
+            alignment: start;
+            spacing: Theme.space-3;
+            Text {
+                text: line.title;
+                color: Theme.text;
+                font-size: Theme.font-md;
+                font-weight: Theme.weight-medium;
+            }
+            if i == 0: Text {
+                text: @tr("New imports start as this");
+                color: Theme.accent-text;
+                font-size: Theme.font-xs;
+                vertical-alignment: center;
+            }
+        }
+        Text {
+            text: line.sentence;
+            color: Theme.text-secondary;
+            font-size: Theme.font-sm;
+            wrap: word-wrap;
+            height: self.preferred-height;
+        }
+    }
+    if WizardState.note-vision != "": Hint { text: WizardState.note-vision; }
+    if WizardState.note-decider != "": Hint { text: WizardState.note-decider; }
+}
+
+/// The setup wizard's modal: a dim backdrop, the plate, and one screen of the
+/// five. `app.slint` binds `open` to the shell's wizard slot (`Shell.sheet-wizard`).
+export component WizardSheet inherits Rectangle {
+    in-out property <bool> open: false;
+    width: 100%;
+    height: 100%;
+    background: transparent;
+    visible: root.open;
+    // The kit Sheet's focus ring, by hand: this plate draws its own, so the
+    // head and tail scopes below do its Tab trap. Tab past the last control
+    // lands on the tail, which asks `stepped(1)` from the head; Shift+Tab on
+    // the head asks `stepped(-1)` from the tail. Without it Tab walks the
+    // focus out of the modal to the page behind it.
+    function forward() {
+        fs-head.focus();
+        WizardState.stepped(1);
+    }
+    function back() {
+        root.backing = true;
+        fs-tail.focus();
+        WizardState.stepped(-1);
+    }
+    property <bool> backing: false;
+
+    // The dimming over the page, as the import sheet dims it.
+    Rectangle {
+        y: Theme.titlebar-height;
+        width: 100%;
+        height: parent.height - Theme.titlebar-height;
+        background: #000000a0;
+    }
+
+    // The modal's backdrop takes presses outside the plate (the kit Sheet's
+    // pattern): without it a press on the dim area falls through to the page
+    // behind the sheet and works there while the wizard is up. It has no
+    // action of its own: the way out is the skip cross (marks setup done)
+    // or Escape (dismisses for this session only). It starts
+    // below the 40 px title strip, so the window chrome (drag, double-click,
+    // window buttons) stays live while the wizard is up; a full-height area
+    // would grab the strip's presses itself and the window could not be
+    // dragged by its strip.
+    TouchArea {
+        y: Theme.titlebar-height;
+        width: 100%;
+        height: parent.height - Theme.titlebar-height;
+        mouse-cursor: MouseCursor.default;
+    }
+
+    keys := FocusScope {
+        width: 100%;
+        height: 100%;
+        // Bound to `open` itself, not inherited-hoped-for: a manual
+        // relaunch (Settings, the Library overflow) flips only the slot,
+        // with no render and no focus-tick bump, so this scope's own
+        // `changed visible` below is what brings the keys back — without
+        // it the focus stays on the page behind and Escape never reaches
+        // the sheet (the kit Sheet binds its root the same way).
+        visible: root.open;
+        // The controller moves this when another screen comes up, whose
+        // controls are all new, so the sheet's keys come back.
+        property <int> tick: WizardState.focus-tick;
+        // Enter goes on; Escape dismisses the setup for this session
+        // without saving completion (an accidental press must not mark
+        // first-run setup done). A focused button or select keeps its own
+        // keys.
+        key-pressed(e) => {
+            if (WizardState.saving) { return reject; }
+            if (e.text == Key.Escape) {
+                WizardState.dismiss();
+                return accept;
+            }
+            if (e.text == Key.Return) {
+                WizardState.next();
+                return accept;
+            }
+            return reject;
+        }
+        // The keys are the wizard's only while it is up: a hidden sheet that
+        // took the focus would take the page's keys away from it.
+        changed visible => {
+            if (root.visible) {
+                WizardState.opened();
+                self.focus();
+            } else {
+                self.clear-focus();
+            }
+        }
+        changed tick => {
+            if (root.visible) { self.focus(); }
+        }
+
+        // The ring's head: Shift+Tab here wraps to the tail. Escape and
+        // Return are repeated from the keys scope above because a focused
+        // head does not pass them up to it.
+        fs-head := FocusScope {
+            enabled: root.open;
+            x: 0;
+            y: 0;
+            width: 0px;
+            height: 0px;
+            key-pressed(e) => {
+                if (e.text == Key.Backtab || (e.text == Key.Tab && e.modifiers.shift)) {
+                    root.back();
+                    return accept;
+                }
+                if (WizardState.saving) { return reject; }
+                if (e.text == Key.Escape) {
+                    WizardState.dismiss();
+                    return accept;
+                }
+                if (e.text == Key.Return) {
+                    WizardState.next();
+                    return accept;
+                }
+                return reject;
+            }
+        }
+
+        plate := Rectangle {
+            accessible-role: groupbox;
+            accessible-label: WizardState.title;
+            x: (root.width - self.width) / 2;
+            y: Theme.titlebar-height + (root.height - Theme.titlebar-height - self.height) / 2;
+            width: min(720px, root.width - 2 * Theme.space-5);
+            height: min(660px, root.height - Theme.titlebar-height - 2 * Theme.space-5);
+            background: Theme.sheet;
+            border-radius: Theme.radius-lg;
+            border-width: 1px;
+            border-color: Theme.border;
+            drop-shadow-blur: 32px;
+            drop-shadow-color: #00000099;
+
+            VerticalLayout {
+                HorizontalLayout {
+                    padding-left: Theme.space-5;
+                    padding-right: Theme.space-3;
+                    padding-top: Theme.space-4;
+                    padding-bottom: Theme.space-2;
+                    Text {
+                        text: @tr("Set up Conrod");
+                        color: Theme.text;
+                        font-size: Theme.font-lg;
+                        font-weight: Theme.weight-medium;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        overflow: elide;
+                    }
+                    IconButton {
+                        icon: @image-url("../icons/x.svg");
+                        label: @tr("Skip setup");
+                        enabled: !WizardState.saving;
+                        clicked => { WizardState.skip(); }
+                    }
+                }
+                HorizontalLayout {
+                    padding-left: Theme.space-5;
+                    padding-right: Theme.space-5;
+                    padding-bottom: Theme.space-4;
+                    stages := Rectangle {
+                        property <length> pitch: (self.width + Theme.space-2) / max(1, WizardState.step-names.length);
+                        height: 24px;
+                        accessible-role: groupbox;
+                        accessible-label: WizardState.step-word;
+                        for name[i] in WizardState.step-names: Stage {
+                            x: i * stages.pitch;
+                            y: 0px;
+                            width: stages.pitch - Theme.space-2;
+                            height: 100%;
+                            name: name;
+                            index: i;
+                            picked => { WizardState.step-picked(i); }
+                        }
+                    }
+                }
+
+                // What is longer than the plate scrolls between its head and
+                // its buttons.
+                screen := ScrollPane {
+                    vertical-stretch: 1;
+                    min-height: 0px;
+                    fades: true;
+                    edge-fade: true;
+                    fade-color: Theme.sheet;
+                    content-width: self.visible-width;
+                    content-height: body.preferred-height;
+                    property <int> step: WizardState.step;
+                    changed step => { self.content-y = 0px; }
+                    body := VerticalLayout {
+                        y: 0px;
+                        width: screen.visible-width;
+                        height: self.preferred-height;
+                        padding-left: Theme.space-5;
+                        padding-right: Theme.space-5;
+                        padding-bottom: Theme.space-2;
+                        spacing: Theme.space-4;
+                        VerticalLayout {
+                            spacing: Theme.space-1;
+                            Text {
+                                text: WizardState.title;
+                                color: Theme.text;
+                                font-size: Theme.font-xl;
+                                font-weight: Theme.weight-semibold;
+                            }
+                            Text {
+                                text: WizardState.lede;
+                                color: Theme.text-secondary;
+                                font-size: Theme.font-sm;
+                                wrap: word-wrap;
+                                height: self.preferred-height;
+                            }
+                        }
+                        if WizardState.step == 0: ShootScreen { }
+                        if WizardState.step == 1: PeopleScreen { }
+                        if WizardState.step == 2: PickyScreen { }
+                        if WizardState.step == 3: ComputerScreen { }
+                        if WizardState.step == 4: SummaryScreen { }
+                    }
+                }
+
+                HorizontalLayout {
+                    padding: Theme.space-5;
+                    padding-top: Theme.space-3;
+                    spacing: Theme.space-2;
+                    alignment: end;
+                    if WizardState.back-visible: Button {
+                        text: @tr("Back");
+                        kind: ButtonKind.secondary;
+                        enabled: !WizardState.saving;
+                        clicked => { WizardState.back(); }
+                    }
+                    Button {
+                        text: WizardState.next-text;
+                        kind: WizardState.next-primary ? ButtonKind.primary : ButtonKind.secondary;
+                        enabled: !WizardState.saving;
+                        clicked => { WizardState.next(); }
+                    }
+                }
+            }
+        }
+
+        // The ring's tail: Tab past the last control lands here and wraps
+        // to the head, unless the walk is backward (then the host's
+        // dispatched Shift+Tab from here reaches the last control).
+        fs-tail := FocusScope {
+            enabled: root.open;
+            x: 0;
+            y: 0;
+            width: 0px;
+            height: 0px;
+            focus-gained(reason) => {
+                if (root.backing) {
+                    root.backing = false;
+                } else {
+                    root.forward();
+                }
+            }
+        }
+    }
+
+    // A note over the foot: a save that did not finish, edits kept.
+    if WizardState.notice != "": Toast {
+        x: (root.width - self.width) / 2;
+        y: root.height - self.height - Theme.space-5;
+        width: min(420px, root.width - 2 * Theme.space-5);
+        text: WizardState.notice;
+        bad: WizardState.notice-bad;
+        dismissed => { WizardState.notice = ""; }
+    }
+}

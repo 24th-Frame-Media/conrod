@@ -12,8 +12,8 @@
 //! conrod's own `stars`/`picked`/`rejected` alone.
 
 use crate::desktop::{rows, Desktop, Result};
-use crate::{err, lock, now};
-use conrod_vision::sharpness;
+use crate::verdict::{Verdict, KEEPER};
+use crate::{err, lock, metadata, now};
 use rusqlite::{params, Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -68,8 +68,6 @@ pub struct Photo {
     pub keywords: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stars: Option<i64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub verdict: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub burst: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -422,19 +420,6 @@ fn album_frames(d: &Desktop, job: i64) -> Result<Vec<AlbumFrame>> {
 
 // --- export ------------------------------------------------------------------
 
-/// The effective keeper rule the review grid shows (`keepersOf`): a hand pick
-/// wins its burst, otherwise the engine's suggested pick. A rejected frame is
-/// never a keeper. `i` is the `images` alias.
-const KEEPER: &str = "((COALESCE(i.picked,0)=1 AND COALESCE(i.rejected,0)=0)
-    OR (COALESCE(i.rejected,0)=0
-        AND NOT EXISTS (SELECT 1 FROM images p
-                         WHERE p.job_id=i.job_id AND p.burst_key=i.burst_key
-                           AND COALESCE(p.copy_of,0)=0 AND COALESCE(p.picked,0)=1
-                           AND COALESCE(p.rejected,0)=0)
-        AND (COALESCE(i.burst_pick,0)=1
-             OR EXISTS (SELECT 1 FROM detections d
-                         WHERE d.image_id=i.id AND COALESCE(d.burst_pick,0)=1))))";
-
 /// Write the album's verdicts for the plugin to apply. Returns the package
 /// name, its photo count and its absolute path.
 pub fn export(d: &Desktop, job: i64) -> Result<Value> {
@@ -459,73 +444,21 @@ pub fn export(d: &Desktop, job: i64) -> Result<Value> {
                 .map(|name| name.to_string_lossy().into_owned())
         })
         .filter(|l| !l.is_empty());
-    let frames = rows(
-        &lock(&d.reader),
-        "SELECT i.id,i.path,i.stars,i.rating,i.rating_verdict,i.rejected,i.picked,
-                i.burst_key,i.picked AS hand_pick,
-                COALESCE(i.stars,(SELECT MAX(d.stars) FROM detections d WHERE d.image_id=i.id)) AS manual_stars,
-                COALESCE((SELECT MAX(d.burst_pick) FROM detections d
-                           WHERE d.image_id=i.id AND COALESCE(d.burst_pick,0)=1), i.burst_pick) AS pick_flag,
-                (SELECT COUNT(*) FROM detections d WHERE d.image_id=i.id) AS detections,
-                (SELECT COUNT(*) FROM detections d
-                  WHERE d.image_id=i.id AND COALESCE(d.cull_reason,'')='') AS live_detections,
-                (SELECT COUNT(*) FROM detections d
-                  WHERE d.image_id=i.id
-                    AND COALESCE(d.region_type,'vehicle')='vehicle'
-                    AND ((COALESCE(d.number,'')='' AND COALESCE(d.plate,'')='')
-                         OR (d.group_agreement IS NOT NULL AND d.group_agreement < 0.5))) AS looks,
-                CASE WHEN COALESCE(i.rejected,0)=1 THEN 1 ELSE 0 END AS hand_reject
-           FROM images i
-          WHERE i.job_id=? AND i.status='done' AND COALESCE(i.copy_of,0)=0
-          ORDER BY i.path",
-        [job],
-    )?;
-
-    // A hand pick suppresses the engine's suggestion for the whole burst; a
-    // burstless frame is its own group, which the SQL above already gives it.
-    let mut picked_bursts: HashSet<i64> = HashSet::new();
-    for frame in &frames {
-        if frame["hand_pick"].as_i64() == Some(1) && frame["hand_reject"].as_i64() != Some(1) {
-            if let Some(burst) = frame["burst_key"].as_i64() {
-                picked_bursts.insert(burst);
-            }
-        }
-    }
-
-    let prefix = {
-        let prefix = settings.keyword_prefix.trim();
-        if prefix.is_empty() {
-            "Conrod".to_string()
-        } else {
-            prefix.to_string()
-        }
+    let prefix = match settings.keyword_prefix.trim() {
+        "" => "Conrod",
+        prefix => prefix,
     };
-    let mut photos = Vec::with_capacity(frames.len());
-    for frame in &frames {
-        // The rows above were read once. A hand pick, star or reject made while
-        // the package is built must not ship the snapshot's verdict: the frame
-        // is left out, and the next export carries the photographer's values.
-        if !crate::operations::snapshot_stands(d, frame)? {
+    let judged = metadata::photos(d, job, &settings)?;
+    let mut photos = Vec::with_capacity(judged.len());
+    for photo in &judged {
+        // Marked in Review while the package is built: the photo is left out
+        // rather than sent with what it was before.
+        if !metadata::stands(d, photo)? {
             continue;
         }
-        let manual_stars = frame["manual_stars"].as_i64();
-        let auto_culled = frame["detections"].as_i64().unwrap_or(0) > 0
-            && frame["live_detections"].as_i64().unwrap_or(0) == 0;
-        let rejected = frame["hand_reject"].as_i64() == Some(1)
-            || (settings.respect_culling && manual_stars.is_none() && auto_culled);
-        let picked = frame["hand_pick"].as_i64() == Some(1);
-        let burst = frame["burst_key"].as_i64();
-        let suggested = frame["pick_flag"].as_i64() == Some(1);
-        let auto_pick = !rejected
-            && !picked
-            && suggested
-            && !burst.is_some_and(|key| picked_bursts.contains(&key));
-        let keeper = picked || auto_pick;
-        let stars = manual_stars.unwrap_or_else(|| {
-            frame["rating"]
-                .as_f64()
-                .map_or(0, |rating| i64::from(sharpness::stars_for(rating)))
-        });
+        let keeper = photo.verdict == Verdict::Keeper;
+        let rejected = photo.verdict == Verdict::Rejected;
+        let stars = Some(photo.stars.unwrap_or(0));
         let mut keywords = Vec::new();
         if keeper {
             keywords.push(format!("{prefix} keeper"));
@@ -533,39 +466,17 @@ pub fn export(d: &Desktop, job: i64) -> Result<Value> {
         if rejected {
             keywords.push(format!("{prefix} cull"));
         }
-        if let Some(burst) = burst {
+        if let Some(burst) = photo.frame.burst_key {
             keywords.push(format!("{prefix} burst {burst}"));
         }
-        // A pick flag lives in the catalog only, so a suggested keeper also
-        // carries the photographer's chosen colour label; the plug-in sets
-        // both, and the XMP sidecar carries the label for the no-plugin path.
-        let pick_colour =
-            crate::operations::pick_label_colour(&settings.pick_label).map(str::to_ascii_lowercase);
         let photo = Photo {
-            path: frame["path"].as_str().unwrap_or_default().to_string(),
-            rating: Some(stars),
-            pick: Some(if rejected {
-                -1
-            } else if keeper {
-                1
-            } else {
-                0
-            }),
-            label: if rejected {
-                Some("red".into())
-            } else if auto_pick {
-                pick_colour.clone()
-            } else if picked {
-                Some("green".into())
-            } else if frame["looks"].as_i64().unwrap_or(0) > 0 {
-                Some("yellow".into())
-            } else {
-                None
-            },
+            path: photo.frame.path.clone(),
+            rating: stars,
+            pick: Some(i64::from(keeper) - i64::from(rejected)),
+            label: photo.label.map(str::to_ascii_lowercase),
             keywords: Some(keywords),
-            stars: Some(stars),
-            verdict: frame["rating_verdict"].as_str().map(str::to_owned),
-            burst,
+            stars,
+            burst: photo.frame.burst_key,
             keeper: Some(keeper),
         };
         photos.push(serde_json::to_value(photo).map_err(err)?);
@@ -825,15 +736,15 @@ fn missing_entries(d: &Desktop, job: i64) -> Result<i64> {
     Ok(rows.first().and_then(|row| row["n"].as_i64()).unwrap_or(0))
 }
 
-/// Share of the album's effective keepers that Lightroom also picked. The
-/// shoot statistics card shows it as "matched your picks".
+/// Share of the album's effective keepers that Lightroom also picked, among
+/// those an import has found in Lightroom. The album's statistics show it.
 pub(crate) fn catalog_match(db: &Connection, job: i64) -> Result<Value> {
     let sql = format!(
         "SELECT COUNT(*) AS compared,
                 COALESCE(SUM(CASE WHEN COALESCE(i.catalog_pick,0)=1 THEN 1 ELSE 0 END),0) AS matched
            FROM images i
           WHERE i.job_id=? AND i.status='done' AND COALESCE(i.copy_of,0)=0
-            AND {KEEPER}"
+            AND i.catalog_at IS NOT NULL AND {KEEPER}"
     );
     let row = db
         .query_row(&sql, [job], |row| {
@@ -1118,6 +1029,22 @@ pub fn modules_dir() -> Option<PathBuf> {
     }
 }
 
+/// What Lightroom has to do with this app. The interface speaks of it only
+/// where it was found, or where somebody said that they use it.
+pub fn presence(d: &Desktop) -> Value {
+    let modules = modules_dir();
+    json!({
+        "found": is_installed(modules.as_deref()),
+        "asked": lock(&d.settings).use_lightroom,
+        "plugin": modules.is_some(),
+    })
+}
+
+/// Lightroom Classic makes the folder its plug-ins go in when it first runs.
+fn is_installed(modules: Option<&Path>) -> bool {
+    modules.and_then(Path::parent).is_some_and(Path::is_dir)
+}
+
 fn modules_or(modules: Option<&Path>) -> Result<PathBuf> {
     modules
         .map(Path::to_path_buf)
@@ -1352,7 +1279,6 @@ mod tests {
             label: Some("green".into()),
             keywords: Some(vec!["Conrod keeper".into()]),
             stars: Some(5),
-            verdict: Some("sharp".into()),
             burst: Some(145),
             keeper: Some(true),
         };
@@ -1529,7 +1455,11 @@ mod tests {
         );
         let kept: Photo = serde_json::from_value(photos[0].clone()).unwrap();
         assert_eq!((kept.rating, kept.pick), (Some(4), Some(1)));
-        assert_eq!(kept.label.as_deref(), Some("green"));
+        assert_eq!(
+            kept.label.as_deref(),
+            Some("blue"),
+            "the colour of a keeper"
+        );
         assert_eq!(kept.keeper, Some(true));
         assert_eq!(kept.burst, Some(1));
         let keywords = kept.keywords.unwrap();
@@ -1905,6 +1835,9 @@ mod tests {
         let picked = lib.frame("a.CR3", Some(1));
         let unpicked = lib.frame("b.CR3", Some(1));
         lib.sql("UPDATE images SET picked=1 WHERE id=?", params![picked]);
+        let value = catalog_match(&lib.db(), lib.job).unwrap();
+        assert_eq!(value["compared"], 0, "nothing was read from Lightroom yet");
+        lib.sql("UPDATE images SET catalog_at=1", []);
         lib.sql(
             "UPDATE images SET catalog_pick=1 WHERE id=?",
             params![picked],
@@ -2014,6 +1947,20 @@ mod tests {
             false,
             "a second remove is a no-op"
         );
+    }
+
+    #[test]
+    fn lightroom_is_spoken_of_where_it_is_found_or_said_to_be_used() {
+        let lib = Lib::new("lightroom-here");
+        let adobe = lib.root.join("Adobe/Lightroom");
+        assert!(!is_installed(None));
+        assert!(!is_installed(Some(&adobe.join("Modules"))));
+        fs::create_dir_all(&adobe).unwrap();
+        // The plug-ins' own folder is only there once one was installed.
+        assert!(is_installed(Some(&adobe.join("Modules"))));
+        assert_eq!(presence(lib.d())["asked"], false);
+        lock(&lib.d().settings).use_lightroom = true;
+        assert_eq!(presence(lib.d())["asked"], true);
     }
 
     #[test]

@@ -8,6 +8,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -62,6 +63,10 @@ pub fn identify_scope_word(word: &str) -> &'static str {
 
 /// Default order of the three Identify stages: OCR, then Decision, then Vision.
 pub const DEFAULT_IDENTIFY_ORDER: [&str; 3] = ["ocr", "decision", "vision"];
+
+/// The Identify stage keys, in the default order. Used by the order, the
+/// stage switches and the screens that number the stages.
+pub const IDENTIFY_STAGES: [&str; 3] = DEFAULT_IDENTIFY_ORDER;
 
 /// Normalise a configured Identify stage order into a valid 3-stage permutation
 /// of `["ocr", "decision", "vision"]`. Strips optional `identify:` prefixes,
@@ -134,6 +139,32 @@ pub fn migrate_burst_gap(map: &mut Map<String, Value>) -> bool {
         );
     }
     map.insert("burst_gap_scale".into(), Value::from(BURST_GAP_SCALE));
+    true
+}
+
+/// The blur levels a photo can be judged at, the strictest first.
+pub const BLUR_WORDS: [&str; 4] = ["critical", "strict", "moderate", "lenient"];
+
+/// One-time move in the global settings file: the setup wrote the blur level it
+/// was given into the photographer's profile, where it won over the one on the
+/// Settings page without that page saying so. There is one level now,
+/// `blur_strictness`, and the profile's becomes it. Returns whether anything was
+/// rewritten.
+pub fn migrate_profile_blur(map: &mut Map<String, Value>) -> bool {
+    let Some(level) = map
+        .get_mut("user_profile")
+        .and_then(Value::as_object_mut)
+        .and_then(|profile| profile.remove("blur"))
+    else {
+        return false;
+    };
+    if level
+        .as_str()
+        .is_some_and(|word| BLUR_WORDS.contains(&word))
+    {
+        map.insert("blur_strictness".into(), level);
+        map.insert("blur_explicit".into(), Value::Bool(true));
+    }
     true
 }
 
@@ -316,7 +347,7 @@ pub fn drop_builtin_vision_services(map: &mut Map<String, Value>) -> bool {
 /// Settings screen can show the cap rather than letting a user set 40.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub struct WorkerCaps {
-    /// The cull pool (read, detect, sharpness, faces): past ~16 workers the
+    /// The cull pool (read, detect, sharpness): past ~16 workers the
     /// hyperthreads and E-cores add little (10.1, 12.3, 13.8 and 14.4
     /// frames/s at 8, 12, 16 and 20 workers on a 20-thread laptop).
     pub cull: i64,
@@ -467,6 +498,22 @@ pub struct CorruptSettings {
     pub error: String,
 }
 
+fn default_high_star_label() -> String {
+    "Green".into()
+}
+
+fn default_mid_star_label() -> String {
+    "Yellow".into()
+}
+
+fn default_low_star_label() -> String {
+    "Red".into()
+}
+
+fn default_auto_pick_min_stars() -> i64 {
+    3
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -609,6 +656,9 @@ pub struct Settings {
     pub blurred_below: f64,
     pub focus_scale: i64,
     pub auto_reject_below_stars: i64,
+    /// Minimum star rating required to auto-pick a burst winner (`0` = any, `1..=5` = star floor).
+    #[serde(default = "default_auto_pick_min_stars")]
+    pub auto_pick_min_stars: i64,
     pub import_existing_ratings: bool,
     pub cull_blurred: bool,
     /// Rate and cull a frame blown out or crushed beyond what a RAW can give
@@ -616,11 +666,24 @@ pub struct Settings {
     pub cull_exposure: bool,
     pub mark_burst_picks: bool,
     pub pick_label: String,
+    /// Colour label for 4–5 star frames ("Green" by default).
+    #[serde(default = "default_high_star_label")]
+    pub high_star_label: String,
+    /// Colour label for 3 star frames ("Yellow" by default).
+    #[serde(default = "default_mid_star_label")]
+    pub mid_star_label: String,
+    /// Colour label for 1–2 star and rejected frames ("Red" by default).
+    #[serde(default = "default_low_star_label")]
+    pub low_star_label: String,
     pub use_known_vehicles: bool,
     pub identify_make_model: bool,
     pub identify_colour: bool,
     pub identify_team: bool,
     pub group_vehicles: bool,
+    /// Read make/model with the local DINOv2 linear head as well as the VLM.
+    /// Fills a blank model above the head's calibrated threshold and never
+    /// overwrites a stronger reading. Off simply means the VLM alone.
+    pub use_vehicle_classifier: bool,
     pub respect_culling: bool,
     pub skip_rejected: bool,
     pub write_rating: bool,
@@ -643,10 +706,15 @@ pub struct Settings {
     /// default; Conrod writes stars, picks and colour labels to the files
     /// without it.
     pub lightroom_bridge: bool,
+    /// Lightroom is on another computer: show what Conrod can do with it here
+    /// too. Where Lightroom is found that needs no asking.
+    pub use_lightroom: bool,
+    /// Run `greycard library index <folder>` in the background after writing XMP sidecars.
+    #[serde(default)]
+    pub greycard_sync: bool,
     /// When an album finishes, write its stars and suggested picks (the pick
-    /// colour label, because Lightroom keeps pick flags catalog-only) and hand
-    /// the verdicts to the bridge. Off, only "Write XMP" and "Send verdicts"
-    /// do it.
+    /// colour label, because Lightroom keeps pick flags catalog-only). Off,
+    /// only an export does it.
     pub auto_apply: bool,
     pub analysis_workers: i64,
     pub preview_workers: i64,
@@ -655,11 +723,12 @@ pub struct Settings {
     pub extra: Map<String, Value>,
     /// What kind of shoot a new scan defaults to.
     pub scan_profile: String,
-    /// Motorsport only: also look at people (faces, eyes, naming) and judge
-    /// a frame by its main subject. Other profiles ignore it.
-    pub include_people: bool,
+    /// Per-preset capability overrides, by preset name: `true` re-enables a
+    /// type the registry ships disabled, `false` hides an enabled one. A
+    /// missing name follows [`crate::capabilities::CAPABILITIES`].
+    pub preset_overrides: BTreeMap<String, bool>,
     /// The album's own on/off choice for each detector and reader, by
-    /// `profile::Feature` key ("vehicles", "faces", "numbers", ...). A
+    /// `profile::Feature` key ("vehicles", "people", "numbers", ...). A
     /// missing key follows the shoot preset; see `Settings::lanes`.
     pub overrides: Map<String, Value>,
     /// What the photographer told the setup wizard (see
@@ -828,17 +897,22 @@ impl Default for Settings {
             sharp_at: SHARP_AT,
             blurred_below: BLURRED_BELOW,
             focus_scale: FOCUS_SCALE,
-            auto_reject_below_stars: 2,
+            auto_reject_below_stars: 3,
+            auto_pick_min_stars: default_auto_pick_min_stars(),
             import_existing_ratings: true,
             cull_blurred: true,
             cull_exposure: true,
             mark_burst_picks: true,
             pick_label: "Blue".into(),
+            high_star_label: default_high_star_label(),
+            mid_star_label: default_mid_star_label(),
+            low_star_label: default_low_star_label(),
             use_known_vehicles: true,
             identify_make_model: true,
             identify_colour: true,
             identify_team: true,
             group_vehicles: true,
+            use_vehicle_classifier: true,
             respect_culling: true,
             skip_rejected: true,
             write_rating: true,
@@ -855,6 +929,8 @@ impl Default for Settings {
             write_plate_keyword: true,
             write_caption: false,
             lightroom_bridge: false,
+            use_lightroom: false,
+            greycard_sync: false,
             auto_apply: true,
             analysis_workers: 3,
             preview_workers: 4,
@@ -862,7 +938,7 @@ impl Default for Settings {
             workers: (cpus - 2).max(2),
             extra: Map::new(),
             scan_profile: "motorsport".into(),
-            include_people: false,
+            preset_overrides: BTreeMap::new(),
             overrides: Map::new(),
             user_profile: Map::new(),
             user_defaults: Map::new(),
@@ -1014,6 +1090,15 @@ fn same_kind(a: &Value, b: &Value) -> bool {
     )
 }
 
+/// `value` for the place `slot` is in: a count written as `4.0` is 4. One that
+/// does not fit its field would cost every change it came with.
+fn as_written_there(slot: &Value, value: &Value) -> Value {
+    match value.as_f64() {
+        Some(number) if value.is_f64() && !slot.is_f64() => Value::from(number.round() as i64),
+        _ => value.clone(),
+    }
+}
+
 /// The JSON kind of a value, for an error that reads in a log.
 fn kind_of(value: &Value) -> &'static str {
     match value {
@@ -1106,6 +1191,7 @@ impl Settings {
             migrated |= migrate_burst_gap(&mut stored);
             migrated |= migrate_moments_services(&mut stored);
             migrated |= migrate_service_reasoning(&mut stored);
+            migrated |= migrate_profile_blur(&mut stored);
             // A vision list holding the moments lane's own seat would fail
             // every car read ("unknown vision provider 'in_process'"): drop it
             // once and rewrite the file.
@@ -1125,6 +1211,7 @@ impl Settings {
         // One spelling of the scope word too: a missing or nonsense value is
         // the default, keepers.
         settings.identify_scope = settings.identify_scope().to_string();
+        settings.auto_pick_min_stars = settings.auto_pick_min_stars.clamp(0, 5);
         // The wizard's answers, with anything this build does not know gone.
         settings.user_profile = crate::user_profile::UserProfile::sanitize(&settings.user_profile);
         // A threshold is a number about a scale; one set against an older
@@ -1215,7 +1302,6 @@ impl Settings {
     pub fn lanes(&self) -> crate::profile::Lanes {
         let mut lanes = crate::profile::Lanes::resolve_with(
             crate::profile::ShootPreset::parse(&self.scan_profile),
-            self.include_people,
             &crate::profile::Overrides::from_map(&self.overrides),
             &crate::profile::Overrides::from_map(&self.user_defaults),
         );
@@ -1270,16 +1356,10 @@ impl Settings {
 
     /// Give a new album the photographer's defaults for its shoot type, as a
     /// copy: later changes to the profile never reach an album that exists.
-    /// Call it once `scan_profile` is chosen. Blur follows the profile only
-    /// where the album did not choose its own level (`chose_blur`).
-    pub fn take_profile_defaults(&mut self, chose_blur: bool) {
-        let profile = self.profile();
+    /// Call it once `scan_profile` is chosen.
+    pub fn take_profile_defaults(&mut self) {
         let preset = crate::profile::ShootPreset::parse(&self.scan_profile);
-        self.user_defaults = profile.defaults_for(preset).to_map();
-        if let (false, Some(blur)) = (chose_blur, profile.blur) {
-            self.blur_strictness = blur.to_string();
-            self.blur_explicit = true;
-        }
+        self.user_defaults = self.profile().defaults_for(preset).to_map();
     }
 
     /// These settings with the lane switches folded in: a reader the album
@@ -1314,7 +1394,7 @@ impl Settings {
         for (key, value) in updates {
             if let Some(slot) = current.get_mut(key) {
                 if same_kind(slot, value) {
-                    *slot = value.clone();
+                    *slot = as_written_there(slot, value);
                 }
             }
         }
@@ -1325,14 +1405,12 @@ impl Settings {
         settings
             .vlm_services
             .retain(|service| is_vision_provider(&service.provider));
+        settings.auto_pick_min_stars = settings.auto_pick_min_stars.clamp(0, 5);
         settings.corrupt = corrupt;
         settings
     }
 
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
         // One spelling of the strategy is written, even if a caller built the
         // struct by hand.
         let mut copy = self.clone();
@@ -1341,21 +1419,7 @@ impl Settings {
         // the next save writes a clean file and the warning goes away.
         copy.corrupt = None;
         let text = serde_json::to_string_pretty(&copy).map_err(std::io::Error::other)?;
-        // A crash mid-write must never truncate the settings. Write beside the
-        // real file, flush it to the disk, then rename over it: the rename is
-        // atomic on one volume, so the old file stays readable until the whole
-        // new one is there.
-        let temp = path.with_extension("json.tmp");
-        {
-            let mut file = std::fs::File::create(&temp)?;
-            std::io::Write::write_all(&mut file, text.as_bytes())?;
-            file.sync_all()?;
-        }
-        let renamed = std::fs::rename(&temp, path);
-        if renamed.is_err() {
-            let _ = std::fs::remove_file(&temp);
-        }
-        renamed
+        write_atomic(path, text.as_bytes())
     }
 
     /// Cull-pool workers: `workers` when set, else most of the machine, a
@@ -1408,6 +1472,38 @@ impl Settings {
         normalize_identify_order(&self.identify_order)
     }
 
+    /// Whether one Identify stage runs at all. Call it on
+    /// [`Settings::resolved`] settings: the album's readers and lanes are
+    /// folded in there, so a stage with nothing left to do reads as off too.
+    /// The stage keys are the same ones the order uses: `"ocr"`,
+    /// `"decision"` and `"vision"`.
+    pub fn identify_stage_enabled(&self, stage: &str) -> bool {
+        match stage {
+            "ocr" => self.identify_ocr,
+            "decision" => self.identify_decision,
+            "vision" => self.use_vlm,
+            _ => false,
+        }
+    }
+
+    /// The album's stage order with the disabled stages left out, so a screen
+    /// can number only the stages that run. The stored order is untouched: a
+    /// stage put back on returns to the place it already has.
+    pub fn identify_enabled_order(&self) -> Vec<String> {
+        self.identify_stage_order()
+            .into_iter()
+            .filter(|stage| self.identify_stage_enabled(stage))
+            .collect()
+    }
+
+    /// Whether any Identify stage runs. With all three off the pipeline has
+    /// nothing to ask, and the engine does not start an empty job.
+    pub fn identify_any_stage(&self) -> bool {
+        IDENTIFY_STAGES
+            .iter()
+            .any(|stage| self.identify_stage_enabled(stage))
+    }
+
     /// Every configured Ollama host, the main one first, de-duplicated.
     pub fn ollama_hosts(&self) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
@@ -1438,6 +1534,44 @@ impl Settings {
             wanted
         }
     }
+}
+
+/// Write `bytes` to a unique temporary sibling file, flush it to disk, then
+/// atomically rename it onto `path`, removing the temporary file on error.
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        if !dir.as_os_str().is_empty() {
+            std::fs::create_dir_all(dir)?;
+        }
+    }
+    static NEXT_TMP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = NEXT_TMP.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let mut name = path
+        .file_name()
+        .map(|n| n.to_os_string())
+        .unwrap_or_else(|| std::ffi::OsString::from("file"));
+    name.push(format!(".{}.{}.tmp", std::process::id(), seq));
+    let temp = path.with_file_name(name);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        // Settings may contain provider credentials. Make the staged file
+        // private from the moment it exists, not only after the rename.
+        options.mode(0o600);
+    }
+    let mut file = options.open(&temp)?;
+    let res = (|| -> std::io::Result<()> {
+        std::io::Write::write_all(&mut file, bytes)?;
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&temp, path)
+    })();
+    if res.is_err() {
+        let _ = std::fs::remove_file(&temp);
+    }
+    res
 }
 
 #[cfg(test)]
@@ -1564,6 +1698,24 @@ mod tests {
     }
 
     #[test]
+    fn a_settings_file_without_preset_overrides_follows_the_registry() {
+        use crate::capabilities::preset_enabled;
+        use crate::profile::ShootPreset;
+        let settings: Settings = serde_json::from_str(r#"{"scan_profile":"motorsport"}"#).unwrap();
+        assert!(settings.preset_overrides.is_empty(), "an old file loads");
+        assert!(preset_enabled(ShootPreset::Motorsport, &settings));
+        assert!(!preset_enabled(ShootPreset::Wedding, &settings));
+
+        let stored: Settings =
+            serde_json::from_str(r#"{"preset_overrides":{"wedding":true}}"#).unwrap();
+        assert_eq!(stored.preset_overrides.get("wedding"), Some(&true));
+        assert!(preset_enabled(ShootPreset::Wedding, &stored));
+        let back: Settings =
+            serde_json::from_str(&serde_json::to_string(&stored).unwrap()).unwrap();
+        assert_eq!(back.preset_overrides, stored.preset_overrides);
+    }
+
+    #[test]
     fn an_old_album_keeps_todays_grouping_until_it_chooses_otherwise() {
         let settings: Settings = serde_json::from_str(r#"{"burst_gap":2.0}"#).unwrap();
         assert_eq!(settings.grouping_sensitivity, "normal");
@@ -1588,6 +1740,28 @@ mod tests {
         let reloaded: Settings =
             serde_json::from_str(&serde_json::to_string(&chosen).unwrap()).unwrap();
         assert_eq!(reloaded, chosen, "every grouping choice survives a save");
+    }
+
+    #[test]
+    fn the_setups_blur_level_moves_into_the_settings_once() {
+        let map = |text: &str| -> Map<String, Value> { serde_json::from_str(text).unwrap() };
+        let mut stored = map(r#"{"blur_strictness":"lenient","blur_explicit":true,
+                "user_profile":{"done":true,"blur":"strict"}}"#);
+        assert!(migrate_profile_blur(&mut stored));
+        assert_eq!(
+            stored["blur_strictness"], "strict",
+            "new albums took this one"
+        );
+        assert_eq!(stored["blur_explicit"], true);
+        assert_eq!(stored["user_profile"], serde_json::json!({"done": true}));
+        assert!(!migrate_profile_blur(&mut stored));
+
+        let mut plain = map(r#"{"blur_strictness":"lenient","user_profile":{"done":true}}"#);
+        assert!(!migrate_profile_blur(&mut plain));
+        let mut junk = map(r#"{"blur_strictness":"lenient","user_profile":{"blur":"extreme"}}"#);
+        assert!(migrate_profile_blur(&mut junk));
+        assert_eq!(junk["blur_strictness"], "lenient");
+        assert!(junk.get("blur_explicit").is_none());
     }
 
     #[test]
@@ -1704,6 +1878,46 @@ mod tests {
     }
 
     #[test]
+    fn the_reject_line_defaults_to_three_stars_and_a_stored_two_stays() {
+        assert_eq!(Settings::default().auto_reject_below_stars, 3);
+        let root = std::env::temp_dir().join(format!("conrod-reject-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("settings.json");
+        std::fs::write(&path, r#"{"auto_reject_below_stars": 2, "focus_scale": 3}"#).unwrap();
+        assert_eq!(Settings::load(&path).auto_reject_below_stars, 2);
+        std::fs::write(&path, r#"{"focus_scale": 3}"#).unwrap();
+        assert_eq!(Settings::load(&path).auto_reject_below_stars, 3);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn auto_pick_min_stars_defaults_to_three_and_clamps_to_zero_through_five() {
+        assert_eq!(Settings::default().auto_pick_min_stars, 3);
+        assert_eq!(Settings::fresh().auto_pick_min_stars, 3);
+        let applied_low = Settings::default().apply(&map(r#"{"auto_pick_min_stars": -2}"#));
+        assert_eq!(applied_low.auto_pick_min_stars, 0);
+        let applied_high = Settings::default().apply(&map(r#"{"auto_pick_min_stars": 9}"#));
+        assert_eq!(applied_high.auto_pick_min_stars, 5);
+        let applied_valid = Settings::default().apply(&map(r#"{"auto_pick_min_stars": 4}"#));
+        assert_eq!(applied_valid.auto_pick_min_stars, 4);
+
+        let root = std::env::temp_dir().join(format!("conrod-autopick-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("settings.json");
+        std::fs::write(&path, r#"{"focus_scale": 3}"#).unwrap();
+        assert_eq!(Settings::load(&path).auto_pick_min_stars, 3);
+        std::fs::write(&path, r#"{"auto_pick_min_stars": -1, "focus_scale": 3}"#).unwrap();
+        assert_eq!(Settings::load(&path).auto_pick_min_stars, 0);
+        std::fs::write(&path, r#"{"auto_pick_min_stars": 8, "focus_scale": 3}"#).unwrap();
+        assert_eq!(Settings::load(&path).auto_pick_min_stars, 5);
+        std::fs::write(&path, r#"{"auto_pick_min_stars": 0, "focus_scale": 3}"#).unwrap();
+        assert_eq!(Settings::load(&path).auto_pick_min_stars, 0);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
     fn a_non_positive_burst_gap_means_the_default() {
         assert_eq!(
             burst_gap_or_default(0.0),
@@ -1752,6 +1966,17 @@ mod tests {
         let mut odd = map(r#"{"vlm_services":[7,{"provider":"local"}]}"#);
         assert!(drop_builtin_vision_services(&mut odd));
         assert_eq!(odd["vlm_services"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_count_written_with_a_point_is_taken_and_costs_no_other_change() {
+        let patch = map(r#"{"auto_pick_min_stars": 4.0, "vlm_max_retries": 2.6,
+                            "burst_gap": 3, "sharp_at": 0.8}"#);
+        let settings = Settings::default().apply(&patch);
+        assert_eq!(settings.auto_pick_min_stars, 4);
+        assert_eq!(settings.vlm_max_retries, 3);
+        assert_eq!(settings.burst_gap, 3.0);
+        assert_eq!(settings.sharp_at, 0.8);
     }
 
     #[test]
@@ -2279,6 +2504,70 @@ mod tests {
     }
 
     #[test]
+    fn every_stage_is_on_in_a_fresh_or_older_album_and_a_disabled_one_keeps_its_place() {
+        // A fresh album runs all three stages.
+        let fresh = Settings::default();
+        assert!(fresh.identify_any_stage());
+        assert_eq!(
+            fresh.identify_enabled_order(),
+            vec!["ocr", "decision", "vision"]
+        );
+        assert!(IDENTIFY_STAGES
+            .iter()
+            .all(|stage| fresh.identify_stage_enabled(stage)));
+
+        // A settings file from before the stage switches existed loads with
+        // all three on: every key is `#[serde(default = ...)]` true.
+        for (older, wanted) in [
+            (serde_json::json!({}), vec!["ocr", "decision", "vision"]),
+            (
+                serde_json::json!({"identify_order": ["vision", "ocr", "decision"]}),
+                vec!["vision", "ocr", "decision"],
+            ),
+        ] {
+            let migrated: Settings = serde_json::from_value(older).unwrap();
+            assert!(migrated.identify_any_stage());
+            assert_eq!(migrated.identify_enabled_order(), wanted);
+        }
+
+        // Round trip: saving and loading keeps the switches.
+        let stored = serde_json::to_value(Settings {
+            identify_ocr: false,
+            ..Settings::default()
+        })
+        .unwrap();
+        let reloaded: Settings = serde_json::from_value(stored).unwrap();
+        assert!(!reloaded.identify_ocr);
+        assert!(reloaded.identify_decision && reloaded.use_vlm);
+
+        // Off keeps the stored place: turning OCR back on restores it.
+        let ocr_off = Settings {
+            identify_ocr: false,
+            identify_order: vec!["vision".into(), "ocr".into(), "decision".into()],
+            ..Settings::default()
+        };
+        assert_eq!(ocr_off.identify_enabled_order(), vec!["vision", "decision"]);
+        let back_on = Settings {
+            identify_ocr: true,
+            ..ocr_off.clone()
+        };
+        assert_eq!(
+            back_on.identify_enabled_order(),
+            vec!["vision", "ocr", "decision"]
+        );
+
+        // All three off means nothing to run.
+        let nothing = Settings {
+            identify_ocr: false,
+            identify_decision: false,
+            use_vlm: false,
+            ..Settings::default()
+        };
+        assert!(!nothing.identify_any_stage());
+        assert!(nothing.identify_enabled_order().is_empty());
+    }
+
+    #[test]
     fn a_default_or_migrated_album_identifies_sequentially() {
         // The approved plan is OCR -> Decision -> Vision, one after the other,
         // with the number tie-break at the end of Vision. Running them side
@@ -2344,5 +2633,46 @@ mod tests {
         assert_eq!(back.vlm_override_model, "/tmp/spotter.gguf");
         assert_eq!(back.decider_override_mmproj, "/tmp/mmproj.gguf");
         assert_eq!(back.scan_profile, "motorsport");
+    }
+
+    #[test]
+    fn colour_labels_and_greycard_sync_default_cleanly_and_round_trip_apply() {
+        let fresh = Settings::default();
+        assert_eq!(fresh.pick_label, "Blue");
+        assert_eq!(fresh.high_star_label, "Green");
+        assert_eq!(fresh.mid_star_label, "Yellow");
+        assert_eq!(fresh.low_star_label, "Red");
+        assert!(!fresh.greycard_sync);
+
+        // Older settings.json without these keys deserializes cleanly with defaults.
+        let older: Settings = serde_json::from_str(r#"{"scan_profile":"motorsport"}"#).unwrap();
+        assert_eq!(older.pick_label, "Blue");
+        assert_eq!(older.high_star_label, "Green");
+        assert_eq!(older.mid_star_label, "Yellow");
+        assert_eq!(older.low_star_label, "Red");
+        assert!(!older.greycard_sync);
+
+        // Round-trip apply overlays valid types and ignores mismatched types.
+        let patch = map(r#"{
+                "pick_label": "Purple",
+                "high_star_label": "Blue",
+                "mid_star_label": "None",
+                "low_star_label": "Yellow",
+                "greycard_sync": true
+            }"#);
+        let applied = fresh.apply(&patch);
+        assert_eq!(applied.pick_label, "Purple");
+        assert_eq!(applied.high_star_label, "Blue");
+        assert_eq!(applied.mid_star_label, "None");
+        assert_eq!(applied.low_star_label, "Yellow");
+        assert!(applied.greycard_sync);
+
+        let text = serde_json::to_string(&applied).unwrap();
+        let reloaded: Settings = serde_json::from_str(&text).unwrap();
+        assert_eq!(reloaded.pick_label, "Purple");
+        assert_eq!(reloaded.high_star_label, "Blue");
+        assert_eq!(reloaded.mid_star_label, "None");
+        assert_eq!(reloaded.low_star_label, "Yellow");
+        assert!(reloaded.greycard_sync);
     }
 }

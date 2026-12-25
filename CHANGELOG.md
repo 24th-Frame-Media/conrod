@@ -1,9 +1,63 @@
 # Changelog
 
 What changed in Conrod, release by release, in plain language. Generated from the git history by
-`node scripts/release-notes.mjs --all --write`; wording is steered by `scripts/release-notes.overrides.json`.
+`python3 scripts/release-notes.py --all --write`; wording is steered by `scripts/release-notes.overrides.json`.
 
 Installers and checksums are on the [releases page](https://github.com/24th-Frame-Media/conrod/releases).
+
+## 2.0.0-beta.1 - 2026-12-25
+
+Conrod is rebuilt from the ground up for Linux and Windows. This is a beta: keep a backup of your .conrod folder before you install it.
+
+### New
+
+- A new Library, Scan and Review, made as one app instead of web pages in a window.
+- The Scan page shows your photos as they are read, what each step finds in them, and how long is left.
+- Albums wait in line. Add a whole weekend, and Conrod scans one album after another.
+- Review keeps each burst together with the suggested photo in front, and Accept all takes every suggestion at once.
+- Greycard works beside Conrod: open your albums there with their stars, picks and colour labels.
+
+### Improved
+
+- Stars that Conrod wrote are no longer mistaken for yours, also after you reset an album.
+- A photo of the empty track no longer gets five stars or the pick.
+- Close racing, overtakes and tandem drifts need at least two vehicles in the photo. Albums you scanned before keep their old tags until you run moments again.
+- Small windows keep every button: side panes slide away and the Review bar stays on one row.
+
+### Fixed
+
+- Bursts that a stopped scan had not reached no longer look rejected.
+
+## 1.0.7 - 2026-12-06
+
+The built-in Conrod Decider now judges moments out of the box, so its maybes and sure moments appear in Review.
+
+### Improved
+
+- The built-in Conrod Decider now judges moments whenever it is switched on, even when no moments service has been added. Its calibrated maybes and sure moments appear in Review. A moments service you choose yourself still wins.
+
+## 1.0.6 - 2026-12-06
+
+One frame in focus on the scan screen, sharper culling for blurred and obstructed frames, and honest moments.
+
+### New
+
+- The scan screen keeps one frame in focus with a compact live queue, so readers arriving or finishing no longer move the page.
+
+### Improved
+
+- A photo with a sharp fence, barrier or foreground detail no longer reads sharp when the car behind it is soft. The frame says what is in front and stays as a three-star record instead of being culled.
+- A photo with no detected subject is now rated on the camera's focus area, not on the sharpest detail anywhere in the frame. Blurred frames stop earning a perfect score from a crisp background.
+- The built-in photo reader reads vehicles, not moments. Any action it names is kept as a moment, and the inspector says whether moments were judged with none found or never judged at all. A moments helper gives reliable moments.
+
+### Fixed
+
+- A frame whose result could not be saved is now listed as a failed photo instead of making the whole album read as unfinished.
+- The scan-complete message names the step that actually failed, not the next file read.
+- Review counts ignore unreadable and not-yet-read frames, and the empty state says whether filters or the scan are responsible.
+- Settings no longer show a phantom unsaved change after reordering, a failed model update check no longer sticks on Checking, and every count uses the app language.
+- Escape closes only the open menu, and the app badge and title bar prefer a running scan over a paused stage.
+- A caption is now written even when a frame has no keywords.
 
 ## 1.0.5 - 2026-12-06
 

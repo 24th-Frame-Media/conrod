@@ -1,0 +1,777 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// The Known vehicles page (`--page known`): the head and its actions, the
+// search and what is done with the ticked rows, the add form, the editable
+// table, the merge dialog and the remove-all confirm.
+//
+// `src/screens/known.rs` is the controller: it keeps the rows, the search, the
+// ticks, the add draft and the merge draft, and answers every callback here
+// through `conrod_view::known` (the plate rules, the conflict checks, the merge
+// seed and delete plan). This file only lays those strings out in the kit's
+// controls and the theme's tokens.
+
+import { ScrollBars, Theme } from "../theme.slint";
+import { Keys } from "../globals.slint";
+import {
+    Button, ButtonKind, Checkbox, Chip, ChipTone, ConfirmSheet, EmptyState, IconButton,
+    ScrollPane, Sheet, TextField,
+} from "../controls.slint";
+import { SubPageHead } from "settings/sub-page.slint";
+
+/// One registry row as the table draws it.
+export struct KnownRow {
+    plate: string,
+    make: string,
+    model: string,
+    colour: string,
+    team: string,
+    race-number: string,
+    driver: string,
+    country: string,
+    selected: bool,
+    zebra: bool,
+}
+
+/// One row of the merge dialog: the field, what the cars say of it where they
+/// differ, and the value to begin with. The row itself keeps the typed text;
+/// the controller only hears the edits.
+export struct MergeField {
+    key: string,
+    label: string,
+    choices: [string],
+    current: string,
+}
+
+/// The page's data and every action it raises.
+export global KnownState {
+    /// The search's words, the rows it leaves, and the count line.
+    in-out property <string> search: "";
+    in-out property <[KnownRow]> rows: [];
+    in-out property <int> total: 0;
+    in-out property <string> count-line: "";
+
+    /// How many rows are ticked, and the words for it.
+    in-out property <int> selected: 0;
+    in-out property <string> selected-line: "";
+    /// Whether every row the search leaves is ticked, or any.
+    in-out property <bool> all-ticked: false;
+    in-out property <bool> some-ticked: false;
+
+    /// The add form, and the draft it edits.
+    in-out property <bool> add-open: false;
+    in-out property <bool> can-add: false;
+    in-out property <string> draft-plate: "";
+    in-out property <string> draft-make: "";
+    in-out property <string> draft-model: "";
+    in-out property <string> draft-colour: "";
+    in-out property <string> draft-team: "";
+    in-out property <string> draft-race-number: "";
+    in-out property <string> draft-driver: "";
+    in-out property <string> draft-country: "";
+
+    /// The merge dialog.
+    in-out property <bool> merge-open: false;
+    in-out property <string> merge-lede: "";
+    in-out property <[MergeField]> merge-fields: [];
+    in-out property <string> merge-confirm: "";
+    in-out property <bool> merge-can-confirm: false;
+    in-out property <bool> merge-submitting: false;
+
+    /// The remove-all confirm.
+    in-out property <bool> confirm-open: false;
+    in-out property <string> confirm-title: @tr("Remove all known vehicles?");
+    in-out property <string> confirm-action: "";
+    in-out property <string> confirm-text: "";
+
+    /// The last command the page sent the engine, for a test and the dev slot.
+    in-out property <string> last-command: "";
+
+    /// Back to Settings.
+    callback back();
+    callback search-edited(string);
+    /// A row's tick, the head's tick for all that are shown, and what is done
+    /// with the ticked rows.
+    callback select-row(string);
+    callback select-shown();
+    callback clear-selection();
+    callback merge-selected();
+    callback remove-selected();
+    callback remove-row(string);
+
+    /// The add form: open/close, a field typed in, the primary.
+    callback add-toggled();
+    callback add-cancelled();
+    callback draft-edited(string, string);
+    callback add-submitted();
+
+    /// A table cell: Enter, or the field losing focus with new words.
+    callback cell-committed(string, string, string);
+
+    /// The head's actions.
+    callback import-asked();
+    callback export-asked();
+    callback rebuild-asked();
+    callback remove-all-asked();
+
+    /// The merge dialog: a merged field typed in, a choice picked, Cancel,
+    /// the primary.
+    callback merge-field-edited(string, string);
+    callback merge-cancelled();
+    callback merge-submitted();
+
+    /// The remove-all confirm's answer.
+    callback remove-all-answered(bool);
+
+    /// A sheet's focus ring's step (1 forward, -1 back): the head sends Tab.
+    callback stepped(int);
+}
+
+/// A table cell: plain words, and a field while the pointer is on its row or
+/// the keys are in it. It saves when it loses the keys; Enter saves at once,
+/// Escape puts the old value back.
+component Cell inherits Rectangle {
+    in property <string> value;
+    /// The column's name, for a screen reader.
+    in property <string> label;
+    /// The registry's key, set apart from the data.
+    in property <bool> plate: false;
+    /// The pointer is on this row.
+    in property <bool> near: false;
+    callback saved(string);
+    /// The keys came (1) or went (-1).
+    callback held(int);
+    property <string> text: root.value;
+    property <int> me;
+    init => { root.me = Keys.new-field(); }
+    preferred-width: 0px;
+    height: Theme.control-height;
+    border-radius: Theme.radius-sm;
+    property <bool> open: root.near || input.has-focus;
+    background: root.open ? Theme.base : transparent;
+    border-width: 1px;
+    border-color: input.has-focus ? Theme.focus-ring
+        : over.has-hover ? Theme.border-strong
+        : root.near ? Theme.border : transparent;
+    accessible-role: text-input;
+    accessible-label: root.label;
+    accessible-value: root.text;
+    function save() {
+        if (root.text != root.value) {
+            root.saved(root.text);
+            // What was taken is the value by now; what was not is let go.
+            root.text = root.value;
+        }
+    }
+    changed value => { if (!input.has-focus) { root.text = root.value; } }
+    property <color> ink: root.plate || input.has-focus ? Theme.text : Theme.text-secondary;
+    // A field cuts its words off where it ends; at rest they say so.
+    if !root.open: Text {
+        accessible-role: none;
+        x: TableCell.inset;
+        width: max(0px, root.width - 2 * TableCell.inset);
+        height: 100%;
+        text: root.text;
+        font-size: Theme.font-xs;
+        font-weight: root.plate ? Theme.weight-medium : Theme.weight-regular;
+        color: root.ink;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    over := TouchArea {
+        mouse-cursor: MouseCursor.text;
+        clicked => { input.focus(); }
+        input := TextInput {
+            accessible-role: none;
+            x: TableCell.inset;
+            y: (root.height - self.height) / 2;
+            width: max(0px, root.width - 2 * TableCell.inset);
+            height: root.height - 6px;
+            text <=> root.text;
+            single-line: true;
+            font-size: Theme.font-xs;
+            font-weight: root.plate ? Theme.weight-medium : Theme.weight-regular;
+            color: root.ink;
+            opacity: root.open ? 1 : 0;
+            vertical-alignment: center;
+            edited => { root.text = self.text; }
+            accepted => { root.save(); }
+            key-pressed(e) => {
+                if (e.text == Key.Escape) {
+                    root.text = root.value;
+                    return accept;
+                }
+                return reject;
+            }
+            changed has-focus => {
+                Keys.field-has(root.me, self.has-focus);
+                if (!self.has-focus) { root.save(); }
+                root.held(self.has-focus ? 1 : -1);
+            }
+        }
+    }
+}
+
+/// The tick at a row's head: the whole of its column takes the click.
+component RowTick inherits Rectangle {
+    in property <string> label;
+    in property <bool> checked;
+    in property <bool> partly;
+    callback toggled();
+    width: 28px;
+    height: 100%;
+    Checkbox {
+        x: 6px;
+        width: parent.width - self.x;
+        height: parent.height;
+        follows: true;
+        checked: root.checked;
+        indeterminate: root.partly;
+        a11y-label: root.label;
+        toggled => { root.toggled(); }
+    }
+}
+
+/// One field of the add form: its name over its box. Enter in any of them adds
+/// the car.
+component DraftField inherits VerticalLayout {
+    in property <string> label;
+    in-out property <string> text;
+    callback edited(string);
+    horizontal-stretch: 1;
+    preferred-width: 0px;
+    spacing: Theme.space-1;
+    forward-focus: field;
+    Text {
+        accessible-role: none;
+        text: root.label;
+        color: Theme.text-secondary;
+        font-size: Theme.font-xs;
+    }
+    field := TextField {
+        text <=> root.text;
+        label: root.label;
+        edited(words) => { root.edited(words); }
+        accepted => { if (KnownState.can-add) { KnownState.add-submitted(); } }
+    }
+}
+
+global TableCell {
+    out property <length> head: 34px;
+    out property <length> row: 36px;
+    /// From a cell's edge to its words, and so to the words of its head.
+    out property <length> inset: 7px;
+}
+
+/// The columns, the same for the head and every row: each has the least it
+/// needs, and what is left goes to them in proportion.
+component Columns inherits HorizontalLayout {
+    spacing: Theme.space-1;
+    padding-left: Theme.space-1;
+    padding-right: Theme.space-2;
+    cross-axis-alignment: center;
+    @children
+}
+
+component HeadLabel inherits Rectangle {
+    in property <string> text;
+    preferred-width: 0px;
+    height: 100%;
+    Text {
+        // A column's name, not a control.
+        accessible-role: none;
+        x: TableCell.inset;
+        width: max(0px, parent.width - 2 * TableCell.inset);
+        height: 100%;
+        text: root.text;
+        color: Theme.text-muted;
+        font-size: Theme.font-xs;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+}
+
+component KnownHead inherits Rectangle {
+    Columns {
+        width: 100%;
+        height: 100%;
+        RowTick {
+            label: @tr("Select all");
+            checked: KnownState.all-ticked;
+            partly: KnownState.some-ticked && !KnownState.all-ticked;
+            toggled => { KnownState.select-shown(); }
+        }
+        HeadLabel { text: @tr("Plate"); min-width: 92px; horizontal-stretch: 10; }
+        HeadLabel { text: @tr("Make"); min-width: 86px; horizontal-stretch: 10; }
+        HeadLabel { text: @tr("Model"); min-width: 96px; horizontal-stretch: 12; }
+        HeadLabel { text: @tr("Colour"); min-width: 76px; horizontal-stretch: 13; }
+        HeadLabel { text: @tr("Team"); min-width: 100px; horizontal-stretch: 13; }
+        HeadLabel { text: @tr("Race number"); min-width: 92px; horizontal-stretch: 6; }
+        HeadLabel { text: @tr("Driver"); min-width: 86px; horizontal-stretch: 12; }
+        HeadLabel { text: @tr("Country"); min-width: 72px; horizontal-stretch: 8; }
+        Rectangle { width: Theme.control-height; }
+    }
+}
+
+/// One registry row: its tick, its eight cells and, under the pointer, its ×.
+component KnownTableRow inherits Rectangle {
+    in property <KnownRow> data;
+    callback select();
+    callback remove();
+    callback committed(string, string);
+    callback held(int);
+    background: root.data.selected ? Theme.selection
+        : over.has-hover ? Theme.hover.mix(Theme.base, 0.5)
+        : root.data.zebra ? Theme.surface.mix(Theme.base, 0.5)
+        : Theme.base;
+    if root.data.selected: Rectangle {
+        x: 0;
+        width: 2px;
+        height: 100%;
+        background: Theme.accent;
+    }
+    over := TouchArea {
+        Columns {
+            width: 100%;
+            height: 100%;
+            RowTick {
+                label: @tr("Select {}", root.data.plate);
+                checked: root.data.selected;
+                toggled => { root.select(); }
+            }
+            Cell {
+                min-width: 92px;
+                horizontal-stretch: 10;
+                near: over.has-hover;
+                plate: true;
+                label: @tr("Plate {}", root.data.plate);
+                value: root.data.plate;
+                saved(words) => { root.committed("plate", words); }
+                held(by) => { root.held(by); }
+            }
+            Cell {
+                min-width: 86px;
+                horizontal-stretch: 10;
+                near: over.has-hover;
+                label: @tr("Make of {}", root.data.plate);
+                value: root.data.make;
+                saved(words) => { root.committed("make", words); }
+                held(by) => { root.held(by); }
+            }
+            Cell {
+                min-width: 96px;
+                horizontal-stretch: 12;
+                near: over.has-hover;
+                label: @tr("Model of {}", root.data.plate);
+                value: root.data.model;
+                saved(words) => { root.committed("model", words); }
+                held(by) => { root.held(by); }
+            }
+            Cell {
+                min-width: 76px;
+                horizontal-stretch: 13;
+                near: over.has-hover;
+                label: @tr("Colour of {}", root.data.plate);
+                value: root.data.colour;
+                saved(words) => { root.committed("colour", words); }
+                held(by) => { root.held(by); }
+            }
+            Cell {
+                min-width: 100px;
+                horizontal-stretch: 13;
+                near: over.has-hover;
+                label: @tr("Team of {}", root.data.plate);
+                value: root.data.team;
+                saved(words) => { root.committed("team", words); }
+                held(by) => { root.held(by); }
+            }
+            Cell {
+                min-width: 92px;
+                horizontal-stretch: 6;
+                near: over.has-hover;
+                label: @tr("Race number of {}", root.data.plate);
+                value: root.data.race-number;
+                saved(words) => { root.committed("race_number", words); }
+                held(by) => { root.held(by); }
+            }
+            Cell {
+                min-width: 86px;
+                horizontal-stretch: 12;
+                near: over.has-hover;
+                label: @tr("Driver of {}", root.data.plate);
+                value: root.data.driver;
+                saved(words) => { root.committed("driver", words); }
+                held(by) => { root.held(by); }
+            }
+            Cell {
+                min-width: 72px;
+                horizontal-stretch: 8;
+                near: over.has-hover;
+                label: @tr("Country of {}", root.data.plate);
+                value: root.data.country;
+                saved(words) => { root.committed("country", words); }
+                held(by) => { root.held(by); }
+            }
+            Rectangle {
+                width: Theme.control-height;
+                height: Theme.control-height;
+                IconButton {
+                    visible: over.has-hover;
+                    icon: @image-url("../icons/x.svg");
+                    label: @tr("Remove {}", root.data.plate);
+                    clicked => { root.remove(); }
+                }
+            }
+        }
+    }
+}
+
+/// One row of the merge dialog: the field, its value, and what the cars say
+/// where they differ.
+component MergeRow inherits HorizontalLayout {
+    in property <MergeField> field;
+    callback edited(string, string);
+    /// The value: the field's seed until a choice or a keystroke changes it.
+    property <string> merged-text: root.field.current;
+    spacing: Theme.space-3;
+    Text {
+        accessible-role: none;
+        width: 92px;
+        height: Theme.control-height;
+        text: root.field.label;
+        color: Theme.text-secondary;
+        font-size: Theme.font-sm;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    VerticalLayout {
+        alignment: start;
+        TextField {
+            width: 200px;
+            text <=> root.merged-text;
+            label: root.field.label;
+            edited(words) => { root.edited(root.field.key, words); }
+        }
+    }
+    FlexboxLayout {
+        horizontal-stretch: 1;
+        flex-wrap: wrap;
+        spacing: Theme.space-1;
+        padding-top: 2px;
+        for choice in root.field.choices: Chip {
+            text: choice;
+            name: root.field.label + ": " + choice;
+            shows-count: false;
+            tone: ChipTone.accent;
+            on: root.merged-text == choice;
+            clicked(ctrl) => {
+                root.merged-text = choice;
+                root.edited(root.field.key, choice);
+            }
+        }
+    }
+}
+
+component MergeDialog inherits Rectangle {
+    width: 100%;
+    height: 100%;
+    Sheet {
+        open <=> KnownState.merge-open;
+        sheet-width: 680px;
+        title: @tr("Merge vehicles");
+        cancel-text: @tr("Cancel");
+        confirm-text: KnownState.merge-confirm;
+        can-confirm: KnownState.merge-can-confirm;
+        show-close: true;
+        confirmed => { KnownState.merge-submitted(); }
+        cancelled => { KnownState.merge-cancelled(); }
+        closed => { KnownState.merge-cancelled(); }
+        stepped(dir) => { KnownState.stepped(dir); }
+        Text {
+            accessible-role: none;
+            text: KnownState.merge-lede;
+            color: Theme.text-secondary;
+            font-size: Theme.font-sm;
+            wrap: word-wrap;
+            height: self.preferred-height;
+        }
+        for field in KnownState.merge-fields: MergeRow {
+            field: field;
+            edited(key, words) => { KnownState.merge-field-edited(key, words); }
+        }
+    }
+}
+
+// ── the page ───────────────────────────────────────────────────────
+
+export component KnownPage inherits Rectangle {
+    width: 100%;
+    height: 100%;
+    background: Theme.canvas;
+    property <length> margin: root.width < 820px ? Theme.space-5 : Theme.space-6;
+
+    VerticalLayout {
+        x: 0px;
+        y: 0px;
+        // The registry reads at the width of its columns: past this they only
+        // grew away from the plate they belong to.
+        width: min(parent.width, 1500px);
+        height: parent.height;
+        padding-left: root.margin;
+        padding-right: root.margin;
+        padding-top: Theme.space-4;
+        padding-bottom: Theme.space-4;
+        spacing: 0px;
+
+        SubPageHead {
+            title: @tr("Known vehicles");
+            lede: @tr("Cars you have met. What a photo does not show, Conrod fills in from here. Click a field to edit it.");
+            back => { KnownState.back(); }
+            Button {
+                text: @tr("Import CSV");
+                clicked => { KnownState.import-asked(); }
+            }
+            Button {
+                text: @tr("Export CSV");
+                enabled: KnownState.total > 0;
+                clicked => { KnownState.export-asked(); }
+            }
+            Button {
+                text: @tr("Rebuild from albums");
+                tip: @tr("Read the confirmed cars of every album again");
+                clicked => { KnownState.rebuild-asked(); }
+            }
+            Button {
+                text: @tr("Remove all");
+                kind: ButtonKind.danger;
+                enabled: KnownState.total > 0;
+                clicked => { KnownState.remove-all-asked(); }
+            }
+        }
+        Rectangle { height: Theme.space-5; }
+
+        // The search, and what is done with the ticked rows.
+        HorizontalLayout {
+            padding-bottom: Theme.space-3;
+            spacing: Theme.space-2;
+            cross-axis-alignment: center;
+            TextField {
+                width: min(360px, root.width * 0.4);
+                searches: true;
+                text <=> KnownState.search;
+                placeholder-text: @tr("Plate, make, model or team");
+                label: @tr("Search vehicles");
+                edited(words) => { KnownState.search-edited(words); }
+            }
+            Text {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                text: KnownState.selected > 0 ? KnownState.selected-line : KnownState.count-line;
+                color: KnownState.selected > 0 ? Theme.text : Theme.text-secondary;
+                font-size: Theme.font-xs;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            if KnownState.selected > 0: Button {
+                text: @tr("Merge…");
+                tip: KnownState.selected > 1 ? "" : @tr("Tick every row that is the same car");
+                enabled: KnownState.selected > 1;
+                clicked => { KnownState.merge-selected(); }
+            }
+            if KnownState.selected > 0: Button {
+                text: @tr("Remove");
+                clicked => { KnownState.remove-selected(); }
+            }
+            if KnownState.selected > 0: Button {
+                text: @tr("Clear");
+                kind: ButtonKind.ghost;
+                clicked => { KnownState.clear-selection(); }
+            }
+            Button {
+                text: @tr("Add vehicle");
+                icon: @image-url("../icons/plus.svg");
+                clicked => { KnownState.add-toggled(); }
+            }
+        }
+
+        if KnownState.add-open: VerticalLayout {
+            vertical-stretch: 0;
+            padding-bottom: Theme.space-4;
+            Rectangle {
+                background: Theme.surface;
+                border-width: 1px;
+                border-color: Theme.border;
+                border-radius: Theme.radius-md;
+                VerticalLayout {
+                    padding: Theme.space-4;
+                    spacing: Theme.space-3;
+                    GridLayout {
+                        spacing: Theme.space-3;
+                        Row {
+                            plate := DraftField {
+                                init => { plate.focus(); }
+                                label: @tr("Plate");
+                                text <=> KnownState.draft-plate;
+                                edited(words) => { KnownState.draft-edited("plate", words); }
+                            }
+                            DraftField {
+                                label: @tr("Make");
+                                text <=> KnownState.draft-make;
+                                edited(words) => { KnownState.draft-edited("make", words); }
+                            }
+                            DraftField {
+                                label: @tr("Model");
+                                text <=> KnownState.draft-model;
+                                edited(words) => { KnownState.draft-edited("model", words); }
+                            }
+                            DraftField {
+                                label: @tr("Colour");
+                                text <=> KnownState.draft-colour;
+                                edited(words) => { KnownState.draft-edited("colour", words); }
+                            }
+                        }
+                        Row {
+                            DraftField {
+                                label: @tr("Team");
+                                text <=> KnownState.draft-team;
+                                edited(words) => { KnownState.draft-edited("team", words); }
+                            }
+                            DraftField {
+                                label: @tr("Race number");
+                                text <=> KnownState.draft-race-number;
+                                edited(words) => { KnownState.draft-edited("race_number", words); }
+                            }
+                            DraftField {
+                                label: @tr("Driver");
+                                text <=> KnownState.draft-driver;
+                                edited(words) => { KnownState.draft-edited("driver", words); }
+                            }
+                            DraftField {
+                                label: @tr("Country");
+                                text <=> KnownState.draft-country;
+                                edited(words) => { KnownState.draft-edited("country", words); }
+                            }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: Theme.space-2;
+                        alignment: end;
+                        Button {
+                            text: @tr("Cancel");
+                            kind: ButtonKind.ghost;
+                            clicked => { KnownState.add-cancelled(); }
+                        }
+                        Button {
+                            text: @tr("Add");
+                            kind: ButtonKind.primary;
+                            enabled: KnownState.can-add;
+                            clicked => { KnownState.add-submitted(); }
+                        }
+                    }
+                }
+            }
+        }
+
+        // The table is as tall as its rows while there is room for them, and
+        // never narrower than its columns' least, about 800 px: under that it
+        // scrolls sideways.
+        if KnownState.total > 0: Rectangle {
+            property <length> tall: 2px + TableCell.head + (KnownState.rows.length == 0 ? 200px
+                : KnownState.rows.length * TableCell.row
+                    + (head.min-width > self.width - 2px - ScrollBars.band ? ScrollBars.band : 0px));
+            vertical-stretch: 0;
+            min-height: min(self.tall, 200px);
+            preferred-height: self.tall;
+            max-height: self.tall;
+            background: Theme.base;
+            border-width: 1px;
+            border-color: Theme.border;
+            border-radius: Theme.radius-md;
+            clip: true;
+            // The names stay while the rows scroll, and go sideways with them.
+            strip := Rectangle {
+                x: 1px;
+                y: 1px;
+                width: parent.width - 2px;
+                height: TableCell.head;
+                background: Theme.surface;
+                clip: true;
+                head := KnownHead {
+                    x: wrap.content-x;
+                    width: wrap.content-width;
+                }
+                Rectangle {
+                    y: parent.height - 1px;
+                    width: 100%;
+                    height: 1px;
+                    background: Theme.border;
+                }
+            }
+            wrap := ScrollPane {
+                x: 1px;
+                y: 1px + strip.height;
+                width: parent.width - 2px;
+                height: parent.height - self.y - 1px;
+                // Rows are boxed: they end before the bar, not under it.
+                gutter: self.band-width;
+                content-width: max(head.min-width, self.visible-width);
+                content-height: KnownState.rows.length * TableCell.row;
+                for row[i] in KnownState.rows: slot := Rectangle {
+                    /// How many of its cells have the keys.
+                    property <int> holds: 0;
+                    property <length> seen-at: self.y + wrap.content-y;
+                    x: 0px;
+                    y: i * TableCell.row;
+                    width: wrap.content-width;
+                    height: TableCell.row;
+                    // Only what is in view is built, and a row that is being
+                    // typed in stays.
+                    if slot.holds > 0 || (slot.seen-at > -TableCell.row && slot.seen-at < wrap.visible-height): KnownTableRow {
+                        data: row;
+                        select => { KnownState.select-row(row.plate); }
+                        remove => { KnownState.remove-row(row.plate); }
+                        committed(key, words) => {
+                            KnownState.cell-committed(row.plate, key, words);
+                        }
+                        held(by) => { slot.holds += by; }
+                    }
+                }
+            }
+            if KnownState.rows.length == 0: EmptyState {
+                y: strip.height;
+                height: parent.height - self.y;
+                icon: @image-url("../icons/car.svg");
+                title: @tr("No vehicle matches “{}”", KnownState.search);
+                action-text: @tr("Clear search");
+                action => {
+                    KnownState.search = "";
+                    KnownState.search-edited("");
+                }
+            }
+        }
+        if KnownState.total > 0: Rectangle { vertical-stretch: 1; }
+        if KnownState.total == 0: EmptyState {
+            vertical-stretch: 1;
+            icon: @image-url("../icons/car.svg");
+            title: @tr("No known vehicles yet");
+            text: @tr("Cars you confirm in an album are remembered here. You can also add one yourself.");
+            action-text: @tr("Rebuild from albums");
+            action => { KnownState.rebuild-asked(); }
+        }
+    }
+
+    // The dialogs sit over the page, under the window's own sheet layer.
+    MergeDialog { }
+    ConfirmSheet {
+        open <=> KnownState.confirm-open;
+        title: KnownState.confirm-title;
+        text: KnownState.confirm-text;
+        confirm-text: KnownState.confirm-action;
+        cancel-text: @tr("Cancel");
+        danger: true;
+        answered(yes) => { KnownState.remove-all-answered(yes); }
+        // Escape and the backdrop close without an answer: the page must not
+        // reopen the confirm on its next redraw.
+        closed => { KnownState.remove-all-answered(false); }
+        stepped(dir) => { KnownState.stepped(dir); }
+    }
+}

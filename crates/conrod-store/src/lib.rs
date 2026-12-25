@@ -13,7 +13,7 @@ use conrod_core::bursts::Frame;
 use rusqlite::functions::FunctionFlags;
 use rusqlite::{Connection, OptionalExtension, Result, Row};
 use serde_json::Value;
-use std::collections::{HashMap, HashSet};
+use std::collections::{hash_map::Entry, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -118,7 +118,17 @@ CREATE TABLE IF NOT EXISTS sharpness_labels (
     PRIMARY KEY (path, x1, y1, x2, y2)
 );
 
+-- What Conrod last wrote into a photo's file, as conrod_io::writer::Written in
+-- JSON: the next write replaces that and leaves alone what anybody else put
+-- there. Keyed by the path, since it is about the file: two albums may hold the
+-- same photo, and it outlives an album that is reset or removed.
+CREATE TABLE IF NOT EXISTS written_files (
+    path TEXT PRIMARY KEY,
+    said TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_images_job    ON images(job_id, status);
+CREATE INDEX IF NOT EXISTS idx_images_path   ON images(path);
 CREATE INDEX IF NOT EXISTS idx_det_image     ON detections(image_id);
 CREATE INDEX IF NOT EXISTS idx_det_number    ON detections(number);
 ";
@@ -265,6 +275,14 @@ const MIGRATIONS: &[(&str, &str, &str)] = &[
     ("images", "detail_edges", "INTEGER"),
     ("images", "white_clip", "REAL"),
     ("images", "black_clip", "REAL"),
+    // A foreground edge (fence, armco, pole, marshal) crossed over the judged
+    // subject: stored so a re-rate and a re-score agree, and shown as
+    // `images.flaw = 'obstructed'`.
+    ("images", "obstructed", "INTEGER"),
+    // Other photos of the album show the same view with a vehicle in it, and
+    // this one has none (`empty_view`). NULL until the album was looked at
+    // since the photo was measured.
+    ("images", "empty_view", "INTEGER"),
     // The frame's own cull reason: `blurred` (nothing in it is in focus),
     // `overexposed` or `underexposed`. NULL for a frame with no such fault.
     ("images", "flaw", "TEXT"),
@@ -372,38 +390,57 @@ pub fn connect(path: Option<&Path>) -> Result<Connection> {
     )?;
     register_needs_review(&conn)?;
 
-    let key = target.to_string_lossy().into_owned();
-    let mut done = prepared().lock().unwrap_or_else(|e| e.into_inner());
-    if !done.contains(&key) {
+    let init = || -> Result<()> {
         // WAL lets the UI read while a scan writes; NORMAL is the matching
         // durability setting -- a crash can lose the last commits, which for
         // a re-runnable scan is a fair trade for not fsyncing every frame.
         conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;")?;
         conn.execute_batch(SCHEMA)?;
         migrate(&conn)?;
-        done.insert(key);
+        Ok(())
+    };
+    let key = target.to_string_lossy();
+    if key.is_empty() || key == ":memory:" {
+        init()?;
+    } else {
+        let mut done = prepared().lock().unwrap_or_else(|e| e.into_inner());
+        if !done.contains(key.as_ref()) {
+            init()?;
+            done.insert(key.into_owned());
+        }
     }
     Ok(conn)
 }
 
 fn migrate(conn: &Connection) -> Result<()> {
-    for (table, column, kind) in MIGRATIONS {
-        let mut existing = HashSet::new();
-        let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
-        let mut rows = stmt.query([])?;
-        while let Some(row) = rows.next()? {
-            existing.insert(row.get::<_, String>(1)?);
-        }
-        if !existing.contains(*column) {
+    let mut columns: HashMap<&str, HashSet<String>> = HashMap::new();
+    for &(table, column, kind) in MIGRATIONS {
+        let existing = match columns.entry(table) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => {
+                let mut cols = HashSet::new();
+                let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
+                let mut rows = stmt.query([])?;
+                while let Some(row) = rows.next()? {
+                    cols.insert(row.get::<_, String>(1)?);
+                }
+                entry.insert(cols)
+            }
+        };
+        if existing.insert(column.to_string()) {
             conn.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {kind}"))?;
         }
     }
     // Existing albums need the hand-pick index too: the first identify-scope
     // or library-stats query would otherwise scan the album once per frame.
     conn.execute_batch(
-        "CREATE INDEX IF NOT EXISTS idx_images_hand_pick ON images(job_id, burst_key)
+        "CREATE INDEX IF NOT EXISTS idx_images_path ON images(path);
+         CREATE INDEX IF NOT EXISTS idx_images_job_burst ON images(job_id, burst_key);
+         CREATE INDEX IF NOT EXISTS idx_images_hand_pick ON images(job_id, burst_key)
              WHERE COALESCE(picked,0)=1;
-         CREATE INDEX IF NOT EXISTS idx_images_job_visible ON images(job_id, visible);",
+         CREATE INDEX IF NOT EXISTS idx_images_job_visible ON images(job_id, visible);
+         CREATE INDEX IF NOT EXISTS idx_det_group ON detections(group_key)
+             WHERE group_key IS NOT NULL;",
     )?;
     backfill_read_at(conn)?;
     Ok(())
@@ -433,6 +470,17 @@ fn backfill_read_at(conn: &Connection) -> Result<usize> {
 pub fn session<T>(path: Option<&Path>, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
     let conn = connect(path)?;
     f(&conn)
+}
+
+fn in_transaction<T>(conn: &Connection, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
+    if conn.is_autocommit() {
+        let tx = conn.unchecked_transaction()?;
+        let out = f(&tx)?;
+        tx.commit()?;
+        Ok(out)
+    } else {
+        f(conn)
+    }
 }
 
 // --- the `_needs_review` SQL function ----------------------------------------
@@ -478,7 +526,7 @@ fn needs_review(
         return i64::from(uncertain.unwrap_or(0) != 0);
     }
     let threshold = match threshold {
-        Some(t) if t != 0.0 => t,
+        Some(t) if t.is_finite() && t != 0.0 => t,
         _ => 0.8,
     };
     i64::from(number_conf.is_none_or(|c| c < threshold))
@@ -821,11 +869,13 @@ pub fn list_jobs(conn: &Connection) -> Result<Vec<JobSummary>> {
 // --- images ------------------------------------------------------------------
 
 pub fn add_images(conn: &Connection, job_id: i64, paths: &[PathBuf]) -> Result<()> {
-    let mut stmt = conn.prepare("INSERT OR IGNORE INTO images (job_id, path) VALUES (?,?)")?;
-    for p in paths {
-        stmt.execute((job_id, p.to_string_lossy().as_ref()))?;
-    }
-    Ok(())
+    in_transaction(conn, |conn| {
+        let mut stmt = conn.prepare("INSERT OR IGNORE INTO images (job_id, path) VALUES (?,?)")?;
+        for p in paths {
+            stmt.execute((job_id, p.to_string_lossy().as_ref()))?;
+        }
+        Ok(())
+    })
 }
 
 pub fn pending_images(conn: &Connection, job_id: i64, status: &str) -> Result<Vec<Image>> {
@@ -891,26 +941,47 @@ pub fn delete_image(conn: &Connection, image_id: i64) -> Result<bool> {
     Ok(conn.execute("DELETE FROM images WHERE id=?", [image_id])? != 0)
 }
 
-/// 10 sharp images (top of the per-album sharpness ranking) that have at
-/// least one vehicle detection and a measured sharpness, for the VLM bench
-/// picker. Each row is `(image_id, path, thumbnail, sharp)`; `sharp` is
-/// always true now, kept so `sharp_end`/UI callers don't need to change shape.
-// Random 10, so repicking gives a fresh sample.
-pub type BenchPick = (i64, String, Option<String>, bool);
+/// A photo to compare vision models on: the biggest car on it is what they are
+/// shown, and `close_up` the picture naming has left of it.
+pub struct BenchPick {
+    pub image: i64,
+    pub path: String,
+    pub car: i64,
+    pub close_up: Option<String>,
+}
 
+/// Sharp photos of a car, a fresh sample every time: first the ones where it is
+/// big, and of those the ones whose close-up need not be cut. There are more than
+/// are shown: a drive may be away.
+///
+/// Sharpness is ranked within each album: cameras and lenses score on different
+/// scales, so a global ranking hands one album every slot. An album's sharpest
+/// photos often share the highest score, and share its rank.
 pub fn bench_pick(conn: &Connection) -> Result<Vec<BenchPick>> {
-    // Sharpness is ranked within each album: cameras and lenses score on
-    // different scales, so a global ranking hands one album every slot.
-    const RANKED: &str = "SELECT i.id, i.path, COALESCE(i.thumb_path, i.preview_path) AS thumb,
-               PERCENT_RANK() OVER (PARTITION BY i.job_id ORDER BY i.sharpness) AS pr
-          FROM images i
-         WHERE i.sharpness IS NOT NULL
-           AND EXISTS (SELECT 1 FROM detections d WHERE d.image_id = i.id
-                       AND (d.region_type IS NULL OR d.region_type = 'vehicle'))";
-    let mut stmt = conn.prepare(&format!(
-        "SELECT id, path, thumb FROM ({RANKED}) WHERE pr >= 0.8 ORDER BY random() LIMIT 10"
-    ))?;
-    let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, true)))?;
+    let mut stmt = conn.prepare(
+        "WITH cars AS (
+            SELECT i.id AS image, i.path, i.job_id, d.id AS car, d.crop_path, d.sharpness,
+                   (d.x2 - d.x1) * (d.y2 - d.y1) / MAX(1.0, 1.0 * i.width * i.height) AS share,
+                   ROW_NUMBER() OVER (PARTITION BY i.id
+                                      ORDER BY (d.x2 - d.x1) * (d.y2 - d.y1) DESC) AS place
+              FROM images i JOIN detections d ON d.image_id = i.id
+             WHERE COALESCE(i.copy_of, 0) = 0 AND d.sharpness IS NOT NULL
+               AND (d.region_type IS NULL OR d.region_type = 'vehicle')
+        ), ranked AS (
+            SELECT *, CUME_DIST() OVER (PARTITION BY job_id ORDER BY sharpness) AS rank
+              FROM cars WHERE place = 1
+        )
+        SELECT image, path, car, crop_path FROM ranked WHERE rank >= 0.8
+         ORDER BY COALESCE(share, 0) < 0.06, crop_path IS NULL, random() LIMIT 40",
+    )?;
+    let rows = stmt.query_map([], |row| {
+        Ok(BenchPick {
+            image: row.get(0)?,
+            path: row.get(1)?,
+            car: row.get(2)?,
+            close_up: row.get(3)?,
+        })
+    })?;
     rows.collect()
 }
 
@@ -968,35 +1039,37 @@ pub fn set_image_quality(
     stars: Option<i64>,
     rejected: Option<bool>,
 ) -> Result<bool> {
-    if conn
-        .query_row("SELECT 1 FROM images WHERE id=?", [image_id], |row| {
-            row.get::<_, i64>(0)
-        })
-        .optional()?
-        .is_none()
-    {
-        return Ok(false);
-    }
-    if sharpness.is_some() || rating.is_some() || rating_verdict.is_some() {
-        conn.execute(
-            "UPDATE images SET sharpness=COALESCE(?, sharpness), rating=COALESCE(?, rating),
-             rating_verdict=COALESCE(?, rating_verdict) WHERE id=?",
-            (sharpness, rating, rating_verdict, image_id),
-        )?;
-    }
-    if let Some(stars) = stars {
-        conn.execute(
-            "UPDATE images SET stars=? WHERE id=?",
-            (if stars == 0 { None } else { Some(stars) }, image_id),
-        )?;
-    }
-    if let Some(rejected) = rejected {
-        conn.execute(
-            "UPDATE images SET rejected=? WHERE id=?",
-            (rejected as i64, image_id),
-        )?;
-    }
-    Ok(true)
+    in_transaction(conn, |conn| {
+        if conn
+            .query_row("SELECT 1 FROM images WHERE id=?", [image_id], |row| {
+                row.get::<_, i64>(0)
+            })
+            .optional()?
+            .is_none()
+        {
+            return Ok(false);
+        }
+        if sharpness.is_some() || rating.is_some() || rating_verdict.is_some() {
+            conn.execute(
+                "UPDATE images SET sharpness=COALESCE(?, sharpness), rating=COALESCE(?, rating),
+                 rating_verdict=COALESCE(?, rating_verdict) WHERE id=?",
+                (sharpness, rating, rating_verdict, image_id),
+            )?;
+        }
+        if let Some(stars) = stars {
+            conn.execute(
+                "UPDATE images SET stars=? WHERE id=?",
+                (if stars == 0 { None } else { Some(stars) }, image_id),
+            )?;
+        }
+        if let Some(rejected) = rejected {
+            conn.execute(
+                "UPDATE images SET rejected=? WHERE id=?",
+                (rejected as i64, image_id),
+            )?;
+        }
+        Ok(true)
+    })
 }
 
 // --- detections --------------------------------------------------------------
@@ -1076,17 +1149,19 @@ pub fn set_analysis(
 /// never heard of are ignored: this only annotates, it does not decide what
 /// is in the job. Returns how many images were matched.
 pub fn set_frame_origin(conn: &Connection, job_id: i64, frames: &[Frame]) -> Result<usize> {
-    let known = images_by_path_key(conn, job_id)?;
-    let mut update =
-        conn.prepare("UPDATE images SET camera=?, burst_key=?, taken_at=? WHERE id=?")?;
-    let mut n = 0;
-    for frame in frames {
-        if let Some(&image_id) = known.get(&path_key(&frame.path)) {
-            update.execute((&frame.camera, frame.burst as i64, frame.taken, image_id))?;
-            n += 1;
+    in_transaction(conn, |conn| {
+        let known = images_by_path_key(conn, job_id)?;
+        let mut update =
+            conn.prepare("UPDATE images SET camera=?, burst_key=?, taken_at=? WHERE id=?")?;
+        let mut n = 0;
+        for frame in frames {
+            if let Some(&image_id) = known.get(&path_key(&frame.path)) {
+                update.execute((&frame.camera, frame.burst as i64, frame.taken, image_id))?;
+                n += 1;
+            }
         }
-    }
-    Ok(n)
+        Ok(n)
+    })
 }
 
 /// Record the rating and colour label each file already carried.
@@ -1100,22 +1175,24 @@ pub fn set_existing_marks(
     job_id: i64,
     marks: &HashMap<String, (Option<i64>, Option<String>)>,
 ) -> Result<usize> {
-    let known = images_by_path_key(conn, job_id)?;
-    let mut update =
-        conn.prepare("UPDATE images SET rating_in_file=?, label_in_file=? WHERE id=?")?;
-    let mut with_rating = 0;
-    for (path, (rating, label)) in marks {
-        let Some(&image_id) = known.get(&path_key(path)) else {
-            continue;
-        };
-        let stars = rating.filter(|r| (1..=5).contains(r));
-        let label = label.as_deref().map(str::trim).filter(|s| !s.is_empty());
-        update.execute((stars, label, image_id))?;
-        if stars.is_some() {
-            with_rating += 1;
+    in_transaction(conn, |conn| {
+        let known = images_by_path_key(conn, job_id)?;
+        let mut update =
+            conn.prepare("UPDATE images SET rating_in_file=?, label_in_file=? WHERE id=?")?;
+        let mut with_rating = 0;
+        for (path, (rating, label)) in marks {
+            let Some(&image_id) = known.get(&path_key(path)) else {
+                continue;
+            };
+            let stars = rating.filter(|r| (1..=5).contains(r));
+            let label = label.as_deref().map(str::trim).filter(|s| !s.is_empty());
+            update.execute((stars, label, image_id))?;
+            if stars.is_some() {
+                with_rating += 1;
+            }
         }
-    }
-    Ok(with_rating)
+        Ok(with_rating)
+    })
 }
 
 fn images_by_path_key(conn: &Connection, job_id: i64) -> Result<HashMap<String, i64>> {
@@ -1262,61 +1339,63 @@ pub fn update_detection_review(
     stars: Option<Option<i64>>,
     bystander: Option<bool>,
 ) -> Result<bool> {
-    if conn
-        .query_row("SELECT 1 FROM detections WHERE id=?", [det_id], |row| {
-            row.get::<_, i64>(0)
-        })
-        .optional()?
-        .is_none()
-    {
-        return Ok(false);
-    }
-    if let Some(number) = number {
-        conn.execute(
-            "UPDATE detections SET number=?, number_source='manual', number_conf=CASE WHEN ? IS NULL THEN NULL ELSE 1.0 END WHERE id=?",
-            (number, number, det_id),
-        )?;
-    }
-    if let Some(plate) = plate {
-        conn.execute("UPDATE detections SET plate=? WHERE id=?", (plate, det_id))?;
-    }
-    if let Some(attributes) = attributes {
-        let attributes = serde_json::to_string(attributes)
-            .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
-        // A hand-written reading settles the box: it counts as read (`read_at`,
-        // so Identify never offers it as unread again) and as reviewed (so the
-        // engine's own pass may not write over it). An explicit `reviewed` in
-        // the same call still wins where it is applied below.
-        conn.execute(
-            "UPDATE detections SET attributes=?, read_at=unixepoch('now') WHERE id=?",
-            (attributes, det_id),
-        )?;
-        if reviewed.is_none() {
-            conn.execute("UPDATE detections SET reviewed=1 WHERE id=?", [det_id])?;
+    in_transaction(conn, |conn| {
+        if conn
+            .query_row("SELECT 1 FROM detections WHERE id=?", [det_id], |row| {
+                row.get::<_, i64>(0)
+            })
+            .optional()?
+            .is_none()
+        {
+            return Ok(false);
         }
-    }
-    if let Some(rejected) = rejected {
-        conn.execute(
-            "UPDATE detections SET rejected=? WHERE id=?",
-            (rejected as i64, det_id),
-        )?;
-    }
-    if let Some(reviewed) = reviewed {
-        conn.execute(
-            "UPDATE detections SET reviewed=? WHERE id=?",
-            (reviewed as i64, det_id),
-        )?;
-    }
-    if let Some(stars) = stars {
-        conn.execute("UPDATE detections SET stars=? WHERE id=?", (stars, det_id))?;
-    }
-    if let Some(bystander) = bystander {
-        conn.execute(
-            "UPDATE detections SET bystander=? WHERE id=?",
-            (bystander as i64, det_id),
-        )?;
-    }
-    Ok(true)
+        if let Some(number) = number {
+            conn.execute(
+                "UPDATE detections SET number=?, number_source='manual', number_conf=CASE WHEN ? IS NULL THEN NULL ELSE 1.0 END WHERE id=?",
+                (number, number, det_id),
+            )?;
+        }
+        if let Some(plate) = plate {
+            conn.execute("UPDATE detections SET plate=? WHERE id=?", (plate, det_id))?;
+        }
+        if let Some(attributes) = attributes {
+            let attributes = serde_json::to_string(attributes)
+                .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+            // A hand-written reading settles the box: it counts as read (`read_at`,
+            // so Identify never offers it as unread again) and as reviewed (so the
+            // engine's own pass may not write over it). An explicit `reviewed` in
+            // the same call still wins where it is applied below.
+            conn.execute(
+                "UPDATE detections SET attributes=?, read_at=unixepoch('now') WHERE id=?",
+                (attributes, det_id),
+            )?;
+            if reviewed.is_none() {
+                conn.execute("UPDATE detections SET reviewed=1 WHERE id=?", [det_id])?;
+            }
+        }
+        if let Some(rejected) = rejected {
+            conn.execute(
+                "UPDATE detections SET rejected=? WHERE id=?",
+                (rejected as i64, det_id),
+            )?;
+        }
+        if let Some(reviewed) = reviewed {
+            conn.execute(
+                "UPDATE detections SET reviewed=? WHERE id=?",
+                (reviewed as i64, det_id),
+            )?;
+        }
+        if let Some(stars) = stars {
+            conn.execute("UPDATE detections SET stars=? WHERE id=?", (stars, det_id))?;
+        }
+        if let Some(bystander) = bystander {
+            conn.execute(
+                "UPDATE detections SET bystander=? WHERE id=?",
+                (bystander as i64, det_id),
+            )?;
+        }
+        Ok(true)
+    })
 }
 
 pub fn delete_detection(conn: &Connection, det_id: i64) -> Result<bool> {
@@ -1638,5 +1717,37 @@ mod tests {
             )
             .unwrap();
         assert_eq!((stars, catalog, visible), (4, None, 1));
+    }
+
+    #[test]
+    fn in_memory_connect_always_initializes_schema() {
+        let a = connect(Some(Path::new(":memory:"))).unwrap();
+        let b = connect(Some(Path::new(":memory:"))).unwrap();
+        for conn in [&a, &b] {
+            let count: i64 = conn
+                .query_row("SELECT COUNT(*) FROM jobs", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(count, 0);
+        }
+    }
+
+    #[test]
+    fn needs_review_ignores_non_finite_threshold() {
+        assert_eq!(
+            needs_review(Some(0.5), Some(0), Some(0), Some(0), Some(f64::NAN)),
+            1
+        );
+        assert_eq!(
+            needs_review(Some(0.5), Some(0), Some(0), Some(0), Some(f64::INFINITY)),
+            1
+        );
+        assert_eq!(
+            needs_review(Some(0.5), Some(0), Some(0), Some(0), Some(0.0)),
+            1
+        );
+        assert_eq!(
+            needs_review(Some(0.9), Some(0), Some(0), Some(0), Some(f64::NAN)),
+            0
+        );
     }
 }

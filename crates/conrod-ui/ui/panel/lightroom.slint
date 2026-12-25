@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// Settings → External: the optional Conrod Bridge plug-in card, for a computer
+// with Lightroom Classic. The status words are `conrod_view::lightroom_plugin`'s,
+// and `src/screens/lightroom.rs` asks the bridge and answers the buttons.
+
+import { Theme } from "../theme.slint";
+import { Button, ButtonKind } from "../controls.slint";
+import { TabCard, TabRow } from "settings/tab-rows.slint";
+
+/// The plug-in card's data and actions.
+export global LightroomState {
+    /// The status line under the row: installed, not, or what is wrong.
+    in-out property <string> status-line: @tr("Checking…");
+    /// Which version this build carries, when it carries one.
+    in-out property <string> bundle-line: "";
+    in-out property <bool> installed: false;
+    /// This build has a plug-in to install; a missing one disables Install.
+    in-out property <bool> bundled: true;
+    in-out property <bool> busy: false;
+
+    callback install-asked();
+    /// Remove asks through the shell's confirm sheet (`dialogs.rs`), as
+    /// React's `window.confirm` did (L36a).
+    callback remove-asked();
+}
+
+/// The Lightroom Classic plug-in card.
+export component LightroomPluginCard inherits TabCard {
+    title: @tr("Lightroom plug-in");
+    hint: @tr("Optional. Flags and labels show in Lightroom Classic at once, without reading the metadata again. Restart Lightroom after installing it.");
+
+    TabRow {
+        first: true;
+        label: @tr("Lightroom Classic plug-in");
+        hint: LightroomState.bundle-line == "" ? LightroomState.status-line
+            : LightroomState.status-line + "\n" + LightroomState.bundle-line;
+        Button {
+            text: LightroomState.busy ? @tr("Working…")
+                : LightroomState.installed ? @tr("Remove plug-in")
+                : @tr("Install plug-in");
+            kind: LightroomState.installed ? ButtonKind.ghost : ButtonKind.secondary;
+            enabled: !LightroomState.busy && (LightroomState.installed || LightroomState.bundled);
+            clicked => {
+                if (LightroomState.installed) {
+                    LightroomState.remove-asked();
+                } else {
+                    LightroomState.install-asked();
+                }
+            }
+        }
+    }
+}

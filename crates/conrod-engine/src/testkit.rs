@@ -1,6 +1,8 @@
 //! A small library in a temp directory, for the tests of the album operations.
 use crate::desktop::Desktop;
 use crate::lock;
+use conrod_core::model_size::{ModelSize, SizeChoice};
+use conrod_core::models;
 use conrod_core::settings::Settings;
 use rusqlite::{params, types::FromSql, Connection, Params};
 use serde_json::{json, Value};
@@ -95,14 +97,13 @@ impl Lib {
         panic!("the background operation did not finish; still pending: {pending:?}");
     }
 
-    /// The last task of the hub whose label starts with `label`.
+    /// The newest task whose label starts with `label`.
     pub fn task(&self, label: &str) -> Value {
         let tasks = self.d().status()["tasks"].clone();
         tasks
             .as_array()
             .unwrap()
             .iter()
-            .rev()
             .find(|t| t["label"].as_str().is_some_and(|l| l.starts_with(label)))
             .cloned()
             .unwrap_or_else(|| panic!("no task {label}: {tasks}"))
@@ -113,5 +114,25 @@ impl Drop for Lib {
     fn drop(&mut self) {
         self.d.take();
         let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+/// Pin the model-size choice to Best for one test, restoring it after.
+/// `current_variant` otherwise follows the host's free VRAM once another
+/// test has registered the probe, which made the pack tests expect the
+/// Best pair on one machine and the Smaller pair on another.
+pub struct PinBestSize(SizeChoice);
+
+impl PinBestSize {
+    pub fn new() -> PinBestSize {
+        let prev = models::size_choice();
+        models::set_size_choice(SizeChoice::Fixed(ModelSize::Best));
+        PinBestSize(prev)
+    }
+}
+
+impl Drop for PinBestSize {
+    fn drop(&mut self) {
+        models::set_size_choice(self.0);
     }
 }

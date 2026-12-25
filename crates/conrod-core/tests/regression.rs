@@ -1273,6 +1273,7 @@ fn settings_match_snapshot() {
             m.remove(key); // Rust-only: the moment services and their policy
         }
         m.remove("use_quality_score"); // Rust-only
+        m.remove("use_vehicle_classifier"); // Rust-only: the local DINOv2 head reads make/model
         m.remove("use_decider"); // Rust-only: opt-in decision model
         m.remove("decider_quant"); // Rust-only
                                    // Rust-only: identify seats when both models run locally.
@@ -1302,12 +1303,15 @@ fn settings_match_snapshot() {
         m.remove("blur_explicit");
         m.remove("cull_exposure"); // Rust-only: blown / crushed frames are culled
         m.remove("lightroom_bridge"); // Rust-only: the plug-in installer
+        m.remove("use_lightroom"); // Rust-only: Lightroom on another computer
         m.remove("auto_apply"); // Rust-only: stars and picks applied at album finish
         m.remove("check_model_updates"); // Rust-only: the daily model update check
         m.remove("model_size"); // Rust-only: Best, Smaller or Automatic for the built-in models
         m.remove("vlm_reasoning"); // Rust-only: whether the vision model may think
-                                   // Rust-only: developer model overrides do not exist in the
-                                   // Python app's settings snapshot.
+        m.remove("preset_overrides"); // Rust-only: capability overrides for shoot types
+        m.remove("use_vehicle_classifier"); // Rust-only: the local make/model head
+                                            // Rust-only: developer model overrides do not exist in the
+                                            // Python app's settings snapshot.
         for key in [
             "vlm_override_model",
             "vlm_override_mmproj",
@@ -1322,6 +1326,16 @@ fn settings_match_snapshot() {
         // Rust-only: the shipped detector is YOLO26m; the Python app's
         // snapshot still names yolo11s.
         m.remove("detect_model");
+        // Rust-only: configurable per-band colour labels, Greycard sync, and auto-pick floor.
+        for key in [
+            "high_star_label",
+            "mid_star_label",
+            "low_star_label",
+            "greycard_sync",
+            "auto_pick_min_stars",
+        ] {
+            m.remove(key);
+        }
         v
     };
     let as_map = |s: &Settings| prune(serde_json::to_value(s).unwrap());

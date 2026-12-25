@@ -134,16 +134,29 @@ pub fn fit_sharp(vectors: &[Vec<f64>], stars: &[f64]) -> Option<SharpModel> {
 /// leading ones, and the extra trailing features are ignored until the model
 /// is retrained.
 pub fn predict_sharp(model: &SharpModel, vector: &[f64]) -> Option<f64> {
-    if model.version != FEATURE_VERSION || vector.is_empty() || model.mean.len() > vector.len() {
+    let dims = model.mean.len();
+    if model.version != FEATURE_VERSION
+        || dims == 0
+        || model.spread.len() != dims
+        || model.weights.len() != dims
+        || vector.len() < dims
+        || !model.intercept.is_finite()
+    {
         return None;
     }
-    let vector = &vector[..model.mean.len()];
-    let dot: f64 = vector
+    let vector = &vector[..dims];
+    let mut dot = 0.0;
+    for (((&v, &m), &s), &w) in vector
         .iter()
         .zip(&model.mean)
         .zip(&model.spread)
         .zip(&model.weights)
-        .map(|(((v, m), s), w)| (v - m) / s * w)
-        .sum();
-    Some(dot + model.intercept)
+    {
+        if !v.is_finite() || !m.is_finite() || !s.is_finite() || s == 0.0 || !w.is_finite() {
+            return None;
+        }
+        dot += (v - m) / s * w;
+    }
+    let prediction = dot + model.intercept;
+    prediction.is_finite().then_some(prediction)
 }

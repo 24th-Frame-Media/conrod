@@ -186,6 +186,10 @@ pub struct Task {
 }
 
 impl Task {
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
     pub fn progress(&self, done: u64, total: u64) {
         self.hub.update(self.id, |e, _| {
             e.done = done;

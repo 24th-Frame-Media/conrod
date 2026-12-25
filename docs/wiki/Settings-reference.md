@@ -1,91 +1,110 @@
 # Settings reference
 
-**November 2026**
+**December 2026**
 
 [Home](Home) · Previous: [Lightroom integration](Lightroom-integration) · Next: [Recommended setups](Recommended-setups)
 
-Settings has five tabs: **Culling**, **Identification**, **Metadata**, **Lightroom**, and **System**. Most values have global defaults and per-album overrides. The vehicle registry is here too.
+Settings opens from the foot of the sidebar. It has seven tabs: **General**, **Culling**, **AI models**, **Files and metadata**, **External**, **Advanced** and **About Conrod**. **Find a setting…** above them searches all of them at once.
+
+A change waits until you press **Save changes**. **Discard** puts back what was saved. A setting marked **per album** can have another value in an album (see [Per-album settings](#per-album-settings)).
+
+## General
+
+- **Theme**: Charcoal, Grey or Light. The button in the title bar switches between Charcoal and Light.
+- **Window buttons**: Automatic follows your system. Windows, KDE and macOS choose a style.
+- **Colour-manage previews**: shows photos in your monitor's own colours. Turn it off only if previews look wrong.
+- **Language**: Automatic follows the language of the computer.
+- **Default shoot type**: what the import sheet starts on. Per album.
+- **Keep running in the tray when closed**: only where the desktop shows a tray icon.
 
 ## Culling
 
-- **Blur strictness** — lenient, moderate, strict, or critical. Per album.
-- **Burst gap** — seconds between frames of one camera that still belong to one burst. Per album, default 1.5.
-- **Sharp at / blurred below** — the measurement scale behind the star verdict. Changing this retires older thresholds rather than reinterpreting them.
-- **Auto-reject below (stars)** — optional automatic cull.
-- **Cull blurred frames** — whether the blur verdict writes a cull reason.
-- **Default shoot type** — what new imports start on.
-- **Cars / Bikes / Trucks / People** — the detector lanes. Cars, bikes, and trucks are one vehicle class for rating; the switches decide what is looked for.
-- **Detection confidence** and **smallest subject** — how readily a box is accepted.
-- **Vehicles per frame** — a cap for busy frames.
-- **Moments**: judge with **Vision model** or **Decision model**, **moment confidence** (default 0.85), and **where the decision model runs** (Auto, Local, OpenRouter).
+**Keep or reject**
 
-## Identification
+Rejected photos are only marked. No file is ever deleted.
 
-### AI models card
+- **Blur strictness**: how much softness a photo may have. **By shoot type** lets each type use its own level. Critical, Strict, Moderate or Lenient uses one level for all of them. Per album.
+- **Burst gap**: photos taken closer together than this form one burst. 1.5 s unless you change it. Per album.
+- **Reject blurred photos**: photos with nothing in focus.
+- **Reject blown or crushed photos**: too bright or too dark for even a raw file to recover. Night, stage and high-key shoots are exempt.
+- **Reject below**: a subject with fewer stars than this is rejected. 0 rejects none.
+- **Suggest picks from**: a burst's best photo is only suggested as the pick with this many stars. 0 allows any.
 
-Each model row shows its job, where it runs, its state, and a switch:
+**Colour labels**
 
-| Row | What it does | Where it runs |
-|---|---|---|
-| **Car & person detector (YOLO)** | Finds cars, bikes, trucks, and people; everything else starts here | This PC (GPU if present); always on |
-| **Plate finder + plate reader** | Finds a plate and reads its characters | This PC |
-| **Number/text reader (OCR)** | Reads race numbers, signs, and sponsor text; fills a number only when the vision model missed one | This PC |
-| **Faces/eyes** | Finds faces and checks eyes; can help suggest names | This PC; needs People on |
-| **Sharpness/quality** | The main sharpness measurement, plus an optional quality tiebreak | This PC |
-| **Vision model** | Reads make, model, colour, team, and race number from a crop | This PC (Ollama), or the cloud (OpenRouter, OpenCode Go) |
-| **Decision model** | Answers calibrated yes/no moment questions and picks a burst peak | This PC's graphics card |
+The label each photo gets, here and in Lightroom: for keepers, for 4–5 stars, for 3 stars, and for 1–2 stars and rejected photos. **None** leaves the label alone.
 
-The vision row takes **+ Add server** (Ollama, OpenRouter, or OpenCode Go), a model name, and a switch. **Use a vision model** is the global on/off. The decision row takes **Use the decision model** and, for the OpenRouter transport, a key and model.
+**Detection tuning** (folded)
 
-See [AI models in Conrod](../user/ai-models.md) for provider setup, prices, and privacy.
+Scores and fractions for rare cases: **Sharp at**, **Blurred below**, **Detection confidence**, **Smallest subject** and **Vehicles per photo**. Blur strictness covers everyday use.
 
-### Readers and text
+## AI models
 
-- **Read licence plates** — per album.
-- **Read race numbers** — per album.
-- **Read other text** — signs and incidental text.
-- **Read action** — moment tags.
-- **Use known vehicles** — borrow make/model/colour from the registry by plate.
-- **Tidy make and model names** — normalise model spellings.
-- **Entry list** — a CSV such as `number,driver,team,...`; a listed number is trusted over OCR.
-- **Load balancing** — least busy, round robin, or random across vision servers.
+**On this PC** holds the two models that come with Conrod. They are free, and your photos never leave the computer.
 
-### Workflow
+- **Spotter** says what each subject is: make, model, colour and team.
+- **Decider** says what is happening: dust, tyre smoke, airborne, contact and other moments.
+- **Model size**: Automatic picks what fits your graphics card. Best quality and Smaller and faster choose for you.
+- **Check now** and **Check daily** look for newer model files on huggingface.co. Nothing about you or your photos is sent.
 
-- **Workflow mode** — both, cull only, or identify only.
-- **Identify scope** — keepers or everything.
+**Photos at a time** is how many photos each step reads at once while both models run on this PC.
 
-These two change what the next scan or identify run does; they do not regroup an album by themselves.
+**External Inference** holds online services and other computers: OpenCode, OpenRouter, a local Ollama server, Gemini, Anthropic or OpenAI. Each service has a switch, and can be tested, edited and removed. Online services charge per photo. See [AI models in Conrod](../user/ai-models.md) for set-up, prices and privacy.
 
-## Metadata
+**Photo helpers** lists what Conrod finds and reads, and the model behind each: cars and people, plates, race numbers, subjects and moments. Switch one off to skip it.
 
-Controls what **Write** puts in the sidecar: rating, label, keywords, keeper/cull/burst prefixes, whether to embed in RAW, and XMP fields. A dry run logs proposed keywords without changing files or written timestamps.
+**Known vehicles and names**
 
-## Lightroom
+- **Use known vehicles**: fills blanks from cars you have met before.
+- **Known vehicles**: opens the table of plates and cars. Click a field to edit it. Tick rows to merge or remove them. A removed vehicle can be brought back from the note that says so.
+- **Tidy make and model names**: the same car is written the same way everywhere.
+- **Entry list**: a CSV or JSON file with number, team, drivers, make, model and sponsors. Team and drivers are then filled in from the car number.
 
-- Stars, picks and colour labels written to your files (the main path).
-- The optional plug-in: its switch (off by default), status card (installed, version, needs update, Lightroom running), and **Install plug-in** / **Remove plug-in**.
+**Compare models** opens the **Model benchmark**. Say what is on a few of your photos and see which vision model gets the most right. Online models charge for each photo they are asked about.
 
-See [Lightroom integration](Lightroom-integration).
+**Moment confidence** (folded) is how sure a moment must be before it is shown as sure or can make a photo a stronger pick. 0.85 unless you change it. Per album.
 
-## System
+**Vision limits** (folded) are the timeout, the retries and the longest image edge. They are only worth changing when a service is slow or turns away large photos.
 
-- Model files and downloads, including the decision model card.
-- Cache information and clearing: thumbnails, previews, crops, orphaned files.
-- Library data: album and frame counts, reset actions, and the statistics cards.
-- Update check and install.
+## Files and metadata
 
-## Per-album overrides
+**What Conrod writes** for other photo programs to read:
 
-Open an album's **Shoot settings** to override a value. Clearing an override follows the photographer's default, then the shoot type's policy. Each row shows the active default.
+- **Write the files after each scan**: brings the files up to date as soon as an album is scanned. Off leaves it to **Export** in Review.
+- **Star rating**, **Colour label**, **Caption** and **Plate as a keyword**: each can be left out. A file has no place for a pick, so a pick becomes a keyword and the colour label chosen for it under Culling.
+- **Keyword prefix** goes in front of every keyword Conrod writes.
 
-Rules:
+RAW files stay as they are: they get an XMP file beside them. JPEGs carry it inside. Only with **Write sidecars next to RAW files** off does Conrod write into the RAW file itself.
 
-- Changing a guard/grouping value regroups the album in place.
-- Changing **workflow mode** or **identify scope** does not regroup; it affects the next run.
-- An album takes a copy of the wizard defaults when it is created or its shoot type changes. Changing the global profile later does not move existing albums.
-- Older albums have no copy and keep their previous behaviour.
+**Overwrite existing metadata** (folded) decides, for stars, colour labels and captions, whether Conrod may replace what you set in another program. Off keeps it. What Conrod wrote itself it always brings up to date.
+
+## External
+
+**Greycard**, the RAW editor, reads Conrod's stars, colour labels, keywords and picks from the same files. Conrod finds it by itself and says here what of it is on this computer. **Open in Greycard** then opens an album from its menu in the Library or from **Shoot** in Review, and a photo from the panel beside it.
+
+- **Keep the Greycard library up to date**: when Conrod has written to an album's files, Greycard reads those folders again.
+
+**Lightroom Classic** has its card where it is installed, with the optional plug-in that applies flags and labels in the catalog. The button installs, updates or removes it. On a computer without Lightroom, **I use Lightroom Classic** is folded away under **Other photo programs**, for one on another computer. See [Lightroom integration](Lightroom-integration).
+
+## Advanced
+
+- **Reading order**: which of OCR, Spotting moments and Vision goes first. Untick a step to leave it out. **Run the steps at the same time** is quicker when the computer can hold every model at once.
+- **Maintenance**: **Check setup** lists what Conrod needs, and **Install what is missing** downloads it. **Clear unused cache** and **Clear previews** free the space of saved pictures. **Reset library…** removes albums, detections and ratings from Conrod. Your RAW and JPEG files are never touched.
+- **Developer**: use another model file or prompt in place of the built-in ones.
+
+## About Conrod
+
+The version, **Check for updates**, **What's new**, what the library holds and where it is stored, and **Set up Conrod again**, which asks what you shoot and tunes the defaults to it.
+
+## Per-album settings
+
+Open an album in Review and choose **Shoot → Shoot type and settings…**. An album can have its own shoot type, blur strictness, burst gap, moment confidence, and its own choice of what is read.
+
+- Changing what counts as a burst, the shoot type or the reject line groups or rates the album again. Conrod shows the progress and returns to Review.
+- Changing what is read applies to the next run. **Review → status → Read the new ones** starts one.
+- An album keeps the values it was imported with. Changing a default later does not move it.
+- About Conrod lists how many albums differ from the defaults.
 
 ## Where settings live
 
-`%USERPROFILE%\.conrod\settings.json`, with the library database beside it. API keys are stored there **without encryption**. Use a provider key with a credit limit, and delete the key on the provider's site if you share the PC or the file.
+`~/.conrod/settings.json` (on Windows `%USERPROFILE%\.conrod\settings.json`), with the library database beside it. API keys are stored there **without encryption**. Use a provider key with a credit limit, and delete the key on the provider's site if you share the computer or the file.

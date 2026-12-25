@@ -1,0 +1,585 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// The Scan page's list of steps, at the right of the wall: the eight steps in
+// the order a scan does them, each with where it is and how far. A click on
+// one opens it in place (what it does, on what, how fast, its workers and what
+// each of them has in hand) and holds the wall to that step's results. Under
+// the steps: what the run has found so far, and what comes next.
+//
+// `conrod_view::scan_page` words it; `src/screens/scan_rail.rs` fills it in.
+
+import { Theme } from "../theme.slint";
+import { Button, ButtonKind, Icon, IconButton, ProgressBar, ScrollPane } from "../controls.slint";
+import { ChromeKeys, Keys } from "../globals.slint";
+
+export struct ScanStep {
+    id: string,
+    name: string,
+    /// `waiting`, `working`, `paused`, `done`, `skipped`, `off`, `unneeded`
+    /// or `failed`.
+    state: string,
+    count: string,
+    /// Who works on it and how fast, while somebody does.
+    line: string,
+    /// 0..1, or -1 while there is no bar to draw.
+    share: float,
+}
+
+/// One worker of the open step.
+export struct ScanWorker {
+    number: string,
+    words: string,
+    file: string,
+    time: string,
+    working: bool,
+    has-picture: bool,
+    picture: image,
+}
+
+export struct ScanFigure {
+    label: string,
+    value: string,
+    quiet: bool,
+}
+
+/// An album that waits its turn.
+export struct ScanNext {
+    id: int,
+    label: string,
+}
+
+export global ScanRailState {
+    in-out property <[ScanStep]> steps;
+    /// The step that is open, "" for none.
+    in-out property <string> picked;
+    // The open step.
+    in-out property <string> purpose;
+    /// Why the album goes without it, "" while it does not, and whether the AI
+    /// models page is where that changes.
+    in-out property <string> off-words;
+    in-out property <bool> off-link;
+    in-out property <string> model;
+    in-out property <string> device;
+    in-out property <string> pace;
+    in-out property <bool> can-pause;
+    in-out property <bool> can-resume;
+    in-out property <bool> can-skip;
+    in-out property <bool> can-undo;
+    /// What the album goes without, asked before a step is skipped.
+    in-out property <string> skip-words;
+    in-out property <bool> asking;
+    /// How many workers the setting gives it, 0 for a step with none to set.
+    in-out property <int> workers;
+    in-out property <bool> fewer-ok;
+    in-out property <bool> more-ok;
+    in-out property <string> workers-note;
+    in-out property <[ScanWorker]> lanes;
+    // Under the steps.
+    in-out property <[ScanFigure]> found;
+    in-out property <string> drive;
+    in-out property <string> suggestion;
+    in-out property <[ScanNext]> queue;
+
+    callback pick(string);
+    callback hold(string, bool);
+    callback skip(string, bool);
+    callback step-workers(int);
+    callback open-models();
+    callback use-suggestion();
+    callback unqueue(int);
+}
+
+component Small inherits Text {
+    accessible-role: none;
+    font-size: Theme.font-xs;
+    color: Theme.text-secondary;
+    vertical-alignment: center;
+    overflow: elide;
+}
+
+/// Where a step is, as a mark.
+component Mark inherits Rectangle {
+    in property <string> state;
+    width: 16px;
+    height: 16px;
+    if root.state == "waiting" || root.state == "working": Rectangle {
+        width: 12px;
+        height: 12px;
+        border-radius: 6px;
+        border-width: 1.5px;
+        border-color: root.state == "working" ? Theme.accent : Theme.border-strong;
+        if root.state == "working": Rectangle {
+            width: 6px;
+            height: 6px;
+            border-radius: 3px;
+            background: Theme.accent;
+        }
+    }
+    if root.state == "paused": Rectangle {
+        width: 10px;
+        height: 10px;
+        Rectangle { x: 1px; width: 3px; height: 10px; background: Theme.accent; }
+        Rectangle { x: 6px; width: 3px; height: 10px; background: Theme.accent; }
+    }
+    if root.state == "done": Icon {
+        source: @image-url("../icons/check.svg");
+        icon-size: 15px;
+        tint: Theme.ok-green;
+    }
+    if root.state == "skipped" || root.state == "off" || root.state == "unneeded": Icon {
+        source: @image-url("../icons/minus.svg");
+        icon-size: 13px;
+        tint: Theme.text-dim;
+    }
+    if root.state == "failed": Icon {
+        source: @image-url("../icons/triangle-alert.svg");
+        icon-size: 14px;
+        tint: Theme.warn-red;
+    }
+}
+
+/// A wash of green that lights up when something is done, and fades.
+component DoneWash inherits Rectangle {
+    in property <bool> done;
+    property <bool> lit: false;
+    background: Theme.ok-green;
+    opacity: root.lit ? 0.32 : 0;
+    animate opacity {
+        duration: root.lit ? 140ms : 2200ms;
+        easing: root.lit ? ease-out : ease-in-out;
+    }
+    changed done => { root.lit = root.done; }
+    changed opacity => { if (root.opacity >= 0.31) { root.lit = false; } }
+}
+
+component StepRow inherits Rectangle {
+    in property <ScanStep> step;
+    in property <bool> open;
+    callback clicked();
+    property <bool> out: root.step.state == "skipped" || root.step.state == "off" || root.step.state == "unneeded";
+    property <length> line-room: root.step.line != "" ? 17px : 0px;
+    height: 34px + root.line-room + (root.step.share >= 0 ? 8px : 0px);
+    border-radius: Theme.radius-sm;
+    border-width: fs.has-focus && Keys.rings ? 2px : 0px;
+    border-color: Theme.focus-ring;
+    background: area.pressed ? Theme.pressed : area.has-hover ? Theme.hover : root.open ? Theme.raised : transparent;
+    forward-focus: fs;
+    accessible-role: button;
+    accessible-label: root.step.name;
+    accessible-description: root.step.count;
+    accessible-expandable: true;
+    accessible-expanded: root.open;
+    accessible-action-default => { root.clicked(); }
+    fs := FocusScope {
+        key-pressed(e) => {
+            if (e.text == " " || e.text == Key.Return) {
+                root.clicked();
+                return accept;
+            }
+            return ChromeKeys.pass(e);
+        }
+    }
+    DoneWash {
+        width: 100%;
+        height: 100%;
+        border-radius: parent.border-radius;
+        done: root.step.state == "done";
+    }
+    Mark {
+        x: 8px;
+        y: 9px;
+        state: root.step.state;
+    }
+    Text {
+        accessible-role: none;
+        x: 32px;
+        y: 0px;
+        width: count.x - self.x - 8px;
+        height: 34px;
+        text: root.step.name;
+        color: root.out ? Theme.text-dim : root.step.state == "waiting" ? Theme.text-secondary : Theme.text;
+        font-size: Theme.font-md;
+        font-weight: root.step.state == "working" || root.step.state == "paused" ? Theme.weight-semibold : Theme.weight-regular;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    count := Text {
+        accessible-role: none;
+        x: parent.width - self.width - 8px;
+        y: 0px;
+        height: 34px;
+        text: root.step.count;
+        color: root.out ? Theme.text-dim : root.step.state == "failed" ? Theme.warn-red : Theme.text-secondary;
+        font-size: Theme.font-sm;
+        vertical-alignment: center;
+    }
+    if root.step.line != "": Small {
+        x: 32px;
+        y: 28px;
+        width: parent.width - 40px;
+        height: 17px;
+        text: root.step.line;
+        color: Theme.text-muted;
+    }
+    if root.step.share >= 0: ProgressBar {
+        x: 32px;
+        y: parent.height - 9px;
+        width: parent.width - 40px;
+        bar-height: 3px;
+        value: root.step.share;
+        label: root.step.name;
+        tint: root.step.state == "paused" ? Theme.text-muted : Theme.accent;
+    }
+    area := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component Fact inherits Rectangle {
+    in property <string> label;
+    in property <string> value;
+    height: 18px;
+    Small {
+        x: 0px;
+        width: 64px;
+        height: 100%;
+        text: root.label;
+        color: Theme.text-muted;
+    }
+    Small {
+        x: 64px;
+        width: parent.width - 64px;
+        height: 100%;
+        text: root.value;
+        color: Theme.text;
+    }
+}
+
+component Lane inherits Rectangle {
+    in property <ScanWorker> worker;
+    height: 32px;
+    Rectangle {
+        x: 0px;
+        y: 1px;
+        width: 45px;
+        height: 30px;
+        background: Theme.canvas;
+        clip: true;
+        if root.worker.has-picture: Image {
+            width: 100%;
+            height: 100%;
+            source: root.worker.picture;
+            image-fit: cover;
+            accessible-role: none;
+        }
+        if !root.worker.has-picture: Small {
+            width: 100%;
+            height: 100%;
+            text: root.worker.number;
+            color: Theme.text-dim;
+            horizontal-alignment: center;
+        }
+    }
+    Small {
+        x: 53px;
+        y: 0px;
+        width: time.x - self.x - 6px;
+        height: 16px;
+        text: root.worker.words;
+        color: root.worker.working ? Theme.text : Theme.text-muted;
+    }
+    time := Small {
+        x: parent.width - self.width;
+        y: 0px;
+        height: 16px;
+        text: root.worker.time;
+        color: Theme.text-muted;
+    }
+    Small {
+        x: 53px;
+        y: 16px;
+        width: parent.width - self.x;
+        height: 16px;
+        text: root.worker.file;
+        color: Theme.text-muted;
+    }
+}
+
+component StepDetails inherits Rectangle {
+    in property <string> id;
+    in property <string> name;
+    height: body.preferred-height;
+    background: Theme.raised;
+    border-radius: Theme.radius-sm;
+    body := VerticalLayout {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        padding-left: 32px;
+        padding-right: 8px;
+        padding-top: 4px;
+        padding-bottom: 12px;
+        spacing: 10px;
+        Text {
+            accessible-role: text;
+            text: ScanRailState.purpose;
+            color: Theme.text-secondary;
+            font-size: Theme.font-xs;
+            wrap: word-wrap;
+        }
+        if ScanRailState.off-words != "": Text {
+            accessible-role: text;
+            text: ScanRailState.off-words;
+            color: Theme.text;
+            font-size: Theme.font-xs;
+            wrap: word-wrap;
+        }
+        if ScanRailState.off-link: HorizontalLayout {
+            alignment: start;
+            Button {
+                text: @tr("Open AI models");
+                clicked => { ScanRailState.open-models(); }
+            }
+        }
+        if ScanRailState.model != "" || ScanRailState.device != "" || ScanRailState.pace != "": VerticalLayout {
+            spacing: 2px;
+            if ScanRailState.model != "": Fact { label: @tr("Model"); value: ScanRailState.model; }
+            if ScanRailState.device != "": Fact { label: @tr("Runs on"); value: ScanRailState.device; }
+            if ScanRailState.pace != "": Fact { label: @tr("Speed"); value: ScanRailState.pace; }
+        }
+        if ScanRailState.workers > 0: VerticalLayout {
+            spacing: 2px;
+            HorizontalLayout {
+                cross-axis-alignment: center;
+                height: 28px;
+                Small {
+                    width: 64px;
+                    text: @tr("Workers");
+                    color: Theme.text-muted;
+                }
+                IconButton {
+                    icon: @image-url("../icons/minus.svg");
+                    label: @tr("Fewer workers");
+                    enabled: ScanRailState.fewer-ok;
+                    clicked => { ScanRailState.step-workers(-1); }
+                }
+                Text {
+                    accessible-role: text;
+                    accessible-label: @tr("{} workers", ScanRailState.workers);
+                    width: 28px;
+                    text: ScanRailState.workers;
+                    color: Theme.text;
+                    font-size: Theme.font-sm;
+                    font-weight: Theme.weight-medium;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                IconButton {
+                    icon: @image-url("../icons/plus.svg");
+                    label: @tr("More workers");
+                    enabled: ScanRailState.more-ok;
+                    clicked => { ScanRailState.step-workers(1); }
+                }
+                Rectangle { horizontal-stretch: 1; }
+            }
+            if ScanRailState.workers-note != "": Small {
+                text: ScanRailState.workers-note;
+                color: Theme.text-muted;
+                wrap: word-wrap;
+            }
+        }
+        if ScanRailState.lanes.length > 0: VerticalLayout {
+            spacing: 6px;
+            for worker in ScanRailState.lanes: Lane { worker: worker; }
+        }
+        if ScanRailState.asking: VerticalLayout {
+            spacing: 8px;
+            Text {
+                accessible-role: text;
+                text: ScanRailState.skip-words;
+                color: Theme.text;
+                font-size: Theme.font-xs;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                spacing: Theme.space-2;
+                alignment: start;
+                Button {
+                    text: @tr("Skip it");
+                    clicked => {
+                        ScanRailState.asking = false;
+                        ScanRailState.skip(root.id, true);
+                    }
+                }
+                Button {
+                    text: @tr("Keep it");
+                    kind: ButtonKind.ghost;
+                    clicked => { ScanRailState.asking = false; }
+                }
+            }
+        }
+        if !ScanRailState.asking && (ScanRailState.can-pause || ScanRailState.can-resume || ScanRailState.can-skip || ScanRailState.can-undo): HorizontalLayout {
+            spacing: Theme.space-2;
+            alignment: start;
+            if ScanRailState.can-pause: Button {
+                text: @tr("Pause this step");
+                clicked => { ScanRailState.hold(root.id, true); }
+            }
+            if ScanRailState.can-resume: Button {
+                text: @tr("Resume");
+                kind: ButtonKind.primary;
+                clicked => { ScanRailState.hold(root.id, false); }
+            }
+            if ScanRailState.can-skip: Button {
+                text: @tr("Skip…");
+                kind: ButtonKind.ghost;
+                clicked => { ScanRailState.asking = true; }
+            }
+            if ScanRailState.can-undo: Button {
+                text: @tr("Don't skip it");
+                clicked => { ScanRailState.skip(root.id, false); }
+            }
+        }
+    }
+}
+
+component Heading inherits Text {
+    height: 28px;
+    color: Theme.text-muted;
+    font-size: Theme.font-xs;
+    font-weight: Theme.weight-semibold;
+    vertical-alignment: center;
+    overflow: elide;
+}
+
+export component ScanRail inherits Rectangle {
+    /// Over the wall instead of beside it.
+    in property <bool> lifted: false;
+    background: Theme.base;
+    drop-shadow-blur: root.lifted ? 24px : 0px;
+    drop-shadow-color: root.lifted ? #00000090 : transparent;
+    accessible-role: groupbox;
+    accessible-label: @tr("Steps of the scan");
+    if root.lifted: TouchArea {
+        scroll-event(e) => { return accept; }
+    }
+    pane := ScrollPane {
+        x: 1px;
+        y: 0px;
+        width: parent.width - 1px;
+        height: parent.height;
+        content-width: self.visible-width;
+        content-height: max(self.visible-height, list.preferred-height);
+        fades: true;
+        edge-fade: true;
+        fade-color: Theme.base;
+        list := VerticalLayout {
+            x: 0px;
+            y: 0px;
+            width: pane.visible-width;
+            height: self.preferred-height;
+            padding: Theme.space-2;
+            padding-top: Theme.space-3;
+            padding-bottom: Theme.space-5;
+            spacing: 2px;
+            for step in ScanRailState.steps: VerticalLayout {
+                StepRow {
+                    step: step;
+                    open: ScanRailState.picked == step.id;
+                    clicked => { ScanRailState.pick(step.id); }
+                }
+                if ScanRailState.picked == step.id: StepDetails {
+                    id: step.id;
+                    name: step.name;
+                }
+            }
+            Rectangle { height: Theme.space-3; }
+            VerticalLayout {
+                padding-left: Theme.space-2;
+                padding-right: Theme.space-2;
+                if ScanRailState.found.length > 0: Heading { text: @tr("Found so far"); }
+                for figure in ScanRailState.found: Rectangle {
+                    height: 24px;
+                    accessible-role: text;
+                    accessible-label: figure.label + " " + figure.value;
+                    Text {
+                        accessible-role: none;
+                        x: 0px;
+                        height: 100%;
+                        text: figure.label;
+                        color: Theme.text-secondary;
+                        font-size: Theme.font-sm;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        accessible-role: none;
+                        x: parent.width - self.width;
+                        height: 100%;
+                        text: figure.value;
+                        color: figure.quiet ? Theme.text-dim : Theme.text;
+                        font-size: Theme.font-sm;
+                        font-weight: Theme.weight-medium;
+                        vertical-alignment: center;
+                    }
+                }
+                if ScanRailState.suggestion != "": VerticalLayout {
+                    padding-top: Theme.space-4;
+                    spacing: Theme.space-2;
+                    Text {
+                        text: ScanRailState.suggestion;
+                        color: Theme.text-secondary;
+                        font-size: Theme.font-sm;
+                        wrap: word-wrap;
+                    }
+                    HorizontalLayout {
+                        alignment: start;
+                        Button {
+                            text: @tr("Use it");
+                            tip: @tr("Set it as this album's shoot type");
+                            clicked => { ScanRailState.use-suggestion(); }
+                        }
+                    }
+                }
+                if ScanRailState.drive != "": VerticalLayout {
+                    padding-top: Theme.space-4;
+                    Text {
+                        text: ScanRailState.drive;
+                        color: Theme.text-muted;
+                        font-size: Theme.font-xs;
+                        wrap: word-wrap;
+                    }
+                }
+                if ScanRailState.queue.length > 0: VerticalLayout {
+                    padding-top: Theme.space-4;
+                    Heading { text: @tr("Up next"); }
+                    for next in ScanRailState.queue: HorizontalLayout {
+                        height: 28px;
+                        spacing: Theme.space-2;
+                        cross-axis-alignment: center;
+                        Text {
+                            text: next.label;
+                            color: Theme.text;
+                            font-size: Theme.font-sm;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            horizontal-stretch: 1;
+                            min-width: 0px;
+                        }
+                        IconButton {
+                            icon: @image-url("../icons/x.svg");
+                            label: @tr("Remove {} from the line", next.label);
+                            clicked => { ScanRailState.unqueue(next.id); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Rectangle {
+        x: 0px;
+        width: 1px;
+        height: 100%;
+        background: Theme.border;
+    }
+}

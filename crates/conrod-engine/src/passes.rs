@@ -14,7 +14,6 @@ use conrod_core::{
     settings::Settings,
     tasks::Task,
 };
-use conrod_vision::faces::{FaceEmbedder, IDENTITY_DIM, SAME_PERSON};
 use conrod_vision::{detect::Device, imageops::Rgb, similarity};
 use rayon::prelude::*;
 use rusqlite::{params, Connection};
@@ -26,8 +25,6 @@ use std::sync::Arc;
 /// The `region_type` a profile's subject kind is stored under.
 pub(crate) fn region_name(kind: Subject) -> &'static str {
     match kind {
-        Subject::Eye => "eye",
-        Subject::Face => "face",
         Subject::Person => "person",
         Subject::Vehicle => "vehicle",
         Subject::WholeFrame => "",
@@ -56,11 +53,6 @@ const SOFT_TILE_FLOOR: f64 = 0.55;
 /// crop's tiles then read the tarmac around it.
 const SOFT_TILE_MIN_AREA: f64 = 0.02;
 
-/// The same band for a face or an eye. Their score is an edge-blur estimate,
-/// not the tile ratio the band was measured on: a hundredth of it is a real
-/// difference between two portraits, and the keeper must follow it.
-const FACE_BAND: f64 = 0.005;
-
 /// Bucket widths of the keeper order's soft keys. The order is one lexicographic
 /// tuple (see [`Candidate::key`]) and each soft key is quantised, so that a
 /// difference inside measurement noise ties and the comparison is a *total*
@@ -72,8 +64,6 @@ const FACE_BAND: f64 = 0.005;
 ///
 /// - rodeo `buck_score`: 0.10 (the animal's rear, read coarsely).
 /// - framing score: 0.10 (the margin the earlier A/B used).
-/// - lowest eye-open: 0.10 (blendshape flicker between frames of one burst).
-/// - smile: 0.10 (the margin the portrait case was tuned with).
 ///
 /// The keys that were already compared exactly stay exact (the rating, the
 /// subject's area, NIMA quality, the stored sharpness, the frame and the row
@@ -81,8 +71,6 @@ const FACE_BAND: f64 = 0.005;
 /// that genuinely differ. The one A/B that tried it lost a motorsport pick.
 const BUCK_BUCKET: f64 = 0.10;
 const FRAMING_BUCKET: f64 = 0.10;
-const EYES_BUCKET: f64 = 0.10;
-const SMILE_BUCKET: f64 = 0.10;
 
 /// An exactly ordered measurement in a key tuple: `total_cmp`, with NaN (or an
 /// absent value) sorted below every real one, so a missing measurement never
@@ -142,6 +130,14 @@ fn moment_signal(stored: Option<&str>, lanes: &conrod_core::profile::Lanes) -> (
     )
 }
 
+/// Whether a stored moment or burst peak can rank a frame: the preset's
+/// ranking vocabulary and the album's Decision stage both have to be on.
+/// With the Decider off, an old peak or moment tag no longer rescues a frame
+/// and the pick falls back to sharpness, as it does with no peak at all.
+fn moments_rank(lanes: &conrod_core::profile::Lanes, decision_on: bool) -> bool {
+    lanes.moments_rank && decision_on
+}
+
 fn tile_of(r: &Value) -> Option<f64> {
     r["features"]
         .as_str()
@@ -181,10 +177,6 @@ struct Candidate {
     peak: bool,
     /// The preset's framing score for this subject, 0..1.
     framing: Option<f64>,
-    /// The lowest eye-open among the frame's faces, 0..1.
-    eyes: Option<f64>,
-    /// The highest smile among the frame's faces, 0..1.
-    smile: Option<f64>,
     /// Rodeo: how much the animal is rearing under its rider, 0..1.
     buck: Option<f64>,
     /// The crop's tile score at scan time (`features[0]`). Every frame is cut
@@ -197,9 +189,6 @@ struct Candidate {
     soft: i64,
     /// When the frame was shot (`images.taken_at`), to break an exact tie.
     taken: Option<f64>,
-    /// A face or an eye: its `group_key` is a person, not a car, and it never
-    /// joins a car's group.
-    small: bool,
     /// The subject's box centre as a share of the frame, to tell which car a
     /// detection without a group belongs to.
     centre: Option<(f64, f64)>,
@@ -210,8 +199,6 @@ struct Candidate {
 struct Ranking {
     quality: bool,
     framing: bool,
-    eyes: bool,
-    smile: bool,
     buck: bool,
     /// Confident moments (and a burst-peak pick) break ties among equally sharp frames.
     moments: bool,
@@ -265,10 +252,6 @@ struct Key {
     /// lead room ride here, so the least-occluded composition wins between
     /// subjects of the same size.
     framing: i64,
-    /// The lowest eye-open among the frame's faces, on people presets.
-    eyes: i64,
-    /// The highest smile among the frame's faces, on people presets.
-    smile: i64,
     /// The exact rating, finer than its band.
     rating: Exact,
     /// NIMA quality, when the album asks for it.
@@ -293,8 +276,8 @@ impl Candidate {
     /// band, a clean exposure and the subject's size before composition,
     /// because framing above size cost three cases' pick
     /// rates (motorsport 46.7 -> 33.3, car meet 67 -> 33.3, portrait 42.9 ->
-    /// 35.7). Framing, eyes and the smile then refine same-size, same-band
-    /// frames; a cut-off subject has already lost at `cut_sides`.
+    /// 35.7). Framing then refines same-size, same-band frames; a cut-off
+    /// subject has already lost at `cut_sides`.
     ///
     /// The preset decides which soft keys apply ([`Ranking`]); where one does
     /// not, its bucket is the constant 0 and it cannot reorder anything.
@@ -357,16 +340,6 @@ impl Candidate {
             } else {
                 0
             },
-            eyes: if r.eyes {
-                bucket(self.eyes, EYES_BUCKET)
-            } else {
-                0
-            },
-            smile: if r.smile {
-                bucket(self.smile, SMILE_BUCKET)
-            } else {
-                0
-            },
             area: exact(self.area),
             rating: exact(self.score),
             quality: if r.quality {
@@ -404,11 +377,10 @@ impl Candidate {
 /// of the burst) among those with no member on its own frame -- two boxes of one
 /// frame are two things, so one does not stand for the other. With no group in
 /// the burst, or none to pick, it stays in the burst's ungrouped unit.
-/// Faces and eyes are never joined: their `group_key` names a person.
 fn join_ungrouped(units: &mut [((i64, Option<i64>), Candidate)]) {
     let mut cars: HashMap<i64, Vec<usize>> = HashMap::new();
     for (n, ((burst, group), c)) in units.iter().enumerate() {
-        if group.is_some() && !c.small && !c.on_frame && !c.af_subject {
+        if group.is_some() && !c.on_frame && !c.af_subject {
             cars.entry(*burst).or_default().push(n);
         }
     }
@@ -416,7 +388,7 @@ fn join_ungrouped(units: &mut [((i64, Option<i64>), Candidate)]) {
     for (n, ((burst, group), c)) in units.iter().enumerate() {
         // A frame the camera focused (`af_subject`) is its own unit by design:
         // it has no detection of its own to say which car it belongs to.
-        if group.is_some() || c.small || c.on_frame || c.af_subject {
+        if group.is_some() || c.on_frame || c.af_subject {
             continue;
         }
         let Some(members) = cars.get(burst) else {
@@ -468,14 +440,14 @@ fn join_ungrouped(units: &mut [((i64, Option<i64>), Candidate)]) {
 /// that competes is picked on the frame's own rating instead, so a pass of
 /// frames the detector found nothing in still gets a keeper. A subject or
 /// frame some rule culled (a stored cull reason) only wins when every
-/// candidate of its unit is culled. A face or an eye competes on the frame's
-/// own rating -- the softer eye of a portrait -- and on the tighter face band,
-/// because one eye of the pair says nothing about the portrait.
+/// candidate of its unit is culled. Legacy face and eye rows are ignored.
 pub fn pick_of_pass(
     conn: &Connection,
     job: i64,
     lanes: &conrod_core::profile::Lanes,
     use_quality_score: bool,
+    decision_on: bool,
+    auto_pick_min_stars: i64,
 ) -> Result<Value> {
     let rank = |main: Option<Subject>, region: &str| {
         let priority = lanes.frame_priority(main);
@@ -520,9 +492,9 @@ pub fn pick_of_pass(
     };
     let found = rows(
         conn,
-        &"SELECT d.id, d.x1, d.y1, d.x2, d.y2, d.rating, d.sharpness, d.quality, d.group_key, d.cut_sides, d.framing_score, d.features, COALESCE(i.stars, d.stars, {FILE}, 0) AS by_hand, i.taken_at, COALESCE(d.cull_reason,'')<>'' AS culled, i.id AS image_id, i.burst_key, COALESCE(d.region_type,'vehicle') AS region, i.width, i.height, i.rating AS frame_rating, i.flaw, i.set_id, i.dark_frame, i.exposure_verdict, i.eye_open_min, i.smile_max, i.buck_score, i.moments, (COALESCE(d.region_type,'')='eye' AND EXISTS (SELECT 1 FROM detections f WHERE f.image_id=d.image_id AND f.region_type='face' AND COALESCE(f.cull_reason,'')=?2 AND (d.x1+d.x2)>=2*f.x1 AND (d.x1+d.x2)<=2*f.x2 AND (d.y1+d.y2)>=2*f.y1 AND (d.y1+d.y2)<=2*f.y2)) AS shut_eye FROM detections d JOIN images i ON i.id=d.image_id WHERE i.job_id=?1 AND COALESCE(d.rejected,0)=0 AND COALESCE(d.bystander,0)=0 AND COALESCE(i.rejected,0)=0 AND i.burst_key IS NOT NULL AND COALESCE(i.copy_of,0)=0 ORDER BY i.id, d.id"
+        &"SELECT d.id, d.x1, d.y1, d.x2, d.y2, d.rating, d.sharpness, d.quality, d.group_key, d.cut_sides, d.framing_score, d.features, COALESCE(i.stars, d.stars, {FILE}, 0) AS by_hand, i.taken_at, COALESCE(d.cull_reason,'')<>'' AS culled, i.id AS image_id, i.burst_key, COALESCE(d.region_type,'vehicle') AS region, i.width, i.height, i.flaw, i.set_id, i.dark_frame, i.exposure_verdict, i.buck_score, i.moments FROM detections d JOIN images i ON i.id=d.image_id WHERE i.job_id=?1 AND COALESCE(d.rejected,0)=0 AND COALESCE(d.bystander,0)=0 AND COALESCE(i.rejected,0)=0 AND i.burst_key IS NOT NULL AND COALESCE(i.copy_of,0)=0 AND COALESCE(d.region_type,'vehicle') NOT IN ('face','eye') ORDER BY i.id, d.id"
         .replace("{FILE}", file_rating),
-        params![job, crate::EYES_CLOSED],
+        [job],
     )?;
     // Which optional keys rank is the preset's decision; read it from the album
     // so every caller (scan end, regroup, re-pick) gets the same order.
@@ -534,33 +506,11 @@ pub fn pick_of_pass(
     let ranking = Ranking {
         quality: use_quality_score,
         framing: crate::framing_policy(preset).is_some(),
-        // Eyes and smile decide between otherwise equal people frames: the
-        // same presets as a smile, because eyes-open is a face judgement.
-        eyes: matches!(
-            preset,
-            ShootPreset::Portrait
-                | ShootPreset::PortraitGroup
-                | ShootPreset::PortraitCouple
-                | ShootPreset::Wedding
-                | ShootPreset::Event
-                | ShootPreset::EventShows
-                | ShootPreset::EventParties
-        ),
-        smile: matches!(
-            preset,
-            ShootPreset::Portrait
-                | ShootPreset::PortraitGroup
-                | ShootPreset::PortraitCouple
-                | ShootPreset::Wedding
-                | ShootPreset::Event
-                | ShootPreset::EventShows
-                | ShootPreset::EventParties
-        ),
         buck: matches!(
             preset,
             ShootPreset::SportRodeo | ShootPreset::SportEquestrian
         ),
-        moments: lanes.moments_rank,
+        moments: moments_rank(lanes, decision_on),
     };
     let keeps_dark = preset.policy().dark_ok;
     // Each frame's main subject: its largest person or vehicle.
@@ -605,16 +555,7 @@ pub fn pick_of_pass(
         if primary[&image] != region_of(r) {
             continue;
         }
-        let region = r["region"].as_str().unwrap_or("vehicle");
-        // A face or an eye competes on the frame's own rating: the portrait's
-        // softer eye, which is what `frame_rating` stores and what the album
-        // shows. Its own detection rating is one eye of the pair.
-        let score = if matches!(region, "eye" | "face") {
-            r["frame_rating"].as_f64().or_else(|| r["rating"].as_f64())
-        } else {
-            r["rating"].as_f64()
-        };
-        let Some(score) = score.or_else(|| r["sharpness"].as_f64()) else {
+        let Some(score) = r["rating"].as_f64().or_else(|| r["sharpness"].as_f64()) else {
             continue;
         };
         let set_member = r["set_id"].as_i64().is_some();
@@ -657,12 +598,9 @@ pub fn pick_of_pass(
                 on_frame: false,
                 af_subject: false,
                 by_hand: r["by_hand"].as_i64().unwrap_or(0),
-                // An eye inside a face whose eyes are shut is not an open eye,
-                // so it never wins a pass while an open-eyed frame competes.
                 culled: (!set_member && r["culled"].as_i64().unwrap_or(0) != 0)
-                    || r["shut_eye"].as_i64().unwrap_or(0) != 0
                     || (!set_member && !keeps_dark && dark)
-                    || flaw.is_some(),
+                    || flaw.is_some_and(crate::flaw::Flaw::culls),
                 // Only a truly dark frame loses here: a bright sky or a crushed
                 // shadow is a flag, not a ranking fault. The readiness motorsport
                 // case proved a clipped sky must not outrank sharpness.
@@ -675,18 +613,11 @@ pub fn pick_of_pass(
                 sides: framing::assess(bbox, width, height).sides,
                 area,
                 framing: r["framing_score"].as_f64(),
-                eyes: r["eye_open_min"].as_f64(),
-                smile: r["smile_max"].as_f64(),
                 buck: r["buck_score"].as_f64(),
-                band: if matches!(region, "eye" | "face") {
-                    FACE_BAND
-                } else {
-                    RATING_BAND
-                },
+                band: RATING_BAND,
                 tile: tile_of(r),
                 soft: 1,
                 taken: r["taken_at"].as_f64(),
-                small: matches!(region, "eye" | "face"),
                 centre: match (bbox, width > 0 && height > 0) {
                     (Some([x1, y1, x2, y2]), true) => Some((
                         (x1 + x2) / 2.0 / width as f64,
@@ -702,7 +633,7 @@ pub fn pick_of_pass(
     // burst's ungrouped unit, rated by the frame.
     let spare = rows(
         conn,
-        &"SELECT id,burst_key,taken_at,COALESCE(stars,{FILE},0) AS by_hand,rating,flaw,sharpness,af_sharpness,af_x1,af_y1,af_x2,af_y2,width,height,set_id,dark_frame,exposure_verdict,eye_open_min,smile_max,buck_score,moments,(SELECT max(d.rating) FROM detections d WHERE d.image_id=images.id AND COALESCE(d.af_bystander,0)=1) AS parked FROM images WHERE job_id=? AND burst_key IS NOT NULL AND COALESCE(rejected,0)=0 AND COALESCE(copy_of,0)=0 ORDER BY id"
+        &"SELECT id,burst_key,taken_at,COALESCE(stars,{FILE},0) AS by_hand,rating,flaw,sharpness,af_sharpness,af_x1,af_y1,af_x2,af_y2,width,height,set_id,dark_frame,exposure_verdict,buck_score,moments,(SELECT max(d.rating) FROM detections d WHERE d.image_id=images.id AND COALESCE(d.af_bystander,0)=1) AS parked FROM images WHERE job_id=? AND burst_key IS NOT NULL AND COALESCE(rejected,0)=0 AND COALESCE(copy_of,0)=0 ORDER BY id"
         .replace("{FILE}", &file_rating.replace("i.", "")),
         [job],
     )?;
@@ -761,7 +692,8 @@ pub fn pick_of_pass(
                 on_frame: af_subject.is_none(),
                 af_subject: af_subject.is_some(),
                 by_hand: r["by_hand"].as_i64().unwrap_or(0),
-                culled: (!set_member && !keeps_dark && dark) || flaw.is_some(),
+                culled: (!set_member && !keeps_dark && dark)
+                    || flaw.is_some_and(crate::flaw::Flaw::culls),
                 bright: set_member || keeps_dark || r["exposure_verdict"].as_str() != Some("dark"),
                 moment: moment_signal(r["moments"].as_str(), lanes).0,
                 peak: moment_signal(r["moments"].as_str(), lanes).1,
@@ -771,14 +703,11 @@ pub fn pick_of_pass(
                 sides: 0,
                 area,
                 framing: None,
-                eyes: r["eye_open_min"].as_f64(),
-                smile: r["smile_max"].as_f64(),
                 buck: r["buck_score"].as_f64(),
                 band: RATING_BAND,
                 tile: None,
                 soft: 1,
                 taken: r["taken_at"].as_f64(),
-                small: false,
                 centre: None,
             },
         ));
@@ -816,15 +745,20 @@ pub fn pick_of_pass(
     });
     let mut seen: HashSet<(i64, Option<i64>)> = HashSet::new();
     let mut best: HashMap<(i64, Option<i64>), Candidate> = HashMap::new();
+    let min_stars = auto_pick_min_stars.clamp(0, 5) as u8;
     for (unit, candidate) in units {
         seen.insert(unit);
-        // A burst whose best frame is still below three stars has no keeper.
-        // Proposing the least-bad soft frame of a bad set is worse than saying
-        // nothing: the photographer asked for a pick only when there is one.
-        // A hand star is the photographer's own word, so it always counts. Such
-        // a frame never enters the fold, or it would win the ranking and be
-        // dropped, hiding a bar-clearing frame of the same unit.
-        if candidate.by_hand < 3 && candidate.score < conrod_vision::sharpness::KEEPER_MIN_RATING {
+        // A burst whose best frame is still below the configured star floor
+        // has no keeper (0 disables the floor). Proposing the least-bad soft
+        // frame of a bad set is worse than saying nothing: the photographer
+        // asked for a pick only when there is one. A hand star is the
+        // photographer's own word, so it always counts. Such a frame never
+        // enters the fold, or it would win the ranking and be dropped, hiding
+        // a bar-clearing frame of the same unit.
+        if min_stars > 0
+            && candidate.by_hand < 3
+            && conrod_vision::sharpness::stars_for(candidate.score) < min_stars
+        {
             continue;
         }
         if best
@@ -1033,7 +967,14 @@ pub fn pick_keepers(d: &Desktop, job: i64) -> Result<Value> {
     require_job(d, job)?;
     let cfg = settings(d, job)?;
     let task = d.hub.start("Picking keepers", 0);
-    match pick_of_pass(&lock(&d.db), job, &cfg.lanes(), cfg.use_quality_score) {
+    match pick_of_pass(
+        &lock(&d.db),
+        job,
+        &cfg.lanes(),
+        cfg.use_quality_score,
+        cfg.identify_decision,
+        cfg.auto_pick_min_stars,
+    ) {
         Ok(stats) => {
             task.detail(format!(
                 "{} keepers from {} frames across {} passes",
@@ -1287,7 +1228,7 @@ pub fn redetect(d: &Arc<Desktop>, job: i64) -> Result<Value> {
             .unwrap_or(1)
             .clamp(1, 16)
             .min(frames.len());
-        // The detector and face sessions below share the card with the decision model.
+        // The detector session below shares the card with the decision model.
         let _gpu = crate::gpu::stage();
         let mut detectors = Vec::with_capacity(lanes);
         for _ in 0..lanes {
@@ -1297,18 +1238,7 @@ pub fn redetect(d: &Arc<Desktop>, job: i64) -> Result<Value> {
             )?;
             detectors.push(std::sync::Mutex::new(detector));
         }
-        // Faces and expression are extras: a frame with no detection has no
-        // person box to put them in, so a failure here never fails the pass.
-        let faces = low
-            .lanes()
-            .faces
-            .then(|| crate::load_faces_pool(lanes).ok())
-            .flatten();
-        let expression = faces
-            .is_some()
-            .then(|| crate::load_expression_pool(lanes))
-            .flatten();
-        let models: HashMap<_, _> = ["vehicle", "person", "face", "eye"]
+        let models: HashMap<_, _> = ["vehicle", "person"]
             .into_iter()
             .filter_map(|region| crate::load_region_model(region).map(|m| (region.to_string(), m)))
             .collect();
@@ -1336,15 +1266,8 @@ pub fn redetect(d: &Arc<Desktop>, job: i64) -> Result<Value> {
         let first_error = std::sync::Mutex::new(None::<String>);
         std::thread::scope(|scope| {
             for detector in detectors.iter().take(lanes) {
-                let (frames, low, profile, models, faces, expression, quality) = (
-                    &frames,
-                    &low,
-                    profile,
-                    &models,
-                    &faces,
-                    &expression,
-                    &quality,
-                );
+                let (frames, low, profile, models, quality) =
+                    (&frames, &low, profile, &models, &quality);
                 let (next, done, inserted, empty, unread, failed) =
                     (&next, &done, &inserted, &empty, &unread, &failed);
                 let first_error = &first_error;
@@ -1362,8 +1285,6 @@ pub fn redetect(d: &Arc<Desktop>, job: i64) -> Result<Value> {
                         low,
                         profile,
                         models,
-                        faces.as_ref(),
-                        expression.as_ref(),
                         quality.as_ref(),
                         |_| {},
                     ) {
@@ -1470,47 +1391,11 @@ pub fn restore_copies(d: &Arc<Desktop>, job: i64) -> Result<Value> {
     })
 }
 
-/// The action: turn people on or off for an album. On, for a motorsport album
-/// that skipped faces, finds the faces and eyes of the people already stored
-/// as a background operation; off only saves the flag (the rows stay, hidden
-/// by the window).
-pub fn set_include_people(d: &Arc<Desktop>, job: i64, value: bool) -> Result<Value> {
-    let mut cfg = settings(d, job)?;
-    let faces_before = {
-        let mut off = cfg.clone();
-        off.include_people = false;
-        off.lanes().faces
-    };
-    cfg.include_people = value;
-    // Faces are already found at scan time wherever the flag is not needed.
-    let operation = if value && !faces_before {
-        let cfg = cfg.clone();
-        launch(d, job, "Finding people", move |d, stop, task| {
-            if crate::operations::wait_for_cull(d, stop, task) {
-                find_people(d, job, &cfg, stop, task)?;
-            }
-            Ok(())
-        })?["operation"]
-            .clone()
-    } else {
-        Value::Null
-    };
-    let mut patch = Map::new();
-    patch.insert("include_people".into(), json!(value));
-    let mut saved = crate::library::update_job_settings(
-        d,
-        &crate::commands::UpdateJobSettingsArgs { job_id: job, patch },
-    )?;
-    saved["operation"] = operation;
-    Ok(saved)
-}
-
-/// action: switch one detector or reader on or off for an album, or (with
-/// `None`) back to the shoot type's default. Turning faces on after the scan
-/// finds them in the background; turning a detector off hides its boxes from
-/// the rating window and re-rates at once. Turning vehicles, people or
-/// animals on needs the frames looked at again (`needsRescan`), because the
-/// detector never asked for them.
+/// Switch one detector or reader on or off for an album, or (with `None`) back
+/// to the shoot type's default. Turning a detector off hides its boxes from the
+/// rating window and re-rates at once. Turning vehicles, people or animals on
+/// needs the frames looked at again (`needsRescan`), because the detector never
+/// asked for them.
 pub fn set_feature(d: &Arc<Desktop>, job: i64, key: &str, value: Option<bool>) -> Result<Value> {
     let feature = conrod_core::profile::Feature::parse(key)
         .ok_or_else(|| format!("Unknown detector or reader: {key}"))?;
@@ -1527,18 +1412,6 @@ pub fn set_feature(d: &Arc<Desktop>, job: i64, key: &str, value: Option<bool>) -
     ]
     .into_iter()
     .any(|f| now.on(f) && !was.on(f));
-    let operation = if now.faces && !was.faces {
-        let cfg = after.clone();
-        launch(d, job, "Finding people", move |d, stop, task| {
-            if crate::operations::wait_for_cull(d, stop, task) {
-                find_people(d, job, &cfg, stop, task)?;
-            }
-            Ok(())
-        })?["operation"]
-            .clone()
-    } else {
-        Value::Null
-    };
     let mut patch = Map::new();
     patch.insert("overrides".into(), Value::Object(after.overrides.clone()));
     let mut saved = crate::library::update_job_settings(
@@ -1546,89 +1419,11 @@ pub fn set_feature(d: &Arc<Desktop>, job: i64, key: &str, value: Option<bool>) -
         &crate::commands::UpdateJobSettingsArgs { job_id: job, patch },
     )?;
     // The frame ratings were made under the old lanes: re-rate and re-pick.
-    if operation.is_null() {
-        rerate(d, job, &after)?;
-    }
-    saved["operation"] = operation;
+    rerate(d, job, &after)?;
+    saved["operation"] = Value::Null;
     saved["needsRescan"] = json!(needs_rescan);
     saved["lanes"] = now.summary();
     Ok(saved)
-}
-
-/// Faces and eyes for every stored person of an album whose frame has none
-/// yet; vehicles are neither re-detected nor touched. Then the frames are
-/// re-rated by their main subject and the faces prepared for naming.
-fn find_people(
-    d: &Desktop,
-    job: i64,
-    cfg: &Settings,
-    stop: &AtomicBool,
-    task: &Task,
-) -> Result<()> {
-    let people = rows(
-        &lock(&d.reader),
-        "SELECT d.image_id, i.path, d.x1, d.y1, d.x2, d.y2 FROM detections d JOIN images i ON i.id=d.image_id WHERE i.job_id=? AND COALESCE(i.rejected,0)=0 AND COALESCE(i.copy_of,0)=0 AND d.region_type='person' AND NOT EXISTS (SELECT 1 FROM detections f WHERE f.image_id=i.id AND f.region_type IN ('face','eye')) ORDER BY i.id, d.id",
-        [job],
-    )?;
-    let mut frames: BTreeMap<i64, (String, Vec<[f64; 4]>)> = BTreeMap::new();
-    for r in &people {
-        let c = |k: &str| r[k].as_f64().unwrap_or_default();
-        frames
-            .entry(r["image_id"].as_i64().unwrap_or_default())
-            .or_insert_with(|| {
-                (
-                    r["path"].as_str().unwrap_or_default().to_owned(),
-                    Vec::new(),
-                )
-            })
-            .1
-            .push([c("x1"), c("y1"), c("x2"), c("y2")]);
-    }
-    if !frames.is_empty() {
-        crate::setup::ensure(&d.hub, stop, crate::setup::FACES)?;
-        let detector = crate::load_faces_pool(1)?;
-        let expression = crate::load_expression_pool(1);
-        let region_models: HashMap<String, _> = ["face", "eye"]
-            .into_iter()
-            .filter_map(|r| crate::load_region_model(r).map(|m| (r.to_string(), m)))
-            .collect();
-        let total = frames.len() as u64;
-        for (n, (image, (path, boxes))) in frames.iter().enumerate() {
-            if stop.load(Ordering::Relaxed) {
-                return Ok(());
-            }
-            task.detail(format!("Looking for faces in {path}"));
-            let raw = conrod_io::raw::read(std::path::Path::new(path))?;
-            let rgb = Rgb::decode_jpeg(&raw.preview, 1)?.orient(raw.orientation);
-            let grey = rgb.to_gray();
-            let strictness = cfg.effective_blur();
-            let found = crate::face_subjects(
-                &rgb,
-                &grey,
-                boxes.iter().copied(),
-                &detector,
-                expression.as_ref(),
-                cfg,
-                &strictness,
-                &region_models,
-                &|_| {},
-            )?;
-            let db = lock(&d.db);
-            let tx = db.unchecked_transaction().map_err(err)?;
-            for s in &found.subjects {
-                crate::desktop::insert_subject(&tx, *image, s)?;
-            }
-            tx.commit().map_err(err)?;
-            task.progress(n as u64 + 1, total);
-        }
-    }
-    rerate(d, job, cfg)?;
-    let faces = embed_faces_missing(d, job, stop, task)?;
-    task.detail(format!(
-        "Found faces in {} frames; {faces} ready for naming",
-        frames.len()
-    ));
-    Ok(())
 }
 
 /// Every frame's rating again from its stored subjects, and the keepers. The
@@ -1636,7 +1431,14 @@ fn find_people(
 /// frames), not a private copy of it.
 fn rerate(d: &Desktop, job: i64, cfg: &Settings) -> Result<()> {
     crate::rescore::rate_frames(d, job, cfg)?;
-    pick_of_pass(&lock(&d.db), job, &cfg.lanes(), cfg.use_quality_score)?;
+    pick_of_pass(
+        &lock(&d.db),
+        job,
+        &cfg.lanes(),
+        cfg.use_quality_score,
+        cfg.identify_decision,
+        cfg.auto_pick_min_stars,
+    )?;
     Ok(())
 }
 /// Give every stored vehicle crop an embedding, for albums identified before
@@ -1769,190 +1571,6 @@ pub(crate) fn near_duplicates(d: &Desktop, job: i64, stop: &AtomicBool) -> Resul
     }
     tx.commit().map_err(err)?;
     Ok(stacks.len())
-}
-
-/// Identity vectors for detected faces: SFace on the face re-found in its
-/// stored box and aligned by its landmarks. A face is (re)embedded when it has
-/// no SFace vector yet, which is how the older DINOv2 face vectors (384 long,
-/// not 128) are replaced. Without SFace it falls back to DINOv2 for faces that
-/// have nothing at all. Matches are suggestions; a human click applies a name.
-pub(crate) fn embed_faces_missing(
-    d: &Desktop,
-    job: i64,
-    stop: &AtomicBool,
-    task: &Task,
-) -> Result<usize> {
-    let todo: Vec<Value> = rows(
-        &lock(&d.reader),
-        &format!("SELECT d.id,d.x1,d.y1,d.x2,d.y2,i.path,d.embedding FROM detections d JOIN images i ON i.id=d.image_id WHERE i.job_id=? AND {ML_ELIGIBLE} AND COALESCE(d.region_type,'')='face' AND COALESCE(i.copy_of,0)=0 ORDER BY i.id,d.id"),
-        [job],
-    )?
-    .into_iter()
-    .filter(|r| match r["embedding"].as_str().unwrap_or_default() {
-        "" => true,
-        text => similarity::unpack(text).is_some_and(|v| v.len() != IDENTITY_DIM),
-    })
-    .collect();
-    if todo.is_empty() {
-        cluster_people(d, job)?;
-        return Ok(0);
-    }
-    // Optional: `ensure` reports a failed SFace install and carries on.
-    crate::setup::ensure(&d.hub, stop, &[models::FACE_ID])?;
-    let _gpu = crate::gpu::stage();
-    let mut identity = models::find(models::FACE_ID)
-        .and_then(|model| FaceEmbedder::load(&model).ok())
-        .zip(crate::load_faces().ok());
-    let (todo, mut dino) = if identity.is_some() {
-        (todo, None)
-    } else {
-        let bare: Vec<Value> = todo
-            .into_iter()
-            .filter(|r| r["embedding"].as_str().is_none_or(str::is_empty))
-            .collect();
-        if bare.is_empty() {
-            return Ok(0);
-        }
-        crate::setup::ensure(&d.hub, stop, crate::setup::SIMILARITY)?;
-        let model = models::expected(models::SIMILARITY);
-        (bare, Some(similarity::Embedder::load(&model, Device::Cpu)?))
-    };
-    let mut current: Option<(String, Rgb)> = None;
-    let mut found = Vec::new();
-    for (index, row) in todo.iter().enumerate() {
-        if stop.load(Ordering::Relaxed) {
-            break;
-        }
-        if !ml_eligible(d, row["id"].as_i64().ok_or("Invalid detection")?)? {
-            continue;
-        }
-        let Some(path) = row["path"].as_str() else {
-            continue;
-        };
-        task.detail(format!(
-            "Matching face in {}",
-            std::path::Path::new(path)
-                .file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-        ));
-        if current.as_ref().is_none_or(|(loaded, _)| loaded != path) {
-            let raw = conrod_io::raw::read(std::path::Path::new(path))?;
-            current = Some((
-                path.to_owned(),
-                Rgb::decode_jpeg(&raw.preview, 1)?.orient(raw.orientation),
-            ));
-        }
-        let image = &current.as_ref().unwrap().1;
-        let coords = ["x1", "y1", "x2", "y2"]
-            .map(|key| row[key].as_f64().unwrap_or_default().max(0.0) as usize);
-        let [x1, y1, x2, y2] = coords;
-        if x2 <= x1 || y2 <= y1 {
-            continue;
-        }
-        let crop = image.crop(x1, y1, x2.min(image.width), y2.min(image.height));
-        let id = row["id"].as_i64().unwrap_or_default();
-        let crop_path = d.root.join(format!("cache/native/face-{id}.jpg"));
-        crate::desktop::save_jpeg(&crop, &crop_path)?;
-        let vector = match (&mut identity, &mut dino) {
-            (Some((sface, yunet)), _) => {
-                // The landmarks are not stored: find the face again in its box
-                // with a margin, which YuNet needs to see a whole head.
-                let (pw, ph) = ((x2 - x1) / 3, (y2 - y1) / 3);
-                let (ox, oy) = (x1.saturating_sub(pw), y1.saturating_sub(ph));
-                let area = image.crop(ox, oy, x2 + pw, y2 + ph);
-                let Some(face) = yunet.detect(&area)?.into_iter().next() else {
-                    continue;
-                };
-                sface.embed(&area, &face)?
-            }
-            (None, Some(dino)) => dino.embed(&crop)?,
-            (None, None) => continue,
-        };
-        found.push((
-            id,
-            similarity::pack(&vector),
-            crop_path.to_string_lossy().into_owned(),
-        ));
-        task.progress((index + 1) as u64, todo.len() as u64);
-    }
-    {
-        let db = lock(&d.db);
-        let tx = db.unchecked_transaction().map_err(err)?;
-        for (id, packed, crop_path) in &found {
-            tx.execute(
-                "UPDATE detections SET embedding=?,crop_path=? WHERE id=?",
-                params![packed, crop_path, id],
-            )
-            .map_err(err)?;
-        }
-        tx.commit().map_err(err)?;
-    }
-    cluster_people(d, job)?;
-    Ok(found.len())
-}
-
-/// Sort an album's faces into people: each face joins the person whose mean
-/// it is nearest, if at least [`SAME_PERSON`], else starts a new one. The
-/// person is stored as the face's `group_key` (its first face's id) and
-/// `group_size`. Faces without an SFace vector are left out.
-///
-/// ponytail: greedy single pass, O(faces x people); agglomerative clustering
-/// if order effects show up on big albums.
-fn cluster_people(d: &Desktop, job: i64) -> Result<()> {
-    let faces: Vec<(i64, Vec<f32>)> = rows(
-        &lock(&d.reader),
-        "SELECT d.id,d.embedding FROM detections d JOIN images i ON i.id=d.image_id WHERE i.job_id=? AND COALESCE(d.region_type,'')='face' AND COALESCE(d.rejected,0)=0 AND COALESCE(i.copy_of,0)=0 ORDER BY i.id,d.id",
-        [job],
-    )?
-    .into_iter()
-    .filter_map(|r| {
-        let v = similarity::unpack(r["embedding"].as_str()?)?;
-        (v.len() == IDENTITY_DIM).then(|| (r["id"].as_i64().unwrap_or_default(), v))
-    })
-    .collect();
-    let people = group_faces(&faces);
-    let db = lock(&d.db);
-    let tx = db.unchecked_transaction().map_err(err)?;
-    tx.execute(
-        "UPDATE detections SET group_key=NULL,group_size=NULL WHERE region_type='face' AND image_id IN (SELECT id FROM images WHERE job_id=?)",
-        [job],
-    )
-    .map_err(err)?;
-    for members in &people {
-        for id in members {
-            tx.execute(
-                "UPDATE detections SET group_key=?,group_size=? WHERE id=?",
-                params![members[0], members.len() as i64, id],
-            )
-            .map_err(err)?;
-        }
-    }
-    tx.commit().map_err(err)?;
-    Ok(())
-}
-
-/// The people among `(id, unit vector)` faces, each a list of face ids.
-fn group_faces(faces: &[(i64, Vec<f32>)]) -> Vec<Vec<i64>> {
-    let mut people: Vec<(Vec<f32>, Vec<i64>)> = Vec::new();
-    for (id, v) in faces {
-        let best = people
-            .iter_mut()
-            .map(|(sum, ids)| {
-                let norm = sum.iter().map(|x| x * x).sum::<f32>().sqrt().max(1e-6);
-                (similarity::nearness(sum, v) / norm, sum, ids)
-            })
-            .filter(|(near, ..)| *near >= SAME_PERSON)
-            .max_by(|a, b| a.0.total_cmp(&b.0));
-        match best {
-            Some((_, sum, ids)) => {
-                sum.iter_mut().zip(v).for_each(|(s, x)| *s += x);
-                ids.push(*id);
-            }
-            None => people.push((v.clone(), vec![*id])),
-        }
-    }
-    people.into_iter().map(|(_, ids)| ids).collect()
 }
 
 /// The group's own answer if it has one, else what this frame's reader said.
@@ -2129,7 +1747,14 @@ pub fn consolidate(d: &Desktop, job: i64, task: &Task) -> Result<(usize, usize)>
         .map_err(err)?;
     }
     tx.commit().map_err(err)?;
-    pick_of_pass(&db, job, &cfg.lanes(), cfg.use_quality_score)?;
+    pick_of_pass(
+        &db,
+        job,
+        &cfg.lanes(),
+        cfg.use_quality_score,
+        cfg.identify_decision,
+        cfg.auto_pick_min_stars,
+    )?;
     Ok((members.len(), looks.len()))
 }
 
@@ -2335,13 +1960,10 @@ mod tests {
             moment: 0,
             peak: false,
             framing: None,
-            eyes: None,
-            smile: None,
             buck: None,
             tile: None,
             soft: 1,
             taken: None,
-            small: false,
             centre: None,
         }
     }
@@ -2350,8 +1972,6 @@ mod tests {
         Ranking {
             quality: true,
             framing: true,
-            eyes: true,
-            smile: true,
             buck: true,
             moments: false,
         }
@@ -2403,6 +2023,70 @@ mod tests {
                 ..plain(2)
             }
             .key(&off)
+        );
+    }
+
+    #[test]
+    fn a_decider_off_album_ranks_no_stored_peak_or_moment() {
+        let lanes = conrod_core::profile::Lanes::resolve(
+            conrod_core::profile::ShootPreset::Motorsport,
+            &conrod_core::profile::Overrides::default(),
+        );
+        assert!(lanes.moments_rank);
+        // On: moments and peaks rank.
+        assert!(moments_rank(&lanes, true));
+        // The Decider off for the album: an old peak or moment must not
+        // rescue a frame, so the burst falls back to sharpness.
+        assert!(!moments_rank(&lanes, false));
+        let off = Ranking {
+            moments: false,
+            ..everything()
+        };
+        let peak = Candidate {
+            peak: true,
+            ..plain(2)
+        };
+        assert!(!peak.beats(&plain(1), &off));
+    }
+
+    #[test]
+    fn a_stored_burst_peak_picks_the_keeper_only_while_the_decision_stage_is_on() {
+        let lib = Lib::new("pick-peak-decider");
+        let (first, second) = (lib.frame("1.jpg", Some(1)), lib.frame("2.jpg", Some(1)));
+        let early = lib.detection(first, "vehicle", 0.90);
+        let late = lib.detection(second, "vehicle", 0.90);
+        for det in [early, late] {
+            lib.sql("UPDATE detections SET sharpness=0.90 WHERE id=?", [det]);
+        }
+        // The Decider once judged this burst and named the later frame its peak.
+        lib.sql(
+            "UPDATE images SET moments=? WHERE id=?",
+            rusqlite::params![
+                json!({"backend": "decider", "readings": [], "strength": 0.9, "peak": 0.95})
+                    .to_string(),
+                second
+            ],
+        );
+        let picks_now = || -> Vec<i64> {
+            lib.run("pick_keepers", json!({"jobId": lib.job})).unwrap();
+            picks(&lib)
+        };
+        assert_eq!(
+            picks_now(),
+            vec![late],
+            "the stored peak ranks while the stage is on"
+        );
+        // Switch the Decider off for the album: the old peak no longer
+        // rescues a frame, and the equal pair falls back to the earlier one.
+        lib.run(
+            "update_job_settings",
+            json!({"jobId": lib.job, "patch": {"identify_decision": false}}),
+        )
+        .unwrap();
+        assert_eq!(
+            picks_now(),
+            vec![early],
+            "the stored peak is ignored with the stage off"
         );
     }
 
@@ -2564,7 +2248,7 @@ mod tests {
         // Detecting off: nothing to rank on; another preset's tag lifts nothing.
         let mut o = Overrides::default();
         o.set(Feature::MomentsDetect, Some(false));
-        let off = Lanes::resolve(ShootPreset::Wedding, false, &o);
+        let off = Lanes::resolve(ShootPreset::Wedding, &o);
         assert_eq!(moment_signal(Some(sure), &off), (0, false));
         assert_eq!(
             moment_signal(Some(sure), &Lanes::defaults(ShootPreset::MotorsportTrack)),
@@ -2621,8 +2305,6 @@ mod tests {
             },
             Candidate {
                 framing: Some(0.90),
-                eyes: Some(0.90),
-                smile: Some(0.90),
                 ..plain(4)
             },
             Candidate {
@@ -2690,29 +2372,6 @@ mod tests {
     }
 
     #[test]
-    fn within_the_rating_band_the_more_open_eyes_win() {
-        let r = everything();
-        let open = Candidate {
-            eyes: Some(0.70),
-            ..plain(2)
-        };
-        let narrow_eyed = Candidate {
-            eyes: Some(0.30),
-            ..plain(1)
-        };
-        assert!(
-            open.beats(&narrow_eyed, &r) && !narrow_eyed.beats(&open, &r),
-            "the more open eyes win a same-size, same-rating frame"
-        );
-        // A missing measurement is not evidence of open eyes: it ranks below a
-        // measured low value, and equal to another missing one.
-        let unmeasured = plain(3);
-        assert!(narrow_eyed.beats(&unmeasured, &r));
-        assert!(!unmeasured.beats(&narrow_eyed, &r));
-        assert!(!plain(4).beats(&unmeasured, &r), "two unknowns tie");
-    }
-
-    #[test]
     fn a_rating_clearly_above_the_band_beats_a_bigger_subject() {
         let lib = Lib::new("pick-sharp");
         let (f1, f2) = (lib.frame("1.jpg", Some(1)), lib.frame("2.jpg", Some(1)));
@@ -2740,8 +2399,12 @@ mod tests {
             lib.detection(f2, "vehicle", 0.86),
             lib.detection(f2, "vehicle", 0.90),
         );
-        // A face in the frame does not compete with the cars under Motorsport.
-        let face = lib.detection(f1, "face", 0.99);
+        // A person in the frame does not compete with the cars under Motorsport.
+        let person = lib.detection(f1, "person", 0.99);
+        lib.sql(
+            "UPDATE detections SET x1=100,y1=100,x2=200,y2=200 WHERE id=?",
+            [person],
+        );
         for (det, group) in [(car_a1, 1), (car_a2, 1), (car_b1, 2), (car_b2, 2)] {
             lib.sql(
                 "UPDATE detections SET group_key=? WHERE id=?",
@@ -2750,7 +2413,7 @@ mod tests {
         }
         lib.run("pick_keepers", json!({"jobId": lib.job})).unwrap();
         assert_eq!(picks(&lib), vec![car_a1, car_b2]);
-        assert!(!picks(&lib).contains(&face));
+        assert!(!picks(&lib).contains(&person));
     }
 
     fn look(lib: &Lib, det: i64, vector: [f32; 3]) {
@@ -2993,61 +2656,13 @@ mod tests {
     }
 
     #[test]
-    fn including_people_saves_the_flag_and_rates_a_frame_by_its_main_subject() {
-        let lib = Lib::new("people");
-        let frame = lib.frame("1.jpg", Some(1));
-        let car = lib.detection(frame, "vehicle", 0.9);
-        let person = lib.detection(frame, "person", 0.5);
-        let face = lib.detection(frame, "face", 0.85);
-        // Already prepared for naming, so no model or photo is needed.
-        lib.sql("UPDATE detections SET embedding='x' WHERE id=?", [face]);
-        // The person fills more of the frame than the car.
-        lib.sql("UPDATE detections SET x2=1500 WHERE id=?", [car]);
-        let include = |value: bool| {
-            let out = lib
-                .run(
-                    "set_include_people",
-                    json!({"jobId": lib.job, "value": value}),
-                )
-                .unwrap();
-            lib.wait_idle();
-            out
-        };
-
-        let on = include(true);
-        assert_eq!(on["settings"]["include_people"], true);
-        assert!(on["operation"]
-            .as_str()
-            .unwrap()
-            .starts_with("Finding people"));
-        assert_eq!(lib.task("Finding people")["state"], "done");
-        assert!(settings(lib.d(), lib.job).unwrap().include_people);
-        let jobs = lib.run("jobs", json!({})).unwrap();
-        assert_eq!(jobs[0]["include_people"], true);
-        assert_eq!(jobs[0]["scan_profile"], "motorsport");
-        let rating: f64 = lib.one("SELECT rating FROM images WHERE id=?", [frame]);
-        assert_eq!(rating, 0.85, "a person as main subject: the face decides");
-        assert_eq!(picks(&lib).len(), 1);
-
-        // The car as main subject: the vehicle decides again.
-        lib.sql("UPDATE detections SET x2=5000 WHERE id=?", [car]);
-        lib.run("pick_keepers", json!({"jobId": lib.job})).unwrap();
-        assert_eq!(picks(&lib), vec![car]);
-
-        let off = include(false);
-        assert_eq!(off["settings"]["include_people"], false);
-        assert!(off["operation"].is_null(), "turning off launches nothing");
-        assert!(!settings(lib.d(), lib.job).unwrap().include_people);
-        let kept: i64 = lib.one("SELECT count(*) FROM detections WHERE id=?", [person]);
-        assert_eq!(kept, 1, "people are hidden, not deleted");
-        assert!(lib
-            .run("set_include_people", json!({"jobId": 4242, "value": true}))
-            .is_err());
-    }
-
-    #[test]
     fn a_feature_switch_is_saved_and_the_frame_is_rated_without_the_switched_off_kind() {
         let lib = Lib::new("feature");
+        // Portraits are off by default; the override brings its policy back
+        // for this test of the people switch.
+        crate::lock(&lib.d().settings)
+            .preset_overrides
+            .insert("portrait".into(), true);
         lib.run(
             "update_job_settings",
             json!({"jobId": lib.job, "patch": {"scan_profile": "portrait"}}),
@@ -3055,8 +2670,10 @@ mod tests {
         .unwrap();
         let frame = lib.frame("1.jpg", Some(1));
         let person = lib.detection(frame, "person", 0.7);
-        let face = lib.detection(frame, "face", 0.95);
-        lib.sql("UPDATE detections SET embedding='x' WHERE id=?", [face]);
+        lib.sql(
+            "UPDATE images SET sharpness=0.4,rating=0.4 WHERE id=?",
+            [frame],
+        );
         let rate = || -> f64 { lib.one("SELECT rating FROM images WHERE id=?", [frame]) };
         let set = |feature: &str, value: Value| {
             let out = lib
@@ -3069,36 +2686,39 @@ mod tests {
             out
         };
 
-        // Portrait defaults: the face decides.
-        let same = set("faces", json!(true));
-        assert!(same["operation"].is_null(), "faces were already on");
-        assert_eq!(rate(), 0.95);
-        assert_eq!(same["settings"]["overrides"]["faces"], true);
+        // Portrait defaults: the person decides.
+        let same = set("people", json!(true));
+        assert!(same["operation"].is_null(), "people were already on");
+        assert_eq!(rate(), 0.7);
+        assert_eq!(same["settings"]["overrides"]["people"], true);
 
-        // Faces off: no face pass, no stale face score; the person decides.
-        let off = set("faces", json!(false));
-        assert_eq!(off["lanes"]["detects"][2]["on"], false);
-        assert_eq!(off["lanes"]["detects"][2]["overridden"], true);
-        assert!(!settings(lib.d(), lib.job).unwrap().lanes().faces);
+        // People off: the person is hidden from the rating; the frame rates
+        // on its own sharpness.
+        let off = set("people", json!(false));
+        assert_eq!(off["lanes"]["detects"][1]["on"], false);
+        assert_eq!(off["lanes"]["detects"][1]["overridden"], true);
+        assert!(!settings(lib.d(), lib.job).unwrap().lanes().people);
         assert_eq!(
             rate(),
-            0.7,
-            "the face is hidden, the person rates the frame"
+            0.4,
+            "the person is hidden, the whole frame rates the frame"
         );
-        let kept: i64 = lib.one("SELECT count(*) FROM detections WHERE id=?", [face]);
+        let kept: i64 = lib.one("SELECT count(*) FROM detections WHERE id=?", [person]);
         assert_eq!(kept, 1, "hidden, not deleted");
 
         // Everything off falls back to the whole frame, without a crash.
-        set("people", json!(false));
+        set("vehicles", json!(false));
         set("animals", json!(false));
         let _ = rate();
 
         // Back to the preset's default.
-        let back = set("faces", Value::Null);
-        assert!(back["settings"]["overrides"].get("faces").is_none());
-        assert!(settings(lib.d(), lib.job).unwrap().lanes().faces);
-        assert_eq!(back["needsRescan"], false);
-        let _ = person;
+        let back = set("people", Value::Null);
+        assert!(back["settings"]["overrides"].get("people").is_none());
+        assert!(settings(lib.d(), lib.job).unwrap().lanes().people);
+        assert_eq!(
+            back["needsRescan"], true,
+            "re-enabling people needs the frames looked at again"
+        );
 
         // Turning a detector the scan never asked for on needs a rescan.
         let on = set("vehicles", json!(true));
@@ -3113,7 +2733,7 @@ mod tests {
         assert!(lib
             .run(
                 "set_feature",
-                json!({"jobId": 4242, "feature": "faces", "value": true})
+                json!({"jobId": 4242, "feature": "people", "value": true})
             )
             .is_err());
     }
@@ -3277,10 +2897,10 @@ mod tests {
         );
         // Nothing in the second pass can be kept: both are soft, and the hand
         // star is the only thing that can save one -- here it is absent.
-        let closed = lib.detection(f3, "vehicle", 0.66);
+        let culled = lib.detection(f3, "vehicle", 0.66);
         lib.sql(
-            "UPDATE detections SET cull_reason='eyes closed' WHERE id=?",
-            [closed],
+            "UPDATE detections SET cull_reason='too blurred' WHERE id=?",
+            [culled],
         );
         let starred = lib.detection(f4, "vehicle", 0.66);
         lib.sql("UPDATE detections SET stars=1 WHERE id=?", [starred]);
@@ -3352,82 +2972,6 @@ mod tests {
                 "{preset}"
             );
         }
-    }
-
-    #[test]
-    fn a_portrait_keeps_the_frame_whose_eyes_are_open_and_sharper() {
-        let lib = Lib::new("pick-eyes");
-        let (f1, f2) = (lib.frame("1.jpg", Some(1)), lib.frame("2.jpg", Some(1)));
-        let blink = lib.detection(f1, "eye", 0.98);
-        let shut = lib.detection(f1, "face", 0.90);
-        let open = lib.detection(f2, "eye", 0.94);
-        lib.sql(
-            "UPDATE detections SET cull_reason='eyes closed', x1=800, y1=800, x2=3200, y2=2400 WHERE id=?",
-            [shut],
-        );
-        // The frames' own ratings, as a portrait scan stores them (the softer
-        // eye of the face).
-        lib.sql("UPDATE images SET rating=0.98 WHERE id=?", [f1]);
-        lib.sql("UPDATE images SET rating=0.94 WHERE id=?", [f2]);
-        lib.sql(
-            "UPDATE jobs SET settings_json=? WHERE id=?",
-            params![json!({"scan_profile": "portrait"}).to_string(), lib.job],
-        );
-        lib.run("pick_keepers", json!({"jobId": lib.job})).unwrap();
-        assert_eq!(
-            picks(&lib),
-            vec![open],
-            "a shut eye never wins a pass, however sharp its lid"
-        );
-        // Both open: the sharper portrait wins although the other's box is
-        // larger and the two sit inside the coarse vehicle band.
-        lib.sql("UPDATE detections SET cull_reason='' WHERE id=?", [shut]);
-        lib.sql("UPDATE detections SET x2=5000, y2=4000 WHERE id=?", [open]);
-        lib.run("pick_keepers", json!({"jobId": lib.job})).unwrap();
-        assert_eq!(
-            picks(&lib),
-            vec![blink],
-            "a rating gap the vehicle band would swallow still decides a face"
-        );
-    }
-
-    #[test]
-    fn faces_of_one_person_share_a_group_and_older_vectors_are_left_out() {
-        let lib = Lib::new("people-sface");
-        let toward = |i: usize, j: usize, lean: f32| {
-            let mut v = vec![0f32; IDENTITY_DIM];
-            v[i] = 1.0;
-            v[j] += lean;
-            let n = v.iter().map(|x| x * x).sum::<f32>().sqrt();
-            v.into_iter().map(|x| x / n).collect::<Vec<_>>()
-        };
-        let frame = lib.frame("a.cr3", Some(1));
-        let face = |v: &[f32]| {
-            let id = lib.detection(frame, "face", 0.9);
-            lib.sql(
-                "UPDATE detections SET embedding=? WHERE id=?",
-                params![similarity::pack(v), id],
-            );
-            id
-        };
-        let alex = face(&toward(0, 1, 0.0));
-        let alex_again = face(&toward(0, 1, 0.5));
-        let sam = face(&toward(5, 6, 0.0));
-        let dino = face(&[0.5; 384]);
-        cluster_people(lib.d(), lib.job).unwrap();
-        let key = |id: i64| -> Option<i64> {
-            lib.one("SELECT group_key FROM detections WHERE id=?", [id])
-        };
-        assert_eq!(key(alex), Some(alex));
-        assert_eq!(key(alex_again), Some(alex));
-        assert_eq!(key(sam), Some(sam));
-        assert_eq!(key(dino), None, "a DINOv2 vector waits to be re-embedded");
-        let size: i64 = lib.one("SELECT group_size FROM detections WHERE id=?", [alex_again]);
-        assert_eq!(size, 2);
-        // Shut eyes: every judged eye below one half, and at least one judged.
-        assert!(crate::eyes_closed([Some(0.1), None]));
-        assert!(!crate::eyes_closed([Some(0.1), Some(0.9)]));
-        assert!(!crate::eyes_closed([None, None]));
     }
 
     #[test]
@@ -4371,5 +3915,31 @@ mod tests {
             "groups of frames whose moment changed were taken back"
         );
         let _ = frames;
+    }
+
+    #[test]
+    fn auto_pick_min_stars_controls_the_burst_winner_floor() {
+        let lib = Lib::new("auto-pick-min-stars");
+        let lanes = Settings::default().lanes();
+        let (f1, f2) = (lib.frame("1.jpg", Some(1)), lib.frame("2.jpg", Some(1)));
+        let (g1, g2) = (lib.frame("3.jpg", Some(2)), lib.frame("4.jpg", Some(2)));
+        // Burst 1: best frame is 3 stars (0.75).
+        let three_star = lib.detection(f1, "vehicle", 0.75);
+        let _soft_a = lib.detection(f2, "vehicle", 0.66);
+        // Burst 2: best frame is 2 stars (0.66).
+        let two_star = lib.detection(g1, "vehicle", 0.66);
+        let _soft_b = lib.detection(g2, "vehicle", 0.62);
+
+        // Floor 4: skips the 3-star winner (and the 2-star winner).
+        pick_of_pass(&lib.db(), lib.job, &lanes, false, true, 4).unwrap();
+        assert_eq!(picks(&lib), Vec::<i64>::new());
+
+        // Floor 3 (default): picks the 3-star winner, skips the 2-star burst.
+        pick_of_pass(&lib.db(), lib.job, &lanes, false, true, 3).unwrap();
+        assert_eq!(picks(&lib), vec![three_star]);
+
+        // Floor 0 (any): picks both the 3-star and 2-star winners.
+        pick_of_pass(&lib.db(), lib.job, &lanes, false, true, 0).unwrap();
+        assert_eq!(picks(&lib), vec![three_star, two_star]);
     }
 }

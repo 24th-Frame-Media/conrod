@@ -1,0 +1,479 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Adapted from greycard crates/greycard-slint/ui/panel/grid.slint @0f3e037
+
+// The burst stack grid and its expanded drawer (L32).
+//
+// A stack is a layered cover with its count, its keeper and the engine's
+// suggestion; a burst of one is that frame itself, drawn with the grid's
+// ThumbCell. The open stack's drawer sits under its row, in shooting order, and
+// the rows below make room for it.
+//
+// The arithmetic is conrod_view::stacks (layout, rows in view, scroll-to),
+// answered by src/screens/stacks_ctl.rs: this file draws what it is given.
+
+import { Theme } from "../theme.slint";
+import { Button, ButtonKind, Diag, IconButton, ScrollBand } from "../controls.slint";
+import { Thumb, ThumbCell } from "thumb-cell.slint";
+import { BurstFilmstrip, FilmFrame } from "filmstrip.slint";
+
+/// One card of the stack grid, as the controller lays it out.
+export struct StackCardData {
+    key: string,
+    /// The stack's place in the whole list.
+    index: int,
+    x: length,
+    y: length,
+    width: length,
+    height: length,
+    /// The lead frame's id and cell data: picture, stars, decisions, chips.
+    lead-id: int,
+    thumb: Thumb,
+    /// The card's words: the vehicle (or the file's name) and the photos line.
+    title: string,
+    subtitle: string,
+    /// A burst of one over the whole album: the frame itself.
+    singleton: bool,
+    /// Frames the filter shows, and the album-wide count.
+    count: int,
+    total: int,
+    /// Frames the engine or a hand has culled.
+    culled: int,
+    /// Best stars among the live frames (the drawer's badge too).
+    best: int,
+    /// "No 4-star pick" while the best is under four.
+    low-stars: string,
+    /// "Culled 2/5", empty when none or all are.
+    culled-text: string,
+    /// "5" or "3/5": the count badge's words.
+    count-text: string,
+    /// The engine's unaccepted pick: the green pill.
+    suggested: bool,
+    /// How many frames the suggestion beat.
+    suggestion: int,
+    /// Every frame too soft to propose a keeper.
+    soft: bool,
+    soft-best: int,
+    /// A keeper exists, and whether a hand picked it.
+    keeper: bool,
+    keeper-picked: bool,
+    /// "", "kept", "culled" or "mixed": the cover's edge.
+    tone: string,
+    /// The singleton's own state: "", "rejected" or "culled".
+    state: string,
+    selected: bool,
+    open: bool,
+    flash: bool,
+}
+
+/// What the stack grid draws and what its keys, pointer and band come to.
+/// Rust fills it (src/screens/stacks_ctl.rs); the defaults keep the page whole
+/// for a test that builds the window without it.
+export global StacksState {
+    /// The cards of the window: the rows on screen and a margin.
+    in-out property <[StackCardData]> cards;
+    /// Every stack.
+    in-out property <int> count: 0;
+    in-out property <int> columns: 4;
+    in-out property <length> card-width: 200px;
+    in-out property <length> card-height: 160px;
+    /// The room above every card's picture for a burst's paper edges.
+    in-out property <length> reserve: 10px;
+    in-out property <length> scroll: 0px;
+    in-out property <length> max-scroll: 0px;
+    /// The whole grid's height.
+    in-out property <length> content-height: 0px;
+    in-out property <length> viewport-width: 1000px;
+    in-out property <length> viewport-height: 800px;
+    in-out property <bool> bar-awake: false;
+
+    /// A stack is open, on screen or scrolled off it.
+    in-out property <bool> open: false;
+    // The open stack's drawer and cover card geometry.
+    in-out property <bool> expanded-shown: false;
+    in-out property <length> expanded-top: 0px;
+    in-out property <length> expanded-card-x: 0px;
+    in-out property <length> expanded-card-w: 0px;
+    in-out property <length> expanded-card-bottom: 0px;
+    in-out property <length> expanded-height: 240px;
+    /// The drawer's head: the car (or the file's name), and how many of its
+    /// photos are kept, rejected and still to decide.
+    in-out property <string> drawer-title: "";
+    in-out property <string> drawer-note: "";
+    in-out property <[FilmFrame]> strip;
+    in-out property <[string]> strip-notes;
+    in-out property <int> strip-selected: 0;
+    in-out property <length> strip-item-width: 190px;
+
+    /// A card was clicked: its stack index.
+    callback card-toggled(int);
+    /// A card was double-clicked: its lead frame's id.
+    callback card-opened(int);
+    /// The frame the grid is on: its id, -1 for none.
+    in-out property <int> selected-id: -1;
+    /// The grid moved to another frame: its id.
+    callback selected-changed(int);
+    /// The singleton's keep/cull pill: frame id and keep.
+    callback decided(int, bool);
+    /// The suggested keeper: frame id.
+    callback picked(int);
+    /// A strip frame was clicked / double-clicked.
+    callback frame-selected(int);
+    callback frame-opened(int);
+    /// The strip's decision pill: frame id and keep.
+    callback strip-decided(int, bool);
+    /// Keep this and cull the rest (true), or cull the stack (false).
+    callback stack-action(bool);
+    /// Left/right: the card, or the open burst's frame, before or after, and
+    /// whether the key repeats.
+    callback step(int, bool);
+    /// Up/down: the row above or below.
+    callback row-step(int);
+    /// Tab: the previous/next burst.
+    callback burst-step(int);
+    /// Home/End: the first card or the last, or frame of the open burst.
+    callback jump(bool);
+    /// Page Up/Down.
+    callback page(int);
+    /// Enter: expand the closed stack, or open the frame.
+    callback enter();
+    /// Escape: close the drawer.
+    callback escape();
+    /// P / X on the selected frame.
+    callback mark(bool);
+    /// A key the stacks do not own, forwarded to the window's root hotkeys:
+    /// after a click took the keys into the stacks, the root verbs (stars,
+    /// undo, `?`, F8) still answer.
+    callback forward-key(string, bool, bool, bool, bool);
+
+    callback scrolled(length);
+    callback wheel-scroll(length);
+    callback resized(length, length);
+
+    /// The scroll band's arithmetic, from conrod_view::grid.
+    pure callback bar-length(length, length) -> length;
+    pure callback bar-offset(length, length, length) -> length;
+    pure callback bar-drag(length, length, length, length) -> length;
+}
+
+// One card of the grid: the grid's own ThumbCell, a burst with its paper
+// edges and dots, or a lone frame flat. Every card keeps `reserve` above its
+// picture for those edges, so a row of singles and bursts lines up.
+component StackCard inherits Rectangle {
+    in property <StackCardData> card;
+    in property <bool> dimmed: false;
+    callback toggled();
+    callback opened();
+    callback decided(bool);
+    callback picked();
+
+    x: root.card.x;
+    y: root.card.y - StacksState.scroll;
+    width: root.card.width;
+    height: root.card.height;
+    visible: root.card.index >= 0 && root.card.width > 0px;
+    background: root.card.open ? Theme.surface : transparent;
+    border-radius: Theme.radius-md;
+    border-width: root.card.open ? 1.5px : 0px;
+    border-color: root.card.open ? Theme.accent.with-alpha(0.40) : transparent;
+    accessible-role: button;
+    accessible-label: root.card.title
+        + (root.card.subtitle != "" ? " · " + root.card.subtitle : "")
+        + (root.card.count-text != "" ? " · " + root.card.count-text : "");
+    accessible-description: root.card.culled-text != "" ? root.card.culled-text : root.card.low-stars;
+    accessible-action-default => { root.toggled(); }
+
+    if root.card.open: TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.toggled(); }
+    }
+
+    // When open, inset inside the joined accent frame and clip out the
+    // collapsed burst paper edges so the top border is unbroken and the
+    // surface footer meets the bridge cleanly.
+    Rectangle {
+        x: root.card.open ? 6px : 0px;
+        y: root.card.open ? 6px : 0px;
+        width: root.card.open ? max(0px, root.width - 12px) : root.width;
+        height: root.card.open ? max(0px, root.height - 16px) : root.height;
+        clip: root.card.open;
+        ThumbCell {
+            width: parent.width;
+            height: parent.height;
+            cell-width: parent.width;
+            reserve: root.card.open ? 0px : StacksState.reserve;
+            picture-height: root.card.open ? parent.height : parent.height - StacksState.reserve;
+            thumb: root.card.thumb;
+            selected: root.card.selected && !root.card.open;
+            clicked(_, _) => { root.toggled(); }
+            opened => { root.opened(); }
+            keep => { root.decided(true); }
+            cull => { root.decided(false); }
+            pick => { root.picked(); }
+        }
+    }
+
+    // FBO-free scrim over non-expanded siblings while preserving click/hover.
+    if root.dimmed: Rectangle {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        border-radius: Theme.radius-md;
+        background: Theme.canvas.with-alpha(dim-ta.has-hover ? 0.1 : 0.45);
+        dim-ta := TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            clicked => { root.toggled(); }
+            double-clicked => { root.opened(); }
+        }
+    }
+}
+
+// The open burst's drawer: what it is and how far its choosing has come, the
+// two actions for the whole burst, and its frames in shooting order.
+component StackExpanded inherits Rectangle {
+    /// A press in the drawer: the grid takes the keys back.
+    callback pressed();
+
+    property <length> room: max(0px, self.width - 2 * Theme.space-3);
+    property <bool> narrow: self.width < 460px;
+
+    x: Theme.space-4;
+    y: StacksState.expanded-top;
+    visible: StacksState.expanded-shown;
+    height: StacksState.expanded-height;
+    border-radius: Theme.radius-md;
+    background: Theme.surface;
+    border-width: 1.5px;
+    border-color: Theme.accent.with-alpha(0.40);
+
+    VerticalLayout {
+        padding: Theme.space-3;
+        spacing: Theme.space-2;
+
+        HorizontalLayout {
+            height: Theme.control-height;
+            spacing: Theme.space-2;
+            cross-axis-alignment: center;
+            Text {
+                text: StacksState.drawer-title;
+                color: Theme.text;
+                font-size: Theme.font-md;
+                font-weight: Theme.weight-semibold;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            if !root.narrow: Text {
+                text: StacksState.drawer-note;
+                color: Theme.text-secondary;
+                font-size: Theme.font-sm;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Button {
+                kind: ButtonKind.ghost;
+                text: @tr("Keep only this");
+                tip: @tr("Keep the selected photo and reject the rest of the burst (B)");
+                clicked => { root.pressed(); StacksState.stack-action(true); }
+            }
+            Button {
+                kind: ButtonKind.ghost;
+                text: @tr("Reject all");
+                tip: @tr("Reject every photo of this burst (Shift+B)");
+                clicked => { root.pressed(); StacksState.stack-action(false); }
+            }
+            IconButton {
+                icon: @image-url("../icons/chevron-up.svg");
+                label: @tr("Close the burst");
+                shortcut: "Esc";
+                clicked => { root.pressed(); StacksState.escape(); }
+            }
+        }
+
+        strip := BurstFilmstrip {
+            height: self.item-height;
+            frames: StacksState.strip;
+            notes: StacksState.strip-notes;
+            selected: StacksState.strip-selected;
+            item-width: StacksState.strip-item-width;
+            label: @tr("Photos of this burst, in shooting order");
+            frame-selected(i) => { root.pressed(); StacksState.frame-selected(i); }
+            frame-opened(i) => { StacksState.frame-opened(i); }
+            frame-decided(i, keep) => { root.pressed(); StacksState.strip-decided(i, keep); }
+        }
+        // A separate row keeps the drag target clear of the frame decisions.
+        if strip.content-width > root.room + 0.5px: ScrollBand {
+            horizontal: true;
+            height: Theme.scrollbar-band;
+            width: 100%;
+            fades: false;
+            label: @tr("Burst scroll");
+            scroll: strip.scroll-at;
+            max: strip.content-width - root.room;
+            scroll-to(to) => { strip.scroll-to(to); }
+            wheel(dx, dy, ctrl) => {
+                if (dx != 0px) { strip.scroll-to(strip.scroll-at - dx); }
+                else { StacksState.wheel-scroll(-dy); }
+            }
+            bar-length(a, b) => { return StacksState.bar-length(a, b); }
+            bar-offset(a, b, c) => { return StacksState.bar-offset(a, b, c); }
+            bar-drag(a, b, c, d) => { return StacksState.bar-drag(a, b, c, d); }
+        }
+    }
+}
+
+/// The stack grid: the window of cards, the open stack's drawer under its row,
+/// the scroll band, and the keys.
+export component StackGrid inherits Rectangle {
+    background: Theme.canvas;
+    /// This is the page on screen: only then are the keys the grid's, so a
+    /// hidden stacks page never takes the focus from another page's grid.
+    in property <bool> active: false;
+
+    // The cards' own width: the sheet less the scroll band, less the 16 px
+    // the drawer already keeps on each side, so a card's ring is never cut by
+    // the edge and the covers line up with the drawer under them.
+    property <length> cards-width: max(0px, self.width - Theme.scrollbar-band - 2 * Theme.space-4);
+
+    init => {
+        if (root.active) { keys.focus(); }
+        if (root.visible) { StacksState.resized(root.cards-width, self.height); }
+    }
+    changed active => { if (root.active) { keys.focus(); } }
+    changed width => { if (root.visible) { StacksState.resized(root.cards-width, self.height); } }
+    changed height => { if (root.visible) { StacksState.resized(root.cards-width, self.height); } }
+    changed visible => { if (root.visible) { StacksState.resized(root.cards-width, self.height); } }
+
+    keys := FocusScope {
+        key-pressed(e) => {
+            if (e.text == Key.RightArrow) { StacksState.step(1, e.repeat); return accept; }
+            if (e.text == Key.LeftArrow) { StacksState.step(-1, e.repeat); return accept; }
+            if (e.text == Key.DownArrow) { StacksState.row-step(1); return accept; }
+            if (e.text == Key.UpArrow) { StacksState.row-step(-1); return accept; }
+            if (e.text == Key.Home) { StacksState.jump(false); return accept; }
+            if (e.text == Key.End) { StacksState.jump(true); return accept; }
+            if (e.text == Key.PageUp) { StacksState.page(-1); return accept; }
+            if (e.text == Key.PageDown) { StacksState.page(1); return accept; }
+            if (e.text == Key.Tab || e.text == Key.Backtab) {
+                StacksState.burst-step(e.modifiers.shift || e.text == Key.Backtab ? -1 : 1);
+                return accept;
+            }
+            if (e.text == Key.Return) { StacksState.enter(); return accept; }
+            if (e.text == Key.Escape) { StacksState.escape(); return accept; }
+            if (e.text == "b" || e.text == "B") {
+                if (e.modifiers.shift) { StacksState.stack-action(false); } else { StacksState.stack-action(true); }
+                return accept;
+            }
+            if (e.text == "p" || e.text == "P") { StacksState.mark(true); return accept; }
+            if (e.text == "x" || e.text == "X") { StacksState.mark(false); return accept; }
+            // Not the stacks' key: hand it to the window's root hotkeys, so
+            // a click into the stacks does not silence them.
+            StacksState.forward-key(e.text, e.modifiers.control || e.modifiers.meta,
+                                    e.modifiers.shift, e.modifiers.alt, e.repeat);
+            return accept;
+        }
+    }
+
+    sheet := Rectangle {
+        x: 0;
+        y: 0;
+        width: parent.width - Theme.scrollbar-band;
+        height: parent.height;
+        clip: true;
+
+        TouchArea {
+            scroll-event(e) => {
+                if (e.delta-y == 0px) { return reject; }
+                if (e.modifiers.control) {
+                    // The size is the window's, as with the keys: its slider
+                    // moves with it.
+                    StacksState.forward-key(e.delta-y > 0 ? "+" : "-", false, false, false, false);
+                    return accept;
+                }
+                Diag.wheel("stacks", e.delta-x, e.delta-y, e.delta-y > 0 ? "scroll up" : "scroll down");
+                StacksState.wheel-scroll(-e.delta-y);
+                return accept;
+            }
+        }
+
+        Rectangle {
+            x: Theme.space-4;
+            y: 0;
+            width: sheet.width - 2 * Theme.space-4;
+            height: parent.height;
+            for card in StacksState.cards: StackCard {
+                card: card;
+                dimmed: StacksState.expanded-shown && !card.open;
+                toggled => { keys.focus(); StacksState.card-toggled(card.index); }
+                opened => { keys.focus(); StacksState.card-opened(card.lead-id); }
+                decided(keep) => { keys.focus(); StacksState.decided(card.lead-id, keep); }
+                picked => { keys.focus(); StacksState.picked(card.lead-id); }
+            }
+        }
+
+        StackExpanded {
+            width: root.cards-width;
+            pressed => { keys.focus(); }
+        }
+
+        // Seamless bridge joining the expanded cover card to the drawer below.
+        if StacksState.expanded-shown && StacksState.expanded-card-w > 0px: Rectangle {
+            property <bool> left-flush: StacksState.expanded-card-x < 2px;
+            property <bool> right-flush: StacksState.expanded-card-x + StacksState.expanded-card-w > root.cards-width - 2px;
+            property <length> base-h: (StacksState.expanded-top - StacksState.expanded-card-bottom) + 10px;
+            x: Theme.space-4 + StacksState.expanded-card-x;
+            width: StacksState.expanded-card-w;
+            y: StacksState.expanded-card-bottom - 8px;
+            height: self.base-h + (self.left-flush || self.right-flush ? Theme.radius-md : 0px);
+            background: transparent;
+
+            Rectangle {
+                x: 1.5px;
+                width: max(0px, parent.width - 3px);
+                y: 0px;
+                height: parent.height;
+                background: Theme.surface;
+            }
+            Rectangle {
+                x: 0px;
+                width: 1.5px;
+                y: 0px;
+                height: parent.left-flush ? parent.height : parent.base-h - 0.5px;
+                background: Theme.accent.with-alpha(0.40);
+            }
+            Rectangle {
+                x: parent.width - 1.5px;
+                width: 1.5px;
+                y: 0px;
+                height: parent.right-flush ? parent.height : parent.base-h - 0.5px;
+                background: Theme.accent.with-alpha(0.40);
+            }
+        }
+
+        if StacksState.count == 0: Text {
+            width: parent.width;
+            height: parent.height;
+            text: @tr("No photographs");
+            color: Theme.text-muted;
+            font-size: Theme.font-sm;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+
+    ScrollBand {
+        x: parent.width - self.width;
+        width: Theme.scrollbar-band;
+        height: parent.height;
+        label: @tr("Burst wall scroll");
+        scroll: StacksState.scroll;
+        max: StacksState.max-scroll;
+        awake <=> StacksState.bar-awake;
+        scroll-to(to) => { StacksState.scrolled(to - StacksState.scroll); }
+        wheel(dx, dy, ctrl) => { if (dy != 0px) { StacksState.wheel-scroll(-dy); } }
+        bar-length(a, b) => { return StacksState.bar-length(a, b); }
+        bar-offset(a, b, c) => { return StacksState.bar-offset(a, b, c); }
+        bar-drag(a, b, c, d) => { return StacksState.bar-drag(a, b, c, d); }
+    }
+}

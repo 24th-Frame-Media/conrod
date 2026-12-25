@@ -1,0 +1,139 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Adapted from greycard crates/greycard-slint/ui/app.slint @0f3e037 (the
+// panes' edges and their arrows) and crates/greycard-ui/src/panes.rs (the
+// Tab rule the host applies).
+
+// The shell's edges: each pane's inner gap is a drag that moves room from the
+// pane to the stage, a double-click puts the default back, and the same gap
+// carries the arrow that puts the pane away and brings it back. The host holds
+// the numbers (`Shell` in `app.slint`); nothing here keeps a size of its own.
+
+import { ScrollBars, Theme } from "../theme.slint";
+import { DragEdge, Icon } from "../controls.slint";
+import { ChromeKeys, Keys } from "../globals.slint";
+
+/// The gap between a side pane and the stage. Shown, it is a 6 px hot zone
+/// with a small arrow plate on it; put away, it narrows to the arrow alone,
+/// which brings the pane back.
+export component PaneEdge inherits Rectangle {
+    in property <bool> hidden: false;
+    /// The pane is on the left of this edge: dragging right widens it.
+    in property <bool> left-pane: true;
+    /// The pane's size now, and the range a drag may ask for.
+    in property <length> size: 240px;
+    in property <length> least: 200px;
+    in property <length> most: 400px;
+    in property <string> label: @tr("Resize the pane");
+    /// The key that shows and hides this pane, in the tip and to a screen
+    /// reader (React: F7 the sidebar, F8 the inspector).
+    in property <string> shortcut: "";
+    /// The size a drag asks for, in window pixels.
+    callback resized(length);
+    /// A double-click: the default width.
+    callback reset();
+    /// The arrow: show or hide the pane.
+    callback toggled();
+    property <length> from;
+    // The gap is the plate's own width either way: at 4 px the plate's
+    // right half slid under the stage (drawn after this edge) and was
+    // covered, so the arrow read as a half-tab cut by the pane border.
+    width: 16px;
+    height: 100%;
+    background: transparent;
+
+    // The drag, under the arrow plate: a press on the plate must reach the
+    // arrow (it shows or hides the pane), not the drag. Declared before the
+    // plate for that reason; with the plate first the drag covered its whole
+    // 16 px, so clicking the arrow started a drag that never moved and the
+    // pane could only be put away by F7.
+    if !root.hidden: DragEdge {
+        along-y: false;
+        live: true;
+        label: root.label;
+        started => { root.from = root.size; }
+        dragged(dx) => {
+            root.resized(clamp(
+                root.from + (root.left-pane ? dx : -dx),
+                root.least,
+                root.most));
+        }
+        evened => { root.reset(); }
+    }
+
+    // The arrow plate: a 16 × 40 tab centred on the gap, so a hand finds it
+    // with the pane either showing or away.
+    plate := Rectangle {
+        width: 16px;
+        height: 40px;
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        border-radius: Theme.radius-sm;
+        background: area.has-hover || area.pressed || (plate-fs.has-focus && Keys.rings) ? Theme.hover : Theme.base;
+        border-width: plate-fs.has-focus && Keys.rings ? 2px : 1px;
+        border-color: plate-fs.has-focus && Keys.rings ? Theme.focus-ring : Theme.border;
+        forward-focus: plate-fs;
+        accessible-role: button;
+        accessible-label: root.hidden
+            ? (root.left-pane ? @tr("Show the sidebar") : @tr("Show the inspector"))
+            : (root.left-pane ? @tr("Hide the sidebar") : @tr("Hide the inspector"));
+        accessible-description: root.shortcut == ""
+            ? @tr("Its edge can be dragged; a double-click puts the width back.")
+            : @tr("Shortcut") + " " + root.shortcut;
+        accessible-action-default => { root.toggled(); }
+        plate-fs := FocusScope {
+            key-pressed(e) => {
+                if (e.text == " " || e.text == Key.Return) {
+                    root.toggled();
+                    return accept;
+                }
+                return ChromeKeys.pass(e);
+            }
+        }
+        Icon {
+            source: root.hidden
+                ? (root.left-pane ? @image-url("../icons/chevron-right.svg") : @image-url("../icons/chevron-left.svg"))
+                : (root.left-pane ? @image-url("../icons/chevron-left.svg") : @image-url("../icons/chevron-right.svg"));
+            icon-size: 12px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            tint: area.has-hover ? Theme.text : Theme.text-muted;
+        }
+        area := TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            clicked => {
+                if (!ChromeKeys.to-wall()) { plate-fs.focus(); }
+                root.toggled();
+            }
+        }
+    }
+}
+
+/// A side pane's plate: the base tone, a 1 px rule on the stage side, and
+/// the screen's own rows inside. React's sidebar and inspector have no rail of
+/// their own (`Sidebar.tsx:31-81`, `App.tsx:577-585`); their first row is the
+/// screen's.
+export component SidePane inherits Rectangle {
+    /// The pane's name to a screen reader (React's `aria-label`).
+    in property <string> title;
+    in property <bool> on-left: true;
+    /// Floating over the stage: a shadow lifts it, and it keeps the presses
+    /// and the wheel that land on its bare parts.
+    in property <bool> lifted: false;
+    drop-shadow-blur: root.lifted ? 24px : 0px;
+    drop-shadow-color: root.lifted ? #00000090 : transparent;
+    background: Theme.base;
+    border-width: 1px;
+    border-color: Theme.border;
+    accessible-role: groupbox;
+    accessible-label: root.title;
+    if root.lifted: TouchArea {
+        scroll-event(e) => { return accept; }
+    }
+    VerticalLayout {
+        padding: Theme.space-2;
+        padding-right: ScrollBars.margin;
+        padding-bottom: Theme.space-4;
+        spacing: 2px;
+        @children
+    }
+}

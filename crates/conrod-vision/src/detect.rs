@@ -267,6 +267,9 @@ impl Detector {
         frame: &Rgb,
         options: &DetectOptions,
     ) -> Result<Vec<Detection>, String> {
+        if frame.width == 0 || frame.height == 0 {
+            return Ok(Vec::new());
+        }
         let boxes = self.raw(frame, options)?;
         Ok(filter_boxes(boxes, frame.width, frame.height, options))
     }
@@ -308,6 +311,9 @@ impl Detector {
         frame: &Rgb,
         options: &DetectOptions,
     ) -> Result<Vec<(usize, f32, [f64; 4])>, String> {
+        if frame.width == 0 || frame.height == 0 {
+            return Ok(Vec::new());
+        }
         let boxes = self.run(letterbox(frame), options)?;
         let enabled = self.refine_big_boxes;
         Ok(refine_with_fallback(boxes, frame, enabled, |input| {
@@ -323,7 +329,13 @@ impl Detector {
         conf: f32,
         imgsz: usize,
     ) -> Result<Vec<(usize, f32, [f64; 4])>, String> {
+        if frame.width == 0 || frame.height == 0 || imgsz == 0 {
+            return Ok(Vec::new());
+        }
         let mut input = letterbox_at(frame, imgsz);
+        if input.width == 0 || input.height == 0 || !input.gain.is_finite() || input.gain <= 0.0 {
+            return Ok(Vec::new());
+        }
         let dims = [1usize, 3, input.height, input.width];
         let tensor = Tensor::from_array((dims, std::mem::take(&mut input.tensor)))
             .map_err(|e| e.to_string())?;
@@ -331,39 +343,44 @@ impl Detector {
             .session
             .run(ort::inputs![tensor])
             .map_err(|e| e.to_string())?;
-        let (shape, raw) = outputs[0]
-            .try_extract_tensor::<f32>()
-            .map_err(|e| e.to_string())?;
-        let anchors = shape[2] as usize;
-        let (fw, fh) = (input.frame.0 as f64, input.frame.1 as f64);
-        let mut out = Vec::new();
-        for a in 0..anchors {
-            let (mut best, mut cls) = (f32::MIN, 0);
-            for c in 0..80 {
-                let s = raw[(4 + c) * anchors + a];
-                if s > best {
-                    best = s;
-                    cls = c;
+        with_yolo_output(&outputs, |anchors, raw| {
+            let (fw, fh) = (input.frame.0 as f64, input.frame.1 as f64);
+            let mut out = Vec::new();
+            for a in 0..anchors {
+                let (mut best, mut cls) = (f32::MIN, 0);
+                for c in 0..80 {
+                    let s = raw[(4 + c) * anchors + a];
+                    if s.is_finite() && s > best {
+                        best = s;
+                        cls = c;
+                    }
                 }
+                let (cx, cy, w, h) = (
+                    raw[a],
+                    raw[anchors + a],
+                    raw[2 * anchors + a],
+                    raw[3 * anchors + a],
+                );
+                if !(best.is_finite()
+                    && cx.is_finite()
+                    && cy.is_finite()
+                    && w.is_finite()
+                    && h.is_finite())
+                    || best <= conf
+                    || !classes.contains(&cls)
+                {
+                    continue;
+                }
+                let mut b = [cx - w / 2.0, cy - h / 2.0, cx + w / 2.0, cy + h / 2.0].map(f64::from);
+                b[0] = ((b[0] - input.pad.0) / input.gain).clamp(0.0, fw);
+                b[2] = ((b[2] - input.pad.0) / input.gain).clamp(0.0, fw);
+                b[1] = ((b[1] - input.pad.1) / input.gain).clamp(0.0, fh);
+                b[3] = ((b[3] - input.pad.1) / input.gain).clamp(0.0, fh);
+                out.push((cls, best, b));
             }
-            if best <= conf || !classes.contains(&cls) {
-                continue;
-            }
-            let (cx, cy, w, h) = (
-                raw[a],
-                raw[anchors + a],
-                raw[2 * anchors + a],
-                raw[3 * anchors + a],
-            );
-            let mut b = [cx - w / 2.0, cy - h / 2.0, cx + w / 2.0, cy + h / 2.0].map(f64::from);
-            b[0] = ((b[0] - input.pad.0) / input.gain).clamp(0.0, fw);
-            b[2] = ((b[2] - input.pad.0) / input.gain).clamp(0.0, fw);
-            b[1] = ((b[1] - input.pad.1) / input.gain).clamp(0.0, fh);
-            b[3] = ((b[3] - input.pad.1) / input.gain).clamp(0.0, fh);
-            out.push((cls, best, b));
-        }
-        out.sort_by(|a, b| b.1.total_cmp(&a.1));
-        Ok(out)
+            out.sort_by(|a, b| b.1.total_cmp(&a.1));
+            out
+        })
     }
 
     fn run(
@@ -371,6 +388,15 @@ impl Detector {
         mut input: Letterboxed,
         options: &DetectOptions,
     ) -> Result<Vec<(usize, f32, [f64; 4])>, String> {
+        if input.width == 0
+            || input.height == 0
+            || input.frame.0 == 0
+            || input.frame.1 == 0
+            || !input.gain.is_finite()
+            || input.gain <= 0.0
+        {
+            return Ok(Vec::new());
+        }
         let dims = [1usize, 3, input.height, input.width];
         let tensor = Tensor::from_array((dims, std::mem::take(&mut input.tensor)))
             .map_err(|e| e.to_string())?;
@@ -378,11 +404,38 @@ impl Detector {
             .session
             .run(ort::inputs![tensor])
             .map_err(|e| e.to_string())?;
-        let (shape, raw) = outputs[0]
-            .try_extract_tensor::<f32>()
-            .map_err(|e| e.to_string())?;
-        Ok(decode(raw, shape[2] as usize, &input, options))
+        with_yolo_output(&outputs, |anchors, raw| {
+            decode(raw, anchors, &input, options)
+        })
     }
+}
+
+fn with_yolo_output<T>(
+    outputs: &ort::session::SessionOutputs<'_>,
+    f: impl FnOnce(usize, &[f32]) -> T,
+) -> Result<T, String> {
+    let output = outputs
+        .values()
+        .next()
+        .ok_or_else(|| "detector returned no outputs".to_string())?;
+    let (shape, raw) = output
+        .try_extract_tensor::<f32>()
+        .map_err(|e| e.to_string())?;
+    if shape.len() != 3 || shape[0] < 1 || shape[1] < 84 || shape[2] < 0 {
+        return Err(format!("unexpected detector output shape {:?}", &shape[..]));
+    }
+    let anchors = shape[2] as usize;
+    let needed = 84usize
+        .checked_mul(anchors)
+        .ok_or_else(|| "detector output size overflow".to_string())?;
+    if raw.len() < needed {
+        return Err(format!(
+            "detector output truncated: {} < {}",
+            raw.len(),
+            needed
+        ));
+    }
+    Ok(f(anchors, raw))
 }
 
 pub struct Letterboxed {
@@ -403,10 +456,20 @@ pub fn letterbox(frame: &Rgb) -> Letterboxed {
 /// `letterbox` at another network size (diagnostics only).
 pub fn letterbox_at(frame: &Rgb, imgsz: usize) -> Letterboxed {
     let (fw, fh) = (frame.width, frame.height);
+    if fw == 0 || fh == 0 || imgsz == 0 {
+        return Letterboxed {
+            tensor: Vec::new(),
+            width: 0,
+            height: 0,
+            gain: 1.0,
+            pad: (0.0, 0.0),
+            frame: (fw, fh),
+        };
+    }
     let r = (imgsz as f64 / fh as f64).min(imgsz as f64 / fw as f64);
     let (new_w, new_h) = (
-        (fw as f64 * r).round() as usize,
-        (fh as f64 * r).round() as usize,
+        ((fw as f64 * r).round() as usize).clamp(1, imgsz),
+        ((fh as f64 * r).round() as usize).clamp(1, imgsz),
     );
     let resized = if (new_w, new_h) == (fw, fh) {
         frame.clone()
@@ -560,12 +623,21 @@ fn decode(
     input: &Letterboxed,
     options: &DetectOptions,
 ) -> Vec<(usize, f32, [f64; 4])> {
+    if anchors == 0
+        || input.width == 0
+        || input.height == 0
+        || !input.gain.is_finite()
+        || input.gain <= 0.0
+        || 84usize.checked_mul(anchors).is_none_or(|n| raw.len() < n)
+    {
+        return Vec::new();
+    }
     let mut found: Vec<(usize, f32, [f64; 4])> = Vec::new();
     for a in 0..anchors {
         let (mut best, mut cls) = (f32::MIN, 0);
         for c in 0..80 {
             let s = raw[(4 + c) * anchors + a];
-            if s > best {
+            if s.is_finite() && s > best {
                 best = s;
                 cls = c;
             }
@@ -576,6 +648,10 @@ fn decode(
             raw[2 * anchors + a],
             raw[3 * anchors + a],
         );
+        if !(best.is_finite() && cx.is_finite() && cy.is_finite() && w.is_finite() && h.is_finite())
+        {
+            continue;
+        }
         // A box that fills the frame is the subject even below the album's bar:
         // confidence is about clutter, and a car close enough to fill a quarter
         // of the picture is not clutter.

@@ -8,7 +8,7 @@ FAIL CLOSED: an asset is only used if its SHA-256 equals the pinned value.
 #>
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
-$res = Join-Path $root 'crates\conrod-app\resources'
+$res = Join-Path $root 'crates\conrod-ui\resources'
 $manifest = Get-Content (Join-Path $PSScriptRoot 'assets.json') -Raw | ConvertFrom-Json
 $tmp = Join-Path ([IO.Path]::GetTempPath()) "conrod-assets-$PID"
 New-Item -ItemType Directory -Force $tmp | Out-Null

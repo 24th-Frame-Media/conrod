@@ -29,6 +29,12 @@ Every other car in the frame is a **background car**. It is dimmed in Review and
 
 A focus grid is a depth-of-field map, not a point. Conrod trusts it only when the detector found only small objects, such as a distant truck or spectator. The scan reads focus areas on Canon bodies; other cameras fall back to the sharpest car. See the [roadmap](Roadmap).
 
+## The empty track
+
+A burst often starts or ends with a photo the car has already left. Conrod puts such a photo beside the album's other photos of the same view: when a vehicle is there in those and not in this one, it is empty. It gets one star at most and is never the pick, and the review says why. It is not set aside, and stars you give it yourself count as always.
+
+This is done only on shoots where vehicles drive past. A photo of a view nobody drove through is judged like any other.
+
 ## Composition ranks, never culls
 
 Composition measures subject placement, edge cuts, balance, and background clutter. These values order frames within a burst but never lower a sharp frame's rating or cull it.
@@ -57,6 +63,8 @@ Two switches per album:
 
 **Threshold**: a moment at or above **0.85** (album setting) is *sure* and may lift a frame. Between 0.5 and the threshold it shows as **Maybe** and changes no ranking.
 
+Moments that take two vehicles (close racing, an overtake, a tandem drift) count only when Conrod found at least two vehicles in the photo.
+
 **What a moment can do**
 
 - Break ties inside the same sharpness band.
@@ -70,8 +78,8 @@ Two switches per album:
 
 ### Who judges moments
 
-- **Vision model** (default): the model reading the cars is also asked about the shoot's tags when they are clearly visible. It gives no calibrated probability: a confident answer becomes p = 0.9, an unsure one p = 0.6 (a maybe). These reads are marked *unverified*.
-- **Decision model**: Conrod Decider, the decision model, returns calibrated probabilities. It asks one yes/no question per tag plus one overall strength question, and for a burst it compares up to eight downscaled frames to pick the peak.
+- **Decision model** (the reliable judge): Conrod Decider, the decision model, returns calibrated probabilities. It asks one yes/no question per tag plus one overall strength question, and for a burst it compares up to eight downscaled frames to pick the peak.
+- **Photo reader fallback**: with the built-in Decider off and no moments service, the built-in Spotter is asked instead. It reads vehicles, not moments, so it usually answers "none"; any action tag it did name is kept as an unverified moment. A frame it answered with no tag reads as *judged, none found*, which is different from a frame that was never judged. With the Decider on, the reader is never asked for moments.
 
 ### Where the decision model runs
 
@@ -79,10 +87,10 @@ Two switches per album:
 - **Local (this PC)**: force the on-device model.
 - **OpenRouter**: force the OpenRouter transport.
 
-The decision model sees the whole frame and the car crop, and it runs live during identify. Its questions and probabilities appear on the DECIDER node of the Ingest flowchart.
+The built-in model looks at the whole photo. A cloud service also gets a close-up of the car. It runs live during identify. What it saw in a photo shows on the [Scan page](Albums-and-scanning#the-scan-page) while that step runs.
 
 A missing key, a timeout, or a broken reply leaves the frame unjudged. Nothing is demoted and the scan does not wait.
 
 ## Your decisions win
 
-A hand star, pick, or reject is yours. **Identify new only** and the suggested keeper respect hand picks. Rescoring and regrouping preserve hand ratings. A rejected frame stays rejected until you clear it.
+A hand star, pick, or reject is yours. **Read the new ones** and the suggested keeper respect hand picks. Rescoring and regrouping preserve hand ratings. A rejected frame stays rejected until you clear it.

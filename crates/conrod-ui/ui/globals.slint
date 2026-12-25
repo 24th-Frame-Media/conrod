@@ -1,0 +1,189 @@
+// The window's shared state: one global per payload the engine pump sends.
+//
+// A global's fields mirror the JSON the engine already emits. Slint has no
+// nullable number, so an absent one is `-1` here; an absent string is empty.
+// The pump in src/bridge/pump.rs is the only writer.
+
+/// The window itself: which page is open, its title, and whether this is the
+/// isolated development instance.
+export global AppState {
+    in-out property <string> page: "splash";
+    in-out property <string> title: "Conrod";
+    in-out property <bool> dev: false;
+}
+
+/// The photo programs beside Conrod. The window speaks only of those this
+/// computer has, or that the photographer said they use; `screens/programs.rs`
+/// asks the engine and writes this.
+export global Programs {
+    in-out property <bool> lightroom: false;
+    /// It is on this computer, so nobody needs to say that they use it.
+    in-out property <bool> lightroom-found: false;
+    /// Greycard's window is here: photos and folders can be opened in it.
+    in-out property <bool> greycard: false;
+    in-out property <bool> greycard-found: false;
+    /// What of Greycard is here, as its card in the settings says it.
+    in-out property <string> greycard-line: @tr("Checking…");
+    /// Greycard's own page.
+    callback get-greycard();
+}
+
+/// The keyboard's scope, from `frontend/src/lib/hotkeyScope.mjs`: while a text
+/// field has focus the window's shortcuts stay out, exactly as `useHotkeys`
+/// returns on an editable target. The fields keep it true while they hold the
+/// focus; `src/hotkeys.rs` is the only reader.
+export global Keys {
+    in-out property <bool> typing: false;
+    // The field that has them, by the number it took at its birth: the next
+    // field hears that it got the keys before the last one hears it lost them.
+    property <int> field;
+    property <int> fields;
+    public function new-field() -> int {
+        root.fields += 1;
+        return root.fields;
+    }
+    public function field-has(field: int, keys: bool) {
+        if (keys) {
+            root.field = field;
+            root.typing = true;
+        } else if (root.field == field) {
+            root.typing = false;
+        }
+    }
+    /// The keys drive the window: the control that has them draws its focus
+    /// ring. It goes with the first press of the mouse (`shell/rings.rs`).
+    in-out property <bool> rings: false;
+}
+
+/// How the controls and the page share the keyboard; `src/main.rs` answers.
+/// The window's hotkey scope is a sibling of everything else, not an ancestor,
+/// so a key a control rejects never reaches it by itself.
+export global ChromeKeys {
+    callback forward-key(string, bool, bool, bool, bool) -> bool;
+    /// The end of a control's key handler: a key it has no use for itself is
+    /// the window's.
+    public function pass(e: KeyEvent) -> EventResult {
+        return root.forward-key(e.text, e.modifiers.control || e.modifiers.meta,
+            e.modifiers.shift, e.modifiers.alt, e.repeat) ? EventResult.accept : EventResult.reject;
+    }
+    /// A control was clicked. On a page with a wall of photos or albums the
+    /// keys go to the wall, so the arrows walk it whatever was pressed last;
+    /// a control there has them only when Tab brought it the focus. False on
+    /// the other pages, and under a sheet or a menu: the control keeps them.
+    callback to-wall() -> bool;
+    /// What held the keys (a sheet, a menu, the activity panel) went down: the
+    /// page gets them back, unless something else has them by then.
+    callback give-back();
+    /// `?` pressed while a sheet holds the keyboard: the shortcuts sheet comes
+    /// or goes, as on the page.
+    callback toggle-help();
+}
+
+/// One start-up step the splash shows.
+export struct StartupStep {
+    step: string,
+    label: string,
+    detail: string,
+    error: string,
+    ms: int,
+    /// The model the step loaded or checked, when it names one.
+    has-model: bool,
+    model-name: string,
+    model-file: string,
+    /// Bytes, or -1 when the step names no model.
+    model-bytes: float,
+}
+
+/// The `startup_status` payload: where start-up is and what it has finished.
+export global Startup {
+    in-out property <string> step: "starting";
+    in-out property <string> label: @tr("Starting");
+    in-out property <string> detail: "";
+    in-out property <string> error: "";
+    in-out property <string> model-name: "";
+    in-out property <string> model-file: "";
+    /// Bytes, or -1 when the step names no model.
+    in-out property <float> model-bytes: -1;
+    in-out property <int> done: 0;
+    in-out property <int> total: 0;
+    in-out property <bool> ready: false;
+    in-out property <[StartupStep]> completed;
+}
+
+/// One engine task, as `status` reports it.
+export struct Task {
+    id: int,
+    label: string,
+    detail: string,
+    state: string,
+    done: int,
+    total: int,
+    elapsed: float,
+    /// Seconds, or -1 when the engine has no confident estimate.
+    eta: float,
+    error: string,
+}
+
+/// The scan that just ended: frames it could not read, with samples.
+export struct ScanSummary {
+    job: int,
+    errors: int,
+    error-samples: [string],
+}
+
+/// The `status` payload. `revision` changes when anything here does.
+export global Status {
+    in-out property <int> revision: 0;
+    in-out property <[Task]> tasks;
+    in-out property <[string]> log;
+    in-out property <[string]> operations;
+    /// The running album, or -1 when none is.
+    in-out property <int> active-job: -1;
+    in-out property <[int]> queue;
+    in-out property <int> model-updates: 0;
+    in-out property <bool> has-scan: false;
+    in-out property <ScanSummary> scan;
+}
+
+/// The app updater (Phase 8): what the last check found, the download's
+/// progress, and whether the person has to confirm before an install. The
+/// settings sheet in L51 draws it; `src/update/` is the only writer, so every
+/// field here is filled from there and nothing in the UI has to guess.
+export global UpdateState {
+    /// Automatic checks are on (`update_check` in `updates.json`).
+    in-out property <bool> enabled: true;
+    /// "stable" or "beta": which manifest the next check reads.
+    in-out property <string> channel: "stable";
+    in-out property <bool> checking: false;
+    /// A newer release exists; `version` and `notes` describe it.
+    in-out property <bool> available: false;
+    in-out property <string> version: "";
+    in-out property <string> notes: "";
+    /// The last check answered and this build is the newest.
+    in-out property <bool> up-to-date: false;
+    /// Offline, a bad manifest or a bad signature: shown, never swallowed.
+    in-out property <string> error: "";
+    in-out property <bool> downloading: false;
+    /// Bytes downloaded and the installer's size, both 0 until the first chunk.
+    in-out property <int> downloaded: 0;
+    in-out property <int> total: 0;
+    in-out property <bool> installing: false;
+    /// This copy is the portable zip: no install, offer `download-url`.
+    in-out property <bool> portable: false;
+    in-out property <string> download-url: "";
+    /// A scan or identify runs: the sheet asks "Stop the scan and update?"
+    /// and its yes calls `confirm-install`.
+    in-out property <bool> confirm-needed: false;
+
+    /// The settings sheet's "Check now".
+    callback check-now();
+    /// "Install and restart": installs, or sets `confirm-needed` first.
+    callback install();
+    /// The confirm sheet's "Stop and update".
+    callback confirm-install();
+    /// The settings sheet's channel picker: "stable" or "beta". Stored in
+    /// `updates.json` for the next launch's check.
+    callback set-channel(string);
+    /// The settings sheet's automatic-check switch: stored in `updates.json`.
+    callback set-check-enabled(bool);
+}

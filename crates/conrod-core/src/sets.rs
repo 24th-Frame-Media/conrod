@@ -139,7 +139,7 @@ fn gap(frames: &[SetFrame], a: usize, b: usize) -> Option<f64> {
 }
 
 fn close(a: f64, b: f64, tolerance: f64) -> bool {
-    (a - b).abs() <= tolerance * a.abs().max(b.abs())
+    a.is_finite() && b.is_finite() && (a - b).abs() <= tolerance * a.abs().max(b.abs())
 }
 
 /// Same focal length, within what a lens reports.
@@ -153,6 +153,7 @@ fn same_focal(a: &SetFrame, b: &SetFrame) -> bool {
 /// Same opening, within a third of a stop.
 fn same_aperture(a: &SetFrame, b: &SetFrame) -> bool {
     match (a.f_number, b.f_number) {
+        (Some(x), Some(y)) if !x.is_finite() || !y.is_finite() => false,
         (Some(x), Some(y)) if x > 0.0 && y > 0.0 => {
             (2.0 * (x / y).log2()).abs() <= APERTURE_TOLERANCE_EV
         }
@@ -164,6 +165,7 @@ fn same_aperture(a: &SetFrame, b: &SetFrame) -> bool {
 /// exposure still.
 fn same_shutter(a: &SetFrame, b: &SetFrame) -> bool {
     match (a.exposure_time, b.exposure_time) {
+        (Some(x), Some(y)) if !x.is_finite() || !y.is_finite() => false,
         (Some(x), Some(y)) if x > 0.0 && y > 0.0 => (x / y).log2().abs() <= SHUTTER_TOLERANCE_EV,
         _ => true,
     }
@@ -174,12 +176,18 @@ fn same_shutter(a: &SetFrame, b: &SetFrame) -> bool {
 /// auto-exposure bracket (Canon keeps bias at 0 and shifts the shutter), so
 /// reading them together is what sees the steps.
 fn brightness(frame: &SetFrame) -> Option<f64> {
+    if frame.exposure_bias.is_some_and(|b| !b.is_finite())
+        || frame.exposure_time.is_some_and(|t| !t.is_finite())
+    {
+        return None;
+    }
     let shutter = frame
         .exposure_time
         .filter(|t| *t > 0.0 && t.is_finite())
-        .map(f64::log2);
+        .map(f64::log2)
+        .filter(|s| s.is_finite());
     match (frame.exposure_bias, shutter) {
-        (Some(bias), Some(shutter)) => Some(bias + shutter),
+        (Some(bias), Some(shutter)) => Some(bias + shutter).filter(|ev| ev.is_finite()),
         (Some(bias), None) => Some(bias),
         (None, Some(shutter)) => Some(shutter),
         (None, None) => None,
@@ -213,10 +221,11 @@ fn brackets(frames: &[SetFrame], free: &[usize]) -> Vec<(usize, Vec<usize>)> {
             if step > BRACKET_GAP_SECONDS
                 || !same_focal(head, next)
                 || !same_aperture(head, next)
+                || !(next_ev - ev).is_finite()
                 || (next_ev - ev).abs() < BRACKET_STEP_EV
-                || evs
-                    .iter()
-                    .any(|&seen| (seen - next_ev).abs() < BRACKET_REPEAT_EV)
+                || evs.iter().any(|&seen| {
+                    !(seen - next_ev).is_finite() || (seen - next_ev).abs() < BRACKET_REPEAT_EV
+                })
             {
                 break;
             }
@@ -227,7 +236,7 @@ fn brackets(frames: &[SetFrame], free: &[usize]) -> Vec<(usize, Vec<usize>)> {
         }
         let span = evs.iter().copied().fold(f64::NEG_INFINITY, f64::max)
             - evs.iter().copied().fold(f64::INFINITY, f64::min);
-        if members.len() >= BRACKET_MIN_FRAMES && span >= BRACKET_SPAN_EV {
+        if members.len() >= BRACKET_MIN_FRAMES && span.is_finite() && span >= BRACKET_SPAN_EV {
             out.push((members[0], members));
             i = j;
         } else {
@@ -257,7 +266,9 @@ fn stacks(frames: &[SetFrame], free: &[usize]) -> Vec<(usize, Vec<usize>)> {
             let (Some(a), Some(b)) = (prev.focus_distance, next.focus_distance) else {
                 break;
             };
-            if step > STACK_GAP_SECONDS
+            if !a.is_finite()
+                || !b.is_finite()
+                || step > STACK_GAP_SECONDS
                 || !same_focal(&frames[free[i]], next)
                 || !same_aperture(&frames[free[i]], next)
                 || !same_shutter(&frames[free[i]], next)
@@ -267,7 +278,7 @@ fn stacks(frames: &[SetFrame], free: &[usize]) -> Vec<(usize, Vec<usize>)> {
             // The focus plane has to move, and keep moving the same way: a
             // reading that repeats is the rail settling, not another slice.
             let delta = b - a;
-            if delta.abs() <= STACK_STEP_RATIO * a.abs().max(b.abs()) {
+            if !delta.is_finite() || delta.abs() <= STACK_STEP_RATIO * a.abs().max(b.abs()) {
                 break;
             }
             let sign = delta.signum();

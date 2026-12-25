@@ -139,7 +139,7 @@ pub const VEHICLES: VisionPack = VisionPack {
 pub const PEOPLE: VisionPack = VisionPack {
     id: "people",
     name: "People",
-    reads: &["people", "faces", "expressions", "pets"],
+    reads: &["people", "pets"],
     presets: PEOPLE_PRESETS,
     weights: "conrod-people-2b-v1-q8_0.gguf",
     mmproj: "mmproj-conrod-people-2b-v1-f16.gguf",
@@ -323,11 +323,17 @@ pub fn choose(settings: &Settings, preset: ShootPreset) -> Choice {
 
 /// [`choose`] with the install predicate passed in, so it is pure and tests can
 /// stub which packs are on disk.
+///
+/// A shoot type this build does not offer reads as its enabled fallback (see
+/// [`crate::capabilities::resolve_preset`]): an album already stored with a
+/// disabled type keeps its own policy and still scans, it just never pulls a
+/// reader that was never trained for it.
 pub fn choose_with(
     settings: &Settings,
     preset: ShootPreset,
     installed: impl Fn(&VisionPack) -> bool,
 ) -> Choice {
+    let preset = crate::capabilities::resolve_preset(preset, settings);
     let wanted = pack_for_preset(preset);
     let word = settings.vlm_pack.trim();
     let has_override = !word.is_empty() && !word.eq_ignore_ascii_case(PACK_AUTO);
@@ -455,12 +461,62 @@ fn online_helper(settings: &Settings) -> bool {
 
 /// Whether a host names this machine. A LAN Ollama is still somebody's PC, but
 /// the fallback line only offers "your online helper", so keep this to loopback.
-fn loopback(host: &str) -> bool {
-    let host = host.trim().trim_end_matches('/').to_ascii_lowercase();
-    host.contains("127.0.0.1")
-        || host.contains("localhost")
-        || host.contains("[::1]")
-        || host.contains("://[::1]")
+fn loopback(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let after_scheme = match trimmed.split_once("://") {
+        Some((scheme, rest)) => {
+            if scheme.is_empty()
+                || !scheme
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+            {
+                return false;
+            }
+            rest
+        }
+        None => trimmed,
+    };
+    let authority = after_scheme.split(['/', '?', '#']).next().unwrap_or("");
+    let host_port = authority.rsplit_once('@').map_or(authority, |(_, hp)| hp);
+    if host_port.is_empty() {
+        return false;
+    }
+    let host = if let Some(bracketed) = host_port.strip_prefix('[') {
+        let Some((inner, rest)) = bracketed.split_once(']') else {
+            return false;
+        };
+        if let Some(port) = rest.strip_prefix(':') {
+            if port.parse::<u16>().is_err() {
+                return false;
+            }
+        } else if !rest.is_empty() {
+            return false;
+        }
+        inner
+    } else if host_port.parse::<std::net::Ipv6Addr>().is_ok() {
+        host_port
+    } else {
+        match host_port.rsplit_once(':') {
+            Some((h, port)) => {
+                if port.parse::<u16>().is_err() {
+                    return false;
+                }
+                h
+            }
+            None => host_port,
+        }
+    };
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    if host == "localhost" || (host.ends_with(".localhost") && !host.starts_with('.')) {
+        return true;
+    }
+    match host.parse::<std::net::IpAddr>() {
+        Ok(ip) => ip.is_loopback(),
+        Err(_) => false,
+    }
 }
 
 /// The pack that will actually read, for callers that have a shoot preset but
@@ -670,6 +726,26 @@ mod tests {
     }
 
     #[test]
+    fn a_disabled_shoot_type_reads_as_its_vehicle_fallback_unless_overridden() {
+        // Rail is disabled by default: its reader choice is the vehicle
+        // fallback's, not the unpublished general reader.
+        let rail = choose_with(
+            &Settings::default(),
+            ShootPreset::Rail,
+            stub(&["vehicles", "stock"]),
+        );
+        assert_eq!(rail.wanted.id, "vehicles");
+        assert_eq!(rail.reason, ChoiceReason::Wanted);
+
+        // An override re-enables it, and its own reader is wanted again.
+        let mut settings = Settings::default();
+        settings.preset_overrides.insert("rail".into(), true);
+        let rail = choose_with(&settings, ShootPreset::Rail, stub(&["general", "stock"]));
+        assert_eq!(rail.wanted.id, "general");
+        assert_eq!(rail.pack.id, "general");
+    }
+
+    #[test]
     fn a_manual_choice_wins_and_a_missing_one_falls_back_but_stays_named() {
         let preset = ShootPreset::Motorsport;
         let installed = stub(&["people", "stock"]);
@@ -777,5 +853,11 @@ mod tests {
             ..Settings::default()
         };
         assert!(!online_helper(&off), "vision off never goes online");
+        assert!(loopback("http://localhost:11434/v1"));
+        assert!(loopback("https://[::1]:11434"));
+        assert!(loopback("::1"));
+        assert!(!loopback("https://localhost.evil.com"));
+        assert!(!loopback("https://evil.com/localhost"));
+        assert!(!loopback("https://localhost@evil.com:11434"));
     }
 }

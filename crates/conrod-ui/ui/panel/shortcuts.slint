@@ -1,0 +1,162 @@
+// The keyboard shortcuts sheet: what each key does, grouped by where the hands
+// are when they need it. `?` opens and closes it; the host owns that
+// (`src/main.rs`), this file only draws the table.
+
+import { Theme } from "../theme.slint";
+import { Keycap, Sheet } from "../controls.slint";
+
+/// One row: the key or keys, and what they do.
+struct ShortcutRow {
+    keys: [string],
+    what: string,
+}
+
+struct ShortcutGroup {
+    title: string,
+    rows: [ShortcutRow],
+}
+
+component ShortcutColumn inherits VerticalLayout {
+    in property <[ShortcutGroup]> groups;
+    spacing: Theme.space-5;
+    alignment: start;
+    for group in root.groups: VerticalLayout {
+        spacing: Theme.space-1;
+        Text {
+            text: group.title;
+            color: Theme.text;
+            font-size: Theme.font-sm;
+            font-weight: Theme.weight-semibold;
+        }
+        for row in group.rows: HorizontalLayout {
+            spacing: Theme.space-3;
+            Rectangle {
+                width: 116px;
+                height: 24px;
+                HorizontalLayout {
+                    spacing: Theme.space-1;
+                    alignment: start;
+                    cross-axis-alignment: center;
+                    for key in row.keys: Keycap {
+                        text: key;
+                        cap-height: 19px;
+                        ink: Theme.text-secondary;
+                    }
+                }
+            }
+            Text {
+                min-height: 24px;
+                text: row.what;
+                color: Theme.text-secondary;
+                font-size: Theme.font-sm;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+        }
+    }
+}
+
+export component ShortcutsSheet inherits Rectangle {
+    in-out property <bool> open: false;
+    callback closed();
+    callback stepped(int);
+    width: 100%;
+    height: 100%;
+    background: transparent;
+
+    // Two columns where they fit; one under the other in a narrow window.
+    property <bool> wide: self.width >= 860px;
+
+    property <[ShortcutGroup]> browsing: [
+        {
+            title: @tr("In the grid"),
+            rows: [
+                { keys: ["←", "→", "↑", "↓"], what: @tr("Move between the cards") },
+                { keys: ["Enter"], what: @tr("Open the burst, or the single photo") },
+                { keys: ["Space"], what: @tr("View it large in the loupe") },
+                { keys: ["Tab"], what: @tr("Next burst; with Shift, the one before") },
+                { keys: ["N"], what: @tr("Next one still to decide") },
+                { keys: ["Home", "End"], what: @tr("First or last card") },
+                { keys: ["PgUp", "PgDn"], what: @tr("A page up or down") },
+                { keys: ["+", "-"], what: @tr("Bigger or smaller cards") },
+            ],
+        },
+        {
+            title: @tr("In an open burst"),
+            rows: [
+                { keys: ["←", "→"], what: @tr("Photo before or after, across bursts") },
+                { keys: ["Enter"], what: @tr("View the photo large") },
+                { keys: ["↑", "Esc"], what: @tr("Close the burst") },
+                { keys: ["↓"], what: @tr("Close it and go to the row below") },
+            ],
+        },
+        {
+            title: @tr("Anywhere"),
+            rows: [
+                { keys: ["G", "E"], what: @tr("The grid, or the loupe") },
+                { keys: ["F6"], what: @tr("Show or hide the filmstrip") },
+                { keys: ["F7", "F8"], what: @tr("Show or hide the left or right pane") },
+                { keys: ["\\"], what: @tr("Hide every pane, or bring them back") },
+                { keys: ["Ctrl I"], what: @tr("Import photos") },
+                { keys: ["?"], what: @tr("This list") },
+            ],
+        },
+    ];
+    property <[ShortcutGroup]> deciding: [
+        {
+            title: @tr("Choosing photos"),
+            rows: [
+                { keys: ["P"], what: @tr("Keep it; again to undo") },
+                { keys: ["X", "Del"], what: @tr("Reject it; again to undo") },
+                { keys: ["1", "–", "5"], what: @tr("Give it that many stars") },
+                { keys: ["0"], what: @tr("Back to the measured stars") },
+                { keys: ["U"], what: @tr("Clear its stars, keeper and reject") },
+                { keys: ["B"], what: @tr("Keep only this photo of the burst") },
+                { keys: ["Shift B"], what: @tr("Reject the whole burst") },
+                { keys: ["Ctrl Z"], what: @tr("Undo; with Shift, redo") },
+            ],
+        },
+        {
+            title: @tr("Several at once, with Group off"),
+            rows: [
+                { keys: ["S"], what: @tr("Start or stop selecting") },
+                { keys: ["Shift ←"], what: @tr("Extend the selection; the other arrows too") },
+                { keys: ["Ctrl A"], what: @tr("Select every photo shown") },
+            ],
+        },
+        {
+            title: @tr("In the loupe"),
+            rows: [
+                { keys: ["←", "→"], what: @tr("Photo before or after") },
+                { keys: ["↑", "↓"], what: @tr("Burst before or after") },
+                { keys: ["Home", "End"], what: @tr("First or last photo of the burst") },
+                { keys: ["Z"], what: @tr("Real size, and back") },
+                { keys: ["F"], what: @tr("Zoom to the subject, then the next one") },
+                { keys: ["+", "-"], what: @tr("Zoom in or out") },
+                { keys: ["O"], what: @tr("Show or hide the boxes") },
+                { keys: ["Esc"], what: @tr("Back to the grid") },
+            ],
+        },
+    ];
+
+    sheet := Sheet {
+        open <=> root.open;
+        title: @tr("Keyboard shortcuts");
+        sheet-width: root.wide ? 860px : 480px;
+        show-close: true;
+        confirm-text: "";
+        cancel-text: "";
+        foot-note: @tr("With auto-advance on, P goes on to the next burst and X to the next photo to decide.");
+        closed => { root.closed(); }
+        stepped(dir) => { root.stepped(dir); }
+
+        if root.wide: HorizontalLayout {
+            spacing: Theme.space-6;
+            ShortcutColumn { groups: root.browsing; horizontal-stretch: 1; preferred-width: 0px; }
+            ShortcutColumn { groups: root.deciding; horizontal-stretch: 1; preferred-width: 0px; }
+        }
+        if !root.wide: ShortcutColumn { groups: root.browsing; }
+        if !root.wide: ShortcutColumn { groups: root.deciding; padding-top: Theme.space-4; }
+    }
+}

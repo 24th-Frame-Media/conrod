@@ -395,6 +395,43 @@ pub fn read(path: &Path) -> Result<Frame> {
     })
 }
 
+/// A photo before it is in the library: a picture of it to look at.
+pub struct Look {
+    /// In sensor order, as [`Frame::preview`] is.
+    pub jpeg: Vec<u8>,
+    pub orientation: u16,
+}
+
+/// The JPEG a file carries for looking at, the smallest that fills a wall's
+/// tile or half a screen. For a CR3 that is one read of its first few hundred
+/// KB; a CR2 has only the full size, and a JPEG is itself.
+pub fn look(path: &Path) -> Result<Look> {
+    let kind = Kind::of(path)?;
+    let turn = drive::turn(path);
+    let mut file = open(path)?;
+    let (jpeg, header) = match kind {
+        Kind::Cr3 => cr3_look(&mut file)?,
+        Kind::Cr2 => {
+            let header = header_prefix(&mut file)?;
+            (cr2_preview(&mut file, &header)?, header)
+        }
+        Kind::Jpeg => {
+            let mut all = Vec::new();
+            file.read_to_end(&mut all).map_err(|e| e.to_string())?;
+            let header = jpeg_exif(&all).map(<[u8]>::to_vec).unwrap_or_default();
+            (all, header)
+        }
+    };
+    drop(turn);
+    if !jpeg.starts_with(&[0xFF, 0xD8]) {
+        return Err(format!("{}: no JPEG preview found", path.display()));
+    }
+    Ok(Look {
+        jpeg,
+        orientation: orientation_of(&header),
+    })
+}
+
 /// Only the exposure settings and the lens, read from the same header the
 /// preview walk touches: no decode and no image data, so it is cheap enough to
 /// call across a whole scan (or a backfill of an old album).
@@ -562,7 +599,7 @@ fn xmp_rating(text: &str) -> Option<i64> {
 }
 
 /// The EXIF `Rating` tag of the file's own header.
-fn embedded_rating(path: &Path) -> Option<i64> {
+pub(crate) fn embedded_rating(path: &Path) -> Option<i64> {
     let kind = Kind::of(path).ok()?;
     let _turn = drive::turn(path);
     let mut file = File::open(path).ok()?;
@@ -1149,6 +1186,38 @@ fn cr3_preview(file: &mut File, moov: &[u8], len: u64) -> Result<Vec<u8>> {
     read_at(file, offset, size)
 }
 
+/// How much of a CR3's start is read for its small preview: moov, the XMP
+/// packet and the preview itself, 300 to 500 KB on the bodies seen.
+const CR3_LOOK: u64 = 768 * 1024;
+
+/// A CR3's 1620-pixel preview and its CMT1; the full-size JPEG when the small
+/// one is not in the file's first read.
+fn cr3_look(file: &mut File) -> Result<(Vec<u8>, Vec<u8>)> {
+    let len = file_len(file)?;
+    let start = read_at(file, 0, len.min(CR3_LOOK) as usize)?;
+    if let (Some(small), Some(moov)) = (cr3_small(&start), child(&start, b"moov")) {
+        return Ok((small.to_vec(), cmt1(moov)));
+    }
+    let moov = cr3_moov(file)?;
+    Ok((cr3_preview(file, &moov, len)?, cmt1(&moov)))
+}
+
+/// The JPEG of Canon's PRVW box, in a uuid box of the file's top level: after
+/// that box's own version and count, behind a few words of its size.
+fn cr3_small(start: &[u8]) -> Option<&[u8]> {
+    boxes(start)
+        .into_iter()
+        .filter(|(kind, _)| kind == b"uuid")
+        .find_map(|(_, body)| {
+            let preview = child(body.get(8..)?, b"PRVW")?;
+            let at = preview
+                .windows(3)
+                .take(64)
+                .position(|start| start == [0xFF, 0xD8, 0xFF])?;
+            Some(&preview[at..])
+        })
+}
+
 // --- JPEG ---------------------------------------------------------------------
 
 /// The TIFF inside a JPEG's APP1 "Exif" segment.
@@ -1356,6 +1425,57 @@ mod canon_af_tests {
         out.extend_from_slice(&0u32.to_le_bytes());
         out.extend_from_slice(&payload);
         out
+    }
+
+    /// A TIFF whose first IFD says only which way up the photo goes.
+    fn turned(orientation: u16) -> Vec<u8> {
+        let mut out = b"II".to_vec();
+        out.extend_from_slice(&42u16.to_le_bytes());
+        out.extend_from_slice(&8u32.to_le_bytes());
+        out.extend_from_slice(&1u16.to_le_bytes());
+        out.extend_from_slice(&tiff::ORIENTATION.to_le_bytes());
+        out.extend_from_slice(&3u16.to_le_bytes());
+        out.extend_from_slice(&1u32.to_le_bytes());
+        out.extend_from_slice(&u32::from(orientation).to_le_bytes());
+        out.extend_from_slice(&0u32.to_le_bytes());
+        out
+    }
+
+    #[test]
+    fn a_look_at_a_cr3_is_its_small_preview_and_a_look_at_a_jpeg_is_the_file() {
+        let small = [&[0xFF, 0xD8, 0xFF, 0xDB][..], b"small"].concat();
+        let mut about = vec![0u8; 16];
+        about.extend_from_slice(&boxed(b"CMT1", &turned(6)));
+        let mut preview = vec![0u8; 16];
+        preview.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0, 1]);
+        preview.extend_from_slice(&boxed(
+            b"PRVW",
+            &[
+                &[0, 0, 0, 0, 0, 1, 6, 84, 4, 56, 0, 1, 0, 0, 0, 9][..],
+                &small,
+            ]
+            .concat(),
+        ));
+        let cr3 = [
+            boxed(b"ftyp", b"crx "),
+            boxed(b"moov", &boxed(b"uuid", &about)),
+            boxed(b"uuid", &[&[0u8; 16][..], b"<?xpacket begin"].concat()),
+            boxed(b"uuid", &preview),
+        ]
+        .concat();
+        let dir = std::env::temp_dir().join(format!("conrod-look-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let put = |name: &str, bytes: &[u8]| {
+            std::fs::write(dir.join(name), bytes).unwrap();
+            dir.join(name)
+        };
+        let got = look(&put("a.CR3", &cr3)).unwrap();
+        assert_eq!((got.jpeg, got.orientation), (small.clone(), 6));
+        let got = look(&put("a.jpg", &small)).unwrap();
+        assert_eq!((got.jpeg, got.orientation), (small, 1));
+        assert!(look(&put("b.CR3", &cr3[..60])).is_err());
+        assert!(look(&put("b.jpg", b"text")).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn moov_with(cmt3: &[u8]) -> Vec<u8> {

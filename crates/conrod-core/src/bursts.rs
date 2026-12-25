@@ -107,7 +107,9 @@ pub fn taken_at(tags: &Tags) -> Option<f64> {
             &["SubSecTimeOriginal", "SubSecTime", "SubSecTimeDigitized"],
         ) {
             if let Ok(fraction) = format!("0.{}", value_to_string(sub).trim()).parse::<f64>() {
-                seconds += fraction;
+                if fraction.is_finite() && (0.0..1.0).contains(&fraction) {
+                    seconds += fraction;
+                }
             }
         }
     }
@@ -149,6 +151,9 @@ pub fn parse_stamp(stamp: &str) -> Option<f64> {
     }
     if year > 9999 {
         return None; // out of range for any calendar worth trusting
+    }
+    if !second.is_finite() {
+        return None;
     }
     // The first of the month, plus the day, unvalidated: a nonsense day like
     // "31 February" rolls forward into March rather than being rejected.

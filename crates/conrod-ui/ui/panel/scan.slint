@@ -1,0 +1,330 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// The Scan page: what the album goes through before its Review opens.
+//
+// The header stands where Review's does, so the album's name stays put when the
+// page changes: the name over one line that says what goes on, and at the right
+// the time left, the share of the whole run and the controls, each in a place
+// of its own so words that change move nothing. Under it the wall of results
+// (`scan-wall.slint`) and the steps (`scan-rail.slint`). An album that is only
+// read has the steps that name, and its Review stays open. One that is not
+// running gets a notice instead: waiting, stopped, finished or failed, with
+// what can be done about it.
+//
+// `src/screens/scan.rs` picks the state; the words are `conrod_view`'s.
+
+import { Theme } from "../theme.slint";
+import { Button, ButtonKind, Icon } from "../controls.slint";
+import { ScanWall } from "scan-wall.slint";
+import { ScanRail } from "scan-rail.slint";
+
+/// Something to do about a notice.
+export struct ScanAct {
+    id: string,
+    label: string,
+    main: bool,
+}
+
+export global ScanState {
+    /// `idle` (no album), `live`, `rescan` or `notice`.
+    in-out property <string> mode: "idle";
+    /// The run only reads an album that was scanned before.
+    in-out property <bool> reading;
+    in-out property <string> album;
+    /// "Finding subjects · 35 of 60 photos".
+    in-out property <string> line;
+    /// "about 4 min left", "" when nobody can tell.
+    in-out property <string> left;
+    /// "42%", "" until there is a share.
+    in-out property <string> percent;
+    in-out property <float> share;
+    /// Nothing goes on until somebody says so.
+    in-out property <bool> held;
+    in-out property <bool> stopping;
+    /// The steps that stopped by themselves, one line each.
+    in-out property <[string]> failed;
+    /// The list of steps is out over the wall, on a window too narrow for both.
+    in-out property <bool> steps-out;
+
+    /// `queued`, `stopped`, `done` or `error`: the notice's picture.
+    in-out property <string> notice-kind;
+    in-out property <string> notice-title;
+    in-out property <string> notice-note;
+    in-out property <[ScanAct]> notice-acts;
+    /// Another album is the one running: "Sunday is scanning".
+    in-out property <string> banner;
+
+    callback pause();
+    callback resume();
+    callback stop();
+    /// End a rescan.
+    callback cancel();
+    callback act(string);
+    callback open-banner();
+}
+
+component Notice inherits VerticalLayout {
+    property <bool> shown: false;
+    init => { if (root.opacity < 1) { root.shown = true; } }
+    opacity: root.shown ? 1 : 0;
+    animate opacity { duration: 260ms; easing: ease-out; }
+    alignment: center;
+    spacing: Theme.space-3;
+    padding: Theme.space-5;
+    HorizontalLayout {
+        alignment: center;
+        Icon {
+            source: ScanState.notice-kind == "queued" ? @image-url("../icons/hourglass.svg")
+                : ScanState.notice-kind == "stopped" ? @image-url("../icons/square.svg")
+                : ScanState.notice-kind == "error" ? @image-url("../icons/triangle-alert.svg")
+                : ScanState.notice-kind == "done" ? @image-url("../icons/check.svg")
+                : @image-url("../icons/images.svg");
+            icon-size: ScanState.notice-kind == "done" ? 48px : 32px;
+            tint: ScanState.notice-kind == "error" ? Theme.warn-red
+                : ScanState.notice-kind == "done" ? Theme.ok-green : Theme.text-muted;
+        }
+    }
+    HorizontalLayout {
+        alignment: center;
+        VerticalLayout {
+            width: min(460px, root.width - 2 * Theme.space-5);
+            spacing: Theme.space-2;
+            Text {
+                text: ScanState.notice-title;
+                color: Theme.text;
+                font-size: Theme.font-lg;
+                font-weight: Theme.weight-semibold;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+            if ScanState.notice-note != "": Text {
+                text: ScanState.notice-note;
+                color: Theme.text-secondary;
+                font-size: Theme.font-md;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+        }
+    }
+    HorizontalLayout {
+        alignment: center;
+        padding-top: Theme.space-2;
+        spacing: Theme.space-2;
+        for act in ScanState.notice-acts: Button {
+            text: act.label;
+            kind: act.main ? ButtonKind.primary : ButtonKind.secondary;
+            clicked => { ScanState.act(act.id); }
+        }
+    }
+    if ScanState.banner != "": HorizontalLayout {
+        alignment: center;
+        cross-axis-alignment: center;
+        padding-top: Theme.space-4;
+        spacing: Theme.space-1;
+        Text {
+            text: ScanState.banner;
+            color: Theme.text-muted;
+            font-size: Theme.font-sm;
+            vertical-alignment: center;
+        }
+        Button {
+            text: @tr("Show it");
+            kind: ButtonKind.ghost;
+            clicked => { ScanState.open-banner(); }
+        }
+    }
+}
+
+export component ScanPage inherits Rectangle {
+    property <bool> running: ScanState.mode == "live" || ScanState.mode == "rescan";
+    property <bool> stepped: ScanState.mode == "live";
+    property <length> edge: Theme.space-4;
+    property <length> gap: Theme.space-2;
+    // The steps need their own column; a window with no room for it and a wall
+    // of two keeps them behind a button.
+    property <length> rail-width: 300px;
+    property <bool> tight: root.width < 900px;
+    property <bool> docked: root.stepped && !root.tight;
+    // Too narrow for a time left of its own: the line says it.
+    property <bool> small: root.width < 760px;
+    changed tight => { ScanState.steps-out = false; }
+
+    head := Rectangle {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 48px;
+        visible: ScanState.mode != "idle";
+
+        Text {
+            x: root.edge;
+            y: 7px;
+            width: words.width;
+            height: 18px;
+            text: ScanState.album;
+            color: Theme.text;
+            font-size: Theme.font-md;
+            font-weight: Theme.weight-semibold;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        words := Text {
+            x: root.edge;
+            y: 25px;
+            width: max(0px, (root.running ? left.x : parent.width) - self.x - root.edge);
+            height: 16px;
+            text: root.small && root.running && ScanState.left != ""
+                ? ScanState.line + " · " + ScanState.left : ScanState.line;
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        left := Text {
+            visible: root.running && !root.small;
+            x: share.x - self.width - Theme.space-3;
+            y: 0px;
+            width: root.small ? 0px : 170px;
+            height: 100%;
+            text: ScanState.left;
+            color: Theme.text-secondary;
+            font-size: Theme.font-sm;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+        share := Text {
+            visible: root.running;
+            x: (review.visible ? review.x : steps.visible ? steps.x : hold.visible ? hold.x : stop.x) - self.width - root.edge;
+            y: 0px;
+            width: 44px;
+            height: 100%;
+            text: ScanState.percent;
+            color: Theme.text;
+            font-size: Theme.font-lg;
+            font-weight: Theme.weight-semibold;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+        review := Button {
+            visible: ScanState.reading && root.running && !root.small;
+            x: (steps.visible ? steps.x : hold.x) - self.width - root.gap;
+            y: (parent.height - self.height) / 2;
+            width: self.preferred-width;
+            text: @tr("Open Review");
+            tip: @tr("Go on with the album while it is read");
+            clicked => { ScanState.act("review"); }
+        }
+        steps := Button {
+            visible: root.stepped && root.tight;
+            x: hold.x - self.width - root.gap;
+            y: (parent.height - self.height) / 2;
+            width: self.preferred-width;
+            text: @tr("Steps");
+            kind: ScanState.steps-out ? ButtonKind.primary : ButtonKind.secondary;
+            clicked => { ScanState.steps-out = !ScanState.steps-out; }
+        }
+        hold := Button {
+            visible: root.stepped;
+            x: stop.x - self.width - root.gap;
+            y: (parent.height - self.height) / 2;
+            width: 84px;
+            text: ScanState.held ? @tr("Resume") : @tr("Pause");
+            kind: ScanState.held ? ButtonKind.primary : ButtonKind.secondary;
+            enabled: !ScanState.stopping;
+            clicked => {
+                if (ScanState.held) { ScanState.resume(); } else { ScanState.pause(); }
+            }
+        }
+        stop := Button {
+            visible: root.running;
+            x: parent.width - self.width - root.edge;
+            y: (parent.height - self.height) / 2;
+            width: self.preferred-width;
+            text: root.stepped ? @tr("Stop") : @tr("Cancel");
+            enabled: !ScanState.stopping;
+            clicked => {
+                if (root.stepped) { ScanState.stop(); } else { ScanState.cancel(); }
+            }
+        }
+    }
+
+    // How far the whole run is. The line under Review's bar, three times as
+    // thick.
+    Rectangle {
+        x: 0px;
+        y: 48px;
+        width: 100%;
+        height: root.running ? 3px : 1px;
+        visible: ScanState.mode != "idle";
+        background: Theme.border;
+        accessible-role: progress-indicator;
+        accessible-label: @tr("Scan");
+        accessible-value: ScanState.percent;
+        if root.running: Rectangle {
+            x: 0px;
+            width: parent.width * clamp(ScanState.share, 0, 1);
+            height: 100%;
+            background: ScanState.held ? Theme.text-muted : Theme.accent;
+        }
+    }
+
+    property <length> body-y: root.running ? 51px : 49px;
+    property <length> body-height: max(0px, root.height - root.body-y);
+
+    if root.running: Rectangle {
+        x: 0px;
+        y: root.body-y;
+        width: parent.width - (root.docked ? root.rail-width : 0px);
+        height: root.body-height;
+        property <length> strip: ScanState.failed.length > 0
+            ? min(ScanState.failed.length, 3) * 22px + 12px : 0px;
+        if ScanState.failed.length > 0: Rectangle {
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: parent.strip;
+            clip: true;
+            background: Theme.warn-red.mix(transparent, 0.12);
+            Icon {
+                x: root.edge;
+                y: 10px;
+                source: @image-url("../icons/triangle-alert.svg");
+                icon-size: 14px;
+                tint: Theme.warn-red;
+            }
+            for reason[i] in ScanState.failed: Text {
+                x: root.edge + 22px;
+                y: 6px + i * 22px;
+                width: parent.width - self.x - root.edge;
+                height: 22px;
+                text: reason;
+                color: Theme.text;
+                font-size: Theme.font-sm;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+        ScanWall {
+            x: 0px;
+            y: parent.strip;
+            width: 100%;
+            height: parent.height - self.y;
+        }
+    }
+    if root.stepped: ScanRail {
+        lifted: root.tight;
+        x: root.docked || ScanState.steps-out ? parent.width - self.width : parent.width + 32px;
+        animate x { duration: root.tight ? 160ms : 0ms; easing: ease-out; }
+        y: root.body-y;
+        width: min(root.rail-width, parent.width - Theme.space-6);
+        height: root.body-height;
+    }
+
+    if !root.running: Notice {
+        x: 0px;
+        y: root.body-y;
+        width: parent.width;
+        height: root.body-height;
+    }
+}

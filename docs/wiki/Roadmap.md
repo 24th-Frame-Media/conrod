@@ -8,7 +8,7 @@ This page separates shipped work from plans. No dates are promised.
 
 ## Built and in main
 
-- **Scan queue** — one album at a time, waiting albums visible, **Unqueue**.
+- **Scan queue** — one album at a time, waiting albums visible, **Remove from queue**.
 - **Start-up splash** with real steps and unfinished-album detection.
 - **Vision inheritance** — an album follows the global switch or sets its own — and an explicit reason when vision is off (`album`, `settings`, `no_service`, `lanes`).
 - **AI models Settings card** — every model's job, location, state, and switch.
@@ -52,4 +52,4 @@ A top-down detector for drone shots, a wildlife detector beyond COCO's classes, 
 
 ## How to read the plan documents
 
-Files under `docs/plans/` describe designs, including alternatives that were not chosen. They are not user documentation. When a plan ships, its behaviour is described here and in the API reference.
+Design plans for the Slint port lived under `docs/plans/` during the port and were removed at cutover; earlier versions remain in git history. They were never user documentation. When a plan ships, its behaviour is described here and in the API reference.

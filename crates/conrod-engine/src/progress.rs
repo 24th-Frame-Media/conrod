@@ -6,12 +6,12 @@
 //! name a worker is on. The app asks for a snapshot four times a second and
 //! sends it as one event; the frontend draws the scan screen from that.
 
+use crate::pace::{self, Gauge, Meter, Paces};
 use conrod_core::progress::{
-    Found, LiveFrame, Overall, Pipeline, RateMeter, RecentFrame, ScanProgress, StageNode,
-    WorkerLane, IDENTIFY_DECISION, IDENTIFY_OCR, IDENTIFY_VISION, RECENT_LIMIT, STAGES,
+    Found, LiveFrame, Overall, Pipeline, ScanProgress, StageNode, WorkerLane, IDENTIFY_DECISION,
+    IDENTIFY_OCR, IDENTIFY_VISION, STAGES,
 };
-use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -73,6 +73,9 @@ struct StageState {
     workers_planned: u32,
     done: u64,
     total: u64,
+    /// Somebody said how much this stage has in front of it. Until then a
+    /// total of zero means "not known", not "nothing".
+    counted: bool,
     errors: u64,
     status: &'static str,
     error: Option<String>,
@@ -81,7 +84,22 @@ struct StageState {
     skip_consequence: Option<&'static str>,
     /// Workers of this stage held at its pause point right now.
     parked: u32,
-    meter: RateMeter,
+    /// Seconds all of them were held while other stages went on.
+    held: f64,
+    meter: Meter,
+}
+
+/// One item every so many seconds, as items per second.
+fn rate_of(meter: &Meter) -> f64 {
+    meter.pace().map_or(0.0, |(seconds, _)| 1.0 / seconds)
+}
+
+/// Seconds until `total`, at the meter's pace.
+fn left_of(meter: &Meter, done: u64, total: u64) -> Option<f64> {
+    meter
+        .pace()
+        .filter(|_| total > done)
+        .map(|(seconds, _)| (total - done) as f64 * seconds)
 }
 
 /// `state` of a lane, as a number so a lane update never allocates.
@@ -109,86 +127,146 @@ struct LaneState {
     current: Option<LiveFrame>,
 }
 
+impl LaneState {
+    fn new(pool: &'static str, index: usize) -> Self {
+        Self {
+            pool,
+            index: index as u32,
+            stage: pool,
+            state: IDLE,
+            waiting_for: None,
+            file: None,
+            step: None,
+            since: Instant::now(),
+            last_report_at: now_ms(),
+            current: None,
+        }
+    }
+}
+
+/// The most lanes one pool can have: a worker that reports beyond the layout
+/// gets a lane of its own, a runaway index does not.
+const MOST_LANES: usize = 64;
+
+/// The lane of `pool`'s worker `index`. How many workers an identify stage gets
+/// is settled only when it starts, so one the layout did not foresee is added.
+/// The header pass's lanes are laid out exactly and are gone when it is over.
+fn lane_of<'a>(
+    lanes: &'a mut Vec<LaneState>,
+    pool: &'static str,
+    index: usize,
+) -> Option<&'a mut LaneState> {
+    let found = lanes
+        .iter()
+        .position(|lane| lane.pool == pool && lane.index as usize == index);
+    let at = match found {
+        Some(at) => at,
+        None if pool == "seed" || index >= MOST_LANES => return None,
+        None => {
+            lanes.push(LaneState::new(pool, index));
+            lanes.len() - 1
+        }
+    };
+    lanes.get_mut(at)
+}
+
 /// The header pass before the cull ("Reading capture times"): files read so
 /// far, of how many, and how fast.
+#[derive(Default)]
 struct SeedCount {
     done: u64,
     total: u64,
-    meter: RateMeter,
+    /// Its count is known, or it is known not to run.
+    counted: bool,
+    ended: bool,
+    meter: Meter,
 }
 
-/// The header pass as one snapshot sees it.
-struct SeedSnapshot {
-    done: u64,
-    total: u64,
-    rate: f64,
-    eta: Option<f64>,
+/// The pass over the whole album once its subjects are named: grouping by
+/// looks, re-shot frames, the last picks and the learned order. It has no
+/// counter of its own; it is done when it is over.
+#[derive(Default)]
+struct LastPass {
+    planned: bool,
+    running: bool,
+    done: bool,
+}
+
+/// Working time: it stands still while everything is held at a pause.
+struct Clock {
+    seen: Instant,
+    worked: f64,
+}
+
+impl Clock {
+    /// The seconds since the last look, and the working time with them.
+    fn look(&mut self, held: bool) -> (f64, f64) {
+        let passed = self.seen.elapsed().as_secs_f64();
+        self.seen = Instant::now();
+        if !held {
+            self.worked += passed;
+        }
+        (passed, self.worked)
+    }
 }
 
 pub struct Progress {
     job: i64,
-    started: Instant,
+    /// It only reads an album that was scanned before.
+    reading: bool,
+    clock: Mutex<Clock>,
     stages: Mutex<Vec<StageState>>,
     lanes: Mutex<Vec<LaneState>>,
     found: Mutex<Found>,
-    recent: Mutex<VecDeque<RecentFrame>>,
     /// Index into `stages` the whole scan is on: the phase, for the header.
     phase: AtomicUsize,
     state: Mutex<&'static str>,
+    /// The photographer holds the whole run.
+    paused: AtomicBool,
     finished: AtomicBool,
     final_sent: AtomicBool,
-    /// Configured seconds of identify work per crop: the VLM estimate over the
-    /// identify worker count.
-    identify_cost_per_item: f64,
+    /// The photos this run covers, those of an earlier run included.
+    album: AtomicU64,
     seed: Mutex<SeedCount>,
+    last_pass: Mutex<LastPass>,
+    gauge: Mutex<Gauge>,
     /// The kind of drive the photos are on, once the scan has looked.
     drive: Mutex<Option<&'static str>>,
 }
 
-/// The configured cost of one VLM crop: 8 s of qwen2.5vl:7b on the reference
-/// machine. Identify's weight is this over its worker count.
-pub const VLM_SECONDS_PER_CROP: f64 = 8.0;
-/// The cull lane's cost per frame before it has measured one (~15 fps).
-const FALLBACK_FRAME_SECONDS: f64 = 1.0 / 15.0;
-/// Items a stage needs before its ETA is worth believing.
-pub const ETA_CONFIDENT_AFTER: u64 = 20;
-
 impl Progress {
     /// Lay out the pipeline. `stages` is the flowchart, `pools` is
     /// `(home stage, workers)` per worker pool: each pool gets one lane per
-    /// worker, which rests on its home stage when idle. Identify's estimate is
-    /// one worker's VLM crop, since its worker count is not known here.
-    pub fn new(job: i64, stages: Vec<StageSpec>, pools: &[(&'static str, usize)]) -> Arc<Progress> {
-        Progress::with_identify_cost(job, stages, pools, VLM_SECONDS_PER_CROP)
-    }
-
-    /// [`Progress::new`] with identify's configured seconds per crop.
-    pub fn with_identify_cost(
+    /// worker, which rests on its home stage when idle. `paces` is how fast
+    /// earlier scans were.
+    pub fn new(
         job: i64,
         stages: Vec<StageSpec>,
         pools: &[(&'static str, usize)],
-        identify_cost_per_item: f64,
+        paces: Paces,
     ) -> Arc<Progress> {
+        Arc::new(Progress::laid_out(job, stages, pools, paces))
+    }
+
+    fn laid_out(
+        job: i64,
+        stages: Vec<StageSpec>,
+        pools: &[(&'static str, usize)],
+        paces: Paces,
+    ) -> Progress {
         let mut lanes = Vec::new();
         for &(pool, workers) in pools {
             for index in 0..workers.max(1) {
-                lanes.push(LaneState {
-                    pool,
-                    index: index as u32,
-                    stage: pool,
-                    state: IDLE,
-                    waiting_for: None,
-                    file: None,
-                    step: None,
-                    since: Instant::now(),
-                    last_report_at: now_ms(),
-                    current: None,
-                });
+                lanes.push(LaneState::new(pool, index));
             }
         }
-        Arc::new(Progress {
+        Progress {
             job,
-            started: Instant::now(),
+            reading: false,
+            clock: Mutex::new(Clock {
+                seen: Instant::now(),
+                worked: 0.0,
+            }),
             stages: Mutex::new(
                 stages
                     .into_iter()
@@ -201,30 +279,70 @@ impl Progress {
                         workers_planned: s.workers,
                         done: 0,
                         total: 0,
+                        counted: false,
                         errors: 0,
                         status: if s.skipped { "skipped" } else { "pending" },
                         error: None,
                         skip_consequence: conrod_core::progress::skip_consequence(s.id),
                         parked: 0,
-                        meter: RateMeter::new(8.0),
+                        held: 0.0,
+                        meter: Meter::default(),
                     })
                     .collect(),
             ),
             lanes: Mutex::new(lanes),
             found: Mutex::new(Found::default()),
-            recent: Mutex::new(VecDeque::new()),
             phase: AtomicUsize::new(0),
             state: Mutex::new("running"),
+            paused: AtomicBool::new(false),
             finished: AtomicBool::new(false),
             final_sent: AtomicBool::new(false),
-            identify_cost_per_item,
-            seed: Mutex::new(SeedCount {
-                done: 0,
-                total: 0,
-                meter: RateMeter::new(8.0),
-            }),
+            album: AtomicU64::new(0),
+            seed: Mutex::new(SeedCount::default()),
+            last_pass: Mutex::new(LastPass::default()),
+            gauge: Mutex::new(Gauge::new(paces)),
             drive: Mutex::new(None),
-        })
+        }
+    }
+
+    /// How many photos this run covers. What a stage will have in front of it
+    /// is estimated from this until the stage knows itself.
+    pub fn album(&self, photos: u64) {
+        self.album.store(photos, Ordering::Relaxed);
+    }
+
+    /// The photographer paused or resumed the whole run.
+    pub fn paused(&self, paused: bool) {
+        self.paused.store(paused, Ordering::Relaxed);
+    }
+
+    /// The run ends with a pass over the whole album after the subjects are
+    /// named.
+    pub fn plan_last_pass(&self) {
+        crate::lock(&self.last_pass).planned = true;
+    }
+
+    /// The last pass has begun: the scan is finishing up.
+    pub fn begin_last_pass(&self) {
+        let mut last = crate::lock(&self.last_pass);
+        last.planned = true;
+        last.running = true;
+    }
+
+    pub fn end_last_pass(&self) {
+        let mut last = crate::lock(&self.last_pass);
+        last.running = false;
+        last.done = last.planned;
+    }
+
+    /// Keep what this run measured, for the next scan's time left.
+    pub fn remember(&self, root: &std::path::Path) {
+        let measured = {
+            let stages = crate::lock(&self.stages);
+            let steps = self.steps(&stages, &crate::lock(&self.lanes), &crate::lock(&self.seed));
+            crate::lock(&self.gauge).measured(self.album.load(Ordering::Relaxed) as f64, &steps)
+        };
+        Paces::remember(root, &measured);
     }
 
     /// The stage the header shows, e.g. `detect` while frames are going
@@ -235,9 +353,25 @@ impl Progress {
         }
     }
 
-    /// Set a stage's total: how many items it has in front of it.
+    /// Set a stage's total: how many items it has in front of it. A stage that
+    /// gets work is on, whatever it was laid out as.
     pub fn total(&self, stage: &'static str, total: u64) {
-        self.with_node(stage, |node| node.total = total);
+        self.with_node(stage, |node| {
+            node.total = total;
+            node.counted = true;
+            if total > 0 && node.status == "skipped" {
+                node.status = "pending";
+                node.workers_total = node.workers_planned.max(1);
+            }
+        });
+    }
+
+    /// `items` are still in front of `stage` beside what it has done.
+    pub fn left(&self, stage: &'static str, items: u64) {
+        self.with_node(stage, |node| {
+            node.total = node.done.saturating_add(items);
+            node.counted = true;
+        });
     }
 
     /// One more item through `stage`.
@@ -247,7 +381,10 @@ impl Progress {
 
     /// `items` more frames are in front of `stage`.
     pub fn plan(&self, stage: &'static str, items: u64) {
-        self.with_node(stage, |node| node.total = node.total.saturating_add(items));
+        self.with_node(stage, |node| {
+            node.total = node.total.saturating_add(items);
+            node.counted = true;
+        });
     }
 
     /// The header pass has read `done` of its `total` files. While it runs, the
@@ -260,7 +397,29 @@ impl Progress {
             seed.total = total;
             seed.done = 0;
         }
+        seed.counted = true;
         seed.done = seed.done.max(done.min(total));
+    }
+
+    /// These disk workers are separate from the cull pool, which starts after seeding.
+    pub fn seed_workers(&self, workers: usize) {
+        crate::lock(&self.lanes).extend((0..workers).map(|index| LaneState::new("seed", index)));
+    }
+
+    pub fn seed_worker_file(&self, index: usize, file: &str) {
+        self.busy("seed", index, "read", "read:metadata", file);
+    }
+
+    pub fn seed_worker_idle(&self, index: usize) {
+        self.idle("seed", index);
+    }
+
+    /// The header pass is over, or does not run at all.
+    pub fn end_seed(&self) {
+        crate::lock(&self.lanes).retain(|lane| lane.pool != "seed");
+        let mut seed = crate::lock(&self.seed);
+        seed.counted = true;
+        seed.ended = true;
     }
 
     /// The kind of drive the photos are on: `fast`, `slow` or `network`.
@@ -275,6 +434,7 @@ impl Progress {
         self.with_node(stage, |node| {
             node.total = node.total.saturating_add(items);
             node.done = node.done.saturating_add(items);
+            node.counted = true;
         });
     }
 
@@ -283,6 +443,7 @@ impl Progress {
         self.with_node(stage, |node| {
             node.total = items;
             node.done = items;
+            node.counted = true;
         });
     }
 
@@ -329,6 +490,7 @@ impl Progress {
         self.with_node(stage, |node| {
             node.status = "done";
             node.done = node.total;
+            node.counted = true;
             node.error = None;
         });
     }
@@ -353,6 +515,7 @@ impl Progress {
             node.status = "pending";
             node.done = 0;
             node.total = 0;
+            node.counted = false;
             node.errors = 0;
             node.workers_total = node.workers_planned;
             node.error = None;
@@ -455,10 +618,7 @@ impl Progress {
     /// busy. Only a worker that is not already failed changes.
     pub fn worker_paused(&self, pool: &'static str, index: usize) {
         let mut lanes = crate::lock(&self.lanes);
-        let Some(lane) = lanes
-            .iter_mut()
-            .find(|lane| lane.pool == pool && lane.index as usize == index)
-        else {
+        let Some(lane) = lane_of(&mut lanes, pool, index) else {
             return;
         };
         if lane.state != FAILED {
@@ -472,10 +632,7 @@ impl Progress {
     /// with the honest `failed` lifecycle, instead of looking busy forever.
     pub fn worker_failed(&self, pool: &'static str, index: usize) {
         let mut lanes = crate::lock(&self.lanes);
-        let Some(lane) = lanes
-            .iter_mut()
-            .find(|lane| lane.pool == pool && lane.index as usize == index)
-        else {
+        let Some(lane) = lane_of(&mut lanes, pool, index) else {
             return;
         };
         lane.state = FAILED;
@@ -488,6 +645,21 @@ impl Progress {
     pub fn pickup(&self, pool: &'static str, index: usize, image_id: i64, file: &str) {
         self.lane(pool, index, pool, BUSY, None, Some("read"), Some(file));
         self.publish(pool, index, |_| {}, Some((image_id, file)));
+    }
+
+    /// The worker goes on to another subject of the photo it holds: what it does
+    /// now is timed from here.
+    pub fn subject(&self, pool: &'static str, index: usize, detection: i64) {
+        let mut lanes = crate::lock(&self.lanes);
+        let Some(lane) = lane_of(&mut lanes, pool, index) else {
+            return;
+        };
+        lane.since = Instant::now();
+        lane.last_report_at = now_ms();
+        if let Some(current) = lane.current.as_mut() {
+            current.detection_id = Some(detection);
+            current.crop_url = None;
+        }
     }
 
     /// Record what the worker has learned about the frame it holds. Does
@@ -504,10 +676,7 @@ impl Progress {
         start: Option<(i64, &str)>,
     ) {
         let mut lanes = crate::lock(&self.lanes);
-        let Some(lane) = lanes
-            .iter_mut()
-            .find(|lane| lane.pool == pool && lane.index as usize == index)
-        else {
+        let Some(lane) = lane_of(&mut lanes, pool, index) else {
             return;
         };
         lane.last_report_at = now_ms();
@@ -531,10 +700,7 @@ impl Progress {
         file: Option<&str>,
     ) {
         let mut lanes = crate::lock(&self.lanes);
-        let Some(lane) = lanes
-            .iter_mut()
-            .find(|lane| lane.pool == pool && lane.index as usize == index)
-        else {
+        let Some(lane) = lane_of(&mut lanes, pool, index) else {
             return;
         };
         // Only the first step of a frame resets the clock: the rest of the
@@ -568,21 +734,11 @@ impl Progress {
         f(&mut crate::lock(&self.found));
     }
 
-    /// A frame that just finished, newest first.
-    pub fn recent(&self, frame: RecentFrame) {
-        let mut recent = crate::lock(&self.recent);
-        recent.push_front(frame);
-        recent.truncate(RECENT_LIMIT);
-    }
-
-    /// Fill in what a frame reads as, while it is still on the live strip.
-    pub fn label(&self, image_id: i64, label: String) {
-        let mut recent = crate::lock(&self.recent);
-        if let Some(frame) = recent
-            .iter_mut()
-            .find(|frame| frame.image_id == image_id && frame.label.is_none())
-        {
-            frame.label = Some(label);
+    /// Nothing is in the way of this run any more (see [`for_reading`]).
+    pub fn begin(&self) {
+        let mut state = crate::lock(&self.state);
+        if *state == "starting" {
+            *state = "running";
         }
     }
 
@@ -597,6 +753,11 @@ impl Progress {
         self.finished.load(Ordering::Acquire)
     }
 
+    /// Whether the final snapshot has gone out.
+    pub fn said_all(&self) -> bool {
+        self.final_sent.load(Ordering::Acquire)
+    }
+
     /// The snapshot for one event, or `None` once the final one has gone out.
     pub fn emit_snapshot(&self) -> Option<ScanProgress> {
         if self.finished() && self.final_sent.swap(true, Ordering::AcqRel) {
@@ -605,29 +766,42 @@ impl Progress {
         Some(self.snapshot())
     }
 
+    /// Whether it only reads an album that was scanned before.
+    pub fn is_reading(&self) -> bool {
+        self.reading
+    }
+
     /// The album this progress object reports on.
     pub fn job(&self) -> i64 {
         self.job
     }
 
     pub fn snapshot(&self) -> ScanProgress {
-        let now = self.started.elapsed().as_secs_f64();
         let phase = self.phase.load(Ordering::Relaxed);
         let mut stages = crate::lock(&self.stages);
-        let mut measured = Vec::with_capacity(stages.len());
-        for node in stages.iter_mut() {
-            node.meter.observe(now, node.done);
-            measured.push((
-                round2(node.meter.rate().unwrap_or(0.0)),
-                node.meter.eta(node.done, node.total).map(round1),
-            ));
-        }
         let lanes = crate::lock(&self.lanes);
+        let paused = |lane: &LaneState| lane.waiting_for == Some("paused");
+        let at_work = |lane: &&LaneState| {
+            matches!(lane.state, BUSY | WAITING) && !paused(lane) && lane.pool != "seed"
+        };
+        // Everything stands still: time passes, but no work does.
+        let held = !lanes.iter().any(|lane| at_work(&lane))
+            && (stages.iter().any(|node| node.parked > 0) || lanes.iter().any(paused));
+        let (passed, now) = crate::lock(&self.clock).look(held);
+        for node in stages.iter_mut() {
+            let working = lanes
+                .iter()
+                .any(|lane| lane.stage == node.id && at_work(&lane));
+            if !held && node.parked > 0 && !working {
+                node.held += passed;
+            }
+            node.meter.observe(now - node.held, node.done as f64);
+        }
         let mut nodes = Vec::with_capacity(stages.len());
-        for (index, (node, (rate, eta))) in stages.iter().zip(measured).enumerate() {
+        for (index, node) in stages.iter().enumerate() {
             let busy = lanes
                 .iter()
-                .filter(|lane| lane.state == BUSY && lane.stage == node.id)
+                .filter(|lane| lane.pool != "seed" && lane.state == BUSY && lane.stage == node.id)
                 .count() as u32;
             // Frames the nearest upstream stage has finished that this one has
             // not taken yet; the first stage is a source and never has a queue.
@@ -656,41 +830,54 @@ impl Progress {
                 error: node.error.clone(),
                 skip_consequence: node.skip_consequence.map(str::to_owned),
                 parked: node.parked > 0,
-                rate_per_s: rate,
-                eta_s: eta,
+                rate_per_s: round4(rate_of(&node.meter)),
+                eta_s: left_of(&node.meter, node.done, node.total).map(round1),
             });
         }
-        let seed = {
-            let mut seed = crate::lock(&self.seed);
-            let done = seed.done;
-            seed.meter.observe(now, done);
-            SeedSnapshot {
-                done,
-                total: seed.total,
-                rate: round2(seed.meter.rate().unwrap_or(0.0)),
-                eta: seed.meter.eta(done, seed.total).map(round1),
+        let mut seed = crate::lock(&self.seed);
+        let headers = seed.done as f64;
+        seed.meter.observe(now, headers);
+        let reading_headers = !seed.ended && seed.done < seed.total;
+        let state = *crate::lock(&self.state);
+        let reading = crate::lock(&self.gauge).look(
+            now,
+            self.album.load(Ordering::Relaxed) as f64,
+            &self.steps(&stages, &lanes, &seed),
+            matches!(state, "done" | "done_errors"),
+        );
+        let (stage, done, total, rate, eta) = if reading_headers {
+            // Present the metadata pass as Read Photos without adding those
+            // reads to the cull counters or counting them twice in overall.
+            let (rate, eta) = (
+                round4(rate_of(&seed.meter)),
+                left_of(&seed.meter, seed.done, seed.total).map(round1),
+            );
+            if let Some(read) = nodes.iter_mut().find(|node| node.id == "read") {
+                read.model = "Capture metadata".into();
+                read.device = "CPU".into();
+                read.done = seed.done;
+                read.total = seed.total;
+                read.rate_per_s = rate;
+                read.eta_s = eta;
+                read.status = "running".into();
+                read.parked = false;
+                read.workers_total = lanes.iter().filter(|lane| lane.pool == "seed").count() as u32;
+                read.workers_busy = lanes
+                    .iter()
+                    .filter(|lane| lane.pool == "seed" && lane.state == BUSY)
+                    .count() as u32;
             }
-        };
-        let overall = self.overall(&nodes, &seed);
-        let (stage, done, total, rate, eta) = if seed.done < seed.total {
-            // The header pass is the photos being read, before any lane is.
-            (
-                "read".to_string(),
-                seed.done,
-                seed.total,
-                seed.rate,
-                seed.eta,
-            )
+            ("read".to_string(), seed.done, seed.total, rate, eta)
         } else {
-            stages.get(phase).or_else(|| stages.first()).map_or(
+            nodes.get(phase).or_else(|| nodes.first()).map_or(
                 ("read".to_string(), 0, 0, 0.0, None),
                 |node| {
                     (
-                        node.id.to_string(),
+                        node.id.clone(),
                         node.done,
                         node.total,
-                        round2(node.meter.rate().unwrap_or(0.0)),
-                        node.meter.eta(node.done, node.total).map(round1),
+                        node.rate_per_s,
+                        node.eta_s,
                     )
                 },
             )
@@ -698,6 +885,7 @@ impl Progress {
         let lane_out: Vec<WorkerLane> = lanes
             .iter()
             .enumerate()
+            .filter(|(_, lane)| lane.pool != "seed" || (reading_headers && lane.state == BUSY))
             .map(|(position, lane)| WorkerLane {
                 lane: position as u32,
                 current: lane.current.clone(),
@@ -709,7 +897,7 @@ impl Progress {
                 worker_index: lane.index,
                 state: match lane.state {
                     BUSY => "working",
-                    WAITING if lane.waiting_for == Some("paused") => "paused",
+                    WAITING if paused(lane) => "paused",
                     WAITING => "working",
                     FAILED => "failed",
                     _ => "done",
@@ -722,9 +910,13 @@ impl Progress {
                 ms_in_step: round1(lane.since.elapsed().as_secs_f64() * 1000.0),
             })
             .collect();
+        let fraction = round4(reading.fraction);
         ScanProgress {
             job_id: self.job,
-            state: (*crate::lock(&self.state)).to_string(),
+            state: state.to_string(),
+            reading: self.reading,
+            paused: self.paused.load(Ordering::Relaxed),
+            finishing: crate::lock(&self.last_pass).running,
             stage,
             stage_index: phase.min(STAGES.len().saturating_sub(1)) as u32,
             stage_count: stages.len() as u32,
@@ -732,99 +924,107 @@ impl Progress {
             total,
             rate_per_s: rate,
             eta_s: eta,
-            recent: crate::lock(&self.recent).iter().cloned().collect(),
             found: crate::lock(&self.found).clone(),
             pipeline: Pipeline {
                 stages: nodes,
                 workers: lane_out,
             },
-            overall,
+            overall: Overall {
+                done: round1(fraction * 1000.0),
+                total: 1000.0,
+                fraction,
+                eta_s: reading.left.map(round1),
+                eta_confident: reading.confident,
+            },
             drive: (*crate::lock(&self.drive)).map(str::to_owned),
         }
     }
 
-    /// The whole scan in weighted work units: each stage's items cost its
-    /// measured seconds per item, so the header's bar follows the work, not the
-    /// stage with the most items. A stage that has not started yet contributes
-    /// its configured cost (`identify` = the VLM estimate), which is why the
-    /// ETA is flagged unsure until every real stage is 20 items in.
-    fn overall(&self, nodes: &[StageNode], seed: &SeedSnapshot) -> Overall {
-        let frame_cost = nodes
+    /// The whole run as the gauge wants it: one line of steps in the order they
+    /// run, with what each has done and has in front of it.
+    fn steps(
+        &self,
+        stages: &[StageState],
+        lanes: &[LaneState],
+        seed: &SeedCount,
+    ) -> Vec<pace::Step> {
+        let node = |id: &str| stages.iter().find(|node| node.id == id);
+        let phase = stages
+            .get(self.phase.load(Ordering::Relaxed))
+            .map_or("", |node| node.id);
+        let step = |id: &'static str, done: f64, total: Option<f64>, running: bool| pace::Step {
+            id,
+            model: String::new(),
+            done,
+            total,
+            running,
+            held: 0.0,
+        };
+        let mut steps = vec![step(
+            pace::SEED,
+            seed.done as f64,
+            seed.counted.then_some(seed.total as f64),
+            seed.counted && !seed.ended,
+        )];
+        // Read, detect and sharpness are one pool: a photo goes through all three
+        // before the next, so they are one step a third of a photo at a time.
+        let cull: Vec<&StageState> = crate::CULL_STAGES
             .iter()
-            .find(|node| {
-                matches!(node.id.as_str(), "read" | "detect" | "sharpness" | "faces")
-                    && node.rate_per_s > 0.0
-            })
-            .map_or(FALLBACK_FRAME_SECONDS, |node| 1.0 / node.rate_per_s);
-        let cost = |id: &str| match id {
-            IDENTIFY_VISION => self.identify_cost_per_item.max(0.001),
-            // The decision stage's asks are cheaper than a vision crop, and
-            // OCR is cheaper again.
-            IDENTIFY_DECISION => (self.identify_cost_per_item / 2.0).max(0.05),
-            IDENTIFY_OCR => frame_cost / 2.0,
-            // Grouping and picking are one cheap pass over the album.
-            "group" | "pick" => frame_cost / 16.0,
-            _ => frame_cost / 4.0,
-        };
-        let mut done = 0.0;
-        let mut total = 0.0;
-        let mut rate = 0.0;
-        for node in nodes {
-            let weight = cost(&node.id);
-            done += node.done as f64 * weight;
-            total += node.total as f64 * weight;
-            if node.total > 0 && node.done < node.total {
-                // A measured lane at its own rate; an unstarted stage streams
-                // its own work at the configured cost, which is 1 unit/s.
-                rate += if node.rate_per_s > 0.0 {
-                    node.rate_per_s * weight
-                } else if matches!(node.id.as_str(), "group" | "pick") {
-                    // A short pass at the end: its work is counted in `left`
-                    // but it does not add a stream of its own while it waits.
-                    0.0
-                } else {
-                    1.0
-                };
-            }
+            .filter_map(|id| node(id))
+            .collect();
+        if !cull.is_empty() {
+            let share = cull.len() as f64;
+            let sum = |of: fn(&StageState) -> u64| {
+                cull.iter().map(|node| of(node) as f64).sum::<f64>() / share
+            };
+            steps.push(step(
+                pace::CULL,
+                sum(|node| node.done),
+                cull.iter()
+                    .all(|node| node.counted)
+                    .then(|| sum(|node| node.total)),
+                crate::CULL_STAGES.contains(&phase),
+            ));
         }
-        // The header pass reads every new frame lightly before the cull: it
-        // counts like a cull stage, so the bar moves from the first second.
-        if seed.total > 0 {
-            let weight = frame_cost / 4.0;
-            done += seed.done as f64 * weight;
-            total += seed.total as f64 * weight;
-            if seed.done < seed.total {
-                rate += if seed.rate > 0.0 {
-                    seed.rate * weight
-                } else {
-                    1.0
-                };
-            }
+        let last = crate::lock(&self.last_pass);
+        for (id, short) in [
+            ("group", Some(pace::GROUP)),
+            ("pick", Some(pace::PICK)),
+            (IDENTIFY_OCR, None),
+            (IDENTIFY_DECISION, None),
+            (IDENTIFY_VISION, None),
+        ] {
+            let Some(node) = node(id) else { continue };
+            // A stage that is off, or was skipped, has nothing in front of it.
+            let total = match node.status {
+                "skipped" => Some(0.0),
+                _ if node.counted => Some(node.total as f64),
+                _ => None,
+            };
+            steps.push(pace::Step {
+                model: node.model.clone(),
+                held: node.held,
+                ..step(
+                    short.unwrap_or(node.id),
+                    node.done as f64,
+                    total,
+                    match short {
+                        Some(_) => phase == id && !last.running,
+                        None => lanes
+                            .iter()
+                            .any(|lane| lane.stage == node.id && lane.state != IDLE),
+                    },
+                )
+            });
         }
-        let left = (total - done).max(0.0);
-        let fraction = if total > 0.0 {
-            (done / total).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-        let eta = (rate > 0.0 && left > 0.0).then(|| left / rate);
-        // Grouping and picking are one pass at the end with no rate of their
-        // own, so they cannot be "warm" while the frames are still being read.
-        let eta_confident = eta.is_some()
-            && nodes
-                .iter()
-                .filter(|node| !matches!(node.id.as_str(), "group" | "pick"))
-                .filter(|node| node.total >= ETA_CONFIDENT_AFTER)
-                .all(|node| node.done >= ETA_CONFIDENT_AFTER)
-            && (seed.total < ETA_CONFIDENT_AFTER || seed.done >= ETA_CONFIDENT_AFTER);
-        Overall {
-            done: round2(done),
-            total: round2(total),
-            fraction: round2(fraction * 100.0) / 100.0,
-            rate_per_s: round2(rate),
-            eta_s: eta.map(round1),
-            eta_confident,
-        }
+        let photos = self.album.load(Ordering::Relaxed) as f64;
+        steps.push(step(
+            pace::FINISH,
+            if last.done { photos } else { 0.0 },
+            Some(if last.planned { photos } else { 0.0 }),
+            last.running,
+        ));
+        steps
     }
 }
 
@@ -836,64 +1036,103 @@ pub(crate) fn af_kind(kind: conrod_io::af::AreaKind) -> conrod_core::progress::A
     }
 }
 
-/// The pipeline a one-shot scan shows: every stage of the flowchart, with the
-/// two real worker pools as lanes.
+/// The naming stages, and the lanes each has.
+fn naming_pools(settings: &conrod_core::settings::Settings) -> [(&'static str, usize); 3] {
+    let seats = crate::vram_fit::seats(settings);
+    [
+        (
+            IDENTIFY_OCR,
+            settings.identify_worker_count().clamp(1, 16) as usize,
+        ),
+        (IDENTIFY_DECISION, seats.decision.clamp(1, 16)),
+        (IDENTIFY_VISION, seats.vision.clamp(1, 16)),
+    ]
+}
+
+/// The pipeline a one-shot scan shows: every stage of the flowchart, with a
+/// pool of lanes for the photos and one for each identify stage. `identifies`
+/// is false for a scan that ends at the keepers: its identify stages are off.
 pub fn for_scan(
     job: i64,
     settings: &conrod_core::settings::Settings,
-    faces: bool,
+    identifies: bool,
+    paces: Paces,
 ) -> Arc<Progress> {
     let cull = settings.cull_workers().clamp(1, 64) as u32;
-    let identify = settings.identify_worker_count().clamp(1, 16) as u32;
-    let seats = crate::vram_fit::seats(settings);
-    let decision_w = (seats.decision as u32).clamp(1, 16);
-    let vision_w = (seats.vision as u32).clamp(1, 16);
-    let pool_w = identify
-        .max(decision_w)
-        .max(vision_w)
-        .max(settings.identify_decision_worker_count().clamp(1, 16) as u32)
-        .max(settings.identify_vision_worker_count().clamp(1, 16) as u32);
     let lanes = settings.lanes();
-    let ocr_on = settings.identify_ocr
-        && (settings.read_plates || settings.read_numbers || settings.read_text);
-    let decision_on = settings.identify_decision && lanes.moments_detect;
-    let vision_on = settings.use_vlm && lanes.asks_model() && settings.has_vision_service();
-    let stage = |id: &'static str, workers: u32, on: bool| {
-        if on {
-            StageSpec::new(id, workers)
-        } else {
-            StageSpec::new(id, workers).off()
-        }
-    };
-    let stages = vec![
+    let reads = settings.read_plates || settings.read_numbers || settings.read_text;
+    let naming = naming_pools(settings);
+    let on = [
+        settings.identify_ocr && reads,
+        settings.identify_decision && lanes.moments_detect,
+        settings.use_vlm && lanes.asks_model() && settings.has_vision_service(),
+    ];
+    let mut stages = vec![
         StageSpec::new("read", cull),
         StageSpec::new("detect", cull),
         StageSpec::new("sharpness", cull),
-        StageSpec::new("faces", if faces { cull } else { 0 }),
-        stage(IDENTIFY_OCR, identify, ocr_on),
-        stage(IDENTIFY_DECISION, decision_w, decision_on),
-        stage(IDENTIFY_VISION, vision_w, vision_on),
-        StageSpec::new("group", 1),
-        StageSpec::new("pick", 1),
     ];
-    let pools: Vec<(&'static str, usize)> =
-        vec![("read", cull as usize), (IDENTIFY_OCR, pool_w as usize)];
-    // One crop's VLM time spread over the vision workers: a crop waits
-    // VLM_SECONDS_PER_CROP / workers before it comes back.
-    Progress::with_identify_cost(
-        job,
-        stages,
-        &pools,
-        VLM_SECONDS_PER_CROP / vision_w.max(1) as f64,
-    )
+    stages.extend(naming.iter().zip(on).map(|((id, workers), on)| {
+        let stage = StageSpec::new(id, *workers as u32);
+        if on && identifies {
+            stage
+        } else {
+            stage.off()
+        }
+    }));
+    stages.extend([StageSpec::new("group", 1), StageSpec::new("pick", 1)]);
+    let mut pools = vec![("read", cull as usize)];
+    pools.extend(naming);
+    let progress = Progress::new(job, stages, &pools, paces);
+    if identifies {
+        progress.plan_last_pass();
+    }
+    progress
+}
+
+/// The pipeline of a run that only reads the subjects of an album that was
+/// scanned before: the naming stages, those that `takes_part` says, and nothing
+/// for the others to do. It is `starting` until [`Progress::begin`].
+pub fn for_reading(
+    job: i64,
+    settings: &conrod_core::settings::Settings,
+    takes_part: impl Fn(&str) -> bool,
+    paces: Paces,
+) -> Arc<Progress> {
+    let naming = naming_pools(settings);
+    let off = |id: &'static str| StageSpec::new(id, 1).off();
+    let mut stages = vec![off("read"), off("detect"), off("sharpness")];
+    stages.extend(naming.iter().map(|(id, workers)| {
+        if takes_part(id) {
+            StageSpec::new(id, *workers as u32)
+        } else {
+            off(id)
+        }
+    }));
+    stages.extend([off("group"), off("pick")]);
+    let pools: Vec<(&'static str, usize)> = naming
+        .into_iter()
+        .filter(|(id, _)| takes_part(id))
+        .collect();
+    let mut progress = Progress::laid_out(job, stages, &pools, paces);
+    progress.reading = true;
+    progress.state = Mutex::new("starting");
+    progress.end_seed();
+    for stage in crate::CULL_STAGES {
+        progress.settle(stage, 0);
+    }
+    if let Some((first, _)) = pools.first() {
+        progress.phase(first);
+    }
+    Arc::new(progress)
 }
 
 fn round1(value: f64) -> f64 {
     (value * 10.0).round() / 10.0
 }
 
-fn round2(value: f64) -> f64 {
-    (value * 100.0).round() / 100.0
+fn round4(value: f64) -> f64 {
+    (value * 10_000.0).round() / 10_000.0
 }
 
 #[cfg(test)]
@@ -907,7 +1146,6 @@ mod tests {
                 StageSpec::new("read", 2),
                 StageSpec::new("detect", 2),
                 StageSpec::new("sharpness", 2),
-                StageSpec::new("faces", 2),
                 StageSpec::new(IDENTIFY_OCR, 1),
                 StageSpec::new(IDENTIFY_DECISION, 1),
                 StageSpec::new(IDENTIFY_VISION, 1),
@@ -915,6 +1153,7 @@ mod tests {
                 StageSpec::new("pick", 1),
             ],
             &[("read", 2), (IDENTIFY_OCR, 1)],
+            Paces::default(),
         )
     }
 
@@ -922,33 +1161,59 @@ mod tests {
     fn the_header_pass_counts_as_reading_photos_until_it_is_done() {
         let p = fake(1);
         p.plan("read", 10);
+        p.seed_workers(2);
         p.seed(0, 4);
         let snap = p.snapshot();
         assert_eq!((snap.stage.as_str(), snap.done, snap.total), ("read", 0, 4));
         assert!(snap.overall.total > 0.0);
+        let read = &snap.pipeline.stages[0];
+        assert_eq!(
+            (read.done, read.total, read.status.as_str()),
+            (0, 4, "running")
+        );
+        assert_eq!((read.workers_busy, read.workers_total), (0, 2));
+
+        p.seed_worker_file(0, "IMG_0002.CR3");
         p.seed(3, 4);
         // A worker reporting late never takes the count back.
         p.seed(2, 4);
         let snap = p.snapshot();
         assert_eq!((snap.done, snap.total), (3, 4));
+        let read = &snap.pipeline.stages[0];
+        assert_eq!((read.done, read.total, read.workers_busy), (3, 4, 1));
+        let mut readers = snap
+            .pipeline
+            .workers
+            .iter()
+            .filter(|lane| lane.state == "working");
+        let worker = readers.next().expect("metadata worker is published");
+        assert_eq!(worker.stage, "read");
+        assert_eq!(worker.step.as_deref(), Some("read:metadata"));
+        assert_eq!(worker.file.as_deref(), Some("IMG_0002.CR3"));
+        assert!(readers.next().is_none());
         assert!(
             snap.overall.fraction > 0.0,
             "the bar moves while the headers are read"
         );
+        p.seed_worker_idle(0);
         p.seed(4, 4);
+        p.end_seed();
+        p.busy("read", 0, "read", "read", "IMG_0001.CR3");
         let snap = p.snapshot();
         assert_eq!(
             (snap.stage.as_str(), snap.done, snap.total),
             ("read", 0, 10),
             "then the read stage's own count"
         );
+        assert_eq!(snap.pipeline.stages[0].workers_busy, 1);
+        assert_eq!(snap.pipeline.workers.len(), 3, "seed workers do not linger");
         assert_eq!(snap.drive, None);
         p.drive("slow");
         assert_eq!(p.snapshot().drive.as_deref(), Some("slow"));
     }
 
     #[test]
-    fn a_fake_scan_reports_its_stage_busy_workers_found_and_recent_frames() {
+    fn a_fake_scan_reports_its_stage_busy_workers_and_found_counts() {
         let progress = fake(9);
         progress.describe("detect", "yolo11s-960.onnx", "DirectML");
         progress.total("detect", 10);
@@ -1006,91 +1271,205 @@ mod tests {
         );
         progress.advance("detect", 6);
         progress.add_found(|found| found.subjects = 12);
-        progress.recent(RecentFrame {
-            image_id: 4,
-            thumb_url: "thumb-4.jpg".into(),
-            subject: "vehicle".into(),
-            verdict: "sharp".into(),
-            panning: true,
-            label: None,
-            file: None,
-            stars: None,
-            boxes: Vec::new(),
-            af: None,
-            af_kind: None,
-        });
         let snap = progress.snapshot();
         assert_eq!(snap.stage, "detect");
         assert_eq!(snap.stage_index, 1);
-        assert_eq!(snap.stage_count, 9);
+        assert_eq!(snap.stage_count, 8);
         assert_eq!((snap.done, snap.total), (10, 10));
         assert_eq!(snap.found.subjects, 12);
-        assert_eq!(snap.recent[0].image_id, 4);
-        assert_eq!(snap.recent[0].verdict, "sharp");
-        assert!(
-            snap.recent[0].panning,
-            "a pan is a flag beside the sharpness verdict"
-        );
         assert_eq!(snap.pipeline.stages[1].model, "yolo11s-960.onnx");
         progress.idle("read", 0);
         assert_eq!(progress.snapshot().pipeline.stages[1].workers_busy, 0);
     }
 
-    #[test]
-    fn the_overall_is_weighted_by_cost_and_the_eta_is_unsure_until_stages_are_warm() {
-        let progress = Progress::with_identify_cost(
-            2,
-            vec![
-                StageSpec::new("read", 1),
-                StageSpec::new("detect", 1),
-                StageSpec::new("sharpness", 1),
-                StageSpec::new("faces", 1),
-                StageSpec::new(IDENTIFY_VISION, 2),
-                StageSpec::new("group", 1),
-                StageSpec::new("pick", 1),
-            ],
-            &[("read", 1), (IDENTIFY_OCR, 2)],
-            4.0,
-        );
-        for stage in ["read", "detect", "sharpness", "faces"] {
-            progress.total(stage, 100);
-            progress.advance(stage, 10);
-        }
-        progress.total(IDENTIFY_VISION, 40);
-        let first = progress.snapshot();
-        assert!(first.overall.total > 0.0);
-        assert!(
-            first.overall.eta_s.is_some(),
-            "an unstarted identify still contributes its configured estimate"
-        );
-        assert!(
-            !first.overall.eta_confident,
-            "10 of 100 frames is not enough"
-        );
-        assert!(first.overall.fraction > 0.0 && first.overall.fraction < 1.0);
-        // Identify weighs 4 s a crop against a cull frame's ~0.025 s, so 40
-        // crops dominate the bar even though there are only 40 of them.
-        let identify_share = 40.0 * 4.0 / first.overall.total;
-        assert!(identify_share > 0.5, "identify dominates: {identify_share}");
+    /// The identify stages of a snapshot that have a node here.
+    fn node(progress: &Progress, id: &str) -> StageNode {
+        progress
+            .snapshot()
+            .pipeline
+            .stages
+            .into_iter()
+            .find(|node| node.id == id)
+            .unwrap()
+    }
 
-        for stage in ["read", "detect", "sharpness", "faces"] {
-            progress.advance(stage, 20);
+    #[test]
+    fn a_stage_that_starts_late_never_takes_the_bar_back() {
+        let progress = fake(2);
+        progress.album(60);
+        progress.end_seed();
+        for stage in ["read", "detect", "sharpness"] {
+            progress.plan(stage, 60);
         }
-        progress.advance(IDENTIFY_VISION, 20);
-        let warm = progress.snapshot();
-        assert!(
-            warm.overall.eta_confident,
-            "every stage is 20+ items in: {warm:?}"
-        );
-        assert!(warm.overall.eta_s.is_some());
+        for stage in ["group", "pick"] {
+            progress.plan(stage, 60);
+        }
+        let mut last = 0.0;
+        let mut look = |what: &str| {
+            let overall = progress.snapshot().overall;
+            assert!(
+                overall.fraction >= last,
+                "{what}: {} after {last}",
+                overall.fraction
+            );
+            assert!(overall.fraction < 1.0, "{what} is not the end");
+            last = overall.fraction;
+            overall
+        };
+        for _ in 0..60 {
+            for stage in ["read", "detect", "sharpness"] {
+                progress.advance(stage, 1);
+            }
+            look("cull");
+        }
+        // Every photo is through the first three steps, and the numbers, moments
+        // and names are all still ahead.
+        assert!(look("cull is over").fraction < 0.5);
+        progress.settle("group", 60);
+        progress.settle("pick", 60);
+        look("grouped");
+        // Each of them says how much it has only when it starts.
+        for (stage, items) in [
+            (IDENTIFY_OCR, 26),
+            (IDENTIFY_DECISION, 71),
+            (IDENTIFY_VISION, 26),
+        ] {
+            progress.total(stage, items);
+            look(stage);
+            for _ in 0..items {
+                progress.advance(stage, 1);
+                look(stage);
+            }
+            progress.finish_stage(stage);
+        }
+        progress.begin_last_pass();
+        assert!(progress.snapshot().finishing);
+        look("finishing");
+        progress.end_last_pass();
+        assert!(look("finished").fraction > 0.9);
+        progress.finish("done");
+        let end = progress.snapshot().overall;
+        assert_eq!((end.fraction, end.eta_s), (1.0, None));
+    }
+
+    #[test]
+    fn a_stopped_scan_keeps_the_share_it_had() {
+        let progress = fake(2);
+        progress.album(10);
+        progress.end_seed();
+        for stage in ["read", "detect", "sharpness"] {
+            progress.plan(stage, 10);
+            progress.advance(stage, 5);
+        }
+        let before = progress.snapshot().overall.fraction;
+        progress.finish("stopped");
+        assert_eq!(progress.snapshot().overall.fraction, before);
+    }
+
+    #[test]
+    fn a_held_scan_does_not_age() {
+        let progress = fake(4);
+        progress.total(IDENTIFY_VISION, 10);
+        progress.advance(IDENTIFY_VISION, 1);
+        progress.busy(IDENTIFY_VISION, 0, IDENTIFY_VISION, "vision", "IMG_1.CR3");
+        progress.snapshot();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        progress.snapshot();
+        let worked = || crate::lock(&progress.clock).worked;
+        assert!(worked() > 0.0);
+        // Its only worker parks: time goes on, the scan does not.
+        progress.park_stage(IDENTIFY_VISION);
+        progress.worker_paused(IDENTIFY_VISION, 0);
+        progress.snapshot();
+        let before = worked();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        progress.snapshot();
+        assert_eq!(worked(), before);
+        assert_eq!(node(&progress, IDENTIFY_VISION).status, "paused");
+        progress.unpark_stage(IDENTIFY_VISION);
+        progress.busy(IDENTIFY_VISION, 0, IDENTIFY_VISION, "vision", "IMG_1.CR3");
+        progress.snapshot();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        progress.snapshot();
+        assert!(worked() > before);
+    }
+
+    #[test]
+    fn a_worker_the_layout_did_not_foresee_gets_a_lane() {
+        let progress = fake(4);
+        progress.pickup(IDENTIFY_DECISION, 2, 9, "IMG_9.CR3");
+        let snap = progress.snapshot();
+        assert_eq!(snap.pipeline.workers.len(), 4);
+        let lane = &snap.pipeline.workers[3];
+        assert_eq!((lane.lane, lane.worker_index), (3, 2));
+        assert_eq!(lane.current.as_ref().map(|frame| frame.image_id), Some(9));
+        // A late word from a header reader does not bring its pool back.
+        progress.seed_worker_file(0, "IMG_1.CR3");
+        assert_eq!(progress.snapshot().pipeline.workers.len(), 4);
+    }
+
+    #[test]
+    fn a_stage_laid_out_as_off_is_on_when_it_gets_work() {
+        let settings = conrod_core::settings::Settings::default();
+        let progress = for_scan(3, &settings, false, Paces::default());
+        for stage in [IDENTIFY_OCR, IDENTIFY_DECISION, IDENTIFY_VISION] {
+            assert_eq!(node(&progress, stage).status, "skipped", "{stage}");
+        }
+        progress.total(IDENTIFY_OCR, 4);
+        let ocr = node(&progress, IDENTIFY_OCR);
+        assert_eq!((ocr.status.as_str(), ocr.total), ("pending", 4));
+        assert!(ocr.workers_total > 0);
+    }
+
+    #[test]
+    fn a_run_that_only_reads_is_measured_by_its_naming_steps() {
+        let settings = conrod_core::settings::Settings::default();
+        let progress = for_reading(3, &settings, |id| id == IDENTIFY_OCR, Paces::default());
+        let said = progress.snapshot();
+        assert!(said.reading);
         assert_eq!(
-            warm.pipeline.stages[4].queue_len, 10,
-            "faces done 30, vision took 20"
+            (said.state.as_str(), said.stage.as_str()),
+            ("starting", IDENTIFY_OCR)
         );
+        let out: Vec<&str> = said
+            .pipeline
+            .stages
+            .iter()
+            .filter(|stage| stage.status == "skipped")
+            .map(|stage| stage.id.as_str())
+            .collect();
+        let others = [
+            "read",
+            "detect",
+            "sharpness",
+            IDENTIFY_DECISION,
+            IDENTIFY_VISION,
+            "group",
+            "pick",
+        ];
+        assert_eq!(out, others);
+        assert!(said
+            .pipeline
+            .workers
+            .iter()
+            .all(|worker| worker.stage == IDENTIFY_OCR));
+        progress.begin();
+        assert_eq!(progress.snapshot().state, "running");
+        progress.album(9);
+        progress.total(IDENTIFY_OCR, 4);
+        assert!(progress.snapshot().overall.fraction < 0.01);
+        progress.advance(IDENTIFY_OCR, 2);
+        let half = progress.snapshot();
+        assert_eq!((half.done, half.total), (2, 4));
+        // By the time it takes, not by the count alone.
         assert!(
-            warm.overall.fraction > first.overall.fraction,
-            "the bar follows the work"
+            (0.2..0.9).contains(&half.overall.fraction),
+            "{}",
+            half.overall.fraction
         );
+        progress.finish("done");
+        progress.begin();
+        assert_eq!(progress.snapshot().state, "done", "it does not start again");
     }
 
     #[test]
@@ -1105,31 +1484,8 @@ mod tests {
         assert_eq!(json["state"], "done");
         assert_eq!(json["job_id"], 3);
         assert!(json["eta_s"].is_null());
-        assert_eq!(json["pipeline"]["stages"].as_array().unwrap().len(), 9);
+        assert_eq!(json["pipeline"]["stages"].as_array().unwrap().len(), 8);
         assert_eq!(json["pipeline"]["workers"].as_array().unwrap().len(), 3);
-    }
-
-    #[test]
-    fn recent_frames_are_newest_first_and_capped() {
-        let progress = fake(1);
-        for image in 0..(RECENT_LIMIT as i64 + 5) {
-            progress.recent(RecentFrame {
-                image_id: image,
-                thumb_url: String::new(),
-                subject: "frame".into(),
-                verdict: "sharp".into(),
-                panning: false,
-                label: None,
-                file: None,
-                stars: None,
-                boxes: Vec::new(),
-                af: None,
-                af_kind: None,
-            });
-        }
-        let snap = progress.snapshot();
-        assert_eq!(snap.recent.len(), RECENT_LIMIT);
-        assert_eq!(snap.recent[0].image_id, RECENT_LIMIT as i64 + 4);
     }
 
     #[test]
@@ -1222,11 +1578,6 @@ mod tests {
             (node.done, node.total, node.errors)
         };
         assert_eq!(stage(&progress, "read"), (4, 10, 0), "a resume starts at 4");
-        assert_eq!(
-            stage(&progress, "faces"),
-            (0, 0, 0),
-            "an off stage stays empty"
-        );
 
         // Frame 1 gets all the way through; frame 2 is read but the detector fails it.
         let stages = ["read", "detect", "sharpness"];
@@ -1270,54 +1621,81 @@ mod tests {
     }
 
     #[test]
-    fn the_overall_eta_covers_the_stages_that_have_not_started() {
+    fn the_time_left_covers_the_stages_that_have_not_started() {
         let progress = fake(7);
+        progress.album(100);
+        progress.end_seed();
         for stage in ["read", "detect", "sharpness"] {
             progress.plan(stage, 100);
             progress.advance(stage, 50);
         }
-        // Vision has not started, but its work is still ahead.
-        progress.plan(IDENTIFY_VISION, 100);
-        progress.plan("group", 100);
-        progress.plan("pick", 100);
-        // A rate needs two samples with work between them: the first snapshot
-        // starts the meter's clock.
-        let _ = progress.snapshot();
-        std::thread::sleep(std::time::Duration::from_millis(50));
-        for stage in ["read", "detect", "sharpness"] {
-            progress.advance(stage, 1);
+        for stage in ["group", "pick"] {
+            progress.plan(stage, 100);
+        }
+        // A pace needs two finished items; the look before them starts the clock.
+        for _ in 0..3 {
+            progress.snapshot();
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            for stage in ["read", "detect", "sharpness"] {
+                progress.advance(stage, 1);
+            }
         }
         let snap = progress.snapshot();
-        let cull_eta = snap
-            .pipeline
-            .stages
-            .iter()
-            .find(|stage| stage.id == "read")
-            .and_then(|stage| stage.eta_s)
-            .expect("the running stage has an ETA");
-        let overall = snap.overall.eta_s.expect("the whole scan has an ETA");
+        let read = snap.pipeline.stages[0].eta_s.expect("this step's own time");
+        let overall = snap.overall.eta_s.expect("the whole scan's time");
         assert!(
-            overall > cull_eta,
-            "the header's ETA includes identify/group/pick: {overall} vs {cull_eta}"
+            overall > read + 60.0,
+            "fifty namings are ahead: {overall} against {read}"
+        );
+        assert!(
+            !snap.overall.eta_confident,
+            "nobody has timed the numbers, moments or names yet"
         );
     }
 
     #[test]
-    fn a_pass_with_no_rate_of_its_own_does_not_hold_the_eta_back() {
-        let progress = fake(7);
-        for stage in ["read", "detect", "sharpness"] {
-            progress.plan(stage, 100);
-            progress.advance(stage, 30);
+    fn the_time_left_is_sure_once_every_slow_stage_was_timed_before() {
+        let mut paces = Paces::default();
+        for stage in [
+            crate::pace::CULL,
+            IDENTIFY_OCR,
+            IDENTIFY_DECISION,
+            IDENTIFY_VISION,
+        ] {
+            paces.0.insert(
+                stage.to_string(),
+                crate::pace::Pace {
+                    seconds: 0.5,
+                    per_photo: 0.5,
+                },
+            );
         }
-        // Grouping waits at the end with the whole album in front of it.
-        progress.plan("group", 100);
-        progress.plan("pick", 100);
-        let snap = progress.snapshot();
-        assert!(snap.overall.eta_s.is_some());
-        assert!(
-            snap.overall.eta_confident,
-            "an unstarted group pass is not a cold stage"
+        let progress = Progress::new(
+            7,
+            vec![
+                StageSpec::new("read", 2),
+                StageSpec::new("detect", 2),
+                StageSpec::new("sharpness", 2),
+                StageSpec::new(IDENTIFY_OCR, 1),
+                StageSpec::new(IDENTIFY_DECISION, 1),
+                StageSpec::new(IDENTIFY_VISION, 1),
+                StageSpec::new("group", 1),
+                StageSpec::new("pick", 1),
+            ],
+            &[],
+            paces,
         );
+        progress.album(100);
+        progress.end_seed();
+        for stage in ["read", "detect", "sharpness", "group", "pick"] {
+            progress.plan(stage, 100);
+        }
+        let overall = progress.snapshot().overall;
+        assert!(overall.eta_confident, "{overall:?}");
+        // A hundred photos and fifty of each of the three, half a second each,
+        // and some seconds for the models to load.
+        let left = overall.eta_s.unwrap();
+        assert!((125.0..160.0).contains(&left), "{left}");
     }
 
     #[test]
@@ -1472,7 +1850,7 @@ mod tests {
             identify_ocr: false,
             ..conrod_core::settings::Settings::default()
         };
-        let progress = for_scan(13, &settings, false);
+        let progress = for_scan(13, &settings, true, Paces::default());
         let snap = progress.snapshot();
         let node = |id: &str| {
             snap.pipeline
@@ -1493,7 +1871,7 @@ mod tests {
     }
 
     #[test]
-    fn for_scan_sizes_identify_pool_for_vision_seats_and_gates_decision() {
+    fn for_scan_gives_every_identify_stage_its_own_lanes_and_gates_decision() {
         let settings = conrod_core::settings::Settings {
             analysis_workers: 1,
             identify_vision_workers: 4,
@@ -1501,34 +1879,21 @@ mod tests {
             identify_decision: false,
             ..conrod_core::settings::Settings::default()
         };
-        let highest = settings.identify_vision_worker_count().max(1) as usize - 1;
-        assert!(
-            highest >= settings.identify_worker_count() as usize,
-            "vision seat count should exceed analysis_workers"
-        );
-        let progress = for_scan(16, &settings, false);
-        progress.busy(
-            IDENTIFY_OCR,
-            highest,
-            IDENTIFY_VISION,
-            "vision",
-            "IMG_1.CR3",
-        );
+        let progress = for_scan(16, &settings, true, Paces::default());
+        // Numbers are read beside the naming: worker 1 of each is somebody else.
+        progress.busy(IDENTIFY_OCR, 0, IDENTIFY_OCR, "ocr", "IMG_1.CR3");
+        progress.busy(IDENTIFY_VISION, 0, IDENTIFY_VISION, "vision", "IMG_2.CR3");
         let snap = progress.snapshot();
-        let lane = snap
-            .pipeline
-            .workers
-            .iter()
-            .find(|w| w.stage == IDENTIFY_VISION && w.worker_index as usize == highest)
-            .expect("highest vision worker index must have a lane in the identify pool");
-        assert_eq!(lane.state, "working");
-        assert_eq!(lane.file.as_deref(), Some("IMG_1.CR3"));
-        let decision = snap
-            .pipeline
-            .stages
-            .iter()
-            .find(|s| s.id == IDENTIFY_DECISION)
-            .unwrap();
+        let file = |stage: &str| {
+            snap.pipeline
+                .workers
+                .iter()
+                .find(|lane| lane.stage == stage && lane.state == "working")
+                .and_then(|lane| lane.file.clone())
+        };
+        assert_eq!(file(IDENTIFY_OCR).as_deref(), Some("IMG_1.CR3"));
+        assert_eq!(file(IDENTIFY_VISION).as_deref(), Some("IMG_2.CR3"));
+        let decision = node(&progress, IDENTIFY_DECISION);
         assert_eq!(
             decision.status, "skipped",
             "identify_decision: false starts identify:decision as skipped"

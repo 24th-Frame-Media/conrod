@@ -1,0 +1,325 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// The Export sheet (`--sheet export`): each photo of the album as its file will
+// say it, those whose file changes first, where it goes, and what the programs
+// that read it do with it. The words are `conrod_view::export`'s;
+// `src/screens/export.rs` asks the engine for them and sends the write.
+
+import { Theme } from "../../theme.slint";
+import {
+    Button, ButtonKind, EmptyState, Loading, ScrollPane, Segmented, Sheet, TipArea,
+} from "../../controls.slint";
+
+/// One photo of the list.
+export struct ExportRow {
+    id: int,
+    file: string,
+    /// The stars it has and those it does not, both empty for none.
+    lit: string,
+    unlit: string,
+    rejected: bool,
+    /// Another program's stars are in the file, and they stay.
+    stars-kept: bool,
+    label: string,
+    label-color: color,
+    label-kept: bool,
+    words: string,
+    /// Whether its file changes: "To write", "Up to date", or nothing while
+    /// that is not known.
+    standing: string,
+    changes: bool,
+    tip: string,
+    has-picture: bool,
+    picture: image,
+}
+
+/// A program that reads the files, and what it does with them.
+export struct ExportReader {
+    name: string,
+    line: string,
+}
+
+export global ExportState {
+    in-out property <string> lede;
+    /// Which photos the list shows: "changes" or "all".
+    in-out property <string> view: "changes";
+    in-out property <[string]> view-labels;
+    in-out property <[ExportRow]> rows;
+    /// How many photos the album has, whatever the list shows. It is known
+    /// before anything else, so the sheet comes up as tall as it stays.
+    in-out property <int> total;
+    in-out property <length> list-y;
+    /// Whether the files take stars and colour labels at all.
+    in-out property <bool> stars: true;
+    in-out property <bool> labels: true;
+    in-out property <string> place;
+    in-out property <[ExportReader]> readers;
+    /// The files are being compared with what goes into them.
+    in-out property <bool> checking;
+    /// Why the engine could not say it.
+    in-out property <string> error;
+    in-out property <string> action: @tr("Export");
+    in-out property <bool> can-export;
+
+    callback opened();
+    callback dismissed();
+    callback view-picked(string);
+    /// Other rows came into view.
+    callback looked();
+    callback export-files();
+    /// Go to the settings that say what is written.
+    callback settings-asked();
+    /// The sheet's focus ring stepped past its tail (1) or before its head (-1).
+    callback stepped(int);
+}
+
+/// Where each column of the list starts.
+global Columns {
+    out property <length> row: 44px;
+    out property <length> head: 30px;
+    out property <length> file: 74px;
+    out property <length> stars: self.file + 206px;
+    out property <length> label: self.stars + (ExportState.stars ? 92px : 0px);
+    out property <length> words: self.label + (ExportState.labels ? 96px : 0px);
+    /// The last one, at the right edge, while every photo is listed.
+    out property <length> standing: ExportState.view == "all" ? 84px : 0px;
+}
+
+component Cell inherits Text {
+    accessible-role: none;
+    height: 100%;
+    vertical-alignment: center;
+    font-size: Theme.font-xs;
+    color: Theme.text-secondary;
+    overflow: elide;
+}
+
+component PhotoRow inherits Rectangle {
+    in property <ExportRow> data;
+    accessible-role: list-item;
+    accessible-label: root.data.file;
+    accessible-description: root.data.words;
+    Rectangle {
+        x: Theme.space-2;
+        y: (parent.height - self.height) / 2;
+        width: 54px;
+        height: 36px;
+        border-radius: Theme.radius-sm;
+        background: Theme.raised;
+        clip: true;
+        if root.data.has-picture: Image {
+            width: 100%;
+            height: 100%;
+            source: root.data.picture;
+            image-fit: cover;
+        }
+    }
+    Cell {
+        x: Columns.file;
+        width: Columns.stars - self.x - Theme.space-3;
+        text: root.data.file;
+        color: Theme.text;
+        font-size: Theme.font-sm;
+    }
+    if ExportState.stars && root.data.rejected: Cell {
+        x: Columns.stars;
+        text: @tr("Rejected");
+        color: Theme.warn-red;
+        opacity: root.data.stars-kept ? 0.45 : 1;
+    }
+    if ExportState.stars && !root.data.rejected: Cell {
+        x: Columns.stars;
+        text: root.data.lit;
+        color: Theme.accent-text;
+        opacity: root.data.stars-kept ? 0.45 : 1;
+        Cell {
+            x: parent.preferred-width;
+            text: root.data.unlit;
+            color: Theme.text-muted.with-alpha(0.35);
+        }
+    }
+    if ExportState.labels && root.data.label != "": Rectangle {
+        x: Columns.label;
+        width: 90px;
+        opacity: root.data.label-kept ? 0.45 : 1;
+        Rectangle {
+            x: 0px;
+            y: (parent.height - self.height) / 2;
+            width: 8px;
+            height: 8px;
+            border-radius: 4px;
+            background: root.data.label-color;
+        }
+        Cell {
+            x: 8px + 6px;
+            width: parent.width - self.x;
+            text: root.data.label;
+        }
+    }
+    Cell {
+        x: Columns.words;
+        width: max(0px, root.width - self.x - Columns.standing - Theme.space-3);
+        text: root.data.words;
+    }
+    if Columns.standing > 0px: Cell {
+        x: root.width - Columns.standing;
+        width: Columns.standing;
+        text: root.data.standing;
+        color: root.data.changes ? Theme.text-secondary : Theme.text-dim;
+    }
+    TipArea {
+        words: root.data.tip;
+    }
+}
+
+component Head inherits Cell {
+    color: Theme.text-muted;
+}
+
+component PhotoList inherits Rectangle {
+    background: Theme.base;
+    border-width: 1px;
+    border-color: Theme.border;
+    border-radius: Theme.radius-md;
+    clip: true;
+    accessible-role: list;
+    accessible-label: @tr("Photos to export");
+    strip := Rectangle {
+        x: 1px;
+        y: 1px;
+        width: parent.width - 2px;
+        height: Columns.head;
+        background: Theme.surface;
+        Head { x: Columns.file; text: @tr("Photo"); }
+        if ExportState.stars: Head { x: Columns.stars; text: @tr("Stars"); }
+        if ExportState.labels: Head { x: Columns.label; text: @tr("Colour label"); }
+        Head { x: Columns.words; text: @tr("Keywords"); }
+        Rectangle {
+            y: parent.height - 1px;
+            width: 100%;
+            height: 1px;
+            background: Theme.border;
+        }
+    }
+    pane := ScrollPane {
+        /// Only what is in view is built: an album has thousands of photos.
+        property <int> first: max(0, floor(-self.content-y / Columns.row));
+        property <int> fits: ceil(self.visible-height / Columns.row) + 1;
+        x: 1px;
+        y: 1px + strip.height;
+        width: parent.width - 2px;
+        height: parent.height - self.y - 1px;
+        gutter: self.band-width;
+        content-width: self.visible-width;
+        content-height: ExportState.rows.length * Columns.row;
+        content-y <=> ExportState.list-y;
+        changed first => { ExportState.looked(); }
+        for i in pane.fits: slot := Rectangle {
+            property <int> at: pane.first + i;
+            x: 0px;
+            y: slot.at * Columns.row;
+            width: pane.content-width;
+            height: Columns.row;
+            if slot.at < ExportState.rows.length: PhotoRow {
+                data: ExportState.rows[slot.at];
+            }
+        }
+    }
+    if ExportState.rows.length == 0: Rectangle {
+        y: Columns.head;
+        height: parent.height - self.y;
+        Loading {
+            loading: ExportState.checking;
+            label: @tr("Comparing with the files…");
+        }
+        if !ExportState.checking: EmptyState {
+            icon: ExportState.error != "" ? @image-url("../../icons/triangle-alert.svg")
+                : ExportState.total > 0 ? @image-url("../../icons/check.svg")
+                : @image-url("../../icons/images.svg");
+            title: ExportState.error != "" ? "" : ExportState.total > 0 ? @tr("Every file is up to date")
+                : @tr("No photos to export yet");
+            text: ExportState.error;
+        }
+    }
+}
+
+export component ExportSheet inherits Rectangle {
+    in-out property <bool> open: false;
+    callback closed();
+    width: 100%;
+    height: 100%;
+    background: transparent;
+
+    changed open => {
+        if (root.open) { ExportState.opened(); }
+        else { ExportState.dismissed(); }
+    }
+
+    Sheet {
+        open <=> root.open;
+        sheet-width: 840px;
+        title: @tr("Export");
+        // With nothing to export there is nothing to call off.
+        cancel-text: ExportState.checking || ExportState.can-export ? @tr("Cancel") : @tr("Close");
+        confirm-text: ExportState.action;
+        can-confirm: ExportState.can-export;
+        confirmed => { ExportState.export-files(); }
+        closed => { root.closed(); }
+        stepped(dir) => { ExportState.stepped(dir); }
+
+        Text {
+            text: ExportState.lede;
+            color: Theme.text-secondary;
+            font-size: Theme.font-sm;
+            overflow: elide;
+        }
+
+        HorizontalLayout {
+            padding-top: Theme.space-2;
+            spacing: Theme.space-3;
+            Segmented {
+                label: @tr("Photos shown");
+                options: ["changes", "all"];
+                labels: ExportState.view-labels;
+                current: ExportState.view;
+                picks: false;
+                selected(view) => { ExportState.view-picked(view); }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Button {
+                text: @tr("Change what is written");
+                kind: ButtonKind.ghost;
+                clicked => { ExportState.settings-asked(); }
+            }
+        }
+
+        // As tall for the few that change as for them all, so the sheet does
+        // not jump from one to the other.
+        PhotoList {
+            height: min(Columns.head + 2px + clamp(ExportState.total, 4, 16) * Columns.row,
+                max(200px, root.height - 380px));
+        }
+
+        Text {
+            text: ExportState.place;
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            wrap: word-wrap;
+        }
+        for reader in ExportState.readers: HorizontalLayout {
+            Text {
+                width: 76px;
+                text: reader.name;
+                color: Theme.text-secondary;
+                font-size: Theme.font-xs;
+            }
+            Text {
+                horizontal-stretch: 1;
+                text: reader.line;
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                wrap: word-wrap;
+            }
+        }
+    }
+}

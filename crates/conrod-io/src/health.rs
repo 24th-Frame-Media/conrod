@@ -68,12 +68,12 @@ pub fn vision(settings: &Settings, enabled: bool, pack: &VisionPack) -> Value {
 /// for Ollama (scheme and trailing slash stripped), else the provider name
 /// capitalised ("Anthropic"). Match rows by `id`, not by this.
 pub fn service_label(provider: &str, host: &str) -> String {
+    if provider != "ollama" {
+        return crate::vlm::display_name(provider);
+    }
     let mut name = provider.to_string();
     if let Some(c) = name.get_mut(0..1) {
         c.make_ascii_uppercase();
-    }
-    if provider != "ollama" {
-        return crate::vlm::display_name(provider);
     }
     let h = host.trim().trim_end_matches('/');
     let h = h.split_once("://").map_or(h, |(_, rest)| rest);
@@ -111,8 +111,8 @@ pub fn services(settings: &Settings, enabled: bool, pack: &VisionPack) -> Vec<Va
     std::thread::scope(|scope| {
         let checks: Vec<_> = active
             .iter()
-            .map(|service| {
-                scope.spawn(move || {
+            .map(|&service| {
+                let handle = scope.spawn(move || {
                     let one = Settings {
                         vlm_provider: service.provider.clone(),
                         vlm_model: service.model.clone(),
@@ -129,10 +129,24 @@ pub fn services(settings: &Settings, enabled: bool, pack: &VisionPack) -> Vec<Va
                         row["detail"] = json!(format!("{}: {detail}", service.model));
                     }
                     row
-                })
+                });
+                (service, handle)
             })
             .collect();
-        checks.into_iter().map(|c| c.join().unwrap()).collect()
+        checks
+            .into_iter()
+            .map(|(service, c)| {
+                c.join().unwrap_or_else(|_| {
+                    json!({
+                        "id": service.id,
+                        "name": service_label(&service.provider, &service.host),
+                        "file": "vlm",
+                        "ready": false,
+                        "detail": format!("{}: Health check failed", service.model),
+                    })
+                })
+            })
+            .collect()
     })
 }
 

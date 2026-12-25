@@ -14,30 +14,22 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+# The window's generated code takes most of an hour to optimise fully on these
+# machines, and the tests do not need it: they build it lightly, and nothing
+# carries debug symbols.
+env:
+  CARGO_PROFILE_DEV_DEBUG: "0"
+
 jobs:
   check:
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: '22'
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-      - run: npm ci
-        working-directory: frontend
-      - run: npm audit --omit=dev --audit-level=high
-        working-directory: frontend
-      - run: npm run build
-        working-directory: frontend
-      - run: npm test
-        working-directory: frontend
-      - run: node scripts/check-version.mjs
       # ort-sys copies DirectML.dll three ancestors above its nested OUT_DIR and
       # panics on a cold cache when build/examples and build/deps are missing
       # (same workaround as release.yml, for the debug profile used here).
@@ -46,51 +38,59 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force target/debug/build/examples | Out-Null
           New-Item -ItemType Directory -Force target/debug/build/deps | Out-Null
+      - run: python scripts/check-version.py
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
-      - run: cargo test --workspace
+      - run: cargo test --workspace --no-fail-fast --config 'profile.dev.package.conrod-ui.opt-level=1' --config 'profile.dev.package.conrod-ui.codegen-units=64'
+      # The manifest the updater reads must carry `format: nsis` under both
+      # target keys (the crate rejects a manifest without it).
+      # scripts/latest-json.py is the one writer of it.
+      - name: Check the updater manifest shape
+        shell: bash
+        run: |
+          printf 'dW50cnVzdGVkIGNvbW1lbnQ6IHNpZwo=\n' > "$RUNNER_TEMP/fake.sig"
+          python scripts/latest-json.py 1.0.6 "$RUNNER_TEMP/fake.sig" \
+            "https://example.invalid/Conrod-1.0.6-win64-setup.exe" "$RUNNER_TEMP/latest.json"
+          python - "$RUNNER_TEMP/latest.json" <<'PY'
+          import json, sys
+          m = json.load(open(sys.argv[1]))
+          for key in ["windows-x86_64", "windows-x86_64-nsis"]:
+              platform = m["platforms"].get(key)
+              assert platform, f"{key} missing"
+              assert platform.get("format") == "nsis", f"{key} has no nsis format"
+              assert platform.get("signature") and platform.get("url"), f"{key} incomplete"
+          print("latest.json ok")
+          PY
 
   # The same checks on Linux, where conrod-vision runs ONNX Runtime's WebGPU
-  # provider instead of DirectML and the app links WebKitGTK 4.1. The packages
-  # are what Tauri 2 needs to compile (nix/shell.nix lists the same stack),
-  # plus ExifTool and bsdtar for the tests that read real files.
+  # provider instead of DirectML and the Slint window links the X/Wayland
+  # stack. ExifTool and bsdtar are for the tests that read real files.
   check-linux:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Install the Linux build dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential pkg-config curl file patchelf \
-            libwebkit2gtk-4.1-dev libsoup-3.0-dev libgtk-3-dev \
-            libayatana-appindicator3-dev librsvg2-dev libssl-dev libxdo-dev \
-            libvulkan-dev libimage-exiftool-perl libarchive-tools
+            build-essential pkg-config curl file patchelf clang libclang-dev llvm \
+            fontconfig libfontconfig-dev libfreetype6-dev liblcms2-dev libxkbcommon-dev \
+            libwayland-dev libvulkan-dev libgl1-mesa-dev \
+            libx11-dev libxcursor-dev libxi-dev libxrandr-dev libxext-dev \
+            libxrender-dev libxcb1-dev \
+            libimage-exiftool-perl libarchive-tools
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: '22'
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-      - run: npm ci
-        working-directory: frontend
-      - run: npm audit --omit=dev --audit-level=high
-        working-directory: frontend
-      - run: npm run build
-        working-directory: frontend
-      - run: npm test
-        working-directory: frontend
-      - run: node scripts/check-version.mjs
       # ort-sys copies the ONNX Runtime library three ancestors above its nested
       # OUT_DIR and panics on a cold cache when build/examples and build/deps are
       # missing (same workaround as the Windows job above, for the debug profile
       # used here).
       - name: Prepare the build directories for ort-sys
         run: mkdir -p target/debug/build/examples target/debug/build/deps
+      - run: python3 scripts/check-version.py
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       # A test binary lives in target/debug/build/<crate>/<hash>/out, away from the
@@ -98,8 +98,8 @@ jobs:
       # and name that directory when the tests run.
       - name: Test the workspace
         run: |
-          cargo test --workspace --no-run
+          cargo test --workspace --no-run --config 'profile.dev.package.conrod-ui.opt-level=1' --config 'profile.dev.package.conrod-ui.codegen-units=64'
           lib=$(dirname "$(find "$PWD/target" -name 'libwebgpu_dawn.so' -print -quit)")
           echo "WebGPU provider: $lib"
           export LD_LIBRARY_PATH="$lib:${LD_LIBRARY_PATH:-}"
-          cargo test --workspace
+          cargo test --workspace --no-fail-fast --config 'profile.dev.package.conrod-ui.opt-level=1' --config 'profile.dev.package.conrod-ui.codegen-units=64'

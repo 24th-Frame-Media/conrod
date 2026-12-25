@@ -28,7 +28,7 @@ use std::time::{Duration, Instant};
 /// Requests on the GPU at once. One: the model fills the card, and a second request only
 /// queues behind the first inside the runtime.
 pub const CAPACITY: usize = 1;
-/// Give the VRAM back to the detector and faces after this long without a request.
+/// Give the VRAM back to the detector after this long without a request.
 const IDLE_UNLOAD: Duration = Duration::from_secs(45);
 /// Finished requests the node remembers.
 const RECENT: usize = 8;
@@ -568,7 +568,7 @@ impl Service {
         }
     }
 
-    /// Drop the model: the VRAM goes back to the detector and faces.
+    /// Drop the model: the VRAM goes back to the detector.
     pub fn unload(&self) {
         if lock(&self.model).take().is_some() {
             models::hold_size(SizedModel::Decider, None);
@@ -786,11 +786,12 @@ impl Service {
     pub fn live_json(&self) -> Value {
         let plan = self.plan_now();
         let state = self.display_state(&plan);
+        let message = self.message(state, &plan);
         let install = (*lock(&self.installing)).map(|(d, t)| json!({"done": d, "total": t}));
-        let live = lock(&self.live);
         let device = lock(&self.model)
             .as_ref()
             .and_then(|l| l.decider.device.as_ref().map(|d| d.name.clone()));
+        let live = lock(&self.live);
         let said = |s: &Said| {
             json!({
                 "id": s.id, "kind": s.kind, "text": s.text, "label": s.label, "p": s.p,
@@ -800,7 +801,7 @@ impl Service {
         json!({
             "state": state.word(),
             "enabled": self.enabled(),
-            "message": self.message(state, &plan),
+            "message": message,
             "model": "Conrod Decider",
             "device": device,
             "capacity": CAPACITY,

@@ -1,11 +1,12 @@
 # Native command API
 
-Tauri: `invoke('command', {action, args})`. The CLI uses the same API:
+The Slint window dispatches through its bridge (`crates/conrod-ui/src/bridge/`), calling the same
+`command` actions with the same `{action, args}` shape. The CLI uses the same API:
 `conrod-cli command ACTION '{"jobId":1}'`. Actions are snake_case; arguments are
 camelCase except settings and known-vehicle records, which keep Python field names.
 Missing or null `args` becomes `{}`. IDs must be positive. Errors reject with a readable string.
-Commands returning `operation` run in the background. Check `status.tasks` and cancel with
-`cancel_operation`. CLI commands wait for completion and exit nonzero if a task fails.
+Commands returning `operation` run in the background. Their `task` is the id of their row in
+`status.tasks`, which says how they end; cancel them with `cancel_operation`. CLI commands wait for completion and exit nonzero if a task fails.
 
 | Action | Arguments | Result / behavior |
 |---|---|---|
@@ -14,21 +15,25 @@ Commands returning `operation` run in the background. Check `status.tasks` and c
 | health | none | Model rows plus VLM availability; Ollama model lookup has a four-second timeout |
 | status | none | revision, tasks, log, activeJob, operations, queue (albums waiting their turn, first to run first), scan (the running scan's live summary) |
 | scan_status | jobId | What one album's scan is doing right now, for the worker screen on entry or re-entry: `state` (running, queued, done, done_errors, stopped, error), `paused`, `progress` (the live scan snapshot while it runs, else null), `queue_position` (1-based place in line, else null), `errors` and `error_samples` for frames it could not read, and `resume_stage` (where a resume would continue: scan, group, pick, identify, taste or done). A stored `scanning` album the engine no longer runs reads as `stopped`, and an album that was only indexed does too |
-| jobs | none | Albums with total/done frame counts and hidden `copies`, folder-name fallback for unnamed albums |
+| jobs | none | Albums with total/done frame counts and hidden `copies`, folder-name fallback for unnamed albums. `identify_off` lists the naming steps an album does without and `identify_why` says why, by step: `lanes` (this shoot type has no use for it), `album` or `settings` (switched off there), `no_service` (no model to ask) |
 | review | jobId | frames and detections |
-| scan | root?, jobId?, label?, profile?, recursive=true, stage="cull", readPlates?, readNumbers?, includePeople?, overrides?, scanProfile?, blurStrictness?, burstGap?, groupingSensitivity?, groupingPause?, groupingKeepPans?, groupingMerge?, groupingFocusAnchor?, groupingStacks?, workflowMode?, identifyScope? | New/resumed jobId; stage index, cull, all, or identify (existing job required). The sheet's choices are stored on the new album only; a grouping word is normalised to off/gentle/normal/eager and a pause to 0–10. `scanProfile` is the shoot type; `overrides` is a map of detector/reader switches (`profile::Feature` keys to booleans) and a missing key follows the type; `readPlates` / `readNumbers` / `includePeople` are the older single switches. `workflowMode` ("both", "cull" or "identify") is normalised and stored on the new album; "cull" runs no identification lane, "identify" clears the scan's automatic cull. `identifyScope` ("keepers" or "everything") is normalised and stored on the new album; the automatic identification at the end of a scan then works on that scope |
-| pause / resume_scan / stop | none | Control current cull; return status |
+| scan | root?, jobId?, label?, profile?, recursive=true, stage="cull", readPlates?, readNumbers?, includePeople?, overrides?, scanProfile?, blurStrictness?, burstGap?, groupingSensitivity?, groupingPause?, groupingKeepPans?, groupingMerge?, groupingFocusAnchor?, groupingStacks?, workflowMode?, identifyScope?, leaveOut? | New/resumed jobId; stage index, cull, all, or identify (existing job required). The sheet's choices are stored on the new album only; a grouping word is normalised to off/gentle/normal/eager and a pause to 0–10. `scanProfile` is the shoot type; `overrides` is a map of detector/reader switches (`profile::Feature` keys to booleans) and a missing key follows the type; `readPlates` / `readNumbers` / `includePeople` are the older single switches. `workflowMode` ("both", "cull" or "identify") is normalised and stored on the new album; "cull" runs no identification lane, "identify" clears the scan's automatic cull. `identifyScope` ("keepers" or "everything") is normalised and stored on the new album; the automatic identification at the end of a scan then works on that scope. `leaveOut` lists photos of the folder that stay out, named as `folder_photos` names them |
+| pause / resume_scan | jobId? | Hold the running scan, or let it go on; with the jobId of an album that is read by itself, that reading. Returns status |
+| stop | none | Stop the running scan; return status |
 | unqueue | jobId | Take a waiting album out of the line; its status goes back to `stopped` and it can be started by hand |
 | identify | jobId, scope?, onlyNew=false | operation; readers, grouping consensus and registry seeding. `scope` ("keepers" or "everything") overrides the album's `identify_scope` for this run; omitted, the album's setting applies (default "keepers"). "keepers" identifies the effective keeper: a frame picked by hand (which suppresses the suggestion for its burst), or, with no hand pick in the burst, the engine's suggested pick (`d.burst_pick=1 OR i.burst_pick=1`); "everything" identifies every unreviewed non-bystander subject, culled or not. `onlyNew` is the incremental run the review screen offers after a redetect or re-import: subjects already read are left alone; false reads every unaccepted subject again |
-| identified | jobId | The album's identified subjects, for the review list: `rows` (up to 400; unreviewed first, then those with a number or plate), `total`, `unreviewed` and `shown`. A subject counts when it has a number, plate or attributes; hidden copies are left out |
+| identified | jobId | The album's identified subjects, for the review list: `rows` (unreviewed first, then those with a number or plate), `total` and `unreviewed`. A subject counts when it has a number, plate or attributes; hidden copies are left out |
 | skip_identify | jobId | Accept the album's identifications as they stand: every unread vehicle/person subject is marked read without a model call, so Review opens. New subjects found later still count as unread. Returns `{ok, skipped}` |
-| write | jobId, dryRun=false, embedInRaw=false | operation; dry run logs proposed keywords without changing files or written timestamps |
-| lightroom_export | jobId | Write the album's verdicts to `%USERPROFILE%\.conrod\bridge\out\<album>-<unix>.json` for the Conrod Bridge plug-in: one entry per visible, non-copy, done frame with `rating` (conrod's 0–5 stars), `pick` (1 hand-picked, -1 rejected or auto-culled under `respect_culling`, else 0), `label` (green keeper, red rejected, yellow "needs look", else null), keywords (`<prefix> keeper`, `<prefix> cull`, `<prefix> burst <n>`), plus `stars`/`verdict`/`burst`/`keeper`. `collection` names the collection the plug-in creates. Returns `package` (name without `.json`), `photos` and the absolute `path`. The package is written `*.json.tmp` then renamed, so the plug-in never sees a partial file |
+| write | jobId, dryRun=false, embedInRaw=false | operation; put what is decided about each photo into its file, as far as the settings have it written: stars, colour label, keywords, caption and Greycard's flag. A RAW file gets an `.xmp` beside it, a JPEG carries it inside. What another program set since stays unless the `overwrite_*` settings say otherwise, and a file that says it already is not opened. The task ends with the detail `{n} of {total} files written`. With `lightroom_bridge` on, a package for the plug-in follows. A dry run logs the keywords and changes nothing |
+| write_preview | jobId, compare=true | What `write` would put into each file, changing none: `photos` in the album's order (`id`, `name` inside its folder, `thumb`, `verdict` keeper, rejected or undecided, `stars`, `label`, `keywords`, `caption`, `change`: whether its file changes, `keeps`: what another program set there that stays, of `rating`, `label`, `caption`, `flag`), `changed` (how many files change), `beside` (how many get an `.xmp`), and whether `stars`, `label` and `caption` are written at all. `compare: false` opens no file: it answers at once, with `change` and `changed` null |
+| lightroom_export | jobId | Write the album's verdicts to `%USERPROFILE%\.conrod\bridge\out\<album>-<unix>.json` for the Conrod Bridge plug-in: one entry per visible, non-copy, done frame with what `write` puts into its file: `rating` (0–5 stars), `pick` (1 keeper, -1 rejected, else 0) and `label` (the colour the settings give it, else null), and keywords (`<prefix> keeper`, `<prefix> cull`, `<prefix> burst <n>`), plus `stars`/`burst`/`keeper`. `collection` names the collection the plug-in creates. Returns `package` (name without `.json`), `photos` and the absolute `path`. The package is written `*.json.tmp` then renamed, so the plug-in never sees a partial file |
 | lightroom_pending | dir="in" | `{packages: [{name, album, photos, age_s}]}` for the `*.json` packages in `in` or `out`, newest first. `*.tmp` is ignored. Reading never consumes a package |
 | lightroom_import | jobId, catalog? | Apply what the photographer decided in Lightroom. Without `catalog`, consume every package in `bridge\in` (a package for the other direction, an unknown format or a newer version goes to `failed\` with a `.txt` reason; a bad photo entry is skipped and counted) and move it to `done\`. With `catalog`, read a Lightroom Classic `.lrcat` read-only/immutable and apply its flags instead. Matching is by normalised absolute path, then file name plus capture time within 2 s, only when exactly one album frame qualifies. Writes `images.catalog_rating`, `catalog_pick`, `catalog_label`, `catalog_at` and nothing else, only when a value changes. Returns `matched`, `unmatched` (package/catalog entries with no unique frame), `missing` (album frames with no catalog entry), `percent` (share of effective keepers carrying `pick=1`, 0–100 or null), `skipped`, `failed` and `left` (packages that matched nothing in this album, so they stay in `in\` for the album they belong to) |
 | lightroom_plugin_status | none | Where the Conrod Bridge plug-in stands: `installed`, `version`, `bundled`, `bundledVersion`, `needsUpdate`, `modules` folder, `path`, `running` (is Lightroom Classic open), `enabled` (the bridge setting) |
 | install_lightroom_plugin | none | Copy the bundled Conrod Bridge plug-in into Lightroom's Modules folder, replacing only our own folder and marker; a same-version build is left alone. Returns `installed`, `updated`, `version`, `path`, `running`. Restart Lightroom Classic after an install or update |
 | remove_lightroom_plugin | none | Remove only our plug-in folder from Lightroom's Modules folder. Returns `{installed: false, removed, path}`; a second remove is a no-op |
+| programs | none | The photo programs on this computer: `lightroom` (`found`: Lightroom Classic is installed here; `asked`: the setting `use_lightroom`, for one on another computer; `plugin`: this system has a folder for the plug-in) and `greycard` (`cli_found`, `cli_version`: its command, which keeps its library up to date; `ui_found`: its window) |
+| open_in_greycard | path | Open a photo or a folder in Greycard, in its window if one is up |
 | openrouter_check | key | Validate an OpenRouter key without spending a model call. Returns `{ok: true, label, limit, usage}` or `{ok: false, error}`; a blank key says to add one first. Alias: `open_router_check` |
 | openCodeCheck | key | Validate an OpenCode key against its model list without spending a model call, and say whether JEV is listed. Returns `{ok: true, ...}` or `{ok: false, error}`. Aliases: `opencode_check`, `open_code_check` |
 | provider_models | provider, host?, apiKey?, model? | Ask a provider which models its key can call. Returns `{models: [...]}`, or `{models: [], error}`. `model` is the model already chosen on the card, for services that verify it |
@@ -62,21 +67,23 @@ Commands returning `operation` run in the background. Check `status.tasks` and c
 | stage_rerun | jobId, stage, full=false | Run one stage again by its wire id: `detect`, `sharpness`, `identify:ocr`/`identify:decision`/`identify:vision`, `group` or `pick`. Clears that stage's skip first, then uses the rerun_stage guards: no scan or queued scan, one rerun at a time, incremental identify (read subjects skipped), judged bursts skipped, hand picks and reviewed work untouched |
 | accept_type_suggestion | jobId, type | Accept the Decision stage's type suggestion for an `auto` album. Stores it on the job and resolves the vision prompts from that type for the reads still to come; already-read subjects, judged bursts and hand-set readings are untouched. An unknown type is refused, and an album whose vision stage already finished is a plain no-op (`accepted: false`) |
 | rename_job | jobId, label? | Trim label; blank/null restores folder name |
-| update_job_settings | jobId, patch | Merge `patch` (an object of snake_case album settings; see Grouping settings below) into the album's own settings. `use_vlm` takes a boolean, or null to follow the global switch again. A change to `burst_gap`, `scan_profile` or `overrides` regroups the album in place, and so does a grouping key when no scan is running. A new `scan_profile` also takes the photographer's defaults for that type. Returns `{ok, jobId, settings, regroup}` |
+| update_job_settings | jobId, patch | Merge `patch` (an object of snake_case album settings; see Grouping settings below) into the album's own settings. `use_vlm` takes a boolean, or null to follow the global switch again. A change to `burst_gap`, `scan_profile` or `overrides` regroups the album in place, and so does a grouping key when no scan is running. A new `scan_profile` also takes the photographer's defaults for that type. A stored type is kept as it is; a *new* type this build does not offer falls back to Motorsport (the capability registry, `capabilities.rs`). Returns `{ok, jobId, settings, regroup}` |
 | set_include_people | jobId, value | Turn people on or off for one album. Turning them on for an album whose scan skipped faces finds faces and eyes in the background (`operation`); turning them off only saves the flag. Returns the `update_job_settings` result plus `operation` |
 | set_feature | jobId, feature, value? | Switch one detector or reader on or off for an album (`feature` is a `profile::Feature` key; an unknown key is refused); `value` null or omitted goes back to the shoot type's default. Turning faces on starts a background `operation`; otherwise frames are re-rated and re-picked at once. Returns the `update_job_settings` result plus `operation`, `needsRescan` (true when vehicles, people or animals were switched on, which the detector never looked for) and `lanes` (the resolved summary) |
-| preset_policy | preset, overrides?, includePeople?, userDefaults? | What Conrod will do for a shoot type, as the type picker shows it: the resolved detector and reader lanes after the given `overrides` (feature key to boolean) and `includePeople`. `userDefaults` is an album's own copy of the photographer's defaults; without it, the saved profile in the global settings applies |
+| preset_policy | preset, overrides?, includePeople?, userDefaults? | What Conrod will do for a shoot type, as the type picker shows it: the resolved detector and reader lanes after the given `overrides` (feature key to boolean) and `includePeople`. `userDefaults` is an album's own copy of the photographer's defaults; without it, the saved profile in the global settings applies. The summary also carries `enabled`: whether this build offers the type (the capability registry, re-enablable with `Settings.preset_overrides`) |
 | summary | jobId | job, counts, images, numbers (with entry-list descriptions), plates, map_size, by_region |
-| shoot_stats | jobId | The shoot's statistics card: frames/copies, size, cameras, lenses, most-used camera/lens/aperture/shutter/ISO/focal length, per-value histograms, pans, bursts, blur verdicts, AF summary, keepers, rejects, stars, capture range. Backfills an old album's lens/ISO/file size first (`backfilled`: rows read) |
-| global_stats | none | The same numbers for the whole library: albums/complete albums, frames/complete frames, copies hidden, size, effective keepers, rejects, pans, bursts, blur verdicts, AF summary, shooting time (sum/average/longest span and timed-album count). Gear and exposure lists (`cameras`, `lenses`, `most_used`, `f_numbers`, `shutters`, `isos`, `focal_lengths`) count **only complete albums** -- those whose every visible frame has a non-empty camera and lens and a non-null ISO, f-number, shutter and focal length. `af.soft` uses the app's global `settings.blurred_below` (per-album strictness is not stored per frame). Nothing is backfilled from the files |
+| shoot_stats | jobId | The shoot's statistics card: frames/copies, size, cameras, lenses, most-used camera/lens/aperture/shutter/ISO/focal length, per-value histograms, pans, bursts, blur verdicts, AF summary, keepers, rejects, stars, capture range and `shooting_seconds` (from first photo to last without breaks of 4 hours and longer). `catalog_match` compares the keepers an import has found in Lightroom. Backfills an old album's lens/ISO/file size first (`backfilled`: rows read) |
+| global_stats | none | The same numbers for the whole library: albums/complete albums, frames/complete frames, copies hidden, size, effective keepers, rejected photos (by hand or by the engine, as Review shows them), pans, bursts, blur verdicts, AF summary, shooting time (sum, average and longest of the albums' `shooting_seconds`, and how many albums have one). Gear and exposure lists (`cameras`, `lenses`, `most_used`, `f_numbers`, `shutters`, `isos`, `focal_lengths`) count **only complete albums** -- those whose every visible frame has a non-empty camera and lens and a non-null ISO, f-number, shutter and focal length. `af.soft` uses the app's global `settings.blurred_below` (per-album strictness is not stored per frame). Nothing is backfilled from the files |
 | cover | jobId, full? | {path, source} or null; existing crop or best thumbnail, swapped for the cached loupe view when full=true and one exists |
 | known | none | Known-vehicle records |
-| save_known | plate, old_plate?, make?, model?, colour?, team?, race_number?, driver?, country? | Save a vehicle; `old_plate` is the entry's previous plate when it is renamed |
-| delete_known | plate | Delete registry entry |
+| save_known | plate, old_plate?, make?, model?, colour?, team?, race_number?, driver?, country?, body_type?, sponsors?, embedding?, aliases? | Save a vehicle. `old_plate` is the entry this one replaces, renamed or merged: it is deleted, and its body type, sponsors and look come along where this one has none. The last four stay as they are when left out |
+| delete_known | plate | Delete registry entry. Returns it as `known` lists it, for `save_known` to take back, or null |
 | delete_all_known | none | Delete every registry entry. Returns `{removed}` |
 | export_known | none | CSV text |
 | import_known | csv | written, skipped; supplied nonblank fields win |
 | seed_known | jobId? | looked_at, cars, written, known; grouped consensus fills blanks and preserves aliases |
+| folder_photos | root; recursive (default true) | What an import of the folder would find: `root`, `photos`, `fresh` (not in the library yet), `album`, the name of the album it already is, or null, and `folders`, one per folder with photos of its own: `path` from the root down (`/` between, empty for the root) and `photos` (`name`, `known`). Starts nothing |
+| import_places | none | `places`: folders with photos beside the library's albums that are none themselves (`path`, `name`, and `within`, the path of the folder they are in), the newest album's first. Starts nothing |
 | import_entries | csv | path, count; validated CSV is saved under entries/ and selected for subsequent scans |
 | cache_info | none | path and file/byte totals for thumbs, previews, crops, orphaned, total |
 | cache_clear | orphaned=false, previews=false, jobId? | Clear only selected native cache files |
@@ -86,7 +93,7 @@ Commands returning `operation` run in the background. Check `status.tasks` and c
 | reset_album | jobId (required) | Return one album to just after import, in one transaction: delete every detection and clear every measurement, star, pick, reject and identification on its frames, delete its cached crops and thumbnails, and leave the album ready for a first scan ("indexed", 0 done). Keeps its settings, the global registry and training labels, and every photograph and XMP sidecar. Frames keep only id, album and path |
 | reset_all | none | Empty albums and native caches; keep registry, training, settings and originals |
 | worker_limits | none | Worker pools `cull`, `detect`, `preview` and `identify`, each `{current, min, max, default, live}`, plus `cores` and a `note`. `live` is always false: a change applies from the next scan, never to a running pool |
-| bench_pick | none | Frames for the model bench: `[{imageId, path, thumb, sharp}]`, a handful of sharp and blurry ones from the library. Read-only |
+| bench_pick | count?, without? | Frames for the model bench: `[{imageId, path, thumb, sharp}]`, at most `count` (10) sharp ones from the library but the images in `without`, `thumb` a picture of the biggest car on each, which is what `bench_run` shows the models |
 | bench_run | items, models | Run each model over the items and score its answers against the typed truth. `items`: `[{path, sharp, truth?: {make?, model?, colour?, number?}}]`; a blank truth field is not scored. `models`: `[{service_id, model}]` (`service_id` names a vision server in Settings). Only frames in the library are read. Returns one row per model, best first: `{serviceId, provider, model, score, sharpScore, blurryScore, avgSecs, errors, answers}`. Writes nothing |
 | describe_image | path | Run one library frame through the saved vision model and return `{make, model, colour, number}`; the answer is not stored. A path outside the library is refused |
 | watch_status | none | active, folder, jobId, recursive, interval, added, checked, message |
@@ -133,39 +140,16 @@ next scan or identify run does and never regroup on their own.
 
 ## Events and previews
 
-Tauri emits `status` when the TaskHub revision changes. The frontend refreshes albums and
+The engine emits `status` when the TaskHub revision changes. The window refreshes albums and
 review on changes, throttles scan refreshes to four seconds and has a five-second fallback.
-Preview/crop paths are exposed through Tauri's scoped asset protocol. A native folder picker
+Preview/crop paths are ordinary filesystem paths the window reads directly. A native folder picker
 replaces the Python web folder-browsing routes. Index-only albums extract thumbnails when
 opened without running detection. Full previews are generated when viewed.
 
-`identify-progress` is one JSON snapshot of the live identification feed, emitted about four
-times a second while an identify run is live and once more after it ends. It carries the run
-(`job_id`, `state` = `running`/`done`/`stopped`/`error`, `done`/`total`, `started_at`,
-`elapsed_ms`, coarse `stage`, the `model` the VISION node should name, `workers` (how
-many run at once), and run-wide `errors`), the `current` car being read, up to
-8 cars still in flight in `active` (one per identify worker, newest first, including
-`current`; each carries its own `prompt` and its `worker` index), and up to 16 finished
-items in `recent` (newest first, never including
-`current`). `vision_off_reason` is null when vision runs, else `album` (off for this
-album), `settings` (off globally and the album did not choose otherwise),
-`no_service` (on, but no vision server is enabled), or `lanes` (this shoot type has
-nothing to ask the model). `decider` is the decision model's live feed, present while
-the cars are read because the model runs live during identify: `state`, `enabled`,
-`message`, `model`, `device`, `quant`, `capacity`, `busy`, `queued`, `done`,
-`errors`, `avg_ms`, `install`, `current` (the frame's `label`, `thumb`, `queued`,
-`elapsed_ms`, and `asking` questions with their kind, text and options), and
-`recent` (finished questions with their answers, probabilities and `bars`). An item is
-`detection_id`, `image_id`, `path`, `thumb_path`, `preview_path`, `crop_path`, its own
-`stage` (`read`/`crop`/`vision`/`merge`/`done`), `worker` (0-based lane), the vision
-model's `prompt` (the current car and every active one) and `reply`, the visible
-`action` tags, the reader `trace`
-and `failures`, the final `number`, `number_source`,
-`number_conf` (0..1; null until the car is read), `plate`, `make`, `model`, `team`,
-`colour`, `ms` and `at`. Paths are
-passed through the same `asset()` scope as previews. A run with the vision model off still
-reports OCR and entry-list fields, with `prompt`/`reply` null. The feed stays available after
-the run so the screen can show its summary; the next run replaces it.
+The window reads the snapshot of the running scan four times a second, and once more after it ends.
+An album whose subjects are read outside a scan (`identify`, or a rerun of a naming step) has a
+snapshot of the same shape, one for each such album: `reading` is true, the steps it has no part in
+are `skipped`, and `state` is `starting` while the photos of another album are measured first.
 
 ## Isolation and releases
 
@@ -173,6 +157,6 @@ Set CONROD_HOME to an isolated directory for tests. Never exercise writing on or
 Watch uses the saved native scan stage; older albums default to cull. Index-only watches
 stay index-only. Disabling watch removes its saved configuration.
 
-App updates are not engine commands. The frontend calls `tauri-plugin-updater`, which reads a
-signed `latest.json` (stable builds) or `beta.json` (pre-release builds) from the `updater`
-GitHub release and installs the signed installer in place. See RELEASING.md.
+App updates are not engine commands. The window's updater (`crates/conrod-ui/src/update/`) reads a
+signed `latest.json` (stable channel) or `beta.json` (beta channel) from the `updater` GitHub release
+and installs the signed installer in place. See RELEASING.md.

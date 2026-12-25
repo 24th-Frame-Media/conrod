@@ -1,0 +1,1959 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The AI settings card (L52a): the plain view, the built-in model card and the
+// photo-helper rows. The advanced services body (L52b): the work-sharing bar,
+// the service cards with their Test buttons, the add-service tile and menu,
+// and how many photos the two local models read at once.
+//
+// Every string here is decided in Rust (conrod-view's ai_card, model_size and
+// model_updates ports); this file only lays them out. Model names and sizes are
+// never written here: they come from the engine's models_status rows.
+//
+// The card body is shared by two hosts: `AiSettingsView` (the standalone
+// `--page ai-settings` page, in its own scroll pane) and
+// `AiSettingsCardView` (Settings → AI models, where the page already
+// scrolls, so the card must not nest a second scroll pane).
+
+import { Keys } from "../../globals.slint";
+import { Theme } from "../../theme.slint";
+import { ModelWorkers, ModelWorkersCard, ModelWorkersRow } from "../model-workers.slint";
+import {
+    Button, ButtonKind, Icon, NumberField, Pill, PillKind, ProgressBar, Radio, ScrollPane, Segmented,
+    Loading, LoadingSize, Select, Sheet, Spinner, Switch, TextField, TipArea,
+} from "../../controls.slint";
+
+/// One built-in model row of the "On this PC" card, in the words it shows.
+export struct AiPcModel {
+    id: string,
+    name: string,
+    role: string,
+    detail: string,
+    note: string,
+    fail: string,
+    chip: string,
+    /// "ok", "amber", "warn" or "off".
+    tone: string,
+    /// "", "download", "retry" or "cancel".
+    action: string,
+    action-label: string,
+    action-disabled: bool,
+    show-switch: bool,
+    switch-on: bool,
+    running: bool,
+    progress-known: bool,
+    pct: int,
+    progress-text: string,
+    has-remove: bool,
+    remove-label: string,
+    remove-size: string,
+    remove-disabled: bool,
+}
+
+
+/// One reader pack.
+export struct AiPackRow {
+    id: string,
+    name: string,
+    state: string,
+    word: string,
+    reads: string,
+    meta: string,
+    failed: string,
+    pct: int,
+    has-pct: bool,
+    /// "", "download", "retry", "use" or "remove".
+    action: string,
+    action-label: string,
+    action-disabled: bool,
+    /// The Delete link asked "Remove?" and waits for the answer.
+    confirm: bool,
+}
+
+/// One model update row.
+export struct AiUpdateRow {
+    id: string,
+    headline: string,
+    what: string,
+    state: string,
+    pct: int,
+    has-pct: bool,
+    error: string,
+    action-label: string,
+    disabled: bool,
+    variant: bool,
+}
+
+/// One Photo helper row.
+export struct AiHelperRow {
+    id: string,
+    title: string,
+    desc: string,
+    on: bool,
+    word: string,
+    tone: string,
+    reason: string,
+    note: bool,
+    /// "", "download", "retry", "use-pc" or "add-helper".
+    action-kind: string,
+    action-label: string,
+    /// The model line under the title (Advanced open): the head model, or
+    /// "" with `model-empty` saying what stands there instead.
+    model-head: string,
+    /// The head model's file name or id, for the tooltip.
+    model-tip: string,
+    model-empty: string,
+    /// "+N more" while more models serve this helper; "" when none do.
+    model-more-label: string,
+    rest-count: int,
+    /// Every model in use, for the anchored popup.
+    model-all: [string],
+}
+
+/// One added-service card (Advanced): its key/host field, cost, test state,
+/// and the Vision/Decisions picks. A pick is a "select" (options/current),
+/// a "free" text field, or "disabled" (one placeholder option).
+export struct AiSvcRow {
+    key: string,
+    service-type: string,
+    title: string,
+    tag: string,
+    dot: string,
+    note: string,
+    /// "key" (a password field) or "host" (an Ollama address).
+    kind: string,
+    field-text: string,
+    field-placeholder: string,
+    field-label: string,
+    cost: string,
+    test-reason: string,
+    test-label: string,
+    test-testing: bool,
+    enabled: bool,
+    enable-label: string,
+    reasoning: bool,
+    has-thinking: bool,
+    thinking-label: string,
+    has-decisions: bool,
+    vision-mode: string,
+    vision-options: [string],
+    vision-labels: [string],
+    vision-current: int,
+    vision-free-text: string,
+    vision-pick-label: string,
+    decision-mode: string,
+    decision-options: [string],
+    decision-labels: [string],
+    decision-current: int,
+    decision-free-text: string,
+    decision-pick-label: string,
+    decision-meta: string,
+    /// A short word for how it is doing (Connected, Key missing, ...) and
+    /// its tone: "ok", "warn" or "off".
+    status: string,
+    status-tone: string,
+}
+
+/// Everything the AI card draws. The Rust controller fills it from the
+/// engine's models_status (and the settings draft); nothing here is guessed.
+export global AiState {
+    // ---- plain view ----
+    in-out property <string> state-line: "";
+    in-out property <bool> has-vram: false;
+    in-out property <string> vram-text: "";
+    in-out property <string> vram-detail: "";
+
+    in-out property <bool> pc-in-use: false;
+    /// What Conrod is doing right now, and its tone ("ok", "amber", "warn", "off").
+    in-out property <string> pc-status-text: "";
+    in-out property <string> pc-status-tone: "off";
+    in-out property <bool> pc-running: false;
+    in-out property <bool> pc-progress-known: false;
+    in-out property <int> pc-pct: 0;
+
+    // ---- photo helpers ----
+    in-out property <[AiHelperRow]> helpers: [];
+
+    in-out property <string> pool-text: "";
+
+    // ---- advanced services (L52b) ----
+    in-out property <[string]> sharing-options: [];
+    in-out property <[string]> sharing-labels: [];
+    in-out property <string> sharing-current: "round_robin";
+    in-out property <string> sharing-hint: "";
+    in-out property <[AiSvcRow]> service-cards: [];
+    /// The tile's line: what can be added.
+    in-out property <string> add-hint: "";
+    /// The Photo helper whose "Models in use" popup is open ("" = none).
+    in-out property <string> open-helper-popup: "";
+
+    // ---- two local models (IdentifyConcurrency) ----
+    in-out property <ModelWorkersCard> workers;
+    in-out property <[ModelWorkersRow]> worker-rows;
+
+    // ---- the add / edit dialog ----
+    in-out property <bool> dialog-open: false;
+    in-out property <bool> dialog-edit: false;
+    /// A service is on the page for the dialog to edit (picked, or opened for edit).
+    in-out property <bool> dialog-has-card: false;
+    in-out property <AiSvcRow> dialog-card;
+    in-out property <[string]> dialog-types: [];
+    in-out property <[string]> dialog-type-labels: [];
+    in-out property <int> dialog-type-current: -1;
+    in-out property <string> dialog-confirm-text: "";
+    in-out property <bool> dialog-can-confirm: false;
+
+    // ---- built-in model card ----
+    in-out property <AiPcModel> pc-spotter;
+    in-out property <AiPcModel> pc-decider;
+    /// The one size choice both models share: Automatic, Best quality, Smaller and faster.
+    in-out property <bool> has-size-choice: false;
+    in-out property <[string]> size-options: [];
+    in-out property <[string]> size-labels: [];
+    in-out property <string> size-current: "auto";
+    in-out property <string> size-hint: "";
+
+    // ---- reader packs ----
+    in-out property <bool> has-packs: false;
+    in-out property <string> pack-title: "";
+    in-out property <[string]> reader-options: [];
+    in-out property <[string]> reader-labels: [];
+    in-out property <int> reader-current: 0;
+    in-out property <string> reader-hint: "";
+    in-out property <string> download-all-label: "";
+    in-out property <bool> download-all-enabled: false;
+    in-out property <string> pack-licence: "";
+    /// "Coming later: People, Sport": the packs that are not out yet, in one line.
+    in-out property <string> coming-later: "";
+    in-out property <[AiPackRow]> pack-rows: [];
+
+    // ---- model updates ----
+    in-out property <bool> has-updates: false;
+    in-out property <[AiUpdateRow]> update-rows: [];
+    in-out property <string> updates-footer: "";
+    in-out property <bool> updates-checking: false;
+    in-out property <bool> updates-auto: true;
+    in-out property <string> updates-hint: "";
+    in-out property <string> updates-error: "";
+    in-out property <string> updates-updated: "";
+
+    // ---- actions ----
+    /// The size choice: "auto", "best" or "small".
+    callback size-chosen(string);
+    /// A built-in model's Download / Try again, by card id.
+    callback model-download(string);
+    /// A built-in model's Cancel while it downloads, by card id.
+    callback model-cancel(string);
+    /// A built-in model's own switch, by card id.
+    callback model-switch(string, bool);
+    /// The "Remove the other size" link, by model id and size.
+    callback size-remove(string, string);
+    /// The reader select picked option `index`.
+    callback reader-picked(int);
+    /// A pack row's button, by row id and action.
+    callback pack-action(string, string);
+    /// The Download all button.
+    callback download-all();
+    /// A pack's Delete link: ask, then remove or keep.
+    callback pack-confirm(string);
+    /// Check now.
+    callback check-updates();
+    /// One update row's Update / Try again / Use this build.
+    callback install-update(string);
+    /// The once-a-day switch.
+    callback auto-toggled(bool);
+    /// A Photo helper's switch, by helper id.
+    callback helper-switch(string, bool);
+    /// A Photo helper's one action, by helper id and kind.
+    callback helper-action(string, string);
+
+    // ---- advanced services actions ----
+    /// The work-sharing segmented: "round_robin", "least_busy" or "random".
+    callback sharing-picked(string);
+    /// A service card's key field typed, by card key.
+    callback service-key-edited(string, string);
+    /// A service card's host field typed, by card key.
+    callback service-host-edited(string, string);
+    /// Enter in a key/host field: re-list that service's models.
+    callback service-field-accepted(string);
+    /// A Vision/Decisions select picked option `index`, by card key and role.
+    callback service-pick-index(string, string, int);
+    /// A free-text model pick typed, by card key and role.
+    callback service-free-edited(string, string, string);
+    /// A service card's Enabled switch, by card key.
+    callback service-enabled(string, bool);
+    /// A service card's Thinking switch, by card key.
+    callback service-thinking(string, bool);
+    /// A service card's Remove link, by card key.
+    callback service-remove(string);
+    /// A service card's Test button, by card key.
+    callback service-test(string);
+    /// The add tile: open the dialog for a new service.
+    callback dialog-open-add();
+    /// A card's Edit: open the dialog on that service, by card key.
+    callback dialog-open-edit(string);
+    /// The dialog's provider pick, by index into `dialog-types`.
+    callback dialog-provider(int);
+    /// The dialog's Add / Save.
+    callback dialog-confirm();
+    /// The dialog went away without Add / Save (Cancel, Escape, outside).
+    callback dialog-dismissed();
+    /// A helper's "+N more": toggle its anchored popup, by helper id.
+    callback helper-more(string);
+    /// Escape: close the add menu and the helper popup.
+    callback escape-pressed();
+    /// How many photos a step reads at once was changed, by settings key.
+    callback workers-changed(string, float);
+}
+
+// ── small shared pieces ─────────────────────────────────────────────
+
+component Dot inherits Rectangle {
+    in property <string> tone: "off";
+    width: 9px;
+    height: 9px;
+    border-radius: 5px;
+    background: root.tone == "ok" ? Theme.ok-green
+        : root.tone == "amber" ? Theme.warn-yellow
+        : root.tone == "warn" ? Theme.warn-red
+        : Theme.text-muted;
+}
+
+component Bar inherits Rectangle {
+    in property <int> pct: 0;
+    in property <string> label;
+    height: 4px;
+    border-radius: 2px;
+    background: Theme.border;
+    clip: true;
+    accessible-role: progress-indicator;
+    accessible-label: root.label;
+    accessible-value: root.pct;
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: parent.width * clamp(root.pct, 0, 100) / 100;
+        height: 100%;
+        border-radius: 2px;
+        background: Theme.ok-green;
+    }
+}
+
+/// The columns every row of the "On this PC" card shares, so the switches and
+/// the status chips each stand in one column down the card. A row's button ends
+/// where the chips begin and is as wide as its words.
+global PcGrid {
+    out property <length> lead: 36px;
+    out property <length> chip: 112px;
+    /// The least a button takes.
+    out property <length> action: 92px;
+    out property <length> gap: Theme.space-3;
+    /// One line of a row: the height of its tallest control.
+    out property <length> band: Theme.control-height;
+    /// A card under this has no room for words and a control on one line.
+    out property <length> narrow: 420px;
+}
+
+/// A quiet text button: words with no box, flush with the text above it.
+component TextLink inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    callback clicked();
+    horizontal-stretch: 0;
+    height: 22px;
+    width: words.preferred-width;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        if (root.enabled) {
+            root.clicked();
+        }
+    }
+    words := Text {
+        accessible-role: none;
+        x: 0px;
+        height: 100%;
+        text: root.text;
+        color: !root.enabled ? Theme.text-off
+            : ta.has-hover ? Theme.accent-hover : Theme.accent-text;
+        font-size: Theme.font-xs;
+        vertical-alignment: center;
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => { root.clicked(); }
+    }
+}
+
+/// A state word as a chip: one per row, in the chip column.
+component StateChip inherits Rectangle {
+    in property <string> text;
+    in property <string> tone: "off";
+    width: PcGrid.chip;
+    height: PcGrid.band;
+    Pill {
+        width: min(self.preferred-width, parent.width);
+        x: parent.width - self.width;
+        y: (parent.height - self.height) / 2;
+        text: root.text;
+        kind: root.tone == "ok" ? PillKind.keep
+            : root.tone == "amber" ? PillKind.soft
+            : root.tone == "warn" ? PillKind.cull
+            : PillKind.no-keeper;
+    }
+}
+
+/// One built-in model: switch, name and what it does, its chip and its one
+/// button, then the size facts, the live progress and a failure beneath.
+component ModelRow inherits VerticalLayout {
+    in property <AiPcModel> m;
+    callback switched();
+    callback pressed(string);
+    callback removed();
+    spacing: 0px;
+    padding-top: Theme.space-2;
+    padding-bottom: Theme.space-3;
+    HorizontalLayout {
+        height: PcGrid.band;
+        spacing: PcGrid.gap;
+        Rectangle {
+            width: PcGrid.lead;
+            Switch {
+                x: 0px;
+                y: (parent.height - self.height) / 2;
+                label: root.m.name;
+                enabled: root.m.show-switch;
+                checked: root.m.switch-on;
+                follows: true;
+                toggled => { root.switched(); }
+            }
+        }
+        HorizontalLayout {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            spacing: Theme.space-2;
+            alignment: start;
+            Text {
+                accessible-role: none;
+                text: root.m.name;
+                color: root.m.show-switch && !root.m.switch-on ? Theme.text-secondary : Theme.text;
+                font-size: Theme.font-md;
+                font-weight: Theme.weight-medium;
+                vertical-alignment: center;
+            }
+            if root.width >= PcGrid.narrow: Text {
+                accessible-role: none;
+                min-width: 0px;
+                text: root.m.role;
+                color: Theme.text-muted;
+                font-size: Theme.font-sm;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+        if root.m.action != "": Button {
+            horizontal-stretch: 0;
+            min-width: max(PcGrid.action, self.preferred-width);
+            text: root.m.action-label;
+            kind: root.m.action == "cancel" ? ButtonKind.secondary : ButtonKind.primary;
+            enabled: !root.m.action-disabled;
+            clicked => { root.pressed(root.m.action); }
+        }
+        StateChip { text: root.m.chip; tone: root.m.tone; }
+    }
+    HorizontalLayout {
+        spacing: PcGrid.gap;
+        Rectangle { width: PcGrid.lead; }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            spacing: Theme.space-1;
+            if root.width < PcGrid.narrow: Text {
+                accessible-role: none;
+                text: root.m.role;
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                wrap: word-wrap;
+            }
+            if root.m.detail != "": Text {
+                accessible-role: none;
+                text: root.m.detail;
+                color: Theme.text-secondary;
+                font-size: Theme.font-xs;
+                wrap: word-wrap;
+            }
+            if root.m.running && root.m.progress-known: Bar {
+                pct: root.m.pct;
+                label: @tr("Downloading {}", root.m.name);
+            }
+            if root.m.running: HorizontalLayout {
+                spacing: Theme.space-2;
+                alignment: start;
+                cross-axis-alignment: center;
+                if !root.m.progress-known: Spinner { size: 12px; running: true; label: @tr("Downloading"); }
+                Text {
+                    accessible-role: none;
+                    text: root.m.progress-text;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-xs;
+                    vertical-alignment: center;
+                }
+            }
+            if root.m.fail != "": Text {
+                accessible-role: text;
+                text: root.m.fail;
+                color: Theme.warn-red;
+                font-size: Theme.font-xs;
+                wrap: word-wrap;
+            }
+            if root.m.note != "": Text {
+                accessible-role: none;
+                text: root.m.note;
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                wrap: word-wrap;
+            }
+            if root.m.has-remove: HorizontalLayout {
+                alignment: start;
+                TextLink {
+                    text: root.m.remove-label;
+                    enabled: !root.m.remove-disabled;
+                    clicked => { root.removed(); }
+                }
+            }
+        }
+    }
+}
+
+component Rule inherits Rectangle {
+    height: 1px;
+    background: Theme.border;
+}
+
+/// The footer: when models were last checked, Check now, and the daily
+/// switch, on one line. Updates that are waiting list above it.
+component UpdatesBlock inherits VerticalLayout {
+    property <bool> narrow: root.width < PcGrid.narrow;
+    spacing: 0px;
+    for row in AiState.update-rows: VerticalLayout {
+        padding-top: Theme.space-3;
+        HorizontalLayout {
+            min-height: PcGrid.band;
+            spacing: PcGrid.gap;
+            cross-axis-alignment: center;
+            Rectangle {
+                width: PcGrid.lead;
+                if !row.variant: Dot { y: (parent.height - self.height) / 2; tone: "ok"; }
+            }
+            Text {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                accessible-role: none;
+                text: row.headline;
+                color: Theme.text;
+                font-size: Theme.font-md;
+                font-weight: Theme.weight-medium;
+                vertical-alignment: center;
+                wrap: word-wrap;
+            }
+            // As wide as its words, ending where the chips below it end.
+            Button {
+                horizontal-stretch: 0;
+                min-width: max(PcGrid.action, self.preferred-width);
+                text: row.action-label;
+                kind: row.variant ? ButtonKind.secondary : ButtonKind.primary;
+                enabled: !row.disabled;
+                clicked => { AiState.install-update(row.id); }
+            }
+        }
+        HorizontalLayout {
+            padding-top: Theme.space-1;
+            padding-bottom: Theme.space-3;
+            spacing: PcGrid.gap;
+            Rectangle { width: PcGrid.lead; }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                spacing: Theme.space-1;
+                if row.what != "": Text {
+                    accessible-role: none;
+                    text: row.what;
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-xs;
+                    wrap: word-wrap;
+                }
+                if row.has-pct: Bar { pct: row.pct; label: @tr("Updating {}", row.headline); }
+                if row.error != "": Text {
+                    accessible-role: none;
+                    text: row.error;
+                    color: Theme.warn-red;
+                    font-size: Theme.font-xs;
+                    wrap: word-wrap;
+                }
+            }
+        }
+        Rule { }
+    }
+    if AiState.updates-updated != "": Text {
+        accessible-role: none;
+        text: AiState.updates-updated;
+        color: Theme.ok-green;
+        font-size: Theme.font-xs;
+        wrap: word-wrap;
+    }
+    if root.narrow: Text {
+        accessible-role: none;
+        text: AiState.updates-footer;
+        color: Theme.text-secondary;
+        font-size: Theme.font-xs;
+        wrap: word-wrap;
+    }
+    HorizontalLayout {
+        height: PcGrid.band + 2 * Theme.space-2;
+        spacing: Theme.space-3;
+        alignment: start;
+        cross-axis-alignment: center;
+        if AiState.updates-checking: Loading {
+            width: 18px;
+            loading: true;
+            size: LoadingSize.inline;
+            label: @tr("Checking for updates…");
+        }
+        if !root.narrow: Text {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            accessible-role: none;
+            text: AiState.updates-footer;
+            color: Theme.text-secondary;
+            font-size: Theme.font-xs;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Button {
+            text: @tr("Check now");
+            kind: ButtonKind.ghost;
+            enabled: !AiState.updates-checking;
+            clicked => { AiState.check-updates(); }
+        }
+        HorizontalLayout {
+            spacing: Theme.space-2;
+            cross-axis-alignment: center;
+            Switch {
+                label: @tr("Check for model updates once a day");
+                checked: AiState.updates-auto;
+                follows: true;
+                toggled => { AiState.auto-toggled(!AiState.updates-auto); }
+            }
+            Text {
+                accessible-role: none;
+                text: @tr("Check daily");
+                color: Theme.text-secondary;
+                font-size: Theme.font-xs;
+                vertical-alignment: center;
+            }
+            Rectangle {
+                width: 14px;
+                height: 14px;
+                border-radius: 7px;
+                border-width: 1px;
+                border-color: Theme.text-muted;
+                accessible-role: text;
+                accessible-label: AiState.updates-hint;
+                Text {
+                    accessible-role: none;
+                    width: 100%;
+                    height: 100%;
+                    text: "i";
+                    color: Theme.text-muted;
+                    font-size: 10.5px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                TipArea { words: AiState.updates-hint; }
+            }
+        }
+    }
+    if AiState.updates-error != "": Text {
+        accessible-role: none;
+        text: AiState.updates-error;
+        color: Theme.warn-red;
+        font-size: Theme.font-xs;
+        wrap: word-wrap;
+    }
+}
+
+/// The reader packs: the Reader select and Download all on one row, the packs
+/// that exist as rows in the same columns, and one quiet line for the rest.
+component PacksBlock inherits VerticalLayout {
+    visible: AiState.has-packs;
+    spacing: Theme.space-2;
+    Rule { }
+    // Narrow, the title has its own line so the select and the button keep
+    // their words.
+    if root.width < PcGrid.narrow: Text {
+        accessible-role: text;
+        accessible-label: AiState.pack-title;
+        text: AiState.pack-title;
+        color: Theme.text;
+        font-size: Theme.font-md;
+        font-weight: Theme.weight-medium;
+    }
+    HorizontalLayout {
+        height: PcGrid.band;
+        spacing: Theme.space-3;
+        if root.width < PcGrid.narrow: Rectangle { horizontal-stretch: 1; }
+        if root.width >= PcGrid.narrow: Text {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            accessible-role: text;
+            accessible-label: AiState.pack-title;
+            text: AiState.pack-title;
+            color: Theme.text;
+            font-size: Theme.font-md;
+            font-weight: Theme.weight-medium;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.width >= 560px: Text {
+            accessible-role: none;
+            text: @tr("Reader");
+            color: Theme.text-secondary;
+            font-size: Theme.font-xs;
+            vertical-alignment: center;
+        }
+        Select {
+            width: root.width >= 560px ? 200px : 150px;
+            label: @tr("Reader");
+            options: AiState.reader-options;
+            labels: AiState.reader-labels;
+            current: AiState.reader-current;
+            picked(i) => { AiState.reader-picked(i); }
+        }
+        Button {
+            // Its words are never cut for the title or the select.
+            min-width: self.preferred-width;
+            text: AiState.download-all-label;
+            tip: AiState.pack-licence;
+            kind: ButtonKind.primary;
+            enabled: AiState.download-all-enabled;
+            clicked => { AiState.download-all(); }
+        }
+    }
+    Text {
+        accessible-role: none;
+        text: AiState.reader-hint;
+        color: Theme.text-muted;
+        font-size: Theme.font-xs;
+        wrap: word-wrap;
+    }
+    for row in AiState.pack-rows: VerticalLayout {
+        spacing: Theme.space-1;
+        Rule { }
+        VerticalLayout {
+            padding-top: Theme.space-2;
+            padding-bottom: Theme.space-2;
+            spacing: Theme.space-1;
+            HorizontalLayout {
+                height: PcGrid.band;
+                spacing: PcGrid.gap;
+                HorizontalLayout {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    spacing: Theme.space-2;
+                    alignment: start;
+                    Text {
+                        accessible-role: none;
+                        text: row.name;
+                        color: Theme.text;
+                        font-size: Theme.font-md;
+                        font-weight: Theme.weight-medium;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        accessible-role: none;
+                        min-width: 0px;
+                        text: row.reads;
+                        color: Theme.text-muted;
+                        font-size: Theme.font-sm;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+                if !row.confirm && row.action != "": Button {
+                    horizontal-stretch: 0;
+                    min-width: max(PcGrid.action, self.preferred-width);
+                    text: row.action-label;
+                    kind: row.action == "download" || row.action == "retry" ? ButtonKind.primary
+                        : row.action == "remove" ? ButtonKind.danger
+                        : ButtonKind.secondary;
+                    enabled: !row.action-disabled;
+                    clicked => {
+                        if row.action == "remove" {
+                            AiState.pack-confirm(row.id);
+                        } else {
+                            AiState.pack-action(row.id, row.action);
+                        }
+                    }
+                }
+                if !row.confirm: StateChip {
+                    text: row.word;
+                    tone: row.state == "in-use" ? "ok"
+                        : row.state == "downloading" ? "amber"
+                        : row.state == "failed" ? "warn" : "off";
+                }
+                if row.confirm: HorizontalLayout {
+                    spacing: Theme.space-2;
+                    alignment: end;
+                    Text {
+                        accessible-role: none;
+                        text: @tr("Remove?");
+                        color: Theme.text-secondary;
+                        font-size: Theme.font-xs;
+                        vertical-alignment: center;
+                    }
+                    Button {
+                        text: @tr("Remove");
+                        kind: ButtonKind.danger;
+                        clicked => { AiState.pack-action(row.id, "remove"); }
+                    }
+                    Button {
+                        text: @tr("Keep");
+                        kind: ButtonKind.ghost;
+                        clicked => { AiState.pack-confirm(row.id); }
+                    }
+                }
+            }
+            if row.meta != "" || row.has-pct || row.failed != "": VerticalLayout {
+                spacing: Theme.space-1;
+                if row.meta != "": Text {
+                    accessible-role: none;
+                    text: row.meta;
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-xs;
+                    wrap: word-wrap;
+                }
+                if row.has-pct: Bar { pct: row.pct; label: @tr("Downloading {}", row.name); }
+                if row.failed != "": Text {
+                    accessible-role: none;
+                    text: row.failed;
+                    color: Theme.warn-red;
+                    font-size: Theme.font-xs;
+                    wrap: word-wrap;
+                }
+            }
+        }
+    }
+    if AiState.coming-later != "": Text {
+        accessible-role: none;
+        text: AiState.coming-later;
+        color: Theme.text-muted;
+        font-size: Theme.font-xs;
+        wrap: word-wrap;
+    }
+}
+
+/// The "On this PC" card: Conrod's own models, free, nothing leaves the
+/// computer. A status line says what it is doing now, then the two models in
+/// shared columns, the update check and the reader packs.
+component PcChoice inherits Rectangle {
+    preferred-height: pc.preferred-height + 2 * Theme.space-4;
+    border-radius: Theme.radius-lg;
+    border-width: 1px;
+    border-color: AiState.pc-in-use ? Theme.border-strong : Theme.border;
+    background: Theme.raised;
+    pc := VerticalLayout {
+        x: Theme.space-4;
+        y: Theme.space-4;
+        width: parent.width - 2 * Theme.space-4;
+        spacing: Theme.space-2;
+        alignment: start;
+        Text {
+            accessible-role: text;
+            accessible-label: @tr("On this PC");
+            text: @tr("On this PC");
+            color: Theme.text;
+            font-size: Theme.font-lg;
+            font-weight: Theme.weight-medium;
+        }
+        Text {
+            accessible-role: none;
+            text: @tr("Free. Your photos never leave this computer.");
+            color: Theme.text-secondary;
+            font-size: Theme.font-sm;
+            wrap: word-wrap;
+        }
+        // What Conrod is doing right now.
+        Rectangle {
+            height: status-body.preferred-height + 2 * Theme.space-2;
+            border-radius: Theme.radius-md;
+            border-width: 1px;
+            border-color: Theme.border;
+            background: Theme.surface;
+            status-body := VerticalLayout {
+                x: Theme.space-3;
+                y: Theme.space-2;
+                width: parent.width - 2 * Theme.space-3;
+                spacing: Theme.space-2;
+                HorizontalLayout {
+                    spacing: Theme.space-2;
+                    cross-axis-alignment: center;
+                    Dot { tone: AiState.pc-status-tone; }
+                    Text {
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        accessible-role: text;
+                        text: AiState.pc-status-text;
+                        color: Theme.text;
+                        font-size: Theme.font-sm;
+                        wrap: word-wrap;
+                        vertical-alignment: center;
+                    }
+                }
+                if AiState.pc-running && AiState.pc-progress-known: Bar {
+                    pct: AiState.pc-pct;
+                    label: @tr("Downloading");
+                }
+            }
+        }
+        if AiState.has-size-choice: VerticalLayout {
+            spacing: Theme.space-1;
+            if pc.width < PcGrid.narrow: Text {
+                accessible-role: none;
+                text: @tr("Model size");
+                color: Theme.text-secondary;
+                font-size: Theme.font-sm;
+            }
+            HorizontalLayout {
+                height: PcGrid.band;
+                spacing: Theme.space-3;
+                alignment: start;
+                if pc.width >= PcGrid.narrow: Text {
+                    accessible-role: none;
+                    text: @tr("Model size");
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-sm;
+                    vertical-alignment: center;
+                }
+                Segmented {
+                    options: AiState.size-options;
+                    labels: AiState.size-labels;
+                    current: AiState.size-current;
+                    picks: false;
+                    label: @tr("Model size");
+                    selected(size) => { AiState.size-chosen(size); }
+                }
+            }
+            if AiState.size-hint != "": Text {
+                accessible-role: none;
+                text: AiState.size-hint;
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                wrap: word-wrap;
+            }
+        }
+        VerticalLayout {
+            spacing: 0px;
+            Rule { }
+            ModelRow {
+                m: AiState.pc-spotter;
+                switched => { AiState.model-switch("conrod-spotter-2b", !AiState.pc-spotter.switch-on); }
+                pressed(action) => {
+                    if action == "cancel" {
+                        AiState.model-cancel("conrod-spotter-2b");
+                    } else {
+                        AiState.model-download("conrod-spotter-2b");
+                    }
+                }
+                removed => { AiState.size-remove("spotter", AiState.pc-spotter.remove-size); }
+            }
+            Rule { }
+            ModelRow {
+                m: AiState.pc-decider;
+                switched => { AiState.model-switch("conrod-decider-local", !AiState.pc-decider.switch-on); }
+                pressed(action) => {
+                    if action == "cancel" {
+                        AiState.model-cancel("conrod-decider-local");
+                    } else {
+                        AiState.model-download("conrod-decider-local");
+                    }
+                }
+                removed => { AiState.size-remove("decider", AiState.pc-decider.remove-size); }
+            }
+            Rule { }
+            if AiState.has-updates: UpdatesBlock { }
+        }
+        PacksBlock { }
+    }
+}
+
+
+// ── advanced services (L52b) ───────────────────────────────────────
+
+/// One model pick row: its label and the select, the free-text field when
+/// the engine offers no list, or the one disabled placeholder option.
+component PickRow inherits VerticalLayout {
+    in property <string> text-label;
+    in property <string> pick-label;
+    in property <string> mode;
+    in property <[string]> options;
+    in property <[string]> labels;
+    in property <int> current;
+    in property <string> free-text;
+    in property <string> meta;
+    in property <bool> enabled: true;
+    callback picked(int);
+    callback free-edited(string);
+    spacing: 1px;
+    Rectangle {
+        preferred-height: row.preferred-height + 2 * Theme.space-2;
+        border-radius: Theme.radius-md;
+        border-width: 1px;
+        border-color: Theme.border;
+        background: Theme.surface;
+        row := HorizontalLayout {
+            x: Theme.space-3;
+            y: Theme.space-2;
+            width: parent.width - 2 * Theme.space-3;
+            height: parent.height - 2 * Theme.space-2;
+            spacing: Theme.space-2;
+            alignment: start;
+            cross-axis-alignment: center;
+            Text {
+                accessible-role: none;
+                width: 92px;
+                text: root.text-label;
+                color: Theme.text-secondary;
+                font-size: Theme.font-xs;
+                vertical-alignment: center;
+            }
+            if root.mode == "free": TextField {
+                width: parent.width - 92px - Theme.space-2;
+                given: root.free-text;
+                placeholder-text: @tr("Type the model id");
+                label: root.pick-label;
+                enabled: root.enabled;
+                edited(words) => { root.free-edited(words); }
+            }
+            if root.mode != "free": Select {
+                width: parent.width - 92px - Theme.space-2;
+                options: root.options;
+                labels: root.labels;
+                current: root.current;
+                label: root.pick-label;
+                enabled: root.enabled;
+                picked(i) => { root.picked(i); }
+            }
+        }
+    }
+    if root.meta != "": Text {
+        accessible-role: none;
+        x: 92px + Theme.space-3 + Theme.space-2;
+        width: parent.width - 92px - Theme.space-3 - Theme.space-2;
+        text: root.meta;
+        color: Theme.text-muted;
+        font-size: Theme.font-xs;
+        wrap: word-wrap;
+    }
+}
+
+/// A dashed outline. Slint has no dashed border, so the dashes are small
+/// bars laid along each edge and spread evenly, so the corners match.
+component DashedBox inherits Rectangle {
+    in property <color> stroke: Theme.border-strong;
+    property <length> dash: 6px;
+    property <int> nx: Math.max(2, Math.round(root.width / 12px));
+    property <int> ny: Math.max(2, Math.round(root.height / 12px));
+    property <length> px: root.width / root.nx;
+    property <length> py: root.height / root.ny;
+    for i in root.nx: Rectangle {
+        x: i * root.px + (root.px - root.dash) / 2;
+        y: 0px;
+        width: root.dash;
+        height: 1px;
+        background: root.stroke;
+    }
+    for i in root.nx: Rectangle {
+        x: i * root.px + (root.px - root.dash) / 2;
+        y: root.height - 1px;
+        width: root.dash;
+        height: 1px;
+        background: root.stroke;
+    }
+    for j in root.ny: Rectangle {
+        x: 0px;
+        y: j * root.py + (root.py - root.dash) / 2;
+        width: 1px;
+        height: root.dash;
+        background: root.stroke;
+    }
+    for j in root.ny: Rectangle {
+        x: root.width - 1px;
+        y: j * root.py + (root.py - root.dash) / 2;
+        width: 1px;
+        height: root.dash;
+        background: root.stroke;
+    }
+}
+
+/// A service card's three actions.
+component ServiceActions inherits HorizontalLayout {
+    in property <AiSvcRow> card;
+    spacing: Theme.space-2;
+    alignment: end;
+    cross-axis-alignment: center;
+    Loading {
+        width: 18px;
+        loading: root.card.test-testing;
+        size: LoadingSize.inline;
+        label: @tr("Testing…");
+    }
+    Button {
+        text: root.card.test-label;
+        kind: ButtonKind.secondary;
+        enabled: !root.card.test-testing;
+        clicked => { AiState.service-test(root.card.key); }
+    }
+    Button {
+        text: @tr("Edit");
+        kind: ButtonKind.secondary;
+        clicked => { AiState.dialog-open-edit(root.card.key); }
+    }
+    Button {
+        text: @tr("Remove");
+        kind: ButtonKind.danger;
+        clicked => { AiState.service-remove(root.card.key); }
+    }
+}
+
+/// One service you have added: its name, how it is doing, what it costs per
+/// photo, and Test, Edit and Remove. It is as tall as its words.
+component ServiceCard inherits Rectangle {
+    in property <AiSvcRow> card;
+    /// Room for the buttons beside the words; below it they drop under them.
+    in property <bool> wide: true;
+    preferred-height: svc-body.preferred-height + 2 * Theme.space-3;
+    border-radius: Theme.radius-lg;
+    border-width: 1px;
+    border-color: Theme.border;
+    background: Theme.raised;
+    svc-body := VerticalLayout {
+        x: Theme.space-4;
+        y: Theme.space-3;
+        width: parent.width - 2 * Theme.space-4;
+        spacing: Theme.space-2;
+        HorizontalLayout {
+            spacing: Theme.space-3;
+            cross-axis-alignment: center;
+            Switch {
+                label: root.card.enable-label;
+                checked: root.card.enabled;
+                follows: true;
+                toggled => { AiState.service-enabled(root.card.key, !root.card.enabled); }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                spacing: 2px;
+                // The name takes the whole line (an Ollama host can be long)
+                // and the status and cost sit under it, so neither is cut for
+                // the other.
+                Text {
+                    accessible-role: none;
+                    text: root.card.title;
+                    color: Theme.text;
+                    font-size: Theme.font-md;
+                    font-weight: Theme.weight-medium;
+                    overflow: elide;
+                }
+                HorizontalLayout {
+                    spacing: Theme.space-2;
+                    alignment: start;
+                    cross-axis-alignment: center;
+                    Dot { tone: root.card.status-tone == "ok" ? "ok" : root.card.status-tone == "warn" ? "amber" : "off"; }
+                    Text {
+                        accessible-role: none;
+                        text: root.card.status;
+                        color: root.card.status-tone == "warn" ? Theme.warn-yellow
+                            : root.card.status-tone == "ok" ? Theme.text-secondary
+                            : Theme.text-muted;
+                        font-size: Theme.font-xs;
+                    }
+                }
+                Text {
+                    accessible-role: none;
+                    text: root.card.cost;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-xs;
+                    wrap: word-wrap;
+                }
+            }
+            if root.wide: ServiceActions { card: root.card; }
+        }
+        if !root.wide: ServiceActions { card: root.card; }
+        if root.card.test-reason != "": Text {
+            accessible-role: text;
+            text: root.card.test-reason;
+            color: Theme.warn-red;
+            font-size: Theme.font-xs;
+            wrap: word-wrap;
+            width: parent.width;
+        }
+    }
+}
+
+/// The big dashed tile that adds a service: a plus, "Add service", and what
+/// can be added. It opens the add dialog.
+component AddTile inherits Rectangle {
+    preferred-height: tile-body.preferred-height + 2 * Theme.space-5;
+    border-radius: Theme.radius-lg;
+    background: tile-area.has-hover ? Theme.hover-veil : transparent;
+    accessible-role: button;
+    accessible-label: @tr("Add service");
+    accessible-action-default => { AiState.dialog-open-add(); }
+    forward-focus: tile-keys;
+    DashedBox {
+        stroke: tile-keys.has-focus && Keys.rings ? Theme.focus-ring : tile-area.has-hover ? Theme.text-muted : Theme.border-strong;
+    }
+    tile-keys := FocusScope {
+        focus-on-click: false;
+        key-pressed(e) => {
+            if (e.text == " " || e.text == Key.Return) {
+                AiState.dialog-open-add();
+                return accept;
+            }
+            return reject;
+        }
+    }
+    tile-body := VerticalLayout {
+        x: Theme.space-4;
+        y: Theme.space-5;
+        width: parent.width - 2 * Theme.space-4;
+        height: parent.height - 2 * Theme.space-5;
+        alignment: center;
+        spacing: Theme.space-1;
+        Text {
+            accessible-role: none;
+            text: "+";
+            color: Theme.text-secondary;
+            font-size: 28px;
+            horizontal-alignment: center;
+        }
+        Text {
+            accessible-role: none;
+            text: @tr("Add service");
+            color: Theme.text;
+            font-size: Theme.font-md;
+            font-weight: Theme.weight-medium;
+            horizontal-alignment: center;
+        }
+        Text {
+            accessible-role: none;
+            text: AiState.add-hint;
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+    }
+    tile-area := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { AiState.dialog-open-add(); }
+    }
+}
+
+/// The "How work is shared" bar: its segmented control, the hint, and the
+/// pool count at the right. One row when the card is wide, two when narrow.
+component SharingBar inherits VerticalLayout {
+    in property <bool> wide: true;
+    Rectangle {
+        preferred-height: bar-body.preferred-height + 2 * Theme.space-2;
+        border-radius: Theme.radius-md;
+        border-width: 1px;
+        border-color: Theme.border;
+        background: Theme.raised;
+        bar-body := VerticalLayout {
+            x: Theme.space-3;
+            y: Theme.space-2;
+            width: parent.width - 2 * Theme.space-3;
+            spacing: Theme.space-1;
+            if root.wide: HorizontalLayout {
+                spacing: Theme.space-3;
+                alignment: start;
+                cross-axis-alignment: center;
+                Text {
+                    accessible-role: text;
+                    accessible-label: @tr("How work is shared");
+                    text: @tr("How work is shared");
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-xs;
+                    font-weight: Theme.weight-medium;
+                    vertical-alignment: center;
+                }
+                Segmented {
+                    options: AiState.sharing-options;
+                    labels: AiState.sharing-labels;
+                    current: AiState.sharing-current;
+                    picks: false;
+                    label: @tr("How work is shared across services");
+                    selected(option) => { AiState.sharing-picked(option); }
+                }
+                Text {
+                    accessible-role: none;
+                    horizontal-stretch: 1;
+                    text: AiState.sharing-hint;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-xs;
+                    wrap: word-wrap;
+                    vertical-alignment: center;
+                }
+                Text {
+                    accessible-role: none;
+                    text: AiState.pool-text;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-xs;
+                    vertical-alignment: center;
+                }
+            }
+            if !root.wide: VerticalLayout {
+                spacing: Theme.space-1;
+                HorizontalLayout {
+                    spacing: Theme.space-3;
+                    alignment: start;
+                    cross-axis-alignment: center;
+                    Text {
+                        accessible-role: text;
+                        accessible-label: @tr("How work is shared");
+                        text: @tr("How work is shared");
+                        color: Theme.text-secondary;
+                        font-size: Theme.font-xs;
+                        font-weight: Theme.weight-medium;
+                        vertical-alignment: center;
+                    }
+                    Segmented {
+                        options: AiState.sharing-options;
+                        labels: AiState.sharing-labels;
+                        current: AiState.sharing-current;
+                        picks: false;
+                        label: @tr("How work is shared across services");
+                        selected(option) => { AiState.sharing-picked(option); }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: Theme.space-3;
+                    alignment: start;
+                    cross-axis-alignment: center;
+                    Text {
+                        accessible-role: none;
+                        horizontal-stretch: 1;
+                        text: AiState.sharing-hint;
+                        color: Theme.text-muted;
+                        font-size: Theme.font-xs;
+                        wrap: word-wrap;
+                    }
+                    Text {
+                        accessible-role: none;
+                        text: AiState.pool-text;
+                        color: Theme.text-muted;
+                        font-size: Theme.font-xs;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ── the card body, shared by both hosts ────────────────────────────
+
+/// One Photo helper: its switch, its name with the model it uses directly
+/// under it, and its state as a chip at the right on the name's line. What
+/// the engine says about it (a reason, a hint) is the row's last line, inside
+/// the row.
+component HelperRowView inherits VerticalLayout {
+    in property <AiHelperRow> h;
+    spacing: 0px;
+    Rule { }
+    HorizontalLayout {
+        padding-top: 6px;
+        padding-bottom: 6px;
+        spacing: PcGrid.gap;
+        Rectangle {
+            width: PcGrid.lead;
+            Switch {
+                x: 0px;
+                y: (20px - self.height) / 2;
+                label: root.h.title;
+                checked: root.h.on;
+                follows: true;
+                toggled => { AiState.helper-switch(root.h.id, !root.h.on); }
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            spacing: 2px;
+            Text {
+                accessible-role: none;
+                height: 20px;
+                text: root.h.title;
+                color: Theme.text;
+                font-size: Theme.font-sm;
+                font-weight: Theme.weight-medium;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            if root.h.model-head != "": HorizontalLayout {
+                spacing: Theme.space-2;
+                alignment: start;
+                height: 16px;
+                Rectangle {
+                    horizontal-stretch: 0;
+                    min-width: 0px;
+                    preferred-width: head-words.preferred-width;
+                    head-words := Text {
+                        accessible-role: none;
+                        width: 100%;
+                        height: 100%;
+                        text: root.h.model-head;
+                        color: Theme.text-muted;
+                        font-size: Theme.font-xs;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    TipArea { words: root.h.model-tip; }
+                }
+                if root.h.rest-count > 0: more-wrap := Rectangle {
+                    horizontal-stretch: 0;
+                    width: more-words.preferred-width + Theme.space-1;
+                    accessible-role: button;
+                    accessible-label: root.h.model-more-label;
+                    accessible-action-default => { AiState.helper-more(root.h.id); }
+                    more-words := HorizontalLayout {
+                        spacing: 2px;
+                        alignment: start;
+                        cross-axis-alignment: center;
+                        Text {
+                            accessible-role: none;
+                            text: root.h.model-more-label;
+                            color: Theme.text-muted;
+                            font-size: Theme.font-xs;
+                            vertical-alignment: center;
+                        }
+                        Icon {
+                            source: AiState.open-helper-popup == root.h.id ? @image-url("../../icons/chevron-up.svg") : @image-url("../../icons/chevron-down.svg");
+                            tint: Theme.text-muted;
+                            icon-size: 9px;
+                        }
+                    }
+                    TouchArea {
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => { AiState.helper-more(root.h.id); }
+                    }
+                    // The popup opens upward over the rows above: Slint paints
+                    // in tree order, so a downward popup would be covered by
+                    // the rows below.
+                    if AiState.open-helper-popup == root.h.id: Rectangle {
+                        x: 0px;
+                        y: -self.height - Theme.space-1;
+                        width: pop.preferred-width < 154px ? 170px : pop.preferred-width + 2 * Theme.space-2;
+                        height: pop.preferred-height + 2 * Theme.space-2;
+                        border-radius: Theme.radius-md;
+                        border-width: 1px;
+                        border-color: Theme.border;
+                        background: Theme.raised;
+                        pop := VerticalLayout {
+                            x: Theme.space-2;
+                            y: Theme.space-2;
+                            spacing: 1px;
+                            Text {
+                                accessible-role: none;
+                                text: @tr("Models in use");
+                                color: Theme.text;
+                                font-size: Theme.font-xs;
+                                font-weight: Theme.weight-medium;
+                            }
+                            for model-name in root.h.model-all: Text {
+                                accessible-role: none;
+                                text: model-name;
+                                color: Theme.text-muted;
+                                font-size: Theme.font-xs;
+                            }
+                        }
+                    }
+                }
+            }
+            if root.h.model-head == "" && root.h.model-empty != "": Text {
+                accessible-role: none;
+                height: 16px;
+                text: root.h.model-empty;
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                vertical-alignment: center;
+            }
+            if root.h.note && root.h.reason != "": Text {
+                accessible-role: none;
+                text: root.h.reason;
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                wrap: word-wrap;
+            }
+        }
+        HorizontalLayout {
+            horizontal-stretch: 0;
+            spacing: Theme.space-2;
+            alignment: end;
+            height: 20px;
+            if root.h.action-kind != "": Button {
+                y: (20px - self.height) / 2;
+                text: root.h.action-label;
+                kind: ButtonKind.secondary;
+                clicked => { AiState.helper-action(root.h.id, root.h.action-kind); }
+            }
+            if root.h.word != "": Rectangle {
+                width: chip-words.preferred-width;
+                chip-words := Pill {
+                    y: 0px;
+                    text: root.h.word;
+                    kind: root.h.tone == "ok" ? PillKind.keep
+                        : root.h.tone == "warn" ? PillKind.soft
+                        : PillKind.neutral;
+                }
+            }
+        }
+    }
+}
+
+component AiWorkers inherits ModelWorkers {
+    data: AiState.workers;
+    rows: AiState.worker-rows;
+    changed(key, value) => { AiState.workers-changed(key, value); }
+}
+
+/// The left column of the AI card: how Conrod reads photos, then the
+/// On this PC card.
+component AiLeftColumn inherits VerticalLayout {
+    /// The "Photos at a time" card stands under the PC card unless the page
+    /// places it elsewhere.
+    in property <bool> with-workers: true;
+    spacing: Theme.space-3;
+    alignment: start;
+    Text {
+        accessible-role: text;
+        accessible-label: @tr("How Conrod reads photos");
+        text: @tr("How Conrod reads photos");
+        color: Theme.text;
+        font-size: 16px;
+        font-weight: Theme.weight-medium;
+    }
+    Text {
+        accessible-role: none;
+        text: AiState.state-line;
+        color: Theme.text-secondary;
+        font-size: Theme.font-sm;
+        wrap: word-wrap;
+    }
+    if AiState.has-vram: Rectangle {
+        height: vram.preferred-height + 2 * Theme.space-2;
+        border-radius: 0px;
+        background: Theme.warn-yellow.mix(Theme.surface, 0.08);
+        Rectangle {
+            x: 0px;
+            width: 3px;
+            height: parent.height;
+            background: Theme.warn-yellow;
+        }
+        vram := VerticalLayout {
+            x: Theme.space-3;
+            y: Theme.space-2;
+            width: parent.width - 2 * Theme.space-3;
+            spacing: 1px;
+            Text {
+                accessible-role: text;
+                text: AiState.vram-text;
+                color: Theme.text-secondary;
+                font-size: Theme.font-sm;
+                wrap: word-wrap;
+            }
+            Text {
+                accessible-role: none;
+                text: AiState.vram-detail;
+                color: Theme.text-secondary;
+                font-size: Theme.font-sm;
+                wrap: word-wrap;
+            }
+        }
+    }
+    PcChoice {}
+    if root.with-workers && AiState.workers.shown: AiWorkers { }
+}
+
+/// External Inference: the services you added and the tile that adds one.
+component AiExternalColumn inherits VerticalLayout {
+    /// The column's own width.
+    in property <length> colw: 600px;
+    spacing: Theme.space-3;
+    alignment: start;
+    Text {
+        accessible-role: text;
+        accessible-label: @tr("External Inference");
+        text: @tr("External Inference");
+        color: Theme.text;
+        font-size: Theme.font-lg;
+        font-weight: Theme.weight-medium;
+    }
+    Text {
+        accessible-role: none;
+        text: @tr("Use an online service or another computer. Online services charge per photo. Prices are estimates.");
+        color: Theme.text-muted;
+        font-size: Theme.font-sm;
+        wrap: word-wrap;
+    }
+    for svc in AiState.service-cards: ServiceCard {
+        card: svc;
+        wide: root.colw >= 640px;
+    }
+    AddTile {}
+    if AiState.service-cards.length > 1: SharingBar { wide: root.colw >= 720px; }
+}
+
+/// The Photo helpers.
+component AiHelpersColumn inherits VerticalLayout {
+    spacing: Theme.space-3;
+    alignment: start;
+    Text {
+        accessible-role: text;
+        accessible-label: @tr("Photo helpers");
+        text: @tr("Photo helpers");
+        color: Theme.text;
+        font-size: Theme.font-lg;
+        font-weight: Theme.weight-medium;
+    }
+    Text {
+        accessible-role: none;
+        text: @tr("Each helper shows the model it uses. Switch one off to skip it.");
+        color: Theme.text-muted;
+        font-size: Theme.font-sm;
+        wrap: word-wrap;
+    }
+    VerticalLayout {
+        spacing: 0px;
+        for helper in AiState.helpers: HelperRowView { h: helper; }
+    }
+}
+
+/// Everything inside the card frame. Narrow, one column: how Conrod reads
+/// photos and the On this PC card, External Inference, then the Photo
+/// helpers. Wide, the first stands beside the other two; wider still, each of
+/// the three has its own column. `wide` is the card's own width.
+component AiCardBody inherits VerticalLayout {
+    in property <length> wide: 960px;
+    /// Room for two or three columns of a readable width.
+    property <bool> two: root.wide >= 1300px;
+    property <bool> three: root.wide >= 2000px;
+    property <length> inner: root.wide - 2 * Theme.space-5;
+    spacing: Theme.space-3;
+    alignment: start;
+
+    if !root.two: VerticalLayout {
+        spacing: Theme.space-5;
+        alignment: start;
+        AiLeftColumn { }
+        AiExternalColumn { colw: root.inner; }
+        AiHelpersColumn { }
+    }
+    if root.two && !root.three: HorizontalLayout {
+        spacing: Theme.space-6;
+        alignment: start;
+        VerticalLayout {
+            width: (root.inner - Theme.space-6) / 2;
+            alignment: start;
+            AiLeftColumn { }
+        }
+        VerticalLayout {
+            width: (root.inner - Theme.space-6) / 2;
+            spacing: Theme.space-5;
+            alignment: start;
+            AiExternalColumn { colw: (root.inner - Theme.space-6) / 2; }
+            AiHelpersColumn { }
+        }
+    }
+    if root.three: HorizontalLayout {
+        spacing: Theme.space-6;
+        alignment: start;
+        VerticalLayout {
+            width: (root.inner - 2 * Theme.space-6) / 3;
+            alignment: start;
+            AiLeftColumn { with-workers: false; }
+        }
+        VerticalLayout {
+            width: (root.inner - 2 * Theme.space-6) / 3;
+            spacing: Theme.space-5;
+            alignment: start;
+            AiExternalColumn { colw: (root.inner - 2 * Theme.space-6) / 3; }
+            if AiState.workers.shown: AiWorkers { }
+        }
+        VerticalLayout {
+            width: (root.inner - 2 * Theme.space-6) / 3;
+            alignment: start;
+            AiHelpersColumn { }
+        }
+    }
+}
+
+/// The card as Settings hosts it (Settings → AI models): the same card
+/// frame, but no scroll pane of its own — the Settings page already
+/// scrolls, and a nested pane trapped the wheel (L51a).
+export component AiSettingsCardView inherits Rectangle {
+    // Both sizes, deliberately: the Settings page's column heights itself
+    // from its stack's preferred height, and a preferred-only child
+    // inside that stack's conditional slot stopped growing the stack
+    // once the card filled in — the column stayed at its first height
+    // and the card's drawn rows overflowed past its foot, bottom-aligned
+    // like a pane opened mid-card. An explicit height tracks forward.
+    preferred-height: body.preferred-height + Theme.space-4 + Theme.space-6;
+    height: body.preferred-height + Theme.space-4 + Theme.space-6;
+    border-radius: Theme.radius-lg;
+    border-width: 1px;
+    border-color: Theme.border;
+    background: Theme.surface;
+    property <bool> any-popup: AiState.open-helper-popup != "";
+    changed any-popup => {
+        if (root.any-popup) {
+            keys.focus();
+        }
+    }
+    keys := FocusScope {
+        x: 0;
+        y: 0;
+        width: 0px;
+        height: 0px;
+        key-pressed(e) => {
+            if (e.text == Key.Escape) {
+                AiState.escape-pressed();
+                return accept;
+            }
+            return reject;
+        }
+    }
+    body := AiCardBody {
+        x: Theme.space-5;
+        y: Theme.space-4;
+        width: parent.width - 2 * Theme.space-5;
+        wide: parent.width;
+    }
+}
+
+/// The standalone page (`--page ai-settings`): the card in its own centred
+/// scroll column, as L52a drew it. The Settings page hosts the same card
+/// when the shell routes here (see `src/main.rs`); this view remains the
+/// card's own QA plate.
+export component AiSettingsView inherits Rectangle {
+    width: 100%;
+    height: 100%;
+    background: Theme.canvas;
+
+    ScrollPane {
+        width: 100%;
+        height: 100%;
+        gutter: max(0px, self.band-width + Theme.space-2 - 28px);
+        column := Rectangle {
+            x: (parent.width - self.width) / 2;
+            width: min(parent.width - 56px, 960px);
+            height: card.preferred-height + Theme.space-5 + Theme.space-6;
+            background: transparent;
+            card := AiSettingsCardView {
+                y: Theme.space-5;
+                width: parent.width;
+            }
+        }
+    }
+    // The pane opens at its top: `ScrollPane` pins it there until the
+    // person scrolls (see `ui/controls.slint`).
+}
+
+/// The add / edit dialog for one service: pick the provider, give it what it
+/// needs (a key, or an Ollama address), Test, then Add. Cancel, Escape and a
+/// press outside put every change back. The app hosts it, like the other
+/// sheets, so it draws over the whole window.
+export component ServiceSheet inherits Rectangle {
+    callback stepped(int);
+    public function retake-keys() {
+        svc-sheet.retake-keys();
+    }
+    width: 100%;
+    height: 100%;
+    background: transparent;
+    svc-sheet := Sheet {
+        open <=> AiState.dialog-open;
+        title: AiState.dialog-edit ? @tr("Edit service") : @tr("Add service");
+        cancel-text: @tr("Cancel");
+        confirm-text: AiState.dialog-confirm-text;
+        can-confirm: AiState.dialog-can-confirm;
+        sheet-width: 560px;
+        confirmed => { AiState.dialog-confirm(); }
+        closed => { AiState.dialog-dismissed(); }
+        stepped(dir) => { root.stepped(dir); }
+        VerticalLayout {
+            spacing: Theme.space-3;
+            if !AiState.dialog-edit: VerticalLayout {
+                spacing: Theme.space-1;
+                Text {
+                    accessible-role: none;
+                    text: @tr("Service");
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-xs;
+                    font-weight: Theme.weight-medium;
+                }
+                Select {
+                    options: AiState.dialog-types;
+                    labels: AiState.dialog-type-labels;
+                    current: AiState.dialog-type-current;
+                    placeholder: @tr("Choose a service");
+                    label: @tr("Service");
+                    picked(index) => { AiState.dialog-provider(index); }
+                }
+            }
+            if AiState.dialog-edit: Text {
+                accessible-role: none;
+                text: AiState.dialog-card.title;
+                color: Theme.text;
+                font-size: Theme.font-md;
+                font-weight: Theme.weight-medium;
+            }
+            if AiState.dialog-has-card: VerticalLayout {
+                spacing: Theme.space-3;
+                Text {
+                    accessible-role: none;
+                    text: AiState.dialog-card.note;
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-sm;
+                    wrap: word-wrap;
+                }
+                VerticalLayout {
+                    spacing: Theme.space-1;
+                    Text {
+                        accessible-role: none;
+                        text: AiState.dialog-card.kind == "host" ? @tr("Address") : @tr("Key");
+                        color: Theme.text-secondary;
+                        font-size: Theme.font-xs;
+                        font-weight: Theme.weight-medium;
+                    }
+                    TextField {
+                        given: AiState.dialog-card.field-text;
+                        placeholder-text: AiState.dialog-card.field-placeholder;
+                        label: AiState.dialog-card.field-label;
+                        secret: AiState.dialog-card.kind != "host";
+                        edited(words) => {
+                            if (AiState.dialog-card.kind == "host") {
+                                AiState.service-host-edited(AiState.dialog-card.key, words);
+                            } else {
+                                AiState.service-key-edited(AiState.dialog-card.key, words);
+                            }
+                        }
+                        accepted(words) => { AiState.service-field-accepted(AiState.dialog-card.key); }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: Theme.space-2;
+                    alignment: start;
+                    cross-axis-alignment: center;
+                    Button {
+                        text: AiState.dialog-card.test-label;
+                        kind: ButtonKind.secondary;
+                        enabled: !AiState.dialog-card.test-testing && AiState.dialog-card.field-text != "";
+                        clicked => { AiState.service-test(AiState.dialog-card.key); }
+                    }
+                    Loading {
+                        width: 18px;
+                        loading: AiState.dialog-card.test-testing;
+                        size: LoadingSize.inline;
+                        label: @tr("Testing…");
+                    }
+                    Dot { tone: AiState.dialog-card.status-tone == "ok" ? "ok" : AiState.dialog-card.status-tone == "warn" ? "amber" : "off"; }
+                    Text {
+                        accessible-role: text;
+                        text: AiState.dialog-card.test-reason != "" ? AiState.dialog-card.test-reason : AiState.dialog-card.status;
+                        color: AiState.dialog-card.status-tone == "warn" ? Theme.warn-yellow : Theme.text-secondary;
+                        font-size: Theme.font-xs;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        wrap: word-wrap;
+                    }
+                }
+                Text {
+                    accessible-role: none;
+                    text: AiState.dialog-card.cost;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-xs;
+                    wrap: word-wrap;
+                }
+                Rectangle {
+                    height: 1px;
+                    background: Theme.border;
+                }
+                Text {
+                    accessible-role: none;
+                    text: @tr("Models");
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-xs;
+                    font-weight: Theme.weight-medium;
+                }
+                PickRow {
+                    vertical-stretch: 0;
+                    text-label: @tr("Reads photos");
+                    pick-label: AiState.dialog-card.vision-pick-label;
+                    mode: AiState.dialog-card.vision-mode;
+                    options: AiState.dialog-card.vision-options;
+                    labels: AiState.dialog-card.vision-labels;
+                    current: AiState.dialog-card.vision-current;
+                    free-text: AiState.dialog-card.vision-free-text;
+                    enabled: AiState.dialog-card.vision-mode != "disabled";
+                    picked(i) => { AiState.service-pick-index(AiState.dialog-card.key, "vision", i); }
+                    free-edited(words) => { AiState.service-free-edited(AiState.dialog-card.key, "vision", words); }
+                }
+                if AiState.dialog-card.has-decisions: PickRow {
+                    vertical-stretch: 0;
+                    text-label: @tr("Decides");
+                    pick-label: AiState.dialog-card.decision-pick-label;
+                    mode: AiState.dialog-card.decision-mode;
+                    options: AiState.dialog-card.decision-options;
+                    labels: AiState.dialog-card.decision-labels;
+                    current: AiState.dialog-card.decision-current;
+                    free-text: AiState.dialog-card.decision-free-text;
+                    meta: AiState.dialog-card.decision-meta;
+                    enabled: AiState.dialog-card.decision-mode != "disabled";
+                    picked(i) => { AiState.service-pick-index(AiState.dialog-card.key, "decisions", i); }
+                    free-edited(words) => { AiState.service-free-edited(AiState.dialog-card.key, "decisions", words); }
+                }
+                if AiState.dialog-card.has-thinking: HorizontalLayout {
+                    spacing: Theme.space-2;
+                    alignment: start;
+                    Switch {
+                        label: AiState.dialog-card.thinking-label;
+                        checked: AiState.dialog-card.reasoning;
+                        follows: true;
+                        toggled => { AiState.service-thinking(AiState.dialog-card.key, !AiState.dialog-card.reasoning); }
+                    }
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 1px;
+                        Text {
+                            accessible-role: none;
+                            text: @tr("Think first");
+                            color: Theme.text-secondary;
+                            font-size: Theme.font-xs;
+                            font-weight: Theme.weight-medium;
+                        }
+                        Text {
+                            accessible-role: none;
+                            text: @tr("The model reasons before it answers. Slower and dearer, sometimes better.");
+                            color: Theme.text-muted;
+                            font-size: Theme.font-xs;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

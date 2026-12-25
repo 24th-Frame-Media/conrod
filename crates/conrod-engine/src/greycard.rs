@@ -1,0 +1,233 @@
+//! Integration with Greycard (`greycard` CLI and `greycard-ui` viewer).
+//!
+//! `status()` checks `greycard --version` with a bounded wait and locates
+//! `greycard-ui` without ever spawning the GUI binary.
+
+use conrod_core::tasks::TaskHub;
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+const VERSION_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// Availability of the Greycard CLI and desktop viewer on this machine.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GreycardStatus {
+    pub cli_found: bool,
+    pub cli_version: String,
+    pub ui_found: bool,
+}
+
+fn is_executable_file(path: &Path) -> bool {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return false;
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        meta.is_file() && meta.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        meta.is_file()
+    }
+}
+
+fn find_in(binary: &str, dirs: impl IntoIterator<Item = PathBuf>) -> Option<PathBuf> {
+    #[cfg(windows)]
+    let names = ["", ".exe", ".cmd", ".bat"].map(|ending| format!("{binary}{ending}"));
+    #[cfg(not(windows))]
+    let names = [binary.to_string()];
+    dirs.into_iter()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .flat_map(|dir| names.clone().map(|name| dir.join(name)))
+        .find(|candidate| is_executable_file(candidate))
+}
+
+/// Where Greycard's own installers put its programs. An app started from the
+/// desktop often has a shorter `PATH` than a terminal has.
+fn usual_places() -> Vec<PathBuf> {
+    let under = |base: &str, rest: &str| {
+        let base = std::env::var_os(base).filter(|base| !base.is_empty())?;
+        Some(PathBuf::from(base).join(rest))
+    };
+    #[cfg(target_os = "windows")]
+    let places = [under("LOCALAPPDATA", "Programs/greycard")];
+    #[cfg(target_os = "macos")]
+    let places = [
+        Some(PathBuf::from("/Applications/greycard.app/Contents/MacOS")),
+        under("HOME", "Applications/greycard.app/Contents/MacOS"),
+        under("HOME", ".local/bin"),
+        Some(PathBuf::from("/opt/homebrew/bin")),
+        Some(PathBuf::from("/usr/local/bin")),
+    ];
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    let places = [under("HOME", ".local/bin")];
+    places.into_iter().flatten().collect()
+}
+
+fn find(binary: &str) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    find_in(binary, std::env::split_paths(&path).chain(usual_places()))
+}
+
+/// Whether Greycard is on this computer, by a look at the disk alone.
+pub(crate) fn found() -> bool {
+    find("greycard").or_else(|| find("greycard-ui")).is_some()
+}
+
+fn run_version_bounded(binary: &Path) -> Option<String> {
+    let mut child = Command::new(binary)
+        .arg("--version")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .ok()?;
+    let deadline = Instant::now() + VERSION_TIMEOUT;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                if !status.success() {
+                    return None;
+                }
+                let output = child.wait_with_output().ok()?;
+                let stdout = String::from_utf8_lossy(&output.stdout);
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                let line = stdout
+                    .lines()
+                    .chain(stderr.lines())
+                    .map(str::trim)
+                    .find(|l| !l.is_empty())
+                    .unwrap_or_default()
+                    .to_string();
+                return Some(line);
+            }
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return None;
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+}
+
+/// Check whether the `greycard` CLI and `greycard-ui` are installed.
+pub fn status() -> GreycardStatus {
+    let ui_found = find("greycard-ui").is_some();
+    let (cli_found, cli_version) = match find("greycard").and_then(|p| run_version_bounded(&p)) {
+        Some(version) => (true, version),
+        None => (false, String::new()),
+    };
+    GreycardStatus {
+        cli_found,
+        cli_version,
+        ui_found,
+    }
+}
+
+/// Have Greycard's library look at these folders again (`greycard library
+/// index`), without their subfolders.
+fn index(folders: &[PathBuf]) -> Result<(), String> {
+    let program = find("greycard").ok_or("The greycard command is not on this computer")?;
+    let output = Command::new(program)
+        .args(["library", "index"])
+        .args(folders)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("Could not run greycard: {e}"))?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let said = [output.stderr, output.stdout]
+        .map(|bytes| String::from_utf8_lossy(&bytes).trim().to_string())
+        .into_iter()
+        .find(|text| !text.is_empty());
+    Err(said.unwrap_or_else(|| format!("greycard stopped with {}", output.status)))
+}
+
+/// Tell Greycard's library of the folders whose files were just written.
+/// Nobody waits for it; when it fails, a task says so.
+pub(crate) fn follow(hub: &TaskHub, folders: Vec<PathBuf>) {
+    let hub = hub.clone();
+    std::thread::spawn(move || {
+        if let Err(e) = index(&folders) {
+            hub.start("Updating Greycard", 0).fail(e);
+        }
+    });
+}
+
+/// Open a photo or a folder in `greycard-ui`: in the window that is open, if one
+/// is. Any flag would start another beside it.
+pub fn open_in_ui(path: &Path) -> Result<(), String> {
+    if !path.exists() {
+        return Err(format!("Path does not exist: {}", path.display()));
+    }
+    let program = find("greycard-ui").ok_or("Greycard is not on this computer")?;
+    let mut child = Command::new(program)
+        .arg(path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("Could not start Greycard: {e}"))?;
+    // Unix keeps a finished child until somebody asks after it.
+    std::thread::spawn(move || child.wait());
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_executable_is_found_without_running_it() {
+        let dir = std::env::temp_dir().join(format!("conrod-greycard-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let bin = dir.join("greycard-ui");
+        std::fs::write(&bin, "#!/bin/sh\nexit 0\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut perms = std::fs::metadata(&bin).unwrap().permissions();
+            perms.set_mode(0o644);
+            std::fs::set_permissions(&bin, perms).unwrap();
+            assert_eq!(find_in("greycard-ui", [dir.clone()]), None);
+
+            let mut perms = std::fs::metadata(&bin).unwrap().permissions();
+            perms.set_mode(0o755);
+            std::fs::set_permissions(&bin, perms).unwrap();
+        }
+        let dirs = [PathBuf::new(), dir.join("elsewhere"), dir.clone()];
+        assert_eq!(find_in("greycard-ui", dirs), Some(bin));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_path_that_is_gone_is_not_opened() {
+        assert!(open_in_ui(Path::new("/nonexistent/conrod-greycard-missing-path")).is_err());
+    }
+
+    #[test]
+    fn status_serializes_expected_fields() {
+        let s = GreycardStatus {
+            cli_found: true,
+            cli_version: "greycard 0.4.0".into(),
+            ui_found: false,
+        };
+        let v = serde_json::to_value(&s).unwrap();
+        assert_eq!(v["cli_found"], true);
+        assert_eq!(v["cli_version"], "greycard 0.4.0");
+        assert_eq!(v["ui_found"], false);
+    }
+}

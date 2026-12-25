@@ -3,7 +3,7 @@
 #
 # Regenerating assets.json from the staged file list must NEVER drop an entry
 # the manifest already carries: non-optional models outside the staged list
-# (ocec_l, sface, the DINOv2 tower, the nima placeholder) and opt-in downloads
+# (the DINOv2 tower, the nima placeholder) and opt-in downloads
 # (the decision model, the built-in vision model) are pinned by hand or by an
 # earlier run, and silently losing them breaks installs that rely on them.
 

@@ -22,12 +22,19 @@ use std::path::{Path, PathBuf};
 /// The car/person detector: YOLO26m at 960 px (dynamic input, `[1, 84, N]`
 /// output). `yolo11s-960.onnx` stays pinned in the manifest as the fallback.
 pub const DETECTOR: &str = "yolo26m-960.onnx";
-pub const FACES: &str = "face_detection_yunet_2023mar.onnx";
-/// OCEC eyes open/closed (PINTO0309, MIT), the large variant.
-pub const EYES: &str = "ocec_l.onnx";
-/// SFace face identity (OpenCV zoo, Apache-2.0).
-pub const FACE_ID: &str = "face_recognition_sface_2021dec.onnx";
 pub const SIMILARITY: &str = "dinov2-small-quantized.onnx";
+/// The vehicle classifier's linear head, read beside [`SIMILARITY`]: classes,
+/// weights, bias, temperature and the abstain threshold. Small enough to ship
+/// with the app; absent means the feature is off.
+pub const VEHICLE_HEAD: &str = "vehicle-head.json";
+/// The motorsport classifier: a DINOv2-small tower fine-tuned on labelled race
+/// crops, plus its own family head. Used for motorsport albums when both files
+/// are on disk; the road head stays the fallback.
+pub const VEHICLE_RACE_TOWER: &str = "dinov2-race-small.onnx";
+pub const VEHICLE_RACE_HEAD: &str = "vehicle-race-head.json";
+/// Prototype embeddings a new model can be added to without retraining a head.
+/// Optional: absent means the classifier answers from the head alone.
+pub const VEHICLE_PROTOTYPES: &str = "vehicle-prototypes.json";
 pub const PLATE_DETECTOR: &str = "yolo-v9-t-640-license-plates-end2end.onnx";
 pub const PLATE_READER: &str = "global_mobile_vit_v2_ocr.onnx";
 /// The OCR pair is found by its detector; the recogniser sits beside it.
@@ -201,13 +208,8 @@ pub fn read_pointer(path: &Path) -> BTreeMap<String, String> {
 
 /// Replace the pointer file in one rename, so a reader never sees half of it.
 pub fn write_pointer(path: &Path, roles: &BTreeMap<String, String>) -> std::io::Result<()> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
     let text = serde_json::to_string_pretty(&serde_json::json!({ "roles": roles }))?;
-    let staged = path.with_extension("json.tmp");
-    std::fs::write(&staged, text)?;
-    std::fs::rename(&staged, path)
+    crate::settings::write_atomic(path, text.as_bytes())
 }
 
 /// The pointer's choice for `name` when `locate` finds it, else `name` itself.

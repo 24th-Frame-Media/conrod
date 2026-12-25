@@ -1,0 +1,97 @@
+[package]
+name = "conrod-ui"
+description = "Conrod's native Slint window: the shell, the screens, and the bridge to the engine."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "Conrod"
+path = "src/main.rs"
+
+# cargo-packager: the Windows NSIS installer, matching Tauri's identity exactly
+# so the current Tauri install is replaced in place (docs/dev/installer-compat.md
+# records the template diff). Paths are relative to this crate: the packager
+# changes into it before packaging.
+# Run from the repository root: cargo packager --release -f nsis
+[package.metadata.packager]
+productName = "Conrod"
+identifier = "com.kapsikkum.conrod"
+publisher = "kapsikkum"
+description = "Cull, review and keyword your photographs"
+category = "Photography"
+copyright = "Copyright (C) kapsikkum. AGPL-3.0-only."
+icons = ["icons/conrod.ico"]
+licenseFile = "../../LICENSE"
+# The one binary. `path` is a name in cargo's release directory, as
+# `[[bin]]` above spells it.
+binaries = [{ path = "Conrod", main = true }]
+formats = ["nsis"]
+# Next to Conrod.exe, as Tauri's `bundle.resources` put them. The DLLs (the
+# Visual C++ runtime) are staged into the release directory by the release
+# workflow; the glob ships whatever is staged.
+resources = [
+    { src = "resources", target = "resources" },
+    { src = "../../lightroom-plugin/ConrodBridge.lrplugin", target = "lightroom-plugin/ConrodBridge.lrplugin" },
+    "../../target/release/*.dll",
+]
+
+[package.metadata.packager.nsis]
+installMode = "currentUser"
+displayLanguageSelector = false
+installerIcon = "icons/conrod.ico"
+template = "../../packaging/windows/installer.nsi"
+
+[dependencies]
+conrod-core = { path = "../conrod-core" }
+conrod-engine = { path = "../conrod-engine" }
+conrod-io = { path = "../conrod-io" }
+conrod-vision = { path = "../conrod-vision" }
+conrod-view = { path = "../conrod-view" }
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+slint.workspace = true
+crossbeam-channel.workspace = true
+rfd.workspace = true
+opener.workspace = true
+lcms2.workspace = true
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+# The signed in-app updater (Phase 8). Same manifest, signature and NSIS install
+# modes as Tauri's, so one latest.json serves both clients. 0.2 is the current
+# release; the workspace table's older 0.1 has no `Deserialize` on
+# `RemoteRelease`, which the manifest test needs.
+cargo-packager-updater = "0.2"
+semver.workspace = true
+
+[target."cfg(windows)".dependencies]
+# `color/monitor.rs` reads the monitor profile through WCS and asks
+# DisplayConfig whether Windows drives the monitor in advanced colour (HDR);
+# the shell drives the taskbar button (ITaskbarList3), the tray and the single
+# instance's named mutex and pipe.
+windows = { workspace = true, features = [
+    "Win32_Devices_Display",
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_IO",
+    "Win32_System_Pipes",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[build-dependencies]
+slint-build.workspace = true
+
+[target."cfg(windows)".build-dependencies]
+winresource.workspace = true
+
+[dev-dependencies]
+i-slint-backend-testing.workspace = true
+
+[lints]
+workspace = true

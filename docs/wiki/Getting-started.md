@@ -52,17 +52,17 @@ On first run the wizard asks:
 - who is in your pictures, for each motorsport type;
 - whether moments should be spotted and whether they may lift ranking.
 
-Your answers become global defaults copied into each new album. Skipping the wizard changes no defaults and it will not open again automatically. Run it later from **Settings > Set up Conrod again**.
+Your answers become global defaults copied into each new album. Skipping the wizard changes no defaults and it will not open again automatically. Run it later from **Settings > About Conrod > Set up Conrod again**.
 
 ## 4. Your first scan
 
-1. Press **New scan**.
-2. Choose the folder. Subfolders are included by default.
+1. Press **Import photos** (Ctrl+I), or drop a folder on the window.
+2. Choose the folder. The sheet says how many photos are in it, and how many of them your library has already. Folders inside it are included; **Advanced** can turn that off.
 3. Pick the **shoot type**. This decides what Conrod looks for, what it reads, and which moments it understands.
-4. Leave **Scan and cull** on for a normal first pass. **Cull only** skips identification; **Identify only** skips the automatic cull.
-5. Press **Start**.
+4. Leave **Workflow** on **Identify + cull** for a normal first pass. **Cull only** reads nothing; **Identify only** rejects nothing.
+5. Press **Import … photos**.
 
-The **Ingest** tab shows the live flowchart and scan log. When the scan ends, **Review** opens on the suggested keepers. The first scan of a large album takes longest; later passes reuse stored results.
+The album's [Scan page](Albums-and-scanning#the-scan-page) opens and fills with your photos as they are read. When the scan ends, **Review** opens. The first scan of a large album takes longest; later passes reuse stored results.
 
 ## 5. What you get
 
@@ -70,11 +70,11 @@ The **Ingest** tab shows the live flowchart and scan log. When the scan ends, **
 - One suggested keeper per burst, unless you pick your own.
 - Detections you can edit: make, model, colour, team, race number, plate, sponsors, names.
 - Plates and race numbers even with the vision model off.
-- XMP sidecars from **Write**, or a package for the Lightroom plug-in from **Export to Lightroom**.
+- Stars, colour labels and keywords in your files, written after the scan and brought up to date by **Export**. Greycard, Lightroom and other photo programs read them.
 
 ## 6. Optional: Lightroom
 
-Conrod writes stars, picks, and colour labels into your files. Lightroom reads them with **Read Metadata from File** or on import. To use the optional plug-in, turn on Settings > **Lightroom** > **Install the Conrod Bridge plug-in**, restart Lightroom Classic, then open **Library > Plug-in Extras**. See [Lightroom integration](Lightroom-integration).
+Conrod writes stars, picks, and colour labels into your files. Lightroom reads them with **Read Metadata from File** or on import. To use the optional plug-in, press **Install plug-in** in **Settings > External**, restart Lightroom Classic, then open **Library > Plug-in Extras**. See [Lightroom integration](Lightroom-integration).
 
 ## 7. Optional: a vision model
 
@@ -83,6 +83,6 @@ For make, model, colour, team, and stronger race-number reads, add a vision serv
 - **Ollama** on the same PC (`ollama pull qwen3-vl:8b-instruct-q4_K_M`, Conrod's local recommendation), or
 - **OpenRouter** or **OpenCode Go** with a key.
 
-Open **Settings > Identification > AI models**. The model guidance, costs, and privacy notes are in [AI models in Conrod](../user/ai-models.md).
+Open **Settings > AI models**. The model guidance, costs, and privacy notes are in [AI models in Conrod](../user/ai-models.md).
 
 Without a vision model, Conrod still finds cars, measures sharpness, groups bursts, suggests keepers, and reads plates and numbers with OCR.

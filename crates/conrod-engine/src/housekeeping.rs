@@ -366,6 +366,9 @@ pub fn reset_album(d: &Desktop, job: i64) -> Result<Value> {
     ensure_idle(d, Some(job))?;
     require_job(d, job)?;
     let task = d.hub.start("Resetting album", 0);
+    // What tells Conrod's own stars in the files from the photographer's goes
+    // with the rows: settle it first.
+    crate::seed::disown_measured_stars(d, job).map_err(err)?;
     let crops = crop_paths(d, Some(job))?;
     // Thumbnails are named `thumb-<image id>.jpg`; the column is the record,
     // and the canonical name is a fallback for a file whose row was cleared.
@@ -452,6 +455,8 @@ pub fn reset_album(d: &Desktop, job: i64) -> Result<Value> {
         (gone, frames)
     };
     lock(&d.stage_controls).remove(&job);
+    // What the last run found is no news of the next one's.
+    lock(&d.worklog).begin(job);
     let crops_removed = remove_crops(d, &crops);
     let thumbs_removed = remove_crops(d, &thumbs);
     task.finish();
@@ -765,6 +770,15 @@ mod tests {
     }
 
     #[test]
+    fn the_library_version_moves_with_a_write_and_only_then() {
+        let lib = Lib::new("library-version");
+        let before = lib.d().library_version().expect("SQLite counts writes");
+        assert_eq!(lib.d().library_version(), Some(before));
+        lib.frame("a.jpg", None);
+        assert_ne!(lib.d().library_version(), Some(before));
+    }
+
+    #[test]
     fn reset_album_returns_one_album_to_its_imported_state() {
         let lib = Lib::new("reset-album");
         let (image, det) = stocked(&lib);
@@ -844,7 +858,16 @@ mod tests {
             .unwrap_err()
             .contains("jobId"));
 
+        let log = || crate::lock(&lib.d().worklog).has(lib.job, &crate::worklog::Kind::ALL);
+        crate::lock(&lib.d().worklog).note(
+            lib.job,
+            crate::worklog::Kind::Photo,
+            image,
+            serde_json::Value::Null,
+        );
+        assert!(log());
         let out = lib.run("reset_album", json!({"jobId": lib.job})).unwrap();
+        assert!(!log(), "the old run's results are off the Scan page's wall");
         assert_eq!(
             out,
             json!({

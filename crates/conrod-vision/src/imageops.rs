@@ -83,6 +83,10 @@ impl Gray {
     /// Pillow's `Image.reduce`: the mean of each `fx` by `fy` block, the last
     /// partial block averaged over what it has.
     pub fn reduce(&self, fx: usize, fy: usize) -> Gray {
+        if self.width == 0 || self.height == 0 {
+            return Gray::new(0, 0, Vec::new());
+        }
+        let (fx, fy) = (fx.max(1), fy.max(1));
         let (w, h) = (self.width.div_ceil(fx), self.height.div_ceil(fy));
         let mut out = Vec::with_capacity(w * h);
         for by in 0..h {
@@ -121,6 +125,17 @@ impl Gray {
 
     /// Pillow's separable resample for any of its convolution filters.
     pub fn resize_box(&self, w: usize, h: usize, bbox: [f64; 4], filter: Filter) -> Gray {
+        if w == 0 || h == 0 {
+            return Gray::new(w, h, Vec::new());
+        }
+        if self.width == 0
+            || self.height == 0
+            || !bbox.iter().all(|v| v.is_finite())
+            || !(bbox[2] - bbox[0]).is_finite()
+            || !(bbox[3] - bbox[1]).is_finite()
+        {
+            return Gray::new(w, h, vec![0u8; w * h]);
+        }
         let need_h = w != self.width || bbox[0] != 0.0 || bbox[2] != w as f64;
         let need_v = h != self.height || bbox[1] != 0.0 || bbox[3] != h as f64;
         let (bounds_h, kk_h, ksize_h) = coefficients(self.width, bbox[0], bbox[2], w, filter);
@@ -129,10 +144,21 @@ impl Gray {
         let mut current = self.clone();
         if need_h {
             // Only the rows the vertical pass will read.
-            let first = bounds_v[0].0;
-            let last = bounds_v[h - 1].0 + bounds_v[h - 1].1;
+            let first = bounds_v
+                .iter()
+                .filter(|&&(_, l)| l > 0)
+                .map(|&(s, _)| s)
+                .min()
+                .unwrap_or(0);
+            let last = bounds_v
+                .iter()
+                .filter(|&&(_, l)| l > 0)
+                .map(|&(s, l)| s + l)
+                .max()
+                .unwrap_or(first)
+                .max(first);
             for b in &mut bounds_v {
-                b.0 -= first;
+                b.0 = if b.1 > 0 { b.0 - first } else { 0 };
             }
             let rows = last - first;
             let mut out = vec![0u8; w * rows];
@@ -169,6 +195,12 @@ impl Gray {
 
     /// `cv2.resize(..., INTER_LINEAR)` on a single channel.
     pub fn resize_cv2_linear(&self, dw: usize, dh: usize) -> Gray {
+        if dw == 0 || dh == 0 {
+            return Gray::new(dw, dh, Vec::new());
+        }
+        if self.width == 0 || self.height == 0 {
+            return Gray::new(dw, dh, vec![0u8; dw * dh]);
+        }
         let xs = cv2_linear_taps(dw, self.width);
         let ys = cv2_linear_taps(dh, self.height);
         let row = |y: usize| -> Vec<i32> {
@@ -242,6 +274,9 @@ fn coefficients(
     out_size: usize,
     filter: Filter,
 ) -> (Vec<(usize, usize)>, Vec<i64>, usize) {
+    if out_size == 0 || in_size == 0 {
+        return (Vec::new(), Vec::new(), 0);
+    }
     let scale = (in1 - in0) / out_size as f64;
     let filterscale = scale.max(1.0);
     let support = filter.support() * filterscale;
@@ -252,7 +287,7 @@ fn coefficients(
         let center = in0 + (xx as f64 + 0.5) * scale;
         let ss = 1.0 / filterscale;
         // C's (int) cast: truncation toward zero, then clamped.
-        let xmin = ((center - support + 0.5) as i64).max(0) as usize;
+        let xmin = ((center - support + 0.5) as i64).clamp(0, in_size as i64) as usize;
         let xmax = ((center + support + 0.5) as i64).min(in_size as i64) as usize;
         let taps = xmax.saturating_sub(xmin);
         let mut weights: Vec<f64> = (0..taps)
@@ -281,6 +316,9 @@ fn coefficients(
 /// rounding each way to whichever integer keeps the aspect closest. `None`
 /// when the image already fits.
 pub fn thumbnail_size(width: usize, height: usize, edge: usize) -> Option<(usize, usize)> {
+    if width == 0 || height == 0 || edge == 0 {
+        return None;
+    }
     let (mut x, mut y) = (edge as f64, edge as f64);
     if x >= width as f64 && y >= height as f64 {
         return None;
@@ -348,6 +386,67 @@ mod tests {
         assert_eq!(g.resize_bilinear_box(3, 2, [0.0, 0.0, 3.0, 2.0]), g);
     }
 
+    /// A picture with edges and slopes in every channel.
+    fn pattern(width: usize, height: usize) -> Rgb {
+        let data = (0..height)
+            .flat_map(|y| (0..width).map(move |x| (x, y)))
+            .flat_map(|(x, y)| {
+                [
+                    (x * 5 % 256) as u8,
+                    if (x / 7 + y / 5) % 2 == 0 { 230 } else { 20 },
+                    (y * 3 % 256) as u8,
+                ]
+            })
+            .collect();
+        Rgb::new(width, height, data)
+    }
+
+    #[test]
+    fn a_shrink_for_the_screen_is_within_two_levels_of_pillows() {
+        let picture = pattern(320, 213);
+        for (w, h) in [(250, 166), (160, 107), (97, 65), (320, 213)] {
+            let exact = picture.resize(w, h, Filter::Bilinear);
+            let quick = picture.shrink(w, h);
+            assert_eq!((quick.width, quick.height), (w, h));
+            let worst = exact
+                .data
+                .iter()
+                .zip(&quick.data)
+                .map(|(a, b)| a.abs_diff(*b))
+                .max();
+            assert!(worst <= Some(2), "{w}x{h}: off by {worst:?}");
+        }
+        let white = Rgb::new(90, 60, vec![255; 90 * 60 * 3]);
+        assert!(white.shrink(31, 21).data.iter().all(|&v| v == 255));
+    }
+
+    #[test]
+    fn a_jpeg_is_decoded_to_fit_and_never_enlarged() {
+        let picture = pattern(1200, 800);
+        let mut bytes = Vec::new();
+        image::RgbImage::from_raw(1200, 800, picture.data.clone())
+            .unwrap()
+            .write_to(
+                &mut std::io::Cursor::new(&mut bytes),
+                image::ImageFormat::Jpeg,
+            )
+            .unwrap();
+        for (px, size) in [(500, (500, 333)), (600, (600, 400)), (100, (100, 67))] {
+            let fit = Rgb::decode_jpeg_fit(&bytes, px).unwrap();
+            assert_eq!((fit.width, fit.height), size, "at {px}");
+        }
+        let whole = Rgb::decode_jpeg_fit(&bytes, 4000).unwrap();
+        assert_eq!((whole.width, whole.height), (1200, 800));
+        assert!(Rgb::decode_jpeg_fit(b"not a picture", 100).is_err());
+    }
+
+    #[test]
+    fn rgb_expands_to_opaque_rgba() {
+        let mut out = [0u8; 8];
+        expand_rgba(&[1, 2, 3, 4, 5, 6], &mut out);
+        assert_eq!(out, [1, 2, 3, 255, 4, 5, 6, 255]);
+    }
+
     #[test]
     fn orient_rotates_match_reference() {
         let (w, h) = (40usize, 35usize);
@@ -405,6 +504,9 @@ impl Rgb {
 
     /// Decode a JPEG at full size, or scaled in the DCT by 1/2, 1/4 or 1/8.
     pub fn decode_jpeg(bytes: &[u8], denominator: u16) -> Result<Rgb, String> {
+        if denominator == 0 {
+            return Err("invalid JPEG scale denominator 0".into());
+        }
         let mut decoder = jpeg_decoder::Decoder::new(bytes);
         decoder.read_info().map_err(|e| e.to_string())?;
         let info = decoder.info().ok_or("no JPEG header")?;
@@ -425,6 +527,67 @@ impl Rgb {
             )),
             other => Err(format!("unsupported JPEG pixel format {other:?}")),
         }
+    }
+
+    /// Decode a JPEG for the screen, at most `px` on its long edge: scaled in
+    /// the DCT as far as that goes, which costs a third of decoding it whole
+    /// and resizing it, and by [`Rgb::shrink`] for the rest.
+    pub fn decode_jpeg_fit(bytes: &[u8], px: usize) -> Result<Rgb, String> {
+        let mut header = jpeg_decoder::Decoder::new(bytes);
+        header.read_info().map_err(|e| e.to_string())?;
+        let info = header.info().ok_or("no JPEG header")?;
+        let (width, height) = (usize::from(info.width), usize::from(info.height));
+        let long = width.max(height);
+        let px = px.max(1);
+        let denominator = [8, 4, 2]
+            .into_iter()
+            .find(|by| long / by >= px)
+            .unwrap_or(1);
+        let image = Rgb::decode_jpeg(bytes, denominator as u16)?;
+        let edge = |side: usize| ((side * px) as f64 / long as f64).round().max(1.0) as usize;
+        let (w, h) = (edge(width), edge(height));
+        if long <= px || (image.width, image.height) == (w, h) {
+            return Ok(image);
+        }
+        Ok(image.shrink(w, h))
+    }
+
+    /// A downscale for the screen: the triangle filter of [`Rgb::resize`] over
+    /// all three channels at once in 32-bit steps, within a level or two of
+    /// Pillow's exact answer in a fraction of its time.
+    pub fn shrink(&self, w: usize, h: usize) -> Rgb {
+        if w == 0 || h == 0 || self.width == 0 || self.height == 0 {
+            return self.resize(w, h, Filter::Bilinear);
+        }
+        let (columns, rows) = (screen_taps(self.width, w), screen_taps(self.height, h));
+        let mut out = vec![0u8; w * h * 3];
+        let mut line = vec![0i32; self.width * 3];
+        for ((top, weights), out) in rows.iter().zip(out.chunks_exact_mut(w * 3)) {
+            line.fill(0);
+            for (y, weight) in weights.iter().enumerate() {
+                let from = (top + y) * self.width * 3;
+                let row = &self.data[from..from + self.width * 3];
+                for (sum, &value) in line.iter_mut().zip(row) {
+                    *sum += weight * i32::from(value);
+                }
+            }
+            // Seven of the weights' fourteen bits stay for the pass across.
+            for sum in &mut line {
+                *sum = (*sum + 64) >> 7;
+            }
+            for ((left, weights), pixel) in columns.iter().zip(out.as_chunks_mut::<3>().0) {
+                let mut sums = [1i32 << 20; 3];
+                for (weight, values) in weights.iter().zip(line[left * 3..].as_chunks::<3>().0) {
+                    for (sum, value) in sums.iter_mut().zip(values) {
+                        *sum += weight * value;
+                    }
+                }
+                for (value, sum) in pixel.iter_mut().zip(sums) {
+                    *value = (sum >> 21).clamp(0, 255) as u8;
+                }
+            }
+        }
+        Rgb::new(w, h, out)
     }
 
     pub fn to_gray(&self) -> Gray {
@@ -473,6 +636,9 @@ impl Rgb {
     /// alone, as they were).
     pub fn orient(self, orientation: u16) -> Rgb {
         let (w, h) = (self.width, self.height);
+        if w == 0 || h == 0 {
+            return self;
+        }
         let (nw, nh) = match orientation {
             3 => (w, h),
             6 | 8 => (h, w),
@@ -546,6 +712,12 @@ impl Rgb {
     /// Pillow's resample on each channel: its RGB path runs the same
     /// arithmetic per band.
     pub fn resize(&self, w: usize, h: usize, filter: Filter) -> Rgb {
+        if w == 0 || h == 0 {
+            return Rgb::new(w, h, Vec::new());
+        }
+        if self.width == 0 || self.height == 0 {
+            return Rgb::new(w, h, vec![0u8; w * h * 3]);
+        }
         let bands: Vec<Gray> = (0..3)
             .map(|c| {
                 let band = self.data.iter().skip(c).step_by(3).copied().collect();
@@ -563,6 +735,12 @@ impl Rgb {
     /// taps per axis in 11-bit fixed point, and the vectorised vertical pass's
     /// own rounding -- what ultralytics' letterbox feeds the detector.
     pub fn resize_cv2_linear(&self, dw: usize, dh: usize) -> Rgb {
+        if dw == 0 || dh == 0 {
+            return Rgb::new(dw, dh, Vec::new());
+        }
+        if self.width == 0 || self.height == 0 {
+            return Rgb::new(dw, dh, vec![0u8; dw * dh * 3]);
+        }
         let xs = cv2_linear_taps(dw, self.width);
         let ys = cv2_linear_taps(dh, self.height);
         // Horizontal pass into 32-bit sums, one row at a time as cv2 does.
@@ -588,8 +766,47 @@ impl Rgb {
     }
 }
 
+/// Per output pixel, the first source index and the weights [`Rgb::shrink`]
+/// takes it with: [`coefficients`] in 14 bits, each set adding up to exactly one
+/// so a flat colour stays the colour it is.
+fn screen_taps(src: usize, dst: usize) -> Vec<(usize, Vec<i32>)> {
+    let (bounds, weights, stride) = coefficients(src, 0.0, src as f64, dst, Filter::Bilinear);
+    let tap = |i: usize, start: usize, len: usize| {
+        let mut taps: Vec<i32> = weights[i * stride..i * stride + len]
+            .iter()
+            .map(|weight| (weight >> (PRECISION_BITS - 14)) as i32)
+            .collect();
+        let short = (1 << 14) - taps.iter().sum::<i32>();
+        if let Some(middle) = taps.get_mut(len / 2) {
+            *middle += short;
+        }
+        (start, taps)
+    };
+    bounds
+        .iter()
+        .enumerate()
+        .map(|(i, &(start, len))| tap(i, start, len))
+        .collect()
+}
+
+/// `rgb` as opaque RGBA in `out`, a third longer.
+pub fn expand_rgba(rgb: &[u8], out: &mut [u8]) {
+    for (to, from) in out
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .zip(rgb.as_chunks::<3>().0)
+    {
+        to[..3].copy_from_slice(from);
+        to[3] = 255;
+    }
+}
+
 /// OpenCV's two-tap 11-bit interpolation coefficients shared by RGB and gray.
 fn cv2_linear_taps(dst: usize, src: usize) -> Vec<(usize, usize, i32, i32)> {
+    if dst == 0 || src == 0 {
+        return Vec::new();
+    }
     let scale = 1.0 / (dst as f64 / src as f64);
     (0..dst)
         .map(|d| {

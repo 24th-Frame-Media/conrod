@@ -1,0 +1,149 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// Settings → Advanced: the steps that read a photo after it has its stars,
+// which of them run, in which order, and whether at the same time. The data
+// lives on `AdvancedState` in `advanced.slint` and is filled by
+// `src/screens/settings_extra.rs`; this only lays it out and asks through its
+// callbacks, so the page's draft stays the one owner of the values.
+
+import { Theme } from "../../theme.slint";
+import { Button, ButtonKind, Checkbox, Switch } from "../../controls.slint";
+import { TabCard, TabRow } from "tab-rows.slint";
+
+/// One step of the reading order, with its place.
+export struct StageRow {
+    id: string,
+    label: string,
+    hint: string,
+    position: int,
+    /// Off, the step is left out and keeps its place for when it comes back.
+    enabled: bool,
+}
+
+/// One step: its tick with its name, what it does, and the two moves.
+component StageLine inherits Rectangle {
+    in property <StageRow> stage;
+    in property <int> count;
+    /// The steps take turns, so their order means something.
+    in property <bool> ordered: true;
+    callback moved(int);
+    callback toggled(bool);
+    preferred-height: line.preferred-height;
+    min-height: self.preferred-height;
+    max-height: self.preferred-height;
+    if root.stage.position > 0: Rectangle {
+        y: 0px;
+        width: 100%;
+        height: 1px;
+        background: Theme.border;
+    }
+    line := HorizontalLayout {
+        padding-top: 10px;
+        padding-bottom: 10px;
+        spacing: Theme.space-3;
+        cross-axis-alignment: center;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            Checkbox {
+                label: root.stage.label;
+                checked: root.stage.enabled;
+                follows: true;
+                toggled => { root.toggled(!root.stage.enabled); }
+            }
+            HorizontalLayout {
+                padding-left: 16px + Theme.space-2;
+                Text {
+                    text: root.stage.hint;
+                    color: root.stage.enabled ? Theme.text-secondary : Theme.text-dim;
+                    font-size: Theme.font-xs;
+                    wrap: word-wrap;
+                }
+            }
+        }
+        if root.ordered: HorizontalLayout {
+            horizontal-stretch: 0;
+            Button {
+                width: Theme.control-height;
+                icon: @image-url("../../icons/arrow-up.svg");
+                kind: ButtonKind.ghost;
+                tip: @tr("Move {} earlier", root.stage.label);
+                enabled: root.stage.enabled && root.stage.position > 0;
+                clicked => { root.moved(-1); }
+            }
+            Button {
+                width: Theme.control-height;
+                icon: @image-url("../../icons/arrow-down.svg");
+                kind: ButtonKind.ghost;
+                tip: @tr("Move {} later", root.stage.label);
+                enabled: root.stage.enabled && root.stage.position < root.count - 1;
+                clicked => { root.moved(1); }
+            }
+        }
+    }
+}
+
+/// The reading order: the steps, then whether they run at the same time.
+export component WorkflowSettings inherits TabCard {
+    in property <[StageRow]> stages;
+    /// The steps take turns (always, or on a card that holds one model).
+    in property <bool> ordered: true;
+    in property <bool> usual-order: true;
+    in property <bool> parallel: false;
+    /// What running them at once means on this computer.
+    in property <string> parallel-hint;
+    /// What the album gets with every step off, empty while one is on.
+    in property <string> nothing-note;
+
+    callback parallel-toggled(bool);
+    /// A step moved earlier (-1) or later (1).
+    callback stage-moved(string, int);
+    /// A step's tick: off leaves it out.
+    callback stage-toggled(string, bool);
+    callback order-reset();
+
+    title: @tr("Reading order");
+    hint: @tr("What reads your photos once they have their stars. Untick a step to leave it out.");
+
+    VerticalLayout {
+        for stage in root.stages: StageLine {
+            stage: stage;
+            count: root.stages.length;
+            ordered: root.ordered;
+            moved(delta) => { root.stage-moved(stage.id, delta); }
+            toggled(on) => { root.stage-toggled(stage.id, on); }
+        }
+        if root.nothing-note != "": HorizontalLayout {
+            padding-bottom: Theme.space-3;
+            Text {
+                text: root.nothing-note;
+                color: Theme.warn-yellow;
+                font-size: Theme.font-xs;
+                wrap: word-wrap;
+            }
+        }
+        // Here while the order means something, quiet while it is the usual
+        // one: it never moves the rows it stands under.
+        if root.ordered: HorizontalLayout {
+            padding-bottom: Theme.space-2;
+            alignment: end;
+            Button {
+                text: @tr("Usual order");
+                tip: @tr("Put the steps back in the order they start with");
+                kind: ButtonKind.ghost;
+                enabled: !root.usual-order;
+                clicked => { root.order-reset(); }
+            }
+        }
+    }
+    TabRow {
+        label: @tr("Run the steps at the same time");
+        hint: root.parallel-hint;
+        Switch {
+            label: @tr("Run the steps at the same time");
+            checked: root.parallel;
+            follows: true;
+            toggled => { root.parallel-toggled(!root.parallel); }
+        }
+    }
+}

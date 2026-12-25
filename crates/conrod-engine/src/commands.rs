@@ -64,6 +64,26 @@ pub struct CoverArgs {
     pub full: bool,
 }
 
+/// `scan_feed`: the newest results of an album's run, in the order they were
+/// finished. `kinds` keeps some of `photo`, `number`, `moment` and `name` (none
+/// named: all of them), `after` is the `last` of the read before, and `limit` is
+/// capped by the engine. `earlier` lets an album whose run left no notes answer
+/// from its tables.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScanFeedArgs {
+    #[serde(deserialize_with = "positive")]
+    pub job_id: i64,
+    #[serde(default)]
+    pub kinds: Vec<String>,
+    #[serde(default)]
+    pub after: u64,
+    #[serde(default)]
+    pub limit: Option<usize>,
+    #[serde(default = "yes")]
+    pub earlier: bool,
+}
+
 /// `taste_rank`: score every frame's cached preview, unless it already has a
 /// score -- `force` rescores the whole album.
 #[derive(Debug, Deserialize)]
@@ -85,6 +105,14 @@ pub struct ImageArgs {
 #[derive(Debug, Deserialize)]
 pub struct KeyArgs {
     pub key: String,
+}
+
+/// What to hold, or to let go on: the running scan, or the reading of this
+/// album when it runs by itself.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct HoldArgs {
+    pub job_id: Option<i64>,
 }
 
 /// Which assets to install. Empty (or absent) means everything missing; a
@@ -121,6 +149,14 @@ pub struct PlateArgs {
     pub plate: String,
 }
 
+/// A folder that may be imported.
+#[derive(Debug, Deserialize)]
+pub struct FolderArgs {
+    pub root: String,
+    #[serde(default = "yes")]
+    pub recursive: bool,
+}
+
 /// Start a new album (`root`) or resume an unfinished one (`jobId`).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -135,8 +171,6 @@ pub struct ScanArgs {
     pub label: Option<String>,
     pub read_plates: Option<bool>,
     pub read_numbers: Option<bool>,
-    /// Motorsport: look at people too. Left out keeps the saved default.
-    pub include_people: Option<bool>,
     /// The shoot type for a *new* album: stored on that album's own settings,
     /// never written back to the global defaults.
     pub scan_profile: Option<String>,
@@ -188,6 +222,10 @@ pub struct ScanArgs {
     /// keys to booleans); a missing key follows the shoot type.
     #[serde(default)]
     pub overrides: Option<Map<String, Value>>,
+    /// Photos of the folder that stay out of the album, each from the folder
+    /// down with `/` between, as `folder_photos` names them.
+    #[serde(default)]
+    pub leave_out: Vec<String>,
 }
 
 /// Identify an album. `scope` overrides the album's `identify_scope` for this
@@ -315,8 +353,6 @@ pub struct EditArgs {
     pub driver: Option<Option<String>>,
     #[serde(default, deserialize_with = "present")]
     pub country: Option<Option<String>>,
-    #[serde(default, deserialize_with = "present")]
-    pub person_name: Option<Option<String>>,
     /// Digits only once stored; `number` is accepted as the Python name for it.
     #[serde(
         default,
@@ -370,14 +406,6 @@ pub struct RenameArgs {
     pub label: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct IncludePeopleArgs {
-    #[serde(deserialize_with = "positive")]
-    pub job_id: i64,
-    pub value: bool,
-}
-
 /// What Conrod will do for a shoot type: the summary the type picker shows.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -386,8 +414,6 @@ pub struct PresetPolicyArgs {
     /// The album's (or sheet's) own switches, by feature key.
     #[serde(default)]
     pub overrides: Map<String, Value>,
-    #[serde(default)]
-    pub include_people: bool,
     /// An album's own copy of the photographer's defaults (its
     /// `user_defaults`). Without one (the import sheet), the profile in the
     /// global settings gives what a new album would take.
@@ -413,6 +439,20 @@ pub struct UpdateJobSettingsArgs {
     #[serde(deserialize_with = "positive")]
     pub job_id: i64,
     pub patch: Map<String, Value>,
+}
+
+/// `recull`: what the current reject line would do to an album, or do it.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecullArgs {
+    #[serde(deserialize_with = "positive")]
+    pub job_id: i64,
+    /// False only counts; true moves the frames.
+    #[serde(default)]
+    pub apply: bool,
+    /// Go back to the line the album had before its last change.
+    #[serde(default)]
+    pub restore: bool,
 }
 
 /// One album, or every album when `jobId` is left out.
@@ -448,7 +488,6 @@ impl EditArgs {
             ("team", &self.team),
             ("driver", &self.driver),
             ("country", &self.country),
-            ("person_name", &self.person_name),
             ("race_number", &self.race_number),
             ("plate", &self.plate),
             ("plate_state", &self.plate_state),
@@ -472,6 +511,12 @@ pub struct KnownArgs {
     pub race_number: Option<String>,
     pub driver: Option<String>,
     pub country: Option<String>,
+    /// What an entry holds beside the fields a photographer fills in: left out,
+    /// it stays as it is.
+    pub body_type: Option<String>,
+    pub sponsors: Option<String>,
+    pub embedding: Option<String>,
+    pub aliases: Option<String>,
 }
 
 /// `provider_models`: ask a provider which models its key can call.
@@ -535,6 +580,19 @@ pub struct BenchModel {
     pub model: String,
 }
 
+/// `bench_pick`: how many photos, and which are on the page already.
+#[derive(Debug, Deserialize)]
+pub struct BenchPickArgs {
+    #[serde(default = "ten")]
+    pub count: usize,
+    #[serde(default)]
+    pub without: Vec<i64>,
+}
+
+fn ten() -> usize {
+    10
+}
+
 #[derive(Debug, Deserialize)]
 pub struct BenchRunArgs {
     pub items: Vec<BenchItem>,
@@ -571,9 +629,13 @@ pub enum Command {
     ScanStatus(JobArgs),
     Jobs {},
     Review(JobArgs),
+    /// What an import of this folder would find. Starts nothing.
+    FolderPhotos(FolderArgs),
+    /// Folders with photos beside the library's albums. Starts nothing.
+    ImportPlaces {},
     Scan(ScanArgs),
-    Pause {},
-    ResumeScan {},
+    Pause(HoldArgs),
+    ResumeScan(HoldArgs),
     Stop {},
     /// Take one album out of the wait-for-its-turn list.
     Unqueue(JobArgs),
@@ -596,6 +658,8 @@ pub enum Command {
     )]
     OpenCodeCheck(OpenCodeCheckArgs),
     Write(WriteArgs),
+    /// What that would put into each file. Touches no photo.
+    WritePreview(WritePreviewArgs),
     CancelOperation(KeyArgs),
     /// Install missing models. Empty `ids` = everything missing (the Setup
     /// card's button); named ids install exactly those assets (a card row's
@@ -653,6 +717,11 @@ pub enum Command {
     Group(JobArgs),
     /// The old name for `group`, kept so an older window still works.
     Regroup(JobArgs),
+    /// Put the current reject line on a scanned album and re-decide the cull
+    /// from the stored scores, without reading a photo.
+    Recull(RecullArgs),
+    /// The album's reject line beside the library's.
+    RejectLine(JobArgs),
     /// Run one pipeline stage again on a finished album, on demand: detect,
     /// rate, identify, moments or pick. Only that stage runs; the rest stays.
     RerunStage(RerunStageArgs),
@@ -667,7 +736,6 @@ pub enum Command {
     BulkEdit(BulkArgs),
     RenameJob(RenameArgs),
     UpdateJobSettings(UpdateJobSettingsArgs),
-    SetIncludePeople(IncludePeopleArgs),
     /// What Conrod will do for a shoot type, with the given overrides.
     PresetPolicy(PresetPolicyArgs),
     /// Per-album detector / reader switch.
@@ -695,7 +763,7 @@ pub enum Command {
     OllamaModels(OllamaModelsArgs),
     WatchStatus {},
     SetWatch(WatchArgs),
-    BenchPick {},
+    BenchPick(BenchPickArgs),
     BenchRun(BenchRunArgs),
     /// Per-stage worker counts, their documented caps and whether a change
     /// applies live (none do: every pool is sized when the scan starts).
@@ -715,6 +783,15 @@ pub enum Command {
     InstallLightroomPlugin {},
     /// Remove only Conrod's plug-in folder from Lightroom's Modules folder.
     RemoveLightroomPlugin {},
+    /// What is here of the photo programs Conrod works with: Lightroom found or
+    /// asked for in the settings, and the parts of Greycard.
+    Programs {},
+    /// Open a photo or a folder in Greycard.
+    OpenInGreycard {
+        path: String,
+    },
+    /// What one pipeline step has produced so far, for the Scan page's live feed.
+    ScanFeed(ScanFeedArgs),
 }
 
 impl Command {
@@ -1220,6 +1297,21 @@ mod tests {
             Ok(Command::ResetAll {})
         ));
     }
+
+    #[test]
+    fn greycard_commands_parse_cleanly() {
+        assert!(matches!(
+            Command::parse("programs", Value::Null),
+            Ok(Command::Programs {})
+        ));
+        let Ok(Command::OpenInGreycard { path }) =
+            Command::parse("open_in_greycard", json!({"path": "/photos/IMG_0001.CR3"}))
+        else {
+            panic!("expected OpenInGreycard");
+        };
+        assert_eq!(path, "/photos/IMG_0001.CR3");
+        assert!(Command::parse("open_in_greycard", json!({})).is_err());
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -1257,4 +1349,14 @@ pub struct WriteArgs {
     pub dry_run: bool,
     #[serde(default)]
     pub embed_in_raw: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WritePreviewArgs {
+    #[serde(deserialize_with = "positive")]
+    pub job_id: i64,
+    /// Look into the files as well, for what a write would change in them.
+    #[serde(default = "yes")]
+    pub compare: bool,
 }

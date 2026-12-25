@@ -398,8 +398,10 @@ mod tests {
     fn the_decider_footprint_clears_the_gate_requirement() {
         // Without its files on disk the documented size stands, and it clears
         // the gate's own requirement (no model is chosen that cannot load).
+        // The Best floor, not decider_bytes(): that one follows this host's
+        // settings and free VRAM, which made the test pass or fail by machine.
         const { assert!(DECIDER_2B_BYTES <= conrod_decider::gating::VRAM_NEEDED) };
-        let bytes = decider_bytes();
+        let bytes = decider_bytes_for(ModelSize::Best, None);
         assert!(bytes >= DECIDER_2B_BYTES);
     }
 
@@ -811,6 +813,7 @@ mod tests {
 
     #[test]
     fn the_fit_reserves_the_pack_the_shoot_type_will_use_at_every_card_size() {
+        let _best_size = crate::testkit::PinBestSize::new();
         let settings = Settings {
             use_vlm: true,
             use_decider: false,
@@ -825,6 +828,12 @@ mod tests {
         let installed = |pack: &VisionPack| matches!(pack.id, "vehicles" | "stock");
         let vehicles = packs::pack_for_id("vehicles").unwrap();
         let stock = packs::pack_for_id("stock").unwrap();
+        // An override turns the portraits type back on: it then wants the
+        // general reader, which is not installed, so the stock pair reads.
+        let mut with_portraits = settings.clone();
+        with_portraits
+            .preset_overrides
+            .insert("portrait".into(), true);
         for gib in [8u64, 12, 24] {
             let motorsport =
                 plan_for_with(&settings, ShootPreset::Motorsport, installed, gib * GIB);
@@ -833,16 +842,20 @@ mod tests {
                 "a motorsport album reserves the vehicles reader at {gib} GiB"
             );
             assert_eq!(motorsport.vision_bytes, vehicles.vram_bytes);
+            // A disabled type is not offered, so its plan reserves the enabled
+            // fallback's reader, never the stock pair.
             let portrait = plan_for_with(&settings, ShootPreset::Portrait, installed, gib * GIB);
             assert_eq!(
+                portrait.vision_bytes, SPOTTER_BYTES,
+                "a disabled portraits type plans the fallback's reader at {gib} GiB"
+            );
+            let portrait =
+                plan_for_with(&with_portraits, ShootPreset::Portrait, installed, gib * GIB);
+            assert_eq!(
                 portrait.vision_bytes, VISION_BYTES,
-                "a portraits album falls back to the stock pair at {gib} GiB"
+                "a re-enabled portraits album falls back to the stock pair at {gib} GiB"
             );
             assert_eq!(portrait.vision_bytes, stock.vram_bytes);
-            assert!(
-                motorsport.vision_bytes < portrait.vision_bytes,
-                "the two readers do not share one reservation"
-            );
         }
         // Nothing installed and no online helper: no local reader to reserve.
         let none = plan_for_with(&settings, ShootPreset::Portrait, |_| false, 12 * GIB);

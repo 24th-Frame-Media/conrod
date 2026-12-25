@@ -1,0 +1,125 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// How many photos each of the two reading steps works on at once, while both
+// of their models run on this PC, and whether the graphics card holds the two.
+// Settings → AI models shows the card;
+// `src/screens/model_workers.rs` fills it for both.
+
+import { Theme } from "../theme.slint";
+import { Icon, NumberField } from "../controls.slint";
+
+/// One step and its number of workers.
+export struct ModelWorkersRow {
+    /// The settings key the number belongs to.
+    key: string,
+    label: string,
+    value: int,
+}
+
+/// What the card says beside its fields.
+export struct ModelWorkersCard {
+    /// Both steps run on this PC: else there is nothing to share.
+    shown: bool,
+    /// Only one of the models fits: that, as a warning.
+    tight: string,
+    /// Why the steps take turns, when they do.
+    note: string,
+    /// What the graphics card has for the two.
+    room: string,
+}
+
+export component ModelWorkers inherits Rectangle {
+    in property <ModelWorkersCard> data;
+    in property <[ModelWorkersRow]> rows;
+    /// A number was typed or nudged: its settings key and the new value.
+    callback changed(string, float);
+    preferred-height: body.preferred-height;
+    border-radius: Theme.radius-lg;
+    border-width: 1px;
+    border-color: Theme.border;
+    background: Theme.raised;
+    body := VerticalLayout {
+        padding: Theme.space-4;
+        spacing: Theme.space-3;
+        VerticalLayout {
+            spacing: Theme.space-1;
+            Text {
+                accessible-role: text;
+                accessible-label: self.text;
+                text: @tr("Photos at a time");
+                color: Theme.text;
+                font-size: Theme.font-md;
+                font-weight: Theme.weight-medium;
+            }
+            Text {
+                accessible-role: none;
+                text: @tr("How many photos each step reads at once, while both of their models run on this PC.");
+                color: Theme.text-secondary;
+                font-size: Theme.font-xs;
+                wrap: word-wrap;
+            }
+        }
+        if root.data.tight != "": HorizontalLayout {
+            spacing: Theme.space-2;
+            VerticalLayout {
+                alignment: start;
+                Icon {
+                    source: @image-url("../icons/hourglass.svg");
+                    tint: Theme.warn-yellow;
+                    icon-size: 15px;
+                }
+            }
+            Text {
+                horizontal-stretch: 1;
+                accessible-role: text;
+                text: root.data.tight;
+                color: Theme.warn-yellow;
+                font-size: Theme.font-xs;
+                wrap: word-wrap;
+            }
+        }
+        HorizontalLayout {
+            spacing: Theme.space-5;
+            alignment: start;
+            for row in root.rows: VerticalLayout {
+                spacing: Theme.space-1;
+                Text {
+                    accessible-role: none;
+                    text: row.label;
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-xs;
+                    font-weight: Theme.weight-medium;
+                }
+                HorizontalLayout {
+                    alignment: start;
+                    NumberField {
+                        width: 84px;
+                        value: row.value;
+                        minimum: 1;
+                        maximum: 16;
+                        step: 1;
+                        label: row.label;
+                        changed(value) => { root.changed(row.key, value); }
+                    }
+                }
+            }
+        }
+        if root.data.room != "" || root.data.note != "": VerticalLayout {
+            spacing: Theme.space-1;
+            if root.data.room != "": Text {
+                accessible-role: none;
+                text: root.data.room;
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                wrap: word-wrap;
+            }
+            if root.data.note != "": Text {
+                accessible-role: none;
+                text: root.data.note;
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                wrap: word-wrap;
+            }
+        }
+    }
+}

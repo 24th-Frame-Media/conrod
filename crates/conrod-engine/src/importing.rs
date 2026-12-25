@@ -1,0 +1,271 @@
+//! What there is to import: the photos of a folder, and the folders that stand
+//! beside the library's albums, where the rest of a shoot usually is.
+use std::collections::{BTreeMap, HashSet};
+use std::path::{Path, PathBuf};
+
+use serde_json::{json, Value};
+
+use crate::commands::FolderArgs;
+use crate::desktop::{plan_import, Desktop, Result};
+use crate::{err, is_photo, lock};
+
+/// The most folders of one place that are looked into and offered.
+const BESIDE: usize = 24;
+/// How far down a folder is searched for a first photo.
+const DEEP: usize = 2;
+
+/// Where `path` is from `root` down, with `/` between on every system: how the
+/// window names a photo it was told of by [`folder_photos`].
+pub(crate) fn within(root: &Path, path: &Path) -> String {
+    let parts: Vec<_> = path
+        .strip_prefix(root)
+        .unwrap_or(path)
+        .iter()
+        .map(|part| part.to_string_lossy())
+        .collect();
+    parts.join("/")
+}
+
+/// The photos an import of the folder would find, by the folder they are in,
+/// each with whether the library has it already; how many there are and how many
+/// of them are new; and the album the folder already is.
+pub fn folder_photos(d: &Desktop, a: &FolderArgs) -> Result<Value> {
+    let root = dunce::canonicalize(&a.root).map_err(|e| format!("Could not open folder: {e}"))?;
+    if !root.is_dir() {
+        return Err("Choose a photo folder".into());
+    }
+    let found = crate::files_with_recursion(&root, a.recursive);
+    let db = lock(&d.reader);
+    let plan = plan_import(&db, &root, &found)?;
+    let album: Option<String> = plan
+        .album
+        .map(|job| db.query_row("SELECT label FROM jobs WHERE id=?", [job], |r| r.get(0)))
+        .transpose()
+        .map_err(err)?;
+    drop(db);
+    let fresh: HashSet<&PathBuf> = plan.fresh.iter().collect();
+    let mut folders: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+    for path in &found {
+        let folder = path
+            .parent()
+            .map_or_else(String::new, |dir| within(&root, dir));
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        folders
+            .entry(folder)
+            .or_default()
+            .push(json!({ "name": name, "known": !fresh.contains(path) }));
+    }
+    let folders: Vec<Value> = folders
+        .into_iter()
+        .map(|(path, photos)| json!({ "path": path, "photos": photos }))
+        .collect();
+    Ok(json!({
+        "root": root.to_string_lossy(),
+        "photos": found.len(),
+        "fresh": plan.fresh.len(),
+        "album": album,
+        "folders": folders,
+    }))
+}
+
+/// Folders with photos in them that stand beside an album's and are none
+/// themselves, the newest album's first.
+pub fn import_places(d: &Desktop) -> Result<Value> {
+    let albums: Vec<PathBuf> = {
+        let db = lock(&d.reader);
+        let mut roots = db
+            .prepare("SELECT root FROM jobs ORDER BY id DESC")
+            .map_err(err)?;
+        let found = roots
+            .query_map([], |row| row.get::<_, String>(0))
+            .map_err(err)?;
+        found
+            .filter_map(|root| root.ok().map(PathBuf::from))
+            .collect()
+    };
+    let mut beside: Vec<&Path> = Vec::new();
+    for parent in albums.iter().filter_map(|root| root.parent()) {
+        if !beside.contains(&parent) {
+            beside.push(parent);
+        }
+    }
+    let places: Vec<Value> = beside
+        .into_iter()
+        .flat_map(|parent| {
+            let within = parent.to_string_lossy().into_owned();
+            folders_of(parent)
+                .into_iter()
+                .filter(|dir| !albums.iter().any(|album| album.starts_with(dir)))
+                .take(BESIDE)
+                .filter(|dir| holds_photos(dir, DEEP))
+                .map(move |dir| {
+                    json!({ "path": dir.to_string_lossy(), "name": named(&dir), "within": within })
+                })
+        })
+        .collect();
+    Ok(json!({ "places": places }))
+}
+
+fn named(dir: &Path) -> String {
+    dir.file_name()
+        .unwrap_or(dir.as_os_str())
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// The folders right inside `dir` by name, without the hidden ones.
+fn folders_of(dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut found: Vec<PathBuf> = entries
+        .flatten()
+        .filter(|entry| !entry.file_name().to_string_lossy().starts_with('.'))
+        .map(|entry| entry.path())
+        .filter(|path| path.is_dir())
+        .collect();
+    found.sort();
+    found
+}
+
+/// Whether there is a photo in `dir`, or in a folder at most `deep` levels down.
+fn holds_photos(dir: &Path, deep: usize) -> bool {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    let mut under = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if is_photo(&path) {
+            return true;
+        }
+        if deep > 0 && entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            under.push(path);
+        }
+    }
+    under.iter().any(|dir| holds_photos(dir, deep - 1))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testkit::Lib;
+    use rusqlite::params;
+
+    fn put(folder: &Path, names: &[&str]) {
+        for name in names {
+            let path = folder.join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, b"").unwrap();
+        }
+    }
+
+    #[test]
+    fn a_folder_says_what_an_import_of_it_would_find() {
+        let lib = Lib::new("folder-photos");
+        let folder = lib.root.join("photos");
+        put(&folder, &["a.CR3", "b.jpg", "notes.txt", "day two/c.jpg"]);
+        let root = dunce::canonicalize(&folder).unwrap();
+        let ask = |recursive: bool| {
+            let args = json!({ "root": folder, "recursive": recursive });
+            lib.run("folder_photos", args).unwrap()
+        };
+        let photo = |name: &str, known: bool| json!({ "name": name, "known": known });
+        assert_eq!(
+            ask(true),
+            json!({
+                "root": root.to_string_lossy(), "photos": 3, "fresh": 3, "album": null,
+                "folders": [
+                    { "path": "", "photos": [photo("a.CR3", false), photo("b.jpg", false)] },
+                    { "path": "day two", "photos": [photo("c.jpg", false)] },
+                ],
+            })
+        );
+        assert_eq!(ask(false)["photos"], 2, "the folder inside is left out");
+
+        // The same folder once it is an album that has one of them.
+        lib.sql(
+            "UPDATE jobs SET root=?,label='Day one' WHERE id=?",
+            params![root.to_string_lossy(), lib.job],
+        );
+        let image = lib.frame("a", None);
+        lib.sql(
+            "UPDATE images SET path=? WHERE id=?",
+            params![root.join("a.CR3").to_string_lossy(), image],
+        );
+        let again = ask(true);
+        assert_eq!(again["fresh"], 2);
+        assert_eq!(again["album"], "Day one");
+        assert_eq!(
+            again["folders"][0]["photos"],
+            json!([photo("a.CR3", true), photo("b.jpg", false)])
+        );
+        let gone = json!({ "root": folder.join("gone") });
+        assert!(lib.run("folder_photos", gone).is_err());
+    }
+
+    #[test]
+    fn a_photo_that_is_left_out_stays_out_until_the_folder_is_imported_again() {
+        let lib = Lib::new("leave-out");
+        let folder = lib.root.join("day");
+        put(&folder, &["a.jpg", "b.jpg", "exports/a.jpg"]);
+        let scan = |leave_out: Value| {
+            let args = json!({ "root": folder, "stage": "index", "leaveOut": leave_out });
+            lib.run("scan", args)
+        };
+        let first = scan(json!(["b.jpg", "exports/a.jpg"])).unwrap();
+        assert_eq!(first["added"], 1);
+        let found = lib.run("folder_photos", json!({ "root": folder })).unwrap();
+        assert_eq!((&found["photos"], &found["fresh"]), (&json!(3), &json!(2)));
+        let again = scan(json!(["exports/a.jpg"])).unwrap();
+        assert_eq!(
+            (&again["jobId"], &again["added"]),
+            (&first["jobId"], &json!(1))
+        );
+        assert!(scan(json!(["a.jpg", "b.jpg", "exports/a.jpg"])).is_err());
+    }
+
+    #[test]
+    fn the_folders_beside_an_album_are_places_to_import_from() {
+        let lib = Lib::new("import-places");
+        let event = lib.root.join("event");
+        put(
+            &event,
+            &[
+                "friday/1.CR3",
+                "saturday/card a/100EOS/2.CR3",
+                "sunday/3.CR3",
+                "notes/plan.txt",
+                ".trash/4.CR3",
+                "loose.CR3",
+            ],
+        );
+        lib.sql(
+            "UPDATE jobs SET root=? WHERE id=?",
+            params![event.join("sunday").to_string_lossy(), lib.job],
+        );
+        let places = lib.run("import_places", json!({})).unwrap();
+        let names: Vec<&str> = places["places"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|place| place["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, ["friday", "saturday"], "the album itself is not one");
+        assert_eq!(
+            places["places"][0]["within"],
+            json!(event.to_string_lossy())
+        );
+        assert_eq!(
+            places["places"][0]["path"],
+            json!(event.join("friday").to_string_lossy())
+        );
+        // An album whose drive is not there offers nothing and fails nothing.
+        lib.sql(
+            "UPDATE jobs SET root='/gone/event/sunday' WHERE id=?",
+            [lib.job],
+        );
+        let places = lib.run("import_places", json!({})).unwrap();
+        assert_eq!(places, json!({ "places": [] }));
+    }
+}

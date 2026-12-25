@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// The Library statistics sheet (`--page library --sheet global-stats`). Its
+// controller is `src/screens/global_stats.rs`; the parts it shares with an
+// album's statistics are in `stats-parts.slint`.
+
+import { Sheet } from "../controls.slint";
+import { StatsBody, StatsView } from "stats-parts.slint";
+
+export global GlobalStatsState {
+    in-out property <StatsView> stats;
+    in-out property <bool> loading: false;
+    /// The engine's error when the numbers could not be read.
+    in-out property <string> error;
+
+    /// The sheet was raised: the controller reads the library once.
+    callback opened();
+    /// The sheet went down: a reply still in flight is dropped.
+    callback dismissed();
+    /// The sheet's focus ring stepped past its tail (1) or before its head (-1).
+    callback stepped(int);
+}
+
+export component GlobalStatsSheet inherits Rectangle {
+    in-out property <bool> open: false;
+    callback closed();
+    width: 100%;
+    height: 100%;
+    background: transparent;
+
+    changed open => {
+        if (root.open) { GlobalStatsState.opened(); }
+        else { GlobalStatsState.dismissed(); }
+    }
+
+    Sheet {
+        open <=> root.open;
+        sheet-width: 760px;
+        title: @tr("Library statistics");
+        filling: GlobalStatsState.loading;
+        closed => { root.closed(); }
+        stepped(dir) => { GlobalStatsState.stepped(dir); }
+
+        StatsBody {
+            stats: GlobalStatsState.stats;
+            loading: GlobalStatsState.loading;
+            loading-words: @tr("Counting the library…");
+            error: GlobalStatsState.error;
+            error-words: @tr("The statistics could not be read.");
+        }
+    }
+}

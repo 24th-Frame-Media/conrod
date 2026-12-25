@@ -343,13 +343,15 @@ pub fn reconcile(make: Option<&str>, model: Option<&str>, readings: &[Reading]) 
     // without asking.
     let mut kept_model = kept_model;
     if let (Some(km), Some(mo)) = (kept_make.clone(), kept_model.clone()) {
-        if mo.to_lowercase().starts_with(&km.to_lowercase()) {
-            let stripped = mo[km.len()..].trim().to_string();
-            kept_model = if stripped.is_empty() {
-                None
-            } else {
-                Some(stripped)
-            };
+        if !km.is_empty() {
+            if let Some(rest) = strip_prefix_ignore_case(&mo, &km) {
+                let stripped = rest.trim().to_string();
+                kept_model = if stripped.is_empty() {
+                    None
+                } else {
+                    Some(stripped)
+                };
+            }
         }
     }
 
@@ -357,5 +359,51 @@ pub fn reconcile(make: Option<&str>, model: Option<&str>, readings: &[Reading]) 
         make: kept_make,
         model: kept_model,
         rejected,
+    }
+}
+
+/// Strip `prefix` from `s` matching char-by-char case-insensitively and
+/// slicing at an exact UTF-8 char boundary in `s`.
+fn strip_prefix_ignore_case<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
+    let mut p_chars = prefix.chars().flat_map(char::to_lowercase);
+    let mut s_chars = s.char_indices();
+    loop {
+        match (s_chars.next(), p_chars.next()) {
+            (Some((_, sc)), Some(pc)) => {
+                let mut sc_lower = sc.to_lowercase();
+                if sc_lower.next() != Some(pc) {
+                    return None;
+                }
+                for extra in sc_lower {
+                    if p_chars.next() != Some(extra) {
+                        return None;
+                    }
+                }
+            }
+            (Some((idx, _)), None) => return Some(&s[idx..]),
+            (None, None) => return Some(""),
+            (None, Some(_)) => return None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn strip_prefix_handles_unicode_case_expansion() {
+        // 'İ' (2 bytes) lowercases to "i\u{307}" (3 bytes); slicing by km.len() would panic.
+        assert_eq!(
+            strip_prefix_ignore_case("İndigo Focus", "i\u{307}ndigo"),
+            Some(" Focus")
+        );
+        assert_eq!(
+            strip_prefix_ignore_case("i\u{307}ndigo Focus", "İndigo"),
+            Some(" Focus")
+        );
+        // Must not split inside 'İ' when prefix only consumes 'i'.
+        assert_eq!(strip_prefix_ignore_case("İndigo", "i"), None);
+        assert_eq!(strip_prefix_ignore_case("Holden", "HOLDEN"), Some(""));
     }
 }
