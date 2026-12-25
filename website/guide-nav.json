@@ -1,0 +1,33 @@
+{
+  "groups": [
+    {
+      "title": "Guide",
+      "prefix": "",
+      "pages": [
+        {"slug": "first-race-day", "title": "First race day", "source": "docs/guide/first-race-day.md"},
+        {"slug": "race-weekend", "title": "Race weekend", "source": "docs/guide/race-weekend.md"},
+        {"slug": "panning", "title": "Panning", "source": "docs/guide/panning.md"},
+        {"slug": "car-meets", "title": "Car meets", "source": "docs/guide/car-meets.md"},
+        {"slug": "dealership-jobs", "title": "Dealership jobs", "source": "docs/guide/dealership-jobs.md"},
+        {"slug": "hand-over", "title": "Hand over", "source": "docs/guide/hand-over.md"},
+        {"slug": "what-works-today", "title": "What works today", "source": "docs/guide/what-works-today.md"}
+      ]
+    },
+    {
+      "title": "Reference",
+      "prefix": "reference",
+      "pages": [
+        {"slug": "getting-started", "title": "Getting started", "source": "docs/wiki/Getting-started.md"},
+        {"slug": "albums-and-scanning", "title": "Albums and scanning", "source": "docs/wiki/Albums-and-scanning.md"},
+        {"slug": "how-culling-works", "title": "How culling works", "source": "docs/wiki/How-culling-works.md"},
+        {"slug": "identify", "title": "Identify", "source": "docs/wiki/Identify.md"},
+        {"slug": "lightroom-integration", "title": "Lightroom integration", "source": "docs/wiki/Lightroom-integration.md"},
+        {"slug": "settings", "title": "Settings reference", "source": "docs/wiki/Settings-reference.md"},
+        {"slug": "recommended-setups", "title": "Recommended setups", "source": "docs/wiki/Recommended-setups.md"},
+        {"slug": "troubleshooting", "title": "Troubleshooting", "source": "docs/wiki/Troubleshooting.md"},
+        {"slug": "roadmap", "title": "Roadmap", "source": "docs/wiki/Roadmap.md"},
+        {"slug": "ai-models", "title": "AI models", "source": "docs/user/ai-models.md"}
+      ]
+    }
+  ]
+}

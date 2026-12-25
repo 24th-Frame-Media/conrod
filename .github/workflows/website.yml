@@ -3,9 +3,9 @@ name: Website
 on:
   push:
     branches: [main]
-    paths: ['website/**', '.github/workflows/website.yml']
+    paths: ['website/**', '.github/workflows/website.yml', 'docs/wiki/**', 'docs/guide/**', 'docs/user/ai-models.md']
   pull_request:
-    paths: ['website/**', '.github/workflows/website.yml']
+    paths: ['website/**', '.github/workflows/website.yml', 'docs/wiki/**', 'docs/guide/**', 'docs/user/ai-models.md']
   release:
     types: [published]
   # Daily refresh so the deployed version tracks new Conrod releases.
@@ -31,12 +31,23 @@ jobs:
         working-directory: website
         run: |
           node --check script.js
-          python3 -m py_compile scripts/update-version.py
+          node --check guide-search.js
+          python3 -m py_compile scripts/update-version.py scripts/build-guide.py
       - name: Build a copy with the latest release version injected
         working-directory: website
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: python3 scripts/update-version.py --out "$RUNNER_TEMP/site"
+      - name: Install the Markdown package for the guide build (pinned, hashed)
+        run: |
+          cat > "$RUNNER_TEMP/guide-req.txt" <<'EOF'
+          markdown==3.11.5 --hash=sha256:4bf779938bcae68e41a4dafe94d1162e15ceb29ef2812d2507642c82bc608151 --hash=sha256:83f67474e06186dd2e60ff10c324dcdb90342479a83d9d16413b39ab3e4899d8
+          EOF
+          python3 -m pip install --require-hashes -r "$RUNNER_TEMP/guide-req.txt"
+      # Fails the check job on a missing guide page or a broken link or anchor.
+      - name: Build the guide and reference pages
+        working-directory: website
+        run: python3 scripts/build-guide.py --out "$RUNNER_TEMP/site"
       - name: Smoke test the built site
         run: |
           python3 -m http.server 4173 --directory "$RUNNER_TEMP/site" &
@@ -45,6 +56,10 @@ jobs:
           curl -fsS http://localhost:4173/ -o /tmp/built.html
           curl -fsS http://localhost:4173/style.css >/dev/null
           curl -fsS http://localhost:4173/script.js >/dev/null
+          curl -fsS http://localhost:4173/guide/ >/dev/null
+          curl -fsS http://localhost:4173/guide/guide.css >/dev/null
+          curl -fsS http://localhost:4173/guide/search-index.json >/dev/null
+          curl -fsS http://localhost:4173/guide/reference/settings/ >/dev/null
           grep -q 'id="platformToggle"' /tmp/built.html
           grep -o 'data-version>[^<]*' /tmp/built.html | head -1
 
@@ -97,6 +112,15 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: python3 scripts/update-version.py --out "$RUNNER_TEMP/site"
+      - name: Install the Markdown package for the guide build (pinned, hashed)
+        run: |
+          cat > "$RUNNER_TEMP/guide-req.txt" <<'EOF'
+          markdown==3.11.5 --hash=sha256:4bf779938bcae68e41a4dafe94d1162e15ceb29ef2812d2507642c82bc608151 --hash=sha256:83f67474e06186dd2e60ff10c324dcdb90342479a83d9d16413b39ab3e4899d8
+          EOF
+          python3 -m pip install --require-hashes -r "$RUNNER_TEMP/guide-req.txt"
+      - name: Build the guide and reference pages
+        working-directory: website
+        run: python3 scripts/build-guide.py --out "$RUNNER_TEMP/site"
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:

@@ -1,0 +1,131 @@
+/* Guide and reference pages. Colours, fonts and radii come from style.css;
+   everything here is scoped to the guide layout (.prose, .gside, and so on). */
+
+body.guide{background:var(--canvas)}
+.gnav-top{display:flex;align-items:center;gap:24px;font-size:15px}
+.gnav-top a:not(.btn):not(.gh){color:var(--secondary)}
+.gnav-top a:not(.btn):not(.gh):hover{color:var(--text);text-decoration:none}
+.gnav-top a[aria-current="page"]{color:var(--text);font-weight:600}
+
+.gwrap{display:grid;grid-template-columns:248px minmax(0,1fr);gap:48px;padding:36px 24px 72px;align-items:start}
+.gwrap-rail{grid-template-columns:248px minmax(0,1fr) 208px}
+.gmaincol{min-width:0}
+.gside{position:sticky;top:80px;font-size:15px;max-height:calc(100vh - 104px);overflow-y:auto;padding-bottom:16px;scrollbar-width:thin}
+.ghome-link{margin:0 0 20px}
+.ghome-link a{display:block;border-left:3px solid transparent;padding:4px 0 4px 10px;color:var(--text);font-weight:600}
+.ghome-link a[aria-current="page"]{border-left-color:var(--accent)}
+.gnav-group{font-size:14px;color:var(--muted);margin:24px 0 6px}
+.gnav-list{list-style:none;margin:0;padding:0}
+.gnav-list a{display:block;border-left:3px solid transparent;padding:5px 0 5px 10px;color:var(--secondary)}
+.gnav-list a:hover{color:var(--text);text-decoration:none}
+.gnav-list a[aria-current="page"]{border-left-color:var(--accent);color:var(--text);font-weight:600}
+
+.gmenu-m{display:none}
+.gonpage-m{display:none}
+.gonpage-d{position:sticky;top:80px;font-size:14px}
+.gonpage-title{color:var(--muted);margin:0 0 8px}
+.gonpage-d ul,.gonpage-m ul{list-style:none;margin:0;padding:0}
+.gonpage-d a{display:block;padding:4px 0;color:var(--secondary)}
+.gonpage-d a:hover{color:var(--text)}
+
+.gsearch{margin:0 0 8px}
+.gsearch-label{display:block;font-size:14px;color:var(--muted);margin-bottom:8px}
+.gsearch-row{display:flex;gap:8px}
+.gsearch input[type="search"]{flex:1 1 auto;min-width:0;min-height:40px;padding:0 12px;background:var(--raised);border:1px solid var(--border-strong);border-radius:4px;color:var(--text);font:400 15px var(--sans)}
+.gsearch input[type="search"]::placeholder{color:var(--muted)}
+.gsearch .btn{min-height:40px}
+.gsearch-status{font-size:14px;color:var(--muted);margin:8px 0 0;min-height:1.2em}
+.gsearch-results{list-style:none;margin:8px 0 0;padding:0}
+.gsearch-results li{margin:0 0 4px}
+.gsearch-results a{display:block;padding:8px 10px;border:1px solid var(--border);border-radius:4px;background:var(--surface);color:var(--text);font-size:15px}
+.gsearch-results a:hover{text-decoration:none;border-color:var(--border-strong)}
+.gsearch-results .gsearch-snippet{display:block;color:var(--secondary);font-size:13.5px;margin-top:2px}
+
+.prose{max-width:44rem;font-size:16.5px;line-height:1.65;color:var(--text)}
+.prose>*:first-child{margin-top:0}
+.prose h1{font-size:clamp(30px,4vw,38px);letter-spacing:-.015em;margin:0 0 20px}
+.prose h2{font-size:25px;margin:44px 0 14px;max-width:none}
+.prose h3{font-size:18px;margin:32px 0 8px}
+.prose h4{font-size:16px;margin:24px 0 6px}
+.prose p{margin:0 0 16px;color:var(--secondary)}
+.prose p strong,.prose li strong{color:var(--text);font-weight:600}
+.prose a{color:var(--text);text-decoration:underline;text-decoration-color:rgba(236,236,236,.35);text-underline-offset:.18em}
+.prose a:hover{text-decoration-color:var(--accent)}
+.prose ul{list-style:disc;margin:0 0 16px;padding-left:26px;color:var(--secondary)}
+.prose ol{list-style:decimal;margin:0 0 16px;padding-left:26px;color:var(--secondary)}
+.prose li{margin:0 0 7px;padding-left:2px}
+.prose li::marker{color:var(--muted)}
+.prose blockquote{margin:24px 0;padding:4px 0 4px 18px;border-left:3px solid var(--border-strong);color:var(--secondary)}
+.prose blockquote p{margin:0 0 10px}
+.prose blockquote p:last-child{margin-bottom:0}
+.prose hr{border:0;border-top:1px solid var(--border);margin:36px 0}
+.prose img{max-width:100%;height:auto;border:1px solid var(--border-strong);border-radius:6px;background:var(--base)}
+.prose figure{margin:24px 0}
+.prose figcaption{font-size:14px;color:var(--muted);margin-top:8px}
+.prose code{font-family:var(--mono);font-size:.88em;background:var(--raised);border:1px solid var(--border);border-radius:4px;padding:1px 6px;color:var(--text)}
+.prose pre{overflow-x:auto;background:var(--base);border:1px solid var(--border);border-radius:6px;padding:16px 18px;margin:16px 0 24px;scrollbar-width:thin}
+.prose pre code{background:none;border:0;padding:0;font-size:14px;line-height:1.55;white-space:pre}
+.prose kbd{font-family:var(--mono)}
+.prose .gtable{overflow-x:auto;border:1px solid var(--border);border-radius:6px;margin:16px 0 24px;background:var(--base);scrollbar-width:thin;tab-size:4}
+.prose .gtable table{min-width:0;margin:0}
+@media (max-width:560px){.prose .gtable table{min-width:620px}}
+.prose .gtable th,.prose .gtable td{padding:11px 18px 11px 18px;border-bottom:1px solid var(--border);white-space:normal;vertical-align:top}
+.prose .gtable thead th{color:var(--muted);font-size:14px;font-weight:400}
+.prose .gtable tbody td{color:var(--secondary)}
+.prose .gtable tbody td:first-child{color:var(--text)}
+.prose .gtable tr:last-child td{border-bottom:0}
+.prose .gtable tbody td em{margin-left:0}
+
+/* Status notes. The words carry the meaning; the border shape and the
+   ground change as well, so they differ without relying on colour. */
+.prose blockquote.note{margin:24px 0;padding:14px 18px;border:1px solid var(--border);border-radius:6px;background:var(--surface);font-size:15.5px}
+.prose blockquote.note-little{border-left:4px dashed var(--muted);background:transparent}
+.prose blockquote.note-building{border-left:4px dotted var(--accent);background:var(--raised)}
+.prose blockquote.note-notyet{border-left:6px double var(--secondary);background:var(--base)}
+.prose blockquote.note strong{color:var(--text)}
+
+.ghome-list{list-style:none;margin:0 0 8px;padding:0}
+.ghome-list li{margin:0 0 12px}
+.ghome-list a{font-weight:600}
+
+.gimprove{margin:36px 0 0;font-size:14px;color:var(--muted)}
+.gimprove a{color:var(--secondary);text-decoration:underline;text-decoration-color:rgba(236,236,236,.35);text-underline-offset:.18em}
+.gimprove a:hover{color:var(--text)}
+
+.gpn{display:flex;justify-content:space-between;gap:20px;border-top:1px solid var(--border);margin-top:28px;padding-top:20px}
+.gpn-link{display:flex;flex-direction:column;gap:2px;max-width:46%}
+.gpn-next{text-align:right;align-self:flex-start;margin-left:auto}
+.gpn-label{font-size:13.5px;color:var(--muted)}
+.gpn-title{color:var(--text);font-weight:500;text-decoration:underline;text-decoration-color:rgba(236,236,236,.35);text-underline-offset:.18em}
+.gpn-link:hover .gpn-title{text-decoration-color:var(--accent)}
+
+.gfoot-in{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px 24px;font-size:13.5px;color:var(--muted);padding-top:4px;padding-bottom:20px}
+.gfoot-in a{color:var(--secondary);text-decoration:underline;text-decoration-color:rgba(236,236,236,.3);text-underline-offset:.18em}
+.gfoot-in a:hover{color:var(--text)}
+
+@media (max-width:1100px){
+  .gwrap-rail{grid-template-columns:248px minmax(0,1fr)}
+  .gonpage-d{display:none}
+  .gonpage-m{display:block;margin:0 0 28px;border:1px solid var(--border);border-radius:6px;background:var(--surface)}
+  .gonpage-m summary{cursor:pointer;padding:12px 16px;font-weight:500}
+  .gonpage-m nav{padding:0 16px 12px}
+  .gonpage-m a{display:block;padding:5px 0;color:var(--secondary)}
+}
+@media (max-width:880px){
+  .gwrap,.gwrap-rail{grid-template-columns:minmax(0,1fr);gap:0;padding-top:20px}
+  .gside{display:none}
+  .gmenu-m{display:block;margin-bottom:24px;border:1px solid var(--border);border-radius:6px;background:var(--surface)}
+  .gmenu-m summary{cursor:pointer;padding:12px 16px;font-weight:500;list-style:none}
+  .gmenu-m summary::-webkit-details-marker{display:none}
+  .gmenu-in{padding:4px 16px 16px;border-top:1px solid var(--border)}
+  .gmenu-in .gsearch{margin-top:12px}
+  .prose{font-size:16px}
+}
+@media (max-width:560px){
+  .gwrap{padding-left:16px;padding-right:16px}
+  .prose h1{font-size:29px}
+  .prose h2{font-size:22px}
+  .prose pre{padding:12px 14px}
+  .prose pre code{font-size:13px}
+  .gpn-link{max-width:48%}
+}

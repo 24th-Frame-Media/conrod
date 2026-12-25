@@ -32,6 +32,32 @@ python3 scripts/update-version.py            # refresh index.html in place
 python3 scripts/update-version.py --out _site  # build a copy instead
 ```
 
+## Guide and reference pages
+
+`scripts/build-guide.py` turns the Markdown in `docs/guide/`, `docs/wiki/`
+and `docs/user/ai-models.md` into pages under `guide/` in the built copy.
+The order, the menu titles and the addresses live in `guide-nav.json`.
+The guide start page at `guide/` is made from that list, one line per page
+from its first sentence. Links between pages become clean relative
+addresses, links to other repo files go to GitHub, and pictures in use
+are copied with their size set. A page listed in `guide-nav.json` that
+does not exist, or a broken link or anchor, fails the build. The pages
+work without JavaScript, apart from search: the search index is built at
+build time and fetched only when a search box is used.
+
+Build and run locally:
+
+```sh
+pip install markdown==3.11.5   # the same pinned version CI installs, with hashes
+python3 scripts/update-version.py --out _site
+python3 scripts/build-guide.py --out _site
+python3 -m http.server 4173 --directory _site
+# open http://localhost:4173/guide/
+```
+
+While `docs/guide/` is still being written, add `--allow-missing` to the
+guide build to skip pages that do not exist yet.
+
 ## Run locally
 
 ```sh
@@ -42,7 +68,9 @@ python3 -m http.server 4173
 ## Files
 
 - `index.html`: the whole page
-- `style.css`: all styling
+- `style.css`: all styling for the front page
+- `guide.css`, `guide-search.js`, `guide-nav.json`: the guide pages, their search, and their menu and order
+- `scripts/build-guide.py`: builds the guide and reference pages from the Markdown in `docs/`
 - `assets/img/`: screenshots and race photos, see Pictures
 - `assets/icons/`: Conrod mark + app icon (from the app repo)
 - `assets/fonts/`: Noto Sans + Cascadia Mono (SIL OFL 1.1, licences included), matching the app's `Theme` fonts in `crates/conrod-ui/ui/theme.slint`
