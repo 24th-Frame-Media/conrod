@@ -3643,11 +3643,12 @@ mod tests {
         assert_eq!(boot["dev"], json!(false));
         assert_eq!(boot["devHome"], json!("~/.conrod-dev"));
         let models = boot["models"].as_array().expect("model rows");
-        assert_eq!(models.len(), 8);
+        assert_eq!(models.len(), 9);
         assert_eq!(models[0]["id"], json!("detector"));
         assert_eq!(models[1]["id"], json!("similarity"));
-        assert_eq!(models[5]["id"], json!("decider"));
-        assert_eq!(models[7]["id"], json!("quality"));
+        assert_eq!(models[4]["id"], json!("roundel"));
+        assert_eq!(models[6]["id"], json!("decider"));
+        assert_eq!(models[8]["id"], json!("quality"));
     }
 
     /// `mock.ts` `worker_limits`: 12 cores, the four pools at their defaults
