@@ -219,7 +219,9 @@ pub(crate) fn mock_settings() -> Value {
             "include_trucks": false,
             "vlm_pack": "vehicles", "model_size": "auto",
             "sharp_at": 0.8, "blurred_below": 0.5, "blur_strictness": "moderate",
-            "entry_list": "", "auto_reject_below_stars": 3, "auto_pick_min_stars": 3, "cull_blurred": true,
+            "entry_list": "", "entry_fast_path": true, "entry_fast_path_confidence": 0.84,
+            "entry_group": "", "number_reader": "pp-ocr", "roundel_threshold": 0.68,
+            "auto_reject_below_stars": 3, "auto_pick_min_stars": 3, "cull_blurred": true,
             "cull_exposure": true, "burst_gap": 1.5,
         }),
         json!({
@@ -2006,6 +2008,7 @@ impl Mock {
             { "id": "similarity", "name": "Similarity", "file": "dinov2-small-quantized.onnx", "ready": true, "downloaded": true, "available": true },
             { "id": "plates", "name": "Plates", "file": "yolo-v9-t-640-license-plates-end2end.onnx", "ready": true, "downloaded": true, "available": true },
             { "id": "text", "name": "Text (OCR)", "file": "ch_PP-OCRv4_det_infer.onnx", "ready": true, "downloaded": true, "available": true },
+            { "id": "roundel", "name": "Roundel (race numbers)", "file": "number_det_v5.onnx", "ready": true, "downloaded": true, "available": true },
             { "id": "exiftool", "name": "ExifTool", "file": "exiftool", "ready": true, "downloaded": true, "available": true },
             {
                 "id": "decider", "name": "Decision model", "file": "conrod-decider-2b-v4-q8_0.gguf",

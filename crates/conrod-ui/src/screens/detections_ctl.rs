@@ -337,6 +337,20 @@ fn match_words(similarity: Option<f64>) -> String {
 
 // ── evidence ──────────────────────────────────────────────────────
 
+/// Whether the card's OCR badge shows: the number came from the OCR stage
+/// and nothing has confirmed it since. The OCR-stage sources are the legacy
+/// whole-crop `"ocr"`, a plate-crop `"roundel"` and Roundel `"roundel-v5"`;
+/// `"vlm"`, anything carrying `+vlm`, `"entry"` and `"manual"` never show it.
+fn ocr_badge(attrs: &Attributes) -> bool {
+    let Some(source) = attrs.get("number_source").and_then(Value::as_str) else {
+        return false;
+    };
+    if source == "vlm" || source.contains("+vlm") || source == "entry" || source == "manual" {
+        return false;
+    }
+    matches!(source, "ocr" | "roundel" | "roundel-v5")
+}
+
 /// The identity fields React compares peer detections on
 /// (`DetectionsTable.tsx:154-162`).
 fn same_identity(identity: &Attributes, candidate: &Attributes) -> bool {
@@ -976,7 +990,7 @@ impl DetectionsCtl {
                 .unwrap_or_default()
                 .into(),
             entry_warn: entry.as_ref().is_some_and(|note| note.kind == "not_listed"),
-            ocr: attrs.get("number_source").and_then(Value::as_str) == Some("ocr"),
+            ocr: ocr_badge(&attrs),
             best: detection.burst_pick.unwrap_or(0) != 0,
             panned: detection.panning.unwrap_or(0) != 0,
             bystander: detection.bystander.unwrap_or(0) != 0,
@@ -1575,6 +1589,34 @@ mod tests {
         assert!(Filter::All.keeps(&dets[0]));
         assert_eq!(Filter::parse("nonsense"), Filter::All);
         assert_eq!(Filter::parse("people").id(), "people");
+    }
+
+    #[test]
+    fn the_ocr_badge_shows_for_every_unconfirmed_ocr_stage_source_and_no_other() {
+        for source in ["ocr", "roundel", "roundel-v5"] {
+            assert!(
+                ocr_badge(&attrs(json!({ "number_source": source }))),
+                "{source} is an unconfirmed OCR-stage read"
+            );
+        }
+        for source in [
+            "vlm",
+            "roundel-v5+vlm",
+            "ocr+vlm",
+            "entry",
+            "manual",
+            "",
+            "something-else",
+        ] {
+            assert!(
+                !ocr_badge(&attrs(json!({ "number_source": source }))),
+                "{source} must never carry the OCR badge"
+            );
+        }
+        // No source, or a malformed one, is no badge either.
+        assert!(!ocr_badge(&attrs(json!({}))));
+        assert!(!ocr_badge(&attrs(json!({ "number_source": 7 }))));
+        assert!(!ocr_badge(&attrs(json!({ "number_source": null }))));
     }
 
     #[test]
