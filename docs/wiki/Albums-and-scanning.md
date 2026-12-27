@@ -40,7 +40,7 @@ A run that measures every photo again has the same wall, without the list of ste
 
 ## Unfinished scans
 
-If Conrod closes or crashes mid-scan, the next start checks for unfinished scans and puts those albums back to stopped. Open the album and press **Resume** to finish it. Nothing already measured is lost.
+If Conrod closes or crashes mid-scan, the next start checks for unfinished scans and puts those albums back to stopped. Open the album and press **Resume** to finish it. Nothing already measured is lost. The count picks up the work done before the stop.
 
 ## Doing it again
 

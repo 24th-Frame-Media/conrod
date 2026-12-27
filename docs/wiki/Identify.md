@@ -6,7 +6,7 @@ Identify reads the subjects found during culling. It runs as part of a scan, on 
 
 ## What it reads
 
-- **Race numbers**, from the car's panels, checked against your entry list when you have one.
+- **Race numbers**, from the car's panels, checked against your entry list when you have one. In beta 2 the reader is Roundel (race numbers) unless you choose PP-OCR (older) in **Settings > AI models**.
 - **Number plates**, found and read on this PC.
 - **Make, model, colour and team**, from the reading model.
 - **Sponsors and livery**, as visible text.
@@ -40,7 +40,11 @@ You can switch on more than one service. **How work is shared** chooses Least bu
 
 A car can show several numbers: door, nose and windscreen. When you give an album an entry list, a number on that list is trusted. Across a burst, the number read most often on the most prominent panels settles the car's number, so one car keeps one identity through the pass.
 
+Roundel leaves a number blank when not sure enough. With an entry list, Roundel chooses only listed numbers. **Read race numbers** in **Settings > AI models** offers **Roundel (race numbers)** or **PP-OCR (older)**. Roundel needs its own models, fetched with the other models.
+
 An entry list is a CSV or JSON file with number, team, drivers, make, model and sponsors. Conrod fills team and drivers in from the number it reads. Add it in the import sheet under **Advanced**, in **Settings > AI models**, or in an album's shoot settings.
+
+In beta 2, when a confident number names one entry, that entry fills car, team and drivers without asking the vision model. Its note says the entry list filled it. Turn this off with **Skip the vision model for listed numbers** in **Settings > AI models**.
 
 ## Scopes
 

@@ -62,12 +62,15 @@ Scores and fractions for rare cases: **Sharp at**, **Blurred below**, **Detectio
 
 **Photo helpers** lists what Conrod finds, checks and reads: cars, bikes and trucks; number plates; race numbers; other text; action; and subjects. Each helper shows the model it uses. Switch one off to skip it. **Reads subjects** is the switch for asking a reading model what the subject is. **Thinking** lets a model reason before it answers. It is off by default.
 
+**Read race numbers** offers **Roundel (race numbers)** or **PP-OCR (older)**. Roundel needs its own models, fetched with the other models. Roundel leaves a number blank when not sure enough. With an entry list, it chooses only listed numbers.
+
 **Known vehicles and names**
 
 - **Use known vehicles**: fills blanks from cars you have met before.
 - **Known vehicles**: opens the table of plates and cars. Click a field to edit it. Tick rows to merge or remove them.
 - **Tidy make and model names**: the same car is written the same way everywhere.
 - **Entry list**: a CSV or JSON file with number, team, drivers, make, model and sponsors. Team and drivers are then filled in from the car number.
+- **Skip the vision model for listed numbers**: with an entry list, a confident number that names one entry fills car, team and drivers from the list without asking the vision model. Turn it off here.
 
 **Compare models** opens the **Model benchmark**. Say what is on a few of your photos and see which reading model gets the most right. Online models charge for each photo they are asked about.
 
