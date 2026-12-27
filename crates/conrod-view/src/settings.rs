@@ -1244,10 +1244,14 @@ pub struct SearchHit {
     pub section_title: &'static str,
 }
 
-/// Search every field by name, key, hint and the section it lives in.
+/// Search every field by its label, key words, hint, displayed choices and the
+/// section it lives in.
 pub fn search_fields(query: &str) -> Vec<SearchHit> {
-    let needle = query.trim().to_lowercase();
-    if needle.is_empty() {
+    // `_` and `-` read as word breaks, so `fast path`, `fast_path` and
+    // `PP-OCR` all find the key or choice they name.
+    let normalize = |text: &str| text.to_lowercase().replace(['_', '-'], " ");
+    let needle = normalize(query.trim());
+    if needle.trim().is_empty() {
         return Vec::new();
     }
     let mut out = Vec::new();
@@ -1263,17 +1267,19 @@ pub fn search_fields(query: &str) -> Vec<SearchHit> {
             let Some(field) = field_of(key) else {
                 continue;
             };
-            let haystack = [
-                Some(*key),
-                Some(field.label),
-                field.hint,
-                Some(where_.as_str()),
-            ]
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>()
-            .join(" ")
-            .to_lowercase();
+            let mut pieces = vec![*key, field.label];
+            if let Some(hint) = field.hint {
+                pieces.push(hint);
+            }
+            pieces.push(where_.as_str());
+            // The choices as displayed (`Roundel (race numbers)`, `PP-OCR
+            // (older)`), so searching for a choice finds its field even when
+            // neither its label nor its hint names it.
+            for option in field.options {
+                pieces.push(option.id);
+                pieces.push(option.name);
+            }
+            let haystack = normalize(&pieces.join(" "));
             if haystack.contains(&needle) {
                 out.push(SearchHit {
                     key: field.key,
@@ -1725,6 +1731,27 @@ mod tests {
             .any(|m| m.tab == "identification" && m.section == "ai-models"));
         assert!(search_fields("zzzz").is_empty());
         assert_eq!(search_fields("burst")[0].section_title, "Keep or reject");
+    }
+
+    #[test]
+    fn search_matches_displayed_option_names_and_key_words() {
+        let keys = |query: &str| {
+            search_fields(query)
+                .iter()
+                .map(|hit| hit.key)
+                .collect::<Vec<_>>()
+        };
+        // The choice names as displayed, not only the field's label or hint.
+        assert!(keys("roundel").contains(&"number_reader"));
+        assert!(keys("Roundel (race numbers)").contains(&"number_reader"));
+        assert!(keys("PP-OCR").contains(&"number_reader"));
+        assert!(keys("PP-OCR (older)").contains(&"number_reader"));
+        // The feature's own words, though its label is a full sentence.
+        assert!(keys("fast path").contains(&"entry_fast_path"));
+        assert!(keys("entry_fast_path").contains(&"entry_fast_path"));
+        // Existing matches are preserved.
+        assert!(keys("roundel").contains(&"roundel_threshold"));
+        assert!(keys("fast path").contains(&"entry_fast_path_confidence"));
     }
 
     #[test]
