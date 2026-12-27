@@ -9,12 +9,6 @@
 /// Available memory under which the pools shrink: 4 GiB.
 const LOW_BYTES: u64 = 4 << 30;
 
-/// True when the machine has little memory available (under 4 GiB of
-/// RAM, or on Windows under 4 GiB of commit headroom).
-pub fn low_memory() -> bool {
-    available_bytes().is_some_and(|bytes| bytes < LOW_BYTES)
-}
-
 /// Memory available to new work, in bytes. `None` where the OS does not
 /// say (and then nothing shrinks: a guess must not cost speed).
 #[cfg(target_os = "linux")]
@@ -54,10 +48,15 @@ pub fn available_bytes() -> Option<u64> {
 /// changed: the caller logs it where the photographer, or at least the
 /// activity log, can see it.
 pub fn shrink(workers: usize, cap: usize) -> (usize, Option<usize>) {
-    if workers <= cap || !low_memory() {
-        return (workers, None);
+    size_for_memory(workers, cap, available_bytes())
+}
+
+fn size_for_memory(workers: usize, cap: usize, available: Option<u64>) -> (usize, Option<usize>) {
+    if workers > cap && available.is_some_and(|bytes| bytes < LOW_BYTES) {
+        (cap, Some(workers))
+    } else {
+        (workers, None)
     }
-    (cap, Some(workers))
 }
 
 #[cfg(test)]
@@ -73,8 +72,9 @@ mod tests {
 
     #[test]
     fn shrink_never_grows_and_only_under_pressure() {
-        // No reading (this machine's answer aside): the cap is a ceiling.
-        let (now, _) = shrink(2, 4);
-        assert_eq!(now, 2);
+        assert_eq!(size_for_memory(14, 4, Some(LOW_BYTES - 1)), (4, Some(14)));
+        assert_eq!(size_for_memory(14, 4, Some(LOW_BYTES)), (14, None));
+        assert_eq!(size_for_memory(14, 4, None), (14, None));
+        assert_eq!(size_for_memory(2, 4, Some(0)), (2, None));
     }
 }
