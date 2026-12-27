@@ -3,6 +3,11 @@
 //! Optional per album. Loaded from a CSV with a header row, or a JSON list
 //! (bare, or under `"entries"`). Lookup ignores leading zeros, so "007"
 //! and "7" name the same car.
+//!
+//! One number may be listed more than once: a club day runs the same car
+//! number in several groups or classes. `get` returns the first such row;
+//! `lookup` says when a number is ambiguous, and settles it by the album's
+//! group or class when that is known.
 
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -16,6 +21,34 @@ pub struct Entry {
     pub make: Option<String>,
     pub model: Option<String>,
     pub sponsors: Vec<String>,
+    /// The race class ("FB", "2R Prod Sports 0 - 2000cc"), when the list has one.
+    pub class: Option<String>,
+    /// The session or group the car runs in ("Supersprint A"), when the list has one.
+    pub group: Option<String>,
+}
+
+impl Entry {
+    /// Whether `wanted` names this car's group or class, ignoring case and
+    /// punctuation.
+    pub fn in_group(&self, wanted: &str) -> bool {
+        let wanted = words(wanted);
+        !wanted.is_empty()
+            && [self.group.as_deref(), self.class.as_deref()]
+                .into_iter()
+                .flatten()
+                .any(|g| words(g) == wanted)
+    }
+}
+
+/// What a car number resolves to in the list.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Lookup<'a> {
+    /// Exactly one entry: the number is listed once, or once in the group.
+    Unique(&'a Entry),
+    /// More than one entry carries the number and the group does not pick one.
+    Ambiguous(Vec<&'a Entry>),
+    /// No such number, or none in the group asked for.
+    Missing,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -59,12 +92,17 @@ pub fn parse_csv(text: &str) -> Result<EntryList, String> {
     .into_iter()
     .find_map(column)
     .ok_or("CSV needs a 'number' column")?;
-    let (team_col, drivers_col, make_col, model_col, sponsors_col) = (
-        column("team"),
-        column("drivers").or_else(|| column("driver")),
+    // The same list arrives under different headings: a club list has
+    // `driver` and `club`, a race list `drivers` and `sponsors`.
+    let any = |names: &[&str]| names.iter().find_map(|n| column(n));
+    let (team_col, drivers_col, make_col, model_col, sponsors_col, class_col, group_col) = (
+        any(&["team", "entrant", "club"]),
+        any(&["drivers", "driver"]),
         column("make"),
         column("model"),
-        column("sponsors"),
+        any(&["sponsors", "sponsor"]),
+        any(&["class", "category"]),
+        any(&["group", "session"]),
     );
     let mut entries = Vec::new();
     for record in reader.records() {
@@ -82,6 +120,8 @@ pub fn parse_csv(text: &str) -> Result<EntryList, String> {
             make: non_empty(cell(&record, make_col)),
             model: non_empty(cell(&record, model_col)),
             sponsors: split_list(cell(&record, sponsors_col)),
+            class: non_empty(cell(&record, class_col)),
+            group: non_empty(cell(&record, group_col)),
         });
     }
     Ok(EntryList { entries })
@@ -135,6 +175,8 @@ fn json_entry(item: &Value) -> Result<Entry, String> {
         make,
         model,
         sponsors,
+        class: str_of(obj.get("class")),
+        group: str_of(obj.get("group")),
     })
 }
 
@@ -163,6 +205,55 @@ impl EntryList {
                     .iter()
                     .find(|e| crate::race_number::same(&e.number, number))
             })
+    }
+
+    /// Every entry a car number names: the exact key matches, else the ones
+    /// that differ only by a class letter (see [`EntryList::get`]).
+    fn matching(&self, number: &str) -> Vec<&Entry> {
+        let key = crate::race_number::key(number);
+        if key.is_empty() {
+            return Vec::new();
+        }
+        let exact: Vec<&Entry> = self
+            .entries
+            .iter()
+            .filter(|e| crate::race_number::key(&e.number) == key)
+            .collect();
+        if !exact.is_empty() {
+            return exact;
+        }
+        self.entries
+            .iter()
+            .filter(|e| crate::race_number::same(&e.number, number))
+            .collect()
+    }
+
+    /// The entry for a number, with a number listed in several groups told
+    /// apart. `group` is the album's group or class; with it, only entries in
+    /// that group count, so a number listed once there is [`Lookup::Unique`]
+    /// and a number that is not listed there is [`Lookup::Missing`]. Without
+    /// it, a number listed more than once is [`Lookup::Ambiguous`].
+    pub fn lookup(&self, number: &str, group: Option<&str>) -> Lookup<'_> {
+        let mut found = self.matching(number);
+        if let Some(group) = group.map(str::trim).filter(|g| !g.is_empty()) {
+            found.retain(|e| e.in_group(group));
+        }
+        match found.len() {
+            0 => Lookup::Missing,
+            1 => Lookup::Unique(found[0]),
+            _ => Lookup::Ambiguous(found),
+        }
+    }
+
+    /// [`EntryList::get`], preferring the entry in the album's group when the
+    /// number is listed in several. With no group, or none that matches, it is
+    /// `get`.
+    pub fn get_in(&self, number: &str, group: Option<&str>) -> Option<&Entry> {
+        match self.lookup(number, group) {
+            Lookup::Unique(entry) => Some(entry),
+            Lookup::Ambiguous(entries) if group.is_some() => entries.first().copied(),
+            _ => self.get(number),
+        }
     }
 
     /// The one entry whose driver names appear in `evidence`, if the match is
@@ -203,7 +294,9 @@ impl EntryList {
     /// list can be stored where a CSV one is expected.
     pub fn to_csv(&self) -> String {
         let mut writer = csv::Writer::from_writer(Vec::new());
-        let _ = writer.write_record(["number", "team", "drivers", "make", "model", "sponsors"]);
+        let _ = writer.write_record([
+            "number", "team", "drivers", "make", "model", "sponsors", "class", "group",
+        ]);
         for e in &self.entries {
             let _ = writer.write_record([
                 e.number.as_str(),
@@ -212,6 +305,8 @@ impl EntryList {
                 e.make.as_deref().unwrap_or(""),
                 e.model.as_deref().unwrap_or(""),
                 &e.sponsors.join(";"),
+                e.class.as_deref().unwrap_or(""),
+                e.group.as_deref().unwrap_or(""),
             ]);
         }
         String::from_utf8(writer.into_inner().unwrap_or_default()).unwrap_or_default()
@@ -451,6 +546,103 @@ mod tests {
             list.sponsors(),
             ["Blahst", "Liqui Moly", "Mobil 1", "Optus", "Truck Assist"]
         );
+    }
+
+    const BATHURST_CSV: &str = "number,team,drivers,make,model,sponsors\n\
+        1,Walkinshaw TWG Racing,Chaz Mostert; Fabian Coulthard,Toyota,GR Supra,Mobil 1; Optus\n\
+        3,Blanchard Racing Team,Aaron Cameron; Zak Best,Ford,Mustang S650,Liqui Moly; Blahst\n";
+
+    const CHALLENGE_CSV: &str = "number,driver,sponsor,state,make,model,class,cc,group\n\
+        78,Garnet Patterson,VB & Duggan Family Racing,SA,Aston Martin,DBR9SS,FC,6000,Supersprint A\n\
+        10,David Krusza,Parramatta Vehicle Services,NSW,Toyota,86,IB,2000,Supersprint B\n\
+        78,Mark Duggan,Victoria Bitter/Duggan Family Racing,NSW,Aston Martin,DBR9SS,FC,6000,Supersprint B\n\
+        10,Marcus Rummler,RETSA Group,NSW,Toyota,86,IB,2000,Supersprint D\n\
+        5,Daniel Quimby,FCL Transport Services/MIR Raceline,NSW,Porsche,991.2 GT3 Cup Car,FB,4000,Supersprint A\n";
+
+    const FLYER_CSV: &str = "number,driver,club,junior,year,make,model,class\n\
+        16,Andrew Buttriss,Rally Car Club Inc,,2001,Proton,Satria GTI,2R Prod Sports 0 - 2000cc\n\
+        289,Stan Nikitaras,The Grand Tour,,2025,Ford,Mustang,2R Prod Sports 4001cc and over\n";
+
+    #[test]
+    fn the_bathurst_csv_reads_every_column_and_two_drivers() {
+        let list = parse(BATHURST_CSV).unwrap();
+        let one = list.get("1").unwrap();
+        assert_eq!(one.team.as_deref(), Some("Walkinshaw TWG Racing"));
+        assert_eq!(one.drivers, ["Chaz Mostert", "Fabian Coulthard"]);
+        assert_eq!(one.make.as_deref(), Some("Toyota"));
+        assert_eq!(one.model.as_deref(), Some("GR Supra"));
+        assert_eq!(one.sponsors, ["Mobil 1", "Optus"]);
+        assert_eq!((one.class.as_deref(), one.group.as_deref()), (None, None));
+    }
+
+    #[test]
+    fn the_challenge_csv_reads_sponsor_class_and_group() {
+        let list = parse(CHALLENGE_CSV).unwrap();
+        let five = list.get("5").unwrap();
+        assert_eq!(five.drivers, ["Daniel Quimby"]);
+        assert_eq!(five.make.as_deref(), Some("Porsche"));
+        assert_eq!(five.model.as_deref(), Some("991.2 GT3 Cup Car"));
+        // A slash in a sponsor is not a list separator, unlike in drivers.
+        assert_eq!(five.sponsors, ["FCL Transport Services/MIR Raceline"]);
+        assert_eq!(five.class.as_deref(), Some("FB"));
+        assert_eq!(five.group.as_deref(), Some("Supersprint A"));
+        assert_eq!(five.team, None);
+    }
+
+    #[test]
+    fn the_flyer_csv_reads_the_club_as_the_team() {
+        let list = parse(FLYER_CSV).unwrap();
+        let sixteen = list.get("16").unwrap();
+        assert_eq!(sixteen.drivers, ["Andrew Buttriss"]);
+        assert_eq!(sixteen.team.as_deref(), Some("Rally Car Club Inc"));
+        assert_eq!(sixteen.make.as_deref(), Some("Proton"));
+        assert_eq!(sixteen.model.as_deref(), Some("Satria GTI"));
+        assert_eq!(sixteen.class.as_deref(), Some("2R Prod Sports 0 - 2000cc"));
+        assert_eq!(sixteen.group, None);
+    }
+
+    #[test]
+    fn a_number_listed_in_two_groups_is_ambiguous_until_the_group_picks_one() {
+        let list = parse(CHALLENGE_CSV).unwrap();
+        for number in ["78", "10", "078"] {
+            assert!(matches!(list.lookup(number, None), Lookup::Ambiguous(f) if f.len() == 2));
+        }
+        let b = list.lookup("78", Some("Supersprint B"));
+        assert!(matches!(&b, Lookup::Unique(e) if e.drivers == ["Mark Duggan"]));
+        // The group is matched whatever the case or punctuation.
+        assert!(matches!(
+            list.lookup("10", Some(" supersprint-d ")),
+            Lookup::Unique(e) if e.drivers == ["Marcus Rummler"]
+        ));
+        // The class also names a group, but two cars in it still tie.
+        assert!(matches!(
+            list.lookup("78", Some("FC")),
+            Lookup::Ambiguous(_)
+        ));
+        assert!(matches!(list.lookup("5", Some("FB")), Lookup::Unique(_)));
+        // Listed once overall, but not in this group: not this group's car.
+        assert_eq!(list.lookup("5", Some("Supersprint B")), Lookup::Missing);
+        assert_eq!(list.lookup("99", None), Lookup::Missing);
+        assert!(matches!(list.lookup("5", None), Lookup::Unique(_)));
+        // get_in prefers the group's entry, and is get otherwise.
+        assert_eq!(
+            list.get_in("78", Some("Supersprint B")).unwrap().drivers,
+            ["Mark Duggan"]
+        );
+        assert_eq!(
+            list.get_in("78", None).unwrap().drivers,
+            ["Garnet Patterson"]
+        );
+    }
+
+    #[test]
+    fn class_and_group_survive_the_csv_round_trip() {
+        let list = parse(CHALLENGE_CSV).unwrap();
+        assert_eq!(parse(&list.to_csv()).unwrap(), list);
+        let json = r#"[{"number":"3","make":"Ford","class":"A","group":"G1"}]"#;
+        let list = parse(json).unwrap();
+        assert_eq!(list.get("3").unwrap().group.as_deref(), Some("G1"));
+        assert_eq!(parse(&list.to_csv()).unwrap(), list);
     }
 
     #[test]

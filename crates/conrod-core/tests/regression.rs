@@ -1283,6 +1283,11 @@ fn settings_match_snapshot() {
         m.remove("identify_decision"); // Rust-only: the Decision stage's album toggle
         m.remove("blur_strictness"); // Rust-only
         m.remove("entry_list"); // Rust-only
+        m.remove("entry_fast_path"); // Rust-only: the entry list's fast path
+        m.remove("entry_fast_path_confidence"); // Rust-only
+        m.remove("entry_group"); // Rust-only
+        m.remove("number_reader"); // Rust-only: Roundel vs legacy PP-OCR race numbers
+        m.remove("roundel_threshold"); // Rust-only: the Roundel selector abstain point
         m.remove("workflow_mode"); // Rust-only: album-level scan/identify workflow
         m.remove("identify_scope"); // Rust-only: which subjects the identify lane takes
                                     // Rust-only: per-album stacking choices; the Python app has no such fields.

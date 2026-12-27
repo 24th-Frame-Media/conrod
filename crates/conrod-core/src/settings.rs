@@ -61,6 +61,41 @@ pub fn identify_scope_word(word: &str) -> &'static str {
     }
 }
 
+/// The race-number reader choices for `number_reader`: the v5 Roundel reader
+/// (`"roundel"`, Conrod's own detector + PARSeq + selector) or the legacy
+/// PP-OCR whole-crop reader (`"pp-ocr"`).
+pub const NUMBER_READER_ROUNDEL: &str = "roundel";
+pub const NUMBER_READER_PPOCR: &str = "pp-ocr";
+/// Default `roundel_threshold`: the Roundel selector's default operating
+/// point (mode "ours"). A read below it abstains.
+pub const DEFAULT_ROUNDEL_THRESHOLD: f64 = 0.68;
+/// Default `entry_fast_path_confidence`: the Roundel selector's conservative
+/// operating point. Only a read at or above it may skip the vision model.
+pub const DEFAULT_ENTRY_FAST_PATH_CONFIDENCE: f64 = 0.84;
+
+/// The one normaliser for `number_reader`, shared by the settings loader and
+/// every reader of the choice: surrounding space and case are ignored, and a
+/// word this build does not know reads as [`NUMBER_READER_PPOCR`] -- the
+/// legacy reader stays the default until Roundel parity and its assets are
+/// cleared for shipping, and a nonsense word must not silently pick a reader
+/// whose models may not even be installed.
+pub fn number_reader_word(word: &str) -> &'static str {
+    match word.trim().to_ascii_lowercase().replace('_', "-").as_str() {
+        NUMBER_READER_ROUNDEL => NUMBER_READER_ROUNDEL,
+        _ => NUMBER_READER_PPOCR,
+    }
+}
+
+/// A 0-to-1 threshold as stored: a finite value clamped into range, anything
+/// else (a hand-built NaN) the given default.
+pub fn threshold_or_default(value: f64, default: f64) -> f64 {
+    if value.is_finite() {
+        value.clamp(0.0, 1.0)
+    } else {
+        default
+    }
+}
+
 /// Default order of the three Identify stages: OCR, then Decision, then Vision.
 pub const DEFAULT_IDENTIFY_ORDER: [&str; 3] = ["ocr", "decision", "vision"];
 
@@ -546,6 +581,17 @@ pub struct Settings {
     pub plate_max_len: i64,
     pub max_plates_per_vehicle: i64,
     pub read_numbers: bool,
+    /// Which reader reads race numbers: [`NUMBER_READER_ROUNDEL`] ("roundel",
+    /// the v5 detector/reader/selector) or [`NUMBER_READER_PPOCR`] ("pp-ocr",
+    /// the legacy whole-crop and plate-crop PP-OCR reads). Default "pp-ocr"
+    /// until Roundel parity and assets are cleared; normalised by
+    /// [`number_reader_word`]. Plates and unrelated visible text keep their
+    /// own readers either way -- only the race-number read switches.
+    pub number_reader: String,
+    /// Below this selector probability the Roundel reader abstains (no race
+    /// number): [`DEFAULT_ROUNDEL_THRESHOLD`] (0.68, the default operating
+    /// point). Only consulted when `number_reader` is "roundel".
+    pub roundel_threshold: f64,
     pub ocr_accept_confidence: f64,
     pub number_min_len: i64,
     pub number_max_len: i64,
@@ -769,6 +815,17 @@ pub struct Settings {
     pub blur_explicit: bool,
     /// Path to a race entry list (CSV or JSON). Empty means none.
     pub entry_list: String,
+    /// With an entry list loaded, a confidently read number that names one
+    /// entry fills the car from the list and the vision model is not asked.
+    pub entry_fast_path: bool,
+    /// How sure the number read must be (0 to 1) for the fast path: for
+    /// Roundel that is the selector probability, and the default is the
+    /// conservative operating point ([`DEFAULT_ENTRY_FAST_PATH_CONFIDENCE`],
+    /// 0.84). An unsure read still goes to the model.
+    pub entry_fast_path_confidence: f64,
+    /// The group or class this album shoots ("Supersprint A", "FB"), used to
+    /// tell apart a number the list holds in several groups. Empty: all.
+    pub entry_group: String,
     /// Which strategy shares work between moment services: "least_busy",
     /// "round_robin" or "random". Missing or unknown reads as "least_busy"
     /// (see [`moments_strategy_word`]).
@@ -845,6 +902,8 @@ impl Default for Settings {
             plate_max_len: 8,
             max_plates_per_vehicle: 2,
             read_numbers: true,
+            number_reader: NUMBER_READER_PPOCR.into(),
+            roundel_threshold: DEFAULT_ROUNDEL_THRESHOLD,
             ocr_accept_confidence: 0.80,
             number_min_len: 1,
             number_max_len: 3,
@@ -948,6 +1007,9 @@ impl Default for Settings {
             blur_strictness: "moderate".into(),
             blur_explicit: false,
             entry_list: String::new(),
+            entry_fast_path: true,
+            entry_fast_path_confidence: DEFAULT_ENTRY_FAST_PATH_CONFIDENCE,
+            entry_group: String::new(),
             moments_strategy: "least_busy".into(),
             moments_vlm_fallback: true,
             moments_services: Vec::new(),
@@ -1211,6 +1273,15 @@ impl Settings {
         // One spelling of the scope word too: a missing or nonsense value is
         // the default, keepers.
         settings.identify_scope = settings.identify_scope().to_string();
+        // One spelling of the number-reader word too: an unknown word is the
+        // legacy reader, never a silent switch to Roundel.
+        settings.number_reader = settings.number_reader().to_string();
+        settings.roundel_threshold =
+            threshold_or_default(settings.roundel_threshold, DEFAULT_ROUNDEL_THRESHOLD);
+        settings.entry_fast_path_confidence = threshold_or_default(
+            settings.entry_fast_path_confidence,
+            DEFAULT_ENTRY_FAST_PATH_CONFIDENCE,
+        );
         settings.auto_pick_min_stars = settings.auto_pick_min_stars.clamp(0, 5);
         // The wizard's answers, with anything this build does not know gone.
         settings.user_profile = crate::user_profile::UserProfile::sanitize(&settings.user_profile);
@@ -1281,6 +1352,28 @@ impl Settings {
     /// says "everything".
     pub fn identify_scope(&self) -> &'static str {
         identify_scope_word(&self.identify_scope)
+    }
+
+    /// This album's race-number reader, normalised: [`NUMBER_READER_ROUNDEL`]
+    /// only when the stored word says so, else [`NUMBER_READER_PPOCR`]. Call
+    /// it instead of comparing the stored string: a hand-built or patched
+    /// settings value may not be normalised yet.
+    pub fn number_reader(&self) -> &'static str {
+        number_reader_word(&self.number_reader)
+    }
+
+    /// The Roundel abstain threshold in force: the stored value clamped to
+    /// 0..=1, or [`DEFAULT_ROUNDEL_THRESHOLD`] when it is not finite.
+    pub fn effective_roundel_threshold(&self) -> f64 {
+        threshold_or_default(self.roundel_threshold, DEFAULT_ROUNDEL_THRESHOLD)
+    }
+
+    /// The entry fast path's confidence floor in force, likewise clamped.
+    pub fn effective_entry_fast_path_confidence(&self) -> f64 {
+        threshold_or_default(
+            self.entry_fast_path_confidence,
+            DEFAULT_ENTRY_FAST_PATH_CONFIDENCE,
+        )
     }
 
     /// The blur strictness a scan applies: the album's own choice when one was
@@ -1405,6 +1498,9 @@ impl Settings {
         settings
             .vlm_services
             .retain(|service| is_vision_provider(&service.provider));
+        settings.number_reader = settings.number_reader().to_string();
+        settings.roundel_threshold = settings.effective_roundel_threshold();
+        settings.entry_fast_path_confidence = settings.effective_entry_fast_path_confidence();
         settings.auto_pick_min_stars = settings.auto_pick_min_stars.clamp(0, 5);
         settings.corrupt = corrupt;
         settings
@@ -1415,6 +1511,9 @@ impl Settings {
         // struct by hand.
         let mut copy = self.clone();
         copy.moments_strategy = moments_strategy_word(&copy.moments_strategy).to_string();
+        copy.number_reader = copy.number_reader().to_string();
+        copy.roundel_threshold = copy.effective_roundel_threshold();
+        copy.entry_fast_path_confidence = copy.effective_entry_fast_path_confidence();
         // Corruption is a fact about the file that was just read, not a setting:
         // the next save writes a clean file and the warning goes away.
         copy.corrupt = None;
@@ -1651,6 +1750,52 @@ mod tests {
         );
         std::fs::write(&path, r#"{"identify_scope":"all of them"}"#).unwrap();
         assert_eq!(Settings::load(&path).identify_scope(), "keepers");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn the_number_reader_defaults_to_pp_ocr_and_only_roundel_picks_roundel() {
+        assert_eq!(Settings::default().number_reader, "pp-ocr");
+        assert_eq!(Settings::default().number_reader(), NUMBER_READER_PPOCR);
+        assert_eq!(Settings::default().roundel_threshold, 0.68);
+        assert_eq!(Settings::default().entry_fast_path_confidence, 0.84);
+        assert!(Settings::default().entry_fast_path);
+        assert_eq!(number_reader_word(" roundel "), NUMBER_READER_ROUNDEL);
+        assert_eq!(number_reader_word("ROUNDEL"), NUMBER_READER_ROUNDEL);
+        assert_eq!(number_reader_word("pp-ocr"), NUMBER_READER_PPOCR);
+        assert_eq!(number_reader_word("pp_ocr"), NUMBER_READER_PPOCR);
+        // Unknown words are the legacy reader, not a silent switch.
+        assert_eq!(number_reader_word("roundell"), NUMBER_READER_PPOCR);
+        assert_eq!(number_reader_word(""), NUMBER_READER_PPOCR);
+
+        // A patch and a stored file normalise to one spelling, and the
+        // thresholds clamp into 0..=1.
+        let patch: Map<String, Value> = serde_json::from_str(
+            r#"{"number_reader":" Roundel ","roundel_threshold":1.7,
+                "entry_fast_path_confidence":-0.5,"entry_group":" Group A "}"#,
+        )
+        .unwrap();
+        let chosen = Settings::default().apply(&patch);
+        assert_eq!(chosen.number_reader, "roundel");
+        assert_eq!(chosen.roundel_threshold, 1.0);
+        assert_eq!(chosen.entry_fast_path_confidence, 0.0);
+        assert_eq!(chosen.entry_group.trim(), "Group A");
+
+        let root =
+            std::env::temp_dir().join(format!("conrod-roundel-reader-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("settings.json");
+        std::fs::write(
+            &path,
+            r#"{"number_reader":"roundel","roundel_threshold":0.5,"focus_scale":3}"#,
+        )
+        .unwrap();
+        let loaded = Settings::load(&path);
+        assert_eq!(loaded.number_reader(), NUMBER_READER_ROUNDEL);
+        assert_eq!(loaded.roundel_threshold, 0.5);
+        std::fs::write(&path, r#"{"number_reader":"nonsense","focus_scale":3}"#).unwrap();
+        assert_eq!(Settings::load(&path).number_reader(), NUMBER_READER_PPOCR);
         std::fs::remove_dir_all(&root).unwrap();
     }
 
