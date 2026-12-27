@@ -253,6 +253,24 @@ fn pending(d: &Desktop, job: i64, everything: bool, rejudge: bool) -> Result<Vec
     )
 }
 
+/// Frames of the pending universe an earlier run already judged: the same
+/// rows [`pending`] without its unjudged filter, counted.
+fn judged_count(d: &Desktop, job: i64, everything: bool) -> Result<u64> {
+    let keepers = if everything {
+        String::new()
+    } else {
+        "AND (COALESCE(i.picked,0)=1 OR COALESCE(i.burst_pick,0)=1 OR COALESCE((SELECT max(d.burst_pick) FROM detections d WHERE d.image_id=i.id),0)=1)".to_string()
+    };
+    let count: i64 = lock(&d.reader)
+        .query_row(
+            &format!("SELECT count(*) FROM images i WHERE i.job_id=? AND i.status='done' AND COALESCE(i.rejected,0)=0 AND COALESCE(i.copy_of,0)=0 AND i.moments IS NOT NULL {keepers}"),
+            [job],
+            |r| r.get(0),
+        )
+        .map_err(err)?;
+    Ok(count.max(0) as u64)
+}
+
 /// What a frame's main subject is, for routing between the car and bike
 /// vocabularies: the detector's own class, or `Unknown` when it cannot say
 /// (a motorcycle it called `bicycle`, or no vehicle box at all).
@@ -553,7 +571,16 @@ pub(crate) fn run_decision(
         }
     };
     if let Some(p) = progress {
-        p.total(IDENTIFY_DECISION, to_ask(d, job, lanes, scope)? as u64);
+        // Frames judged by an earlier run are in the stage's done count: a
+        // resume carries on from them instead of counting only what is left.
+        let judged = judged_count(d, job, scope == settings::IDENTIFY_EVERYTHING)?;
+        if judged > 0 {
+            p.carry(IDENTIFY_DECISION, judged);
+        }
+        p.total(
+            IDENTIFY_DECISION,
+            to_ask(d, job, lanes, scope)? as u64 + judged,
+        );
     }
     run_type_round(d, job, stop, task, cfg, lanes, judge.as_ref(), progress)?;
     if stop.load(Ordering::Relaxed) || control.is_skipped(IDENTIFY_DECISION) {
@@ -1173,6 +1200,25 @@ mod tests {
         assert!(!seat.is_available());
         let request = Request::new("x");
         assert!(seat.decide(&request).unwrap_err().contains("not installed"));
+    }
+
+    #[test]
+    fn a_resume_counts_the_frames_an_earlier_run_already_judged() {
+        use crate::testkit::Lib;
+        let lib = Lib::new("moments-judged");
+        let judged = lib.frame("a.jpg", None);
+        let _unjudged = lib.frame("b.jpg", None);
+        let rejected = lib.frame("c.jpg", None);
+        lib.sql("UPDATE images SET moments='{}' WHERE id=?", [judged]);
+        lib.sql(
+            "UPDATE images SET moments='{}',rejected=1 WHERE id=?",
+            [rejected],
+        );
+        assert_eq!(judged_count(lib.d(), lib.job, true).unwrap(), 1);
+        // Keepers only: the judged frame is no keeper until it is picked.
+        assert_eq!(judged_count(lib.d(), lib.job, false).unwrap(), 0);
+        lib.sql("UPDATE images SET picked=1 WHERE id=?", [judged]);
+        assert_eq!(judged_count(lib.d(), lib.job, false).unwrap(), 1);
     }
 
     #[test]

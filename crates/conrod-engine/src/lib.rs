@@ -113,6 +113,7 @@ pub mod importing;
 pub mod library;
 pub mod lightroom;
 mod looks;
+pub mod memory;
 pub mod metadata;
 pub mod moments;
 mod ocr_gate;
@@ -1522,6 +1523,14 @@ pub(crate) fn scan_files_with_setup(
                 settings.detect_workers,
                 conrod_core::settings::worker_caps().detect,
             ) as usize;
+            // Little memory to spare: one session, not two. Said out loud
+            // (the activity log) rather than done silently.
+            let (sessions, shrunk) = crate::memory::shrink(sessions, 1);
+            if let Some(from) = shrunk {
+                hub.note(format!(
+                    "Low memory: {from} detector sessions became {sessions}"
+                ));
+            }
             let mut loaded = Vec::with_capacity(sessions);
             for _ in 0..sessions {
                 match Detector::load(&detector_model(), Device::Auto) {
@@ -1571,6 +1580,12 @@ pub(crate) fn scan_files_with_setup(
         // album's `workers` setting overrides it within that cap.
         let workers = settings.cull_workers() as usize;
         let workers = workers.min(paths.len().max(1));
+        // Each lane holds a decoded frame: on a machine with little memory
+        // left, fewer frames in flight beat a scan the OS kills outright.
+        let (workers, shrunk) = crate::memory::shrink(workers, 4);
+        if let Some(from) = shrunk {
+            hub.note(format!("Low memory: {from} scan workers became {workers}"));
+        }
         // The stages a frame passes through here.
         let stages = &CULL_STAGES;
         if let Some(p) = &progress {

@@ -101,7 +101,7 @@ struct Inner {
 /// The crop decoders.
 pub struct CropService {
     inner: Arc<Inner>,
-    threads: Vec<std::thread::JoinHandle<()>>,
+    threads: Mutex<Vec<std::thread::JoinHandle<()>>>,
 }
 
 impl CropService {
@@ -131,7 +131,10 @@ impl CropService {
                 .expect("a crop thread");
             threads.push(handle);
         }
-        Arc::new(CropService { inner, threads })
+        Arc::new(CropService {
+            inner,
+            threads: Mutex::new(threads),
+        })
     }
 
     /// Ask for detection `det_id`'s crop at `px` on its long edge.
@@ -169,8 +172,9 @@ impl CropService {
     }
 }
 
-impl Drop for CropService {
-    fn drop(&mut self) {
+impl CropService {
+    /// Close the queue and wake the decoders, without joining them.
+    fn close(&self) {
         {
             // Under the queue's lock: a decoder about to wait has seen it, or
             // will be woken by it.
@@ -178,9 +182,23 @@ impl Drop for CropService {
             self.inner.closed.store(true, Ordering::Relaxed);
         }
         self.inner.wake.notify_all();
-        for thread in std::mem::take(&mut self.threads) {
+    }
+
+    /// Close and join the decoders. The window's teardown calls this; a
+    /// drop (a controller may sit in a thread-local) only closes.
+    pub fn shutdown(&self) {
+        self.close();
+        for thread in std::mem::take(&mut *lock(&self.threads)) {
             let _ = thread.join();
         }
+    }
+}
+
+impl Drop for CropService {
+    fn drop(&mut self) {
+        // Close only, never join (see `Warmer`).
+        self.close();
+        drop(std::mem::take(&mut *lock(&self.threads)));
     }
 }
 

@@ -2552,6 +2552,17 @@ impl Desktop {
         for stage in ["read", "detect", "sharpness"] {
             progress.carry(stage, carried);
         }
+        // The header pass is told the same way: frames whose headers an
+        // earlier run already read are seeded, even where a column could
+        // never be filled and this run reads the file again.
+        let seeded = scalar(
+            &lock(&self.reader),
+            "SELECT count(*) FROM images WHERE job_id=? AND COALESCE(copy_of,0)=0 AND camera IS NOT NULL AND taken_at IS NOT NULL AND lens IS NOT NULL AND iso IS NOT NULL AND file_size IS NOT NULL",
+            [job],
+        )
+        .unwrap_or(0)
+        .max(0) as u64;
+        progress.carry_seed(seeded);
         let photos = carried + paths.len() as u64;
         progress.album(photos);
         // Grouping and picking each pass the whole album once, at the end; a run
@@ -5174,6 +5185,27 @@ mod tests {
         lib.sql("UPDATE images SET status='pending' WHERE id=?", [waiting]);
         let paths = unfinished_paths(&lib.db(), lib.job).unwrap();
         assert_eq!(paths, vec![lib.root.join("waiting.jpg")]);
+    }
+
+    /// An album whose scan was cut off mid-cull (status still `scanning`:
+    /// the process died, or the window ended in an error before the engine
+    /// could stop it) is marked `stopped` at the next open, so the album
+    /// is offered its resume instead of looking running forever.
+    #[test]
+    fn a_scan_left_scanning_is_stopped_and_resumable_at_the_next_open() {
+        use crate::testkit::Lib;
+        let lib = Lib::new("left-scanning");
+        lib.frame("seeded.jpg", None);
+        lib.sql("UPDATE jobs SET status='scanning' WHERE id=?", [lib.job]);
+        lib.sql("UPDATE images SET visible=0 WHERE job_id=?", [lib.job]);
+        assert_eq!(lib.d().reconcile_interrupted().unwrap(), 1);
+        let st: String = lib.one("SELECT status FROM jobs WHERE id=?", [lib.job]);
+        assert_eq!(st, "stopped");
+        let visible: i64 = lib.one(
+            "SELECT visible FROM images WHERE job_id=? LIMIT 1",
+            [lib.job],
+        );
+        assert_eq!(visible, 1, "what the scan seeded is shown, not hidden");
     }
 
     #[test]

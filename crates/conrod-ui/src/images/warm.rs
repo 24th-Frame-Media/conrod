@@ -103,16 +103,34 @@ impl Warmer {
     }
 }
 
-impl Drop for Warmer {
-    fn drop(&mut self) {
+impl Warmer {
+    /// Signal stop without joining: what a late drop (the thread-local's, at
+    /// process exit) may do. Joining there panics when the worker is already
+    /// gone, and a panic in a thread-local destructor aborts the process.
+    fn signal_stop(&mut self) {
         {
             let mut state = lock(&self.inner.state);
             state.stop = true;
         }
         self.inner.wake.notify_all();
+    }
+
+    /// Signal stop and join. The window's orderly teardown calls this
+    /// through [`shutdown`], before the engine goes away.
+    fn shutdown(&mut self) {
+        self.signal_stop();
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
         }
+    }
+}
+
+impl Drop for Warmer {
+    fn drop(&mut self) {
+        self.signal_stop();
+        // The handle is dropped, not joined: the worker was told to stop
+        // and ends on its own. Joining is [`Warmer::shutdown`]'s job.
+        drop(self.worker.take());
     }
 }
 
@@ -163,7 +181,13 @@ pub fn install(
     ready: impl Fn(i64, bool) + Send + Sync + 'static,
 ) {
     let warmer = Warmer::start(Box::new(exists), Box::new(make), Box::new(ready));
-    WARMER.with(|slot| *slot.borrow_mut() = Some(warmer));
+    WARMER.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        if let Some(mut old) = slot.take() {
+            old.shutdown();
+        }
+        *slot = Some(warmer);
+    });
 }
 
 /// Ask the window's warmer for frames; a no-op before install (tests, demos
@@ -178,7 +202,11 @@ pub fn warm(ids: &[i64]) {
 
 /// Stop and join the worker before the engine goes away.
 pub fn shutdown() {
-    WARMER.with(|slot| slot.borrow_mut().take());
+    WARMER.with(|slot| {
+        if let Some(mut warmer) = slot.borrow_mut().take() {
+            warmer.shutdown();
+        }
+    });
 }
 
 #[cfg(test)]
@@ -244,6 +272,30 @@ mod tests {
         gate.release();
         wait_until_empty(&warmer);
         assert_eq!(*lock(&made), vec![7]);
+    }
+
+    /// A drop must not join: the thread-local's drop at process exit once
+    /// joined a worker Windows had already killed, panicked, and aborted
+    /// the process. Dropping a warmer whose worker is held in its make call
+    /// returns at once; the signalled worker ends when the call is released.
+    #[test]
+    fn dropping_a_warmer_signals_stop_without_joining() {
+        let (warmer, _made, gate) = made_warmer();
+        warmer.warm(&[9]);
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while warmer.pending() != 1 {
+            assert!(Instant::now() < deadline, "the worker never took frame 9");
+            std::thread::yield_now();
+        }
+        let (dropped_tx, dropped_rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            drop(warmer);
+            let _ = dropped_tx.send(());
+        });
+        dropped_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("the drop returned without joining the held worker");
+        gate.release();
     }
 
     #[test]

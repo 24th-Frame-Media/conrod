@@ -90,6 +90,28 @@ pub(crate) fn pending_detections(region: &str, eligibility: &str, only_new: bool
     )
 }
 
+/// How many subjects the pending query's universe holds with `extra` added:
+/// what an incremental run has already done at a stage, counted the same way
+/// the run itself counts what is left.
+fn detections_count(
+    d: &Desktop,
+    job: i64,
+    region: &str,
+    eligibility: &str,
+    extra: &str,
+) -> Result<u64> {
+    let count: i64 = lock(&d.reader)
+        .query_row(
+            &format!(
+                "SELECT count(*) FROM detections d JOIN images i ON i.id=d.image_id WHERE i.job_id=? AND COALESCE(d.region_type,'vehicle')='{region}' AND COALESCE(d.reviewed,0)=0 AND COALESCE(i.copy_of,0)=0 AND {eligibility}{extra}"
+            ),
+            [job],
+            |r| r.get(0),
+        )
+        .map_err(err)?;
+    Ok(count.max(0) as u64)
+}
+
 /// The scope one identify run uses: the command's own argument when it has
 /// one, otherwise the album's stored setting (keepers by default).
 pub(crate) fn run_scope(album_scope: &str, arg: Option<&str>) -> &'static str {
@@ -1472,6 +1494,24 @@ pub(crate) fn identify_stage(
             &pending_detections(region, eligibility, only_new),
             [job],
         )?;
+        // What an earlier run already did at the naming stages, in the same
+        // universe: subjects this incremental run will not visit, because
+        // they are already read, or their numbers are already stored. A full
+        // re-read does the work again and carries nothing.
+        let (ocr_carried, vision_carried) = if only_new {
+            let eligible = detections_count(d, job, region, eligibility, "")?;
+            let stored =
+                detections_count(
+                    d,
+                    job,
+                    region,
+                    eligibility,
+                    " AND d.read_at IS NOT NULL AND INSTR(COALESCE(d.attributes,''),'\"ocr_read\":true')>0",
+                )?;
+            (stored, eligible.saturating_sub(pending.len() as u64))
+        } else {
+            (0, 0)
+        };
         // The stage flags this run works with: one plan, applied everywhere.
         let ocr_on = plan.ocr;
         let decision_on = plan.decision;
@@ -1517,8 +1557,19 @@ pub(crate) fn identify_stage(
             });
             let progress = d.run_progress(job);
             if let Some(p) = &progress {
-                p.skip_stage(IDENTIFY_OCR);
-                p.skip_stage(IDENTIFY_VISION);
+                // Nothing is left to read: a stage an earlier run finished
+                // says done, with its subjects in it, not skipped.
+                for (stage, on, carried) in [
+                    (IDENTIFY_OCR, ocr_on, ocr_carried),
+                    (IDENTIFY_VISION, vision_on, vision_carried),
+                ] {
+                    if on && carried > 0 {
+                        p.carry(stage, carried);
+                        p.finish_stage(stage);
+                    } else {
+                        p.skip_stage(stage);
+                    }
+                }
             }
             if decision_on && !stop.load(Ordering::Relaxed) {
                 if let Some(p) = &progress {
@@ -1639,10 +1690,17 @@ pub(crate) fn identify_stage(
             }
             describe_stages(p, &settings);
             // The subjects are counted now: both stages say how many they have
-            // before either starts.
-            for (stage, on) in [(IDENTIFY_OCR, ocr_on), (IDENTIFY_VISION, vision_on)] {
+            // before either starts, this run's earlier work included, so a
+            // resume's bar carries on from where the last run stopped.
+            for (stage, on, carried) in [
+                (IDENTIFY_OCR, ocr_on, ocr_carried),
+                (IDENTIFY_VISION, vision_on, vision_carried),
+            ] {
                 if on {
-                    p.total(stage, pending.len() as u64);
+                    if carried > 0 {
+                        p.carry(stage, carried);
+                    }
+                    p.plan(stage, pending.len() as u64);
                 }
             }
         }
@@ -1650,6 +1708,20 @@ pub(crate) fn identify_stage(
         // The Vision stage's own seats: the album's preference when both models
         // run locally, else today's identify count. OCR keeps `workers`.
         let vision_workers = seats.vision.min(frames.len().max(1)).max(1);
+        // Each identify worker carries its own readers: little memory to
+        // spare means fewer of them, said in the activity log.
+        let (workers, shrunk) = crate::memory::shrink(workers, 2);
+        let (vision_workers, shrunk_vision) = crate::memory::shrink(vision_workers, 2);
+        if let Some(from) = shrunk {
+            d.hub.note(format!(
+                "Low memory: {from} identify workers became {workers}"
+            ));
+        }
+        if let Some(from) = shrunk_vision {
+            d.hub.note(format!(
+                "Low memory: {from} vision workers became {vision_workers}"
+            ));
+        }
         live.set_workers(workers);
         let passes: Mutex<HashMap<i64, analyze::OcrPass>> = Mutex::new(HashMap::new());
         let stage_order = settings.identify_stage_order();
@@ -1695,7 +1767,7 @@ pub(crate) fn identify_stage(
             if ocr_on {
                 if let Some(p) = &progress {
                     p.phase(IDENTIFY_OCR);
-                    p.total(IDENTIFY_OCR, pending.len() as u64);
+                    p.left(IDENTIFY_OCR, pending.len() as u64);
                 }
                 if track_live_phase {
                     live.begin_phase(identify_live::OCR_PHASE, pending.len());
@@ -1866,7 +1938,7 @@ pub(crate) fn identify_stage(
                     let (vision_model, vision_device) = vision_models(&vision_settings);
                     p.describe(IDENTIFY_VISION, vision_model, vision_device);
                     p.phase(IDENTIFY_VISION);
-                    p.total(IDENTIFY_VISION, pending.len() as u64);
+                    p.left(IDENTIFY_VISION, pending.len() as u64);
                 }
                 if set_worker_count {
                     live.set_workers(vision_workers);
@@ -2650,6 +2722,49 @@ mod tests {
             .map(|r| r.unwrap())
             .collect();
         assert_eq!(all, vec![read, fresh]);
+    }
+
+    #[test]
+    fn a_resume_counts_the_subjects_an_earlier_run_already_read() {
+        use crate::testkit::Lib;
+        let lib = Lib::new("identify-carried");
+        // One subject read and numbered before, one read without numbers,
+        // one still unread, and one unread whose numbers are already stored.
+        let read_numbered = lib.detection(lib.frame("a.jpg", None), "vehicle", 0.9);
+        let read_plain = lib.detection(lib.frame("b.jpg", None), "vehicle", 0.9);
+        let _unread = lib.detection(lib.frame("c.jpg", None), "vehicle", 0.9);
+        let stored_only = lib.detection(lib.frame("d.jpg", None), "vehicle", 0.9);
+        lib.sql(
+            "UPDATE detections SET read_at=1,attributes='{\"ocr_read\":true}' WHERE id=?",
+            [read_numbered],
+        );
+        lib.sql("UPDATE detections SET read_at=1 WHERE id=?", [read_plain]);
+        lib.sql(
+            "UPDATE detections SET attributes='{\"ocr_read\":true}' WHERE id=?",
+            [stored_only],
+        );
+        let everything = identify_eligibility("everything");
+        let eligible = detections_count(lib.d(), lib.job, "vehicle", everything, "").unwrap();
+        assert_eq!(eligible, 4);
+        // Only the numbered subject the run will not visit counts for OCR:
+        // the stored-but-unread one is visited, and counted as it goes.
+        let ocr = detections_count(
+            lib.d(),
+            lib.job,
+            "vehicle",
+            everything,
+            " AND d.read_at IS NOT NULL AND INSTR(COALESCE(d.attributes,''),'\"ocr_read\":true')>0",
+        )
+        .unwrap();
+        assert_eq!(ocr, 1);
+        // Naming is done for the two read subjects, whatever their numbers.
+        let pending = rows(
+            &lib.db(),
+            &pending_detections("vehicle", everything, true),
+            [lib.job],
+        )
+        .unwrap();
+        assert_eq!(eligible - pending.len() as u64, 2);
     }
 
     #[test]

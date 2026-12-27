@@ -89,12 +89,23 @@ impl Pump {
     }
 }
 
-impl Drop for Pump {
-    fn drop(&mut self) {
+impl Pump {
+    /// Signal stop and join. The window's teardown calls this before the
+    /// engine goes, so no thread reads it mid-stop.
+    pub fn shutdown(&mut self) {
         self.stop.store(true, Ordering::Release);
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
         }
+    }
+}
+
+impl Drop for Pump {
+    fn drop(&mut self) {
+        // Signal only, never join: a drop must not join a thread that may
+        // already be gone (see `Warmer`).
+        self.stop.store(true, Ordering::Release);
+        drop(self.worker.take());
     }
 }
 

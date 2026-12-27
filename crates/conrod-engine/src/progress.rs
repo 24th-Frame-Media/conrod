@@ -174,6 +174,9 @@ fn lane_of<'a>(
 /// far, of how many, and how fast.
 #[derive(Default)]
 struct SeedCount {
+    /// Files an earlier run already read headers for. This run's own ticks
+    /// are relative to what is left; `done`/`total` here include these.
+    base: u64,
     done: u64,
     total: u64,
     /// Its count is known, or it is known not to run.
@@ -393,12 +396,24 @@ impl Progress {
     /// never goes back.
     pub fn seed(&self, done: u64, total: u64) {
         let mut seed = crate::lock(&self.seed);
-        if seed.total != total {
-            seed.total = total;
-            seed.done = 0;
+        let whole = seed.base.saturating_add(total);
+        if seed.total != whole {
+            seed.total = whole;
+            seed.done = seed.base;
         }
         seed.counted = true;
-        seed.done = seed.done.max(done.min(total));
+        seed.done = seed.done.max(seed.base.saturating_add(done.min(total)));
+    }
+
+    /// `files` headers an earlier run already read: they are in this pass's
+    /// count from the first tick, so a resume's Reading photos step carries on
+    /// from where it stopped instead of starting at zero over what is left.
+    pub fn carry_seed(&self, files: u64) {
+        let mut seed = crate::lock(&self.seed);
+        seed.base = seed.base.saturating_add(files);
+        seed.done = seed.done.saturating_add(files);
+        seed.total = seed.total.saturating_add(files);
+        seed.counted = true;
     }
 
     /// These disk workers are separate from the cull pool, which starts after seeding.
@@ -1618,6 +1633,241 @@ mod tests {
         progress.settle("pick", 8);
         assert_eq!(stage(&progress, "group"), (8, 8, 0));
         assert_eq!(stage(&progress, "pick"), (8, 8, 0));
+    }
+
+    #[test]
+    fn a_resumed_header_pass_counts_the_files_an_earlier_run_read() {
+        let progress = fake(21);
+        progress.album(61);
+        // 23 headers were read before the scan stopped; this run has 38 to
+        // read beside the earlier ones.
+        progress.carry_seed(23);
+        progress.seed(0, 38);
+        let snap = progress.snapshot();
+        assert_eq!((snap.done, snap.total), (23, 61), "not 0 of the 38 left");
+        let read = &snap.pipeline.stages[0];
+        assert_eq!((read.done, read.total), (23, 61));
+        progress.seed(10, 38);
+        assert_eq!(
+            (progress.snapshot().done, progress.snapshot().total),
+            (33, 61)
+        );
+        progress.seed(38, 38);
+        let snap = progress.snapshot();
+        assert_eq!(
+            (snap.pipeline.stages[0].done, snap.pipeline.stages[0].total),
+            (0, 0)
+        );
+        progress.end_seed();
+        // A fresh run's seed counts are untouched by the carry.
+        let fresh = fake(22);
+        fresh.album(61);
+        fresh.seed(0, 61);
+        assert_eq!((fresh.snapshot().done, fresh.snapshot().total), (0, 61));
+    }
+
+    #[test]
+    fn a_resume_part_way_through_the_photos_reads_like_a_fresh_run_there() {
+        // The same album at the same place, reached two ways in one look:
+        // a fresh run that read 23 of 61 photos, and a resumed one told the
+        // 23 are already done.
+        let fresh = fake(23);
+        fresh.album(61);
+        fresh.seed(61, 61);
+        fresh.end_seed();
+        for stage in ["read", "detect", "sharpness", "group", "pick"] {
+            fresh.plan(stage, 61);
+        }
+        for stage in ["read", "detect", "sharpness"] {
+            fresh.advance(stage, 23);
+        }
+        let resumed = fake(24);
+        resumed.album(61);
+        resumed.carry_seed(61);
+        resumed.seed(0, 0);
+        resumed.end_seed();
+        for stage in ["read", "detect", "sharpness"] {
+            resumed.carry(stage, 23);
+            resumed.plan(stage, 38);
+        }
+        for stage in ["group", "pick"] {
+            resumed.plan(stage, 61);
+        }
+        let (fresh_snap, resumed_snap) = (fresh.snapshot(), resumed.snapshot());
+        assert_eq!(
+            (resumed_snap.done, resumed_snap.total),
+            (23, 61),
+            "the photos done earlier are in the count"
+        );
+        for stage in fresh_snap
+            .pipeline
+            .stages
+            .iter()
+            .zip(&resumed_snap.pipeline.stages)
+        {
+            assert_eq!(
+                (stage.0.done, stage.0.total),
+                (stage.1.done, stage.1.total),
+                "{}",
+                stage.0.id
+            );
+        }
+        assert!(
+            (resumed_snap.overall.fraction - fresh_snap.overall.fraction).abs() < 1e-9,
+            "the bar carries on where the fresh run is: {} against {}",
+            resumed_snap.overall.fraction,
+            fresh_snap.overall.fraction
+        );
+        assert!(resumed_snap.overall.fraction > 0.0);
+        assert!(resumed_snap.overall.fraction < 1.0, "still running");
+
+        // It never goes backwards, a hand reject leaves every total the same
+        // way, and a failed photo is out of the stages it never reached.
+        let before = resumed_snap.overall.fraction;
+        resumed.abandon(&["read", "detect", "sharpness"], 0, false);
+        for stage in ["read", "detect", "sharpness"] {
+            resumed.advance(stage, 1);
+        }
+        let after = resumed.snapshot();
+        assert!(
+            after.overall.fraction >= before,
+            "{} after {before}",
+            after.overall.fraction
+        );
+        for stage in &after.pipeline.stages[..3] {
+            assert_eq!(stage.total, 60, "{}", stage.id);
+        }
+        resumed.advance("read", 1);
+        resumed.abandon(&["read", "detect", "sharpness"], 1, true);
+        let failed = resumed.snapshot();
+        assert_eq!(
+            (
+                failed.pipeline.stages[1].total,
+                failed.pipeline.stages[1].errors
+            ),
+            (59, 1)
+        );
+        assert_eq!(failed.pipeline.stages[0].total, 60);
+        assert!(failed.overall.fraction >= after.overall.fraction);
+    }
+
+    #[test]
+    fn a_resume_at_naming_counts_the_subjects_already_read() {
+        let progress = fake(25);
+        progress.album(61);
+        progress.carry_seed(61);
+        progress.seed(0, 0);
+        progress.end_seed();
+        // Every photo is culled and grouped; naming got part way through.
+        for stage in ["read", "detect", "sharpness"] {
+            progress.carry(stage, 61);
+        }
+        for stage in ["group", "pick"] {
+            progress.settle(stage, 61);
+        }
+        progress.carry(IDENTIFY_OCR, 20);
+        progress.plan(IDENTIFY_OCR, 10);
+        progress.carry(IDENTIFY_DECISION, 40);
+        progress.plan(IDENTIFY_DECISION, 21);
+        progress.carry(IDENTIFY_VISION, 25);
+        progress.plan(IDENTIFY_VISION, 5);
+        let snap = progress.snapshot();
+        for node in snap.pipeline.stages.iter().filter(|node| {
+            ["read", "detect", "sharpness", "group", "pick"].contains(&node.id.as_str())
+        }) {
+            assert_eq!(node.status, "done", "{}", node.id);
+        }
+        for node in snap
+            .pipeline
+            .stages
+            .iter()
+            .filter(|node| node.id.starts_with("identify:"))
+        {
+            assert_eq!(node.status, "running", "{}", node.id);
+            assert!(node.done > 0, "{}", node.id);
+        }
+        assert!(
+            snap.overall.fraction > 0.5,
+            "the bar is where the work is, not back at the start: {}",
+            snap.overall.fraction
+        );
+        assert!(snap.overall.fraction < 1.0);
+        let before = snap.overall.fraction;
+        for stage in [IDENTIFY_OCR, IDENTIFY_DECISION, IDENTIFY_VISION] {
+            progress.advance(stage, 1);
+        }
+        let next = progress.snapshot();
+        assert!(next.overall.fraction >= before);
+        progress.finish("done");
+        assert_eq!(progress.snapshot().overall.fraction, 1.0);
+    }
+
+    #[test]
+    fn a_resume_with_nothing_left_to_seed_does_not_restart_the_first_step() {
+        let progress = fake(26);
+        progress.album(61);
+        // 56 headers are in; the other 5 never fill a column, so every run
+        // reads them again. They are the whole of this run's pass.
+        progress.carry_seed(56);
+        progress.seed(0, 5);
+        let snap = progress.snapshot();
+        assert_eq!((snap.done, snap.total), (56, 61));
+        progress.seed(5, 5);
+        progress.end_seed();
+        for stage in ["read", "detect", "sharpness"] {
+            progress.carry(stage, 61);
+        }
+        let snap = progress.snapshot();
+        assert_eq!(
+            (snap.done, snap.total),
+            (61, 61),
+            "the seeded files stay counted"
+        );
+        assert_eq!(snap.pipeline.stages[0].status, "done");
+        assert_eq!(
+            (snap.pipeline.stages[0].done, snap.pipeline.stages[0].total),
+            (61, 61)
+        );
+    }
+
+    #[test]
+    fn a_resumes_time_left_comes_from_this_run_only() {
+        let progress = fake(27);
+        progress.album(61);
+        progress.carry_seed(61);
+        progress.seed(0, 0);
+        progress.end_seed();
+        for stage in ["read", "detect", "sharpness"] {
+            progress.carry(stage, 23);
+            progress.plan(stage, 38);
+        }
+        for stage in ["group", "pick"] {
+            progress.plan(stage, 61);
+        }
+        let snap = progress.snapshot();
+        let read = &snap.pipeline.stages[0];
+        assert_eq!(read.rate_per_s, 0.0, "the 23 carried photos took no time");
+        assert_eq!(read.eta_s, None);
+        // Two photos this run, a breath apart: the pace is theirs alone.
+        progress.snapshot();
+        for stage in ["read", "detect", "sharpness"] {
+            progress.advance(stage, 1);
+        }
+        progress.snapshot();
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        for stage in ["read", "detect", "sharpness"] {
+            progress.advance(stage, 1);
+        }
+        let snap = progress.snapshot();
+        let read = &snap.pipeline.stages[0];
+        assert!(
+            read.rate_per_s > 0.0 && read.rate_per_s < 100.0,
+            "{}",
+            read.rate_per_s
+        );
+        let eta = read.eta_s.expect("a pace from this run");
+        assert!(eta > 0.0 && eta < 60.0 * 37.0, "{eta}");
+        assert!(snap.overall.eta_s.unwrap() > eta, "naming is still ahead");
     }
 
     #[test]

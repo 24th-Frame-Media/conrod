@@ -357,6 +357,12 @@ pub fn filling(d: &std::sync::Arc<Desktop>, job: i64) -> Result<Value> {
             4,
         ) as usize;
         let workers = workers.min(todo.len().max(1));
+        let (workers, shrunk) = crate::memory::shrink(workers, 2);
+        if let Some(from) = shrunk {
+            d.hub.note(format!(
+                "Low memory: {from} thumbnail workers became {workers}"
+            ));
+        }
         let next = std::sync::atomic::AtomicUsize::new(0);
         let done = std::sync::atomic::AtomicUsize::new(0);
         std::thread::scope(|scope| {
