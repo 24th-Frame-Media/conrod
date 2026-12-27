@@ -511,7 +511,11 @@ pub(crate) fn classifier_domain(profile: &str) -> &'static str {
 
 /// OCR workers need the plate models and the shared OCR engine, never the
 /// vision client: this stage asks no model.
-fn load_ocr_readers(settings: &Settings, ocr: &Option<Arc<ocr::Ocr>>) -> Result<Readers> {
+fn load_ocr_readers(
+    settings: &Settings,
+    ocr: &Option<Arc<ocr::Ocr>>,
+    roundel: &Option<Arc<Mutex<conrod_vision::roundel::RoundelReader>>>,
+) -> Result<Readers> {
     let plates = if settings.read_plates {
         Some((
             plates::PlateDetector::load(&required(models::PLATE_DETECTOR)?, Device::Cpu)?,
@@ -523,6 +527,7 @@ fn load_ocr_readers(settings: &Settings, ocr: &Option<Arc<ocr::Ocr>>) -> Result<
     Ok(Readers {
         plates,
         ocr: ocr.clone(),
+        roundel: roundel.clone(),
         vlm: None,
     })
 }
@@ -570,7 +575,14 @@ struct Run<'a> {
 /// its reading to `attributes` before naming runs, so an unread subject with
 /// attributes does not need its numbers read again; a resume hands the stored
 /// pass straight to naming. Empty/default JSON is not a pass.
-fn stored_ocr_pass(row: &Value) -> Option<analyze::OcrPass> {
+///
+/// `number_reader` is the reader in force for this run: a stored pass is
+/// reused only when the reader that wrote it (the `number_reader` marker the
+/// OCR stage stamps beside `ocr_read`) is still in force. A row from before
+/// the marker predates Roundel, so it counts only for the legacy reader.
+/// Either way a switched reader re-reads the number rather than trusting the
+/// other reader's stored read.
+fn stored_ocr_pass(row: &Value, number_reader: &str) -> Option<analyze::OcrPass> {
     let raw = row.get("attributes").and_then(Value::as_str)?.trim();
     if raw.is_empty() || raw == "{}" || raw == "null" {
         return None;
@@ -581,9 +593,22 @@ fn stored_ocr_pass(row: &Value) -> Option<analyze::OcrPass> {
     if stored.get("ocr_read").and_then(Value::as_bool) != Some(true) {
         return None;
     }
-    Some(analyze::OcrPass::from_stored(VehicleAnalysis::from_json(
-        Some(raw),
-    )))
+    let wanted = conrod_core::settings::number_reader_word(number_reader);
+    let written = stored
+        .get("number_reader")
+        .and_then(Value::as_str)
+        .map(conrod_core::settings::number_reader_word);
+    let reusable = match written {
+        Some(word) => word == wanted,
+        None => wanted == conrod_core::settings::NUMBER_READER_PPOCR,
+    };
+    if !reusable {
+        return None;
+    }
+    Some(analyze::OcrPass::from_stored_for_reader(
+        VehicleAnalysis::from_json(Some(raw)),
+        wanted,
+    ))
 }
 
 /// Merge one local classifier answer into a detection's attributes. The class
@@ -760,7 +785,7 @@ impl Run<'_> {
             let mut todo = Vec::new();
             let mut resumed = 0usize;
             for row in wanted {
-                let Some(pass) = stored_ocr_pass(row) else {
+                let Some(pass) = stored_ocr_pass(row, s.number_reader()) else {
                     todo.push(row);
                     continue;
                 };
@@ -925,6 +950,12 @@ impl Run<'_> {
                 let mut stored_attributes = serde_json::to_value(&merged).map_err(err)?;
                 if let Some(object) = stored_attributes.as_object_mut() {
                     object.insert("ocr_read".into(), Value::Bool(true));
+                    // Which reader wrote this pass, so a resume under the
+                    // other reader re-reads instead of reusing it.
+                    object.insert(
+                        "number_reader".into(),
+                        Value::String(s.number_reader().to_string()),
+                    );
                 }
                 db.execute(
                     &format!(
@@ -1043,7 +1074,10 @@ impl Run<'_> {
                             |r| r.get(0),
                         )
                         .ok();
-                    analyze::OcrPass::from_stored(VehicleAnalysis::from_json(stored.as_deref()))
+                    analyze::OcrPass::from_stored_for_reader(
+                        VehicleAnalysis::from_json(stored.as_deref()),
+                        s.number_reader(),
+                    )
                 })
             } else {
                 // OCR is off for this album: no stored plate, number or text
@@ -1121,8 +1155,12 @@ impl Run<'_> {
                 self.report(failure.clone());
             }
             let mut analysis = outcome.analysis;
-            let mut attributes =
-                analyze::stored_attributes(&outcome.read, &analysis, outcome.entries.as_deref());
+            let mut attributes = analyze::stored_attributes(
+                &outcome.read,
+                &outcome.extra,
+                &analysis,
+                outcome.entries.as_deref(),
+            );
             if let Some(pred) = &classified {
                 apply_classifier(&mut attributes, pred);
             }
@@ -1212,6 +1250,7 @@ fn load_vision_readers(settings: &Settings) -> Readers {
     Readers {
         plates: None,
         ocr: None,
+        roundel: None,
         vlm: settings.use_vlm.then(|| {
             (
                 vlm::VlmClient::new(Arc::new(vlm::RealClock::default())),
@@ -1232,6 +1271,11 @@ pub(crate) fn identify_setting_key(key: &str) -> bool {
     matches!(
         key,
         "read_numbers"
+            | "number_reader"
+            | "roundel_threshold"
+            | "entry_fast_path"
+            | "entry_fast_path_confidence"
+            | "entry_group"
             | "read_plates"
             | "read_text"
             | "read_action"
@@ -1615,12 +1659,16 @@ pub(crate) fn identify_stage(
             end.finish(if stopped { "stopped" } else { "done" });
             return Ok(());
         }
-        let reads_text = settings.read_plates || settings.read_numbers || settings.read_text;
+        // PP-OCR serves plates and visible text always, and race numbers only
+        // in legacy mode. A Roundel run that reads only numbers needs no
+        // PP-OCR models at all.
+        let ppocr_numbers = settings.read_numbers
+            && settings.number_reader() == conrod_core::settings::NUMBER_READER_PPOCR;
         let mut needs: Vec<&str> = Vec::new();
         if ocr_on && settings.read_plates {
             needs.extend(setup::IDENTIFY_PLATES);
         }
-        if ocr_on && reads_text {
+        if ocr_on && (settings.read_plates || settings.read_text || ppocr_numbers) {
             needs.extend(setup::TEXT);
         }
         if vision_on && settings.group_vehicles {
@@ -1635,7 +1683,8 @@ pub(crate) fn identify_stage(
             }
         }
         setup::ensure(&d.hub, stop, &needs)?;
-        let ocr_engine = if ocr_on && reads_text {
+        let ocr_engine = if ocr_on && (settings.read_plates || settings.read_text || ppocr_numbers)
+        {
             let dir = models::ocr_dir().ok_or_else(|| {
                 format!(
                     "Missing OCR models ({} and its recogniser)",
@@ -1643,6 +1692,26 @@ pub(crate) fn identify_stage(
                 )
             })?;
             Some(Arc::new(ocr::Ocr::load(&dir)?))
+        } else {
+            None
+        };
+        // Roundel is loaded from the same existing models root, both files
+        // together, CPU only. Missing files stop the run and say so: there
+        // is no silent fallback to PP-OCR race numbers.
+        let roundel_engine = if ocr_on
+            && settings.read_numbers
+            && settings.number_reader() == conrod_core::settings::NUMBER_READER_ROUNDEL
+        {
+            let dir = models::roundel_dir().ok_or_else(|| {
+                format!(
+                    "Missing Roundel models ({} and {})",
+                    models::NUMBER_DETECTOR,
+                    models::NUMBER_READER
+                )
+            })?;
+            Some(Arc::new(Mutex::new(
+                conrod_vision::roundel::RoundelReader::load(&dir)?,
+            )))
         } else {
             None
         };
@@ -1782,9 +1851,20 @@ pub(crate) fn identify_stage(
                 let (next, failure) = (AtomicUsize::new(0), Mutex::new(None));
                 std::thread::scope(|s| {
                     for lane in 0..workers {
-                        let (settings, ocr_engine, stop, next, failure, frames, pending, run) = (
+                        let (
+                            settings,
+                            ocr_engine,
+                            roundel_engine,
+                            stop,
+                            next,
+                            failure,
+                            frames,
+                            pending,
+                            run,
+                        ) = (
                             &settings,
                             &ocr_engine,
+                            &roundel_engine,
                             stop,
                             &next,
                             &failure,
@@ -1795,16 +1875,17 @@ pub(crate) fn identify_stage(
                         let (progress, passes, ocr_done) = (&progress, &passes, &ocr_done);
                         let live_lane = lane_offset + lane;
                         s.spawn(move || {
-                            let mut readers = match load_ocr_readers(settings, ocr_engine) {
-                                Ok(readers) => readers,
-                                Err(e) => {
-                                    lock(failure).get_or_insert(e);
-                                    if let Some(p) = progress.as_ref() {
-                                        p.worker_failed(IDENTIFY_OCR, lane);
+                            let mut readers =
+                                match load_ocr_readers(settings, ocr_engine, roundel_engine) {
+                                    Ok(readers) => readers,
+                                    Err(e) => {
+                                        lock(failure).get_or_insert(e);
+                                        if let Some(p) = progress.as_ref() {
+                                            p.worker_failed(IDENTIFY_OCR, lane);
+                                        }
+                                        return;
                                     }
-                                    return;
-                                }
-                            };
+                                };
                             while !stop.load(Ordering::Relaxed)
                                 && !run.control.is_skipped(IDENTIFY_OCR)
                                 && lock(failure).is_none()
@@ -2969,21 +3050,43 @@ mod tests {
     #[test]
     fn an_unread_subject_with_a_stored_ocr_pass_resumes_at_naming() {
         let row = |attributes: Value| json!({"attributes": attributes});
-        assert!(stored_ocr_pass(&row(Value::Null)).is_none());
-        assert!(stored_ocr_pass(&row(json!(""))).is_none());
-        assert!(stored_ocr_pass(&row(json!("{}"))).is_none());
-        assert!(stored_ocr_pass(&row(json!("null"))).is_none());
-        let pass = stored_ocr_pass(&row(json!(
-            "{\"race_number\":\"12\",\"number_source\":\"ocr\",\"number_conf\":0.9,\"ocr_read\":true}"
-        )))
+        assert!(stored_ocr_pass(&row(Value::Null), "pp-ocr").is_none());
+        assert!(stored_ocr_pass(&row(json!("")), "pp-ocr").is_none());
+        assert!(stored_ocr_pass(&row(json!("{}")), "pp-ocr").is_none());
+        assert!(stored_ocr_pass(&row(json!("null")), "pp-ocr").is_none());
+        let pass = stored_ocr_pass(
+            &row(json!(
+                "{\"race_number\":\"12\",\"number_source\":\"ocr\",\"number_conf\":0.9,\"ocr_read\":true}"
+            )),
+            "pp-ocr",
+        )
         .expect("a stored OCR reading is handed to naming");
         assert_eq!(pass.analysis.race_number.as_deref(), Some("12"));
         assert_eq!(pass.analysis.number_source.as_deref(), Some("ocr"));
         // A detector's own `attributes` (legacy face reads) are not an OCR pass.
-        assert!(stored_ocr_pass(&row(json!("{\"eyes_open\":[0.9,0.8]}"))).is_none());
-        assert!(
-            stored_ocr_pass(&row(json!("{\"race_number\":\"12\",\"ocr_read\":false}"))).is_none()
-        );
+        assert!(stored_ocr_pass(&row(json!("{\"eyes_open\":[0.9,0.8]}")), "pp-ocr").is_none());
+        assert!(stored_ocr_pass(
+            &row(json!("{\"race_number\":\"12\",\"ocr_read\":false}")),
+            "pp-ocr"
+        )
+        .is_none());
+
+        // A pass written by the other number reader is re-read, not resumed:
+        // the marker the OCR stage stamps decides, and a pre-marker row
+        // counts only for the legacy reader.
+        let roundel_row = row(json!(
+            "{\"race_number\":\"12\",\"number_source\":\"roundel-v5\",\"number_conf\":0.9,\"ocr_read\":true,\"number_reader\":\"roundel\"}"
+        ));
+        let pass =
+            stored_ocr_pass(&roundel_row, "roundel").expect("a Roundel pass resumes under Roundel");
+        assert_eq!(pass.ocr_reading.number.as_deref(), Some("12"));
+        assert_eq!(pass.ocr_reading.source, "roundel-v5");
+        assert!(stored_ocr_pass(&roundel_row, "pp-ocr").is_none());
+        let legacy_row = row(json!(
+            "{\"race_number\":\"12\",\"number_source\":\"ocr\",\"number_conf\":0.9,\"ocr_read\":true}"
+        ));
+        assert!(stored_ocr_pass(&legacy_row, "roundel").is_none());
+        assert!(stored_ocr_pass(&legacy_row, "pp-ocr").is_some());
     }
 
     fn class_prediction(make: &str, model: &str) -> vehicle::Prediction {
