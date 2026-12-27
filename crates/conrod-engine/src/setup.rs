@@ -22,6 +22,8 @@ pub const SCAN: &[&str] = &[models::DETECTOR];
 const OPTIONAL: &[&str] = &[];
 pub const IDENTIFY_PLATES: &[&str] = &[models::PLATE_DETECTOR, models::PLATE_READER];
 pub const TEXT: &[&str] = &[models::OCR_DETECTOR, models::OCR_RECOGNISER];
+/// The Roundel race-number pair: detector + reader, both or neither.
+pub const ROUNDEL: &[&str] = &[models::NUMBER_DETECTOR, models::NUMBER_READER];
 pub const SIMILARITY: &[&str] = &[models::SIMILARITY];
 /// The local make/model head. The tower is [`SIMILARITY`]; this is the small
 /// JSON beside it. Optional: absent means the feature is off, never an error.
@@ -58,13 +60,14 @@ fn pack_files_all(pack: &VisionPack) -> Vec<&'static str> {
 }
 
 /// The rows of the Setup card: what a person would name it, and the assets it needs.
-const GROUPS: [(&str, &[&str]); 7] = [
+const GROUPS: [(&str, &[&str]); 8] = [
     ("Detector", SCAN),
     ("Similarity", SIMILARITY),
     ("Vehicle classifier", CLASSIFIER),
     ("Motorsport classifier", CLASSIFIER_RACE),
     ("Plates", IDENTIFY_PLATES),
     ("Text (OCR)", TEXT),
+    ("Roundel (race numbers)", ROUNDEL),
     ("ExifTool", WRITE),
 ];
 
@@ -77,6 +80,7 @@ pub fn group_id(name: &str) -> &'static str {
         "Motorsport classifier" => "vehicle-classifier-race",
         "Plates" => "plates",
         "Text (OCR)" => "text",
+        "Roundel (race numbers)" => "roundel",
         "ExifTool" => "exiftool",
         _ => "other",
     }
@@ -1198,6 +1202,69 @@ mod tests {
             false,
             "the road head is a separate row"
         );
+    }
+
+    #[test]
+    fn the_roundel_row_is_pinned_downloadable_and_ready_only_with_both_files() {
+        let _guard = HOME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let home = Home::new("roundel-row");
+        assert_eq!(group_id("Roundel (race numbers)"), "roundel");
+        assert_eq!(ROUNDEL, &[models::NUMBER_DETECTOR, models::NUMBER_READER]);
+        assert_eq!(row_id_for(models::NUMBER_DETECTOR), "roundel");
+        assert_eq!(row_id_for(models::NUMBER_READER), "roundel");
+        // Both files are pinned in the manifest with public sources, so a
+        // Download can fetch them; neither is quietly optional.
+        let manifest = assets::manifest();
+        let expected = [
+            (
+                models::NUMBER_DETECTOR,
+                "64757b464702cb7aa6d9171f61c8eb9c6c9292dd4437dd804906fc697d0c9470",
+                10_873_323u64,
+                "https://huggingface.co/kapsikkum/conrod-roundel/resolve/main/number_det_v5.onnx",
+            ),
+            (
+                models::NUMBER_READER,
+                "243088cfbb7a87bfca0bcbc436803b1feda763e391441ff3ab886feed7c95f27",
+                24_213_392u64,
+                "https://huggingface.co/kapsikkum/conrod-roundel/resolve/main/number_rec_v5.onnx",
+            ),
+        ];
+        for (name, sha256, size, source) in expected {
+            let asset = manifest.iter().find(|a| a.id() == name).expect(name);
+            assert!(asset.pinned(), "{name} is not pinned");
+            assert_eq!(asset.sha256, sha256, "{name}");
+            assert_eq!(asset.size, size, "{name}");
+            assert!(!asset.optional, "{name} is part of install-everything");
+            assert_eq!(asset.sources, vec![source.to_string()], "{name}");
+            assert!(
+                everything().iter().any(|id| id == name),
+                "{name} installs with everything"
+            );
+        }
+        let row = |id: &str| {
+            rows()
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["id"] == id)
+                .cloned()
+                .unwrap_or(Value::Null)
+        };
+        let roundel = row("roundel");
+        assert_eq!(roundel["name"], "Roundel (race numbers)");
+        assert_eq!(roundel["file"], models::NUMBER_DETECTOR);
+        assert_eq!(roundel["available"], true, "both files have pinned sources");
+        assert_eq!(roundel["ready"], false, "nothing on disk yet");
+        assert_eq!(roundel["downloaded"], false);
+        std::fs::write(home.dir.join("models").join(models::NUMBER_DETECTOR), b"x").unwrap();
+        assert_eq!(
+            row("roundel")["ready"],
+            false,
+            "the detector alone is not the pair"
+        );
+        std::fs::write(home.dir.join("models").join(models::NUMBER_READER), b"x").unwrap();
+        assert_eq!(row("roundel")["ready"], true);
+        assert_eq!(row("roundel")["downloaded"], true);
     }
 
     #[test]

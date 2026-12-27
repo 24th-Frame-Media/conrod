@@ -85,6 +85,30 @@
       "sources": []
     },
     {
+      "name": "number_det_v5.onnx",
+      "dest": "models",
+      "extract": false,
+      "licence": "AGPL-3.0 (Conrod Roundel race-number detector v5)",
+      "note": "Roundel race-number reader pair (detector + reader, both or neither). Public Hugging Face repo.",
+      "sha256": "64757b464702cb7aa6d9171f61c8eb9c6c9292dd4437dd804906fc697d0c9470",
+      "size": 10873323,
+      "sources": [
+        "https://huggingface.co/kapsikkum/conrod-roundel/resolve/main/number_det_v5.onnx"
+      ]
+    },
+    {
+      "name": "number_rec_v5.onnx",
+      "dest": "models",
+      "extract": false,
+      "licence": "Apache-2.0 (Conrod Roundel race-number reader v5)",
+      "note": "Roundel race-number reader pair (detector + reader, both or neither). Public Hugging Face repo.",
+      "sha256": "243088cfbb7a87bfca0bcbc436803b1feda763e391441ff3ab886feed7c95f27",
+      "size": 24213392,
+      "sources": [
+        "https://huggingface.co/kapsikkum/conrod-roundel/resolve/main/number_rec_v5.onnx"
+      ]
+    },
+    {
       "name": "nima-mobilenet-technical.onnx",
       "dest": "models",
       "extract": false,

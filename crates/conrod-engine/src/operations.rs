@@ -1671,6 +1671,12 @@ pub(crate) fn identify_stage(
         if ocr_on && (settings.read_plates || settings.read_text || ppocr_numbers) {
             needs.extend(setup::TEXT);
         }
+        if ocr_on
+            && settings.read_numbers
+            && settings.number_reader() == conrod_core::settings::NUMBER_READER_ROUNDEL
+        {
+            needs.extend(setup::ROUNDEL);
+        }
         if vision_on && settings.group_vehicles {
             needs.extend(setup::SIMILARITY);
         }
