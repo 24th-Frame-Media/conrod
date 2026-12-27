@@ -26,6 +26,9 @@ ort = { version = "=2.0.0-rc.13", features = ["directml"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 ort = { version = "=2.0.0-rc.13", features = ["webgpu"] }
+# Already in Cargo.lock (a transitive dep); used directly to ask the Vulkan
+# loader for a device before any Dawn instance exists (detect.rs).
+libloading = "0.8"
 
 [dev-dependencies]
 # The real-data check reads RAW previews; a dev-dependency cycle is fine and

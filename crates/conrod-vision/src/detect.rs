@@ -202,12 +202,113 @@ pub(crate) fn gpu_ep() -> Result<ort::ep::ExecutionProviderDispatch, String> {
 
 #[cfg(target_os = "linux")]
 pub(crate) fn gpu_ep() -> Result<ort::ep::ExecutionProviderDispatch, String> {
+    // No Vulkan device, no attempt: a failed WebGPU attempt still leaves a
+    // Dawn instance in ORT's global environment that segfaults process exit
+    // (see `vulkan_adapter_present`), so every caller must take its CPU
+    // fallback here instead. This is the one place all Linux GPU attempts
+    // (detector, embedder, classifier, taste, quality) pass through.
+    if !vulkan_adapter_present() {
+        return Err("no Vulkan device".to_string());
+    }
     Ok(ep::WebGPU::default().build().error_on_failure())
 }
 
 #[cfg(not(any(windows, target_os = "linux")))]
 pub(crate) fn gpu_ep() -> Result<ort::ep::ExecutionProviderDispatch, String> {
     Err("no GPU execution provider on this platform".to_string())
+}
+
+/// Whether Vulkan can offer a physical device, asked of the loader Dawn
+/// would use, before any Dawn instance exists. Asked once per process.
+///
+/// A WebGPU attempt that fails at this stage (no loader, no driver, no
+/// device) has already created a Dawn instance inside ORT's global
+/// environment, and that instance is destroyed while the process exits,
+/// after `libwebgpu_dawn.so`'s own teardown: its `EventManager` then calls
+/// a cleared initializer through `pthread_once` and the process segfaults
+/// after every result has already been printed. Falling back to the CPU
+/// must therefore happen *before* the attempt, not after its failure, on
+/// machines where it is known in advance to fail.
+#[cfg(target_os = "linux")]
+fn vulkan_adapter_present() -> bool {
+    static PRESENT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *PRESENT.get_or_init(vulkan_adapter_present_uncached)
+}
+
+#[cfg(target_os = "linux")]
+fn vulkan_adapter_present_uncached() -> bool {
+    use std::ffi::{c_char, c_void};
+    #[repr(C)]
+    struct ApplicationInfo {
+        s_type: u32,
+        p_next: *const c_void,
+        p_application_name: *const c_char,
+        application_version: u32,
+        p_engine_name: *const c_char,
+        engine_version: u32,
+        api_version: u32,
+    }
+    #[repr(C)]
+    struct InstanceCreateInfo {
+        s_type: u32,
+        p_next: *const c_void,
+        flags: u32,
+        p_application_info: *const ApplicationInfo,
+        enabled_layer_count: u32,
+        pp_enabled_layer_names: *const *const c_char,
+        enabled_extension_count: u32,
+        pp_enabled_extension_names: *const *const c_char,
+    }
+    type CreateInstance =
+        unsafe extern "C" fn(*const InstanceCreateInfo, *const c_void, *mut *mut c_void) -> i32;
+    type EnumerateDevices = unsafe extern "C" fn(*mut c_void, *mut u32, *mut *mut c_void) -> i32;
+    type DestroyInstance = unsafe extern "C" fn(*mut c_void, *const c_void);
+
+    // SAFETY: dlopening the system Vulkan loader by name is the loader
+    // search Dawn itself performs; nothing runs from it until the symbols
+    // below are resolved.
+    let Ok(lib) = (unsafe { libloading::Library::new("libvulkan.so.1") }) else {
+        return false;
+    };
+    // SAFETY: the loader stays loaded for the whole check, the structs above
+    // match the Vulkan ABI, and every pointer handed over is null or a live
+    // stack value.
+    unsafe {
+        let (Ok(create), Ok(enumerate), Ok(destroy)) = (
+            lib.get::<CreateInstance>(b"vkCreateInstance\0"),
+            lib.get::<EnumerateDevices>(b"vkEnumeratePhysicalDevices\0"),
+            lib.get::<DestroyInstance>(b"vkDestroyInstance\0"),
+        ) else {
+            return false;
+        };
+        let app = ApplicationInfo {
+            s_type: 0, // VK_STRUCTURE_TYPE_APPLICATION_INFO
+            p_next: std::ptr::null(),
+            p_application_name: std::ptr::null(),
+            application_version: 0,
+            p_engine_name: std::ptr::null(),
+            engine_version: 0,
+            api_version: 1 << 22, // VK_MAKE_API_VERSION(0, 1, 0, 0)
+        };
+        let info = InstanceCreateInfo {
+            s_type: 1, // VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO
+            p_next: std::ptr::null(),
+            flags: 0,
+            p_application_info: &app,
+            enabled_layer_count: 0,
+            pp_enabled_layer_names: std::ptr::null(),
+            enabled_extension_count: 0,
+            pp_enabled_extension_names: std::ptr::null(),
+        };
+        let mut instance: *mut c_void = std::ptr::null_mut();
+        if create(&info, std::ptr::null(), &mut instance) != 0 {
+            return false;
+        }
+        let mut count: u32 = 0;
+        let found = enumerate(instance, &mut count, std::ptr::null_mut()) == 0 && count > 0;
+        destroy(instance, std::ptr::null());
+        found
+    }
 }
 
 /// Open an ONNX session with the requested provider. Shared by detector,
@@ -767,6 +868,35 @@ mod tests {
     /// A 6960x4640 frame's boxes: 480 net px is 3480 frame px.
     const W: usize = 6960;
     const H: usize = 4640;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn no_vulkan_drivers_means_no_adapter() {
+        // Ask the loader for a driver that does not exist: instance creation
+        // then offers no device (and with no loader at all the answer is the
+        // same), so the preflight must say there is no adapter and
+        // `Device::Auto` never makes the WebGPU attempt whose failed Dawn
+        // instance segfaults the process on its way out. (Pointing
+        // VK_ICD_FILENAMES at /dev/null is not enough: some loaders fall
+        // through an unparseable manifest to the default ICD directories.)
+        let names = [
+            "VK_ICD_FILENAMES",
+            "VK_DRIVER_FILES",
+            "VK_LOADER_DRIVERS_SELECT",
+        ];
+        let before: Vec<_> = names.iter().map(std::env::var_os).collect();
+        std::env::set_var("VK_ICD_FILENAMES", "/dev/null");
+        std::env::set_var("VK_DRIVER_FILES", "/dev/null");
+        std::env::set_var("VK_LOADER_DRIVERS_SELECT", "conrod-no-such-driver");
+        let present = super::vulkan_adapter_present_uncached();
+        for (name, value) in names.iter().zip(before) {
+            match value {
+                Some(v) => std::env::set_var(name, v),
+                None => std::env::remove_var(name),
+            }
+        }
+        assert!(!present);
+    }
 
     #[test]
     fn webgpu_caps_detector_sessions_at_one() {
