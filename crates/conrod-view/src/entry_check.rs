@@ -77,6 +77,43 @@ pub fn entry_state(attrs: &Attributes) -> Option<&'static str> {
     }
 }
 
+/// Whether the entry list filled this subject without the vision model being asked.
+pub fn fast_path_taken(attrs: &Attributes) -> bool {
+    attrs.get("fast_path") == Some(&serde_json::Value::Bool(true))
+}
+
+/// The plain words for one stored fast-path refusal code. Unknown codes have
+/// no words: a raw code must never reach the page.
+fn fast_path_reason(code: &str) -> Option<&'static str> {
+    Some(match code {
+        "off" => "the fast path is off",
+        "hand_edited" => "the subject was edited by hand",
+        "no_number" => "no number was read",
+        "whole_crop_off_track" => "the number came from loose text",
+        "low_confidence" => "the number read was not sure enough",
+        "not_listed" => "the number is not in the entry list",
+        "no_car" => "the entry lists no car",
+        "ambiguous" => "the number is listed more than once",
+        "conflict" => "an earlier reading disagreed with the entry",
+        _ => return None,
+    })
+}
+
+/// Why the vision model was asked although an entry list was loaded; `None`
+/// when it was not asked by the fast path's refusal, or no reason was stored.
+pub fn fast_path_why(attrs: &Attributes) -> Option<String> {
+    if attrs.get("fast_path") != Some(&serde_json::Value::Bool(false)) {
+        return None;
+    }
+    let code = text_of(attrs, "fast_path_why")?;
+    let why = fast_path_reason(&code)?;
+    Some(t(
+        "Vision model asked: {why}.",
+        Some(&[("why", t(why, None, None))]),
+        None,
+    ))
+}
+
 /// The fields where the model's read contradicted the entry list.
 pub fn entry_conflicts(attrs: &Attributes) -> Vec<String> {
     match attrs.get("entry_conflict") {
@@ -158,6 +195,28 @@ pub fn entry_note(attrs: &Attributes) -> Option<EntryNote> {
                     None,
                 )
             },
+        });
+    }
+    if fast_path_taken(attrs) {
+        return Some(EntryNote {
+            kind: "confirmed",
+            label: t("Entry list", None, None),
+            title: t(
+                "Read from the number alone and filled from the entry list. The vision model was not asked.",
+                None,
+                None,
+            ),
+        });
+    }
+    if let Some(why) = fast_path_why(attrs) {
+        return Some(EntryNote {
+            kind: "confirmed",
+            label: t("Entry list", None, None),
+            title: t(
+                "Confirmed by the entry list. {why}",
+                Some(&[("why", why)]),
+                None,
+            ),
         });
     }
     Some(EntryNote {
@@ -433,6 +492,124 @@ mod tests {
             "read_make": "Holden"
         }));
         assert_eq!(read_alternative(&agreeing, "make"), None);
+    }
+
+    #[test]
+    fn a_taken_fast_path_says_the_number_alone_filled_the_car() {
+        let taken = attrs(json!({"entry": "confirmed", "fast_path": true}));
+        assert!(fast_path_taken(&taken));
+        assert_eq!(fast_path_why(&taken), None);
+        let note = entry_note(&taken).unwrap();
+        assert_eq!(note.kind, "confirmed");
+        assert_eq!(note.label, "Entry list");
+        assert_eq!(
+            note.title,
+            "Read from the number alone and filled from the entry list. The vision model was not asked."
+        );
+        // Taken is a fact about the read even with no entry state to show.
+        assert!(fast_path_taken(&attrs(json!({"fast_path": true}))));
+        assert_eq!(entry_note(&attrs(json!({"fast_path": true}))), None);
+    }
+
+    #[test]
+    fn every_fast_path_refusal_code_reads_as_a_plain_sentence_never_a_raw_code() {
+        let cases = [
+            ("off", "the fast path is off"),
+            ("hand_edited", "the subject was edited by hand"),
+            ("no_number", "no number was read"),
+            ("whole_crop_off_track", "the number came from loose text"),
+            ("low_confidence", "the number read was not sure enough"),
+            ("not_listed", "the number is not in the entry list"),
+            ("no_car", "the entry lists no car"),
+            ("ambiguous", "the number is listed more than once"),
+            ("conflict", "an earlier reading disagreed with the entry"),
+        ];
+        for (code, words) in cases {
+            let refused =
+                attrs(json!({"entry": "confirmed", "fast_path": false, "fast_path_why": code}));
+            assert!(!fast_path_taken(&refused), "{code}");
+            let why = fast_path_why(&refused).unwrap_or_else(|| panic!("{code} has plain words"));
+            assert_eq!(why, format!("Vision model asked: {words}."), "{code}");
+            assert!(!why.contains('_'), "{code} leaked a raw code: {why}");
+            let note = entry_note(&refused).unwrap();
+            assert_eq!(note.label, "Entry list", "{code}");
+            assert_eq!(
+                note.title,
+                format!("Confirmed by the entry list. Vision model asked: {words}."),
+                "{code}"
+            );
+        }
+        // The brief's example, word for word.
+        let unsure = attrs(json!({
+            "entry": "confirmed", "fast_path": false, "fast_path_why": "low_confidence"
+        }));
+        assert_eq!(
+            entry_note(&unsure).unwrap().title,
+            "Confirmed by the entry list. Vision model asked: the number read was not sure enough."
+        );
+    }
+
+    #[test]
+    fn malformed_fast_path_attrs_never_claim_taken_or_a_reason() {
+        for value in [
+            json!({"entry": "confirmed", "fast_path": "true"}),
+            json!({"entry": "confirmed", "fast_path": 1}),
+            json!({"entry": "confirmed", "fast_path": null}),
+            json!({"entry": "confirmed"}),
+        ] {
+            let a = attrs(value);
+            assert!(!fast_path_taken(&a), "{a:?}");
+            assert_eq!(fast_path_why(&a), None, "{a:?}");
+            assert_eq!(
+                entry_note(&a).unwrap().title,
+                "Confirmed by the entry list.",
+                "{a:?}"
+            );
+        }
+        // Refused, but no usable reason: no sentence, plain confirmed title.
+        for value in [
+            json!({"entry": "confirmed", "fast_path": false}),
+            json!({"entry": "confirmed", "fast_path": false, "fast_path_why": ""}),
+            json!({"entry": "confirmed", "fast_path": false, "fast_path_why": "bogus_code"}),
+            json!({"entry": "confirmed", "fast_path": false, "fast_path_why": 42}),
+            json!({"entry": "confirmed", "fast_path": false, "fast_path_why": "taken"}),
+        ] {
+            let a = attrs(value);
+            assert_eq!(fast_path_why(&a), None, "{a:?}");
+            assert_eq!(
+                entry_note(&a).unwrap().title,
+                "Confirmed by the entry list.",
+                "{a:?}"
+            );
+        }
+        // Taken wins over a stored refusal code: there is no why to tell.
+        let both = attrs(json!({
+            "entry": "confirmed", "fast_path": true, "fast_path_why": "low_confidence"
+        }));
+        assert_eq!(fast_path_why(&both), None);
+    }
+
+    #[test]
+    fn the_conflict_and_not_listed_branches_stay_first() {
+        let conflict = attrs(json!({
+            "entry": "confirmed",
+            "entry_conflict": ["make"],
+            "make": "Ford", "model": "Mustang S650",
+            "read_make": "Holden", "read_model": "Commodore",
+            "fast_path": false, "fast_path_why": "conflict"
+        }));
+        let note = entry_note(&conflict).unwrap();
+        assert_eq!(note.kind, "conflict");
+        assert_eq!(
+            note.title,
+            "Car from the entry list. The model read it as Holden Commodore."
+        );
+        let not_listed = attrs(json!({
+            "entry": "not_listed", "fast_path": false, "fast_path_why": "not_listed"
+        }));
+        let note = entry_note(&not_listed).unwrap();
+        assert_eq!(note.kind, "not_listed");
+        assert_eq!(note.label, "Not in the entry list");
     }
 
     #[test]

@@ -118,6 +118,7 @@ const EXACT: &[&str] = &[
     "Similarity",
     "Plates",
     "Text (OCR)",
+    "Roundel (race numbers)",
     "ExifTool",
     "Quality",
     "Cars and bikes",
