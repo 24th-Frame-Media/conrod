@@ -1,7 +1,7 @@
 //! `conrod.log` beside the library: the release app has no console, so this
 //! is where a failure leaves its words. Start, end, every error `run()`
 //! returns, and panics from any thread. A log that cannot be written is
-//! ignored, and nothing here names a photo or a key.
+//! ignored. Keep command-line values and arbitrary panic payloads out of it.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -92,9 +92,31 @@ fn rotate(path: &Path) {
     }
 }
 
-/// An error `run()` is returning.
+/// Keep the window backend's reason for failure. Other startup errors can
+/// include command-line arguments or the full path to the library.
+fn diagnostic(message: &str) -> String {
+    if message.starts_with("unknown argument ") || message.starts_with("--") {
+        return "invalid command-line argument".into();
+    }
+    if message.starts_with("another Conrod is already using ") {
+        return "another Conrod is already using this library".into();
+    }
+    message
+        .chars()
+        .take(2048)
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect()
+}
+
 pub fn error(message: &str) {
-    write_line(&format!("error: {}", one_line(message)));
+    write_line(&format!("error: {}", diagnostic(message)));
+}
+
+pub fn retry(attempt: u32, message: &str) {
+    write_line(&format!(
+        "event loop failed, trying again ({attempt} of 2): {}",
+        diagnostic(message)
+    ));
 }
 
 /// The run ended; written on the way out, error or not.
@@ -102,35 +124,21 @@ pub fn finish() {
     write_line("end");
 }
 
-fn one_line(message: &str) -> String {
-    message
-        .chars()
-        .map(|c| if c == '\n' { ' ' } else { c })
-        .collect()
-}
-
 fn install_panic_hook() {
     static HOOK: OnceLock<()> = OnceLock::new();
     HOOK.get_or_init(|| {
         let previous = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
-            let payload = info
-                .payload()
-                .downcast_ref::<&str>()
-                .map(|s| (*s).to_string())
-                .or_else(|| info.payload().downcast_ref::<String>().cloned())
-                .unwrap_or_else(|| "unknown".to_string());
+            // A failed assertion may print an entire record. Only the source
+            // location belongs in a file the photographer might share.
             let at = info
                 .location()
-                .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
+                .map(|l| {
+                    let file = l.file().rsplit(['/', '\\']).next().unwrap_or_default();
+                    format!("{file}:{}:{}", l.line(), l.column())
+                })
                 .unwrap_or_else(|| "unknown location".to_string());
-            let thread = std::thread::current();
-            let name = thread.name().unwrap_or("<unnamed>");
-            let mut text: String = payload.chars().take(300).collect();
-            if payload.chars().count() > 300 {
-                text.push('…');
-            }
-            write_line(&format!("panic thread={name} at {at}: {}", one_line(&text)));
+            write_line(&format!("panic at {at}"));
             previous(info);
         }));
     });
@@ -168,11 +176,13 @@ pub fn sounds_like_memory(error: &str) -> bool {
         "low on memory",
         "not enough memory",
         "allocation failed",
-        "oom",
+        "0x8007000e",
     ]
     .iter()
     .any(|word| error.contains(word))
-        || error.contains("0x8007000e")
+        || error
+            .split(|c: char| !c.is_alphanumeric())
+            .any(|w| w == "oom")
 }
 
 /// Little commit left, on Windows: under 2 GiB of page file to spare.
@@ -248,7 +258,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn diagnostics_keep_the_window_error_but_not_launch_arguments() {
+        for input in [
+            "unknown argument private.cr3\nUsage: Conrod",
+            "--page private.cr3: no such page",
+            "another Conrod is already using private.cr3: the snapshot was not taken",
+        ] {
+            assert!(!diagnostic(input).contains("private.cr3"));
+        }
+        assert_eq!(
+            diagnostic("the event loop: device lost\r\n0x8007000e"),
+            "the event loop: device lost  0x8007000e"
+        );
+    }
+
+    #[test]
     fn memory_is_named_only_when_it_is_plausible() {
+        assert!(sounds_like_memory("renderer: OOM (device)"));
+        assert!(!sounds_like_memory("Lightroom failed to zoom"));
         let (title, body) = notice("the event loop: out of memory", false);
         assert_eq!(title, "Conrod had to close");
         assert!(body.contains("low on memory"), "{body}");

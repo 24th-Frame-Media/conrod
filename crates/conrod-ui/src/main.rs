@@ -189,9 +189,7 @@ fn run_event_loop_with_retries() -> Option<String> {
                     return Some(message);
                 }
                 failures += 1;
-                logfile::write_line(&format!(
-                    "event loop failed, trying again ({failures} of 2): {message}"
-                ));
+                logfile::retry(failures, &message);
             }
         }
     }
