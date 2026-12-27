@@ -220,7 +220,7 @@ pub(crate) fn mock_settings() -> Value {
             "vlm_pack": "vehicles", "model_size": "auto",
             "sharp_at": 0.8, "blurred_below": 0.5, "blur_strictness": "moderate",
             "entry_list": "", "entry_fast_path": true, "entry_fast_path_confidence": 0.84,
-            "entry_group": "", "number_reader": "pp-ocr", "roundel_threshold": 0.68,
+            "entry_group": "", "number_reader": "roundel", "roundel_threshold": 0.68,
             "auto_reject_below_stars": 3, "auto_pick_min_stars": 3, "cull_blurred": true,
             "cull_exposure": true, "burst_gap": 1.5,
         }),

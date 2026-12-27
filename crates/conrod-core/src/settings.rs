@@ -74,11 +74,9 @@ pub const DEFAULT_ROUNDEL_THRESHOLD: f64 = 0.68;
 pub const DEFAULT_ENTRY_FAST_PATH_CONFIDENCE: f64 = 0.84;
 
 /// The one normaliser for `number_reader`, shared by the settings loader and
-/// every reader of the choice: surrounding space and case are ignored, and a
-/// word this build does not know reads as [`NUMBER_READER_PPOCR`] -- the
-/// legacy reader stays the default until Roundel parity and its assets are
-/// cleared for shipping, and a nonsense word must not silently pick a reader
-/// whose models may not even be installed.
+/// every reader of the choice: surrounding space and case are ignored. An
+/// unknown word reads as [`NUMBER_READER_PPOCR`] (never silently switches to
+/// Roundel); a missing setting uses the Roundel default.
 pub fn number_reader_word(word: &str) -> &'static str {
     match word.trim().to_ascii_lowercase().replace('_', "-").as_str() {
         NUMBER_READER_ROUNDEL => NUMBER_READER_ROUNDEL,
@@ -583,10 +581,10 @@ pub struct Settings {
     pub read_numbers: bool,
     /// Which reader reads race numbers: [`NUMBER_READER_ROUNDEL`] ("roundel",
     /// the v5 detector/reader/selector) or [`NUMBER_READER_PPOCR`] ("pp-ocr",
-    /// the legacy whole-crop and plate-crop PP-OCR reads). Default "pp-ocr"
-    /// until Roundel parity and assets are cleared; normalised by
-    /// [`number_reader_word`]. Plates and unrelated visible text keep their
-    /// own readers either way -- only the race-number read switches.
+    /// the legacy whole-crop and plate-crop PP-OCR reads). Default Roundel;
+    /// normalised by [`number_reader_word`]. Plates and unrelated visible
+    /// text keep their own readers either way -- only the race-number read
+    /// switches.
     pub number_reader: String,
     /// Below this selector probability the Roundel reader abstains (no race
     /// number): [`DEFAULT_ROUNDEL_THRESHOLD`] (0.68, the default operating
@@ -902,7 +900,7 @@ impl Default for Settings {
             plate_max_len: 8,
             max_plates_per_vehicle: 2,
             read_numbers: true,
-            number_reader: NUMBER_READER_PPOCR.into(),
+            number_reader: NUMBER_READER_ROUNDEL.into(),
             roundel_threshold: DEFAULT_ROUNDEL_THRESHOLD,
             ocr_accept_confidence: 0.80,
             number_min_len: 1,
@@ -1754,9 +1752,9 @@ mod tests {
     }
 
     #[test]
-    fn the_number_reader_defaults_to_pp_ocr_and_only_roundel_picks_roundel() {
-        assert_eq!(Settings::default().number_reader, "pp-ocr");
-        assert_eq!(Settings::default().number_reader(), NUMBER_READER_PPOCR);
+    fn the_number_reader_defaults_to_roundel_and_both_choices_normalise() {
+        assert_eq!(Settings::default().number_reader, "roundel");
+        assert_eq!(Settings::default().number_reader(), NUMBER_READER_ROUNDEL);
         assert_eq!(Settings::default().roundel_threshold, 0.68);
         assert_eq!(Settings::default().entry_fast_path_confidence, 0.84);
         assert!(Settings::default().entry_fast_path);
@@ -1794,6 +1792,9 @@ mod tests {
         let loaded = Settings::load(&path);
         assert_eq!(loaded.number_reader(), NUMBER_READER_ROUNDEL);
         assert_eq!(loaded.roundel_threshold, 0.5);
+        // A settings file from before this setting existed gets the default.
+        std::fs::write(&path, r#"{"focus_scale":3}"#).unwrap();
+        assert_eq!(Settings::load(&path).number_reader(), NUMBER_READER_ROUNDEL);
         std::fs::write(&path, r#"{"number_reader":"nonsense","focus_scale":3}"#).unwrap();
         assert_eq!(Settings::load(&path).number_reader(), NUMBER_READER_PPOCR);
         std::fs::remove_dir_all(&root).unwrap();
