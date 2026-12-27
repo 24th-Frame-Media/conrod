@@ -5,6 +5,25 @@ What changed in Conrod, release by release, in plain language. Generated from th
 
 Installers and checksums are on the [releases page](https://github.com/24th-Frame-Media/conrod/releases).
 
+## 2.0.0-beta.2 - 2026-12-28
+
+A low-memory crash fix, Roundel race-number reading, and cars filled from the entry list.
+
+### New
+
+- Roundel (race numbers) is now the race-number reader. It reads door panels and windscreens, leaves a number blank when it is not sure enough, and chooses only listed numbers when an entry list is loaded. You can still choose PP-OCR (older) in Settings.
+- With an entry list, a confident number fills in the car, team and drivers from the list without asking the vision model. The photo says when the entry list filled it.
+
+### Improved
+
+- Scans use fewer workers when the computer has little memory left.
+
+### Fixed
+
+- If Conrod has to close when memory runs low, it says why, writes conrod.log in the .conrod folder, and keeps the album ready to resume.
+- A resumed scan counts the work already done instead of showing a low percentage.
+- The Windows installer updates and uninstalls cleanly, and leaves no empty folder behind.
+
 ## 2.0.0-beta.1 - 2026-12-25
 
 Conrod is rebuilt from the ground up for Linux and Windows. This is a beta: keep a backup of your .conrod folder before you install it.
