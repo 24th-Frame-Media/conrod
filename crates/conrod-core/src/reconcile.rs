@@ -114,7 +114,7 @@ pub fn vehicle_name(make: Option<&str>, model: Option<&str>) -> String {
 /// Whether a read says the same as the entry. A make must match; a model,
 /// team or driver line agrees when one names the other ("Supra" and "GR
 /// Supra", one driver of a pair).
-fn agrees(field: &str, read: &str, want: &str) -> bool {
+pub fn agrees(field: &str, read: &str, want: &str) -> bool {
     let (r, w) = (words(read), words(want));
     if r.is_empty() || r == w {
         return true;
@@ -188,7 +188,10 @@ pub fn reconcile(
     if list.is_empty() {
         return None;
     }
-    let Some(entry) = list.get(&number) else {
+    // A number the list holds in several groups is told apart by the group the
+    // run stored beside the read (`entry_group`); without one, the first row.
+    let group = text(attrs, "entry_group");
+    let Some(entry) = list.get_in(&number, group.as_deref()) else {
         cap(attrs, "number_conf");
         cap(attrs, "vlm_conf");
         attrs.insert("entry".into(), json!(NOT_LISTED));

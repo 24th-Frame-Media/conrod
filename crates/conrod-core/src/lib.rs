@@ -10,6 +10,7 @@ pub mod capabilities;
 pub mod culling;
 pub mod decision;
 pub mod entrylist;
+pub mod fastpath;
 pub mod framing;
 pub mod grouping;
 pub mod keywords;

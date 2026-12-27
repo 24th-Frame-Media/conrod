@@ -40,6 +40,11 @@ pub const PLATE_READER: &str = "global_mobile_vit_v2_ocr.onnx";
 /// The OCR pair is found by its detector; the recogniser sits beside it.
 pub const OCR_DETECTOR: &str = "ch_PP-OCRv4_det_infer.onnx";
 pub const OCR_RECOGNISER: &str = "ch_PP-OCRv4_rec_infer.onnx";
+/// The Roundel (v5) race-number pair: found by its detector; the reader sits
+/// beside it, and the fitted selector is embedded in the app. Both files must
+/// sit in the one existing models root the app already looks in.
+pub const NUMBER_DETECTOR: &str = "number_det_v5.onnx";
+pub const NUMBER_READER: &str = "number_rec_v5.onnx";
 /// NIMA technical quality (idealo/image-quality-assessment, MobileNet, Apache-2.0).
 /// Opt-in, not part of a fresh install's default set.
 pub const QUALITY: &str = "nima-mobilenet-technical.onnx";
@@ -352,6 +357,20 @@ pub fn ocr_dir() -> Option<PathBuf> {
     [OCR_DETECTOR, OCR_DETECTOR_V3]
         .into_iter()
         .find_map(|name| find(name).and_then(|p| p.parent().map(PathBuf::from)))
+}
+
+/// The folder holding both Roundel files, which `RoundelReader::load` wants
+/// as a directory: the detector's folder when the reader sits beside it, else
+/// the reader's folder when the detector does. `None` (a missing pair is
+/// reported by the caller, never silently fallen back from) when the two
+/// files are not together anywhere the app looks.
+pub fn roundel_dir() -> Option<PathBuf> {
+    let beside = |from: &str, want: &str| {
+        find(from)
+            .and_then(|p| p.parent().map(PathBuf::from))
+            .filter(|d| d.join(want).is_file())
+    };
+    beside(NUMBER_DETECTOR, NUMBER_READER).or_else(|| beside(NUMBER_READER, NUMBER_DETECTOR))
 }
 
 /// Where a model should be looked for or reported missing: its real path if it

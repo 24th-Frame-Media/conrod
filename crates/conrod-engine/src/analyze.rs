@@ -11,7 +11,8 @@
 use conrod_core::analysis::{
     choose_race_number, corroborated, merge_number, NumberCandidate, OcrReading, VehicleAnalysis,
 };
-use conrod_core::entrylist::{self, EntryList};
+use conrod_core::entrylist::{self, Entry, EntryList};
+use conrod_core::fastpath;
 use conrod_core::profile::ShootPreset;
 use conrod_core::registry::{self, KnownVehicle};
 use conrod_core::settings::Settings;
@@ -24,11 +25,21 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
+/// The `number_source` a Roundel (v5) race-number read is stored under. It is
+/// distinct from the legacy plate-crop `"roundel"` source, so a stored pass
+/// can be told apart by reader (see [`OcrPass::from_stored_for_reader`]) and
+/// the legacy PP-OCR reads keep their exact old acceptance rules.
+pub(crate) const ROUNDEL_SOURCE: &str = "roundel-v5";
+
 /// The readers one worker has loaded; a reader whose setting is off is `None`.
 #[derive(Default)]
 pub struct Readers {
     pub plates: Option<(plates::PlateDetector, plates::PlateReader)>,
     pub ocr: Option<Arc<ocr::Ocr>>,
+    /// The Roundel race-number reader, shared (locked per read): loaded only
+    /// when `number_reader` is "roundel" and numbers are read. `None` in that
+    /// mode is reported per crop, never silently fallen back to PP-OCR.
+    pub roundel: Option<Arc<Mutex<conrod_vision::roundel::RoundelReader>>>,
     pub vlm: Option<(VlmClient, IoSettings)>,
 }
 
@@ -64,6 +75,22 @@ pub struct Analysed {
     pub read: serde_json::Map<String, serde_json::Value>,
     /// The entry list this crop was checked against, if there is one.
     pub entries: Option<Arc<EntryList>>,
+    /// Whether the entry-list fast path was taken for this crop, and why or why
+    /// not. `None` when there is no entry list or the model had nothing to do.
+    pub fast_path: Option<FastPathReport>,
+    /// Attributes this run stores beside the analysis (`number_reader`,
+    /// `entry_group`, and the fast path's `fast_path` / `fast_path_why`); see
+    /// [`stored_attributes`].
+    pub extra: serde_json::Map<String, serde_json::Value>,
+}
+
+/// One crop's entry-list fast path: taken, or the reason the model was asked.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FastPathReport {
+    pub taken: bool,
+    /// A stable word: `taken`, or a [`fastpath::Skip::code`].
+    pub code: &'static str,
+    pub detail: String,
 }
 
 /// The attributes to store for a finished reading: the analysis, reconciled
@@ -71,6 +98,7 @@ pub struct Analysed {
 /// model, team and driver stay beside the entry's as `read_*`.
 pub fn stored_attributes(
     read: &serde_json::Map<String, serde_json::Value>,
+    extra: &serde_json::Map<String, serde_json::Value>,
     analysis: &VehicleAnalysis,
     list: Option<&EntryList>,
 ) -> serde_json::Map<String, serde_json::Value> {
@@ -82,7 +110,7 @@ pub fn stored_attributes(
         return attrs;
     };
     // Start from the read, so the reconcile pass saves it before replacing it.
-    for (key, value) in read {
+    for (key, value) in read.iter().chain(extra) {
         attrs.insert(key.clone(), value.clone());
     }
     conrod_core::reconcile::reconcile(list, &mut attrs, analysis.race_number.as_deref());
@@ -136,6 +164,10 @@ pub struct OcrPass {
     pub tokens: Vec<ocr::Token>,
     /// The number the crop itself gives, before the model is asked.
     pub ocr_reading: OcrReading,
+    /// How that number (or its absence) came about, for the trace: which
+    /// reader, its confidence, the threshold it abstained below, and whether
+    /// the pass was stored by an earlier run.
+    pub number_trace: Vec<String>,
     /// Readers that failed on this crop. A reader failure never ends the run.
     pub failures: Vec<String>,
 }
@@ -143,22 +175,51 @@ pub struct OcrPass {
 impl OcrPass {
     /// The OCR fields a previous run stored, for a vision-only pass: the plate
     /// and provisional number survive, while the tokens that are not stored
-    /// stay empty. Text corroboration degrades; the identity does not.
+    /// stay empty. Text corroboration degrades; the identity does not. Any
+    /// stored number source from either reader is accepted; callers that know
+    /// the reader in force use [`OcrPass::from_stored_for_reader`] instead.
     pub fn from_stored(analysis: VehicleAnalysis) -> OcrPass {
+        Self::from_stored_inner(analysis, &|_| true)
+    }
+
+    /// [`OcrPass::from_stored`] for a run whose `number_reader` is known: a
+    /// stored race number counts only when the reader that wrote it is the
+    /// reader in force (`roundel-v5` for Roundel; `ocr`/`roundel` for the
+    /// legacy PP-OCR), so switching readers and resuming re-reads the number
+    /// instead of trusting the other reader's stored read. The rest of the
+    /// stored analysis (plate, text) is kept either way.
+    pub fn from_stored_for_reader(analysis: VehicleAnalysis, number_reader: &str) -> OcrPass {
+        let roundel = conrod_core::settings::number_reader_word(number_reader)
+            == conrod_core::settings::NUMBER_READER_ROUNDEL;
+        Self::from_stored_inner(analysis, &move |source| {
+            if roundel {
+                source == ROUNDEL_SOURCE
+            } else {
+                matches!(source, "ocr" | "roundel")
+            }
+        })
+    }
+
+    fn from_stored_inner(analysis: VehicleAnalysis, source_ok: &dyn Fn(&str) -> bool) -> OcrPass {
         let source = analysis.number_source.as_deref();
         let ocr_reading = match source {
-            Some("ocr" | "roundel") => OcrReading {
+            Some(src) if source_ok(src) => OcrReading {
                 number: analysis.race_number.clone(),
                 confidence: analysis.number_conf,
-                source: source.unwrap_or("ocr").to_string(),
+                source: src.to_string(),
             },
             _ => OcrReading::default(),
         };
+        let number_trace = vec![format!(
+            "stored ocr pass: number {:?} from {:?} at {:.2} (resumed; not re-read)",
+            ocr_reading.number, ocr_reading.source, ocr_reading.confidence
+        )];
         OcrPass {
             analysis,
             roundels: Vec::new(),
             tokens: Vec::new(),
             ocr_reading,
+            number_trace,
             failures: Vec::new(),
         }
     }
@@ -238,8 +299,10 @@ pub fn read_ocr(
     let Readers {
         plates: plate_models,
         ocr: text_engine,
+        roundel: roundel_engine,
         ..
     } = readers;
+    let use_roundel = s.number_reader() == conrod_core::settings::NUMBER_READER_ROUNDEL;
 
     // 1. Registration, and any number roundels the same detector picked up.
     let mut roundels: Vec<(String, f64)> = Vec::new();
@@ -269,9 +332,11 @@ pub fn read_ocr(
         }
     }
 
-    // Whole-crop OCR, once: the number reads it and so does the visible text.
+    // Whole-crop OCR, once: the visible text reads it, and in legacy mode the
+    // number does too. In Roundel mode race numbers never come from these
+    // tokens, so they are read only for text.
     let tokens = match text_engine.as_deref() {
-        Some(engine) if s.read_text || (s.read_numbers && roundels.is_empty()) => {
+        Some(engine) if s.read_text || (s.read_numbers && !use_roundel && roundels.is_empty()) => {
             engine.read(crop).unwrap_or_else(|e| {
                 failures.push(format!("text read: {e}"));
                 Vec::new()
@@ -281,8 +346,22 @@ pub fn read_ocr(
     };
 
     // 2. Competition number, as a candidate the vision stage may confirm.
+    // Roundel mode: the v5 reader alone (the plate-crop numbers above are
+    // PP-OCR reads and stay only as the plate pass's own evidence). Legacy
+    // mode: the long-standing plate-roundel, then whole-crop, reads.
+    let mut number_trace = Vec::new();
     let ocr_reading = if s.read_numbers {
-        ocr_number(&roundels, &tokens, a.plate.as_deref(), s)
+        if use_roundel {
+            roundel_number(
+                crop,
+                s,
+                roundel_engine.as_ref(),
+                &mut failures,
+                &mut number_trace,
+            )
+        } else {
+            ocr_number(&roundels, &tokens, a.plate.as_deref(), s)
+        }
     } else {
         OcrReading::default()
     };
@@ -295,8 +374,136 @@ pub fn read_ocr(
         roundels,
         tokens,
         ocr_reading,
+        number_trace,
         failures,
     })
+}
+
+/// The Roundel race-number read for one crop, behind the same `OcrReading`
+/// the legacy reads produce. The selector scores every candidate first; only
+/// then is the choice restricted to the entry list (when one is loaded and
+/// non-empty), so class letters and leading zeros match exactly as
+/// [`EntryList::get`] matches them, and a probability is never recomputed.
+/// Above `roundel_threshold` the winner is the number at its selector
+/// probability; below it (or with no candidate) the reader abstains. None of
+/// the legacy post-rules (length, years, leading zeros) is applied. A missing
+/// or failed reader is a reported failure and an abstention -- PP-OCR is not
+/// fallen back to, so no wrong-mode read can be stored as a Roundel one.
+fn roundel_number(
+    crop: &Rgb,
+    s: &Settings,
+    reader: Option<&Arc<Mutex<conrod_vision::roundel::RoundelReader>>>,
+    failures: &mut Vec<String>,
+    trace: &mut Vec<String>,
+) -> OcrReading {
+    let Some(reader) = reader else {
+        failures.push(
+            "race-number reader 'roundel' is not loaded; no race number was read \
+             (not falling back to PP-OCR)"
+                .into(),
+        );
+        trace.push("roundel: reader not loaded, race number abstained".into());
+        return OcrReading {
+            source: ROUNDEL_SOURCE.into(),
+            ..OcrReading::default()
+        };
+    };
+    let (entries, warning) = entry_list(&s.entry_list);
+    if let Some(warning) = warning {
+        failures.push(warning);
+    }
+    let list = entries.as_deref().filter(|l| !l.is_empty());
+    let threshold = s.effective_roundel_threshold();
+    let mut guard = reader.lock().unwrap_or_else(|e| e.into_inner());
+    match guard.read(crop) {
+        Ok(reading) => {
+            let choice = roundel_choice(&reading, list, threshold);
+            trace.push(roundel_trace(&reading, list, threshold, &choice));
+            choice
+        }
+        Err(e) => {
+            failures.push(format!("roundel read: {e}"));
+            trace.push(format!("roundel: read failed ({e}), race number abstained"));
+            OcrReading {
+                source: ROUNDEL_SOURCE.into(),
+                ..OcrReading::default()
+            }
+        }
+    }
+}
+
+/// The `OcrReading` a scored Roundel `Reading` settles on: the winning
+/// candidate at its selector probability, or an abstention. Pure, so the
+/// entry-list restriction, threshold and abstain rules are testable without
+/// model files.
+fn roundel_choice(
+    reading: &conrod_vision::roundel::Reading,
+    list: Option<&EntryList>,
+    threshold: f64,
+) -> OcrReading {
+    let choice = match list {
+        Some(list) => reading.choose(Some(&|n: &str| list.get(n).is_some()), threshold),
+        None => reading.choose(None, threshold),
+    };
+    match choice {
+        Some(choice) => OcrReading {
+            number: Some(choice.number),
+            confidence: choice.p,
+            source: ROUNDEL_SOURCE.into(),
+        },
+        None => OcrReading {
+            source: ROUNDEL_SOURCE.into(),
+            ..OcrReading::default()
+        },
+    }
+}
+
+/// One trace line saying what Roundel did and why it abstained, when it did.
+fn roundel_trace(
+    reading: &conrod_vision::roundel::Reading,
+    list: Option<&EntryList>,
+    threshold: f64,
+    choice: &OcrReading,
+) -> String {
+    if let Some(number) = &choice.number {
+        return format!(
+            "roundel: number {number:?} at {:.2} (threshold {threshold:.2}), \
+             {} boxes, {} candidates scored",
+            choice.confidence,
+            reading.det_n_after_nms,
+            reading.candidates.len()
+        );
+    }
+    let best = |listed_only: bool| {
+        reading
+            .candidates
+            .iter()
+            .filter(|c| !c.norm.is_empty())
+            .filter(|c| !listed_only || list.is_none_or(|l| l.get(&c.norm).is_some()))
+            .max_by(|a, b| a.p.total_cmp(&b.p))
+    };
+    if reading.candidates.is_empty() {
+        format!(
+            "roundel: no candidates on {} boxes, abstained below {threshold:.2}",
+            reading.det_n_after_nms
+        )
+    } else if list.is_some() && best(true).is_none() {
+        match best(false) {
+            Some(c) => format!(
+                "roundel: no candidate in the entry list (best overall {:?} at {:.2}), abstained",
+                c.norm, c.p
+            ),
+            None => format!("roundel: no readable candidate, abstained below {threshold:.2}"),
+        }
+    } else {
+        match best(true) {
+            Some(c) => format!(
+                "roundel: best {:?} at {:.2} below threshold {threshold:.2}, abstained",
+                c.norm, c.p
+            ),
+            None => format!("roundel: abstained below {threshold:.2}"),
+        }
+    }
 }
 
 /// The vision sub-step: ask the resolved type's question about the subject,
@@ -318,6 +525,7 @@ pub fn read_vision(
         roundels,
         tokens,
         mut ocr_reading,
+        number_trace,
         mut failures,
     } = pass;
     a.kind = kind.into();
@@ -333,8 +541,24 @@ pub fn read_vision(
     // the heavy-vehicle prompt; a truck in any other album stays a road vehicle.
     let preset = ShootPreset::parse(&s.scan_profile);
     let subject = vlm::SubjectKind::for_class(kind, preset);
+    // The entry-list fast path settles before the model is asked: a number
+    // read strongly enough that names exactly one entry (in the album's
+    // group, when set) and contradicts no earlier make/model fills the car
+    // from the list instead. Anything else takes the full flow below.
+    let model_runs = s.use_vlm && lanes.asks_model();
+    let group = Some(s.entry_group.trim()).filter(|g| !g.is_empty());
+    let (fast_entry, fast_path) = if model_runs && kind != "person" && lanes.identifies_vehicles() {
+        entries
+            .as_deref()
+            .filter(|list| !list.is_empty())
+            .map_or((None, None), |list| {
+                fast_path_for(s, list, &ocr_reading, &a, group, racing)
+            })
+    } else {
+        (None, None)
+    };
     let mut vlm_prompt = None;
-    if s.use_vlm && lanes.asks_model() {
+    if model_runs && fast_entry.is_none() {
         if let Some((_, io)) = describer.as_ref() {
             let hints = vlm::VlmHints {
                 subject,
@@ -363,7 +587,7 @@ pub fn read_vision(
     let mut vlm_reply = serde_json::Value::Null;
     let mut vlm_attempts = 0;
     let mut vlm_ran = false;
-    if let (true, Some((client, io))) = (s.use_vlm && lanes.asks_model(), describer.as_ref()) {
+    if let (true, Some((client, io))) = (model_runs && fast_entry.is_none(), describer.as_ref()) {
         let hints = vlm::VlmHints {
             subject,
             racing,
@@ -491,6 +715,7 @@ pub fn read_vision(
             ocr_reading.number, vlm_number
         ));
     }
+    trace.extend(number_trace);
     // Agreement can score above the model's own confidence; keep that ceiling,
     // so a nose-board read keeps its penalty even when OCR agrees.
     let from_vlm = vlm_number.is_some() && number == vlm_number;
@@ -525,6 +750,19 @@ pub fn read_vision(
         }
     }
 
+    // 4c. The fast path: the number named one entry, so the entry is the car and
+    // the model was not asked. The read confidence stays the number reader's own.
+    if let Some(entry) = &fast_entry {
+        let confidence = ocr_reading.confidence.min(1.0);
+        a.race_number = Some(entry.number.clone());
+        a.number_source = Some("entry".into());
+        a.number_conf = confidence;
+        a.is_competition = true;
+        if a.sponsors.is_empty() {
+            a.sponsors = entry.sponsors.clone();
+        }
+    }
+
     let read = [
         "make",
         "model",
@@ -548,7 +786,7 @@ pub fn read_vision(
     .collect();
     let entry_team = entries
         .as_deref()
-        .is_some_and(|list| apply_entry(&mut a, list));
+        .is_some_and(|list| apply_entry(&mut a, list, group));
     trace.push(format!(
         "entry list: team {:?} (from list={entry_team}), make {:?}, model {:?}",
         a.team, a.make, a.model
@@ -596,6 +834,17 @@ pub fn read_vision(
     // Last, and only into the gaps: what was read on the day always wins.
     registry::fill(&mut a, ctx.known);
 
+    let mut extra = serde_json::Map::new();
+    extra.insert("number_reader".into(), serde_json::json!(s.number_reader()));
+    if let Some(group) = group.filter(|_| entries.is_some()) {
+        extra.insert("entry_group".into(), serde_json::json!(group));
+    }
+    if let Some(report) = &fast_path {
+        extra.insert("fast_path".into(), serde_json::json!(report.taken));
+        extra.insert("fast_path_why".into(), serde_json::json!(report.code));
+        trace.push(format!("fast path {}: {}", report.code, report.detail));
+    }
+
     Ok(Analysed {
         analysis: a,
         failures,
@@ -605,7 +854,67 @@ pub fn read_vision(
         vlm_prompt,
         read,
         entries,
+        fast_path,
+        extra,
     })
+}
+
+/// Settles the entry-list fast path for one crop: the entry to fill the car
+/// from (when the model need not be asked) and the report to store either way.
+/// An earlier make or model on the analysis (a stored run, or a classifier
+/// that ran before this stage) must not contradict the entry, and a subject
+/// edited by hand (a typed number, or a make/model marked manual) is never
+/// taken. The confidence floor is `entry_fast_path_confidence` -- for a
+/// Roundel read, the selector probability against its conservative threshold.
+fn fast_path_for(
+    s: &Settings,
+    list: &EntryList,
+    reading: &OcrReading,
+    a: &VehicleAnalysis,
+    group: Option<&str>,
+    racing: bool,
+) -> (Option<Entry>, Option<FastPathReport>) {
+    let skipped = |skip: fastpath::Skip| {
+        (
+            None,
+            Some(FastPathReport {
+                taken: false,
+                code: skip.code(),
+                detail: skip.detail(),
+            }),
+        )
+    };
+    if !s.entry_fast_path {
+        return skipped(fastpath::Skip::Off);
+    }
+    let hand_edited = a.number_source.as_deref() == Some("manual")
+        || a.model_evidence.as_deref() == Some("manual");
+    let request = fastpath::Request {
+        list,
+        number: reading.number.as_deref(),
+        source: &reading.source,
+        confidence: reading.confidence,
+        min_confidence: s.effective_entry_fast_path_confidence(),
+        hand_edited,
+        group,
+        racing,
+        prior_make: a.make.as_deref(),
+        prior_model: a.model.as_deref(),
+    };
+    match fastpath::decide(&request) {
+        Ok(entry) => {
+            let detail = fastpath::taken_detail(entry, &reading.source, reading.confidence);
+            (
+                Some(entry.clone()),
+                Some(FastPathReport {
+                    taken: true,
+                    code: "taken",
+                    detail,
+                }),
+            )
+        }
+        Err(skip) => skipped(skip),
+    }
 }
 
 /// The number one subject's candidates settle on, with whether this was a real
@@ -633,6 +942,13 @@ pub fn decide_number(
         (Some(ocr), Some(vlm)) => ocr != vlm,
         _ => false,
     };
+    // A Roundel read carries its own gate: `roundel_threshold` was applied
+    // when it was read (or when it was stored), so the legacy PP-OCR accept
+    // floor and its lone-read markdown do not apply to it. With a model
+    // number the reconciliation below is unchanged -- the model still wins,
+    // and agreement still boosts.
+    let roundel = ocr.source == ROUNDEL_SOURCE;
+    let accept = if roundel { 0.0 } else { accept_confidence };
     let (number, source, confidence) = match vlm_number {
         Some(v) if listed(v) && !ocr_listed => merge_number(
             &OcrReading::default(),
@@ -640,7 +956,16 @@ pub fn decide_number(
             vlm_confidence,
             accept_confidence,
         ),
-        _ => merge_number(ocr, vlm_number, vlm_confidence, accept_confidence),
+        _ => merge_number(ocr, vlm_number, vlm_confidence, accept),
+    };
+    let confidence = if roundel
+        && vlm_number.is_none()
+        && number.as_deref() == ocr.number.as_deref()
+        && ocr.number.is_some()
+    {
+        ocr.confidence.clamp(0.0, 1.0)
+    } else {
+        confidence
     };
     NumberDecision {
         number,
@@ -844,11 +1169,11 @@ fn evidence_entry<'a>(
 
 /// a non-empty list is kept but trusted half as much, and fills nothing.
 /// Returns whether the team came from the list.
-fn apply_entry(a: &mut VehicleAnalysis, list: &EntryList) -> bool {
+fn apply_entry(a: &mut VehicleAnalysis, list: &EntryList, group: Option<&str>) -> bool {
     if list.is_empty() {
         return false;
     }
-    let Some(entry) = a.race_number.as_deref().and_then(|n| list.get(n)) else {
+    let Some(entry) = a.race_number.as_deref().and_then(|n| list.get_in(n, group)) else {
         if a.race_number.is_some() {
             a.number_conf *= 0.5;
         }
@@ -990,7 +1315,7 @@ mod tests {
             sponsors: vec!["MOBIL 1".into(), "Random Co".into()],
             ..VehicleAnalysis::default()
         };
-        assert!(apply_entry(&mut a, &list));
+        assert!(apply_entry(&mut a, &list, None));
         assert_eq!(a.team.as_deref(), Some("Team Alpha"));
         assert_eq!(a.driver.as_deref(), Some("Ann Ash, Ben Birch"));
         assert_eq!(a.make.as_deref(), Some("Ford"));
@@ -1009,7 +1334,7 @@ mod tests {
             number_conf: 0.8,
             ..VehicleAnalysis::default()
         };
-        assert!(!apply_entry(&mut a, &list));
+        assert!(!apply_entry(&mut a, &list, None));
         assert_eq!(a.race_number.as_deref(), Some("99"));
         assert!((a.number_conf - 0.4).abs() < 1e-9);
         assert_eq!(a.team, None);
@@ -1049,7 +1374,7 @@ mod tests {
             number_conf: 0.9,
             ..VehicleAnalysis::default()
         };
-        assert!(apply_entry(&mut a, &list));
+        assert!(apply_entry(&mut a, &list, None));
         assert_eq!(a.team.as_deref(), Some("Team Beta"));
         assert_eq!(a.model.as_deref(), Some("GR Supra"));
     }
@@ -1062,7 +1387,7 @@ mod tests {
             number_conf: 0.9,
             ..VehicleAnalysis::default()
         };
-        assert!(!apply_entry(&mut a, &list));
+        assert!(!apply_entry(&mut a, &list, None));
         assert_eq!(a.race_number.as_deref(), Some("7"));
         assert_eq!(a.number_conf, 0.9);
         assert_eq!(a.team, None);
@@ -1430,5 +1755,489 @@ mod tests {
         };
         let merged = merge_ocr_pass(old, &nothing, how);
         assert_eq!(merged.plate.as_deref(), Some("ABC123"));
+    }
+
+    mod roundel_reading {
+        use super::*;
+        use conrod_vision::roundel::{Candidate, DetSrc, ReaderKind, Reading};
+
+        fn cand(norm: &str, p: f64) -> Candidate {
+            Candidate {
+                bid: 0,
+                det_src: DetSrc::Ours,
+                det_conf: 0.5,
+                det_rank: 0,
+                rel_w: 0.1,
+                rel_h: 0.1,
+                reader: ReaderKind::Ours,
+                text: norm.to_string(),
+                norm: norm.to_string(),
+                conf: 0.0,
+                s_agree: 1.0,
+                features: [0.0; 20],
+                p,
+            }
+        }
+
+        fn reading(cands: Vec<Candidate>) -> Reading {
+            Reading {
+                det_n_after_nms: cands.len(),
+                candidates: cands,
+                ..Reading::default()
+            }
+        }
+
+        #[test]
+        fn the_choice_is_the_best_scored_candidate_at_its_probability() {
+            let r = reading(vec![cand("41", 0.9), cand("571", 0.3)]);
+            let chosen = super::super::roundel_choice(&r, None, 0.68);
+            assert_eq!(chosen.number.as_deref(), Some("41"));
+            assert_eq!(chosen.confidence, 0.9);
+            assert_eq!(chosen.source, super::super::ROUNDEL_SOURCE);
+        }
+
+        #[test]
+        fn below_threshold_abstains() {
+            let r = reading(vec![cand("41", 0.67)]);
+            let chosen = super::super::roundel_choice(&r, None, 0.68);
+            assert_eq!(chosen.number, None);
+            let trace = super::super::roundel_trace(&r, None, 0.68, &chosen);
+            assert!(trace.contains("below threshold"), "{trace}");
+            // The setting's threshold is the gate, not a constant.
+            let chosen = super::super::roundel_choice(&r, None, 0.5);
+            assert_eq!(chosen.number.as_deref(), Some("41"));
+        }
+
+        #[test]
+        fn the_entry_list_restricts_after_full_scoring() {
+            // The unlisted candidate scores higher; with a list loaded only
+            // the listed one can win, at its own (full-list) probability.
+            let list = entrylist::parse("number,team\n571,Team Beta\n41,Team Alpha\n").unwrap();
+            let r = reading(vec![cand("99", 0.95), cand("571", 0.3)]);
+            let chosen = super::super::roundel_choice(&r, Some(&list), 0.2);
+            assert_eq!(chosen.number.as_deref(), Some("571"));
+            assert_eq!(chosen.confidence, 0.3);
+            // No listed candidate at all: abstain, and say so.
+            let r = reading(vec![cand("99", 0.95)]);
+            let chosen = super::super::roundel_choice(&r, Some(&list), 0.0);
+            assert_eq!(chosen.number, None);
+            let trace = super::super::roundel_trace(&r, Some(&list), 0.0, &chosen);
+            assert!(trace.contains("no candidate in the entry list"), "{trace}");
+            // An empty list restricts nothing (the caller passes None-like).
+            let empty = entrylist::parse("number,team\n").unwrap();
+            let chosen = super::super::roundel_choice(&r, None, 0.0);
+            assert_eq!(chosen.number.as_deref(), Some("99"));
+            assert!(empty.is_empty());
+        }
+
+        #[test]
+        fn no_legacy_postfilters_on_roundel_reads() {
+            // Years, four digits and leading zeros are all kept as read: the
+            // legacy PP-OCR rules rejected every one of these.
+            for norm in ["2024", "1234", "007", "00", "0"] {
+                let r = reading(vec![cand(norm, 0.9)]);
+                let chosen = super::super::roundel_choice(&r, None, 0.68);
+                assert_eq!(chosen.number.as_deref(), Some(norm), "{norm}");
+            }
+        }
+
+        #[test]
+        fn class_letters_and_leading_zeros_match_the_list() {
+            let list = entrylist::parse("number,team\n151,Plain\nC47,Class\n7,Seven\n").unwrap();
+            // A class letter the list omits, and zeros the list drops, match.
+            let r = reading(vec![cand("C151", 0.9)]);
+            assert_eq!(
+                super::super::roundel_choice(&r, Some(&list), 0.68)
+                    .number
+                    .as_deref(),
+                Some("C151")
+            );
+            let r = reading(vec![cand("47", 0.9)]);
+            assert_eq!(
+                super::super::roundel_choice(&r, Some(&list), 0.68)
+                    .number
+                    .as_deref(),
+                Some("47")
+            );
+            let r = reading(vec![cand("007", 0.9)]);
+            assert_eq!(
+                super::super::roundel_choice(&r, Some(&list), 0.68)
+                    .number
+                    .as_deref(),
+                Some("007")
+            );
+            // A different class letter than the list's is a different car:
+            // not listed. (Against the plain `151` above, `A151` would match
+            // by the long-standing rule that a letterless entry matches
+            // either side; against a `C151` entry it does not.)
+            let classed = entrylist::parse("number,team\nC151,Class\n").unwrap();
+            let r = reading(vec![cand("A151", 0.9)]);
+            assert_eq!(
+                super::super::roundel_choice(&r, Some(&classed), 0.68).number,
+                None
+            );
+            let r = reading(vec![cand("C151", 0.9)]);
+            assert_eq!(
+                super::super::roundel_choice(&r, Some(&classed), 0.68)
+                    .number
+                    .as_deref(),
+                Some("C151")
+            );
+        }
+
+        #[test]
+        fn a_lone_roundel_read_is_not_subject_to_the_ppocr_accept_floor() {
+            // 0.70 clears Roundel's 0.68 gate but not ocr_accept_confidence
+            // (0.80): as a lone read it stands at its own probability, where
+            // a legacy OCR read would be floored and marked down.
+            let ocr = OcrReading {
+                number: Some("41".into()),
+                confidence: 0.70,
+                source: ROUNDEL_SOURCE.into(),
+            };
+            let d = super::super::decide_number(&ocr, None, 0.0, 0.80, |_| false);
+            assert_eq!(d.number.as_deref(), Some("41"));
+            assert_eq!(d.confidence, 0.70);
+            // The model still wins a disagreement (no new precedence rule).
+            let d = super::super::decide_number(&ocr, Some("9"), 0.9, 0.80, |_| false);
+            assert_eq!(d.number.as_deref(), Some("9"));
+            assert_eq!(d.source.as_deref(), Some("vlm"));
+            // And agreement still boosts, as before.
+            let d = super::super::decide_number(&ocr, Some("41"), 0.9, 0.80, |_| false);
+            assert_eq!(d.source.as_deref(), Some("roundel-v5+vlm"));
+        }
+
+        #[test]
+        fn a_stored_pass_counts_only_for_the_reader_that_wrote_it() {
+            let stored = |source: &str| VehicleAnalysis {
+                race_number: Some("41".into()),
+                number_source: Some(source.into()),
+                number_conf: 0.9,
+                ..VehicleAnalysis::default()
+            };
+            let pass = OcrPass::from_stored_for_reader(stored("roundel-v5"), "roundel");
+            assert_eq!(pass.ocr_reading.number.as_deref(), Some("41"));
+            assert_eq!(pass.ocr_reading.source, "roundel-v5");
+            // The other reader's stored number does not cross over.
+            let pass = OcrPass::from_stored_for_reader(stored("roundel-v5"), "pp-ocr");
+            assert_eq!(pass.ocr_reading.number, None);
+            let pass = OcrPass::from_stored_for_reader(stored("ocr"), "roundel");
+            assert_eq!(pass.ocr_reading.number, None);
+            let pass = OcrPass::from_stored_for_reader(stored("ocr"), "pp-ocr");
+            assert_eq!(pass.ocr_reading.number.as_deref(), Some("41"));
+            // A hand-typed number is never a stored OCR pass for either.
+            let pass = OcrPass::from_stored_for_reader(stored("manual"), "roundel");
+            assert_eq!(pass.ocr_reading.number, None);
+        }
+
+        #[test]
+        fn a_missing_roundel_reader_is_reported_not_fallen_back() {
+            let s = Settings {
+                number_reader: "roundel".into(),
+                ..Settings::default()
+            };
+            let mut failures = Vec::new();
+            let mut trace = Vec::new();
+            let crop = Rgb {
+                width: 8,
+                height: 8,
+                data: vec![128; 8 * 8 * 3],
+            };
+            let chosen = super::super::roundel_number(&crop, &s, None, &mut failures, &mut trace);
+            assert_eq!(chosen.number, None);
+            assert!(
+                failures.iter().any(|f| f.contains("not loaded")),
+                "{failures:?}"
+            );
+            assert!(trace.iter().any(|l| l.contains("not loaded")), "{trace:?}");
+        }
+    }
+
+    mod fast_path {
+        use super::*;
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+        const LIST: &str = "number,team,drivers,make,model,sponsors,class,group\n\
+            7,Team Alpha,Ann Ash; Ben Birch,Ford,Mustang S650,Mobil 1; Optus,FB,Group A\n\
+            42,Team Beta,Cal Cole,Toyota,GR Supra,Liqui Moly,FB,Group A\n\
+            10,Team Gamma,Dee Dunn,Toyota,86,,IB,Group B\n\
+            10,Team Delta,Eli East,Toyota,86,,IB,Group C\n";
+
+        /// A vision model on loopback that counts the questions it is asked
+        /// and always answers "a Porsche 911, number 99".
+        struct FakeModel {
+            host: String,
+            asked: Arc<AtomicUsize>,
+            stop: Arc<AtomicBool>,
+        }
+
+        impl FakeModel {
+            fn start() -> FakeModel {
+                let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+                listener.set_nonblocking(true).unwrap();
+                let host = format!("http://{}", listener.local_addr().unwrap());
+                let asked = Arc::new(AtomicUsize::new(0));
+                let stop = Arc::new(AtomicBool::new(false));
+                let (count, done) = (asked.clone(), stop.clone());
+                std::thread::spawn(move || {
+                    while !done.load(Ordering::Relaxed) {
+                        let Ok((mut stream, _)) = listener.accept() else {
+                            std::thread::sleep(std::time::Duration::from_millis(5));
+                            continue;
+                        };
+                        stream.set_nonblocking(false).ok();
+                        count.fetch_add(1, Ordering::SeqCst);
+                        let mut request = Vec::new();
+                        let mut buf = [0u8; 8192];
+                        loop {
+                            let n = stream.read(&mut buf).unwrap_or(0);
+                            request.extend_from_slice(&buf[..n]);
+                            let Some(end) = request.windows(4).position(|w| w == b"\r\n\r\n")
+                            else {
+                                if n == 0 {
+                                    break;
+                                }
+                                continue;
+                            };
+                            let head = String::from_utf8_lossy(&request[..end]).to_lowercase();
+                            let length = head
+                                .lines()
+                                .find_map(|l| l.strip_prefix("content-length:"))
+                                .and_then(|v| v.trim().parse::<usize>().ok())
+                                .unwrap_or(0);
+                            if n == 0 || request.len() >= end + 4 + length {
+                                break;
+                            }
+                        }
+                        let reply = br#"{"response":"{\"number\":\"99\",\"number_location\":\"door\",\"numbers\":[],\"visible_text\":[],\"action\":[],\"make\":\"Porsche\",\"model\":\"911\",\"evidence\":\"badge\",\"colour\":\"white\",\"is_competition\":true,\"confidence\":0.9}"}"#;
+                        let head = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            reply.len()
+                        );
+                        let _ = stream.write_all(head.as_bytes());
+                        let _ = stream.write_all(reply);
+                    }
+                });
+                FakeModel { host, asked, stop }
+            }
+
+            fn asked(&self) -> usize {
+                self.asked.load(Ordering::SeqCst)
+            }
+        }
+
+        impl Drop for FakeModel {
+            fn drop(&mut self) {
+                self.stop.store(true, Ordering::Relaxed);
+            }
+        }
+
+        fn list_file(name: &str) -> String {
+            let path = std::env::temp_dir()
+                .join(format!("conrod-fastpath-{}-{name}.csv", std::process::id()));
+            std::fs::write(&path, LIST).unwrap();
+            path.to_string_lossy().into_owned()
+        }
+
+        fn settings(model: &FakeModel, name: &str) -> Settings {
+            Settings {
+                use_vlm: true,
+                read_numbers: true,
+                read_plates: false,
+                entry_list: list_file(name),
+                vlm_provider: "ollama".into(),
+                vlm_host: model.host.clone(),
+                vlm_model: "test".into(),
+                vlm_max_retries: 1,
+                ..Settings::default()
+            }
+        }
+
+        fn readers(model: &FakeModel, s: &Settings) -> Readers {
+            let _ = model;
+            Readers {
+                vlm: Some((
+                    VlmClient::new(Arc::new(vlm::RealClock::default())),
+                    IoSettings::from_core(s),
+                )),
+                ..Readers::default()
+            }
+        }
+
+        /// The OCR stage's pass for a roundel read of `number`.
+        fn pass(number: &str, confidence: f64, source: &str) -> OcrPass {
+            let reading = OcrReading {
+                number: Some(number.into()),
+                confidence,
+                source: source.into(),
+            };
+            OcrPass {
+                analysis: VehicleAnalysis {
+                    race_number: reading.number.clone(),
+                    number_source: Some(source.into()),
+                    number_conf: confidence,
+                    ..VehicleAnalysis::default()
+                },
+                ocr_reading: reading,
+                ..OcrPass::default()
+            }
+        }
+
+        fn run(s: &Settings, model: &FakeModel, pass: OcrPass) -> Analysed {
+            let known = HashMap::new();
+            let seen = HashMap::new();
+            let plate_options = plates::PlateOptions::default();
+            let ctx = Context {
+                settings: s,
+                plates: &plate_options,
+                known: &known,
+                seen_numbers: &seen,
+                prompt_context: None,
+            };
+            let crop = Rgb {
+                width: 8,
+                height: 8,
+                data: vec![128; 8 * 8 * 3],
+            };
+            let mut readers = readers(model, s);
+            read_vision(&crop, "car", false, &ctx, &mut readers, pass, None).unwrap()
+        }
+
+        #[test]
+        fn a_confident_listed_number_fills_the_car_and_never_asks_the_model() {
+            let model = FakeModel::start();
+            let s = settings(&model, "taken");
+            let out = run(&s, &model, pass("7", 0.93, "roundel-v5"));
+            assert_eq!(model.asked(), 0, "the vision model was not called");
+            let a = &out.analysis;
+            assert_eq!(a.race_number.as_deref(), Some("7"));
+            assert_eq!(a.number_source.as_deref(), Some("entry"));
+            assert!((a.number_conf - 0.93).abs() < 1e-9);
+            assert_eq!(a.make.as_deref(), Some("Ford"));
+            assert_eq!(a.model.as_deref(), Some("Mustang S650"));
+            assert_eq!(a.team.as_deref(), Some("Team Alpha"));
+            assert_eq!(a.driver.as_deref(), Some("Ann Ash, Ben Birch"));
+            assert_eq!(a.sponsors, ["Mobil 1", "Optus"]);
+            assert!(a.is_competition && a.team_corroborated);
+            assert_eq!(out.vlm_attempts, 0);
+            assert!(out.vlm_reply.is_null() && out.vlm_prompt.is_none());
+            let report = out.fast_path.as_ref().unwrap();
+            assert!(report.taken);
+            assert_eq!(report.code, "taken");
+            assert!(out.trace.iter().any(|l| l.starts_with("fast path taken")));
+            // The stored attributes say so, and the list's own reconcile agrees.
+            let attrs =
+                stored_attributes(&out.read, &out.extra, &out.analysis, out.entries.as_deref());
+            assert_eq!(attrs["fast_path"], true);
+            assert_eq!(attrs["fast_path_why"], "taken");
+            assert_eq!(attrs["entry"], "confirmed");
+            assert_eq!(attrs["make"], "Ford");
+            assert!(attrs.get("entry_conflict").is_none());
+        }
+
+        #[test]
+        fn a_low_confidence_number_falls_back_to_the_model() {
+            let model = FakeModel::start();
+            let s = settings(&model, "low");
+            let out = run(&s, &model, pass("7", 0.6, "roundel-v5"));
+            assert_eq!(model.asked(), 1);
+            let report = out.fast_path.as_ref().unwrap();
+            assert!(!report.taken);
+            assert_eq!(report.code, "low_confidence");
+            assert_ne!(out.analysis.number_source.as_deref(), Some("entry"));
+            assert_eq!(out.vlm_attempts, 1);
+            // The threshold is the setting's.
+            let model = FakeModel::start();
+            let s = Settings {
+                entry_fast_path_confidence: 0.5,
+                ..settings(&model, "low")
+            };
+            let out = run(&s, &model, pass("7", 0.6, "roundel-v5"));
+            assert_eq!(model.asked(), 0);
+            assert!(out.fast_path.unwrap().taken);
+        }
+
+        #[test]
+        fn a_number_not_in_the_list_falls_back_to_the_model() {
+            let model = FakeModel::start();
+            let s = settings(&model, "unlisted");
+            let out = run(&s, &model, pass("123", 0.99, "roundel-v5"));
+            assert_eq!(model.asked(), 1);
+            assert_eq!(out.fast_path.unwrap().code, "not_listed");
+        }
+
+        #[test]
+        fn a_duplicate_number_falls_back_unless_the_group_settles_it() {
+            let model = FakeModel::start();
+            let s = settings(&model, "dup");
+            let out = run(&s, &model, pass("10", 0.99, "roundel-v5"));
+            assert_eq!(model.asked(), 1);
+            assert_eq!(out.fast_path.unwrap().code, "ambiguous");
+
+            let model = FakeModel::start();
+            let s = Settings {
+                entry_group: "Group C".into(),
+                ..settings(&model, "dup")
+            };
+            let out = run(&s, &model, pass("10", 0.99, "roundel-v5"));
+            assert_eq!(model.asked(), 0);
+            assert_eq!(out.analysis.team.as_deref(), Some("Team Delta"));
+            assert_eq!(out.analysis.driver.as_deref(), Some("Eli East"));
+            // The group travels with the read, so a later reconcile picks the
+            // same car and not the first row for number 10.
+            let attrs =
+                stored_attributes(&out.read, &out.extra, &out.analysis, out.entries.as_deref());
+            assert_eq!(attrs["entry_group"], "Group C");
+            assert_eq!(attrs["team"], "Team Delta");
+        }
+
+        #[test]
+        fn an_earlier_make_that_contradicts_the_entry_falls_back() {
+            let model = FakeModel::start();
+            let s = settings(&model, "conflict");
+            let mut p = pass("7", 0.99, "roundel-v5");
+            p.analysis.make = Some("Holden".into());
+            let out = run(&s, &model, p);
+            assert_eq!(model.asked(), 1);
+            let report = out.fast_path.unwrap();
+            assert_eq!(report.code, "conflict");
+            assert!(report.detail.contains("Holden"));
+        }
+
+        #[test]
+        fn the_setting_turns_it_off_and_no_list_means_no_fast_path() {
+            let model = FakeModel::start();
+            let s = Settings {
+                entry_fast_path: false,
+                ..settings(&model, "off")
+            };
+            let out = run(&s, &model, pass("7", 0.99, "roundel-v5"));
+            assert_eq!(model.asked(), 1);
+            assert_eq!(out.fast_path.unwrap().code, "off");
+
+            let model = FakeModel::start();
+            let s = Settings {
+                entry_list: String::new(),
+                ..settings(&model, "none")
+            };
+            let out = run(&s, &model, pass("7", 0.99, "roundel-v5"));
+            assert_eq!(model.asked(), 1);
+            assert!(out.fast_path.is_none());
+        }
+
+        #[test]
+        fn the_fast_path_changes_nothing_when_the_model_is_off() {
+            let model = FakeModel::start();
+            let s = Settings {
+                use_vlm: false,
+                ..settings(&model, "novlm")
+            };
+            let out = run(&s, &model, pass("7", 0.99, "roundel-v5"));
+            assert_eq!(model.asked(), 0);
+            assert!(out.fast_path.is_none(), "nothing to skip");
+            assert_eq!(out.analysis.team.as_deref(), Some("Team Alpha"));
+        }
     }
 }

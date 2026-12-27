@@ -192,6 +192,8 @@ fn vlm_production_eval() {
     let mut readers = Readers {
         plates: plate_models,
         ocr: text_engine,
+        // The eval settings are the defaults (legacy PP-OCR numbers).
+        roundel: None,
         vlm: base.use_vlm.then(|| {
             (
                 vlm::VlmClient::new(Arc::new(vlm::RealClock::default())),
