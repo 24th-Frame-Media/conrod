@@ -1,6 +1,36 @@
 {
   "_help": "Hand-written release-note wording. 'commits' is keyed by a commit hash (7+ characters): a string is the note (in the section its commit type implies), 'skip' leaves the commit out, { section, text } picks the section (New, Improved, Fixed), and an array gives several notes. Several commits may share one sentence; repeats collapse. 'versions' is keyed by version (or 'Unreleased'): 'highlights' is the one-line summary, 'add' is extra notes for work that has no commit of its own, 'date' overrides the tag date, 'handwritten' leaves every commit out so only 'add' is told. Write for a photographer: say what changed in their workflow, not how.",
   "versions": {
+    "2.0.0-beta.2": {
+      "highlights": "A low-memory crash fix, Roundel race-number reading, and cars filled from the entry list.",
+      "handwritten": true,
+      "add": [
+        {
+          "section": "New",
+          "text": "Roundel (race numbers) is now the race-number reader. It reads door panels and windscreens, leaves a number blank when it is not sure enough, and chooses only listed numbers when an entry list is loaded. You can still choose PP-OCR (older) in Settings."
+        },
+        {
+          "section": "New",
+          "text": "With an entry list, a confident number fills in the car, team and drivers from the list without asking the vision model. The photo says when the entry list filled it."
+        },
+        {
+          "section": "Improved",
+          "text": "Scans use fewer workers when the computer has little memory left."
+        },
+        {
+          "section": "Fixed",
+          "text": "If Conrod has to close when memory runs low, it says why, writes conrod.log in the .conrod folder, and keeps the album ready to resume."
+        },
+        {
+          "section": "Fixed",
+          "text": "A resumed scan counts the work already done instead of showing a low percentage."
+        },
+        {
+          "section": "Fixed",
+          "text": "The Windows installer updates and uninstalls cleanly, and leaves no empty folder behind."
+        }
+      ]
+    },
     "2.0.0-beta.1": {
       "highlights": "Conrod is rebuilt from the ground up for Linux and Windows. This is a beta: keep a backup of your .conrod folder before you install it.",
       "handwritten": true,
