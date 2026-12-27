@@ -26,7 +26,7 @@ The album is locked while it runs, and its Scan page opens. The wall shows each 
 
 **Pause** holds the run and **Resume** goes on from there. **Stop** ends the run, and what was done stays. If Conrod closes mid-scan, the next start puts the album back to stopped, ready to resume.
 
-> **Being built.** On Windows, Conrod can still close when computer memory runs low during a long scan, and a scan can use a lot of memory. Close other big programs, open Conrod again, and press **Resume** to carry on. Fixes are planned for the next beta ([issue 29](https://github.com/24th-Frame-Media/conrod/issues/29), [issue 30](https://github.com/24th-Frame-Media/conrod/issues/30)).
+> **Memory in beta 2.** Scans use fewer workers when the computer has little memory left. If Conrod has to close, it says why and writes `conrod.log` in `.conrod`. Open Conrod again and press **Resume** to carry on where it stopped. Linux isolated tests passed. Windows with DirectML still needs testing on the laptop, so close other big programs on long Windows scans for now ([issue 29](https://github.com/24th-Frame-Media/conrod/issues/29), [issue 30](https://github.com/24th-Frame-Media/conrod/issues/30)).
 
 ## 4. Check the cull in Review
 

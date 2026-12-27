@@ -22,7 +22,7 @@
 | **Conrod lost the folder** | The album folder or its drive is gone | Reconnect the drive, then press **Resume**. |
 | **The network drive is offline** | Conrod cannot reach the folder over the network | Check the network drive, then press **Resume**. |
 | **Conrod could not start reading** | A needed model could not be loaded | Check the downloads in **Settings > Advanced**, then press **Resume**. |
-| Conrod closes or vanishes mid-scan, and memory is low | Other big programs are using the computer's memory | Close the other big programs, open Conrod again, and continue the album with **Resume**. |
+| Conrod closes or vanishes mid-scan, and memory is low | Other big programs are using the computer's memory | In beta 2, scans use fewer workers when memory is low. If Conrod closes, it says why and writes `conrod.log` in `.conrod`. Close other big programs, open Conrod again, and press **Resume**. Windows with DirectML still needs testing on the laptop. |
 
 ## Vision and identification
 
@@ -36,7 +36,7 @@
 | **Nothing is set up to read photos** | No built-in reader and no service is switched on | Switch one on in **Settings > AI models**. |
 | A key is refused, credit is empty, or requests are turned away | The provider refused the key, the balance is empty, or too many requests arrived at once | Copy the key again and check it on the provider's site. Add credit, or wait a few minutes and try again. |
 | A number is marked as read by text only | The vision model has not confirmed it | Check the vision switch and service above. |
-| A race number looks like a sponsor word | Text reading picked up livery writing | Add an entry list. Numbers on the list are then trusted. |
+| A race number looks like a sponsor word | Text reading picked up livery writing | Add an entry list. With one, Roundel chooses only listed numbers. |
 
 ## Culling
 

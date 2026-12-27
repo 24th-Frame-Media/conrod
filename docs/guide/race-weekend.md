@@ -22,6 +22,8 @@ In the Library, a waiting album shows its place in line, under **Needs attention
 
 An entry list tells Conrod which team and drivers belong to each race number. Add it in the import sheet: open **Advanced**, then press **Entry list (CSV or JSON)…** and choose the file. You can also set one later in **Settings > AI models**, under **Known vehicles and names**.
 
+In beta 2, Roundel (race numbers) is the new race-number reader. **Settings > AI models > Read race numbers** offers **Roundel (race numbers)** or **PP-OCR (older)**. Roundel needs its own models. They are fetched with the other models. It leaves a number blank when not sure enough. With an entry list, it chooses only listed numbers.
+
 Two file forms are accepted:
 
 **CSV, with a header row.** Only the number column is required. Its heading can be `number`, `No`, `No.`, `Num`, `Car`, `Race number` or `Racenumber`, in any letter case. The other columns are optional:
@@ -54,6 +56,8 @@ Rows with no digits in the number are skipped. Leading zeros do not matter, so `
 3. If Conrod read the wrong number, click its field, type the right one, and press **Save (Enter)**. The team and drivers then fill in from the entry list for the corrected number.
 4. If the number is right but the team is wrong, the entry list has the wrong team for that number. Fix the list, or type over the team field for this car. Typing over works for that subject.
 5. Names painted on the car help too. When one driver's name appears on the car and matches one entry, Conrod can settle the number from it. A team name alone never settles it, because one team runs two cars.
+
+When a confident number names one entry, Conrod can fill car, team and drivers from the entry list without asking the vision model. The photo says when the entry list filled it. Turn this off with **Skip the vision model for listed numbers** in **Settings > AI models**.
 
 Across a burst, the number read most often on the most prominent panels settles the car's number. See [Identify](../wiki/Identify.md).
 

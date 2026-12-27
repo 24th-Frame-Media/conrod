@@ -2,7 +2,7 @@
 
 [Home](Home.md) · Previous: [Troubleshooting](Troubleshooting.md)
 
-Version 2.0.0-beta.1 is out as a public test version, for Windows and Linux. Version 1.0.7 is the current normal version. No dates are promised.
+Version 2.0.0-beta.2 is out as a public test version, for Windows and Linux. Version 1.0.7 is the current normal version. No dates are promised.
 
 ## What 2.0 brings
 
@@ -16,20 +16,16 @@ Version 2.0.0-beta.1 is out as a public test version, for Windows and Linux. Ver
 - Close racing, overtakes and tandem drifts now need at least two vehicles in the photo.
 - Small windows keep every button. Side panes slide away, and the Review bar stays on one row.
 - Bursts that a stopped scan had not reached no longer look rejected.
+- [Roundel (race numbers): a new race-number reader](https://github.com/24th-Frame-Media/conrod/issues/9) is in beta 2. PP-OCR (older) stays as a choice.
+- [Fill a car in from the entry list without asking the reading model](https://github.com/24th-Frame-Media/conrod/issues/10) is in beta 2.
+- [Stop Conrod vanishing on Windows when memory runs low](https://github.com/24th-Frame-Media/conrod/issues/29) and [cut the memory a scan uses on Windows](https://github.com/24th-Frame-Media/conrod/issues/30): scans use fewer workers when memory is low in beta 2. Windows with DirectML still needs testing on the laptop.
+- [Fix the percentage shown when a scan resumes](https://github.com/24th-Frame-Media/conrod/issues/7): a resumed scan counts the work already done in beta 2.
 
 The full notes are with the [release](https://github.com/24th-Frame-Media/conrod/releases).
 
-## Next: beta 2
-
-- [Conrod Roundel: a new race-number reader](https://github.com/24th-Frame-Media/conrod/issues/9)
-- [Fill a car in from the entry list without asking the reading model](https://github.com/24th-Frame-Media/conrod/issues/10)
-- [Settle the race number when two readers disagree](https://github.com/24th-Frame-Media/conrod/issues/11)
-- [Stop Conrod vanishing on Windows when memory runs low](https://github.com/24th-Frame-Media/conrod/issues/29)
-- [Cut the memory a scan uses on Windows](https://github.com/24th-Frame-Media/conrod/issues/30)
-
 ## Then: version 2.0
 
-- [Fix the percentage shown when a scan resumes](https://github.com/24th-Frame-Media/conrod/issues/7)
+- [Settle the race number when two readers disagree](https://github.com/24th-Frame-Media/conrod/issues/11)
 
 ## Later
 
@@ -40,7 +36,7 @@ The full notes are with the [release](https://github.com/24th-Frame-Media/conrod
 - [Cut false tyre smoke tags](https://github.com/24th-Frame-Media/conrod/issues/17)
 - [Tell a good pan from motion blur more reliably](https://github.com/24th-Frame-Media/conrod/issues/18)
 
-The live helper waits until beta 2 is out. It shows results while you shoot, on a laptop, tablet or phone.
+The live helper is not in beta 2. It shows results while you shoot, on a laptop, tablet or phone.
 
 - [Live helper: works while you shoot](https://github.com/24th-Frame-Media/conrod/issues/14)
 - [Check a camera keeps shooting while it sends photos](https://github.com/24th-Frame-Media/conrod/issues/19)
