@@ -326,6 +326,19 @@ const BLUR_OPTIONS: [FieldOption; 5] = [
     BLUR_LEVELS[3],
 ];
 
+/// Which reader reads race numbers, in the order the page offers them:
+/// the Roundel v5 pair first.
+const NUMBER_READER_OPTIONS: [FieldOption; 2] = [
+    FieldOption {
+        id: "roundel",
+        name: "Roundel (race numbers)",
+    },
+    FieldOption {
+        id: "pp-ocr",
+        name: "PP-OCR (older)",
+    },
+];
+
 const MOMENT_BACKEND_OPTIONS: [FieldOption; 2] = [
     FieldOption {
         id: "vlm",
@@ -411,7 +424,7 @@ const PICK_LABEL_OPTIONS: [FieldOption; 6] = [
 
 /// Fields in page order. `kind` picks the control; `album` marks a per-album
 /// override.
-pub static FIELDS: [Field; 68] = [
+pub static FIELDS: [Field; 73] = [
     // ── culling ──
     album(options(
         Field {
@@ -559,6 +572,21 @@ pub static FIELDS: [Field; 68] = [
         FieldKind::Toggle,
         Some("Competition numbers wherever they appear."),
     )),
+    options(
+        field(
+            "number_reader",
+            "Race number reader",
+            FieldKind::Segmented,
+            Some("Which reader reads race numbers. Plates and other text are unchanged."),
+        ),
+        &NUMBER_READER_OPTIONS,
+    ),
+    number(
+        "roundel_threshold",
+        "Roundel confidence",
+        (0.0, 1.0, 0.01),
+        Some("Below this leave the number blank; higher is stricter."),
+    ),
     field(
         "read_text",
         "Read other text",
@@ -600,6 +628,24 @@ pub static FIELDS: [Field; 68] = [
         "Entry list",
         FieldKind::Text,
         Some("Optional CSV or JSON (number, team, drivers, make, model, sponsors). Team and drivers are filled from the car number instead of guessed."),
+    ),
+    field(
+        "entry_fast_path",
+        "Skip the vision model for listed numbers",
+        FieldKind::Toggle,
+        Some("With an entry list, a confidently read number that names one entry fills the car from the list and the vision model is not asked. Colour and action effects are not read for those subjects."),
+    ),
+    number(
+        "entry_fast_path_confidence",
+        "Number confidence for the fast path",
+        (0.0, 1.0, 0.01),
+        Some("How sure the number read must be, from 0 to 1. Lower reads go to the vision model."),
+    ),
+    field(
+        "entry_group",
+        "Entry list group or class",
+        FieldKind::Text,
+        Some("For a list that repeats a number in several groups (for example \"Supersprint A\"). Leave empty when numbers are unique."),
     ),
     options(
         field(
@@ -920,6 +966,8 @@ pub static SECTIONS: [Section; 15] = [
             "include_trucks",
             "read_plates",
             "read_numbers",
+            "number_reader",
+            "roundel_threshold",
             "read_text",
             "use_quality_score",
             "use_vlm",
@@ -949,7 +997,15 @@ pub static SECTIONS: [Section; 15] = [
         "identification",
         "Known vehicles and names",
         "Fill in what Conrod could not read, without overwriting a fresh reading.",
-        &["use_known_vehicles", "page:known", "normalise_names", "entry_list"],
+        &[
+            "use_known_vehicles",
+            "page:known",
+            "normalise_names",
+            "entry_list",
+            "entry_fast_path",
+            "entry_fast_path_confidence",
+            "entry_group",
+        ],
     ),
     section(
         "compare-models",
@@ -1861,6 +1917,110 @@ mod tests {
         for key in keys {
             assert!(field_of(key).is_some(), "{key} has no field");
         }
+    }
+
+    #[test]
+    fn the_number_reader_and_fast_path_fields_offer_the_right_choices_ranges_and_sections() {
+        let reader = field_of("number_reader").expect("number_reader field");
+        assert_eq!(reader.label, "Race number reader");
+        assert_eq!(reader.kind, FieldKind::Segmented);
+        assert_eq!(
+            reader
+                .options
+                .iter()
+                .map(|option| (option.id, option.name))
+                .collect::<Vec<_>>(),
+            [
+                ("roundel", "Roundel (race numbers)"),
+                ("pp-ocr", "PP-OCR (older)"),
+            ],
+            "Roundel first, with these exact names"
+        );
+        assert_eq!(
+            reader.hint,
+            Some("Which reader reads race numbers. Plates and other text are unchanged.")
+        );
+
+        let threshold = field_of("roundel_threshold").expect("roundel_threshold field");
+        assert_eq!(threshold.label, "Roundel confidence");
+        assert_eq!(threshold.kind, FieldKind::Number);
+        assert_eq!(
+            threshold.range,
+            Some(Range {
+                least: 0.0,
+                most: 1.0,
+                step: 0.01,
+            })
+        );
+        assert_eq!(
+            threshold.hint,
+            Some("Below this leave the number blank; higher is stricter.")
+        );
+
+        let fast_path = field_of("entry_fast_path").expect("entry_fast_path field");
+        assert_eq!(fast_path.label, "Skip the vision model for listed numbers");
+        assert_eq!(fast_path.kind, FieldKind::Toggle);
+        assert_eq!(
+            fast_path.hint,
+            Some("With an entry list, a confidently read number that names one entry fills the car from the list and the vision model is not asked. Colour and action effects are not read for those subjects.")
+        );
+
+        let floor =
+            field_of("entry_fast_path_confidence").expect("entry_fast_path_confidence field");
+        assert_eq!(floor.label, "Number confidence for the fast path");
+        assert_eq!(floor.kind, FieldKind::Number);
+        assert_eq!(
+            floor.range,
+            Some(Range {
+                least: 0.0,
+                most: 1.0,
+                step: 0.01,
+            })
+        );
+        assert_eq!(
+            floor.hint,
+            Some("How sure the number read must be, from 0 to 1. Lower reads go to the vision model.")
+        );
+
+        let group = field_of("entry_group").expect("entry_group field");
+        assert_eq!(group.label, "Entry list group or class");
+        assert_eq!(group.kind, FieldKind::Text);
+        assert_eq!(
+            group.hint,
+            Some("For a list that repeats a number in several groups (for example \"Supersprint A\"). Leave empty when numbers are unique.")
+        );
+
+        // The reader pair sits with the race-number toggle; the fast path
+        // sits with the entry list it fills from. All are Identification.
+        for key in [
+            "number_reader",
+            "roundel_threshold",
+            "entry_fast_path",
+            "entry_fast_path_confidence",
+            "entry_group",
+        ] {
+            assert_eq!(key_tab(key), Some("identification"), "{key}");
+        }
+        let ai_models: Vec<&str> = fields_of("ai-models").iter().map(|f| f.key).collect();
+        assert!(ai_models.contains(&"number_reader"), "{ai_models:?}");
+        assert!(ai_models.contains(&"roundel_threshold"), "{ai_models:?}");
+        let known: Vec<&str> = fields_of("known-fill").iter().map(|f| f.key).collect();
+        assert!(known.contains(&"entry_fast_path"), "{known:?}");
+        assert!(known.contains(&"entry_fast_path_confidence"), "{known:?}");
+        assert!(known.contains(&"entry_group"), "{known:?}");
+        // Search reaches them by their words, the way a person would look.
+        assert!(search_fields("roundel")
+            .iter()
+            .any(|hit| hit.key == "roundel_threshold"));
+        assert!(search_fields("race number reader")
+            .iter()
+            .any(|hit| hit.key == "number_reader"));
+        assert!(search_fields("fast path")
+            .iter()
+            .any(|hit| hit.key == "entry_fast_path_confidence"));
+        assert!(search_fields("vision model for listed")
+            .iter()
+            .any(|hit| hit.key == "entry_fast_path"));
     }
 
     #[test]
