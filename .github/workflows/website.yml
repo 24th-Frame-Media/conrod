@@ -12,6 +12,15 @@ on:
   schedule:
     - cron: "17 3 * * *"
   workflow_dispatch:
+    inputs:
+      mode:
+        description: "full keeps the version-bump commit; deploy-only skips it (the Release workflow uses deploy-only after publishing)"
+        required: false
+        default: full
+        type: choice
+        options:
+          - full
+          - deploy-only
 
 permissions:
   contents: read
@@ -65,7 +74,11 @@ jobs:
           grep -o 'data-version>[^<]*' /tmp/built.html | head -1
 
   update-version:
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    # Scheduled runs and normal manual dispatches keep the version-bump
+    # commit. The Release workflow's automated dispatch sets mode=deploy-only,
+    # so publishing a release redeploys with the new version injected but
+    # creates no commit; the deploy job below still runs for it.
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.mode != 'deploy-only')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

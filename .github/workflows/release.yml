@@ -469,3 +469,21 @@ jobs:
           prerelease: false
           overwrite_files: true
           files: dist/updater/*
+
+  # A release made with GITHUB_TOKEN does not trigger `release: published`.
+  # Explicit dispatch does. Deploy the site from main, without a version-bump
+  # commit, once the release and its updater manifests are published.
+  refresh-website:
+    needs: [publish]
+    if: ${{ !cancelled() && needs.publish.result == 'success' && startsWith(github.ref, 'refs/tags/v') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: write
+    steps:
+      - name: Dispatch the Website workflow (deploy only)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: gh workflow run website.yml --ref main -f mode=deploy-only
