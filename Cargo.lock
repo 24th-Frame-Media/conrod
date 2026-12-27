@@ -1212,6 +1212,7 @@ dependencies = [
  "conrod-io",
  "image",
  "jpeg-decoder",
+ "libloading",
  "oar-ocr",
  "ort",
  "rustfft",

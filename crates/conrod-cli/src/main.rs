@@ -192,4 +192,10 @@ fn main() {
             }
         }
     }
+    // The culling task is done when its workers join, but the scan thread
+    // still owns the detector sessions until it drops them and reports
+    // finished. Let it, before this process can exit under it.
+    while !scan.is_finished() {
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
