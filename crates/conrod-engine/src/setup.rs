@@ -27,10 +27,18 @@ pub const TEXT: &[&str] = &[models::OCR_DETECTOR, models::OCR_RECOGNISER];
 /// The Roundel race-number pair: detector + reader, both or neither.
 pub const ROUNDEL: &[&str] = &[models::NUMBER_DETECTOR, models::NUMBER_READER];
 pub const SIMILARITY: &[&str] = &[models::SIMILARITY];
-/// The local make/model head. The tower is [`SIMILARITY`]; this is the small
-/// JSON beside it. Optional: absent means the feature is off, never an error.
+/// The legacy road head. The tower is [`SIMILARITY`]; this is the small JSON
+/// beside it. Trained locally, never published: absent means the road
+/// fallback is off, never an error.
 pub const CLASSIFIER: &[&str] = &[models::VEHICLE_HEAD];
-/// The motorsport pair: the fine-tuned tower and its family head.
+/// The unified vehicle pair: the backbone tower and its head (with both the
+/// road and motorsport calibrations). The one downloadable classifier: the
+/// Setup row, `install_missing` and start-up all fetch exactly these two.
+pub const CLASSIFIER_UNIFIED: &[&str] =
+    &[models::VEHICLE_UNIFIED_TOWER, models::VEHICLE_UNIFIED_HEAD];
+/// The legacy motorsport pair: the fine-tuned tower and its family head.
+/// Local only, like [`CLASSIFIER`]; kept as the fallback a run loads when the
+/// unified pair is not on disk.
 pub const CLASSIFIER_RACE: &[&str] = &[models::VEHICLE_RACE_TOWER, models::VEHICLE_RACE_HEAD];
 pub const WRITE: &[&str] = &["exiftool"];
 /// NIMA technical quality. Opt-in: not in `GROUPS`/`everything()`, so a
@@ -62,11 +70,10 @@ fn pack_files_all(pack: &VisionPack) -> Vec<&'static str> {
 }
 
 /// The rows of the Setup card: what a person would name it, and the assets it needs.
-const GROUPS: [(&str, &[&str]); 8] = [
+const GROUPS: [(&str, &[&str]); 7] = [
     ("Detector", SCAN),
     ("Similarity", SIMILARITY),
-    ("Vehicle classifier", CLASSIFIER),
-    ("Motorsport classifier", CLASSIFIER_RACE),
+    ("Vehicle classifier", CLASSIFIER_UNIFIED),
     ("Plates", IDENTIFY_PLATES),
     ("Text (OCR)", TEXT),
     ("Roundel (race numbers)", ROUNDEL),
@@ -102,6 +109,17 @@ pub fn row_id_for(asset_id: &str) -> String {
     }
     if let Some(pack) = asset_pack(asset_id) {
         return format!("pack:{}", pack.id);
+    }
+    // The legacy local pairs are the unified row's fallback (see `rows`), so
+    // their progress reports against the same row.
+    if [
+        models::VEHICLE_HEAD,
+        models::VEHICLE_RACE_TOWER,
+        models::VEHICLE_RACE_HEAD,
+    ]
+    .contains(&asset_id)
+    {
+        return "vehicle-classifier".into();
     }
     for (name, ids) in GROUPS {
         if ids.contains(&asset_id) {
@@ -249,21 +267,48 @@ pub(crate) fn exiftool_on_path() -> bool {
 }
 
 pub(crate) fn name_of(id: &str) -> &str {
-    GROUPS
-        .iter()
-        .find(|(_, ids)| ids.contains(&id))
-        .map_or(id, |(name, _)| name)
+    // The legacy pairs share the unified row's name, so an install of either
+    // reads as the one vehicle classifier.
+    match id {
+        id if id == models::VEHICLE_HEAD
+            || id == models::VEHICLE_RACE_TOWER
+            || id == models::VEHICLE_RACE_HEAD =>
+        {
+            "Vehicle classifier"
+        }
+        _ => GROUPS
+            .iter()
+            .find(|(_, ids)| ids.contains(&id))
+            .map_or(id, |(name, _)| name),
+    }
+}
+
+/// Whether a legacy local pair is complete on disk: the road pair (the shared
+/// [`SIMILARITY`] tower with [`CLASSIFIER`]) or the motorsport pair
+/// ([`CLASSIFIER_RACE`]). A run loads one of these when the unified pair is
+/// missing, so the Setup row must read ready for it too rather than claim a
+/// working classifier is not downloaded.
+fn legacy_classifier_ready() -> bool {
+    (models::find(models::SIMILARITY).is_some() && models::find(models::VEHICLE_HEAD).is_some())
+        || (models::find(models::VEHICLE_RACE_TOWER).is_some()
+            && models::find(models::VEHICLE_RACE_HEAD).is_some())
 }
 
 /// The Setup card: one row per group, ready when everything in it is on disk.
 /// `id` is the stable handle the UI matches on; `downloaded` is disk truth;
 /// `available` is false when an asset has no trustworthy pinned source yet.
+/// The vehicle classifier row is the one exception to "ready means its own
+/// files": a complete legacy pair counts, because that is what a run loads
+/// when the unified pair is absent. Its `available` still means only the
+/// unified pair can be downloaded, so the card never offers a button that
+/// can only fail — and once both unified files are pinned, Settings'
+/// "Install what is missing" fetches exactly them (see [`everything`]).
 pub fn rows() -> Value {
     let manifest = assets::manifest();
     let asset_for = |id: &str| manifest.iter().find(|a| a.id() == id);
-    // A file with no manifest entry (the classifier heads are trained here, not
-    // published) is ready only when it is really on disk: saying a row is ready
-    // for a head this PC has never seen is a lie the card would show.
+    // A file with no manifest entry is ready only when it is really on disk:
+    // saying a row is ready for a file this PC has never seen is a lie the
+    // card would show.
     let ready = |ids: &[&str]| {
         ids.iter().all(|id| match asset_for(id) {
             Some(asset) => present(asset),
@@ -283,12 +328,15 @@ pub fn rows() -> Value {
             .map(|(name, ids)| {
                 let ok = if *name == "Text (OCR)" {
                     models::ocr_dir().is_some()
+                } else if *name == "Vehicle classifier" {
+                    ready(ids) || legacy_classifier_ready()
                 } else {
                     ready(ids)
                 };
                 json!({
                     "id": group_id(name), "name": name, "file": ids[0],
                     "ready": ok, "downloaded": ok, "available": available(ids),
+                    "assets": ids,
                 })
             })
             .collect(),
@@ -673,10 +721,14 @@ fn job_total(ids: &[String], manifest: &[Asset]) -> u64 {
 
 /// Every asset the manifest lists, for "install what is missing", minus the opt-in ones
 /// (`optional` in the manifest: the multi-GB decision model installs from its own Settings card).
+/// The unified vehicle pair is the exception: the classifier is on by
+/// default and has no Settings card of its own, so Settings' "Install what
+/// is missing" must fetch it even if the manifest marks it optional.
+/// Unpinned, it simply is not in the manifest yet and nothing is fetched.
 pub fn everything() -> Vec<String> {
     assets::manifest()
         .iter()
-        .filter(|a| !a.optional)
+        .filter(|a| !a.optional || CLASSIFIER_UNIFIED.contains(&a.id()))
         .map(|a| a.id().to_string())
         .filter(|id| !QUALITY.contains(&id.as_str()))
         .collect()
@@ -1552,49 +1604,144 @@ mod tests {
         assert!(q["detail"].as_str().unwrap().contains("Not available yet"));
     }
 
+    /// The one Setup row for the vehicle classifier: the unified pair, one
+    /// task and one progress row, with the legacy pairs reporting there too.
     #[test]
-    fn the_motorsport_row_is_ready_only_when_its_two_local_files_exist() {
+    fn the_vehicle_classifier_is_one_grouped_unified_row() {
         let _guard = HOME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let home = Home::new("motorsport-row");
-        let row = |id: &str| {
+        let _home = Home::new("unified-row");
+        assert_eq!(
+            CLASSIFIER_UNIFIED,
+            &[models::VEHICLE_UNIFIED_TOWER, models::VEHICLE_UNIFIED_HEAD]
+        );
+        assert_eq!(group_id("Vehicle classifier"), "vehicle-classifier");
+        for id in CLASSIFIER_UNIFIED {
+            assert_eq!(row_id_for(id), "vehicle-classifier", "{id}");
+            assert_eq!(name_of(id), "Vehicle classifier", "{id}");
+        }
+        // Legacy fallback files keep the unified row's name and progress id.
+        for id in [
+            models::VEHICLE_HEAD,
+            models::VEHICLE_RACE_TOWER,
+            models::VEHICLE_RACE_HEAD,
+        ] {
+            assert_eq!(row_id_for(id), "vehicle-classifier", "{id}");
+            assert_eq!(name_of(id), "Vehicle classifier", "{id}");
+        }
+        let list = rows().as_array().unwrap().clone();
+        let mine: Vec<_> = list
+            .iter()
+            .filter(|r| r["id"] == "vehicle-classifier")
+            .collect();
+        assert_eq!(mine.len(), 1, "one grouped row, not road plus motorsport");
+        assert!(list.iter().all(|r| r["id"] != "vehicle-classifier-race"));
+        assert_eq!(mine[0]["name"], "Vehicle classifier");
+        assert_eq!(mine[0]["file"], models::VEHICLE_UNIFIED_TOWER);
+        assert_eq!(
+            mine[0]["assets"],
+            json!([models::VEHICLE_UNIFIED_TOWER, models::VEHICLE_UNIFIED_HEAD])
+        );
+        // Settings' "Install what is missing" (via `everything`) fetches both
+        // unified files once the manifest pins them, optional flag or not.
+        for id in CLASSIFIER_UNIFIED {
+            assert!(
+                everything().iter().any(|have| have == id),
+                "{id} must be part of install-everything"
+            );
+        }
+    }
+
+    #[test]
+    fn the_vehicle_classifier_row_reads_unified_disk_truth_then_legacy_fallback() {
+        let _guard = HOME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let home = Home::new("unified-disk");
+        let put = |name: &str| {
+            std::fs::write(home.dir.join("models").join(name), b"x").unwrap();
+        };
+        let drop_file = |name: &str| {
+            let _ = std::fs::remove_file(home.dir.join("models").join(name));
+        };
+        let row = || {
             rows()
                 .as_array()
                 .unwrap()
                 .iter()
-                .find(|r| r["id"] == id)
+                .find(|r| r["id"] == "vehicle-classifier")
                 .cloned()
                 .unwrap_or(Value::Null)
         };
-        // The heads are trained here, not published, so there is no manifest
-        // entry to trust: the row has to read the disk.
-        assert_eq!(row("vehicle-classifier-race")["ready"], false);
-        assert_eq!(
-            row("vehicle-classifier-race")["available"],
-            false,
-            "a head trained on this PC has no download to offer"
-        );
-        assert_eq!(row("vehicle-classifier")["ready"], false);
-        std::fs::write(
-            home.dir.join("models").join(models::VEHICLE_RACE_TOWER),
-            b"x",
-        )
-        .unwrap();
-        assert_eq!(
-            row("vehicle-classifier-race")["ready"],
-            false,
-            "the tower alone is not the pair"
-        );
-        std::fs::write(
-            home.dir.join("models").join(models::VEHICLE_RACE_HEAD),
-            b"x",
-        )
-        .unwrap();
-        assert_eq!(row("vehicle-classifier-race")["ready"], true);
-        assert_eq!(
-            row("vehicle-classifier")["ready"],
-            false,
-            "the road head is a separate row"
-        );
+        // Availability is the manifest's word: true only once both unified
+        // files are pinned, so no Download is offered that cannot work.
+        let manifest = assets::manifest();
+        let pinned = CLASSIFIER_UNIFIED.iter().all(|id| {
+            manifest
+                .iter()
+                .find(|a| a.id() == *id)
+                .is_some_and(|a| a.pinned())
+        });
+        assert_eq!(row()["available"], pinned);
+        assert_eq!(row()["ready"], false, "nothing on disk yet");
+        assert_eq!(row()["downloaded"], false);
+
+        put(models::VEHICLE_UNIFIED_TOWER);
+        assert_eq!(row()["ready"], false, "the tower alone is not the pair");
+        put(models::VEHICLE_UNIFIED_HEAD);
+        assert_eq!(row()["ready"], true);
+        assert_eq!(row()["downloaded"], true);
+
+        // Without the unified head a complete legacy pair still counts: that
+        // is the pair a run loads, so the row must not claim it is missing.
+        drop_file(models::VEHICLE_UNIFIED_HEAD);
+        assert_eq!(row()["ready"], false, "unified tower alone, no legacy");
+        put(models::VEHICLE_RACE_TOWER);
+        put(models::VEHICLE_RACE_HEAD);
+        assert_eq!(row()["ready"], true, "the motorsport legacy pair");
+        drop_file(models::VEHICLE_RACE_TOWER);
+        assert_eq!(row()["ready"], false, "a legacy head alone is not a pair");
+        drop_file(models::VEHICLE_RACE_HEAD);
+        put(models::SIMILARITY);
+        put(models::VEHICLE_HEAD);
+        assert_eq!(row()["ready"], true, "the road legacy pair");
+        drop_file(models::VEHICLE_HEAD);
+        assert_eq!(row()["ready"], false);
+    }
+
+    #[test]
+    fn the_unified_pair_installs_as_one_task_under_the_classifier_row() {
+        let _guard = HOME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let home = Home::new("unified-pair");
+        let (tower, head) = (vec![5u8; 12_000], vec![6u8; 3_000]);
+        let path = |name: &str| -> &'static str {
+            Box::leak(format!("/{name}").into_boxed_str())
+        };
+        let routes: Vec<(&'static str, Vec<u8>)> = vec![
+            (path(models::VEHICLE_UNIFIED_TOWER), tower.clone()),
+            (path(models::VEHICLE_UNIFIED_HEAD), head.clone()),
+        ];
+        let base = serve(routes, 2);
+        home.mirror(&base);
+        let manifest = vec![
+            asset(models::VEHICLE_UNIFIED_TOWER, &tower),
+            asset("between.onnx", b"between"),
+            asset(models::VEHICLE_UNIFIED_HEAD, &head),
+        ];
+        let hub = TaskHub::new();
+        let stop = AtomicBool::new(false);
+        // Asked for twice (tower requested by two stages): fetched once.
+        let ids = [CLASSIFIER_UNIFIED, CLASSIFIER_UNIFIED].concat();
+        ensure_from(&hub, &stop, &ids, &manifest).unwrap();
+        for id in CLASSIFIER_UNIFIED {
+            assert!(home.dir.join("models").join(id).is_file(), "{id}");
+        }
+        assert!(!home.dir.join("models/between.onnx").exists());
+        let tasks = hub.snapshot();
+        let labels: Vec<_> = tasks.iter().map(|task| task.label.as_str()).collect();
+        assert_eq!(labels, ["Installing Vehicle classifier"]);
+        assert_eq!(tasks[0].state, conrod_core::tasks::State::Done);
+        let p = install_progress().expect("progress for the unified pair");
+        assert_eq!(p["id"], "vehicle-classifier");
+        assert_eq!((&p["done"], &p["total"]), (&json!(15_000), &json!(15_000)));
+        progress_done();
     }
 
     #[test]

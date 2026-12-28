@@ -33,6 +33,28 @@
       ]
     },
     {
+      "name": "vehicle-backbone-v3.1.0.onnx",
+      "dest": "models",
+      "extract": false,
+      "licence": "Apache-2.0 (upstream SigLIP 2 backbone, modified for Conrod Vehicle)",
+      "sha256": "e3dc31c79cc43654c47690515a648729b0eeaddee23f18c1323fad7646b656bf",
+      "size": 372774836,
+      "sources": [
+        "https://huggingface.co/kapsikkum/conrod-vehicle-onnx/resolve/e6a66956d24e83746081c47089820a07d61d8555/backbone.onnx"
+      ]
+    },
+    {
+      "name": "vehicle-head-v3.1.0.json",
+      "dest": "models",
+      "extract": false,
+      "licence": "Conrod Vehicle v3.1.0 (no separate licence specified for the head)",
+      "sha256": "8623117cd5dc49a05b9b94aed0362a91162a22085a49f0ab428ab865a2bc6aec",
+      "size": 20150012,
+      "sources": [
+        "https://huggingface.co/kapsikkum/conrod-vehicle-onnx/resolve/e6a66956d24e83746081c47089820a07d61d8555/head.json"
+      ]
+    },
+    {
       "name": "dinov2-small-tower.onnx",
       "dest": "models",
       "extract": false,
