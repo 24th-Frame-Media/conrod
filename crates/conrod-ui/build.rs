@@ -40,7 +40,10 @@ fn windows_resource() {
         .set("ProductName", "Conrod")
         .set("FileDescription", "Conrod")
         .set("CompanyName", "kapsikkum")
-        .set("LegalCopyright", "Copyright © kapsikkum. AGPL-3.0-or-later.")
+        .set(
+            "LegalCopyright",
+            "Copyright © kapsikkum. AGPL-3.0-or-later.",
+        )
         .set("FileVersion", env!("CARGO_PKG_VERSION"))
         .set("ProductVersion", env!("CARGO_PKG_VERSION"))
         .compile()
