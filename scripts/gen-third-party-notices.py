@@ -10,8 +10,12 @@ or a licence path that escapes its crate directory (absolute ``license-file``
 or a symlink pointing outside) fails the run instead of being papered over.
 
 Only licence or notice files that actually exist in a crate's source tree
-are copied, verbatim. Nothing is invented. A package whose source contains
-no licence file at all is listed honestly under "Uncovered"; the summary
+are copied, verbatim. Nothing is invented. For the few crates that publish
+no licence file at all, this script falls back to checked-in copies under
+third-party-notices/, each verified against the sha256 and the exact
+upstream source revision (from the crate's .cargo_vcs_info.json) recorded
+in third-party-notices/provenance.json; matching is by exact name and
+version only. Anything else remains listed under "Uncovered"; the summary
 never claims complete coverage. Output is deterministic: sorted packages,
 deduplicated notice texts, no timestamps and no machine-specific paths.
 
@@ -99,6 +103,44 @@ def load_metadata(metadata_path: Path):
     return packages
 
 
+def load_checked_in():
+    """Verified upstream licence copies for crates that ship none in their
+    published source. Layout next to this script: third-party-notices/
+    provenance.json mapping "name version" -> {repository, revision,
+    files: [{path, url, sha256}]}, and third-party-notices/texts/<sha256>
+    holding each unique text verbatim. Matches exact package versions only.
+    Missing provenance is a packaging error."""
+    base = Path(__file__).resolve().parent / "third-party-notices"
+    prov_path = base / "provenance.json"
+    try:
+        data = json.loads(prov_path.read_text(encoding="utf-8"))
+        packages = data["packages"]
+        if not isinstance(packages, dict) or not packages:
+            raise ValueError("packages must be a non-empty object")
+    except (OSError, ValueError, KeyError) as exc:
+        die(f"cannot read checked-in provenance {prov_path}: {exc}")
+    return packages, base
+
+
+def checked_in_texts(entry, base: Path, pkg_id: str):
+    """Yield (upstream path, verbatim bytes) for a provenance entry,
+    verifying each stored text against its recorded sha256."""
+    texts_dir = base / "texts"
+    for f in entry["files"]:
+        digest = f["sha256"]
+        if len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest):
+            die(f"{pkg_id}: provenance sha256 is not a hex digest: {digest!r}")
+        stored = inside_crate(base, texts_dir / digest, f"{pkg_id}: checked-in text")
+        try:
+            data = stored.read_bytes()
+        except OSError as exc:
+            die(f"{pkg_id}: checked-in text {digest} unreadable: {exc}")
+        actual = hashlib.sha256(data).hexdigest()
+        if actual != digest:
+            die(f"{pkg_id}: checked-in text {digest} hash mismatch (got {actual})")
+        yield f["path"], f["url"], data
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--out", required=True, help="output file path")
@@ -110,13 +152,28 @@ def main(argv=None):
     packages = load_metadata(Path(args.metadata))
     packages.sort(key=lambda p: (p["name"], p["version"]))
 
+    checked_in, checked_base = load_checked_in()
+
     texts = {}  # sha256 -> {"data": bytes, "used_by": [pkg id], "names": set}
     index_lines = []
     uncovered = []
+    supplemented = []  # (pkg id, provenance entry) filled from checked-in copies
     covered = 0
     for pkg in packages:
         rel_names = []
-        for f in collect_notice_files(pkg["dir"], pkg["license_file"], pkg["id"]):
+        local_files = collect_notice_files(pkg["dir"], pkg["license_file"], pkg["id"])
+        if not local_files and pkg["id"] in checked_in:
+            entry = checked_in[pkg["id"]]
+            for upath, _url, data in checked_in_texts(entry, checked_base, pkg["id"]):
+                rel_names.append(upath)
+                digest = hashlib.sha256(data).hexdigest()
+                slot = texts.setdefault(digest, {"data": data, "used_by": [], "names": set()})
+                if pkg["id"] not in slot["used_by"]:
+                    slot["used_by"].append(pkg["id"])
+                slot["names"].add(upath)
+            if rel_names:
+                supplemented.append((pkg["id"], entry))
+        for f in local_files:
             try:
                 data = f.read_bytes()
             except OSError as exc:
@@ -158,9 +215,12 @@ def main(argv=None):
         w("file in their crate source when this file was generated. Their\n")
         w("licence expressions (from each crate's manifest) are still listed\n")
         w("in the index. No licence text in this file was written by Conrod;\n")
-        w("every text below is copied byte for byte from a crate source.\n\n")
+        w("every text below is copied byte for byte from a crate source, or\n")
+        w("from a checked-in copy verified against the exact upstream source\n")
+        w("revision recorded in the provenance section.\n\n")
         w(f"Summary: {len(packages)} packages, {covered} with notice text, "
-          f"{len(uncovered)} uncovered, {len(texts)} unique notice texts.\n\n")
+          f"{len(uncovered)} uncovered, {len(texts)} unique notice texts, "
+          f"{len(supplemented)} supplemented from checked-in upstream copies.\n\n")
         w("Index (package version — licence expression — files copied)\n")
         w("-----------------------------------------------------------\n")
         for line in index_lines:
@@ -169,6 +229,15 @@ def main(argv=None):
         if uncovered:
             for pid, reason in uncovered:
                 w(f"- {pid}: {reason}\n")
+        else:
+            w("- none\n")
+        w("\nChecked-in upstream notices (provenance)\n")
+        w("----------------------------------------\n")
+        if supplemented:
+            for pid, entry in supplemented:
+                w(f'- {pid} — repository: {entry["repository"]} revision: {entry["revision"]}\n')
+                for f in entry["files"]:
+                    w(f'  - {f["path"]} sha256:{f["sha256"]} source: {f["url"]}\n')
         else:
             w("- none\n")
         w("\nNotice texts (each unique text once, verbatim)\n")
@@ -182,7 +251,8 @@ def main(argv=None):
             if not entry["data"].endswith(b"\n"):
                 fh.write(b"\n")
     print(f"wrote {out}: {len(packages)} packages, {covered} covered, "
-          f"{len(uncovered)} uncovered (cargo metadata, locked)")
+          f"{len(uncovered)} uncovered, {len(supplemented)} supplemented "
+          f"(cargo metadata, locked)")
     return 0
 
 
