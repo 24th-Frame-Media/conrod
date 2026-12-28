@@ -23,6 +23,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use conrod_core::settings::{number_reader_word, DEFAULT_ROUNDEL_THRESHOLD, NUMBER_READER_ROUNDEL};
 use conrod_view::ai_card::{
     active_pack_id, add_service, brief_reason, builtin_row_id, builtin_row_states,
     builtin_vision_enabled, cards_from_draft, choice_line, choice_state, cost_line,
@@ -47,6 +48,7 @@ use conrod_view::pc_card::{
     coming_later, installing_size, model_view, progress_of, size_hint, split_packs, status_line,
     updates_footer, Model as PcModel, ModelInput, ModelView, Phase,
 };
+use conrod_view::settings as catalog;
 use conrod_view::surface::concurrency_view;
 use conrod_view::types::{
     IdentifyVram, InstallInfo, ModelInfo, ModelSizes, ModelUpdates, ModelsStatus, Settings,
@@ -413,6 +415,8 @@ pub fn mirror_value(app: &App, key: &str, value: Value) {
             | "read_plates"
             | "read_numbers"
             | "read_text"
+            | "number_reader"
+            | "roundel_threshold"
     ) {
         return;
     }
@@ -679,6 +683,22 @@ fn wire(ctl: &Rc<Ctl>) {
             if on && ocr_off && matches!(id.as_str(), "plates" | "race-numbers") {
                 ctl.settings_set("identify_ocr", json!(true));
             }
+            ctl.show();
+        });
+    }
+    {
+        let ctl = ctl.clone();
+        state.on_number_reader_picked(move |reader| {
+            ctl.settings_set("number_reader", json!(reader.as_str()));
+            ctl.show();
+        });
+    }
+    {
+        let ctl = ctl.clone();
+        state.on_roundel_threshold_changed(move |value| {
+            // The number that was typed: 0.7, not 0.699999988.
+            let value = (f64::from(value) * 1e4).round() / 1e4;
+            ctl.settings_set("roundel_threshold", json!(value));
             ctl.show();
         });
     }
@@ -1844,6 +1864,7 @@ fn fill(app: &App, session: &Session) {
     fill_packs(&state, session);
     fill_updates(&state, session);
     fill_helpers(&state, session, &cards);
+    fill_number_reader(&state, session);
     fill_summary(&state, session, &cards);
     fill_services(&state, session);
     fill_workers(&state, session);
@@ -2710,6 +2731,61 @@ fn fill_helpers(state: &AiState, session: &Session, cards: &[Card]) {
     ));
 }
 
+/// The race-number reader of the draft, as the engine would read it.
+fn number_reader(draft: &Settings) -> &'static str {
+    number_reader_word(
+        draft
+            .get("number_reader")
+            .and_then(Value::as_str)
+            .unwrap_or(NUMBER_READER_ROUNDEL),
+    )
+}
+
+/// Whether the race-numbers helper reads numbers: not when it is on for signs
+/// alone. Switched off altogether, it still names the reader it would use.
+fn reads_numbers(session: &Session) -> bool {
+    session.bool_key("read_numbers", true) || !session.bool_key("read_text", true)
+}
+
+/// The rows under Reads race numbers: which reader reads them, and how sure
+/// Roundel must be. Their words and limits are the settings catalogue's.
+fn fill_number_reader(state: &AiState, session: &Session) {
+    let (Some(reader), Some(threshold)) = (
+        catalog::field_of("number_reader"),
+        catalog::field_of("roundel_threshold"),
+    ) else {
+        return;
+    };
+    let options: Vec<SharedString> = reader.options.iter().map(|o| o.id.into()).collect();
+    let labels: Vec<SharedString> = reader.options.iter().map(|o| one(o.name).into()).collect();
+    state.set_number_reader_options(kept_list(
+        state.get_number_reader_options(),
+        &model(options),
+    ));
+    state.set_number_reader_labels(kept_list(state.get_number_reader_labels(), &model(labels)));
+    state.set_number_reader_label(one(reader.label).into());
+    state.set_number_reader_hint(one(reader.hint.unwrap_or("")).into());
+    let chosen = number_reader(&session.draft);
+    state.set_number_reader(chosen.into());
+    state.set_number_reader_roundel(chosen == NUMBER_READER_ROUNDEL);
+    state.set_number_reader_enabled(
+        helper_on(&session.draft, "race-numbers") && reads_numbers(session),
+    );
+    state.set_roundel_threshold_label(one(threshold.label).into());
+    state.set_roundel_threshold_hint(one(threshold.hint.unwrap_or("")).into());
+    let sure = session
+        .draft
+        .get("roundel_threshold")
+        .and_then(Value::as_f64)
+        .unwrap_or(DEFAULT_ROUNDEL_THRESHOLD);
+    state.set_roundel_threshold(sure as f32);
+    if let Some(range) = threshold.range {
+        state.set_roundel_threshold_least(range.least as f32);
+        state.set_roundel_threshold_most(range.most as f32);
+        state.set_roundel_threshold_step(range.step as f32);
+    }
+}
+
 /// The model line under a helper's title (shown with Advanced open):
 /// the head model, the "+N more" words and count, every model for the
 /// popup, and what stands there when no model serves yet. Moments names
@@ -2935,14 +3011,21 @@ fn helper_facts(session: &Session, cards: &[Card], id: &str, on: bool) -> Helper
     }
 
     let serving = serving_for(id, &serving_context(session, cards));
+    // Race numbers need every model they load: the text reader on disk does not
+    // make up for a missing Roundel.
+    let ready = if id == "race-numbers" {
+        !serving.is_empty() && serving.iter().all(|served| served.ready)
+    } else {
+        serving.iter().any(|served| served.ready)
+    };
     let running = session.install_active()
-        && !serving.iter().any(|served| served.ready)
+        && !ready
         && session.install.as_ref().is_some_and(|install| {
             !install.id.starts_with("update:") && !install.id.starts_with("size:")
         });
     HelperFacts {
         on,
-        ready: serving.iter().any(|served| served.ready),
+        ready,
         install: Some(HelperInstall {
             running,
             failed: None,
@@ -2964,6 +3047,17 @@ fn serving_context(session: &Session, cards: &[Card]) -> ServingContext {
     let mut push = |key: &str, serving: Serving| {
         bundled.entry(key.to_string()).or_default().push(serving);
     };
+    // What a run would load, as the engine decides it: Roundel for the numbers
+    // unless the older reader is chosen, and the text reader for the older
+    // reader and for signs. With only signs on, no number reader runs.
+    let signs = session.bool_key("read_text", true);
+    let mut numbers = Vec::new();
+    if number_reader(&session.draft) == NUMBER_READER_ROUNDEL && reads_numbers(session) {
+        numbers.push(("roundel", "Roundel (race numbers)"));
+    }
+    if signs || numbers.is_empty() {
+        numbers.push(("text", "Text reader (OCR)"));
+    }
     for (key, models) in [
         (
             "cars-people",
@@ -2973,10 +3067,7 @@ fn serving_context(session: &Session, cards: &[Card]) -> ServingContext {
             ],
         ),
         ("plates", vec![("plate", "Plate reader (OCR)")]),
-        (
-            "race-numbers",
-            vec![("text", "Text reader (OCR)"), ("plate", "Number OCR")],
-        ),
+        ("race-numbers", numbers),
     ] {
         for (needle, fallback) in models {
             let row = find(needle);
@@ -3718,6 +3809,121 @@ mod tests {
             "yolo26m-960.onnx",
             "the file name is the tooltip"
         );
+    }
+
+    /// The race-numbers row of the page as it is now.
+    fn numbers_row(app: &crate::App) -> AiHelperRow {
+        let helpers = app.global::<AiState>().get_helpers();
+        let row = (0..helpers.row_count())
+            .filter_map(|index| helpers.row_data(index))
+            .find(|row| row.id.as_str() == "race-numbers");
+        row.expect("the race-numbers helper")
+    }
+
+    #[test]
+    fn race_numbers_offer_both_readers_and_the_roundel_confidence() {
+        testing::backend();
+        let app = testing::window();
+        app.global::<crate::AppState>()
+            .set_page("ai-settings".into());
+        app.window()
+            .set_size(slint::LogicalSize::new(1440.0, 4000.0));
+        install(&app, None, None);
+        with_ctl(|ctl| *ctl.session.borrow_mut() = loaded());
+        with_ctl(|ctl| ctl.show());
+        let shown = |label: &str| {
+            i_slint_backend_testing::ElementHandle::find_by_accessible_label(&app, label).count()
+        };
+        let state = app.global::<AiState>();
+        assert_eq!(state.get_number_reader().as_str(), "roundel");
+        for label in [
+            "Race number reader",
+            "Roundel (race numbers)",
+            "PP-OCR (older)",
+            "Roundel confidence",
+        ] {
+            assert!(shown(label) > 0, "the page shows {label:?}");
+        }
+        assert!((state.get_roundel_threshold() - 0.68).abs() < 1e-6);
+        assert_eq!(
+            numbers_row(&app).model_head.as_str(),
+            "Roundel (race numbers)"
+        );
+
+        state.invoke_roundel_threshold_changed(0.7);
+        state.invoke_number_reader_picked("pp-ocr".into());
+        with_ctl(|ctl| {
+            let draft = &ctl.session.borrow().draft;
+            assert_eq!(draft.get("roundel_threshold"), Some(&json!(0.7)));
+            assert_eq!(draft.get("number_reader"), Some(&json!("pp-ocr")));
+        });
+        assert_eq!(state.get_number_reader().as_str(), "pp-ocr");
+        assert_eq!(
+            shown("Roundel confidence"),
+            0,
+            "the older reader has no confidence to set"
+        );
+        assert_eq!(numbers_row(&app).model_head.as_str(), "Text (OCR)");
+    }
+
+    #[test]
+    fn race_numbers_are_ready_only_with_every_model_they_load() {
+        testing::backend();
+        let app = testing::window();
+        let row = |session: &Session| {
+            fill(&app, session);
+            numbers_row(&app)
+        };
+        let mut session = loaded();
+        let on_disk = |session: &mut Session, id: &str, here: bool| {
+            let row = session
+                .rows
+                .iter_mut()
+                .find(|row| row.id.as_deref() == Some(id))
+                .unwrap_or_else(|| panic!("{id}"));
+            row.ready = here;
+            row.downloaded = Some(here);
+        };
+        assert_eq!(row(&session).word.as_str(), "Ready");
+
+        // Roundel is missing and the text reader is not.
+        on_disk(&mut session, "roundel", false);
+        let missing = row(&session);
+        assert_ne!(missing.word.as_str(), "Ready");
+        assert_eq!(missing.action_kind.as_str(), "download");
+
+        // It is coming down, then the download breaks off.
+        session.install = Some(InstallInfo {
+            id: "roundel".into(),
+            done: 10,
+            total: 100,
+            ..InstallInfo::default()
+        });
+        assert_eq!(row(&session).action_kind.as_str(), "");
+        assert_ne!(row(&session).word.as_str(), "Ready");
+        session.install.as_mut().unwrap().error = Some("stopped".into());
+        assert_eq!(row(&session).action_kind.as_str(), "download");
+        session.install = None;
+
+        // Signs alone, and the older reader, do without Roundel.
+        session.set("read_numbers", json!(false));
+        let signs = row(&session);
+        assert_eq!(signs.word.as_str(), "Ready");
+        assert_eq!(signs.model_head.as_str(), "Text (OCR)");
+        let state = app.global::<AiState>();
+        assert!(!state.get_number_reader_enabled(), "no reader to choose");
+        session.set("read_numbers", json!(true));
+        session.set("number_reader", json!("pp-ocr"));
+        assert_eq!(row(&session).word.as_str(), "Ready");
+        assert!(state.get_number_reader_enabled());
+
+        // Roundel alone does without the text reader; with signs on it is needed.
+        on_disk(&mut session, "roundel", true);
+        on_disk(&mut session, "text", false);
+        session.set("number_reader", json!("roundel"));
+        assert_eq!(row(&session).action_kind.as_str(), "download");
+        session.set("read_text", json!(false));
+        assert_eq!(row(&session).word.as_str(), "Ready");
     }
 
     #[test]

@@ -166,9 +166,16 @@ pub fn install(
         let weak = app.as_weak();
         state.on_numbered(move |key, value| {
             if let Some(app) = weak.upgrade() {
-                let mut ctl = ctl.lock().unwrap_or_else(|e| e.into_inner());
-                ctl.set_number(&key, value);
-                ctl.push(&app);
+                let value = {
+                    let mut ctl = ctl.lock().unwrap_or_else(|e| e.into_inner());
+                    ctl.set_number(&key, value);
+                    ctl.push(&app);
+                    ctl.draft.get(key.as_str()).cloned()
+                };
+                // Changed from a search, the AI models card shows it too.
+                if let Some(value) = value {
+                    ai_settings::mirror_value(&app, &key, value);
+                }
             }
         });
     }
@@ -193,9 +200,15 @@ pub fn install(
         let weak = app.as_weak();
         state.on_selected(move |key, option| {
             if let Some(app) = weak.upgrade() {
-                let mut ctl = ctl.lock().unwrap_or_else(|e| e.into_inner());
-                ctl.choose(&key, &option);
-                ctl.push(&app);
+                let value = {
+                    let mut ctl = ctl.lock().unwrap_or_else(|e| e.into_inner());
+                    ctl.choose(&key, &option);
+                    ctl.push(&app);
+                    ctl.draft.get(key.as_str()).cloned()
+                };
+                if let Some(value) = value {
+                    ai_settings::mirror_value(&app, &key, value);
+                }
             }
         });
     }
@@ -1028,6 +1041,21 @@ mod tests {
             .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
         app.window()
             .dispatch_event(WindowEvent::KeyReleased { text });
+    }
+
+    #[test]
+    fn a_reader_changed_from_a_search_shows_on_the_ai_models_card() {
+        let app = page();
+        ai_settings::install(&app, None, None);
+        let state = app.global::<crate::SettingsState>();
+        let card = app.global::<crate::AiState>();
+        // The card's own pick reaches the page's draft, and so the save bar.
+        state.invoke_value_set("roundel_threshold".into(), "0.68".into());
+        card.invoke_number_reader_picked("roundel".into());
+        state.invoke_selected("number_reader".into(), "pp-ocr".into());
+        assert_eq!(card.get_number_reader().as_str(), "pp-ocr");
+        state.invoke_numbered("roundel_threshold".into(), 0.5);
+        assert_eq!(card.get_roundel_threshold(), 0.5);
     }
 
     /// Every control a hand or a key can work says what it is.

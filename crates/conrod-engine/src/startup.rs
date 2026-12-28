@@ -209,7 +209,7 @@ pub fn run(d: &Arc<Desktop>, install: bool) {
             None,
             Some(format!(
                 "All {} are on disk",
-                plural(wanted.len(), "model", "models")
+                plural(crate::setup::model_count(&wanted), "model", "models")
             )),
             None,
         );
@@ -218,7 +218,11 @@ pub fn run(d: &Arc<Desktop>, install: bool) {
             Some(
                 format!(
                     "{} downloading",
-                    plural(missing.len(), "model needs", "models need")
+                    plural(
+                        crate::setup::model_count(&missing),
+                        "model needs",
+                        "models need"
+                    )
                 )
                 .as_str(),
             ),

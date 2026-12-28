@@ -62,7 +62,7 @@ Scores and fractions for rare cases: **Sharp at**, **Blurred below**, **Detectio
 
 **Photo helpers** lists what Conrod finds, checks and reads: cars, bikes and trucks; number plates; race numbers; other text; action; and subjects. Each helper shows the model it uses. Switch one off to skip it. **Reads subjects** is the switch for asking a reading model what the subject is. **Thinking** lets a model reason before it answers. It is off by default.
 
-**Read race numbers** offers **Roundel (race numbers)** or **PP-OCR (older)**. Roundel needs its own models, fetched with the other models. Roundel leaves a number blank when not sure enough. With an entry list, it chooses only listed numbers.
+**Read race numbers** offers **Roundel (race numbers)** or **PP-OCR (older)**. Roundel needs its own models, fetched with the other models. Roundel leaves a number blank when not sure enough: **Roundel confidence** sets how sure, and higher is stricter. With an entry list, it chooses only listed numbers.
 
 **Known vehicles and names**
 
