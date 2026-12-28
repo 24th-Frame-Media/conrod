@@ -311,6 +311,87 @@ fn vulkan_adapter_present_uncached() -> bool {
     }
 }
 
+/// One `Arc<Environment>` held for the process after a failed WebGPU
+/// creation on Linux (see [`open_gpu_session`]).
+#[cfg(target_os = "linux")]
+static PINNED_ENVIRONMENT: std::sync::OnceLock<std::sync::Arc<ort::environment::Environment>> =
+    std::sync::OnceLock::new();
+
+/// RAII pin for [`open_gpu_session`]: holds one environment reference
+/// while WebGPU registration and commit run. Dropping it armed (error
+/// return or unwinding) moves the reference into `slot`, keeping the
+/// environment alive for the process; disarming on success releases it.
+///
+/// Why: #33's exit crash (GDB-verified) is `release_env_on_exit` ->
+/// `Arc<Environment>::drop_slow` -> `ReleaseEnv` ->
+/// `WebGpuContextFactory::Cleanup` -> Dawn `EventManager` destructor ->
+/// `RequestAdapter` callback -> null, because fini reaches ORT's
+/// environment release after `libwebgpu_dawn`'s own teardown while a
+/// failed attempt's half-created Dawn instance is still inside it.
+/// Retaining one reference means fini drops only ORT's own, `ReleaseEnv`
+/// never runs, and `Cleanup` is never called into finalized Dawn.
+#[cfg(target_os = "linux")]
+struct EnvironmentPin<'a> {
+    env: Option<std::sync::Arc<ort::environment::Environment>>,
+    slot: &'a std::sync::OnceLock<std::sync::Arc<ort::environment::Environment>>,
+}
+
+#[cfg(target_os = "linux")]
+impl<'a> EnvironmentPin<'a> {
+    fn new(
+        slot: &'a std::sync::OnceLock<std::sync::Arc<ort::environment::Environment>>,
+        env: std::sync::Arc<ort::environment::Environment>,
+    ) -> Self {
+        Self {
+            env: Some(env),
+            slot,
+        }
+    }
+
+    fn disarm(&mut self) {
+        self.env = None;
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for EnvironmentPin<'_> {
+    fn drop(&mut self) {
+        if let Some(env) = self.env.take() {
+            if self.slot.set(env).is_err() {
+                // Another guard pinned first; the slot holds a reference either way.
+                debug_assert!(self.slot.get().is_some());
+            }
+        }
+    }
+}
+
+/// Open `model` on the GPU provider using `builder`.
+///
+/// `gpu_ep()` runs first, so a failed Vulkan preflight (WebGPU never
+/// attempted) returns before any pinning. On Linux the environment is
+/// then acquired with `?` and held by an [`EnvironmentPin`] across
+/// registration and commit: failure or unwinding through either retains
+/// it in `PINNED_ENVIRONMENT`; success disarms the guard and releases
+/// it. Off Linux there is no guard.
+pub(crate) fn open_gpu_session(
+    builder: ort::session::builder::SessionBuilder,
+    model: &Path,
+) -> Result<Session, String> {
+    let ep = gpu_ep()?;
+    #[cfg(target_os = "linux")]
+    let mut pin = EnvironmentPin::new(
+        &PINNED_ENVIRONMENT,
+        ort::environment::Environment::current().map_err(|e| e.to_string())?,
+    );
+    let mut builder = builder
+        .with_execution_providers([ep])
+        .map_err(|e| e.to_string())?;
+    let session = builder.commit_from_file(model).map_err(|e| e.to_string())?;
+    #[cfg(target_os = "linux")]
+    pin.disarm();
+    Ok(session)
+}
+
 /// Open an ONNX session with the requested provider. Shared by detector,
 /// plate detector/reader, and the similarity embedder.
 pub(crate) fn open_session(
@@ -321,17 +402,14 @@ pub(crate) fn open_session(
         let fail = |e: ort::Error<ort::session::builder::SessionBuilder>| e.to_string();
         let mut builder = Session::builder().map_err(|e| e.to_string())?;
         if gpu {
-            builder = builder
-                .with_execution_providers([crate::detect::gpu_ep()?])
-                .map_err(fail)?;
-        } else {
-            // A share of the cores, so several CPU sessions can run side by side.
-            let threads = (std::thread::available_parallelism().map_or(4, |n| n.get()) / 4).max(1);
-            builder = builder.with_intra_threads(threads).map_err(fail)?;
-            builder = builder
-                .with_execution_providers([ep::CPU::default().build()])
-                .map_err(fail)?;
+            return open_gpu_session(builder, model);
         }
+        // A share of the cores, so several CPU sessions can run side by side.
+        let threads = (std::thread::available_parallelism().map_or(4, |n| n.get()) / 4).max(1);
+        builder = builder.with_intra_threads(threads).map_err(fail)?;
+        builder = builder
+            .with_execution_providers([ep::CPU::default().build()])
+            .map_err(fail)?;
         builder.commit_from_file(model).map_err(|e| e.to_string())
     };
     match device {
@@ -896,6 +974,36 @@ mod tests {
             }
         }
         assert!(!present);
+    }
+
+    /// The pin releases on success (disarm) and retains on drop or
+    /// unwinding, using a local slot so the process-wide pin is untouched.
+    /// Creating the (CPU-only) environment here touches no WebGPU.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn environment_pin_releases_on_disarm_and_retains_on_drop_or_unwind() {
+        use super::EnvironmentPin;
+        use std::sync::OnceLock;
+        let env = ort::environment::Environment::current()
+            .expect("ORT environment available in this build");
+        let slot = OnceLock::new();
+        {
+            let mut pin = EnvironmentPin::new(&slot, env.clone());
+            pin.disarm();
+        }
+        assert!(slot.get().is_none(), "disarmed guard must not retain");
+        {
+            let _pin = EnvironmentPin::new(&slot, env.clone());
+        }
+        assert!(slot.get().is_some(), "dropping an armed guard must retain");
+
+        let unwound = OnceLock::new();
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _pin = EnvironmentPin::new(&unwound, env.clone());
+            panic!("simulated failed WebGPU creation");
+        }));
+        assert!(result.is_err());
+        assert!(unwound.get().is_some(), "unwinding must retain");
     }
 
     #[test]

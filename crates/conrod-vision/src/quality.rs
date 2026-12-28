@@ -27,14 +27,13 @@ impl QualityModel {
     pub fn load(model: &Path, gpu: bool) -> Result<QualityModel, String> {
         let open = |gpu: bool| -> Result<Session, String> {
             let builder = Session::builder().map_err(|e| e.to_string())?;
-            let builder = if gpu {
-                builder.with_execution_providers([crate::detect::gpu_ep()?])
-            } else {
-                builder
-                    .with_intra_threads(1)
-                    .map_err(|e| e.to_string())?
-                    .with_execution_providers([ep::CPU::default().build()])
-            };
+            if gpu {
+                return crate::detect::open_gpu_session(builder, model);
+            }
+            let builder = builder
+                .with_intra_threads(1)
+                .map_err(|e| e.to_string())?
+                .with_execution_providers([ep::CPU::default().build()]);
             builder
                 .map_err(|e| e.to_string())?
                 .commit_from_file(model)

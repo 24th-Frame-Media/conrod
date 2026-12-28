@@ -28,17 +28,16 @@ impl Embedder {
     pub fn load(model: &Path, device: Device) -> Result<Embedder, String> {
         let open = |gpu: bool| -> Result<Session, String> {
             let builder = Session::builder().map_err(|e| e.to_string())?;
-            let builder = if gpu {
-                builder.with_execution_providers([crate::detect::gpu_ep()?])
-            } else {
-                // One thread per session: the analysis pool already runs
-                // several workers, and letting each fan out again
-                // oversubscribes the machine.
-                builder
-                    .with_intra_threads(1)
-                    .map_err(|e| e.to_string())?
-                    .with_execution_providers([ep::CPU::default().build()])
-            };
+            if gpu {
+                return crate::detect::open_gpu_session(builder, model);
+            }
+            // One thread per session: the analysis pool already runs
+            // several workers, and letting each fan out again
+            // oversubscribes the machine.
+            let builder = builder
+                .with_intra_threads(1)
+                .map_err(|e| e.to_string())?
+                .with_execution_providers([ep::CPU::default().build()]);
             builder
                 .map_err(|e| e.to_string())?
                 .commit_from_file(model)
