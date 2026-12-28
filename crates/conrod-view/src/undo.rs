@@ -48,18 +48,20 @@ pub struct UndoEntry {
 }
 
 /// The values that put a frame back the way it was, for only the keys the change touched.
+///
+/// The engine couples `rejected` and `picked`: rejecting clears the pick and
+/// picking clears a hand reject. Capturing only the touched flag would lose
+/// the other one on undo (pick, reject by mistake, undo came back undecided),
+/// so touching either flag captures both.
 pub fn capture(frame: Option<&crate::types::Frame>, touched: Touched) -> MarkValues {
+    let coupled = touched.rejected || touched.picked;
     MarkValues {
         stars: touched
             .stars
             .then(|| frame.and_then(|frame| frame.manual_stars))
             .flatten(),
-        rejected: touched
-            .rejected
-            .then(|| frame.is_some_and(|frame| frame.rejected != 0)),
-        picked: touched
-            .picked
-            .then(|| frame.is_some_and(|frame| frame.picked != 0)),
+        rejected: coupled.then(|| frame.is_some_and(|frame| frame.rejected != 0)),
+        picked: coupled.then(|| frame.is_some_and(|frame| frame.picked != 0)),
     }
 }
 
@@ -172,8 +174,10 @@ mod tests {
     }
 
     #[test]
-    fn the_inverse_only_restores_the_keys_the_change_touched() {
+    fn the_inverse_restores_the_touched_key_and_the_flag_the_engine_couples_to_it() {
         let frame = frame(7, Some(3), 0, 1);
+        // Rejecting clears the pick in the engine, so a reject-only change
+        // captures the pick too: undoing it brings the pick back.
         assert_eq!(
             capture(
                 Some(&frame),
@@ -185,9 +189,10 @@ mod tests {
             MarkValues {
                 stars: None,
                 rejected: Some(false),
-                picked: None
+                picked: Some(true)
             }
         );
+        // And picking clears a hand reject, so a pick-only change captures it.
         assert_eq!(
             capture(
                 Some(&frame),
@@ -198,7 +203,7 @@ mod tests {
             ),
             MarkValues {
                 stars: None,
-                rejected: None,
+                rejected: Some(false),
                 picked: Some(true)
             }
         );

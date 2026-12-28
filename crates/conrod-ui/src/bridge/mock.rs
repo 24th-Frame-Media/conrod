@@ -2850,7 +2850,6 @@ impl EngineApi for Mock {
                 let stars = a.get("stars").cloned();
                 let rejected = a.get("rejected").cloned();
                 let picked = a.get("picked").cloned();
-                let mut clear_rejection = false;
                 if let Some(frame) = inner
                     .db
                     .frames
@@ -2866,7 +2865,6 @@ impl EngineApi for Mock {
                         if on {
                             frame["picked"] = json!(0);
                         }
-                        clear_rejection = !on;
                     }
                     if let Some(picked) = picked.as_ref() {
                         let on = picked.as_bool().unwrap_or(false);
@@ -2883,16 +2881,8 @@ impl EngineApi for Mock {
                     if let Some(stars) = stars.clone() {
                         det["stars"] = stars;
                     }
-                    if let Some(rejected) = rejected.as_ref() {
-                        det["rejected"] = json!(if rejected.as_bool().unwrap_or(false) {
-                            1
-                        } else {
-                            0
-                        });
-                        if clear_rejection {
-                            det["cull_reason"] = Value::Null;
-                        }
-                    }
+                    // A frame mark leaves per-subject rejects and reasons
+                    // alone, as the engine does.
                 }
                 Value::Null
             }

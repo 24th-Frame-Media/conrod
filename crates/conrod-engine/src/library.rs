@@ -203,9 +203,9 @@ pub fn summary(d: &Desktop, job: i64) -> Result<Value> {
             "SELECT COUNT(*) AS detections,
                     COALESCE(SUM(CASE WHEN {VEHICLE} AND d.number IS NOT NULL THEN 1 END),0) AS numbered,
                     COALESCE(SUM(CASE WHEN {VEHICLE} AND d.plate IS NOT NULL THEN 1 END),0) AS plated,
-                    COALESCE(SUM(CASE WHEN d.rejected=1 THEN 1 END),0) AS rejected,
+                    COALESCE(SUM(CASE WHEN d.rejected=1 OR COALESCE(i.rejected,0)=1 THEN 1 END),0) AS rejected,
                     COALESCE(SUM(CASE WHEN d.reviewed=1 THEN 1 END),0) AS reviewed,
-                    COALESCE(SUM(CASE WHEN {VEHICLE} AND _needs_review(d.number_conf,d.reviewed,d.rejected,d.uncertain,?2)=1 THEN 1 END),0) AS to_review
+                    COALESCE(SUM(CASE WHEN {VEHICLE} AND _needs_review(d.number_conf,d.reviewed,MAX(COALESCE(d.rejected,0),COALESCE(i.rejected,0)),d.uncertain,?2)=1 THEN 1 END),0) AS to_review
                FROM detections d JOIN images i ON i.id=d.image_id WHERE i.job_id=?1 AND COALESCE(i.copy_of,0)=0"
         ),
         params![job, threshold],
@@ -222,7 +222,7 @@ pub fn summary(d: &Desktop, job: i64) -> Result<Value> {
     // Resolve race numbers through this album's entry list.
     let numbers: Vec<Value> = rows(
         &db,
-        &format!("SELECT d.number AS number, COUNT(*) AS frames FROM detections d JOIN images i ON i.id=d.image_id WHERE i.job_id=? AND {VEHICLE} AND d.number IS NOT NULL AND d.rejected=0 AND COALESCE(i.copy_of,0)=0 GROUP BY d.number ORDER BY frames DESC, d.number"),
+        &format!("SELECT d.number AS number, COUNT(*) AS frames FROM detections d JOIN images i ON i.id=d.image_id WHERE i.job_id=? AND {VEHICLE} AND d.number IS NOT NULL AND d.rejected=0 AND COALESCE(i.rejected,0)=0 AND COALESCE(i.copy_of,0)=0 GROUP BY d.number ORDER BY frames DESC, d.number"),
         [job],
     )?
     .into_iter()
@@ -233,7 +233,7 @@ pub fn summary(d: &Desktop, job: i64) -> Result<Value> {
     .collect();
     let plates = rows(
         &db,
-        &format!("SELECT d.plate AS plate, COUNT(*) AS frames FROM detections d JOIN images i ON i.id=d.image_id WHERE i.job_id=? AND {VEHICLE} AND d.plate IS NOT NULL AND d.rejected=0 AND COALESCE(i.copy_of,0)=0 GROUP BY d.plate ORDER BY frames DESC, d.plate"),
+        &format!("SELECT d.plate AS plate, COUNT(*) AS frames FROM detections d JOIN images i ON i.id=d.image_id WHERE i.job_id=? AND {VEHICLE} AND d.plate IS NOT NULL AND d.rejected=0 AND COALESCE(i.rejected,0)=0 AND COALESCE(i.copy_of,0)=0 GROUP BY d.plate ORDER BY frames DESC, d.plate"),
         [job],
     )?;
     let by_region: Map<String, Value> = rows(
@@ -272,7 +272,7 @@ pub fn cover(d: &Desktop, job: i64, full: bool) -> Result<Value> {
             rows(
                 &db,
                 &format!(
-                    "SELECT d.crop_path, d.image_id, COALESCE('n'||NULLIF(d.number,''), 'p'||NULLIF(d.plate,''), 'g'||d.group_key) AS ident FROM detections d JOIN images i ON i.id=d.image_id WHERE i.job_id=? AND d.crop_path IS NOT NULL AND d.rejected=0 AND COALESCE(i.copy_of,0)=0 AND {VEHICLE} ORDER BY d.conf * (d.x2-d.x1) * (d.y2-d.y1) * (1 + COALESCE(d.sharpness,0)) DESC LIMIT 60"
+                    "SELECT d.crop_path, d.image_id, COALESCE('n'||NULLIF(d.number,''), 'p'||NULLIF(d.plate,''), 'g'||d.group_key) AS ident FROM detections d JOIN images i ON i.id=d.image_id WHERE i.job_id=? AND d.crop_path IS NOT NULL AND d.rejected=0 AND COALESCE(i.rejected,0)=0 AND COALESCE(i.copy_of,0)=0 AND {VEHICLE} ORDER BY d.conf * (d.x2-d.x1) * (d.y2-d.y1) * (1 + COALESCE(d.sharpness,0)) DESC LIMIT 60"
                 ),
                 [job],
             )?

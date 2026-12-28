@@ -2110,13 +2110,13 @@ impl Desktop {
             .map_err(err)?;
         }
         if let Some(rejected) = a.rejected {
+            // Frame-level only: a rejected frame sets its subjects aside at
+            // read time (`verdict::subject_excluded` asks the frame first), so
+            // per-subject rejects and cull reasons are left exactly as they
+            // were. Writing them here destroyed a subject's hand reject (and
+            // its reason) the moment the frame's reject was taken back.
             tx.execute(
                 "UPDATE images SET rejected=?,picked=CASE WHEN ?1=0 THEN picked ELSE 0 END WHERE id=?2",
-                params![rejected, a.image_id],
-            )
-            .map_err(err)?;
-            tx.execute(
-                "UPDATE detections SET rejected=?,cull_reason=CASE WHEN ?1=0 THEN NULL ELSE cull_reason END WHERE image_id=?2",
                 params![rejected, a.image_id],
             )
             .map_err(err)?;
@@ -6520,6 +6520,72 @@ mod tests {
         assert_eq!(review["frames"][0]["rejected"], 1);
         assert_eq!(review["frames"][0]["picked"], 0, "rejecting clears a pick");
 
+        drop(desktop);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A frame-level reject, take-back or pick leaves every subject's own
+    /// reject and cull reason standing: the frame's reject sets subjects
+    /// aside at read time, never by rewriting them.
+    #[test]
+    fn a_frame_mark_leaves_subject_rejects_and_reasons_alone() {
+        let root = std::env::temp_dir().join(format!(
+            "conrod-frame-mark-{}-{}",
+            std::process::id(),
+            now()
+        ));
+        let desktop = Desktop::open(root.clone()).unwrap();
+        let (job, image) = {
+            let db = lock(&desktop.db);
+            let job =
+                conrod_store::create_job(&db, &root, Some("Test"), &json!(Settings::default()))
+                    .unwrap();
+            conrod_store::add_images(&db, job, &[root.join("test.jpg")]).unwrap();
+            let image: i64 = db
+                .query_row("SELECT id FROM images WHERE job_id=?", [job], |r| r.get(0))
+                .unwrap();
+            db.execute(
+                "INSERT INTO detections(image_id,x1,y1,x2,y2,cls,conf,sharpness,rating,region_type,rejected,cull_reason) VALUES(?,1000,1000,3000,2000,'car',0.9,0.9,0.9,'vehicle',1,'behind')",
+                [image],
+            )
+            .unwrap();
+            let hand_rejected = db.last_insert_rowid();
+            db.execute(
+                "INSERT INTO detections(image_id,x1,y1,x2,y2,cls,conf,sharpness,rating,region_type,cull_reason) VALUES(?,1000,1000,3000,2000,'car',0.9,0.2,0.2,'vehicle','too blurred')",
+                [image],
+            )
+            .unwrap();
+            let culled = db.last_insert_rowid();
+            (job, (image, hand_rejected, culled))
+        };
+        let (image, hand_rejected, culled) = image;
+        let subjects = |desktop: &Desktop| {
+            let db = lock(&desktop.db);
+            let read = |id: i64| {
+                db.query_row(
+                    "SELECT rejected,cull_reason FROM detections WHERE id=?",
+                    [id],
+                    |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<String>>(1)?)),
+                )
+                .unwrap()
+            };
+            (read(hand_rejected), read(culled))
+        };
+        let whole = (
+            (1, Some("behind".to_string())),
+            (0, Some("too blurred".to_string())),
+        );
+        assert_eq!(subjects(&desktop), whole, "as inserted");
+        for mark in [
+            json!({"imageId": image, "rejected": true}),
+            json!({"imageId": image, "rejected": false}),
+            json!({"imageId": image, "picked": true}),
+            json!({"imageId": image, "rejected": true}),
+        ] {
+            desktop.dispatch("mark", mark.clone()).unwrap();
+            assert_eq!(subjects(&desktop), whole, "after {mark}");
+        }
+        let _ = job;
         drop(desktop);
         std::fs::remove_dir_all(root).unwrap();
     }

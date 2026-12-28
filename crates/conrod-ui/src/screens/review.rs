@@ -642,19 +642,15 @@ impl Model {
         let values = &change.values;
         self.version += 1;
         self.stamp = None;
-        for det in &mut self.review.detections {
-            if det.image_id != change.id {
-                continue;
-            }
-            if change.touched.stars {
+        // Stars propagate to subjects. Frame rejects leave subject marks intact.
+        if change.touched.stars {
+            for det in self
+                .review
+                .detections
+                .iter_mut()
+                .filter(|d| d.image_id == change.id)
+            {
                 det.stars = values.stars;
-            }
-            if change.touched.rejected {
-                let rejected = values.rejected.unwrap_or(false);
-                det.rejected = if rejected { 1 } else { 0 };
-                if !rejected {
-                    det.cull_reason = None;
-                }
             }
         }
         for frame in &mut self.review.frames {
@@ -684,16 +680,26 @@ impl Model {
     /// The undo entry one change makes: what to restore and what it set.
     fn entry(&self, change: &Change) -> UndoChange {
         let frame = self.frame(change.id);
-        let mut restore = capture(frame, change.touched);
-        // The engine forgets why it set a photo aside once it is taken back:
-        // undoing that makes it a reject again, by hand.
-        if change.touched.rejected {
-            restore.rejected = frame.map(|frame| stacks::is_rejected(frame, self.fact(change.id)));
+        // The frame's actual flags, both of the coupled pair. A photo the
+        // engine set aside (its subjects culled, frame flag untouched) comes
+        // back that way: its subjects still carry their reasons, so the
+        // derived reject re-forms without making it a hand reject.
+        let restore = capture(frame, change.touched);
+        // The engine couples the two flags (rejecting clears the pick,
+        // picking clears a hand reject), so a one-flag change's `after`
+        // carries the flag it cleared: the replay then sends both keys, and
+        // a redo lands the same frame the press made.
+        let mut after = change.values.clone();
+        if after.rejected == Some(true) && after.picked.is_none() {
+            after.picked = Some(false);
+        }
+        if after.picked == Some(true) && after.rejected.is_none() {
+            after.rejected = Some(false);
         }
         UndoChange {
             id: change.id,
             restore,
-            after: change.values.clone(),
+            after,
         }
     }
 
@@ -706,9 +712,11 @@ impl Model {
         Some((self.frame(id)?, dets))
     }
 
-    /// The mark that takes frame `id` out of the rejects. The engine drops its
-    /// reasons along with a reject, but not a fault of the whole photo nor one
-    /// with only bystanders in it: a keeper's mark is what overrules those.
+    /// The mark that takes frame `id` out of the rejects. A frame-level
+    /// take-back leaves the subjects' own rejects and reasons standing, so
+    /// the lift is judged on the subjects as they are: a fault of the whole
+    /// photo, only bystanders in it, or subjects the engine culled all still
+    /// set it aside, and a keeper's mark is what overrules those.
     fn restored(&self, id: i64) -> Option<MarkValues> {
         let lifted = Frame {
             rejected: 0,
@@ -718,11 +726,6 @@ impl Model {
             .fact(id)
             .into_iter()
             .flat_map(|fact| fact.dets.iter().cloned())
-            .map(|det| conrod_view::types::Detection {
-                rejected: 0,
-                cull_reason: None,
-                ..det
-            })
             .collect();
         Some(if review::frame_rejected(&lifted, &dets) {
             MarkValues {
@@ -1783,6 +1786,9 @@ impl ReviewCtl {
                     }
                 }
             }
+            // The put-back patched the frames; the grid rows, facts and
+            // keepers still show the refused marks until they are rebuilt.
+            model.rebuild_marks(failed_ids);
             drop(model);
             self.tell_pane(failed_ids);
             self.sync_grid();
@@ -1898,11 +1904,12 @@ impl ReviewCtl {
         }
         let hit = self.model.borrow().undo_limit_hit;
         let ids: Vec<i64> = changes.iter().map(|change| change.id).collect();
-        let entries: Vec<UndoChange> = {
+        let (entries, step) = {
             let mut model = self.model.borrow_mut();
             let entries: Vec<UndoChange> =
                 changes.iter().map(|change| model.entry(change)).collect();
             model.record(entries.clone(), "bulk");
+            let step = model.past.last().and_then(|entry| entry.group.clone());
             for change in &changes {
                 model.patch(change);
             }
@@ -1910,7 +1917,7 @@ impl ReviewCtl {
                 stacks.let_go();
             }
             model.rebuild_marks(&ids);
-            entries
+            (entries, step)
         };
         self.tell_pane(&ids);
         self.warn_limit(hit);
@@ -1924,6 +1931,7 @@ impl ReviewCtl {
                 .collect();
             let all: Vec<i64> = jobs.iter().map(|(id, _)| *id).collect();
             let (done_entries, lost_entries) = (entries.clone(), entries);
+            let (done_step, lost_step) = (step.clone(), step);
             self.writes_out.set(self.writes_out.get() + 1);
             let sent = writer.run_or(
                 &app,
@@ -1937,9 +1945,9 @@ impl ReviewCtl {
                     }
                     failed
                 },
-                move |_app, failed: Vec<i64>| batch_done(album, done_entries, failed),
+                move |_app, failed: Vec<i64>| batch_done(album, done_entries, done_step, failed),
                 // The engine panicked part-way: nothing is known to have landed.
-                move |_app| batch_done(album, lost_entries, all),
+                move |_app| batch_done(album, lost_entries, lost_step, all),
             );
             if !sent {
                 self.writes_out.set(self.writes_out.get().saturating_sub(1));
@@ -1952,12 +1960,20 @@ impl ReviewCtl {
                 failed.push(change.id);
             }
         }
-        self.finish_batch(album, &entries, failed);
+        self.finish_batch(album, &entries, step.as_deref(), failed);
     }
 
     /// The end of a bulk edit: put back the frames the engine refused, then
-    /// say how it went.
-    fn finish_batch(&self, album: i64, entries: &[UndoChange], failed: Vec<i64>) {
+    /// say how it went. `step` is the undo step this batch pushed, so a
+    /// fully refused batch removes its own step by identity, not whatever a
+    /// later mark put on top of the history in the meantime.
+    fn finish_batch(
+        &self,
+        album: i64,
+        entries: &[UndoChange],
+        step: Option<&str>,
+        failed: Vec<i64>,
+    ) {
         if album == self.album.get() {
             if !failed.is_empty() {
                 let restore: HashMap<i64, UndoChange> = entries
@@ -1974,9 +1990,18 @@ impl ReviewCtl {
                         ));
                     }
                 }
-                // Nothing landed: do not leave an undo step that would do nothing.
+                // Nothing landed: do not leave an undo step that would do
+                // nothing. Remove this batch's own step, wherever later
+                // marks have buried it, never the newest step on top.
                 if failed.len() == entries.len() {
-                    model.past.pop();
+                    if let Some(at) = step.and_then(|step| {
+                        model
+                            .past
+                            .iter()
+                            .rposition(|entry| entry.group.as_deref() == Some(step))
+                    }) {
+                        model.past.remove(at);
+                    }
                 }
                 model.rebuild_marks(&failed);
                 drop(model);
@@ -3299,12 +3324,12 @@ impl ReviewCtl {
 
 /// A bulk edit's writer reply: one write fewer is out, then the put-back and
 /// the toast.
-fn batch_done(album: i64, entries: Vec<UndoChange>, failed: Vec<i64>) {
+fn batch_done(album: i64, entries: Vec<UndoChange>, step: Option<String>, failed: Vec<i64>) {
     let Some(ctl) = LIVE.with(|live| live.borrow().as_ref().and_then(|weak| weak.upgrade())) else {
         return;
     };
     ctl.writes_out.set(ctl.writes_out.get().saturating_sub(1));
-    ctl.finish_batch(album, &entries, failed);
+    ctl.finish_batch(album, &entries, step.as_deref(), failed);
 }
 
 /// A save's writer reply: one write fewer is out, then the put-back, the
@@ -4657,15 +4682,15 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         assert_eq!(engine.marks().len(), 3, "the writer sent every mark");
-        let entries = ctl
+        let step = ctl
             .model
             .borrow()
             .past
             .last()
-            .expect("one undo step")
-            .changes
-            .clone();
-        batch_done(ctl.album.get(), entries, vec![2]);
+            .cloned()
+            .expect("one undo step");
+        let entries = step.changes.clone();
+        batch_done(ctl.album.get(), entries, step.group, vec![2]);
         assert_eq!(ctl.writes_out.get(), 0);
         let model = ctl.model.borrow();
         assert_eq!(model.frame(1).unwrap().rejected, 1);
@@ -4675,6 +4700,60 @@ mod tests {
             "the refused frame is put back"
         );
         assert_eq!(model.past.len(), 1);
+    }
+
+    /// A fully refused bulk edit removes its own undo step, even when a later
+    /// mark landed meanwhile and put its step on top of the history: the
+    /// later decision stays undoable and the dead bulk step goes.
+    #[test]
+    fn a_fully_refused_bulk_removes_its_own_step_not_a_later_marks() {
+        let engine = Recorder::new(review());
+        let app = window();
+        app.window().set_size(LogicalSize::new(1440.0, 920.0));
+        app.global::<AppState>().set_page("review".into());
+        let ctl = install_for_test_with(&app, engine.clone(), 1, true);
+        {
+            let mut model = ctl.model.borrow_mut();
+            model.grouping = "flat".into();
+            model.picked = vec![1, 2, 4];
+        }
+        *engine.fail.lock().unwrap() = vec![1, 2, 4];
+        ctl.bulk_apply("cull");
+        let started = Instant::now();
+        while engine.marks().len() < 3 && started.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(engine.marks().len(), 3, "the writer sent every mark");
+        let step = ctl.model.borrow().past.last().cloned().expect("bulk step");
+        let entries = step.changes.clone();
+        // A later mark lands while the bulk reply is still out.
+        ctl.decide(Change::plain(
+            7,
+            MarkValues {
+                picked: Some(true),
+                ..MarkValues::default()
+            },
+        ));
+        assert_eq!(ctl.model.borrow().past.len(), 2, "later step on top");
+        batch_done(ctl.album.get(), entries, step.group, vec![1, 2, 4]);
+        {
+            let model = ctl.model.borrow();
+            assert_eq!(model.past.len(), 1, "only the dead bulk step went");
+            assert_eq!(
+                model.past[0].changes[0].id, 7,
+                "the later mark's step is the one left"
+            );
+            for id in [1, 2, 4] {
+                assert_eq!(
+                    model.frame(id).unwrap().rejected,
+                    0,
+                    "refused bulk frame {id} is put back"
+                );
+            }
+            assert_eq!(model.frame(7).unwrap().picked, 1);
+        }
+        assert_eq!(ctl.undo(), Some(7), "the later mark is still undoable");
+        assert_eq!(ctl.model.borrow().frame(7).unwrap().picked, 0);
     }
 
     /// A mark reaches the engine from a single writer thread, in press
@@ -5700,8 +5779,23 @@ mod tests {
             ctl.hotkey("cull", 0);
             assert!(!ctl.rejected(id), "frame {id} is among the photos again");
             assert_eq!(ctl.current(), Some(id), "and stays there to be looked at");
+            // The subjects keep their reasons, so the take-back can only
+            // overrule the derived reject with a pick: no hand reject is
+            // written or cleared.
+            let frame = ctl.model.borrow().frame(id).unwrap().clone();
+            assert_eq!(
+                (frame.picked, frame.rejected),
+                (1, 0),
+                "frame {id} is taken back by a pick, its subjects untouched"
+            );
             assert_eq!(ctl.undo(), Some(id));
             assert!(ctl.rejected(id), "an undo sets frame {id} aside again");
+            let frame = ctl.model.borrow().frame(id).unwrap().clone();
+            assert_eq!(
+                (frame.picked, frame.rejected),
+                (0, 0),
+                "frame {id} is back to the engine's reject, not a hand reject"
+            );
         }
     }
 
@@ -5841,6 +5935,14 @@ mod tests {
                 model.past.is_empty(),
                 "no undo step for a mark that never landed"
             );
+            assert!(
+                !model.rows[&1].thumb.picked,
+                "the grid row is rebuilt, not left showing the refused keep"
+            );
+            assert!(
+                !model.keepers.contains(&1),
+                "the keeper ranking drops the refused keep too"
+            );
         }
         let texts = toast_texts(&app);
         assert!(
@@ -5869,6 +5971,96 @@ mod tests {
             texts.iter().any(|text| text.contains("Kept")),
             "the landed mark is said: {texts:?}"
         );
+    }
+
+    /// Pick a frame, reject it by mistake, undo: the pick the reject cleared
+    /// comes back. The mirror holds too: picking a hand-rejected frame
+    /// clears the reject, and undoing the pick brings the reject back.
+    #[test]
+    fn undoing_a_reject_brings_the_pick_back_and_the_mirror_holds() {
+        let (_app, ctl) = page(Recorder::new(review()));
+        let flags = |ctl: &ReviewCtl, id: i64| {
+            let frame = ctl.model.borrow().frame(id).unwrap().clone();
+            (frame.picked, frame.rejected)
+        };
+        ctl.go_to(Some(1));
+        ctl.hotkey("keep", 0);
+        assert_eq!(flags(&ctl, 1), (1, 0), "picked");
+        ctl.go_to(Some(1));
+        ctl.hotkey("cull", 0);
+        assert_eq!(flags(&ctl, 1), (0, 1), "rejected by mistake");
+        assert_eq!(ctl.undo(), Some(1));
+        assert_eq!(
+            flags(&ctl, 1),
+            (1, 0),
+            "undo brings back the pick the reject cleared"
+        );
+        assert_eq!(ctl.redo(), Some(1));
+        assert_eq!(flags(&ctl, 1), (0, 1), "redo rejects and clears it again");
+        ctl.hotkey("pick-frame", 1);
+        assert_eq!(flags(&ctl, 1), (1, 0), "the pick clears the hand reject");
+        assert_eq!(ctl.undo(), Some(1));
+        assert_eq!(
+            flags(&ctl, 1),
+            (0, 1),
+            "undoing the pick brings the reject back"
+        );
+        assert_eq!(ctl.redo(), Some(1));
+        assert_eq!(flags(&ctl, 1), (1, 0), "redo picks and clears it again");
+    }
+
+    /// A subject rejected by hand (reason standing) on a frame with a clean
+    /// foreground subject: rejecting the frame, undoing, rejecting and
+    /// taking it back all leave the subject's reject and reason alone.
+    #[test]
+    fn a_frame_reject_taken_back_leaves_subject_rejects_and_reasons_alone() {
+        let mut album = review();
+        album.detections[0].rejected = 1;
+        album.detections[0].cull_reason = Some("behind".into());
+        album.detections.push(detection(108, 1, None));
+        let (_app, ctl) = page(Recorder::new(album));
+        let subjects = |ctl: &ReviewCtl| {
+            let model = ctl.model.borrow();
+            let standing = |id: i64| {
+                let det = model
+                    .review
+                    .detections
+                    .iter()
+                    .find(|det| det.id == id)
+                    .unwrap();
+                (det.rejected, det.cull_reason.clone())
+            };
+            (
+                standing(101),
+                standing(108),
+                model
+                    .fact(1)
+                    .unwrap()
+                    .dets
+                    .iter()
+                    .find(|det| det.id == 101)
+                    .map(|det| (det.rejected, det.cull_reason.clone())),
+            )
+        };
+        let whole = (
+            (1, Some("behind".to_string())),
+            (0, None),
+            Some((1, Some("behind".to_string()))),
+        );
+        assert_eq!(subjects(&ctl), whole, "as loaded");
+        ctl.go_to(Some(1));
+        ctl.hotkey("cull", 0);
+        assert_eq!(ctl.model.borrow().frame(1).unwrap().rejected, 1);
+        assert_eq!(subjects(&ctl), whole, "rejecting the frame keeps them");
+        assert_eq!(ctl.undo(), Some(1));
+        assert_eq!(ctl.model.borrow().frame(1).unwrap().rejected, 0);
+        assert_eq!(subjects(&ctl), whole, "undoing the reject keeps them");
+        ctl.go_to(Some(1));
+        ctl.hotkey("cull", 0);
+        ctl.go_to(Some(1));
+        ctl.hotkey("cull", 0);
+        assert_eq!(ctl.model.borrow().frame(1).unwrap().rejected, 0);
+        assert_eq!(subjects(&ctl), whole, "taking the reject back keeps them");
     }
 
     #[test]

@@ -124,7 +124,9 @@ mod tests {
                     restore: MarkValues {
                         stars: Some(2),
                         rejected: Some(false),
-                        picked: None,
+                        // Un-rejecting does not clear a pick, but the coupled
+                        // flag is captured either way.
+                        picked: Some(true),
                     },
                 },
                 BulkPlanChange {
@@ -133,7 +135,7 @@ mod tests {
                     restore: MarkValues {
                         stars: None,
                         rejected: Some(true),
-                        picked: None,
+                        picked: Some(false),
                     },
                 },
             ]
@@ -160,7 +162,7 @@ mod tests {
     }
 
     #[test]
-    fn only_the_keys_the_change_touches_are_restored() {
+    fn only_the_keys_the_change_touches_are_restored_besides_the_coupled_flag() {
         let frame = Frame {
             id: 1,
             manual_stars: Some(5),
@@ -169,11 +171,12 @@ mod tests {
             ..Frame::default()
         };
         let plan = bulk_plan(&[frame], &[1], &picked_values());
+        // Stars stay out; rejected comes along because picking clears it.
         assert_eq!(
             plan[0].restore,
             MarkValues {
                 stars: None,
-                rejected: None,
+                rejected: Some(true),
                 picked: Some(true)
             }
         );
