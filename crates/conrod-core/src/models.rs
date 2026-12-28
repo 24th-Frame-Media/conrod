@@ -32,6 +32,15 @@ pub const VEHICLE_HEAD: &str = "vehicle-head.json";
 /// are on disk; the road head stays the fallback.
 pub const VEHICLE_RACE_TOWER: &str = "dinov2-race-small.onnx";
 pub const VEHICLE_RACE_HEAD: &str = "vehicle-race-head.json";
+/// The unified vehicle classifier v3.1.0 (SigLIP 2 B/16 at 384 px, distilled
+/// from three teachers over the family's 1,301 classes): one tower and head
+/// for every vehicle shoot type, motorsport meets and dealership albums
+/// included. Local only for now: a manual drop into the models folder, with
+/// no manifest entry and nothing to download, so [`crate::model_updates`]
+/// never fetches or replaces it. Both files or neither — a lone backbone or
+/// head is reported by the caller, never half-used.
+pub const VEHICLE_UNIFIED_TOWER: &str = "vehicle-backbone-v3.1.0.onnx";
+pub const VEHICLE_UNIFIED_HEAD: &str = "vehicle-head-v3.1.0.json";
 /// Prototype embeddings a new model can be added to without retraining a head.
 /// Optional: absent means the classifier answers from the head alone.
 pub const VEHICLE_PROTOTYPES: &str = "vehicle-prototypes.json";
@@ -357,6 +366,53 @@ pub fn ocr_dir() -> Option<PathBuf> {
     [OCR_DETECTOR, OCR_DETECTOR_V3]
         .into_iter()
         .find_map(|name| find(name).and_then(|p| p.parent().map(PathBuf::from)))
+}
+
+/// The motorsport pair when both files are on disk. A lone tower or head is
+/// not a classifier and must never be selected.
+pub fn vehicle_race_pair() -> Option<(PathBuf, PathBuf)> {
+    vehicle_pair_with(&[VEHICLE_RACE_TOWER, VEHICLE_RACE_HEAD], |name| find(name))
+}
+
+/// The unified v3.1.0 pair when both files are on disk (see
+/// [`VEHICLE_UNIFIED_TOWER`]).
+pub fn vehicle_unified_pair() -> Option<(PathBuf, PathBuf)> {
+    vehicle_unified_pair_with(|name| find(name))
+}
+
+fn vehicle_unified_pair_with(
+    locate: impl Fn(&str) -> Option<PathBuf>,
+) -> Option<(PathBuf, PathBuf)> {
+    Some((
+        locate(VEHICLE_UNIFIED_TOWER)?,
+        locate(VEHICLE_UNIFIED_HEAD)?,
+    ))
+}
+
+/// The unified file that is on disk without its mate, if exactly one is. A
+/// manual drop that copies only one file should be said out loud (the legacy
+/// pairs then stand in), never silently half-applied.
+pub fn vehicle_unified_lonely_file() -> Option<&'static str> {
+    vehicle_unified_lonely_with(|name| find(name))
+}
+
+fn vehicle_unified_lonely_with(locate: impl Fn(&str) -> Option<PathBuf>) -> Option<&'static str> {
+    match (
+        locate(VEHICLE_UNIFIED_TOWER).is_some(),
+        locate(VEHICLE_UNIFIED_HEAD).is_some(),
+    ) {
+        (true, false) => Some(VEHICLE_UNIFIED_TOWER),
+        (false, true) => Some(VEHICLE_UNIFIED_HEAD),
+        _ => None,
+    }
+}
+
+/// `(tower, head)` when both names resolve through `locate`.
+fn vehicle_pair_with(
+    names: &[&str; 2],
+    locate: impl Fn(&str) -> Option<PathBuf>,
+) -> Option<(PathBuf, PathBuf)> {
+    Some((locate(names[0])?, locate(names[1])?))
 }
 
 /// The folder holding both Roundel files, which `RoundelReader::load` wants
@@ -816,6 +872,63 @@ mod tests {
     fn touch(path: &Path) {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, b"x").unwrap();
+    }
+
+    #[test]
+    fn the_unified_v310_pair_needs_both_local_files_and_the_lonely_one_is_named() {
+        // The local drop names are the contract with the release files; a
+        // typo here silently never finds a manually dropped pair.
+        assert_eq!(VEHICLE_UNIFIED_TOWER, "vehicle-backbone-v3.1.0.onnx");
+        assert_eq!(VEHICLE_UNIFIED_HEAD, "vehicle-head-v3.1.0.json");
+        let root = scratch("unified-pair");
+        let tower = root.join(VEHICLE_UNIFIED_TOWER);
+        let head = root.join(VEHICLE_UNIFIED_HEAD);
+        touch(&tower);
+        let locate = |name: &str| Some(root.join(name)).filter(|p| p.is_file());
+        // A backbone without its head is not a classifier, and the lonely
+        // file is the one to blame in the report.
+        assert_eq!(vehicle_unified_pair_with(&locate), None);
+        assert_eq!(
+            vehicle_unified_lonely_with(&locate),
+            Some(VEHICLE_UNIFIED_TOWER)
+        );
+        std::fs::remove_file(&tower).unwrap();
+        touch(&head);
+        assert_eq!(vehicle_unified_pair_with(&locate), None);
+        assert_eq!(
+            vehicle_unified_lonely_with(&locate),
+            Some(VEHICLE_UNIFIED_HEAD)
+        );
+        // Both files: the pair, and nothing lonely left to report.
+        touch(&tower);
+        assert_eq!(
+            vehicle_unified_pair_with(&locate),
+            Some((tower.clone(), head.clone()))
+        );
+        assert_eq!(vehicle_unified_lonely_with(&locate), None);
+        // Neither: no pair, and no report (the legacy pairs stand in quietly).
+        std::fs::remove_file(&tower).unwrap();
+        std::fs::remove_file(&head).unwrap();
+        assert_eq!(vehicle_unified_pair_with(&locate), None);
+        assert_eq!(vehicle_unified_lonely_with(&locate), None);
+        // The race pair is complete-only the same way.
+        let race = |name: &str| Some(root.join(name)).filter(|p| p.is_file());
+        assert_eq!(
+            vehicle_pair_with(&[VEHICLE_RACE_TOWER, VEHICLE_RACE_HEAD], &race),
+            None
+        );
+        touch(&root.join(VEHICLE_RACE_TOWER));
+        assert_eq!(
+            vehicle_pair_with(&[VEHICLE_RACE_TOWER, VEHICLE_RACE_HEAD], &race),
+            None,
+            "a lone race tower is not a classifier"
+        );
+        touch(&root.join(VEHICLE_RACE_HEAD));
+        assert_eq!(
+            vehicle_pair_with(&[VEHICLE_RACE_TOWER, VEHICLE_RACE_HEAD], &race),
+            Some((root.join(VEHICLE_RACE_TOWER), root.join(VEHICLE_RACE_HEAD)))
+        );
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
