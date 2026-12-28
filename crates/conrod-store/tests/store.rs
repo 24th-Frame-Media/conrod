@@ -17,6 +17,24 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+#[cfg(unix)]
+#[test]
+fn add_images_refuses_a_non_utf8_path_and_inserts_nothing() {
+    use std::os::unix::ffi::OsStrExt;
+    let conn = fresh_conn("nonutf8_images");
+    let job_id = create_job(&conn, Path::new("C:/album"), None, &serde_json::json!({})).unwrap();
+    let bad = PathBuf::from(std::ffi::OsStr::from_bytes(b"C:/album/bad\xff.jpg"));
+    let err = add_images(&conn, job_id, &[PathBuf::from("C:/album/good.jpg"), bad]).unwrap_err();
+    assert!(err.to_string().contains("not valid UTF-8"), "{err}");
+    assert!(
+        pending_images(&conn, job_id, "pending").unwrap().is_empty(),
+        "the batch is refused whole: not even the UTF-8 frame is stored lossily beside it"
+    );
+    // UTF-8 paths are unaffected.
+    add_images(&conn, job_id, &[PathBuf::from("C:/album/good.jpg")]).unwrap();
+    assert_eq!(pending_images(&conn, job_id, "pending").unwrap().len(), 1);
+}
+
 /// A path under the system temp dir that no other test or process is using.
 fn temp_db_path(label: &str) -> PathBuf {
     static COUNTER: AtomicU64 = AtomicU64::new(0);

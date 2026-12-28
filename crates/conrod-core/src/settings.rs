@@ -463,8 +463,12 @@ pub const DEFAULT_DEV_URL: &str = "http://localhost:1420";
 /// Where the Vite dev server serves the UI: `--dev-url <url>` (or
 /// `--dev-url=<url>`), then `CONROD_DEV_URL`, then [`DEFAULT_DEV_URL`].
 pub fn dev_url() -> String {
+    // `args_os`, not `args`: a non-UTF-8 argument must not panic the
+    // process here; it simply is not a `--dev-url` flag.
     dev_url_from(
-        std::env::args().skip(1),
+        std::env::args_os()
+            .skip(1)
+            .filter_map(|arg| arg.into_string().ok()),
         std::env::var("CONROD_DEV_URL").ok(),
     )
 }

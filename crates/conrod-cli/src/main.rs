@@ -51,7 +51,23 @@ all models and tools are installed"
 }
 
 fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    // `args_os`, not `args`: `std::env::args` panics on an argument that is
+    // not valid UTF-8. Conrod's paths and commands are UTF-8 text, so such
+    // an argument (a folder scanned by a non-UTF-8 name, say) is refused
+    // with a say-so and a nonzero exit, never a panic.
+    let mut args: Vec<String> = Vec::new();
+    for arg in std::env::args_os().skip(1) {
+        match arg.into_string() {
+            Ok(arg) => args.push(arg),
+            Err(arg) => {
+                eprintln!(
+                    "conrod-cli: argument is not valid UTF-8: {} - arguments must be valid UTF-8; rename the folder or file to a UTF-8 name and try again",
+                    arg.to_string_lossy()
+                );
+                std::process::exit(2);
+            }
+        }
+    }
     if args
         .first()
         .is_some_and(|a| ["jobs", "identify", "write", "scan", "command"].contains(&a.as_str()))
@@ -142,8 +158,26 @@ fn main() {
     let hub = TaskHub::new();
     let stdout = Mutex::new(std::io::stdout());
     let started = Instant::now();
-    let mut paths = conrod_engine::files(&PathBuf::from(&args[1]));
+    // Photos whose path is not valid UTF-8 cannot be represented in the
+    // JSON this lane prints or stored by the library, so they are refused
+    // per file (stderr, and a nonzero exit at the end) instead of being
+    // scanned under a lossy spelling or dropped silently.
+    let discovered = conrod_engine::discover_files(&PathBuf::from(&args[1]), true);
+    let skipped = discovered.skipped.len();
+    for path in &discovered.skipped {
+        eprintln!("{}", conrod_engine::non_utf8_path_message(path));
+    }
+    let mut paths = discovered.paths;
     paths.truncate(limit.unwrap_or(usize::MAX));
+    if paths.is_empty() && skipped > 0 {
+        eprintln!(
+            "conrod-cli cull: no photos could be scanned: {skipped} photo{} skipped (see above)",
+            if skipped == 1 { "" } else { "s" }
+        );
+        std::process::exit(1);
+    }
+    let frame_errors = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count_error = frame_errors.clone();
     let scan = conrod_engine::scan_files(
         paths,
         settings,
@@ -151,7 +185,14 @@ fn main() {
         hub.clone(),
         None,
         move |result| {
-            let Ok(f) = result else { return };
+            let f = match result {
+                Ok(f) => f,
+                Err((path, error)) => {
+                    count_error.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    eprintln!("{}: {error}", path.display());
+                    return;
+                }
+            };
             let subjects: Vec<_> = f
             .subjects
             .iter()
@@ -197,5 +238,15 @@ fn main() {
     // finished. Let it, before this process can exit under it.
     while !scan.is_finished() {
         std::thread::sleep(Duration::from_millis(50));
+    }
+    let errors = frame_errors.load(std::sync::atomic::Ordering::Relaxed);
+    if skipped > 0 || errors > 0 {
+        eprintln!(
+            "conrod-cli cull: {} photo{} skipped, {errors} photo{} could not be read (see above)",
+            skipped,
+            if skipped == 1 { "" } else { "s" },
+            if errors == 1 { "" } else { "s" },
+        );
+        std::process::exit(1);
     }
 }

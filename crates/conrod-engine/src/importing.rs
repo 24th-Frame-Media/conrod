@@ -34,7 +34,23 @@ pub fn folder_photos(d: &Desktop, a: &FolderArgs) -> Result<Value> {
     if !root.is_dir() {
         return Err("Choose a photo folder".into());
     }
-    let found = crate::files_with_recursion(&root, a.recursive);
+    let discovered = crate::discover_files(&root, a.recursive);
+    let skipped = discovered.skipped;
+    let found = discovered.paths;
+    if found.is_empty() && !skipped.is_empty() {
+        return Err(format!(
+            "No photos could be imported from that folder: {} photo{} skipped because {} path is not valid UTF-8 ({}); rename {} to a UTF-8 name and import again",
+            skipped.len(),
+            if skipped.len() == 1 { "" } else { "s" },
+            if skipped.len() == 1 { "its" } else { "their" },
+            skipped
+                .iter()
+                .map(|path| path.display().to_string())
+                .collect::<Vec<_>>()
+                .join(", "),
+            if skipped.len() == 1 { "it" } else { "them" },
+        ));
+    }
     let db = lock(&d.reader);
     let plan = plan_import(&db, &root, &found)?;
     let album: Option<String> = plan
@@ -59,13 +75,20 @@ pub fn folder_photos(d: &Desktop, a: &FolderArgs) -> Result<Value> {
         .into_iter()
         .map(|(path, photos)| json!({ "path": path, "photos": photos }))
         .collect();
-    Ok(json!({
+    let mut reply = json!({
         "root": root.to_string_lossy(),
         "photos": found.len(),
         "fresh": plan.fresh.len(),
         "album": album,
         "folders": folders,
-    }))
+    });
+    if !skipped.is_empty() {
+        reply["skippedNonUtf8"] = json!(skipped
+            .iter()
+            .map(|path| path.to_string_lossy().into_owned())
+            .collect::<Vec<_>>());
+    }
+    Ok(reply)
 }
 
 /// Folders with photos in them that stand beside an album's and are none

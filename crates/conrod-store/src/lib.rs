@@ -869,6 +869,21 @@ pub fn list_jobs(conn: &Connection) -> Result<Vec<JobSummary>> {
 // --- images ------------------------------------------------------------------
 
 pub fn add_images(conn: &Connection, job_id: i64, paths: &[PathBuf]) -> Result<()> {
+    // Paths are stored as UTF-8 text: a non-UTF-8 path stored lossily
+    // names a different file that does not exist, and every later read by
+    // that spelling would silently miss. Refuse the whole batch (nothing
+    // is inserted) instead of storing a spelling nobody can open.
+    if let Some(bad) = paths.iter().find(|path| path.to_str().is_none()) {
+        return Err(rusqlite::Error::ToSqlConversionFailure(Box::new(
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!(
+                    "{}: path is not valid UTF-8 and cannot be stored exactly; rename it to a UTF-8 name",
+                    bad.display()
+                ),
+            ),
+        )));
+    }
     in_transaction(conn, |conn| {
         let mut stmt = conn.prepare("INSERT OR IGNORE INTO images (job_id, path) VALUES (?,?)")?;
         for p in paths {

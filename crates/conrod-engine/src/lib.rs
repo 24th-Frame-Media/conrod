@@ -152,9 +152,59 @@ pub const EXTENSIONS: [&str; 4] = ["cr3", "cr2", "jpg", "jpeg"];
 /// Long edge of the thumbnail handed to the UI with each frame.
 pub const THUMB_EDGE: usize = 420;
 
-/// Every frame under `root`, sorted.
+/// Every frame under `root`, sorted. Prefer [`discover_files`] when the
+/// paths will be stored: this raw listing also returns paths that cannot
+/// be stored exactly (see [`storable_path`]).
 pub fn files(root: &Path) -> Vec<PathBuf> {
     files_with_recursion(root, true)
+}
+
+/// Whether `path` can be stored exactly. The library keeps paths as UTF-8
+/// text (`images.path`, `jobs.root`, the JSON sent to the window), so a
+/// path whose bytes are not UTF-8 would be stored under a lossy spelling
+/// naming a different, nonexistent file: every later read by that spelling
+/// (EXIF headers, embedded and sidecar ratings, thumbnails, rights writes)
+/// would silently miss while the frame was still marked done. Such files
+/// are refused at the import boundary instead of being stored lossily.
+pub fn storable_path(path: &Path) -> bool {
+    path.to_str().is_some()
+}
+
+/// The honest sentence for a refused non-UTF-8 path, naming it as shown
+/// lossily and saying what was not read and how to fix it.
+pub fn non_utf8_path_message(path: &Path) -> String {
+    format!(
+        "{}: path is not valid UTF-8 (shown lossily); Conrod stores paths as UTF-8 text, so this file was not imported and any rating in it or its .xmp sidecar was not read. Rename it to a UTF-8 name and import again",
+        path.display()
+    )
+}
+
+/// Split paths into the ones that can be stored exactly and the ones that
+/// cannot (see [`storable_path`]), preserving order.
+pub fn partition_storable_paths(paths: Vec<PathBuf>) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    let mut keep = Vec::new();
+    let mut skipped = Vec::new();
+    for path in paths {
+        if storable_path(&path) {
+            keep.push(path);
+        } else {
+            skipped.push(path);
+        }
+    }
+    (keep, skipped)
+}
+
+/// The photos under `root`, split by whether the library can store them
+/// exactly: `paths` import normally, `skipped` are refused with
+/// [`non_utf8_path_message`] by the caller, never silently dropped.
+pub struct DiscoveredFiles {
+    pub paths: Vec<PathBuf>,
+    pub skipped: Vec<PathBuf>,
+}
+
+pub fn discover_files(root: &Path, recursive: bool) -> DiscoveredFiles {
+    let (paths, skipped) = partition_storable_paths(files_with_recursion(root, recursive));
+    DiscoveredFiles { paths, skipped }
 }
 
 /// Whether the cull reads files of this name.
@@ -1480,6 +1530,20 @@ pub(crate) fn scan_files_with_setup(
         if flag.load(Ordering::Relaxed) {
             return;
         }
+        // Paths that cannot be stored exactly never enter the lanes. The
+        // lanes read by `PathBuf`, but everything after them (seeding,
+        // persisting, review) looks the file up by its stored UTF-8
+        // spelling, so a lossy one would mark the frame done while its
+        // header and ratings read nothing. Report each as its own error.
+        let (paths, skipped) = partition_storable_paths(paths);
+        for path in &skipped {
+            let message = non_utf8_path_message(path);
+            hub.note(message.clone());
+            on_frame(Err((path.clone(), message)));
+        }
+        if paths.is_empty() {
+            return;
+        }
         // The photos' drive, looked at once: a hard drive or a network share
         // is read one file at a time (conrod_io::drive), and the scan screen
         // says so. Every read under the folder, the header pass's included,
@@ -2076,6 +2140,72 @@ mod tests {
             .collect();
         std::fs::remove_dir_all(&root).unwrap();
         assert_eq!(found, ["a.jpg", "b/deep/n.JPEG", "b/m.cr2", "z.CR3"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn discovery_keeps_utf8_frames_and_reports_non_utf8_ones_instead_of_their_lossy_spelling() {
+        use std::os::unix::ffi::OsStrExt;
+        let root =
+            std::env::temp_dir().join(format!("conrod-files-nonutf8-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("good.jpg"), b"x").unwrap();
+        // A JPEG name whose stem bytes are not UTF-8, as a card or another
+        // OS can write it; the .jpg extension itself is plain ASCII.
+        let bad_name = std::ffi::OsStr::from_bytes(b"bad\xffname.jpg");
+        let bad = root.join(bad_name);
+        std::fs::write(&bad, b"x").unwrap();
+        let found = discover_files(&root, true);
+        assert_eq!(
+            found.paths,
+            vec![root.join("good.jpg")],
+            "UTF-8 files are unaffected"
+        );
+        assert_eq!(found.skipped, vec![bad.clone()]);
+        let message = non_utf8_path_message(&bad);
+        assert!(message.contains("not valid UTF-8"), "{message}");
+        assert!(message.contains("not imported"), "{message}");
+        assert!(message.contains("was not read"), "{message}");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_scan_of_only_non_utf8_paths_reports_each_as_an_error_and_no_frame() {
+        use std::os::unix::ffi::OsStrExt;
+        let bad = PathBuf::from(std::ffi::OsStr::from_bytes(b"/nonexistent/bad\xff.jpg"));
+        let seen: Arc<Mutex<Vec<ScanResult>>> = Arc::new(Mutex::new(Vec::new()));
+        let collect = seen.clone();
+        let scan = scan_files(
+            vec![bad.clone()],
+            Settings::default(),
+            ScanProfile::Motorsport,
+            TaskHub::new(),
+            None,
+            move |result| lock(&collect).push(result),
+        );
+        for _ in 0..400 {
+            if scan.is_finished() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        assert!(
+            scan.is_finished(),
+            "an all-refused scan finishes promptly, without loading a detector"
+        );
+        let seen = lock(&seen);
+        assert_eq!(seen.len(), 1, "one honest per-file error: {seen:?}");
+        match &seen[0] {
+            Err((path, message)) => {
+                assert_eq!(path, &bad);
+                assert!(message.contains("not valid UTF-8"), "{message}");
+            }
+            Ok(frame) => {
+                panic!("a non-UTF-8 path must not come back as a scanned frame: {frame:?}")
+            }
+        }
     }
 
     #[test]

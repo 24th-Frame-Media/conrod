@@ -265,6 +265,12 @@ fn path_key(path: &str) -> String {
 }
 
 pub(crate) fn plan_import(db: &Connection, root: &Path, paths: &[PathBuf]) -> Result<ImportPlan> {
+    // Defence in depth behind the discovery partition: a non-UTF-8 path
+    // keys and stores lossily, so refuse it here too rather than plan an
+    // import of a spelling that names no file.
+    if let Some(bad) = paths.iter().find(|path| !crate::storable_path(path)) {
+        return Err(crate::non_utf8_path_message(bad));
+    }
     let album: Option<i64> = db
         .query_row(
             "SELECT id FROM jobs WHERE root=?1 COLLATE NOCASE ORDER BY id LIMIT 1",
@@ -2163,6 +2169,9 @@ impl Desktop {
             added: usize,
             settings: Settings,
             early: Option<Value>,
+            /// Photos found but refused because their path is not valid
+            /// UTF-8: reported to the caller, never stored lossily.
+            skipped: Vec<PathBuf>,
         }
         let prepared: Result<PreparedScan> = (|| {
             let mut settings = base_settings;
@@ -2198,10 +2207,13 @@ impl Desktop {
                     added: 0,
                     settings,
                     early: None,
+                    skipped: Vec::new(),
                 })
             } else {
                 let root = validated_root.expect("validated above");
-                let mut found = crate::files_with_recursion(&root, a.recursive);
+                let discovered = crate::discover_files(&root, a.recursive);
+                let skipped = discovered.skipped;
+                let mut found = discovered.paths;
                 if !a.leave_out.is_empty() {
                     let out: std::collections::HashSet<&str> =
                         a.leave_out.iter().map(String::as_str).collect();
@@ -2210,6 +2222,20 @@ impl Desktop {
                     });
                 }
                 if found.is_empty() {
+                    if !skipped.is_empty() {
+                        return Err(format!(
+                            "No photos could be imported from that folder: {} photo{} skipped because {} path is not valid UTF-8 ({}); rename {} to a UTF-8 name and import again",
+                            skipped.len(),
+                            if skipped.len() == 1 { "" } else { "s" },
+                            if skipped.len() == 1 { "its" } else { "their" },
+                            skipped
+                                .iter()
+                                .map(|path| path.display().to_string())
+                                .collect::<Vec<_>>()
+                                .join(", "),
+                            if skipped.len() == 1 { "it" } else { "them" },
+                        ));
+                    }
                     return Err("No CR2, CR3 or JPEG photos found in that folder".into());
                 }
                 // Import planning and writes must see the same database state.
@@ -2239,6 +2265,7 @@ impl Desktop {
                                 "existing": true,
                                 "scanning": false,
                             })),
+                            skipped,
                         });
                     }
                     conrod_store::add_images(&tx, job, &plan.fresh).map_err(err)?;
@@ -2268,6 +2295,7 @@ impl Desktop {
                         added,
                         settings,
                         early: None,
+                        skipped,
                     })
                 } else if plan.fresh.is_empty() {
                     // Every frame is already in another album. Nothing is created:
@@ -2297,6 +2325,7 @@ impl Desktop {
                             "existing": true,
                             "scanning": false,
                         })),
+                        skipped,
                     })
                 } else {
                     // The sheet's choices belong to the album being created, not to the
@@ -2417,6 +2446,7 @@ impl Desktop {
                         added,
                         settings,
                         early: None,
+                        skipped,
                     })
                 }
             }
@@ -2432,6 +2462,7 @@ impl Desktop {
             added,
             settings,
             early,
+            skipped,
         } = match prepared {
             Ok(p) => p,
             Err(e) => {
@@ -2439,12 +2470,50 @@ impl Desktop {
                 return Err(e);
             }
         };
+        // Refused photos are said out loud -- in the reply, the task's
+        // detail and the activity log -- never dropped silently, and
+        // never stored under a lossy spelling and marked done.
+        let skipped_warnings: Vec<String> = skipped
+            .iter()
+            .map(|p| crate::non_utf8_path_message(p))
+            .collect();
+        if !skipped_warnings.is_empty() {
+            for warning in &skipped_warnings {
+                self.hub.note(warning.clone());
+            }
+            let prior = self
+                .hub
+                .snapshot()
+                .iter()
+                .find(|t| t.id == task.id())
+                .map_or_else(String::new, |t| t.detail.clone());
+            let detail = skipped_warnings.join("\n");
+            task.detail(if prior.is_empty() {
+                detail
+            } else {
+                format!("{prior}\n{detail}")
+            });
+        }
+        let with_skipped = |mut reply: Value| -> Value {
+            if !skipped.is_empty() {
+                if let Some(object) = reply.as_object_mut() {
+                    object.insert(
+                        "skippedNonUtf8".into(),
+                        json!(skipped
+                            .iter()
+                            .map(|path| path.to_string_lossy().into_owned())
+                            .collect::<Vec<_>>()),
+                    );
+                }
+            }
+            reply
+        };
         // The album's own auto-apply choice, not the global default: the
         // import sheet's tick must actually stop the write pass.
         let auto_apply = settings.auto_apply;
         if let Some(reply) = early {
             task.finish();
-            return Ok(reply);
+            return Ok(with_skipped(reply));
         }
         if stage == ScanStage::Index {
             if let Err(e) = lock(&self.db)
@@ -2455,9 +2524,9 @@ impl Desktop {
                 return Err(e);
             }
             task.finish();
-            return Ok(
+            return Ok(with_skipped(
                 json!({"jobId": job, "duplicates": duplicates, "added": added, "existing": existing, "scanning": false}),
-            );
+            ));
         }
         // Cancel any thumbnail backfill on this album (scanning writes thumbnails
         // itself), and refuse if a real album operation (Identify, Rerun, Write)
@@ -2504,7 +2573,7 @@ impl Desktop {
             drop(active);
             task.finish();
             let position = self.enqueue(job)?;
-            return Ok(json!({
+            return Ok(with_skipped(json!({
                 "jobId": job,
                 "duplicates": duplicates,
                 "added": added,
@@ -2512,7 +2581,7 @@ impl Desktop {
                 "scanning": false,
                 "queued": true,
                 "queuePosition": position,
-            }));
+            })));
         }
         if let Err(e) = lock(&self.db)
             .execute("UPDATE jobs SET status='scanning' WHERE id=?", [job])
@@ -2919,9 +2988,9 @@ impl Desktop {
                 });
             }
         });
-        Ok(
+        Ok(with_skipped(
             json!({"jobId": job, "duplicates": duplicates, "added": added, "existing": existing, "scanning": true}),
-        )
+        ))
     }
 
     /// The shoot's own numbers, for the statistics card in the settings sheet:
@@ -4517,6 +4586,131 @@ mod tests {
         ] {
             assert!(desktop.dispatch("scan", args).is_err());
         }
+        drop(desktop);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_non_utf8_photo_is_refused_openly_not_stored_lossily_and_marked_done() {
+        use std::os::unix::ffi::OsStrExt;
+        let root = std::env::temp_dir().join(format!(
+            "conrod-nonutf8-scan-{}-{}",
+            std::process::id(),
+            now()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let desktop = Desktop::open(root.clone()).unwrap();
+        let shots = root.join("shots");
+        std::fs::create_dir_all(&shots).unwrap();
+        // A valid UTF-8 frame beside a JPEG whose name bytes are not UTF-8,
+        // with a sidecar rating beside it: the refusal must not read that
+        // rating under a lossy spelling and call the frame done.
+        std::fs::write(shots.join("good.jpg"), b"x").unwrap();
+        let bad = shots.join(std::ffi::OsStr::from_bytes(b"bad\xff.jpg"));
+        std::fs::write(&bad, b"x").unwrap();
+        std::fs::write(
+            shots.join(std::ffi::OsStr::from_bytes(b"bad\xff.xmp")),
+            br#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:Rating="2"/></rdf:RDF></x:xmpmeta>"#,
+        )
+        .unwrap();
+
+        let out = desktop
+            .dispatch("scan", json!({"root": shots, "stage": "index"}))
+            .unwrap();
+        assert_eq!(out["added"], 1, "the UTF-8 frame imports as before: {out}");
+        let skipped = out["skippedNonUtf8"]
+            .as_array()
+            .expect("the refusal is reported");
+        assert_eq!(skipped.len(), 1, "{out}");
+        assert!(
+            skipped[0].as_str().unwrap().contains('\u{fffd}'),
+            "the skipped name is shown lossily, as a warning only: {skipped:?}"
+        );
+        assert!(
+            desktop
+                .hub
+                .log()
+                .iter()
+                .any(|line| line.contains("not valid UTF-8")),
+            "the activity log says why: {:?}",
+            desktop.hub.log()
+        );
+        assert!(
+            desktop
+                .hub
+                .snapshot()
+                .iter()
+                .any(|t| t.detail.contains("not valid UTF-8")),
+            "the indexing task carries the warning a headless run prints"
+        );
+
+        // Stored exactly once, under its true name, and not done; no row
+        // exists under the lossy spelling at all.
+        let canonical = dunce::canonicalize(&shots).unwrap();
+        let db = lock(&desktop.db);
+        let mut stmt = db
+            .prepare("SELECT path,status FROM images ORDER BY id")
+            .unwrap();
+        let rows: Vec<(String, String)> = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .unwrap();
+        drop(stmt);
+        assert_eq!(
+            rows.len(),
+            1,
+            "no lossy row for the refused frame: {rows:?}"
+        );
+        assert_eq!(rows[0].0, canonical.join("good.jpg").to_string_lossy());
+        assert_ne!(
+            rows[0].1, "done",
+            "an index-only import is not done, either"
+        );
+        assert!(
+            !rows.iter().any(|(path, _)| path.contains('\u{fffd}')),
+            "no stored path carries the replacement character: {rows:?}"
+        );
+        let jobs: i64 = db
+            .query_row("SELECT count(*) FROM jobs", [], |r| r.get(0))
+            .unwrap();
+        drop(db);
+
+        // The folder listing says the same, and counts only the importable.
+        let listed = desktop
+            .dispatch("folder_photos", json!({"root": shots}))
+            .unwrap();
+        assert_eq!(listed["photos"], 1, "{listed}");
+        assert_eq!(
+            listed["skippedNonUtf8"].as_array().unwrap().len(),
+            1,
+            "{listed}"
+        );
+
+        // A folder with only a non-UTF-8 photo is refused outright: a
+        // clear error, no album, no rows.
+        let lonely = root.join("lonely");
+        std::fs::create_dir_all(&lonely).unwrap();
+        std::fs::write(
+            lonely.join(std::ffi::OsStr::from_bytes(b"only\xfe.jpg")),
+            b"x",
+        )
+        .unwrap();
+        let err = desktop
+            .dispatch("scan", json!({"root": lonely, "stage": "index"}))
+            .unwrap_err();
+        assert!(err.contains("not valid UTF-8"), "{err}");
+        let db = lock(&desktop.db);
+        let after: i64 = db
+            .query_row("SELECT count(*) FROM jobs", [], |r| r.get(0))
+            .unwrap();
+        let images: i64 = db
+            .query_row("SELECT count(*) FROM images", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!((after, images), (jobs, 1), "the refusal created nothing");
+        drop(db);
         drop(desktop);
         std::fs::remove_dir_all(root).unwrap();
     }
