@@ -12,9 +12,11 @@ use conrod_core::settings::Settings;
 use conrod_core::tasks::TaskHub;
 use conrod_io::assets::{self, Asset};
 use serde_json::{json, Value};
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::time::Duration;
 
 pub const SCAN: &[&str] = &[models::DETECTOR];
 /// Extras a run is better with but works without: failing to install them is
@@ -54,7 +56,7 @@ fn pack_files_all(pack: &VisionPack) -> Vec<&'static str> {
     if let Some(model) = SizedModel::for_best_weights(pack.weights) {
         files.extend(model.variants().iter().flat_map(|variant| variant.files()));
     }
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = HashSet::new();
     files.retain(|file| seen.insert(*file));
     files
 }
@@ -509,8 +511,58 @@ pub(crate) fn model_count(assets: &[&Asset]) -> usize {
     assets
         .iter()
         .map(|asset| name_of(asset.id()))
-        .collect::<std::collections::HashSet<_>>()
+        .collect::<HashSet<_>>()
         .len()
+}
+
+/// The files being fetched right now, by where they land, and the bell rung
+/// when one run is through with its own.
+fn fetching() -> &'static (Mutex<HashSet<PathBuf>>, Condvar) {
+    static FETCHING: OnceLock<(Mutex<HashSet<PathBuf>>, Condvar)> = OnceLock::new();
+    FETCHING.get_or_init(Default::default)
+}
+
+/// The right to fetch some files, held by one run at a time. Letting go of it,
+/// however the run ends, lets the next one in.
+pub(crate) struct Claim(Vec<PathBuf>);
+
+impl Drop for Claim {
+    fn drop(&mut self) {
+        let (files, bell) = fetching();
+        let mut files = lock(files);
+        for file in &self.0 {
+            files.remove(file);
+        }
+        bell.notify_all();
+    }
+}
+
+/// Wait until no other run fetches any of `assets`, then claim them all. A scan
+/// started while the launch download runs waits here instead of writing the
+/// same part file beside it. Afterwards the caller looks at the disk again: the
+/// other run left the files there, or it stopped or failed and they are this
+/// run's to fetch. `stop` ends the wait.
+pub(crate) fn claim(assets: &[&Asset], stop: &AtomicBool) -> Result<Claim, String> {
+    let wanted: Vec<PathBuf> = assets
+        .iter()
+        .map(|asset| asset.folder().join(&asset.name))
+        .collect();
+    let (files, bell) = fetching();
+    let mut files = lock(files);
+    loop {
+        if stop.load(Ordering::Relaxed) {
+            return Err("stopped".into());
+        }
+        if !wanted.iter().any(|file| files.contains(file)) {
+            files.extend(wanted.iter().cloned());
+            return Ok(Claim(wanted));
+        }
+        // Stop is a plain flag that rings no bell, so look at it now and then.
+        files = bell
+            .wait_timeout(files, Duration::from_millis(100))
+            .unwrap_or_else(|e| e.into_inner())
+            .0;
+    }
 }
 
 /// Install `ids` and report every byte against one row id (a pack job), or
@@ -541,6 +593,19 @@ fn ensure_rows(
                 wanted.push(asset);
             }
         }
+        if wanted.is_empty() {
+            continue;
+        }
+        // One run at a time for a model's files. A run that waited starts no
+        // task of its own unless something is still missing.
+        let _claim = claim(&wanted, stop)?;
+        wanted.retain(|asset| {
+            let here = present(asset);
+            if here {
+                offset = offset.saturating_add(asset.size);
+            }
+            !here
+        });
         let Some(first) = wanted.first() else {
             continue;
         };
@@ -561,19 +626,15 @@ fn ensure_rows(
                     None => progress_note(&row_id, done, all),
                 }
             };
-            // Another run may have fetched it while the first file came down.
-            let installed = if present(asset) {
-                Ok(())
-            } else {
-                assets::install(asset, &asset.folder(), stop, &mut report)
-                    // The update check compares against this verified hash.
-                    .map(|_| crate::updates::record_install(asset))
-            };
-            if let Err(e) = installed {
-                if !OPTIONAL.contains(&asset.id()) {
-                    failures.push(e.clone());
+            match assets::install(asset, &asset.folder(), stop, &mut report) {
+                // The update check compares against this verified hash.
+                Ok(_) => crate::updates::record_install(asset),
+                Err(e) => {
+                    if !OPTIONAL.contains(&asset.id()) {
+                        failures.push(e.clone());
+                    }
+                    failed.push(e);
                 }
-                failed.push(e);
             }
             before = before.saturating_add(asset.size);
             left -= 1;
@@ -710,7 +771,7 @@ fn expand_ids(ids: Vec<String>) -> (Vec<String>, Option<String>) {
         files.push(models::DECIDER_RUNTIME.to_string());
     }
     // One install per file: a pack id and a file id can name the same asset.
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = HashSet::new();
     files.retain(|id| seen.insert(id.clone()));
     (files, row)
 }
@@ -1135,6 +1196,178 @@ mod tests {
         let p = install_progress().expect("progress for what was missing");
         assert_eq!((&p["done"], &p["total"]), (&json!(30_000), &json!(30_000)));
         progress_done();
+    }
+
+    /// A server that sends half of its first reply and holds the rest until the
+    /// returned sender speaks. The nth request gets the nth reply, each on its
+    /// own connection, and the counter says how many came.
+    fn serve_held(
+        replies: Vec<Vec<u8>>,
+    ) -> (
+        String,
+        std::sync::mpsc::Sender<()>,
+        Arc<std::sync::atomic::AtomicUsize>,
+    ) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let (go, held) = std::sync::mpsc::channel();
+        let count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let seen = count.clone();
+        std::thread::spawn(move || {
+            let mut held = Some(held);
+            for body in replies {
+                let (mut stream, _) = listener.accept().unwrap();
+                seen.fetch_add(1, Ordering::SeqCst);
+                let held = held.take();
+                std::thread::spawn(move || {
+                    let mut request = [0u8; 2048];
+                    let _ = stream.read(&mut request);
+                    let head = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    let (first, rest) = body.split_at(body.len() / 2);
+                    let _ = stream.write_all(head.as_bytes());
+                    let _ = stream.write_all(first);
+                    let _ = stream.flush();
+                    if let Some(held) = held {
+                        let _ = held.recv();
+                    }
+                    let _ = stream.write_all(rest);
+                });
+            }
+        });
+        (base, go, count)
+    }
+
+    /// The launch download and a scan, both after the same pair of files.
+    struct Overlap {
+        home: Home,
+        manifest: Arc<Vec<Asset>>,
+        hub: TaskHub,
+        go: std::sync::mpsc::Sender<()>,
+        requests: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    type Run = std::thread::JoinHandle<Result<(), String>>;
+
+    impl Overlap {
+        fn new(tag: &str, replies: Vec<Vec<u8>>, detector: &[u8], reader: &[u8]) -> Overlap {
+            let home = Home::new(tag);
+            let (base, go, requests) = serve_held(replies);
+            home.mirror(&base);
+            Overlap {
+                home,
+                manifest: Arc::new(roundel_pair(detector, reader)),
+                hub: TaskHub::new(),
+                go,
+                requests,
+            }
+        }
+        fn run(&self) -> (Run, Arc<AtomicBool>) {
+            let stop = Arc::new(AtomicBool::new(false));
+            let (hub, flag) = (self.hub.clone(), stop.clone());
+            let manifest = self.manifest.clone();
+            let run =
+                std::thread::spawn(move || ensure_from(&hub, &flag, ROUNDEL, manifest.as_slice()));
+            (run, stop)
+        }
+        /// The launch run, held half way through the first file, and a scan's
+        /// run that has had time to get in its way.
+        fn both(&self) -> ((Run, Arc<AtomicBool>), (Run, Arc<AtomicBool>)) {
+            let launch = self.run();
+            let begun = std::time::Instant::now();
+            while !self.hub.snapshot().iter().any(|task| task.done > 0) {
+                assert!(begun.elapsed() < Duration::from_secs(20), "no download");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let scan = self.run();
+            std::thread::sleep(Duration::from_millis(250));
+            assert!(!scan.0.is_finished(), "the scan waits for the files");
+            assert_eq!(self.asked(), 1, "the scan fetched a file twice");
+            (launch, scan)
+        }
+        fn asked(&self) -> usize {
+            self.requests.load(Ordering::SeqCst)
+        }
+        /// Both files are whole and nothing is left half written.
+        fn assert_installed(&self, detector: &[u8], reader: &[u8]) {
+            let dir = self.home.dir.join("models");
+            for (id, body) in [
+                (models::NUMBER_DETECTOR, detector),
+                (models::NUMBER_READER, reader),
+            ] {
+                assert_eq!(std::fs::read(dir.join(id)).unwrap(), body, "{id}");
+                assert!(!dir.join(format!("{id}.part")).exists(), "{id}");
+            }
+            assert!(lock(&fetching().0).is_empty(), "a claim was left behind");
+            progress_done();
+        }
+    }
+
+    #[test]
+    fn a_scan_started_during_the_launch_download_waits_for_it() {
+        let _guard = HOME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let (det, rec) = (vec![3u8; 10_000], vec![4u8; 30_000]);
+        // Enough replies for the scan to fetch both again, if it tried.
+        let replies = [&det, &rec, &det, &rec].map(|body| body.to_vec()).to_vec();
+        let both = Overlap::new("overlap", replies, &det, &rec);
+        let ((launch, _), (scan, _)) = both.both();
+        both.go.send(()).unwrap();
+        launch.join().unwrap().unwrap();
+        scan.join().unwrap().unwrap();
+        assert_eq!(both.asked(), 2, "each file is fetched once");
+        let tasks = both.hub.snapshot();
+        assert_eq!(tasks.len(), 1, "one download on show: {tasks:?}");
+        both.assert_installed(&det, &rec);
+    }
+
+    #[test]
+    fn a_scan_fetches_the_files_itself_when_the_launch_download_is_stopped() {
+        let _guard = HOME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let (det, rec) = (vec![3u8; 10_000], vec![4u8; 30_000]);
+        let replies = [&det, &det, &rec].map(|body| body.to_vec()).to_vec();
+        let both = Overlap::new("overlap-stop", replies, &det, &rec);
+        let ((launch, stop), (scan, _)) = both.both();
+        stop.store(true, Ordering::Relaxed);
+        both.go.send(()).unwrap();
+        assert_eq!(launch.join().unwrap().unwrap_err(), "stopped");
+        scan.join().unwrap().unwrap();
+        both.assert_installed(&det, &rec);
+    }
+
+    #[test]
+    fn a_scan_fetches_the_files_itself_when_the_launch_download_fails() {
+        let _guard = HOME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let (det, rec) = (vec![3u8; 10_000], vec![4u8; 30_000]);
+        // The launch run gets a damaged detector, then a good reader.
+        let replies = [&vec![9u8; 10_000], &rec, &det]
+            .map(|body| body.to_vec())
+            .to_vec();
+        let both = Overlap::new("overlap-fail", replies, &det, &rec);
+        let ((launch, _), (scan, _)) = both.both();
+        both.go.send(()).unwrap();
+        let error = launch.join().unwrap().unwrap_err();
+        assert!(error.contains("does not match"), "{error}");
+        scan.join().unwrap().unwrap();
+        assert_eq!(both.asked(), 3, "only the damaged file is fetched again");
+        both.assert_installed(&det, &rec);
+    }
+
+    #[test]
+    fn a_waiting_scan_can_be_stopped_and_the_launch_download_goes_on() {
+        let _guard = HOME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let (det, rec) = (vec![3u8; 10_000], vec![4u8; 30_000]);
+        let replies = [&det, &rec].map(|body| body.to_vec()).to_vec();
+        let both = Overlap::new("overlap-leave", replies, &det, &rec);
+        let ((launch, _), (scan, stop)) = both.both();
+        // The launch download is still held: the scan ends without it.
+        stop.store(true, Ordering::Relaxed);
+        assert_eq!(scan.join().unwrap().unwrap_err(), "stopped");
+        assert!(!launch.is_finished());
+        both.go.send(()).unwrap();
+        launch.join().unwrap().unwrap();
+        both.assert_installed(&det, &rec);
     }
 
     #[test]

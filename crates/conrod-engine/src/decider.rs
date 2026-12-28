@@ -873,6 +873,13 @@ impl Service {
         crate::setup::progress_begin("decider", total);
         let mut before = 0u64;
         for asset in todo {
+            // The runtime is the vision model's too: a run already fetching it
+            // is waited for, not raced.
+            let _claim = crate::setup::claim(&[asset], stop)?;
+            if crate::setup::present(asset) {
+                before += asset.size;
+                continue;
+            }
             let task = hub.start(format!("Installing decision model: {}", asset.name), 100);
             let size = asset.size;
             let mut report = |done: u64, all: u64| {
