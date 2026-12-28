@@ -4,7 +4,7 @@
 
 <div align="center">
   <h1><b>Conrod</b></h1>
-  <p><i>Conrod scans Canon RAW (CR3, CR2) and JPEG folders to find vehicles and people, cull frames, and write keywords to XMP sidecars.</i></p>
+  <p><i>Conrod scans RAW and JPEG folders to find vehicles and people, cull frames, and write keywords to XMP sidecars.</i></p>
 </div>
 
 <h6 align="center">
@@ -89,11 +89,11 @@ Step-by-step guides live in the [wiki](docs/wiki/Home.md). Each feature links to
 Start several albums; one scans at a time and the rest wait their turn. **Remove from queue** takes a waiting album out again, and the running one can be paused, resumed and stopped.
 
 ### [How culling works](docs/wiki/How-culling-works.md)
-- **Non-destructive**: Canon RAW files stay as they are, unless you choose to embed; metadata is written to `.xmp` sidecars for Greycard, Lightroom, Photo Mechanic, Bridge, and Capture One. JPEGs update in place.
+- **Non-destructive**: RAW files stay as they are, unless you choose to embed, which only ever writes into Canon ones; metadata is written to `.xmp` sidecars for Greycard, Lightroom, Photo Mechanic, Bridge, and Capture One. JPEGs update in place.
 - **Sharpness scoring**: subject-level focus scoring distinguishes a soft frame from a sharp car against a streaked pan. Composition, moments, and burst suggestions never demote a sharp frame.
-- **AF-aware subject**: in Canon RAW files, the car under the camera's autofocus area is the main subject; other cars in the frame are background and are dimmed in Review. Without usable AF data, the sharpest car is the subject.
+- **AF-aware subject**: the car under the camera's autofocus area is the main subject, on [the cameras whose focus point Conrod reads](docs/af-support.md); other cars in the frame are background and are dimmed in Review. Without usable AF data, the sharpest car is the subject.
 - **Bursts and moments**: per-camera time bursts, optional look-alike merging, and a suggested keeper per stack. Moments (tyre smoke, an overtake, the top of a jump) affect ranking only within a sharpness band.
-- **Formats**: Canon RAW (`.cr3`, `.cr2`) and JPEG (`.jpg`, `.jpeg`). Other RAW types are not read yet.
+- **Formats**: Canon (`.cr3`, `.cr2`), Nikon (`.nef`), Sony (`.arw`), Fujifilm (`.raf`), Olympus and OM System (`.orf`), Panasonic (`.rw2`), Leica (`.rwl`), Pentax (`.pef`) and Samsung (`.srw`) RAW, and JPEG (`.jpg`, `.jpeg`). [Which cameras were tested](docs/raw-support.md). DNG is not read yet.
 
 ### [Identify](docs/wiki/Identify.md)
 Race numbers, plates, make/model/colour/team, sponsor livery, and names. Works with local Ollama, OpenRouter, or OpenCode Go, and still reads plates and numbers with the vision model off. Beta 2 adds Roundel (race numbers) as the race-number reader. PP-OCR (older) stays as a choice in Settings. **Entry List Matching**: drop in an event entry CSV (`number,driver,team,...`) so keywords carry the right driver and team (see [`samples/entries-example.csv`](samples/entries-example.csv)). With an entry list, a confident listed number can fill car, team and drivers from the list without asking the vision model.

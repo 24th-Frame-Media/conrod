@@ -148,7 +148,8 @@ pub mod vram_fit;
 pub mod watching;
 pub mod worklog;
 
-pub const EXTENSIONS: [&str; 4] = ["cr3", "cr2", "jpg", "jpeg"];
+/// The file types a scan reads.
+pub use conrod_io::raw::EXTENSIONS;
 /// Long edge of the thumbnail handed to the UI with each frame.
 pub const THUMB_EDGE: usize = 420;
 
@@ -208,11 +209,7 @@ pub fn discover_files(root: &Path, recursive: bool) -> DiscoveredFiles {
 }
 
 /// Whether the cull reads files of this name.
-pub(crate) fn is_photo(path: &Path) -> bool {
-    path.extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
-}
+pub(crate) use conrod_io::raw::is_photo;
 
 pub fn files_with_recursion(root: &Path, recursive: bool) -> Vec<PathBuf> {
     fn walk(
@@ -2126,6 +2123,9 @@ mod tests {
             "b/m.cr2",
             "b/deep/n.JPEG",
             "b/notes.txt",
+            "b/o.NEF",
+            "b/p.arw",
+            "b/q.dng",
         ] {
             std::fs::write(root.join(name), b"").unwrap();
         }
@@ -2139,7 +2139,17 @@ mod tests {
             })
             .collect();
         std::fs::remove_dir_all(&root).unwrap();
-        assert_eq!(found, ["a.jpg", "b/deep/n.JPEG", "b/m.cr2", "z.CR3"]);
+        assert_eq!(
+            found,
+            [
+                "a.jpg",
+                "b/deep/n.JPEG",
+                "b/m.cr2",
+                "b/o.NEF",
+                "b/p.arw",
+                "z.CR3"
+            ]
+        );
     }
 
     #[cfg(unix)]

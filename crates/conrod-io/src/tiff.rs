@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 
+pub const MAKE: u16 = 0x010F;
 pub const MODEL: u16 = 0x0110;
 pub const ORIENTATION: u16 = 0x0112;
 pub const RATING: u16 = 0x4746;
@@ -78,7 +79,25 @@ impl Value {
     }
 }
 
+/// A run of bytes longer than this is a blob, not a value to decode.
+const BLOB: usize = 4096;
+
+/// One entry of an IFD, as far as its table goes: its value may lie outside
+/// the buffer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Entry {
+    pub tag: u16,
+    pub kind: u16,
+    /// Where the entry's own four-byte value field sits.
+    pub field: usize,
+    /// Where its value's bytes sit: the field itself, or where it points.
+    pub at: usize,
+    /// How many bytes the value has.
+    pub len: usize,
+}
+
 /// A TIFF structure held in memory: `buf` starts at the byte-order mark.
+#[derive(Clone, Copy)]
 pub struct Tiff<'a> {
     buf: &'a [u8],
     little: bool,
@@ -92,6 +111,12 @@ impl<'a> Tiff<'a> {
             _ => return None,
         };
         Some(Tiff { buf, little })
+    }
+
+    /// A little-endian structure without a header of its own, for a makernote
+    /// whose offsets count from its start.
+    pub fn little(buf: &'a [u8]) -> Tiff<'a> {
+        Tiff { buf, little: true }
     }
 
     /// `len` bytes at `at`, or `None` if they are not all in the buffer.
@@ -160,6 +185,85 @@ impl<'a> Tiff<'a> {
         None
     }
 
+    /// Every entry of the IFD at `ifd`, of any type this reader knows the width
+    /// of, wherever its value is.
+    pub fn entries(&self, ifd: usize) -> Vec<Entry> {
+        let count = self.u16_at(ifd).map_or(0, usize::from);
+        (0..count)
+            .map_while(|i| {
+                let entry = ifd.checked_add(2 + i * 12)?;
+                let field = entry.checked_add(8)?;
+                Some((
+                    self.u16_at(entry)?,
+                    self.u16_at(entry + 2)?,
+                    self.u32_at(entry + 4)? as usize,
+                    self.u32_at(field)? as usize,
+                    field,
+                ))
+            })
+            .filter_map(|(tag, kind, n, value, field)| {
+                let width = match kind {
+                    1 | 2 | 6 | 7 => 1,
+                    3 | 8 => 2,
+                    4 | 9 | 11 | 13 => 4,
+                    5 | 10 | 12 => 8,
+                    _ => return None,
+                };
+                let len = n.checked_mul(width)?;
+                Some(Entry {
+                    tag,
+                    kind,
+                    field,
+                    at: if len <= 4 { field } else { value },
+                    len,
+                })
+            })
+            .collect()
+    }
+
+    /// The offsets an entry of LONGs (or IFD pointers) holds, as far as they
+    /// are in the buffer.
+    pub fn longs(&self, entry: &Entry) -> Vec<usize> {
+        if !matches!(entry.kind, 4 | 13) {
+            return Vec::new();
+        }
+        (0..entry.len / 4)
+            .map_while(|i| self.u32_at(entry.at.checked_add(i * 4)?))
+            .map(|offset| offset as usize)
+            .collect()
+    }
+
+    /// The numbers an entry holds, whatever their type, when they are all in the
+    /// buffer. `base` is what its offset counts from, zero but in some
+    /// makernotes. A rational over zero ("not recorded") is not a number.
+    pub fn numbers(&self, entry: &Entry, base: usize) -> Option<Vec<f64>> {
+        let at = if entry.len > 4 {
+            entry.at.checked_add(base)?
+        } else {
+            entry.at
+        };
+        let bytes = self.slice(at, entry.len)?;
+        // Every place below is inside the slice just taken.
+        let places = |width: usize| (at..at + entry.len / width * width).step_by(width);
+        let long = |at: usize| self.u32_at(at).unwrap_or_default();
+        let short = |at: usize| self.u16_at(at).unwrap_or_default();
+        let signed = |at: usize| long(at) as i32;
+        Some(match entry.kind {
+            1 | 7 => bytes.iter().map(|b| f64::from(*b)).collect(),
+            3 => places(2).map(|at| short(at).into()).collect(),
+            8 => places(2).map(|at| (short(at) as i16).into()).collect(),
+            4 | 13 => places(4).map(|at| long(at).into()).collect(),
+            9 => places(4).map(|at| signed(at).into()).collect(),
+            5 => places(8)
+                .map(|at| f64::from(long(at)) / f64::from(long(at + 4)))
+                .collect(),
+            10 => places(8)
+                .map(|at| f64::from(signed(at)) / f64::from(signed(at + 4)))
+                .collect(),
+            _ => return None,
+        })
+    }
+
     /// `len` bytes at `at`, or `None` if they are not all in the buffer.
     pub fn bytes_at(&self, at: usize, len: usize) -> Option<&'a [u8]> {
         self.slice(at, len)
@@ -191,7 +295,8 @@ impl<'a> Tiff<'a> {
     }
 
     /// Every entry of the IFD at `offset` that is ASCII or an unsigned
-    /// integer; other types are not needed and are skipped.
+    /// integer; other types are not needed and are skipped, and so is a blob
+    /// (a makernote, a preview), which [`Tiff::entry_span`] finds.
     pub fn ifd(&self, offset: usize) -> HashMap<u16, Value> {
         let mut out = HashMap::new();
         let Some(count) = self.u16_at(offset) else {
@@ -210,6 +315,7 @@ impl<'a> Tiff<'a> {
             };
             let n = n as usize;
             let width = match kind {
+                1 | 7 if n > BLOB => continue,
                 1 | 2 | 7 => 1,
                 3 => 2,
                 4 => 4,

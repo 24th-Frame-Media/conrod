@@ -1003,10 +1003,10 @@ pub fn pick_keepers(d: &Desktop, job: i64) -> Result<Value> {
 /// `af_x1` is still NULL, so an interrupted run picks up where it stopped and a
 /// second run only fills the gaps.
 ///
-/// The box is read natively from the RAW's Canon makernote
+/// The box is read natively from the RAW's makernote
 /// (`conrod_io::raw::af_header`): a header-only read, about 10 ms a frame where
 /// exiftool took about 110. ExifTool is only the fallback, for the frames the
-/// native reader finds no AF record in.
+/// native reader finds no AF record in (all of Nikon's).
 pub fn focus_points(d: &Arc<Desktop>, job: i64) -> Result<Value> {
     require_job(d, job)?;
     let cfg = settings(d, job)?;
@@ -1024,11 +1024,7 @@ pub fn focus_points(d: &Arc<Desktop>, job: i64) -> Result<Value> {
             .iter()
             .filter_map(|v| {
                 let path = std::path::PathBuf::from(v["path"].as_str()?);
-                let raw = path
-                    .extension()
-                    .and_then(|e| e.to_str())
-                    .is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "cr3" | "cr2"));
-                raw.then(|| {
+                conrod_io::raw::is_raw(&path).then(|| {
                     (
                         v["id"].as_i64().unwrap_or_default(),
                         path,
@@ -1057,9 +1053,7 @@ pub fn focus_points(d: &Arc<Desktop>, job: i64) -> Result<Value> {
                 .map(|(_, path, w, h)| {
                     let header = conrod_io::raw::af_header(path).ok();
                     let orientation = header.as_ref().map_or(1, |h| h.orientation);
-                    let area = header
-                        .and_then(|h| h.af)
-                        .and_then(|af| conrod_io::af::from_canon(&af, (*w, *h), orientation));
+                    let area = header.and_then(|header| header.area((*w, *h)));
                     (orientation, area)
                 })
                 .collect();

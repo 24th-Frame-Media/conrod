@@ -19,8 +19,6 @@ use std::time::{Duration, SystemTime};
 pub const SETTLE: Duration = Duration::from_secs(20);
 /// The shortest interval a watch will poll at.
 pub const MIN_INTERVAL: Duration = Duration::from_secs(10);
-/// The frames a scan reads (the engine's `EXTENSIONS`).
-const EXTENSIONS: [&str; 4] = ["cr3", "cr2", "jpg", "jpeg"];
 
 /// One spelling of a path, for comparing against what an album holds: Windows
 /// hands the same file back as `D:\Work` and `d:/work`.
@@ -72,11 +70,7 @@ impl Watcher {
                     if recursive {
                         walk(&path, recursive, out);
                     }
-                } else if path
-                    .extension()
-                    .and_then(|e| e.to_str())
-                    .is_some_and(|e| EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
-                {
+                } else if crate::raw::is_photo(&path) {
                     if let Ok(meta) = entry.metadata() {
                         out.push((path, meta.len(), meta.modified().ok()));
                     }
