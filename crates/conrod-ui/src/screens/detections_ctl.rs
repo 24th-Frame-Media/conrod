@@ -18,6 +18,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -59,6 +60,28 @@ const CROP_PX: u32 = 96;
 /// The QA page's "frame": the first cards of the mock album. The real host
 /// (L42) passes one frame's detections instead.
 const QA_SLICE: usize = 8;
+// The live controller, for an edit reply delivered on the event loop.
+thread_local! {
+    static LIVE: RefCell<Option<std::rc::Weak<DetectionsCtl>>> =
+        const { RefCell::new(None) };
+}
+
+static INSTANCE_NEXT: AtomicU64 = AtomicU64::new(1);
+
+fn next_instance() -> u64 {
+    INSTANCE_NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+/// The live panel controller for `instance`, for a worker reply.
+fn live_instance(instance: u64) -> Option<Rc<DetectionsCtl>> {
+    LIVE.with(|live| {
+        live.borrow()
+            .as_ref()
+            .and_then(|weak| weak.upgrade())
+            .filter(|ctl| ctl.instance == instance)
+    })
+}
+
 /// The fields the group evidence counts, in React's order.
 const EVIDENCE_FIELDS: [&str; 7] = [
     "plate",
@@ -248,6 +271,21 @@ struct DrawerData {
 }
 
 // ── attribute helpers ──────────────────────────────────────────────
+
+/// The values `patch` overwrites on `detection`, as they were (`None` for a
+/// key that was absent): what a refused edit puts back.
+fn prior_values(detection: &Detection, patch: &Value) -> Vec<(String, Option<Value>)> {
+    let attrs = parse_attributes(detection);
+    patch
+        .as_object()
+        .map(|object| {
+            object
+                .keys()
+                .map(|key| (key.clone(), attrs.get(key).cloned()))
+                .collect()
+        })
+        .unwrap_or_default()
+}
 
 /// A string attribute, empty as absent (React's `a[key]` read through
 /// `filter(Boolean)`).
@@ -476,6 +514,7 @@ fn suggestions_of(readings: &[Attributes], identity: &Attributes) -> Vec<Suggest
 /// timer.
 pub struct DetectionsCtl {
     app: slint::Weak<App>,
+    instance: u64,
     /// The album's detections: the panel's list is a slice of these.
     all: RefCell<Vec<Detection>>,
     /// The ids this panel lists, in payload order.
@@ -604,6 +643,7 @@ impl DetectionsCtl {
 
         Rc::new(DetectionsCtl {
             app: app.as_weak(),
+            instance: next_instance(),
             all: RefCell::new(all),
             shown: RefCell::new(shown),
             frames: RefCell::new(frames),
@@ -1322,8 +1362,13 @@ impl DetectionsCtl {
     }
 
     /// Keep the patch in the panel's copy at once (React's optimistic state),
-    /// send it to the engine, and draw again.
+    /// send it to the engine, and draw again. A refused edit puts the
+    /// overwritten values back and is said (see [`Self::edit_failed`]).
     fn apply(&self, id: i64, patch: &Value) {
+        let prior = self
+            .detection(id)
+            .map(|detection| prior_values(&detection, patch))
+            .unwrap_or_default();
         {
             let mut all = self.all.borrow_mut();
             if let Some(detection) = all.iter_mut().find(|detection| detection.id == id) {
@@ -1336,11 +1381,11 @@ impl DetectionsCtl {
                 detection.attributes = Some(Value::Object(attrs).to_string());
             }
         }
-        self.send(id, patch);
+        self.send(id, patch, &prior);
         self.rebuild();
     }
 
-    fn send(&self, id: i64, patch: &Value) {
+    fn send(&self, id: i64, patch: &Value, prior: &[(String, Option<Value>)]) {
         let Some(exec) = &self.exec else {
             return;
         };
@@ -1353,7 +1398,61 @@ impl DetectionsCtl {
                 args[key.as_str()] = value.clone();
             }
         }
-        exec.call(&app, "edit_detection", args, |_, _| {});
+        let instance = self.instance;
+        let done_prior = prior.to_vec();
+        let failed_prior = prior.to_vec();
+        let sent = exec.run_or(
+            &app,
+            move |engine| {
+                engine
+                    .call("edit_detection", args)
+                    .err()
+                    .map(|error| error.to_string())
+            },
+            move |_app, failed: Option<String>| {
+                if let Some(failed) = failed {
+                    if let Some(ctl) = live_instance(instance) {
+                        ctl.edit_failed(id, &done_prior, &failed);
+                    }
+                }
+            },
+            // A panic in the engine ends the edit as a refused one.
+            move |_app| {
+                if let Some(ctl) = live_instance(instance) {
+                    ctl.edit_failed(id, &failed_prior, "the engine failed on this command");
+                }
+            },
+        );
+        if !sent {
+            self.edit_failed(id, prior, "the engine could not be reached");
+        }
+    }
+
+    /// The engine refused this edit: put the overwritten values back as
+    /// they were, draw again, and say so. Values an intervening edit set
+    /// on other keys stay.
+    fn edit_failed(&self, id: i64, prior: &[(String, Option<Value>)], error: &str) {
+        {
+            let mut all = self.all.borrow_mut();
+            if let Some(detection) = all.iter_mut().find(|detection| detection.id == id) {
+                let mut attrs = parse_attributes(detection);
+                for (key, old) in prior {
+                    match old {
+                        Some(old) => {
+                            attrs.insert(key.clone(), old.clone());
+                        }
+                        None => {
+                            attrs.remove(key);
+                        }
+                    }
+                }
+                detection.attributes = Some(Value::Object(attrs).to_string());
+            }
+        }
+        if let Some(app) = self.app.upgrade() {
+            crate::toast(&app, error, true);
+        }
+        self.rebuild();
     }
 
     // ── crops ──────────────────────────────────────────────────
@@ -1500,6 +1599,7 @@ pub fn install_review(
 ) -> Rc<DetectionsCtl> {
     let ctl = DetectionsCtl::new(app, review, frame, engine, state);
     DetectionsCtl::wire(&ctl);
+    LIVE.with(|live| *live.borrow_mut() = Some(Rc::downgrade(&ctl)));
     {
         let ids: Vec<i64> = ctl.shown.borrow().clone();
         for id in ids {
@@ -1780,6 +1880,7 @@ mod tests {
     struct Recorder {
         calls: Mutex<Vec<(String, Value)>>,
         known: Value,
+        fail_edit: bool,
     }
 
     impl EngineApi for Recorder {
@@ -1790,6 +1891,9 @@ mod tests {
                 .push((action.to_string(), args.clone()));
             if action == "known" {
                 return Ok(self.known.clone());
+            }
+            if action == "edit_detection" && self.fail_edit {
+                return Err(anyhow::anyhow!("engine busy"));
             }
             Ok(Value::Null)
         }
@@ -1993,6 +2097,76 @@ mod tests {
             .next()
             .unwrap();
         assert!(model.accessible_value().unwrap().contains("xyz"));
+    }
+
+    /// An edit the engine refuses is put back on the panel's copy and
+    /// said, instead of standing as typed until the panel is reopened.
+    /// The reply on the event loop does not reach a test window, so the
+    /// test hands the refusal to `edit_failed` itself, as Review's bulk
+    /// test hands its writer reply to `batch_done`.
+    #[test]
+    fn a_refused_edit_is_put_back_and_said() {
+        let app = crate::testing::window();
+        app.global::<AppState>().set_page("detections".into());
+        let recorder = Arc::new(Recorder {
+            fail_edit: true,
+            ..Recorder::default()
+        });
+        let engine: Arc<dyn EngineApi> = recorder.clone();
+        let review = Review {
+            detections: vec![detection(
+                1,
+                10,
+                "car",
+                json!({ "make": "Ford", "model": "Mustang" }),
+            )],
+            frames: vec![frame(10, 0)],
+            ..Review::default()
+        };
+        let ctl = install_review(&app, review, Some(10), Some(engine), Some("edit"));
+        let before = ctl.detection(1).unwrap();
+        let prior = prior_values(&before, &json!({ "make": "Honda" }));
+        ctl.edit(1, "make", "Honda");
+        let optimistic = ctl.detection(1).unwrap();
+        assert_eq!(
+            attr_text(&parse_attributes(&optimistic), "make").as_deref(),
+            Some("Honda"),
+            "optimistic at once"
+        );
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let sent = recorder
+                .calls
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|(action, _)| action == "edit_detection");
+            if sent {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the edit never reached the engine"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        ctl.edit_failed(1, &prior, "engine busy");
+        let restored = ctl.detection(1).unwrap();
+        assert_eq!(
+            attr_text(&parse_attributes(&restored), "make").as_deref(),
+            Some("Ford"),
+            "the refused edit is put back"
+        );
+        let fields = app.global::<DetectionsState>().get_edit_fields();
+        let make = fields
+            .row_data(2)
+            .unwrap_or_else(|| panic!("the make field"));
+        assert_eq!(make.value.as_str(), "Ford", "the drawer shows the put-back");
+        let notes = app.global::<crate::Shell>().get_toasts();
+        let said = (0..notes.row_count())
+            .filter_map(|at| notes.row_data(at))
+            .any(|note| note.bad && note.text.as_str() == "engine busy");
+        assert!(said, "the refusal is said");
     }
 
     #[test]

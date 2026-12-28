@@ -2469,10 +2469,22 @@ impl ReviewCtl {
     /// B / Shift+B: one stack decision as one undo step, then the next stack
     /// that still has undecided frames.
     fn stack_action(&self, keep: bool) {
+        if let Some(target) = self.current() {
+            self.stack_decide(target, keep, true);
+        }
+    }
+
+    /// A burst decision made in the right pane on `id`: the same stack
+    /// decision as `B`, but the photo it is for stays on show (the pointer
+    /// is on the button).
+    fn burst_press(&self, id: i64, keep: bool) {
+        self.stack_decide(id, keep, false);
+    }
+
+    fn stack_decide(&self, target: i64, keep: bool, advance: bool) {
         if !self.can_act() {
             return;
         }
-        let Some(target) = self.current() else { return };
         let (changes, next) = {
             let model = self.model.borrow();
             let Some(frame) = model.frame(target) else {
@@ -2513,8 +2525,10 @@ impl ReviewCtl {
             (changes, next)
         };
         self.mark_many(changes);
-        if let Some(next) = next {
-            self.go_to(Some(next));
+        if advance {
+            if let Some(next) = next {
+                self.go_to(Some(next));
+            }
         }
     }
 
@@ -3280,6 +3294,18 @@ pub(super) fn press(app: &App, id: i64, action: &str) -> bool {
         return false;
     };
     ctl.press(id, action);
+    true
+}
+
+/// A burst keep/cull in the right pane on photo `id`: Review's stack
+/// decision (one undo step, the serial writer, the re-read on a refused
+/// write) for the frame the pane shows; `false` when it does not have it.
+pub(super) fn burst_press(app: &App, id: i64, keep: bool) -> bool {
+    let here = app.global::<crate::AppState>().get_page() == "review";
+    let Some(ctl) = live().filter(|ctl| here && ctl.model.borrow().frame(id).is_some()) else {
+        return false;
+    };
+    ctl.burst_press(id, keep);
     true
 }
 

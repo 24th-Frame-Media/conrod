@@ -17,8 +17,11 @@
 //! (`detections_ctl::install_review`, the `filterByKind` rule staying here in
 //! `conrod_view::inspector::filter_by_kind`) and passes the empty message
 //! React passes. A mark is applied locally at once (React's optimistic
-//! decide) and sent to the bridge off the UI thread; burst actions send one
-//! mark per frame (there is no mark-many bridge command yet).
+//! decide) and sent to the bridge off the UI thread. Where Review is live
+//! its press/stack paths own the decision (walls, one undo step, the
+//! writer, the re-read on a refused write); the fallback here sends its
+//! marks as one job and, when the engine refuses one, puts that frame's
+//! marks back and says so instead of leaving the optimistic copy standing.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -113,6 +116,31 @@ fn apply_mark_patch(frame: &mut Frame, patch: &Value) {
     if let Some(stars) = patch.get("stars") {
         frame.manual_stars = stars.as_i64();
     }
+}
+
+/// Re-derive the facts, keepers and stacks from the frames as they now
+/// stand in `state` (after a local mark, or a refused one put back).
+fn rederive(state: &mut State) {
+    let facts = review::build_facts(&state.review);
+    state.keepers = stacks::keeper_ids(&state.review.frames, &facts);
+    state.facts = facts;
+    state.stacks = stacks::build_stacks(
+        &state.review.frames,
+        &state.facts,
+        &state.keepers,
+        &state.review.frames,
+        false,
+    );
+}
+
+/// The live inspector controller for `instance`, for a worker reply.
+fn live_instance(instance: u64) -> Option<Rc<InspectorCtl>> {
+    LIVE.with(|live| {
+        live.borrow()
+            .as_ref()
+            .and_then(|weak| weak.upgrade())
+            .filter(|ctl| ctl.instance == instance)
+    })
 }
 
 /// The mark values as the bridge's `mark` patch (only the fields set).
@@ -475,6 +503,7 @@ impl InspectorCtl {
 
     /// Apply one mark patch locally at once and send it to the bridge.
     fn decide(&self, id: i64, patch: &Value) {
+        let prior: Vec<Frame> = self.frame(id).into_iter().collect();
         self.edit_seq.set(self.edit_seq.get().wrapping_add(1));
         {
             let mut state = self.state.borrow_mut();
@@ -482,20 +511,97 @@ impl InspectorCtl {
             if let Some(frame) = state.review.frames.iter_mut().find(|frame| frame.id == id) {
                 apply_mark_patch(frame, patch);
             }
-            let facts = review::build_facts(&state.review);
-            state.keepers = stacks::keeper_ids(&state.review.frames, &facts);
-            state.facts = facts;
-            state.stacks = stacks::build_stacks(
-                &state.review.frames,
-                &state.facts,
-                &state.keepers,
-                &state.review.frames,
-                false,
-            );
+            rederive(&mut state);
         }
         if let (Some(exec), Some(app)) = (&self.exec, self.app.upgrade()) {
-            let (action, args) = Api::mark_call(id, patch.clone());
-            exec.call(&app, action, args, |_, _| {});
+            self.send_marks(&app, exec, vec![(id, patch.clone())], prior);
+        }
+        self.rebuild();
+    }
+
+    /// Send marks off the UI thread as one job, in order. The reply puts
+    /// back the marks of every frame the engine refused (see
+    /// [`Self::marks_failed`]); a pool that will not take the job is the
+    /// same refusal, said at once.
+    fn send_marks(&self, app: &App, exec: &Exec, changes: Vec<(i64, Value)>, priors: Vec<Frame>) {
+        let instance = self.instance;
+        let done_priors = priors.clone();
+        let failed_priors = priors.clone();
+        let all_ids: Vec<i64> = changes.iter().map(|(id, _)| *id).collect();
+        let failed_ids = all_ids.clone();
+        let sent = exec.run_or(
+            app,
+            move |engine| {
+                let api = Api::new(engine);
+                let mut failed = Vec::new();
+                let mut error = String::new();
+                for (id, patch) in changes {
+                    if let Err(reason) = api.mark(id, patch) {
+                        if failed.is_empty() {
+                            error = reason.to_string();
+                        }
+                        failed.push(id);
+                    }
+                }
+                (failed, error)
+            },
+            move |_app, (failed, error): (Vec<i64>, String)| {
+                if !failed.is_empty() {
+                    if let Some(ctl) = live_instance(instance) {
+                        ctl.marks_failed(&done_priors, &failed, &error);
+                    }
+                }
+            },
+            move |_app| {
+                if let Some(ctl) = live_instance(instance) {
+                    ctl.marks_failed(
+                        &failed_priors,
+                        &failed_ids,
+                        "the engine failed on this command",
+                    );
+                }
+            },
+        );
+        if !sent {
+            self.marks_failed(&priors, &all_ids, "the engine could not be reached");
+        }
+    }
+
+    /// The engine refused these marks: put each refused frame's marks back
+    /// as they were before the optimistic change, redraw, and say so. The
+    /// frames the engine took keep their new marks.
+    fn marks_failed(&self, priors: &[Frame], failed: &[i64], error: &str) {
+        if failed.is_empty() {
+            return;
+        }
+        self.edit_seq.set(self.edit_seq.get().wrapping_add(1));
+        {
+            let mut state = self.state.borrow_mut();
+            state.stamp = None;
+            for id in failed {
+                let prior = priors.iter().find(|prior| prior.id == *id);
+                let frame = state.review.frames.iter_mut().find(|frame| frame.id == *id);
+                if let (Some(frame), Some(prior)) = (frame, prior) {
+                    frame.picked = prior.picked;
+                    frame.rejected = prior.rejected;
+                    frame.manual_stars = prior.manual_stars;
+                }
+            }
+            rederive(&mut state);
+        }
+        if let Some(app) = self.app.upgrade() {
+            let words = if failed.len() == 1 {
+                error.to_string()
+            } else {
+                tn(
+                    "1 photo could not be marked and was put back",
+                    "{n} photos could not be marked and were put back",
+                    failed.len() as f64,
+                    Some(&[("n", failed.len().to_string())]),
+                    None,
+                )
+            };
+            crate::toast(&app, &words, true);
         }
         self.rebuild();
     }
@@ -609,6 +715,16 @@ impl InspectorCtl {
 
     fn burst_action(&self, keep_current: bool) {
         let selected = self.state().selected;
+        // Review has the walls and the history: its stack decision is one
+        // undo step through the serial writer, which re-reads on a refused
+        // write. The pane has no history of its own to keep in step.
+        if self
+            .app
+            .upgrade()
+            .is_some_and(|app| crate::screens::review::burst_press(&app, selected, keep_current))
+        {
+            return;
+        }
         let Some((_, stack)) = self.stack_at(selected) else {
             return;
         };
@@ -624,6 +740,10 @@ impl InspectorCtl {
         if changes.is_empty() {
             return;
         }
+        let priors: Vec<Frame> = changes
+            .iter()
+            .filter_map(|(id, _)| self.frame(*id))
+            .collect();
         self.edit_seq.set(self.edit_seq.get().wrapping_add(1));
         {
             let mut state = self.state.borrow_mut();
@@ -633,22 +753,10 @@ impl InspectorCtl {
                     apply_mark_patch(frame, patch);
                 }
             }
-            let facts = review::build_facts(&state.review);
-            state.keepers = stacks::keeper_ids(&state.review.frames, &facts);
-            state.facts = facts;
-            state.stacks = stacks::build_stacks(
-                &state.review.frames,
-                &state.facts,
-                &state.keepers,
-                &state.review.frames,
-                false,
-            );
+            rederive(&mut state);
         }
         if let (Some(exec), Some(app)) = (&self.exec, self.app.upgrade()) {
-            for (id, patch) in changes {
-                let (action, args) = Api::mark_call(id, patch);
-                exec.call(&app, action, args, |_, _| {});
-            }
+            self.send_marks(&app, exec, changes, priors);
         }
         self.rebuild();
     }
@@ -2041,6 +2149,259 @@ mod tests {
         ui.invoke_burst_frame_picked(3);
         assert_eq!(ctl.state().selected, 3);
         assert!(ui.get_burst_frames().row_data(2).unwrap().current);
+    }
+
+    /// An engine that takes marks into its payload unless the frame is in
+    /// `fail`, where it refuses them ("engine busy"); the reply on the
+    /// event loop does not reach a test window, so a test hands the
+    /// refusal to `marks_failed` itself, as Review's bulk test hands its
+    /// writer reply to `batch_done`.
+    struct FailingMarks {
+        review: std::sync::Mutex<Review>,
+        fail: Vec<i64>,
+        calls: std::sync::Mutex<Vec<(String, Value)>>,
+    }
+
+    impl FailingMarks {
+        fn new(review: Review, fail: Vec<i64>) -> Arc<FailingMarks> {
+            Arc::new(FailingMarks {
+                review: std::sync::Mutex::new(review),
+                fail,
+                calls: std::sync::Mutex::new(Vec::new()),
+            })
+        }
+
+        fn mark_ids(&self) -> Vec<i64> {
+            self.calls
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .iter()
+                .filter(|(action, _)| action == "mark")
+                .map(|(_, args)| args["imageId"].as_i64().unwrap_or(0))
+                .collect()
+        }
+
+        fn frame(&self, id: i64) -> Frame {
+            self.review
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .frames
+                .iter()
+                .find(|frame| frame.id == id)
+                .cloned()
+                .unwrap_or_default()
+        }
+    }
+
+    impl EngineApi for FailingMarks {
+        fn call(&self, action: &str, args: Value) -> anyhow::Result<Value> {
+            self.calls
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push((action.to_string(), args.clone()));
+            if action == "jobs" {
+                return Ok(
+                    json!([{ "id": 1, "label": "Live album", "status": "done", "scan_profile": "motorsport" }]),
+                );
+            }
+            if action == "mark" {
+                let id = args["imageId"].as_i64().unwrap_or(0);
+                if self.fail.contains(&id) {
+                    return Err(anyhow::anyhow!("engine busy"));
+                }
+                let mut review = self.review.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(frame) = review.frames.iter_mut().find(|frame| frame.id == id) {
+                    if let Some(stars) = args.get("stars").and_then(Value::as_i64) {
+                        frame.manual_stars = Some(stars);
+                    }
+                    if let Some(rejected) = args.get("rejected").and_then(Value::as_bool) {
+                        frame.rejected = i64::from(rejected);
+                        if rejected {
+                            frame.picked = 0;
+                        }
+                    }
+                    if let Some(picked) = args.get("picked").and_then(Value::as_bool) {
+                        frame.picked = i64::from(picked);
+                        if picked {
+                            frame.rejected = 0;
+                        }
+                    }
+                }
+            }
+            Ok(json!({}))
+        }
+        fn thumb_path(&self, _image: i64) -> Option<PathBuf> {
+            None
+        }
+        fn preview_path(&self, _image: i64) -> Option<PathBuf> {
+            None
+        }
+        fn crop_path(&self, _detection: i64) -> Option<PathBuf> {
+            None
+        }
+        fn cover_path(&self, _job: i64, _full: bool) -> Option<PathBuf> {
+            None
+        }
+        fn review(&self, _job: i64) -> anyhow::Result<Review> {
+            Ok(self
+                .review
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone())
+        }
+        fn snapshots(&self) -> crate::bridge::Snapshots {
+            crate::bridge::Snapshots::default()
+        }
+    }
+
+    fn wait_for_marks(engine: &FailingMarks, count: usize) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while engine.mark_ids().len() < count {
+            assert!(
+                Instant::now() < deadline,
+                "the marks never reached the engine"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn toasts(app: &App) -> Vec<(String, bool)> {
+        let notes = app.global::<Shell>().get_toasts();
+        (0..notes.row_count())
+            .filter_map(|at| notes.row_data(at))
+            .map(|note| (note.text.to_string(), note.bad))
+            .collect()
+    }
+
+    /// The fallback decide (no Review body): the optimistic keeper stands
+    /// until the engine refuses it, then the frame's marks are put back
+    /// and the refusal is said, not swallowed.
+    #[test]
+    fn a_refused_fallback_decide_puts_the_frame_back_and_says_so() {
+        let engine = FailingMarks::new(review(), vec![1]);
+        let app = testing::window();
+        let shell = app.global::<Shell>();
+        shell.set_insp_live(true);
+        shell.set_insp_hidden(false);
+        let ctl = install_over(
+            &app,
+            job(),
+            settings(),
+            review(),
+            Some(engine.clone()),
+            None,
+            false,
+        );
+        let ui = app.global::<InspectorState>();
+        let prior = vec![ctl.frame(1).unwrap()];
+        ui.invoke_keeper_clicked();
+        assert!(ui.get_keeper_on(), "optimistic at once");
+        wait_for_marks(&engine, 1);
+        ctl.marks_failed(&prior, &[1], "engine busy");
+        assert_eq!(ctl.frame(1).unwrap().picked, 0, "the keeper is put back");
+        assert!(!ui.get_keeper_on());
+        assert!(
+            toasts(&app)
+                .iter()
+                .any(|(text, bad)| *bad && text == "engine busy"),
+            "the refusal is said: {:?}",
+            toasts(&app)
+        );
+    }
+
+    /// The fallback burst action: marks the engine took stand, the one it
+    /// refused is put back on its own frame, and the burst words follow.
+    #[test]
+    fn a_partly_refused_fallback_burst_puts_back_only_the_refused_frame() {
+        let engine = FailingMarks::new(review(), vec![3]);
+        let app = testing::window();
+        let shell = app.global::<Shell>();
+        shell.set_insp_live(true);
+        shell.set_insp_hidden(false);
+        let ctl = install_over(
+            &app,
+            job(),
+            settings(),
+            review(),
+            Some(engine.clone()),
+            None,
+            false,
+        );
+        let ui = app.global::<InspectorState>();
+        let priors: Vec<Frame> = (1..=5).map(|id| ctl.frame(id).unwrap()).collect();
+        ui.invoke_burst_keep_clicked();
+        assert_eq!(ctl.frame(1).unwrap().picked, 1, "optimistic at once");
+        assert_eq!(ctl.frame(3).unwrap().rejected, 1, "optimistic at once");
+        wait_for_marks(&engine, 5);
+        ctl.marks_failed(&priors, &[3], "engine busy");
+        assert_eq!(ctl.frame(1).unwrap().picked, 1, "the kept frame stands");
+        assert_eq!(ctl.frame(2).unwrap().rejected, 1, "a taken cull stands");
+        assert_eq!(
+            ctl.frame(3).unwrap().rejected,
+            0,
+            "the refused frame is put back"
+        );
+        assert_eq!(ctl.frame(5).unwrap().rejected, 1, "a taken cull stands");
+        assert_eq!(ui.get_burst_head().as_str(), "5 photos · 1 keeper");
+        assert!(!ui.get_burst_frames().row_data(2).unwrap().culled);
+        assert!(
+            toasts(&app)
+                .iter()
+                .any(|(text, bad)| *bad && text == "engine busy"),
+            "the refusal is said: {:?}",
+            toasts(&app)
+        );
+    }
+
+    /// With Review live, the pane's burst buttons are Review's stack
+    /// decision: one undo step through its writer. A refused mark is
+    /// said and the album re-read, so neither the engine's copy nor the
+    /// pane's frame on show keeps the optimistic mark; one undo then
+    /// reverses the marks that landed, as one step.
+    #[test]
+    fn a_burst_through_review_is_one_undo_step_and_a_refusal_rereads() {
+        let engine = FailingMarks::new(review(), vec![1]);
+        let app = testing::window();
+        app.global::<crate::AppState>().set_page("review".into());
+        let shell = app.global::<Shell>();
+        shell.set_insp_live(true);
+        shell.set_insp_hidden(false);
+        let _review = crate::screens::review::install_for_test(&app, engine.clone(), 1);
+        let ctl = install_over(
+            &app,
+            job(),
+            settings(),
+            review(),
+            Some(engine.clone()),
+            None,
+            false,
+        );
+        let ui = app.global::<InspectorState>();
+        ui.invoke_burst_keep_clicked();
+
+        assert_eq!(engine.frame(1).picked, 0, "the refused keep never landed");
+        assert_eq!(engine.frame(2).rejected, 1, "the taken culls landed");
+        assert_eq!(engine.frame(5).rejected, 1, "the taken culls landed");
+        assert_eq!(
+            ctl.frame(1).unwrap().picked,
+            0,
+            "the pane's frame on show follows the re-read"
+        );
+        assert!(
+            !ui.get_burst_frames().row_data(0).unwrap().keeper_picked,
+            "the burst row takes the refusal back"
+        );
+        assert!(
+            toasts(&app)
+                .iter()
+                .any(|(text, bad)| *bad && text == "engine busy"),
+            "the refusal is said: {:?}",
+            toasts(&app)
+        );
+
+        app.global::<Shell>().invoke_hotkey("undo".into(), 0);
+        assert_eq!(engine.frame(2).rejected, 0, "one undo reverses the burst");
+        assert_eq!(engine.frame(5).rejected, 0, "one undo reverses the burst");
     }
 
     #[test]
