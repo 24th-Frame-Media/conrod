@@ -55,6 +55,7 @@ modules:
       - make -j$FLATPAK_BUILDER_N_JOBS
       - make install
       - chmod -R u+w /app/lib/conrod/perl
+      - install -Dm644 Copying /app/share/licenses/com.kapsikkum.Conrod/LICENSE.perl
     cleanup:
       - /lib/conrod/perl/lib/*/pod
       - /lib/conrod/perl/lib/*/*/pod
@@ -68,6 +69,7 @@ modules:
     build-commands:
       - install -d /app/bin /app/lib/conrod/exiftool
       - cp -a exiftool lib /app/lib/conrod/exiftool/
+      - install -Dm644 README /app/share/licenses/com.kapsikkum.Conrod/LICENSE.exiftool
       - |
         cat > /app/bin/exiftool <<'EOF'
         #!/bin/sh

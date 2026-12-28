@@ -33,8 +33,6 @@ package() {
   install -Dm644 "$src/share/applications/conrod.desktop" \
     "$pkgdir/usr/share/applications/conrod.desktop"
   cp -a "$src/share/icons" "$pkgdir/usr/share/icons"
-  install -Dm644 "$src/share/licenses/conrod/LICENSE" \
-    "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
-  install -Dm644 "$src/share/licenses/conrod/LICENSE.llama.cpp" \
-    "$pkgdir/usr/share/licenses/$pkgname/LICENSE.llama.cpp"
+  install -d "$pkgdir/usr/share/licenses/$pkgname"
+  cp -a "$src/share/licenses/conrod/." "$pkgdir/usr/share/licenses/$pkgname/"
 }

@@ -117,6 +117,9 @@ for s in 16 32 48 64 128 256 512; do
   "${magick[@]}" crates/conrod-ui/icons/conrod.png -resize ${s}x${s} "$d/conrod.png"
 done
 install -m644 LICENSE "$stage/share/licenses/conrod/LICENSE"
+install -m644 NOTICE "$stage/share/licenses/conrod/NOTICE"
+install -m644 crates/conrod-ui/ui/icons/LICENSE "$stage/share/licenses/conrod/LICENSE.lucide-icons"
+cp -a vendor/i-slint-renderer-femtovg/LICENSES "$stage/share/licenses/conrod/LICENSES.i-slint-renderer-femtovg"
 
 mkdir -p "$out"
 tarball=$out/$name.tar.zst

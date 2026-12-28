@@ -219,6 +219,9 @@ jobs:
           Copy-Item target/release/*.dll dist/Conrod/
           Copy-Item crates/conrod-ui/resources dist/Conrod/resources -Recurse
           Copy-Item LICENSE dist/Conrod/
+          Copy-Item NOTICE dist/Conrod/
+          Copy-Item crates/conrod-ui/ui/icons/LICENSE dist/Conrod/LICENSE.lucide-icons
+          Copy-Item vendor/i-slint-renderer-femtovg/LICENSES dist/Conrod/LICENSES.i-slint-renderer-femtovg -Recurse
           # The marker beside the exe is what turns the in-app updater into a
           # download link: a portable copy has no uninstaller to run.
           New-Item -ItemType File -Force dist/Conrod/portable | Out-Null

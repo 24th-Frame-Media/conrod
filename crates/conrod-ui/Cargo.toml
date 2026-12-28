@@ -32,6 +32,10 @@ formats = ["nsis"]
 # Visual C++ runtime) are staged into the release directory by the release
 # workflow; the glob ships whatever is staged.
 resources = [
+    { src = "../../LICENSE", target = "LICENSE" },
+    { src = "../../NOTICE", target = "NOTICE" },
+    { src = "ui/icons/LICENSE", target = "LICENSE.lucide-icons" },
+    { src = "../../vendor/i-slint-renderer-femtovg/LICENSES", target = "LICENSES.i-slint-renderer-femtovg" },
     { src = "resources", target = "resources" },
     { src = "../../lightroom-plugin/ConrodBridge.lrplugin", target = "lightroom-plugin/ConrodBridge.lrplugin" },
     "../../target/release/*.dll",

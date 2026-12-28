@@ -55,7 +55,10 @@ png=$(head -c 8 "$stage/share/icons/hicolor/512x512/apps/$icon.png" | od -An -tx
 
 for f in bin/Conrod bin/conrod bin/conrod-cli \
          lib/conrod/libwebgpu_dawn.so lib/conrod/llama-server \
-         share/licenses/conrod/LICENSE share/licenses/conrod/LICENSE.llama.cpp; do
+         share/licenses/conrod/LICENSE share/licenses/conrod/NOTICE \
+         share/licenses/conrod/LICENSE.llama.cpp \
+         share/licenses/conrod/LICENSE.lucide-icons \
+         share/licenses/conrod/LICENSES.i-slint-renderer-femtovg/GPL-3.0-only.txt; do
   [ -e "$stage/$f" ] || die "missing $f in the staged tree"
 done
 ls "$stage"/lib/conrod/libllama.so* >/dev/null 2>&1 || die "no libllama.so in lib/conrod"
@@ -115,6 +118,8 @@ for mod in m.get("modules", []):
         die("conrod module recreates bin/conrod, which the staged tree already has")
     if not any(c.startswith("cp -a bin lib") for c in cmds):
         die("conrod module does not copy the staged bin/ and lib/")
+    if not any("share/licenses/conrod" in c for c in cmds):
+        die("conrod module does not copy the staged licences")
 PY
 else
   echo "flatpak-builder not available, skipping manifest parse"
