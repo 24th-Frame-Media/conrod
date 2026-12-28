@@ -411,16 +411,27 @@ impl Drop for Counted<'_> {
 /// tags the reader actually named are kept, and only those in the album's
 /// vocabulary. An empty `action` list leaves the verdict empty, so a frame with
 /// no moment never gains one here.
-fn detector_action_readings(d: &Desktop, image: i64, vocab: &[Moment]) -> Vec<MomentReading> {
-    let Ok(detections) = rows(
+fn detector_action_readings(
+    d: &Desktop,
+    image: i64,
+    vocab: &[Moment],
+) -> Result<(Vec<MomentReading>, bool)> {
+    let detections = rows(
         &lock(&d.reader),
-        "SELECT attributes FROM detections WHERE image_id=? AND attributes IS NOT NULL AND attributes!=''",
+        "SELECT cls,COALESCE(region_type,'vehicle') AS region_type,COALESCE(rejected,0) AS rejected,attributes FROM detections WHERE image_id=? AND attributes IS NOT NULL AND attributes!=''",
         [image],
-    ) else {
-        return Vec::new();
-    };
+    )?;
     let mut readings: Vec<MomentReading> = Vec::new();
+    // A `tyre_smoke` tag the vocabulary asked for but no road vehicle supplied.
+    let mut rejected_tyre_smoke = false;
     for detection in detections {
+        // `tyre_smoke` counts only when this very detection is a road vehicle
+        // the detector kept: a person, an airplane or a rejected box in the
+        // same photo does not supply it, whatever else sits in frame.
+        let road_vehicle = detection["rejected"].as_i64().unwrap_or(0) == 0
+            && detection["region_type"].as_str() == Some("vehicle")
+            && vehicle_kind(detection["cls"].as_str().unwrap_or_default())
+                != conrod_core::profile::VehicleKind::Unknown;
         let Some(text) = detection["attributes"].as_str() else {
             continue;
         };
@@ -439,25 +450,47 @@ fn detector_action_readings(d: &Desktop, image: i64, vocab: &[Moment]) -> Vec<Mo
             else {
                 continue;
             };
-            if vocab.iter().any(|m| m.key == tag.as_str()) && !readings.iter().any(|r| r.tag == tag)
-            {
-                readings.push(MomentReading {
-                    tag,
-                    p: conrod_io::moments::VLM_CONFIDENT_P,
-                    calibrated: false,
-                });
+            if !vocab.iter().any(|m| m.key == tag.as_str()) {
+                continue;
             }
+            if tag == "tyre_smoke" && !road_vehicle {
+                rejected_tyre_smoke = true;
+                continue;
+            }
+            if readings.iter().any(|r| r.tag == tag) {
+                continue;
+            }
+            readings.push(MomentReading {
+                tag,
+                p: conrod_io::moments::VLM_CONFIDENT_P,
+                calibrated: false,
+            });
         }
     }
-    readings
+    let rejected_only = rejected_tyre_smoke && readings.is_empty();
+    Ok((readings, rejected_only))
 }
 
 /// Fill a vision-model verdict that found nothing from the action tags its own
 /// car read stored. A decision model's calibrated "none" is never overridden.
-fn add_detector_actions(d: &Desktop, image: i64, vocab: &[Moment], verdict: &mut MomentVerdict) {
+fn add_detector_actions(
+    d: &Desktop,
+    image: i64,
+    vocab: &[Moment],
+    verdict: &mut MomentVerdict,
+) -> Result<()> {
     if verdict.backend == "vlm" && verdict.readings.is_empty() {
-        verdict.readings = detector_action_readings(d, image, vocab);
+        let (readings, rejected_only) = detector_action_readings(d, image, vocab)?;
+        verdict.readings = readings;
+        // The fill supplied nothing because its only candidate was a
+        // `tyre_smoke` no road vehicle could own: the strength that went
+        // with that candidate goes too. A truly empty fill (no such
+        // candidate) keeps the verdict's strength, as before.
+        if rejected_only {
+            verdict.strength = None;
+        }
     }
+    Ok(())
 }
 
 /// Moments that take two vehicles.
@@ -466,23 +499,87 @@ const NEEDS_TWO: [&str; 3] = ["close_racing", "overtake", "drift_tandem"];
 /// Models like to see racing in a photo of one car. A moment that takes two
 /// vehicles needs two of them found in the photo; without them it is dropped,
 /// and with it the strength it may have given the frame.
-fn drop_lone_car_moments(d: &Desktop, image: i64, verdict: &mut MomentVerdict) {
+fn drop_lone_car_moments(d: &Desktop, image: i64, verdict: &mut MomentVerdict) -> Result<()> {
     let needs_two = |reading: &MomentReading| NEEDS_TWO.contains(&reading.tag.as_str());
     if !verdict.readings.iter().any(needs_two) {
-        return;
+        return Ok(());
     }
     let found: rusqlite::Result<i64> = lock(&d.reader).query_row(
         "SELECT COUNT(*) FROM detections WHERE image_id=? AND region_type='vehicle' AND COALESCE(rejected,0)=0",
         [image],
         |row| row.get(0),
     );
-    if found.map_or(true, |vehicles| vehicles >= 2) {
-        return;
+    if found.map_err(err)? >= 2 {
+        return Ok(());
     }
     verdict.readings.retain(|reading| !needs_two(reading));
     if verdict.readings.is_empty() {
         verdict.strength = None;
     }
+    Ok(())
+}
+
+/// Models like to see tyre smoke in a blurred fence or an aeroplane. A whole
+/// frame claiming `tyre_smoke` needs a road vehicle the detector actually
+/// kept in the photo (car, truck, bus or motorcycle); without one the reading
+/// is dropped, and with it the strength only when nothing is left. Every
+/// other tag -- aviation's `touchdown_smoke` included -- is untouched.
+fn drop_unvehicled_tyre_smoke(d: &Desktop, image: i64, verdict: &mut MomentVerdict) -> Result<()> {
+    if !verdict.readings.iter().any(|r| r.tag == "tyre_smoke") {
+        return Ok(());
+    }
+    let detections = rows(
+        &lock(&d.reader),
+        "SELECT cls FROM detections WHERE image_id=? AND COALESCE(region_type,'vehicle')='vehicle' AND COALESCE(rejected,0)=0",
+        [image],
+    )?;
+    let road_vehicle = detections.iter().any(|det| {
+        vehicle_kind(det["cls"].as_str().unwrap_or_default())
+            != conrod_core::profile::VehicleKind::Unknown
+    });
+    if road_vehicle {
+        return Ok(());
+    }
+    verdict
+        .readings
+        .retain(|reading| reading.tag != "tyre_smoke");
+    if verdict.readings.is_empty() {
+        verdict.strength = None;
+    }
+    Ok(())
+}
+
+/// Everything a fresh verdict goes through before it is stored: the detector
+/// fill for an empty vision-model answer, then the vehicle-presence guards.
+/// A database failure propagates to the caller, never a silently stored verdict.
+fn guard_verdict(
+    d: &Desktop,
+    image: i64,
+    vocab: &[Moment],
+    verdict: &mut MomentVerdict,
+) -> Result<()> {
+    add_detector_actions(d, image, vocab, verdict)?;
+    drop_unvehicled_tyre_smoke(d, image, verdict)?;
+    drop_lone_car_moments(d, image, verdict)
+}
+
+/// Guard a verdict and store it, keeping an earlier burst-pass `peak` when
+/// the judge gave none.
+fn guard_and_store(
+    d: &Desktop,
+    job: i64,
+    image: i64,
+    vocab: &[Moment],
+    verdict: &mut MomentVerdict,
+    peak: Option<f64>,
+) -> Result<()> {
+    guard_verdict(d, image, vocab, verdict)?;
+    if verdict.peak.is_none() {
+        verdict.peak = peak;
+    }
+    store(d, image, verdict)?;
+    d.finished(job, Kind::Moment, image, Value::Null);
+    Ok(())
 }
 
 /// Judge the album's frames. Returns how many frames were judged. `rejudge`
@@ -674,74 +771,83 @@ fn run_with(
     // The album's decision seats (both models local) or today's identify count;
     // the decision model answers one request at a time, so these are queues.
     let workers = seats.clamp(1, 4).min(frames.len().max(1));
-    std::thread::scope(|scope| {
+    std::thread::scope(|scope| -> Result<()> {
+        let mut handles = Vec::new();
         for index in 0..workers {
             let seat = Seat { progress, index };
             let (frames, next, judged) = (&frames, &next, &judged);
             let (control, feed) = (&control, &feed);
-            scope.spawn(move || loop {
-                if stop.load(Ordering::Relaxed) || control.is_skipped(IDENTIFY_DECISION) {
-                    break;
-                }
-                let Some(frame) = frames.get(next.fetch_add(1, Ordering::Relaxed)) else {
-                    break;
-                };
-                if !seat.park(control, stop, task) {
-                    break;
-                }
-                let _counted = seat.counts();
-                seat.on(frame, "judge");
-                let id = frame["id"].as_i64().unwrap_or_default();
-                // A meet album holds cars and bikes, so the questions are the ones for
-                // the vehicle in this frame; every other preset is its own answer.
-                let kind = vehicle_kind(frame["crop_cls"].as_str().unwrap_or_default());
-                let resolved = lanes.preset.resolve(kind);
-                let (context, vocab) = (
-                    resolved.prompt_context(),
-                    conrod_core::moments::vocabulary(resolved),
-                );
-                let label = frame_label(frame["path"].as_str().unwrap_or_default());
-                let thumb = thumb_of(frame["preview_path"].as_str(), frame["thumb_path"].as_str());
-                let Ok(image) = picture(
-                    frame["preview_path"].as_str(),
-                    frame["path"].as_str().unwrap_or_default(),
-                ) else {
-                    continue;
-                };
-                // A failed answer leaves the frame unjudged; a retry judges it later.
-                let url = data_url(&image, FRAME_EDGE);
-                // The car up close rides second: the whole frame must stay first so the
-                // ground line (and a wheel off it) is visible.
-                let crop = frame["crop_path"]
-                    .as_str()
-                    .filter(|path| Path::new(path).is_file())
-                    .and_then(|path| std::fs::read(path).ok())
-                    .and_then(|bytes| Rgb::decode_jpeg(&bytes, 1).ok())
-                    .map(|image| data_url(&image, FRAME_EDGE));
-                let verdict = shown_as(&label, thumb, || {
-                    judge.judge_pair(context, vocab, &url, crop.as_deref())
-                });
-                if let Ok(mut verdict) = verdict {
-                    add_detector_actions(d, id, vocab, &mut verdict);
-                    drop_lone_car_moments(d, id, &mut verdict);
-                    // The burst pass owns `peak`: reading a frame again (a
-                    // rejudge) must not wipe the peak an earlier pass stored.
-                    if verdict.peak.is_none() {
-                        verdict.peak = stored_peak(frame);
+            handles.push(scope.spawn(move || -> Result<()> {
+                loop {
+                    if stop.load(Ordering::Relaxed) || control.is_skipped(IDENTIFY_DECISION) {
+                        break;
                     }
-                    if store(d, id, &verdict).is_ok() {
-                        d.finished(job, Kind::Moment, id, Value::Null);
+                    let Some(frame) = frames.get(next.fetch_add(1, Ordering::Relaxed)) else {
+                        break;
+                    };
+                    if !seat.park(control, stop, task) {
+                        break;
+                    }
+                    let _counted = seat.counts();
+                    seat.on(frame, "judge");
+                    let id = frame["id"].as_i64().unwrap_or_default();
+                    // A meet album holds cars and bikes, so the questions are the ones for
+                    // the vehicle in this frame; every other preset is its own answer.
+                    let kind = vehicle_kind(frame["crop_cls"].as_str().unwrap_or_default());
+                    let resolved = lanes.preset.resolve(kind);
+                    let (context, vocab) = (
+                        resolved.prompt_context(),
+                        conrod_core::moments::vocabulary(resolved),
+                    );
+                    let label = frame_label(frame["path"].as_str().unwrap_or_default());
+                    let thumb =
+                        thumb_of(frame["preview_path"].as_str(), frame["thumb_path"].as_str());
+                    let Ok(image) = picture(
+                        frame["preview_path"].as_str(),
+                        frame["path"].as_str().unwrap_or_default(),
+                    ) else {
+                        continue;
+                    };
+                    // A failed answer leaves the frame unjudged; a retry judges it later.
+                    let url = data_url(&image, FRAME_EDGE);
+                    // The car up close rides second: the whole frame must stay first so the
+                    // ground line (and a wheel off it) is visible.
+                    let crop = frame["crop_path"]
+                        .as_str()
+                        .filter(|path| Path::new(path).is_file())
+                        .and_then(|path| std::fs::read(path).ok())
+                        .and_then(|bytes| Rgb::decode_jpeg(&bytes, 1).ok())
+                        .map(|image| data_url(&image, FRAME_EDGE));
+                    let verdict = shown_as(&label, thumb, || {
+                        judge.judge_pair(context, vocab, &url, crop.as_deref())
+                    });
+                    if let Ok(mut verdict) = verdict {
+                        // The burst pass owns `peak`: reading a frame again (a
+                        // rejudge) must not wipe the peak an earlier pass stored.
+                        guard_and_store(d, job, id, vocab, &mut verdict, stored_peak(frame))?;
                         judged.fetch_add(1, Ordering::Relaxed);
                     }
+                    let read = next.load(Ordering::Relaxed).min(frames.len());
+                    task.progress(read as u64, frames.len() as u64);
+                    if let Some(feed) = feed {
+                        feed.phase_progress(read);
+                    }
                 }
-                let read = next.load(Ordering::Relaxed).min(frames.len());
-                task.progress(read as u64, frames.len() as u64);
-                if let Some(feed) = feed {
-                    feed.phase_progress(read);
-                }
-            });
+                Ok(())
+            }));
         }
-    });
+        for handle in handles {
+            handle
+                .join()
+                .map_err(|_| "moments worker panicked".to_string())??;
+        }
+        Ok(())
+    })
+    .inspect_err(|_| {
+        if let Some(feed) = &feed {
+            feed.clear_phase();
+        }
+    })?;
     let ranked = if lanes.moments_rank
         && !stop.load(Ordering::Relaxed)
         && !control.is_skipped(IDENTIFY_DECISION)
@@ -760,7 +866,11 @@ fn run_with(
         Ok(())
     };
     if let Some(feed) = &feed {
-        feed.end_phase();
+        if ranked.is_ok() {
+            feed.end_phase();
+        } else {
+            feed.clear_phase();
+        }
     }
     ranked?;
     Ok(judged.load(Ordering::Relaxed))
@@ -853,11 +963,11 @@ pub(crate) fn run_type_round(
                 judge.judge_pair(context, vocab, &url, crop.as_deref())
             });
             if let Ok(mut verdict) = verdict {
-                add_detector_actions(d, id, vocab, &mut verdict);
-                drop_lone_car_moments(d, id, &mut verdict);
-                if store(d, id, &verdict).is_ok() {
-                    d.finished(job, Kind::Moment, id, Value::Null);
-                }
+                guard_and_store(d, job, id, vocab, &mut verdict, None).inspect_err(|_| {
+                    if let Some(feed) = &feed {
+                        feed.clear_phase();
+                    }
+                })?;
             }
             done += 1;
             if let Some(feed) = &feed {
@@ -1356,7 +1466,7 @@ mod tests {
                 strength: Some(0.8),
                 ..MomentVerdict::default()
             };
-            drop_lone_car_moments(lib.d(), frame, &mut verdict);
+            drop_lone_car_moments(lib.d(), frame, &mut verdict).unwrap();
             let left: Vec<String> = verdict.readings.into_iter().map(|r| r.tag).collect();
             (left, verdict.strength)
         };
@@ -1398,7 +1508,7 @@ mod tests {
             backend: "vlm".into(),
             ..MomentVerdict::default()
         };
-        add_detector_actions(lib.d(), frame, vocab, &mut verdict);
+        add_detector_actions(lib.d(), frame, vocab, &mut verdict).unwrap();
         let tags: Vec<&str> = verdict.readings.iter().map(|r| r.tag.as_str()).collect();
         assert_eq!(tags, ["tyre_smoke", "wheel_lift"]);
         assert!(verdict.readings.iter().all(|r| !r.calibrated));
@@ -1412,7 +1522,7 @@ mod tests {
             backend: "vlm".into(),
             ..MomentVerdict::default()
         };
-        add_detector_actions(lib.d(), frame, vocab, &mut empty);
+        add_detector_actions(lib.d(), frame, vocab, &mut empty).unwrap();
         assert!(empty.readings.is_empty());
 
         // A calibrated decision model's answer is never replaced by the car reader.
@@ -1424,7 +1534,7 @@ mod tests {
             "UPDATE detections SET attributes=? WHERE id=?",
             rusqlite::params![json!({"action": ["tyre_smoke"]}).to_string(), detection],
         );
-        add_detector_actions(lib.d(), frame, vocab, &mut decider);
+        add_detector_actions(lib.d(), frame, vocab, &mut decider).unwrap();
         assert!(decider.readings.is_empty());
     }
 
@@ -2336,5 +2446,247 @@ mod tests {
             "preview_path wins when it exists on disk"
         );
         assert_eq!(thumb_of(None, None), None);
+    }
+
+    /// Regression for #17: `tyre_smoke` may only survive when a road vehicle
+    /// (car/truck/bus/motorcycle) was actually detected, on both the
+    /// whole-frame judge path and the detector-action fill path. Controlled
+    /// fake judges on a scratch library; no model evaluation claimed.
+    #[test]
+    fn tyre_smoke_requires_a_detected_road_vehicle_in_both_paths() {
+        use crate::testkit::Lib;
+        use conrod_core::moments::{lift, vocabulary};
+        use conrod_core::profile::{Feature, Lanes, Overrides, ShootPreset};
+
+        struct FixedJudge(MomentVerdict);
+        impl MomentJudge for FixedJudge {
+            fn name(&self) -> &'static str {
+                "fake"
+            }
+            fn judge(
+                &self,
+                _context: &str,
+                _vocab: &[Moment],
+                _image: &str,
+            ) -> std::result::Result<MomentVerdict, String> {
+                Ok(self.0.clone())
+            }
+        }
+        fn verdict(tags: &[&str]) -> MomentVerdict {
+            MomentVerdict {
+                backend: "vlm".into(),
+                readings: tags
+                    .iter()
+                    .map(|tag| MomentReading {
+                        tag: (*tag).into(),
+                        p: 0.95,
+                        calibrated: true,
+                    })
+                    .collect(),
+                strength: Some(0.8),
+                peak: None,
+            }
+        }
+        fn frame(lib: &Lib, shot: &str, name: &str, burst: i64) -> i64 {
+            let id = lib.frame(name, Some(burst));
+            lib.sql(
+                "UPDATE images SET preview_path=?,burst_pick=1 WHERE id=?",
+                rusqlite::params![shot, id],
+            );
+            id
+        }
+        fn det(lib: &Lib, frame: i64, region: &str, cls: &str, actions: &[&str], rejected: i64) {
+            let id = lib.detection(frame, region, 0.9);
+            lib.sql(
+                "UPDATE detections SET cls=?,attributes=?,rejected=? WHERE id=?",
+                rusqlite::params![cls, json!({"action": actions}).to_string(), rejected, id],
+            );
+        }
+
+        let lib = Lib::new("smoke17-tyre-smoke-guard");
+        let shot = preview(&lib, "shot.jpg");
+        let none = frame(&lib, &shot, "none.jpg", 1);
+        let person = frame(&lib, &shot, "person.jpg", 2);
+        det(
+            &lib,
+            person,
+            "person",
+            "person",
+            &["tyre_smoke", "wheel_lift"],
+            0,
+        );
+        let aircraft = frame(&lib, &shot, "aircraft.jpg", 3);
+        det(&lib, aircraft, "vehicle", "airplane", &["tyre_smoke"], 0);
+        let rejected = frame(&lib, &shot, "rejected.jpg", 4);
+        det(&lib, rejected, "vehicle", "car", &["tyre_smoke"], 1);
+        let car = frame(&lib, &shot, "car.jpg", 5);
+        det(&lib, car, "vehicle", "car", &["tyre_smoke"], 0);
+        let moto = frame(&lib, &shot, "moto.jpg", 6);
+        det(&lib, moto, "vehicle", "motorcycle", &["tyre_smoke"], 0);
+        // `tyre_smoke` was read off the person; an unrelated car is also present.
+        let mixed = frame(&lib, &shot, "mixed.jpg", 7);
+        det(&lib, mixed, "person", "person", &["tyre_smoke"], 0);
+        det(&lib, mixed, "vehicle", "car", &["wheel_lift"], 0);
+        // No tyre_smoke anywhere: a truly empty fill keeps the judge strength.
+        let unrelated = frame(&lib, &shot, "unrelated.jpg", 8);
+        det(&lib, unrelated, "vehicle", "car", &["bogus_tag"], 0);
+
+        let mut overrides = Overrides::default();
+        overrides.set(Feature::MomentsDetect, Some(true));
+        overrides.set(Feature::MomentsRank, Some(false));
+        let lanes = Lanes::resolve(ShootPreset::MotorsportTrack, &overrides);
+        let cfg = Settings::default();
+        let stop = AtomicBool::new(false);
+        let track = vocabulary(ShootPreset::MotorsportTrack);
+        let stored = |id: i64| -> MomentVerdict {
+            let text: Option<String> = lib.one("SELECT moments FROM images WHERE id=?", [id]);
+            MomentVerdict::from_json(text.as_deref().unwrap_or_default())
+        };
+        fn tags(v: &MomentVerdict) -> Vec<&str> {
+            v.readings.iter().map(|r| r.tag.as_str()).collect()
+        }
+        let run = |judge: &FixedJudge, rejudge: bool| {
+            let task = lib.d().hub.start("Judging moments", 0);
+            run_with(
+                lib.d(),
+                lib.job,
+                &stop,
+                &task,
+                &cfg,
+                &lanes,
+                "keepers",
+                rejudge,
+                1,
+                judge,
+                None,
+            )
+            .unwrap()
+        };
+
+        // Detector-fill path: an empty verdict is filled from stored action
+        // tags. `tyre_smoke` counts only from its own road-vehicle detection.
+        assert_eq!(run(&FixedJudge(verdict(&[])), false), 8);
+        assert!(tags(&stored(none)).is_empty(), "no detections");
+        assert_eq!(
+            stored(none).strength,
+            Some(0.8),
+            "truly empty input: strength kept as before"
+        );
+        assert!(
+            tags(&stored(unrelated)).is_empty(),
+            "non-smoke tags only: nothing fills"
+        );
+        assert_eq!(
+            stored(unrelated).strength,
+            Some(0.8),
+            "no tyre_smoke was rejected: strength kept"
+        );
+        assert_eq!(
+            tags(&stored(person)),
+            ["wheel_lift"],
+            "person tyre_smoke dropped, unrelated tag kept"
+        );
+        assert_eq!(
+            stored(person).strength,
+            Some(0.8),
+            "not emptied: strength kept"
+        );
+        assert!(
+            tags(&stored(aircraft)).is_empty(),
+            "airplane is not a road vehicle"
+        );
+        assert_eq!(
+            stored(aircraft).strength,
+            None,
+            "only tyre_smoke was supplied and rejected: strength cleared"
+        );
+        assert!(
+            tags(&stored(rejected)).is_empty(),
+            "rejected car does not count"
+        );
+        assert_eq!(
+            stored(rejected).strength,
+            None,
+            "only tyre_smoke was supplied and rejected: strength cleared"
+        );
+        assert_eq!(tags(&stored(car)), ["tyre_smoke"]);
+        assert_eq!(tags(&stored(moto)), ["tyre_smoke"]);
+        assert_eq!(
+            tags(&stored(mixed)),
+            ["wheel_lift"],
+            "tyre_smoke read off the person is not rescued by the unrelated car"
+        );
+        assert_eq!(
+            stored(mixed).strength,
+            Some(0.8),
+            "wheel_lift kept the verdict non-empty: strength kept"
+        );
+        assert!(lift(&stored(car), track, 0.85).is_some());
+        assert!(lift(&stored(aircraft), track, 0.85).is_none());
+
+        // Whole-frame judge path: the judge says `tyre_smoke` outright.
+        assert_eq!(run(&FixedJudge(verdict(&["tyre_smoke"])), true), 8);
+        for id in [none, person, aircraft, rejected] {
+            let v = stored(id);
+            assert!(
+                v.readings.is_empty(),
+                "tyre_smoke dropped without a road vehicle"
+            );
+            assert_eq!(
+                v.strength, None,
+                "filtering emptied readings: strength cleared"
+            );
+            assert!(lift(&v, track, 0.85).is_none());
+        }
+        for id in [car, moto, mixed, unrelated] {
+            let v = stored(id);
+            assert_eq!(tags(&v), ["tyre_smoke"], "a road vehicle is present");
+            assert_eq!(v.strength, Some(0.8));
+            assert!(v.readings[0].calibrated, "calibrated reading preserved");
+        }
+
+        // Aviation's own tag is untouched by this guard.
+        assert_eq!(
+            run(
+                &FixedJudge(verdict(&["tyre_smoke", "touchdown_smoke"])),
+                true
+            ),
+            8
+        );
+        assert_eq!(tags(&stored(none)), ["touchdown_smoke"]);
+        assert_eq!(
+            stored(none).strength,
+            Some(0.8),
+            "not emptied: strength kept"
+        );
+        assert_eq!(tags(&stored(car)), ["tyre_smoke", "touchdown_smoke"]);
+
+        // A failed rejudge must report the write error and leave the previous
+        // verdict intact, without leaving a live phase on screen.
+        lib.sql(
+            "CREATE TRIGGER block_moments BEFORE UPDATE OF moments ON images
+             BEGIN SELECT RAISE(ABORT, 'blocked moment write'); END",
+            [],
+        );
+        let feed = Arc::new(IdentifyLive::new(lib.job, 0));
+        *lock(&lib.d().identify) = Some(feed.clone());
+        let task = lib.d().hub.start("Judging moments", 0);
+        let error = run_with(
+            lib.d(),
+            lib.job,
+            &stop,
+            &task,
+            &cfg,
+            &lanes,
+            "keepers",
+            true,
+            2,
+            &FixedJudge(verdict(&["tyre_smoke"])),
+            None,
+        )
+        .unwrap_err();
+        assert!(error.contains("blocked moment write"), "{error}");
+        assert_eq!(tags(&stored(none)), ["touchdown_smoke"]);
+        assert!(feed.snapshot()["phase"].is_null());
     }
 }
