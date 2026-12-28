@@ -20,7 +20,9 @@ Most testing has been on circuit racing. Other motorsport has had less, and car 
 | A big sharp car as main subject | Works, with a known fault | When focus sat beside it, a big sharp car counted as background ([issue 16](https://github.com/24th-Frame-Media/conrod/issues/16)). |
 | Queue, stop and resume, doing one step again | Works | A resumed scan counts the work already done ([issue 7](https://github.com/24th-Frame-Media/conrod/issues/7)). |
 | Greycard and Lightroom files | Works | Stars, picks, labels and keywords travel in the files. See [hand-over](hand-over.md). |
-| Canon RAW (CR3, CR2) and JPEG files | Works | Other RAW types (NEF, ARW, RAF, RW2, ORF) are not read yet. Focus point readers for those brands are written, but Conrod does not open those files. |
+| Canon RAW (CR3, CR2) and JPEG files | Works | Most testing has been on these. |
+| Nikon, Sony, Fujifilm, Olympus and OM System, Panasonic, Leica RWL, Pentax and Samsung RAW files | Works, little tested | Tried on sample files from 51 cameras, not yet on a whole shoot. Most Sony, Panasonic and Fujifilm files hold a small picture, so a sharp photo gets one or two stars fewer than from Canon. See [RAW files Conrod reads](https://github.com/24th-Frame-Media/conrod/blob/main/docs/raw-support.md). |
+| DNG files | Not yet | Many DNG files hold only a small picture, too small to judge. |
 | Car meets (Meet Cars, Meet Bikes) | Works, little tested | Plates, make and model only. No car counting yet. See [car meets](car-meets.md). |
 | Dealership stock | Works, little tested | Plates, make and model. It does not know one angle from another, and there is no shot list. See [dealership jobs](dealership-jobs.md). |
 | Long scans on Windows | Works, little tested | In beta 2, scans use fewer workers when memory is low. If Conrod closes, it says why and writes `conrod.log` in `.conrod`. Linux isolated tests passed. Windows with DirectML still needs testing on the laptop, so this is not solved everywhere ([issue 29](https://github.com/24th-Frame-Media/conrod/issues/29), [issue 30](https://github.com/24th-Frame-Media/conrod/issues/30)). |

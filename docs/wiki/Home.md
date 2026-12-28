@@ -2,7 +2,7 @@
 
 These pages describe Conrod 2.0, the native app for Windows and Linux. Version 2.0.0-beta.2 is a public test version. Version 1.0.7 is the current normal version. Copy your `.conrod` folder before you try a beta. Mac support is coming soon.
 
-Conrod scans a folder of Canon RAW (CR3, CR2) or JPEG photos, finds the cars and people in them, measures sharpness, groups bursts, suggests keepers, and reads race numbers and plates. It can also name the make, model, colour and team. Stars, picks, colour labels and keywords go into your files. By default Conrod writes beside each Canon RAW file, in a sidecar file, and leaves the Canon RAW file itself unchanged. Turn **Write sidecars next to RAW files** off in Settings and it writes inside the Canon RAW file instead. See [Settings reference](Settings-reference.md).
+Conrod scans a folder of RAW or JPEG photos, finds the cars and people in them, measures sharpness, groups bursts, suggests keepers, and reads race numbers and plates. It can also name the make, model, colour and team. Stars, picks, colour labels and keywords go into your files. By default Conrod writes beside each RAW file, in a sidecar file, and leaves the RAW file itself unchanged. Turn **Write sidecars next to RAW files** off in Settings and it writes inside Canon RAW files instead. Other makers' RAW files always get the sidecar. See [Settings reference](Settings-reference.md).
 
 Conrod works without a reading model. Finding cars, sharpness, bursts and suggested keepers run on your PC. The built-in reader on this PC adds make, model, colour and team. The moment judge adds moments such as tyre smoke. See [Identify](Identify.md).
 
