@@ -248,6 +248,54 @@ pub fn keeper_ids<F: FrameFact>(frames: &[Frame], facts: &HashMap<i64, F>) -> Ha
     ids
 }
 
+/// The picks of the newest session: one (or, when the photographer picked
+/// several by hand, those) frame(s) from each burst the newest import
+/// touched, where "newest" is every frame with an id above `after_id` (0,
+/// an album saved before the boundary existed, is the whole album).
+///
+/// A burst's own keeper leads when it is itself new. When the keeper is an
+/// older frame (a burst that straddles the boundary), or the burst has no
+/// keeper at all, the sharpest-ranked new frame of the burst stands in: the
+/// same rank `burst_top_ranks` gives the Top 3 view, limited to the new
+/// frames. A burst whose new frames are all rejected has no pick.
+pub fn newest_pick_ids<F: FrameFact>(
+    frames: &[Frame],
+    facts: &HashMap<i64, F>,
+    after_id: i64,
+) -> HashSet<i64> {
+    let after_id = after_id.max(0);
+    let album_keepers = keeper_ids(frames, facts);
+    let mut ids = HashSet::new();
+    for (_, group) in group_by(frames, |frame| unit_of(frame, false)) {
+        let fresh: Vec<&Frame> = group
+            .iter()
+            .copied()
+            .filter(|frame| frame.id > after_id)
+            .collect();
+        if fresh.is_empty() {
+            continue;
+        }
+        let fresh_ids: HashSet<i64> = fresh.iter().map(|frame| frame.id).collect();
+        let in_new: Vec<i64> = keepers_of(&group, facts)
+            .iter()
+            .map(|frame| frame.id)
+            .filter(|id| fresh_ids.contains(id))
+            .collect();
+        if !in_new.is_empty() {
+            ids.extend(in_new);
+            continue;
+        }
+        let ranked = crate::review::burst_top_ranks(
+            &fresh,
+            |frame| album_keepers.contains(&frame.id),
+            |frame| frame.rejected == 0 && is_rejected(frame, facts.get(&frame.id)),
+            1,
+        );
+        ids.extend(ranked.into_iter().map(|(id, _)| id));
+    }
+    ids
+}
+
 fn lead_score(frame: &Frame) -> f64 {
     frame.manual_stars.unwrap_or(0) as f64 * 10.0
         + if frame.rating.is_some_and(f64::is_finite) {
@@ -906,6 +954,54 @@ mod tests {
         let mut got: Vec<i64> = keeper_ids(&marked, &facts).into_iter().collect();
         got.sort();
         assert_eq!(got, vec![4, 5]);
+    }
+
+    #[test]
+    fn newest_picks_are_the_keeper_when_it_is_new_and_the_best_new_frame_when_it_is_not() {
+        let mut frames = base_frames();
+        // Burst 1's later frames differ in sharpness, so the fallback has a
+        // clear winner: id 4 (0.9) over id 3 (0.6).
+        frames[2].rating = Some(0.6);
+        frames[3].rating = Some(0.9);
+        let facts = base_facts();
+        let sorted = |ids: HashSet<i64>| {
+            let mut got: Vec<i64> = ids.into_iter().collect();
+            got.sort_unstable();
+            got
+        };
+        // Boundary 0 (a first import, or an album saved before boundaries):
+        // every burst's keeper, and a lone frame is its own pick.
+        assert_eq!(sorted(newest_pick_ids(&frames, &facts, 0)), vec![2, 5, 7]);
+        // Only burst 2 and the lone frame arrived after id 4.
+        assert_eq!(sorted(newest_pick_ids(&frames, &facts, 4)), vec![5, 7]);
+        // Burst 1 straddles id 2: its keeper (2) is not new, so the sharpest
+        // new frame of the burst (4) stands in for it.
+        assert_eq!(sorted(newest_pick_ids(&frames, &facts, 2)), vec![4, 5, 7]);
+        // And when the keeper itself is new it leads, even over a
+        // sharper newer frame of its burst.
+        assert_eq!(sorted(newest_pick_ids(&frames, &facts, 1)), vec![2, 5, 7]);
+        // Nothing is newer than the last frame.
+        assert!(newest_pick_ids(&frames, &facts, 99).is_empty());
+    }
+
+    #[test]
+    fn newest_picks_keep_every_hand_pick_that_is_new_and_skip_a_rejected_burst() {
+        let mut frames = base_frames();
+        frames[0].picked = 1;
+        frames[3].picked = 1;
+        let facts = base_facts();
+        let mut got: Vec<i64> = newest_pick_ids(&frames, &facts, 0).into_iter().collect();
+        got.sort_unstable();
+        assert_eq!(got, vec![1, 4, 5, 7], "both hand picks of burst 1 stand");
+
+        let rejected = vec![Frame {
+            rejected: 1,
+            ..f(8, Some(9))
+        }];
+        assert!(
+            newest_pick_ids(&rejected, &no_facts(), 0).is_empty(),
+            "a burst of only rejected new frames has no pick to show"
+        );
     }
 
     #[test]

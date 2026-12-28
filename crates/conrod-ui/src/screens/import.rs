@@ -980,6 +980,9 @@ impl ImportCtl {
             "workflowMode": draft.workflow,
             "identifyScope": draft.scope,
             "autoApply": draft.write_xmp,
+            // Untick above and this run also writes nothing into the source
+            // files, even for an album that already exists.
+            "readOnly": !draft.write_xmp,
         });
         // The strictness travels only when the photographer chose one.
         if draft.strictness_touched {

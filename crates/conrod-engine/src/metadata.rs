@@ -52,6 +52,13 @@ pub(crate) fn auto_apply_enabled() -> bool {
     AUTO_APPLY.load(Ordering::Acquire)
 }
 
+/// Tests only: the shell's own switch, so a scan test can prove the
+/// read-only gate against the same flag production reads.
+#[cfg(test)]
+pub(crate) fn set_auto_apply_enabled(on: bool) {
+    AUTO_APPLY.store(on, Ordering::Release);
+}
+
 // --- what is decided ----------------------------------------------------------
 
 /// What the photographer has said of a photo by hand. A write reads it with the

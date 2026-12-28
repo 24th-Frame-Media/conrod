@@ -1989,6 +1989,7 @@ mod tests {
                 det(503, 9, "car", Some("23")),
             ],
             taste_head: false,
+            newest_after_id: 0,
         }
     }
 
@@ -2565,6 +2566,7 @@ mod tests {
             frames: vec![frame(9, 3, 0), frame(10, 3, 0)],
             detections: vec![det(503, 9, "car", Some("23"))],
             taste_head: false,
+            newest_after_id: 0,
         }
     }
 
@@ -3158,6 +3160,7 @@ mod tests {
             frames: vec![frame(9, 3, 0)],
             detections: vec![det(503, 9, "car", Some("23"))],
             taste_head: false,
+            newest_after_id: 0,
         };
         app.global::<Shell>().invoke_review_entered();
         assert!(ui.get_has_frame());

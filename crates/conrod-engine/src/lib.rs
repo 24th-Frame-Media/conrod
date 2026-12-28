@@ -96,6 +96,7 @@ pub mod catalog;
 pub mod commands;
 pub mod composition;
 pub mod copies;
+pub mod copy_picks;
 pub mod decider;
 pub mod desktop;
 #[cfg(test)]

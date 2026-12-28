@@ -19,8 +19,9 @@ pub struct ShowOption {
 /// only offered where there are cars to read. Keepers, Undecided and Rejected
 /// are a partition of the album: a frame is in exactly one of them. Keepers
 /// includes the engine's suggested burst picks, so Undecided does not count
-/// those again.
-pub const SHOW_VIEWS: [ShowOption; 5] = [
+/// those again. Best of newest session overlaps Keepers: it is the newest
+/// import's picks (see `stacks::newest_pick_ids`).
+pub const SHOW_VIEWS: [ShowOption; 6] = [
     ShowOption {
         id: "all",
         label: "All photos",
@@ -30,6 +31,11 @@ pub const SHOW_VIEWS: [ShowOption; 5] = [
         id: "keepers",
         label: "Keepers",
         hint: "Photos you kept, and Conrod's pick of each burst",
+    },
+    ShowOption {
+        id: "newest",
+        label: "Best of newest session",
+        hint: "The sharpest pick from each burst among the newest photos",
     },
     ShowOption {
         id: "undecided",
@@ -309,7 +315,13 @@ mod tests {
         );
         assert_eq!(
             SHOW_VIEWS.iter().map(|view| view.id).collect::<Vec<_>>(),
-            ["all", "keepers", "undecided", "rejected", "top3"]
+            ["all", "keepers", "newest", "undecided", "rejected", "top3"]
+        );
+        let newest = SHOW_VIEWS.iter().find(|view| view.id == "newest").unwrap();
+        assert_eq!(newest.label, "Best of newest session");
+        assert!(
+            !newest.label.contains('\u{2014}'),
+            "plain words, no em dash"
         );
     }
 

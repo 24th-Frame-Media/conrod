@@ -661,6 +661,15 @@ impl Api {
             }),
         )
     }
+    /// Copy the original files of these picks of one album to a folder,
+    /// keeping each file's place from the album root down. Sources are
+    /// only read; nothing at the destination is overwritten.
+    pub fn copy_picks(&self, job_id: i64, destination: &str, ids: &[i64]) -> anyhow::Result<Value> {
+        self.call(
+            "copy_picks",
+            json!({ "jobId": job_id, "destination": destination, "ids": ids }),
+        )
+    }
 
     // ---- asset paths: what `asset()` turned into a URL -------------------
 
@@ -857,6 +866,7 @@ mod tests {
         "open_in_greycard",
         "greycard_presets",
         "greycard_apply_preset",
+        "copy_picks",
         "choose_folder",
     ];
 
@@ -980,6 +990,7 @@ mod tests {
         ("greycard_apply_preset", |api| {
             api.greycard_apply_preset(1, "Warm Negative", "keepers", &[], false, false)
         }),
+        ("copy_picks", |api| api.copy_picks(1, "/picks", &[1])),
         ("choose_folder", |api| {
             api.choose_folder().map(|path| json!(path))
         }),

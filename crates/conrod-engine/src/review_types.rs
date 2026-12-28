@@ -27,6 +27,15 @@ pub struct ReviewPayload {
     /// decide whether to show the taste sort.
     #[serde(rename = "tasteHead")]
     pub taste_head: bool,
+    /// The newest session's edge (`Settings::newest_session_after_id`):
+    /// frames with a larger id arrived in the most recent import. Omitted
+    /// when 0, which is every frame.
+    #[serde(rename = "newestAfterId", skip_serializing_if = "is_zero")]
+    pub newest_after_id: i64,
+}
+
+fn is_zero(value: &i64) -> bool {
+    *value == 0
 }
 
 /// One frame, as the review grid and the inspector read it.

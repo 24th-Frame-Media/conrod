@@ -312,6 +312,10 @@ fn run(
 fn add(d: &Desktop, job: i64, found: &[PathBuf]) -> Result<(), String> {
     let db = lock(&d.db);
     let tx = db.unchecked_transaction().map_err(|e| e.to_string())?;
+    // Frames a watch finds are a new session too: the boundary moves to
+    // what the album held before them, in the same transaction.
+    let prior_max = crate::desktop::max_image_id(&tx, job)?;
     conrod_store::add_images(&tx, job, found).map_err(|e| e.to_string())?;
+    crate::desktop::set_newest_boundary(&tx, job, prior_max)?;
     tx.commit().map_err(|e| e.to_string())
 }

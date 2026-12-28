@@ -30,6 +30,7 @@
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -370,6 +371,7 @@ impl Model {
             label_palette,
         };
         model.rebuild_with(facts, keepers);
+        model.filters.newest_after_id = model.review.newest_after_id;
         model.selected = model.visible().first().map(|frame| frame.id);
         model.new_scope();
         model
@@ -470,9 +472,33 @@ impl Model {
         facts: HashMap<i64, ReviewFrameFacts>,
         keepers: HashSet<i64>,
     ) {
+        self.filters.newest_after_id = review.newest_after_id;
         self.review = review;
         self.stamp = None;
         self.rebuild_with(facts, keepers);
+    }
+
+    /// The picks the Copy/Open actions act on: those the newest view shows,
+    /// or, outside it, the multi-selected frames that are newest picks.
+    fn newest_action_ids(&self) -> Vec<i64> {
+        let picks = stacks::newest_pick_ids(
+            &self.review.frames,
+            &self.facts,
+            self.filters.newest_after_id,
+        );
+        if self.filters.view == View::Newest {
+            self.visible()
+                .iter()
+                .map(|frame| frame.id)
+                .filter(|id| picks.contains(id))
+                .collect()
+        } else {
+            self.picked
+                .iter()
+                .copied()
+                .filter(|id| picks.contains(id))
+                .collect()
+        }
     }
 
     /// The visible frames with `filters.view` held at All, for the Show counts.
@@ -925,6 +951,12 @@ pub struct ReviewCtl {
     /// The album's job row and the engine's settings, for the shoot type.
     job: RefCell<Job>,
     settings: RefCell<Value>,
+    /// Where the Copy picks action copies to: the shell's folder picker,
+    /// replaceable in tests (which never open a dialog).
+    copy_folder: RefCell<Rc<dyn Fn() -> Option<PathBuf>>>,
+    /// How Open picks opens a file: the desktop's own program through the
+    /// shell's opener, replaceable in tests (which never spawn one).
+    open_path: RefCell<Rc<dyn Fn(&str) -> Result<(), String>>>,
     /// The album and the version of it the toolbar's numbers are for, and the
     /// wait before they follow a change.
     counted: std::cell::Cell<(i64, u64)>,
@@ -1248,6 +1280,7 @@ impl ReviewCtl {
             };
             model.filters = Filters {
                 sort,
+                newest_after_id: model.review.newest_after_id,
                 ..Filters::default()
             };
             model.fixup_selection();
@@ -2970,6 +3003,97 @@ impl ReviewCtl {
         body.set_picking(model.picking);
         body.set_picked_count(model.picked.len() as i32);
         body.set_picked_label(selection::selection_count_label(model.picked.len()).into());
+        let newest = model.newest_action_ids();
+        body.set_newest_actions_visible(!newest.is_empty());
+        body.set_newest_picks_count(newest.len() as i32);
+    }
+
+    /// Copy picks…: the shown (or selected) newest picks, original files
+    /// only, to a folder the photographer chooses. The engine does the
+    /// copying and reports per file; the sources are only read.
+    fn copy_newest_picks(&self) {
+        let Some(app) = self.app() else { return };
+        let ids = self.model.borrow().newest_action_ids();
+        if ids.is_empty() {
+            crate::toast(&app, &t("No newest picks to copy", None, None), true);
+            return;
+        }
+        let picker = self.copy_folder.borrow().clone();
+        let Some(destination) = picker() else {
+            return;
+        };
+        let destination = destination.to_string_lossy().into_owned();
+        let album = self.album.get();
+        if let Some(exec) = &self.exec {
+            exec.call(
+                &app,
+                "copy_picks".to_string(),
+                json!({ "jobId": album, "destination": destination, "ids": ids }),
+                |app, reply| copy_picks_done(&app, reply),
+            );
+        } else {
+            let reply = self.api.copy_picks(album, &destination, &ids);
+            copy_picks_done(&app, reply);
+        }
+    }
+
+    /// Open picks: the same picks, in the desktop's own program for each
+    /// file. Opening reads a file; it never writes to it.
+    fn open_newest_picks(&self) {
+        let Some(app) = self.app() else { return };
+        let model = self.model.borrow();
+        let paths: Vec<String> = model
+            .newest_action_ids()
+            .into_iter()
+            .filter_map(|id| model.frame(id))
+            .map(|frame| frame.path.clone())
+            .collect();
+        drop(model);
+        if paths.is_empty() {
+            crate::toast(&app, &t("No newest picks to open", None, None), true);
+            return;
+        }
+        let opener = self.open_path.borrow().clone();
+        let mut failed = 0usize;
+        let mut first_error = String::new();
+        for path in &paths {
+            if let Err(error) = opener(path) {
+                failed += 1;
+                if first_error.is_empty() {
+                    first_error = error;
+                }
+            }
+        }
+        let opened = paths.len() - failed;
+        if failed == 0 {
+            crate::toast(
+                &app,
+                &t(
+                    "{count} picks opened",
+                    Some(&[("count", opened.to_string())]),
+                    None,
+                ),
+                false,
+            );
+        } else {
+            let words = t(
+                "{opened} picks opened; {failed} failed",
+                Some(&[
+                    ("opened", opened.to_string()),
+                    ("failed", failed.to_string()),
+                ]),
+                None,
+            );
+            crate::toast(
+                &app,
+                &if first_error.is_empty() {
+                    words
+                } else {
+                    format!("{words}: {first_error}")
+                },
+                true,
+            );
+        }
     }
 
     // Cursor movement cannot change filters, counts, facets or the album feed.
@@ -3096,6 +3220,7 @@ impl ReviewCtl {
             let count = match option.id {
                 "all" => counted.len() as i64,
                 "keepers" => parts.keepers,
+                "newest" => model.visible_count_with(|f| f.view = View::Newest) as i64,
                 "undecided" => parts.undecided,
                 "rejected" => parts.rejected,
                 "top3" => model.visible_count_with(|f| f.view = View::Top3) as i64,
@@ -3429,6 +3554,8 @@ pub fn install(
         stacks: RefCell::new(None),
         job: RefCell::new(job),
         settings: RefCell::new(settings),
+        copy_folder: RefCell::new(Rc::new(crate::dialogs::pick_folder)),
+        open_path: RefCell::new(Rc::new(|path: &str| crate::open::open_path(path))),
         counted: std::cell::Cell::new((-1, 0)),
         count_timer: slint::Timer::default(),
         timer: slint::Timer::default(),
@@ -3806,6 +3933,61 @@ fn mount(ctl: &Rc<ReviewCtl>, engine: Arc<dyn EngineApi>, state: Option<&str>) {
     }
 }
 
+/// A copy_picks reply as a toast: how many landed, and the first failure
+/// in its own words when any did not. A reply that names no count (an older
+/// engine) copied nothing it can claim.
+fn copy_picks_done(app: &App, reply: anyhow::Result<Value>) {
+    match reply {
+        Ok(value) => {
+            let copied = value.get("copied").and_then(Value::as_i64).unwrap_or(0);
+            let failed = value
+                .get("failed")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            let failed_count = value
+                .get("failedCount")
+                .and_then(Value::as_i64)
+                .unwrap_or(failed.len() as i64);
+            if failed_count == 0 {
+                crate::toast(
+                    app,
+                    &t(
+                        "{count} picks copied",
+                        Some(&[("count", copied.to_string())]),
+                        None,
+                    ),
+                    false,
+                );
+            } else {
+                let first = failed
+                    .first()
+                    .and_then(|entry| entry.get("error"))
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                let words = t(
+                    "{copied} picks copied; {failed} failed",
+                    Some(&[
+                        ("copied", copied.to_string()),
+                        ("failed", failed_count.to_string()),
+                    ]),
+                    None,
+                );
+                crate::toast(
+                    app,
+                    &if first.is_empty() {
+                        words
+                    } else {
+                        format!("{words}: {first}")
+                    },
+                    true,
+                );
+            }
+        }
+        Err(error) => crate::toast(app, &error.to_string(), true),
+    }
+}
+
 fn start_refresh(ctl: &Rc<ReviewCtl>) {
     let weak = Rc::downgrade(ctl);
     ctl.timer
@@ -3951,6 +4133,14 @@ fn wire(ctl: &Rc<ReviewCtl>) {
     }
     {
         let ctl = ctl.clone();
+        body.on_newest_copy_picks(move || ctl.copy_newest_picks());
+    }
+    {
+        let ctl = ctl.clone();
+        body.on_newest_open_picks(move || ctl.open_newest_picks());
+    }
+    {
+        let ctl = ctl.clone();
         body.on_filter_picked(move |section, id| {
             ctl.rescope(|model| match section.as_str() {
                 "show" => model.filters.view = View::parse(&id),
@@ -4055,6 +4245,8 @@ fn install_for_test_with(
         stacks: RefCell::new(None),
         job: RefCell::new(Job::default()),
         settings: RefCell::new(Value::Null),
+        copy_folder: RefCell::new(Rc::new(crate::dialogs::pick_folder)),
+        open_path: RefCell::new(Rc::new(|path: &str| crate::open::open_path(path))),
         counted: std::cell::Cell::new((-1, 0)),
         count_timer: slint::Timer::default(),
         timer: slint::Timer::default(),
@@ -4148,6 +4340,7 @@ mod tests {
             frames,
             detections: vec![detection(201, 2, None)],
             taste_head: false,
+            newest_after_id: 0,
         };
         let mut model = Model::new(1, review, "bursts", "frame");
         let views = [
@@ -4254,6 +4447,7 @@ mod tests {
                 detection(107, 7, None),
             ],
             taste_head: false,
+            newest_after_id: 0,
         }
     }
 
@@ -4305,6 +4499,18 @@ mod tests {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .push((action.to_string(), args.clone()));
+            if action == "copy_picks" {
+                let ids = args
+                    .get("ids")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                return Ok(json!({
+                    "copied": ids.len(), "failed": [], "failedCount": 0,
+                    "destination": args.get("destination").cloned().unwrap_or(Value::Null),
+                    "total": ids.len(),
+                }));
+            }
             if action == "mark" {
                 let id = args.get("imageId").and_then(Value::as_i64).unwrap_or(0);
                 if self
@@ -4908,6 +5114,7 @@ mod tests {
             frames,
             detections: vec![detection(201, 2, None), culled],
             taste_head: false,
+            newest_after_id: 0,
         };
         let mut model = Model::new(1, review, "bursts", "frame");
         for (id, picked, rejected, stars) in [
@@ -5914,6 +6121,68 @@ mod tests {
     }
 
     #[test]
+    fn the_newest_view_offers_copy_and_open_for_its_shown_picks() {
+        let mut payload = review();
+        payload.newest_after_id = 3;
+        let engine = Recorder::new(payload);
+        let (app, ctl) = page(engine.clone());
+        let body = app.global::<ReviewBodyState>();
+        assert!(
+            !body.get_newest_actions_visible(),
+            "the copy/open actions wait for the newest-session picks"
+        );
+
+        body.invoke_filter_picked("show".into(), "newest".into());
+        settle(&app);
+        assert!(
+            body.get_newest_actions_visible(),
+            "the newest view shows its actions"
+        );
+        assert_eq!(body.get_newest_picks_count(), 2, "one pick per new burst");
+
+        // Copy: a fake folder, so no dialog opens; the engine call is the
+        // wiring under test (the copy itself is the engine's test).
+        let dest = PathBuf::from("/tmp/picks-dest-test");
+        *ctl.copy_folder.borrow_mut() = Rc::new(move || Some(dest.clone()));
+        body.invoke_newest_copy_picks();
+        settle(&app);
+        let calls = engine.calls.lock().unwrap();
+        let copy = calls
+            .iter()
+            .find(|(action, _)| action == "copy_picks")
+            .expect("the copy went to the engine");
+        assert_eq!(copy.1["jobId"], 1);
+        assert_eq!(copy.1["destination"], "/tmp/picks-dest-test");
+        assert_eq!(copy.1["ids"], json!([4, 7]));
+        drop(calls);
+        assert!(
+            toast_texts(&app)
+                .iter()
+                .any(|text| text.contains("2 picks copied")),
+            "the brought-back count is shown: {:?}",
+            toast_texts(&app)
+        );
+
+        // Open: a recording opener, so no program is spawned.
+        let opened = Rc::new(RefCell::new(Vec::<String>::new()));
+        let seen = opened.clone();
+        *ctl.open_path.borrow_mut() = Rc::new(move |path: &str| {
+            seen.borrow_mut().push(path.to_string());
+            Ok(())
+        });
+        body.invoke_newest_open_picks();
+        settle(&app);
+        assert_eq!(
+            *opened.borrow(),
+            vec![
+                "/photos/IMG_0004.CR3".to_string(),
+                "/photos/IMG_0007.CR3".to_string()
+            ],
+            "exactly the shown picks are opened"
+        );
+    }
+
+    #[test]
     fn a_refused_single_mark_leaves_no_undo_step_and_no_success_toast() {
         let engine = Recorder::new(review());
         let (app, ctl) = page(engine.clone());
@@ -6379,6 +6648,7 @@ mod tests {
             ],
             detections: vec![],
             taste_head: false,
+            newest_after_id: 0,
         }
     }
 

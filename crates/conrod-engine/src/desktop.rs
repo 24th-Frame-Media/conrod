@@ -309,6 +309,44 @@ pub(crate) fn plan_import(db: &Connection, root: &Path, paths: &[PathBuf]) -> Re
     })
 }
 
+/// The highest image id an album already holds, 0 when it holds none: the
+/// newest-session boundary the next batch to join it is measured from.
+pub(crate) fn max_image_id(db: &Connection, job: i64) -> Result<i64> {
+    scalar(
+        db,
+        "SELECT COALESCE(MAX(id),0) FROM images WHERE job_id=?",
+        [job],
+    )
+}
+
+/// Record `boundary` in the album's `settings_json` as its newest-session
+/// edge (see `Settings::newest_session_after_id`), next to whatever else the
+/// album carries. Called in the same transaction that adds the new frames:
+/// a scan that adds nothing never calls it, so the previous newest session
+/// stands.
+pub(crate) fn set_newest_boundary(db: &Connection, job: i64, boundary: i64) -> Result<()> {
+    let stored: Option<String> = db
+        .query_row("SELECT settings_json FROM jobs WHERE id=?", [job], |r| {
+            r.get(0)
+        })
+        .optional()
+        .map_err(err)?;
+    let mut map: Map<String, Value> = stored
+        .and_then(|text| serde_json::from_str::<Map<String, Value>>(&text).ok())
+        .unwrap_or_default();
+    map.insert(
+        "newest_session_after_id".into(),
+        Value::Number(boundary.into()),
+    );
+    let text = serde_json::to_string(&map).map_err(err)?;
+    db.execute(
+        "UPDATE jobs SET settings_json=? WHERE id=?",
+        params![text, job],
+    )
+    .map_err(err)?;
+    Ok(())
+}
+
 /// Burst keys stay small and positive; a keep-set's key is offset past them so
 /// a bracket never collides with a burst number.
 const SET_KEY_BASE: i64 = 1_000_000;
@@ -504,6 +542,7 @@ pub fn review_payload_typed(db: &Connection, job: i64) -> Result<ReviewPayload> 
         frames,
         detections,
         taste_head: crate::taste::available(),
+        newest_after_id: 0,
     })
 }
 
@@ -1239,6 +1278,7 @@ impl Desktop {
             write_label: None,
             mark_burst_picks: None,
             auto_apply: None,
+            read_only: None,
             leave_out: Vec::new(),
         })
         .map(|_| ())
@@ -1572,6 +1612,7 @@ impl Desktop {
             }
             Command::GreycardPresets(a) => crate::greycard::presets_command(self, a.job_id),
             Command::GreycardApplyPreset(a) => crate::greycard::apply_preset(self, a.job_id, &a),
+            Command::CopyPicks(a) => crate::copy_picks::copy_picks(self, &a),
             Command::ScanFeed(a) => crate::scan_feed::scan_feed(self, &a),
         }
     }
@@ -2031,6 +2072,7 @@ impl Desktop {
     pub fn review_data(&self, job: i64) -> Result<ReviewPayload> {
         let mut payload = review_payload_typed(&lock(&self.reader), job)?;
         let settings = crate::operations::settings(self, job)?;
+        payload.newest_after_id = settings.newest_session_after_id;
         if let Some(list) = crate::analyze::entries_for(&settings) {
             reconcile_typed(&mut payload.detections, &list);
         }
@@ -2182,6 +2224,10 @@ impl Desktop {
             duplicates: usize,
             added: usize,
             settings: Settings,
+            /// This run writes nothing into the source files, whatever the
+            /// album's stored `auto_apply` says (a read-only card run, or the
+            /// import sheet unticked for an album that already exists).
+            suppress_auto_apply: bool,
             early: Option<Value>,
             /// Photos found but refused because their path is not valid
             /// UTF-8: reported to the caller, never stored lossily.
@@ -2189,6 +2235,12 @@ impl Desktop {
         }
         let prepared: Result<PreparedScan> = (|| {
             let mut settings = base_settings;
+            // This run writes nothing into the source files: an explicit
+            // read-only run, or the import sheet unticked (which an album
+            // that already exists must honour for this run too, not only at
+            // creation). Run-local: the album's stored choice is untouched,
+            // so a later explicit Export still writes.
+            let suppress_auto_apply = a.read_only == Some(true) || a.auto_apply == Some(false);
             // How far this run's tail goes, which stage it reads at, and what the
             // import found. A resume keeps the album's own stage; a folder that is
             // already an album only gains the frames it does not have yet.
@@ -2220,6 +2272,7 @@ impl Desktop {
                     duplicates: 0,
                     added: 0,
                     settings,
+                    suppress_auto_apply,
                     early: None,
                     skipped: Vec::new(),
                 })
@@ -2272,6 +2325,7 @@ impl Desktop {
                             duplicates: plan.duplicates,
                             added: 0,
                             settings,
+                            suppress_auto_apply,
                             early: Some(json!({
                                 "jobId": job,
                                 "duplicates": plan.duplicates,
@@ -2282,7 +2336,12 @@ impl Desktop {
                             skipped,
                         });
                     }
+                    // The newest session starts after everything the album
+                    // already holds: record that edge with the frames that
+                    // cross it, in the same transaction.
+                    let prior_max = max_image_id(&tx, job)?;
                     conrod_store::add_images(&tx, job, &plan.fresh).map_err(err)?;
+                    set_newest_boundary(&tx, job, prior_max)?;
                     let stored: String = tx
                         .query_row("SELECT settings_json FROM jobs WHERE id=?", [job], |r| {
                             r.get(0)
@@ -2308,6 +2367,7 @@ impl Desktop {
                         duplicates: plan.duplicates,
                         added,
                         settings,
+                        suppress_auto_apply,
                         early: None,
                         skipped,
                     })
@@ -2332,6 +2392,7 @@ impl Desktop {
                         duplicates: plan.duplicates,
                         added: 0,
                         settings,
+                        suppress_auto_apply,
                         early: Some(json!({
                             "jobId": holder,
                             "duplicates": plan.duplicates,
@@ -2362,6 +2423,9 @@ impl Desktop {
                         ));
                     }
                     settings.scan_profile = preset.name().into();
+                    // A first import is its own newest session: every frame
+                    // it adds is newer than the boundary 0.
+                    settings.newest_session_after_id = 0;
                     // The photographer's own defaults for this type, copied in now:
                     // the album keeps them whatever the profile does later.
                     settings.take_profile_defaults();
@@ -2459,6 +2523,7 @@ impl Desktop {
                         duplicates: plan.duplicates,
                         added,
                         settings,
+                        suppress_auto_apply,
                         early: None,
                         skipped,
                     })
@@ -2475,6 +2540,7 @@ impl Desktop {
             duplicates,
             added,
             settings,
+            suppress_auto_apply,
             early,
             skipped,
         } = match prepared {
@@ -2523,8 +2589,9 @@ impl Desktop {
             reply
         };
         // The album's own auto-apply choice, not the global default: the
-        // import sheet's tick must actually stop the write pass.
-        let auto_apply = settings.auto_apply;
+        // import sheet's tick must actually stop the write pass. A read-only
+        // run (or the sheet unticked) stops it whatever the album stored.
+        let auto_apply = settings.auto_apply && !suppress_auto_apply;
         if let Some(reply) = early {
             task.finish();
             return Ok(with_skipped(reply));
@@ -5670,6 +5737,145 @@ mod tests {
         );
         drop(desktop);
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// The newest-session edge stored on an album, read back out of its
+    /// `settings_json` the way the review payload reads it.
+    fn newest_boundary(desktop: &Arc<Desktop>, job: i64) -> i64 {
+        let text: String = lock(&desktop.db)
+            .query_row("SELECT settings_json FROM jobs WHERE id=?", [job], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        let map: Map<String, Value> = serde_json::from_str(&text).unwrap();
+        map["newest_session_after_id"].as_i64().unwrap_or(0)
+    }
+
+    #[test]
+    fn the_newest_session_boundary_moves_only_when_frames_arrive_and_survives_a_restart() {
+        let root =
+            std::env::temp_dir().join(format!("conrod-boundary-{}-{}", std::process::id(), now()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("a.jpg"), b"x").unwrap();
+        std::fs::write(root.join("b.jpg"), b"x").unwrap();
+        let scan_index = |desktop: &Arc<Desktop>| {
+            desktop
+                .dispatch(
+                    "scan",
+                    json!({"root": root.to_string_lossy(), "stage": "index"}),
+                )
+                .unwrap()
+        };
+        let max_id = |desktop: &Arc<Desktop>, job: i64| -> i64 {
+            lock(&desktop.db)
+                .query_row(
+                    "SELECT COALESCE(MAX(id),0) FROM images WHERE job_id=?",
+                    [job],
+                    |r| r.get::<_, i64>(0),
+                )
+                .unwrap()
+        };
+
+        let desktop = Desktop::open(root.clone()).unwrap();
+        let first = scan_index(&desktop);
+        let job = first["jobId"].as_i64().unwrap();
+        assert_eq!(first["added"], 2);
+        assert_eq!(
+            newest_boundary(&desktop, job),
+            0,
+            "a first import is its own newest session"
+        );
+        let after_first = max_id(&desktop, job);
+
+        // A re-scan that adds nothing keeps the previous newest session.
+        let again = scan_index(&desktop);
+        assert_eq!(again["added"], 0);
+        assert_eq!(newest_boundary(&desktop, job), 0);
+
+        // A frame that arrived since moves the edge to what the album held
+        // before it, and a further empty re-scan leaves that standing.
+        std::fs::write(root.join("c.jpg"), b"x").unwrap();
+        assert_eq!(scan_index(&desktop)["added"], 1);
+        assert_eq!(newest_boundary(&desktop, job), after_first);
+        assert_eq!(scan_index(&desktop)["added"], 0);
+        assert_eq!(newest_boundary(&desktop, job), after_first);
+        let after_third = max_id(&desktop, job);
+        assert!(after_third > after_first);
+        drop(desktop);
+
+        // The edge is in the album's own settings, so a restart reads the
+        // same newest session, and the next arrival moves it again.
+        let desktop = Desktop::open(root.clone()).unwrap();
+        assert_eq!(
+            newest_boundary(&desktop, job),
+            after_first,
+            "persisted across a restart"
+        );
+        std::fs::write(root.join("d.jpg"), b"x").unwrap();
+        assert_eq!(scan_index(&desktop)["added"], 1);
+        assert_eq!(newest_boundary(&desktop, job), after_third);
+        drop(desktop);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_read_only_scan_writes_nothing_to_the_source_even_with_auto_apply_on() {
+        use crate::testkit::Lib;
+        // The shell's own switch, held only for this test and put back after.
+        struct AutoOn;
+        impl AutoOn {
+            fn new() -> (AutoOn, std::sync::MutexGuard<'static, ()>) {
+                let guard = lock(&crate::HOME_LOCK);
+                crate::metadata::set_auto_apply_enabled(true);
+                (AutoOn, guard)
+            }
+        }
+        impl Drop for AutoOn {
+            fn drop(&mut self) {
+                crate::metadata::set_auto_apply_enabled(false);
+            }
+        }
+        let (_on, _lock) = AutoOn::new();
+
+        let lib = Lib::new("read-only-scan");
+        let source = lib.root.join("card.jpg");
+        std::fs::write(&source, b"camera-bytes").unwrap();
+        let bytes_before = std::fs::read(&source).unwrap();
+        let mtime_before = std::fs::metadata(&source).unwrap().modified().unwrap();
+        lib.frame("card.jpg", Some(1));
+        let stored: String = lib.one("SELECT settings_json FROM jobs WHERE id=?", [lib.job]);
+        let map: Map<String, Value> = serde_json::from_str(&stored).unwrap();
+        assert_eq!(map["auto_apply"], json!(true), "the album would auto-apply");
+
+        let reply = lib
+            .run("scan", json!({"jobId": lib.job, "readOnly": true}))
+            .unwrap();
+        assert_eq!(reply["jobId"], lib.job);
+        for _ in 0..1200 {
+            if !lib.d().scanning()
+                && lib.one::<String>("SELECT status FROM jobs WHERE id=?", [lib.job]) != "scanning"
+            {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        // The write pass, were it to run, follows the finishing flag at once.
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        assert_eq!(
+            std::fs::read(&source).unwrap(),
+            bytes_before,
+            "the source bytes are untouched"
+        );
+        assert_eq!(
+            std::fs::metadata(&source).unwrap().modified().unwrap(),
+            mtime_before,
+            "the source mtime is untouched"
+        );
+        assert!(
+            !lib.root.join("card.xmp").exists(),
+            "no sidecar was written"
+        );
     }
 
     #[test]

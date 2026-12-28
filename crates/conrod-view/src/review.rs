@@ -224,6 +224,10 @@ pub struct Facet {
 pub enum View {
     All,
     Keepers,
+    /// The best frame of each burst among the newest session's photos
+    /// (frames with an id above the album's boundary; see
+    /// [`crate::stacks::newest_pick_ids`]).
+    Newest,
     Undecided,
     Rejected,
     Top3,
@@ -234,6 +238,7 @@ impl View {
     pub fn parse(id: &str) -> View {
         match id {
             "keepers" => View::Keepers,
+            "newest" => View::Newest,
             "undecided" => View::Undecided,
             "rejected" => View::Rejected,
             "top3" => View::Top3,
@@ -246,6 +251,7 @@ impl View {
         match self {
             View::All => "all",
             View::Keepers => "keepers",
+            View::Newest => "newest",
             View::Undecided => "undecided",
             View::Rejected => "rejected",
             View::Top3 => "top3",
@@ -303,6 +309,10 @@ pub struct Filters {
     pub facet: Option<Facet>,
     /// A Lightroom colour label the photos must carry.
     pub label: Option<String>,
+    /// The newest session's edge for [`View::Newest`]: frames with an id
+    /// above it are the newest import. 0 is the whole album (a first import
+    /// or an album saved before the boundary existed).
+    pub newest_after_id: i64,
 }
 
 impl Default for Filters {
@@ -314,6 +324,7 @@ impl Default for Filters {
             sort: Sort::Frame,
             facet: None,
             label: None,
+            newest_after_id: 0,
         }
     }
 }
@@ -1166,6 +1177,7 @@ struct VisibleSetup {
     keepers: HashSet<i64>,
     needle: String,
     top3: Option<HashMap<i64, i64>>,
+    newest: Option<HashSet<i64>>,
 }
 
 fn visible_setup(
@@ -1183,10 +1195,20 @@ fn visible_setup(
     } else {
         None
     };
+    let newest = if filters.view == View::Newest {
+        Some(crate::stacks::newest_pick_ids(
+            frames,
+            facts,
+            filters.newest_after_id,
+        ))
+    } else {
+        None
+    };
     VisibleSetup {
         keepers,
         needle: filters.search.trim().to_lowercase(),
         top3,
+        newest,
     }
 }
 
@@ -1234,6 +1256,10 @@ fn frame_passes(
             !setup.keepers.contains(&frame.id) && decision_of(frame, facts) == "undecided"
         }
         View::Keepers => setup.keepers.contains(&frame.id),
+        View::Newest => setup
+            .newest
+            .as_ref()
+            .is_some_and(|picks| picks.contains(&frame.id)),
         View::Top3 => setup
             .top3
             .as_ref()
@@ -1259,6 +1285,13 @@ pub fn visible_frames_with_palette(
         .cloned()
         .collect();
     let mut shown = sort_frames(shown, filters.sort, &setup.keepers);
+    if filters.view == View::Newest {
+        // Keepers first, like the keeper view under the Pick order: a burst
+        // whose own keeper made the newest session leads a burst represented
+        // only by its best new frame. Stable, so the chosen order stands
+        // within each half.
+        shown.sort_by_key(|frame| !setup.keepers.contains(&frame.id));
+    }
     if filters.sort == Sort::Car {
         let cars = cars_of_bursts(frames, facts);
         shown.sort_by_cached_key(|frame| {
@@ -2108,6 +2141,7 @@ mod tests {
                 ..Detection::default()
             }],
             taste_head: false,
+            newest_after_id: 0,
         };
         let facts = build_facts(&review);
         let frame = &facts[&1];
@@ -2141,6 +2175,7 @@ mod tests {
                 ..Detection::default()
             }],
             taste_head: false,
+            newest_after_id: 0,
         };
         let facts = build_facts(&frame(
             "{\"make\":\"Ford\",\"class_label\":\"Ford Falcon FG\",\"class_make\":\"Ford\",\"class_conf\":0.91}",
@@ -2192,6 +2227,71 @@ mod tests {
         assert_eq!(ids(View::Rejected), vec![1]);
         assert_eq!(ids(View::All), vec![1, 2]);
         assert_eq!(ids(View::Undecided), vec![2]);
+    }
+
+    #[test]
+    fn the_newest_view_shows_each_new_burst_s_best_keeper_first_and_counts_agree() {
+        let frame = |id: i64, burst: i64, rating: f64| Frame {
+            id,
+            path: format!("C:\\Photos\\IMG_{id:04}.CR3"),
+            burst_key: Some(burst),
+            rating: Some(rating),
+            ..Frame::default()
+        };
+        let frames = vec![
+            frame(1, 10, 0.9),
+            frame(2, 10, 0.6),
+            frame(3, 10, 0.95),
+            frame(4, 20, 0.8),
+            frame(5, 20, 0.99),
+            Frame {
+                rejected: 1,
+                ..frame(6, 30, 0.5)
+            },
+            frame(7, 40, 0.7),
+        ];
+        // Burst 10's engine pick is its older frame 1; burst 20's is the new
+        // frame 4. Burst 30 is a rejected lone frame.
+        let facts: HashMap<i64, ReviewFrameFacts> = [1, 4]
+            .into_iter()
+            .map(|id| {
+                (
+                    id,
+                    ReviewFrameFacts {
+                        pick: true,
+                        ..ReviewFrameFacts::default()
+                    },
+                )
+            })
+            .collect();
+        let newest = |after_id: i64| Filters {
+            view: View::Newest,
+            newest_after_id: after_id,
+            ..Filters::default()
+        };
+        let ids = |filters: &Filters| {
+            visible_frames(&frames, &facts, filters, None, None)
+                .iter()
+                .map(|frame| frame.id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(View::parse("newest"), View::Newest);
+        assert_eq!(View::Newest.id(), "newest");
+        // After id 1: burst 10 straddles, so its sharpest new frame (3)
+        // stands in; burst 20's keeper (4) leads the view; the rejected
+        // burst has no pick; the lone new frame (7) is its own pick.
+        assert_eq!(ids(&newest(1)), vec![4, 3, 7]);
+        assert_eq!(
+            visible_count(&frames, &facts, &newest(1), None, None),
+            ids(&newest(1)).len(),
+            "the count is the view, not a second counting"
+        );
+        // Boundary 0 is the legacy album: the whole album's keepers, plus a
+        // lone frame as its own pick.
+        assert_eq!(ids(&newest(0)), vec![1, 4, 7]);
+        // Nothing arrived after the last frame.
+        assert!(ids(&newest(99)).is_empty());
+        assert_eq!(visible_count(&frames, &facts, &newest(99), None, None), 0);
     }
 
     /// An album exercising every clause the sidebar counts over: hand marks,
@@ -2280,6 +2380,7 @@ mod tests {
                 vehicle(103, 1, Some("77"), None),
             ],
             taste_head: false,
+            newest_after_id: 0,
         };
         let facts = build_facts(&review);
         (frames, facts)
@@ -2327,6 +2428,7 @@ mod tests {
                                     sort: Sort::Frame,
                                     facet: facet.clone(),
                                     label: label.map(str::to_owned),
+                                    newest_after_id: 0,
                                 };
                                 let ordered = visible_frames(
                                     &frames,
@@ -2462,6 +2564,7 @@ mod tests {
             frames: frames.clone(),
             detections: Vec::new(),
             taste_head: false,
+            newest_after_id: 0,
         };
         let facts = build_facts(&review);
         SORT_CALLS.with(|calls| calls.set(0));
@@ -2551,6 +2654,7 @@ mod tests {
             frames: frames.clone(),
             detections: Vec::new(),
             taste_head: false,
+            newest_after_id: 0,
         };
         let facts = build_facts(&review);
         let keepers = HashSet::from([1]);
@@ -2880,6 +2984,7 @@ mod tests {
                 read(5, Some("1"), None),
             ],
             taste_head: false,
+            newest_after_id: 0,
         };
         let facts = build_facts(&review);
         let cars = cars_of_bursts(&review.frames, &facts);

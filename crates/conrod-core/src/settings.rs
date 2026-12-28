@@ -775,6 +775,14 @@ pub struct Settings {
     /// colour label, because Lightroom keeps pick flags catalog-only). Off,
     /// only an export does it.
     pub auto_apply: bool,
+    /// The newest imported batch's lower edge: frames with an image id above
+    /// this were added by the most recent import that added anything, so they
+    /// are the newest session. 0 (the default, and what an album saved before
+    /// this field existed reads as) means every frame is in the newest
+    /// session. Per album: written when new frames join an existing album,
+    /// and left alone by a scan that adds nothing.
+    #[serde(default)]
+    pub newest_session_after_id: i64,
     pub analysis_workers: i64,
     pub preview_workers: i64,
     pub detect_workers: i64,
@@ -1006,6 +1014,7 @@ impl Default for Settings {
             greycard_preset: String::new(),
             greycard_preset_path: String::new(),
             auto_apply: true,
+            newest_session_after_id: 0,
             analysis_workers: 3,
             preview_workers: 4,
             detect_workers: 2,

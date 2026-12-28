@@ -1933,6 +1933,7 @@ impl Mock {
             frames,
             detections,
             taste_head: false,
+            newest_after_id: 0,
         }
     }
 
@@ -2554,6 +2555,21 @@ impl EngineApi for Mock {
                     "skipped": 0,
                     "failed": 0,
                     "failures": [],
+                })
+            }
+            // The mock copies nothing: it reports the picks it was handed.
+            "copy_picks" => {
+                let ids = a
+                    .get("ids")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                json!({
+                    "copied": ids.len(),
+                    "failed": [],
+                    "failedCount": 0,
+                    "destination": a.get("destination").cloned().unwrap_or(Value::Null),
+                    "total": ids.len(),
                 })
             }
             "write" => {

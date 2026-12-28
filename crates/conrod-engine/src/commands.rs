@@ -218,6 +218,12 @@ pub struct ScanArgs {
     /// sheet sets it with the same tick, so "nothing is written" is literal.
     #[serde(default)]
     pub auto_apply: Option<bool>,
+    /// This run writes nothing into the source files, whatever the album's
+    /// own `auto_apply` says: the card workflow, where the files stay as the
+    /// camera left them and only an explicit Export writes later. Run-local:
+    /// it is never stored on the album.
+    #[serde(default)]
+    pub read_only: Option<bool>,
     /// Detector and reader switches for the *new* album (`profile::Feature`
     /// keys to booleans); a missing key follows the shoot type.
     #[serde(default)]
@@ -226,6 +232,19 @@ pub struct ScanArgs {
     /// down with `/` between, as `folder_photos` names them.
     #[serde(default)]
     pub leave_out: Vec<String>,
+}
+
+/// `copy_picks`: copy the original files of these frames of one album to a
+/// folder the photographer chose, keeping each file's place from the album
+/// root down. Nothing is overwritten and no source file is touched.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CopyPicksArgs {
+    #[serde(deserialize_with = "positive")]
+    pub job_id: i64,
+    pub destination: String,
+    #[serde(default, deserialize_with = "positive_all")]
+    pub ids: Vec<i64>,
 }
 
 /// Identify an album. `scope` overrides the album's `identify_scope` for this
@@ -833,6 +852,8 @@ pub enum Command {
     /// Lay one Greycard preset over a scope of the album's photos, in the
     /// background. Explicit only: the scan never applies a preset itself.
     GreycardApplyPreset(GreycardApplyPresetArgs),
+    /// Copy the original files of the named picks to a chosen folder.
+    CopyPicks(CopyPicksArgs),
     /// What one pipeline step has produced so far, for the Scan page's live feed.
     ScanFeed(ScanFeedArgs),
 }
@@ -1431,6 +1452,38 @@ mod tests {
             json!({"jobId": 4, "preset": "Warm Negative", "imageId": 0})
         )
         .is_err());
+    }
+
+    #[test]
+    fn copy_picks_and_a_read_only_scan_parse_their_wire_shape() {
+        let Ok(Command::CopyPicks(a)) = Command::parse(
+            "copy_picks",
+            json!({"jobId": 7, "destination": "/picks", "ids": [3, 9]}),
+        ) else {
+            panic!("expected CopyPicks");
+        };
+        assert_eq!((a.job_id, a.destination.as_str()), (7, "/picks"));
+        assert_eq!(a.ids, vec![3, 9]);
+        assert!(Command::parse(
+            "copy_picks",
+            json!({"jobId": 7, "destination": "/picks", "ids": [0]})
+        )
+        .is_err());
+        assert!(
+            Command::parse("copy_picks", json!({"jobId": 0, "destination": "/picks"})).is_err()
+        );
+        assert!(Command::parse("copy_picks", json!({"jobId": 7})).is_err());
+        let Ok(Command::Scan(scan)) =
+            Command::parse("scan", json!({"root": "C:\\\\Photos", "readOnly": true}))
+        else {
+            panic!("expected Scan");
+        };
+        assert_eq!(scan.read_only, Some(true));
+        let Ok(Command::Scan(scan)) = Command::parse("scan", json!({"root": "C:\\\\Photos"}))
+        else {
+            panic!("expected Scan");
+        };
+        assert_eq!(scan.read_only, None, "absent is not a read-only run");
     }
 }
 

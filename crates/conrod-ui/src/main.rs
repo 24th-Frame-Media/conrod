@@ -3411,6 +3411,7 @@ mod tests {
             frames,
             detections: Vec::new(),
             taste_head: false,
+            newest_after_id: 0,
         }
     }
 

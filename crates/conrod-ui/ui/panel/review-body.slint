@@ -90,6 +90,12 @@ export global ReviewBodyState {
     in-out property <int> picked-count: 0;
     in-out property <string> picked-label: "";
 
+    // ── the newest session's picks (Copy picks… / Open picks) ───────
+    in-out property <bool> newest-actions-visible: false;
+    in-out property <int> newest-picks-count: 0;
+    callback newest-copy-picks();
+    callback newest-open-picks();
+
     // ── the banners ────────────────────────────────────────────────
     /// The quiet note that this album rejects under another line than the
     /// library's: its words, and whether the change is under way.
@@ -316,6 +322,25 @@ export component ReviewFilters inherits Rectangle {
             for chip in ReviewBodyState.show-options: FilterChipRow {
                 chip: chip;
                 clicked => { ReviewBodyState.filter-picked("show", chip.id); }
+            }
+        }
+
+        if ReviewBodyState.newest-actions-visible: VerticalLayout {
+            spacing: Theme.space-1;
+            padding-top: Theme.space-1;
+            Text {
+                text: ReviewBodyState.newest-picks-count + " newest picks";
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                wrap: word-wrap;
+            }
+            Button {
+                text: @tr("Copy picks…");
+                clicked => { ReviewBodyState.newest-copy-picks(); }
+            }
+            Button {
+                text: @tr("Open picks");
+                clicked => { ReviewBodyState.newest-open-picks(); }
             }
         }
 
