@@ -4,6 +4,11 @@ This page is for a photographer shooting stock photos of cars for a dealer, one 
 
 > **Little tested.** Dealership jobs have had far less testing than racing. Conrod was tested most on motorsport. Check every plate and model read before you hand the photos over.
 
+![Car at a dealership](../../website/assets/img/dealership.webp)
+
+*Photo: Dietmar Rabich / Wikimedia Commons, [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).*
+
+
 ## Set up the job
 
 Work one album per car. It needs no feature that is missing today, and it keeps each car's photos together.
@@ -41,4 +46,4 @@ Press **Export** in Review. Stars, colour labels and keywords go into the car's 
 
 > **Not in Conrod yet.** Conrod cannot tell a front view from a rear view. A shot list that ticks off angles as you shoot, and warns you a driver-side rear view is still missing, is live-helper work ([issue 25](https://github.com/24th-Frame-Media/conrod/issues/25)). Keep your own list beside the camera for now, and work angle by angle so nothing is missed.
 
-> **Not in Conrod yet.** Applying one photo preset to all the picked photos from inside Conrod is planned ([issue 12](https://github.com/24th-Frame-Media/conrod/issues/12)). Edit the picks in your RAW editor for now.
+> **Presets.** In Review, open the **Shoot** menu and choose **Apply a Greycard preset…** to lay one Greycard preset over all suggested keepers, your hand picks, or the photos you have selected. Photos that already have an edit are skipped unless you tick the box. See [hand-over](hand-over.md#greycard).

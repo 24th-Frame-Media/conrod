@@ -77,7 +77,7 @@ python3 -m http.server 4173
 
 ## Pictures
 
-Every picture is the real app or a real race photo, saved as WebP in `assets/img/`.
+Every picture is the real app, a real race photo, or a credited Wikimedia Commons photo, saved as WebP in `assets/img/`.
 
 | File | Where | What |
 | --- | --- | --- |
@@ -88,6 +88,10 @@ Every picture is the real app or a real race photo, saved as WebP in `assets/img
 | `loupe.webp` | Review | One photo in the loupe, with boxes on |
 | `number.webp` | Identify | The words beside it are what Conrod read in this photo |
 | `moment.webp` | Custom AI | The same, for Spotter and Decider |
+| `car-meet.webp` | Guide: car meets | "Car meet Singapore" by Iorisrandombses5001, Wikimedia Commons, CC0 |
+| `dealership.webp` | Guide: dealership stock | "Münster, Beresa, Mercedes-Benz C-Klasse Cabrio -- 2018 -- 1708" by Dietmar Rabich, Wikimedia Commons, CC BY-SA 4.0 |
+| `import.webp` | Guide: first race day | The Import photos sheet with a folder picked, real app with sample photos |
+| `export.webp` | Guide: hand over | The Export sheet listing stars, colour labels and keywords, real app sample data |
 
 To replace one, keep the file name, and update `width`, `height` and `alt` in
 `index.html` if the picture changes.

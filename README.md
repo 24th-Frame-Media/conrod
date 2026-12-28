@@ -70,7 +70,7 @@ Download from [Releases](https://github.com/24th-Frame-Media/conrod/releases):
 - **Graphics card (optional)**: detection can run on a graphics card, through Vulkan on Linux and DirectML on Windows. Without one, detection runs on the processor.
 - **Optional AI**: make/model/colour needs a vision model. Use a local [Ollama](https://ollama.com/) server (`ollama pull qwen3-vl:8b-instruct-q4_K_M`), or add an OpenRouter or OpenCode credits key in **Settings > AI models**. Conrod's built-in Spotter reads vehicles, and its built-in Conrod Decider (or JEV through OpenCode credits) judges moments.
 - **Other photo programs (optional)**: Conrod writes stars, picks and colour labels straight into your files by default, so [Greycard](https://greycard.org), Lightroom and others see them without anything else installed. Conrod opens albums in Greycard. An optional Conrod Bridge plug-in can apply them in a Lightroom Classic catalog.
-- **Existing Users**: libraries in `~/.conrod`, on Windows `%USERPROFILE%\.conrod` (settings, models, Lightroom bridge packages) open automatically. If you try the 2.0.0-beta.2 test version, copy that folder first and keep the copy somewhere safe.
+- **Existing Users**: libraries in `~/.conrod`, on Windows `%USERPROFILE%\.conrod` (settings, models, Lightroom bridge packages) open automatically. If you try a 2.0 beta, copy that folder first and keep the copy somewhere safe.
 - See [`docs/user/ai-models.md`](docs/user/ai-models.md) for model choices, prices, and setup, and [`docs/wiki/`](docs/wiki/Home.md) for photographer-facing guides.
 
 ---

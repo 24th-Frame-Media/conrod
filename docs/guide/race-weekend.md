@@ -22,7 +22,7 @@ In the Library, a waiting album shows its place in line, under **Needs attention
 
 An entry list tells Conrod which team and drivers belong to each race number. Add it in the import sheet: open **Advanced**, then press **Entry list (CSV or JSON)…** and choose the file. You can also set one later in **Settings > AI models**, under **Known vehicles and names**.
 
-In beta 2, Roundel (race numbers) is the new race-number reader. **Settings > AI models > Read race numbers** offers **Roundel (race numbers)** or **PP-OCR (older)**. Roundel needs its own models. They are fetched with the other models. It leaves a number blank when not sure enough. With an entry list, it chooses only listed numbers.
+In the 2.0 beta, Roundel (race numbers) is the new race-number reader. **Settings > AI models > Read race numbers** offers **Roundel (race numbers)** or **PP-OCR (older)**. Roundel needs its own models. They are fetched with the other models. It leaves a number blank when not sure enough. With an entry list, it chooses only listed numbers.
 
 Two file forms are accepted:
 

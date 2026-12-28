@@ -20,13 +20,15 @@ Copy each card into its own folder on your computer. Use one folder for the day,
 8. Leave **Write the files after the scan** ticked. Stars, picks, colour labels and keywords then go into your files when the scan finishes. By default that writing goes beside each RAW file. See [Settings reference](../wiki/Settings-reference.md) for the switch that sends it inside the RAW file instead.
 9. Press the main button to start.
 
+![Conrod Import photos sheet: a folder picked with its photos on the left, and shoot type, workflow and identify settings on the right](../../website/assets/img/import.webp)
+
 ## 3. While it scans
 
 The album is locked while it runs, and its Scan page opens. The wall shows each photo as it is read, with what was found in it. The steps at the right show how far each one has got.
 
 **Pause** holds the run and **Resume** goes on from there. **Stop** ends the run, and what was done stays. If Conrod closes mid-scan, the next start puts the album back to stopped, ready to resume.
 
-> **Memory in beta 2.** Scans use fewer workers when the computer has little memory left. If Conrod has to close, it says why and writes `conrod.log` in `.conrod`. Open Conrod again and press **Resume** to carry on where it stopped. Linux isolated tests passed. Windows with DirectML still needs testing on the laptop, so close other big programs on long Windows scans for now ([issue 29](https://github.com/24th-Frame-Media/conrod/issues/29), [issue 30](https://github.com/24th-Frame-Media/conrod/issues/30)).
+> **Memory.** Scans use fewer workers when the computer has little memory left. If Conrod has to close, it says why and writes `conrod.log` in `.conrod`. Open Conrod again and press **Resume** to carry on where it stopped. Memory levels off with album size on Windows and Linux.
 
 ## 4. Check the cull in Review
 

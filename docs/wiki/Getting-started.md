@@ -2,7 +2,7 @@
 
 [Home](Home.md) · Next: [Albums and scanning](Albums-and-scanning.md)
 
-These pages describe Conrod 2.0. Version 2.0.0-beta.2 is a public test version. Version 1.0.7 is the current normal version. Copy your `.conrod` folder before you try a beta.
+These pages describe Conrod 2.0. Version 2.0 beta is a public test version. Version 1.0.7 is the current normal version. Copy your `.conrod` folder before you try a beta.
 
 ## 1. Install
 
@@ -26,7 +26,7 @@ flatpak install --user kapsikkum-apps com.kapsikkum.Conrod
 
 Open Conrod from your app menu, or run `flatpak run com.kapsikkum.Conrod`. `flatpak update` brings new versions of 1.0.7.
 
-For the 2.0 beta, the repo does not have it yet. Download the `.flatpak` bundle (`Conrod-<v>-x86_64.flatpak`) from the 2.0.0-beta.2 release page, then install the file you downloaded:
+For the 2.0 beta, the repo does not have it yet. Download the `.flatpak` bundle (`Conrod-<v>-x86_64.flatpak`) from the latest 2.0 beta release page, then install the file you downloaded:
 
 ```sh
 flatpak install --user <file>

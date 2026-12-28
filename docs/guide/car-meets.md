@@ -4,6 +4,10 @@ This page is for a photographer shooting parked cars or bikes at a meet or show,
 
 > **Little tested.** Meets have had far less testing than racing. Conrod was tested most on motorsport. Treat every read on a meet album as a suggestion to check.
 
+![Car meet](../../website/assets/img/car-meet.webp)
+
+*Photo: [Car meet Singapore](https://commons.wikimedia.org/wiki/File:Car_meet_Singapore.jpg), CC0.*
+
 ## Pick the meet type
 
 1. Press **Import photos** (Ctrl+I) and choose the folder.
@@ -41,4 +45,4 @@ Press **Export** in Review. Stars, colour labels and keywords go into your files
 
 > **Not in Conrod yet.** Counting different cars at a meet, with the same car counted once from its plate and look, is live-helper work ([issue 24](https://github.com/24th-Frame-Media/conrod/issues/24)). For now you have to count them yourself.
 
-> **Not in Conrod yet.** Applying one photo preset to all your picked photos from inside Conrod is planned ([issue 12](https://github.com/24th-Frame-Media/conrod/issues/12)). Edit the picks in your RAW editor for now.
+> **Presets.** In Review, open the **Shoot** menu and choose **Apply a Greycard preset…** to lay one Greycard preset over all suggested keepers, your hand picks, or the photos you have selected. Photos that already have an edit are skipped unless you tick the box. See [hand-over](hand-over.md#greycard).

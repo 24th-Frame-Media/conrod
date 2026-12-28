@@ -22,7 +22,7 @@
 | **Conrod lost the folder** | The album folder or its drive is gone | Reconnect the drive, then press **Resume**. |
 | **The network drive is offline** | Conrod cannot reach the folder over the network | Check the network drive, then press **Resume**. |
 | **Conrod could not start reading** | A needed model could not be loaded | Check the downloads in **Settings > Advanced**, then press **Resume**. |
-| Conrod closes or vanishes mid-scan, and memory is low | Other big programs are using the computer's memory | In beta 2, scans use fewer workers when memory is low. If Conrod closes, it says why and writes `conrod.log` in `.conrod`. Close other big programs, open Conrod again, and press **Resume**. Windows with DirectML still needs testing on the laptop. |
+| Conrod closes or vanishes mid-scan, and memory is low | Other big programs are using the computer's memory | Scans use fewer workers when memory is low. If Conrod closes, it says why and writes `conrod.log` in `.conrod`. Close other big programs, open Conrod again, and press **Resume**. |
 
 ## Vision and identification
 

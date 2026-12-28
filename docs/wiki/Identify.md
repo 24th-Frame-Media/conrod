@@ -6,7 +6,7 @@ Identify reads the subjects found during culling. It runs as part of a scan, on 
 
 ## What it reads
 
-- **Race numbers**, from the car's panels, checked against your entry list when you have one. In beta 2 the reader is Roundel (race numbers) unless you choose PP-OCR (older) in **Settings > AI models**.
+- **Race numbers**, from the car's panels, checked against your entry list when you have one. In the 2.0 beta the reader is Roundel (race numbers) unless you choose PP-OCR (older) in **Settings > AI models**.
 - **Number plates**, found and read on this PC.
 - **Make, model, colour and team**, from the reading model.
 - **Sponsors and livery**, as visible text.
@@ -44,7 +44,7 @@ Roundel leaves a number blank when not sure enough. With an entry list, Roundel 
 
 An entry list is a CSV or JSON file with number, team, drivers, make, model and sponsors. Conrod fills team and drivers in from the number it reads. Add it in the import sheet under **Advanced**, in **Settings > AI models**, or in an album's shoot settings.
 
-In beta 2, when a confident number names one entry, that entry fills car, team and drivers without asking the vision model. Its note says the entry list filled it. Turn this off with **Skip the vision model for listed numbers** in **Settings > AI models**.
+In the 2.0 beta, when a confident number names one entry, that entry fills car, team and drivers without asking the vision model. Its note says the entry list filled it. Turn this off with **Skip the vision model for listed numbers** in **Settings > AI models**.
 
 ## Scopes
 

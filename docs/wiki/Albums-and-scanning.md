@@ -8,6 +8,8 @@ Each album points to one folder tree. Its name starts as the folder name. The al
 
 **Import photos** creates an album and starts its scan. Importing the same folder again adds only its new photos.
 
+In Review, **Show** offers **Best of newest session**: the sharpest pick of each burst from the latest import. From that view, **Copy picks…** copies the original files to a folder you choose without changing the sources, and **Open picks** opens them in your usual photo program. Turn **Write the files after the scan** off on the import sheet to keep the card untouched; you can still use Export later when you want to write ratings and labels.
+
 ## Shoot types
 
 The shoot type decides what Conrod looks for, what it reads, which moments it understands, and how strictly blur is judged. The picker groups types under Motorsport, Vehicles, Portraits, Events & sport, and Mixed. The full table is in [Shoot types](../shoot-types.md).
