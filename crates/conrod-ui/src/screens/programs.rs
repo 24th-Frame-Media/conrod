@@ -70,6 +70,7 @@ pub fn set(app: &App, found: Found) {
     state.set_lightroom_found(found.lightroom.found);
     state.set_greycard(found.greycard.ui_found);
     state.set_greycard_found(found.greycard.found());
+    state.set_greycard_cli(found.greycard.cli_found);
     state.set_greycard_line(found.greycard.line().into());
     let new = KNOWN.with(|known| *known.borrow() != found);
     if new {
@@ -138,8 +139,9 @@ mod tests {
             })),
         );
         assert!(state.get_lightroom() && state.get_lightroom_found());
-        // Its command alone opens nothing.
+        // Its command alone opens nothing, but a preset can still be applied.
         assert!(state.get_greycard_found() && !state.get_greycard());
+        assert!(state.get_greycard_cli());
         // Settings without the key, as a save of something else answers, change
         // nothing.
         settings_saved(&app, &json!({}));

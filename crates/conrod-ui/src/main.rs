@@ -393,6 +393,7 @@ fn run_inner() -> Result<(), String> {
     // The Review sheets (L44b) are part of the window from the start too; their
     // engines and the album they speak of arrive below.
     let lightroom_import = screens::lightroom_import::install(&app);
+    let greycard_preset = screens::greycard_preset::install(&app);
     let shoot_stats = screens::shoot_stats::install(&app);
     let export = screens::export::install(&app);
     let identifications = screens::identifications::install(&app);
@@ -699,6 +700,7 @@ fn run_inner() -> Result<(), String> {
         let benchmark_truth = benchmark_truth.clone();
         let global_stats = global_stats.clone();
         let lightroom_import = lightroom_import.clone();
+        let greycard_preset = greycard_preset.clone();
         let shoot_stats = shoot_stats.clone();
         let export = export.clone();
         let identifications = identifications.clone();
@@ -859,6 +861,7 @@ fn run_inner() -> Result<(), String> {
                         // The Review sheets read once their engine is here too.
                         let adopt = adopt_reads.as_ref();
                         screens::lightroom_import::attach(&lightroom_import, engine.clone(), adopt);
+                        screens::greycard_preset::attach(&greycard_preset, engine.clone(), adopt);
                         screens::shoot_stats::attach(&shoot_stats, engine.clone(), adopt);
                         screens::export::attach(&export, engine.clone(), adopt);
                         screens::identifications::attach(&identifications, engine.clone(), adopt);
@@ -1061,6 +1064,7 @@ fn run_inner() -> Result<(), String> {
                 watch_again(&app, &shell);
                 settle_finish(&app, &shell);
                 screens::export::settle(&app);
+                screens::greycard_preset::settle(&app);
                 state = shell.borrow_mut();
                 if app.global::<UpdateState>().get_confirm_needed()
                     && !app.global::<Shell>().get_sheet_confirm()
@@ -1770,6 +1774,7 @@ pub(crate) fn open_sheet(app: &App, id: &str) {
         "global-stats" => shell.set_sheet_global_stats(true),
         "identifications" => shell.set_sheet_identifications(true),
         "lightroom-import" => shell.set_sheet_lightroom_import(true),
+        "greycard-preset" => shell.set_sheet_greycard_preset(true),
         "wizard" => shell.set_sheet_wizard(true),
         "whats-new" => app.global::<WhatsNewState>().set_open(true),
         "shortcuts" => shell.set_sheet_shortcuts(true),
@@ -1805,6 +1810,7 @@ fn close_sheets(app: &App) {
     shell.set_sheet_global_stats(false);
     shell.set_sheet_identifications(false);
     shell.set_sheet_lightroom_import(false);
+    shell.set_sheet_greycard_preset(false);
     shell.set_sheet_wizard(false);
     shell.set_sheet_confirm(false);
     shell.set_sheet_shortcuts(false);
@@ -4404,6 +4410,7 @@ mod tests {
             "// SHEET:global-stats",
             "// SHEET:identifications",
             "// SHEET:lightroom-import",
+            "// SHEET:greycard-preset",
             "// SHEET:wizard",
             "// SHEET:whats-new",
             "// SHEET:shortcuts",

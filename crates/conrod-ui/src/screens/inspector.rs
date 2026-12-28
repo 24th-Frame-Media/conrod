@@ -698,6 +698,16 @@ impl InspectorCtl {
         self.burst_action(true);
     }
 
+    /// Apply a Greycard preset to the currently inspected photo.
+    fn apply_greycard_preset(&self) {
+        let Some(frame) = self.frame(self.state().selected) else {
+            return;
+        };
+        if let Some(app) = self.app.upgrade().filter(|_| !frame.path.is_empty()) {
+            super::greycard_preset::open_for_photo(&app, frame.id, &frame.path);
+        }
+    }
+
     /// Open the currently inspected photo in Greycard.
     fn open_in_greycard(&self) {
         let Some(frame) = self.frame(self.state().selected) else {
@@ -1651,6 +1661,10 @@ fn wire(ctl: &Rc<InspectorCtl>) {
     {
         let ctl = ctl.clone();
         ui.on_open_in_greycard(move || ctl.open_in_greycard());
+    }
+    {
+        let ctl = ctl.clone();
+        ui.on_apply_greycard_preset(move || ctl.apply_greycard_preset());
     }
     {
         let ctl = ctl.clone();

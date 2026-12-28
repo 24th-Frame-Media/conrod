@@ -735,6 +735,20 @@ fn manage_items(state: &State) -> Vec<ReviewMenuRow> {
             false,
         ),
     ];
+    if programs.greycard.cli_found {
+        rows.push(item(
+            "greycard_apply_preset",
+            t("Apply a Greycard preset…", None, None),
+            t(
+                "Lay a Greycard preset over this album's photos, then open them in Greycard",
+                None,
+                None,
+            ),
+            "",
+            true,
+            false,
+        ));
+    }
     if programs.greycard.ui_found {
         rows.push(item(
             "greycard",
@@ -1420,6 +1434,7 @@ impl ReviewCtl {
             "shoot_settings" => crate::open_sheet(app, "shoot-settings"),
             "stats" => crate::open_sheet(app, "shoot-stats"),
             "lightroom_import" => crate::open_sheet(app, "lightroom-import"),
+            "greycard_apply_preset" => super::greycard_preset::open(app),
             "greycard" => programs::open_album(app, album),
             "group" => self.ask(
                 app,
@@ -2694,5 +2709,48 @@ mod tests {
             "and a step writes it back (the least burst step)"
         );
         let _ = std::fs::remove_file(&file);
+    }
+
+    #[test]
+    fn the_shoot_menu_offers_a_greycard_preset_only_with_its_command() {
+        let (app, _engine, ctl) = bar(read_album());
+        let found = |cli_found: bool, ui_found: bool| {
+            serde_json::from_value::<conrod_view::programs::Programs>(json!({
+                "lightroom": { "found": false, "asked": false, "plugin": false },
+                "greycard": {
+                    "cli_found": cli_found, "cli_version": "greycard 0.13.1",
+                    "ui_found": ui_found
+                },
+            }))
+            .unwrap()
+        };
+        let manage = |app: &App| -> Vec<(String, String)> {
+            ctl.push();
+            let rows = app.global::<ReviewTopState>().get_manage_items();
+            (0..rows.row_count())
+                .filter_map(|at| rows.row_data(at))
+                .map(|row| (row.id.to_string(), row.label.to_string()))
+                .collect()
+        };
+
+        // Its command alone carries the apply, and cannot open the folder.
+        programs::set(&app, found(true, false));
+        let rows = manage(&app);
+        assert!(
+            rows.iter()
+                .any(|(id, label)| id == "greycard_apply_preset"
+                    && label == "Apply a Greycard preset…"),
+            "{rows:?}"
+        );
+        assert!(!rows.iter().any(|(id, _)| id == "greycard"), "{rows:?}");
+
+        // Its window alone opens the folder, and cannot apply a preset.
+        programs::set(&app, found(false, true));
+        let rows = manage(&app);
+        assert!(
+            !rows.iter().any(|(id, _)| id == "greycard_apply_preset"),
+            "{rows:?}"
+        );
+        assert!(rows.iter().any(|(id, _)| id == "greycard"), "{rows:?}");
     }
 }

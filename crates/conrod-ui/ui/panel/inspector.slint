@@ -136,6 +136,7 @@ export global InspectorState {
     callback clear-clicked();
     callback identify-clicked();
     callback open-in-greycard();
+    callback apply-greycard-preset();
     callback burst-keep-clicked();
     callback burst-cull-clicked();
     callback burst-frame-picked(int);
@@ -733,9 +734,17 @@ export component InspectorPanel inherits Rectangle {
                                 words: InspectorState.path;
                             }
                         }
-                        if Programs.greycard && InspectorState.path != "": HorizontalLayout {
+                        if (Programs.greycard || Programs.greycard-cli) && InspectorState.path != "": HorizontalLayout {
                             alignment: start;
-                            Button {
+                            spacing: Theme.space-2;
+                            if Programs.greycard-cli: Button {
+                                horizontal-stretch: 0;
+                                text: @tr("Apply a Greycard preset…");
+                                kind: ButtonKind.secondary;
+                                tip: @tr("Lay a Greycard preset over this photo");
+                                clicked => { InspectorState.apply-greycard-preset(); }
+                            }
+                            if Programs.greycard: Button {
                                 horizontal-stretch: 0;
                                 text: @tr("Open in Greycard");
                                 kind: ButtonKind.secondary;

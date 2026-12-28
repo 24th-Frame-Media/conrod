@@ -3599,6 +3599,28 @@ pub(super) fn press(app: &App, id: i64, action: &str) -> bool {
     true
 }
 
+/// Review's multi-select and current frame, for the Greycard preset sheet's
+/// scopes: the photos picked for a bulk edit, and the frame under the cursor.
+pub(super) fn preset_selection() -> (Vec<i64>, Option<i64>) {
+    let Some(ctl) = live() else {
+        return (Vec::new(), None);
+    };
+    let model = ctl.model.borrow();
+    (model.picked.clone(), model.selected)
+}
+
+/// One visible frame's file path, for opening that photo in Greycard.
+pub(super) fn preset_path(id: i64) -> Option<String> {
+    let ctl = live()?;
+    let path = ctl
+        .model
+        .borrow()
+        .frame(id)
+        .map(|frame| frame.path.clone())
+        .filter(|path| !path.is_empty());
+    path
+}
+
 /// A burst keep/cull in the right pane on photo `id`: Review's stack
 /// decision (one undo step, the serial writer, the re-read on a refused
 /// write) for the frame the pane shows; `false` when it does not have it.
