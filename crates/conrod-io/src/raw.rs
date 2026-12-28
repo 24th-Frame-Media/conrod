@@ -515,19 +515,56 @@ fn file_len(file: &File) -> Result<u64> {
 /// The star rating (1 to 5) a file already carries: its sidecar XMP's
 /// `xmp:Rating` first (what Lightroom and Bridge write beside a RAW), then a
 /// valid EXIF `Rating` of its own header, then (a JPEG only) the `xmp:Rating`
-/// of the XMP packet embedded in its APP1 segment. Zero is "unrated" in each
+/// of the XMP packet embedded in its APP1 segment. An XMP packet may be
+/// UTF-8 or BOM-marked UTF-16. Zero is "unrated" in each
 /// and a reject (-1) is not a star, so each reads as `None`. A file that
 /// cannot be read has no rating either: this never fails a scan.
 pub fn file_rating(path: &Path) -> Option<i64> {
     sidecar_rating(path).unwrap_or_else(|| embedded_rating(path))
 }
 
+/// XMP packet bytes as text: UTF-8 as it stands, or BOM-marked UTF-16
+/// decoded. Unmarked UTF-16, odd-length UTF-16 and unpaired surrogates
+/// are not text here.
+fn xmp_text(bytes: &[u8]) -> Option<std::borrow::Cow<'_, str>> {
+    if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
+        utf16_text(rest, true).map(std::borrow::Cow::Owned)
+    } else if let Some(rest) = bytes.strip_prefix(&[0xFE, 0xFF]) {
+        utf16_text(rest, false).map(std::borrow::Cow::Owned)
+    } else {
+        std::str::from_utf8(bytes)
+            .ok()
+            .map(std::borrow::Cow::Borrowed)
+    }
+}
+
+fn utf16_text(bytes: &[u8], little_endian: bool) -> Option<String> {
+    if !bytes.len().is_multiple_of(2) {
+        return None;
+    }
+    let units: Vec<u16> = bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| {
+            if little_endian {
+                u16::from_le_bytes(*pair)
+            } else {
+                u16::from_be_bytes(*pair)
+            }
+        })
+        .collect();
+    String::from_utf16(&units).ok()
+}
+
 /// The rating of `path`'s sidecar, by trying to open it: `Some` when there is
 /// one (holding its rating, if it has one), `None` when there is none.
 fn sidecar_rating(path: &Path) -> Option<Option<i64>> {
     for ext in ["xmp", "XMP"] {
-        if let Ok(text) = std::fs::read_to_string(path.with_extension(ext)) {
-            return Some(xmp_rating(&text));
+        if let Ok(bytes) = std::fs::read(path.with_extension(ext)) {
+            if let Some(text) = xmp_text(&bytes) {
+                return Some(xmp_rating(&text));
+            }
         }
     }
     None
@@ -581,8 +618,10 @@ impl Sidecars {
                 .file_name()
                 .is_some_and(|name| listed.contains(name))
             {
-                if let Ok(text) = std::fs::read_to_string(&sidecar) {
-                    return Some(xmp_rating(&text));
+                if let Ok(bytes) = std::fs::read(&sidecar) {
+                    if let Some(text) = xmp_text(&bytes) {
+                        return Some(xmp_rating(&text));
+                    }
                 }
             }
         }
@@ -1330,13 +1369,13 @@ fn jpeg_exif(jpeg: &[u8]) -> Vec<u8> {
 
 /// `xmp:Rating` of an XMP packet's bytes, when it is a star.
 fn xmp_packet_rating(packet: &[u8]) -> Option<i64> {
-    // Padding to let the packet be rewritten in place may follow it.
-    let end = packet
-        .iter()
-        .rposition(|byte| *byte != 0)
-        .map_or(0, |at| at + 1);
-    let text = std::str::from_utf8(&packet[..end]).ok()?;
-    let text = text.trim_start_matches('\u{feff}').trim_start().trim_end();
+    // Padding to let the packet be rewritten in place may follow it, as
+    // NULs in whichever encoding the packet declared.
+    let text = xmp_text(packet)?;
+    let text = text
+        .trim_start_matches('\u{feff}')
+        .trim_start()
+        .trim_end_matches(|c: char| c == '\0' || c.is_whitespace());
     let rating = crate::xmp::read(text).ok()?.rating?;
     rating
         .trim()
@@ -1661,6 +1700,186 @@ mod exposure_tests {
             crate::writer::own_stars(&only, 4, &conrod_wrote(true)),
             None,
             "a by-hand embedded-XMP star stands"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn utf16_packet(text: &str, little_endian: bool) -> Vec<u8> {
+        let mut out = if little_endian {
+            vec![0xFF, 0xFE]
+        } else {
+            vec![0xFE, 0xFF]
+        };
+        for unit in text.encode_utf16() {
+            out.extend_from_slice(&if little_endian {
+                unit.to_le_bytes()
+            } else {
+                unit.to_be_bytes()
+            });
+        }
+        out
+    }
+
+    #[test]
+    fn a_utf16_xmp_packet_is_read_embedded_and_as_a_sidecar() {
+        let dir =
+            std::env::temp_dir().join(format!("conrod-jpeg-xmp-utf16-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let put = |name: &str, bytes: Vec<u8>| {
+            let path = dir.join(name);
+            std::fs::write(&path, bytes).unwrap();
+            path
+        };
+        let soi = [0xFF, 0xD8];
+        let eoi = [0xFF, 0xD9];
+        let join = |parts: &[&[u8]]| parts.concat();
+        let le4 = utf16_packet(&xmp_packet_attribute("4"), true);
+
+        // Embedded UTF-16LE, and the seed scan sees the same star.
+        let le = put("le.jpg", join(&[&soi, &app1(XMP_HEADER, &le4), &eoi]));
+        assert_eq!(file_rating(&le), Some(4), "embedded UTF-16LE");
+        let sidecars = Sidecars::list([le.as_path()]);
+        assert_eq!(
+            scan_header(&le, Some(&sidecars)).unwrap().rating,
+            Some(4),
+            "scan reads embedded UTF-16LE"
+        );
+
+        // Embedded UTF-16BE, as an element this time.
+        let be = put(
+            "be.jpg",
+            join(&[
+                &soi,
+                &app1(XMP_HEADER, &utf16_packet(&xmp_packet_element("5"), false)),
+                &eoi,
+            ]),
+        );
+        assert_eq!(file_rating(&be), Some(5), "embedded UTF-16BE");
+
+        // EXIF 0 still falls through to a UTF-16 XMP star, and trailing
+        // NUL padding in the packet's own encoding is skipped.
+        assert_eq!(
+            file_rating(&put(
+                "exif-zero-le.jpg",
+                join(&[
+                    &soi,
+                    &app1(b"Exif\0\0", &rating_tiff(0)),
+                    &app1(XMP_HEADER, &le4),
+                    &eoi,
+                ]),
+            )),
+            Some(4),
+            "EXIF 0 falls through to UTF-16 XMP"
+        );
+        assert_eq!(
+            file_rating(&put(
+                "le-padded.jpg",
+                join(&[
+                    &soi,
+                    &app1(
+                        XMP_HEADER,
+                        &utf16_packet(&format!("{}\0\0", xmp_packet_attribute("4")), true),
+                    ),
+                    &eoi,
+                ]),
+            )),
+            Some(4),
+            "UTF-16LE with NUL padding"
+        );
+
+        // A UTF-16LE sidecar keeps its priority over an embedded star, on
+        // both the direct and the listed-sidecars paths.
+        let both = put("both.jpg", join(&[&soi, &app1(XMP_HEADER, &le4), &eoi]));
+        std::fs::write(
+            dir.join("both.xmp"),
+            utf16_packet(&xmp_packet_attribute("2"), true),
+        )
+        .unwrap();
+        assert_eq!(file_rating(&both), Some(2), "UTF-16 sidecar wins");
+        let sidecars = Sidecars::list([both.as_path()]);
+        assert_eq!(
+            scan_header(&both, Some(&sidecars)).unwrap().rating,
+            Some(2),
+            "listed UTF-16 sidecar wins"
+        );
+
+        // A UTF-16LE sidecar over a JPEG carrying no star of its own.
+        let bare = put("bare.jpg", join(&[&soi, &eoi]));
+        std::fs::write(
+            dir.join("bare.xmp"),
+            utf16_packet(&xmp_packet_attribute("2"), true),
+        )
+        .unwrap();
+        assert_eq!(file_rating(&bare), Some(2), "UTF-16 sidecar alone");
+
+        // A decoded sidecar saying no star still suppresses the embedded
+        // one, as a UTF-8 sidecar does.
+        let suppressed = put(
+            "suppressed.jpg",
+            join(&[&soi, &app1(XMP_HEADER, &le4), &eoi]),
+        );
+        std::fs::write(
+            dir.join("suppressed.xmp"),
+            utf16_packet(&xmp_packet_attribute("0"), true),
+        )
+        .unwrap();
+        assert_eq!(
+            file_rating(&suppressed),
+            None,
+            "unrated UTF-16 sidecar suppresses embedded"
+        );
+
+        // Malformed UTF-16 is not a packet: odd length, an unpaired
+        // surrogate, a bare BOM, and UTF-16 with no BOM at all.
+        let mut odd = le4.clone();
+        odd.push(0x3C);
+        let mut lone_surrogate = le4.clone();
+        lone_surrogate.extend_from_slice(&0xD800u16.to_le_bytes());
+        for (name, packet) in [
+            ("odd.jpg", odd),
+            ("surrogate.jpg", lone_surrogate),
+            ("bom-only.jpg", vec![0xFF, 0xFE]),
+            ("no-bom.jpg", le4[2..].to_vec()),
+        ] {
+            let path = put(name, join(&[&soi, &app1(XMP_HEADER, &packet), &eoi]));
+            assert_eq!(file_rating(&path), None, "{name}: not a readable packet");
+        }
+
+        // A malformed UTF-16 sidecar is no sidecar: the embedded star stands.
+        for (stem, sidecar) in [
+            ("odd-sidecar", {
+                let mut bytes = utf16_packet(&xmp_packet_attribute("2"), true);
+                bytes.push(0x3C);
+                bytes
+            }),
+            (
+                "nobom-sidecar",
+                utf16_packet(&xmp_packet_attribute("2"), true)[2..].to_vec(),
+            ),
+        ] {
+            let path = put(
+                &format!("{stem}.jpg"),
+                join(&[&soi, &app1(XMP_HEADER, &le4), &eoi]),
+            );
+            std::fs::write(dir.join(format!("{stem}.xmp")), &sidecar).unwrap();
+            assert_eq!(
+                file_rating(&path),
+                Some(4),
+                "{stem}: malformed sidecar falls through"
+            );
+        }
+
+        // UTF-8 is unchanged, BOM bytes and all.
+        let mut utf8_bom = vec![0xEF, 0xBB, 0xBF];
+        utf8_bom.extend_from_slice(xmp_packet_attribute("3").as_bytes());
+        assert_eq!(
+            file_rating(&put(
+                "utf8-bom.jpg",
+                join(&[&soi, &app1(XMP_HEADER, &utf8_bom), &eoi]),
+            )),
+            Some(3),
+            "leading UTF-8 BOM still read"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
