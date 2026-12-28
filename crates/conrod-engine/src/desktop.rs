@@ -2085,6 +2085,18 @@ impl Desktop {
         }
         let db = lock(&self.db);
         let tx = db.unchecked_transaction().map_err(err)?;
+        // A mark on an image that is no longer there (the album changed
+        // while Review was open) is an error, not a silent no-op (#57).
+        // Checked inside the transaction, before any update lands.
+        let exists: Option<i64> = tx
+            .query_row("SELECT id FROM images WHERE id=?", [a.image_id], |r| {
+                r.get(0)
+            })
+            .optional()
+            .map_err(err)?;
+        if exists.is_none() {
+            return Err(format!("No such image: {}", a.image_id));
+        }
         if let Some(stars) = a.stars {
             tx.execute(
                 "UPDATE images SET stars=? WHERE id=?",
@@ -4523,6 +4535,26 @@ mod tests {
         assert_eq!(out["bursts"], 1);
         assert_eq!(out["moments"], 1);
         assert!(out["keepers"].as_u64().unwrap() >= 1);
+    }
+
+    #[test]
+    fn marking_a_missing_image_is_an_error_not_a_silent_noop() {
+        // #57: the album changed while Review was open, so the id is gone.
+        // Success must not be reported for a mark that landed nowhere.
+        use crate::testkit::Lib;
+        let lib = Lib::new("mark-missing");
+        for values in [
+            json!({"stars": 5}),
+            json!({"picked": true}),
+            json!({"rejected": true}),
+        ] {
+            let mut args = json!({"imageId": 9999});
+            args.as_object_mut()
+                .unwrap()
+                .extend(values.as_object().unwrap().clone());
+            let err = lib.run("mark", args).unwrap_err();
+            assert!(err.contains("No such image"), "{err}");
+        }
     }
 
     #[test]

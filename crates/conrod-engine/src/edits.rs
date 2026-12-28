@@ -278,6 +278,11 @@ pub fn bulk_edit(d: &Desktop, a: &BulkArgs) -> Result<Value> {
             .optional()
             .map_err(err)?
         else {
+            // Accept and Undo report the whole selection. Roll back earlier
+            // rows on a stale ID. Other bulk edits report only the count.
+            if a.reviewed.is_some() {
+                return Err(format!("No such detection: {id}"));
+            }
             continue;
         };
         updated += 1;
@@ -496,5 +501,41 @@ mod tests {
             .unwrap();
         let cleared: Option<String> = lib.one("SELECT number FROM detections WHERE id=?", [a]);
         assert_eq!(cleared, None);
+    }
+
+    #[test]
+    fn a_reviewed_bulk_edit_refuses_atomically_when_an_id_is_stale() {
+        // #57: Identifications accept/undo must not report success for a
+        // partial landing. One missing id refuses the whole reviewed edit
+        // and leaves every named detection untouched.
+        let lib = Lib::new("edit-bulk-stale");
+        let image = lib.frame("a.jpg", Some(1));
+        let (a, b) = (
+            lib.detection(image, "vehicle", 0.9),
+            lib.detection(image, "vehicle", 0.8),
+        );
+        let reviewed = |id: i64| lib.one::<i64>("SELECT reviewed FROM detections WHERE id=?", [id]);
+        let err = lib
+            .run("bulk_edit", json!({"ids": [a, 9999, b], "reviewed": true}))
+            .unwrap_err();
+        assert!(err.contains("No such detection"), "{err}");
+        assert_eq!((reviewed(a), reviewed(b)), (0, 0), "no partial accept");
+        // The undo direction refuses the same way, in the other order too.
+        lib.run("bulk_edit", json!({"ids": [a, b], "reviewed": true}))
+            .unwrap();
+        assert_eq!((reviewed(a), reviewed(b)), (1, 1));
+        let err = lib
+            .run("bulk_edit", json!({"ids": [9999, a], "reviewed": false}))
+            .unwrap_err();
+        assert!(err.contains("No such detection"), "{err}");
+        assert_eq!((reviewed(a), reviewed(b)), (1, 1), "no partial undo");
+        // Without `reviewed`, best effort stands: the missing id is skipped
+        // and the rest still land (existing bulk behaviour, above).
+        let out = lib
+            .run("bulk_edit", json!({"ids": [a, 9999], "rejected": true}))
+            .unwrap();
+        assert_eq!(out["updated"], 1);
+        let rejected: i64 = lib.one("SELECT rejected FROM detections WHERE id=?", [a]);
+        assert_eq!(rejected, 1);
     }
 }
