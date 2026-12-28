@@ -247,7 +247,7 @@ component StepsPill inherits Rectangle {
         for seg[i] in root.steps: HorizontalLayout {
             spacing: 5px;
             // React puts a middot before every segment but the first.
-            if i > 0 && !root.running && !root.compact: Text {
+            if i > 0 && !root.running && (!root.compact || seg.state == "warn"): Text {
                 accessible-role: none;
                 text: "·";
                 color: Theme.text-muted;
@@ -260,6 +260,12 @@ component StepsPill inherits Rectangle {
                 tint: Theme.text;
                 y: (parent.height - self.height) / 2;
             }
+            if !root.running && seg.state == "warn": Icon {
+                source: @image-url("../icons/triangle-alert.svg");
+                icon-size: 12px;
+                tint: Theme.warn-red;
+                y: (parent.height - self.height) / 2;
+            }
             if !root.running && seg.state == "active": Spinner { size: 12px; y: (parent.height - self.height) / 2; }
             if !root.running && seg.state == "open": Rectangle {
                 width: 10px;
@@ -270,10 +276,11 @@ component StepsPill inherits Rectangle {
                 border-color: Theme.text-muted;
                 background: transparent;
             }
-            if !root.running && !root.compact: Text {
+            if !root.running && (!root.compact || seg.state == "warn"): Text {
                 accessible-role: none;
                 text: seg.label;
-                color: seg.state == "active" ? Theme.text
+                color: seg.state == "warn" ? Theme.warn-red
+                    : seg.state == "active" ? Theme.text
                     : seg.state == "done" ? Theme.text-secondary
                     : Theme.text-muted;
                 font-size: Theme.font-xs;

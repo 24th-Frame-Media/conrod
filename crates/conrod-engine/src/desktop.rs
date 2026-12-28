@@ -3987,24 +3987,50 @@ impl Desktop {
     fn preview(&self, image: i64) -> Result<Value> {
         let output = self.root.join(format!("cache/native/view-{image}.jpg"));
         if !output.is_file() {
-            let task = self.hub.start("Loading preview", 0);
-            let path: String = self
+            // The scan already recorded an unreadable frame. Do not start a
+            // preview task or repeat the decode failure on the status area:
+            // the card and the scan already say why this frame is unavailable.
+            let (path, status, error): (String, String, Option<String>) = self
                 .reader
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .query_row("SELECT path FROM images WHERE id=?", [image], |r| r.get(0))
+                .query_row(
+                    "SELECT path, status, error FROM images WHERE id=?",
+                    [image],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
                 .map_err(err)?;
-            let raw = conrod_io::raw::read(Path::new(&path))?;
-            if matches!(raw.orientation, 3 | 6 | 8) || !raw.preview.starts_with(&[0xFF, 0xD8]) {
-                let rgb = Rgb::decode_jpeg(&raw.preview, 1)?.orient(raw.orientation);
-                save_jpeg(&rgb, &output)?;
-            } else {
-                // An upright frame's embedded JPEG is the view as it is:
-                // written whole, it skips a full decode and re-encode, the
-                // most of the wait for a frame opened before it was warmed.
-                save_bytes(&raw.preview, &output)?;
+            if status == "error" {
+                return Err(error
+                    .filter(|reason| !reason.is_empty())
+                    .unwrap_or_else(|| "The photo could not be read".into()));
             }
-            task.finish();
+            let task = self.hub.start("Loading preview", 0);
+            // Every failure ends the task with its real error (the pattern at
+            // the scan-preparation match above): a `?` here would drop the
+            // task unfinished, and the activity log would report a damaged
+            // frame's preview as "stopped without finishing" instead of why
+            // it could not be made.
+            let made: Result<()> = (|| {
+                let raw = conrod_io::raw::read(Path::new(&path))?;
+                if matches!(raw.orientation, 3 | 6 | 8) || !raw.preview.starts_with(&[0xFF, 0xD8]) {
+                    let rgb = Rgb::decode_jpeg(&raw.preview, 1)?.orient(raw.orientation);
+                    save_jpeg(&rgb, &output)?;
+                } else {
+                    // An upright frame's embedded JPEG is the view as it is:
+                    // written whole, it skips a full decode and re-encode, the
+                    // most of the wait for a frame opened before it was warmed.
+                    save_bytes(&raw.preview, &output)?;
+                }
+                Ok(())
+            })();
+            match made {
+                Ok(()) => task.finish(),
+                Err(e) => {
+                    task.fail(e.clone());
+                    return Err(e);
+                }
+            }
         }
         Ok(json!(output))
     }
@@ -4188,6 +4214,77 @@ mod tests {
             install_kind_with(Some("app.conrod.Conrod"), true),
             "flatpak"
         );
+    }
+
+    #[test]
+    fn a_preview_that_cannot_be_made_fails_its_task_with_the_real_error() {
+        use crate::testkit::Lib;
+        let lib = Lib::new("preview-fails");
+        let image = lib.frame("bad.jpg", None);
+        std::fs::write(lib.root.join("bad.jpg"), b"not a picture").unwrap();
+
+        let err = lib.run("preview", json!({"imageId": image})).unwrap_err();
+        assert!(!err.is_empty(), "the caller still gets the failure");
+
+        let task = lib.task("Loading preview");
+        assert_eq!(task["state"], "failed");
+        assert_eq!(
+            task["error"], err,
+            "the task keeps the real error, not the dropped-task placeholder"
+        );
+        assert_ne!(task["error"], "stopped without finishing");
+        assert!(
+            !lib.d()
+                .hub
+                .log()
+                .iter()
+                .any(|l| l.contains("stopped without finishing")),
+            "a handled preview failure must not read as an unfinished drop: {:?}",
+            lib.d().hub.log()
+        );
+    }
+
+    #[test]
+    fn a_frame_already_marked_unreadable_does_not_start_a_failing_preview_task() {
+        use crate::testkit::Lib;
+        let lib = Lib::new("preview-unreadable");
+        let image = lib.frame("unreadable.jpg", None);
+        lib.sql(
+            "UPDATE images SET status='error',error='no JPEG preview found' WHERE id=?",
+            [image],
+        );
+
+        let err = lib.run("preview", json!({"imageId": image})).unwrap_err();
+        assert_eq!(err, "no JPEG preview found");
+        assert!(
+            !lib.d().status()["tasks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|task| task["label"] == "Loading preview"),
+            "no preview task should be recorded for a frame the scan already rejected"
+        );
+    }
+
+    #[test]
+    fn a_preview_that_can_be_made_finishes_its_task() {
+        use crate::testkit::Lib;
+        let lib = Lib::new("preview-made");
+        let image = lib.frame("good.jpg", None);
+        save_jpeg(
+            &Rgb::new(4, 3, vec![128; 4 * 3 * 3]),
+            &lib.root.join("good.jpg"),
+        )
+        .unwrap();
+
+        let out = lib
+            .run("preview", json!({"imageId": image}))
+            .expect("a readable frame makes its preview");
+        assert!(Path::new(out.as_str().expect("preview path")).is_file());
+
+        let task = lib.task("Loading preview");
+        assert_eq!(task["state"], "done");
+        assert!(task["error"].is_null(), "{task}");
     }
 
     #[test]

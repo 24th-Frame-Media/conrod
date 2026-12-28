@@ -166,11 +166,14 @@ pub fn is_file_write_failure(task: &Task) -> bool {
     task.state == "failed" && is_file_write(task)
 }
 
-/// A per-file failure belongs to its album: an unreadable photo or a failed XMP
-/// write must not paint the whole app red after the album is forgotten.
+/// A per-file failure belongs to its album: an unreadable photo, a failed XMP
+/// write, or a preview that could not be made for one frame must not paint the
+/// whole app red after the album is forgotten.
 pub fn is_per_file_failure(task: &Task) -> bool {
     is_file_write_failure(task)
-        || (task.state == "failed" && starts_with_word(&task.label, "Skipped"))
+        || (task.state == "failed"
+            && (starts_with_word(&task.label, "Skipped")
+                || starts_with_word(&task.label, "Loading preview")))
 }
 
 /// A readiness badge: tone class, label and detail.
@@ -415,7 +418,15 @@ mod tests {
             state: "failed".into(),
             ..Default::default()
         };
+        let preview = Task {
+            id: 7,
+            label: "Loading preview".into(),
+            state: "failed".into(),
+            error: Some("/photos/bad.CR3: no JPEG preview found".into()),
+            ..Default::default()
+        };
         assert!(is_per_file_failure(&skipped));
+        assert!(is_per_file_failure(&preview));
         assert!(is_per_file_failure(&write));
         assert!(!is_per_file_failure(&Task {
             id: 6,
@@ -426,6 +437,9 @@ mod tests {
         // The six setup checks are all present, so the badge must not read Failed.
         let healthy = [models()[0].clone(), model("ExifTool", "exiftool", true)];
         let status = health_status(Some(&[write]), Some(&healthy));
+        assert_eq!(status.label, "Ready");
+        assert_eq!(status.tone, "ok");
+        let status = health_status(Some(&[preview]), Some(&healthy));
         assert_eq!(status.label, "Ready");
         assert_eq!(status.tone, "ok");
     }

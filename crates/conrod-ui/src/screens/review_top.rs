@@ -397,7 +397,20 @@ fn choice(
 
 /// The status line over the stepper's menu: when the files are written.
 fn step_status(state: &State) -> String {
-    files_line(album_flag(state, "auto_apply") != Some(false))
+    let mut text = files_line(album_flag(state, "auto_apply") != Some(false));
+    if state.tally.unreadable > 0 {
+        if !text.is_empty() {
+            text.push_str(" · ");
+        }
+        text.push_str(&unreadable_phrase(state.tally.unreadable));
+    }
+    text
+}
+
+/// How many photos the scan could not read, in the short words the steps
+/// strip and its menu share.
+fn unreadable_phrase(n: i64) -> String {
+    t("{count} unreadable", Some(&[("count", count(n))]), None)
 }
 
 /// Whether the album's job row lists this identify stage as one it does not
@@ -1131,7 +1144,7 @@ impl ReviewCtl {
                 scanning: scanning(&state),
             }),
         );
-        let segments: Vec<ReviewStepSeg> = steps
+        let mut segments: Vec<ReviewStepSeg> = steps
             .iter()
             .map(|step| ReviewStepSeg {
                 label: step.label.clone().into(),
@@ -1144,6 +1157,12 @@ impl ReviewCtl {
                 },
             })
             .collect();
+        if state.tally.unreadable > 0 {
+            segments.push(ReviewStepSeg {
+                label: unreadable_phrase(state.tally.unreadable).into(),
+                state: "warn".into(),
+            });
+        }
         let new_to_read = if state.tally.read && !working && eligible > 0 {
             tn(
                 "{n} new {subject} to read",
@@ -2108,6 +2127,34 @@ mod tests {
 
         let (app, _engine, _ctl) = bar(read_album());
         assert_eq!(app.global::<ReviewTopState>().get_primary(), "Accept all");
+    }
+
+    #[test]
+    fn an_unreadable_photo_is_shown_in_the_step_strip_and_its_menu_status() {
+        let (app, _engine, _ctl) = bar(culling_album());
+        counted(
+            1,
+            Tally {
+                unreadable: 1,
+                ..Tally::default()
+            },
+        );
+        let ui = app.global::<ReviewTopState>();
+        let steps = ui.get_steps();
+        let last = steps.row_data(steps.row_count() - 1).unwrap();
+        assert_eq!(last.label.as_str(), "1 unreadable");
+        assert_eq!(last.state.as_str(), "warn");
+        assert!(
+            ui.get_apply_line().contains("1 unreadable"),
+            "{}",
+            ui.get_apply_line()
+        );
+        counted(1, Tally::default());
+        assert_eq!(
+            app.global::<ReviewTopState>().get_steps().row_count(),
+            3,
+            "a clean album drops the warning"
+        );
     }
 
     #[test]

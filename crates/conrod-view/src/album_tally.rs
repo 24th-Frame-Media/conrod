@@ -17,6 +17,9 @@ use crate::types::{Detection, Frame, Review};
 pub struct Tally {
     /// Photos the scan has not measured yet.
     pub pending: i64,
+    /// Photos the scan could not read. They stay visible in the grid and are
+    /// not counted as pending forever.
+    pub unreadable: i64,
     /// The bursts (a photo with no other is one too), and those with nothing
     /// left to decide.
     pub bursts: i64,
@@ -66,7 +69,9 @@ impl Tally {
             if frame.status == "done" {
                 let burst = frame.burst_key.ok_or(frame.id);
                 *open.entry(burst).or_default() |= stacks::decision_of(frame, fact) == "undecided";
-            } else if frame.status != "error" && !fact.is_some_and(|fact| fact.cull.is_some()) {
+            } else if frame.status == "error" {
+                tally.unreadable += 1;
+            } else if !fact.is_some_and(|fact| fact.cull.is_some()) {
                 tally.pending += 1;
             }
         }
@@ -232,6 +237,28 @@ mod tests {
         let tally = tally(&frames, None, &HashSet::new());
         assert_eq!((tally.bursts_done, tally.bursts), (2, 4));
         assert_eq!(tally.pending, 1);
+    }
+
+    #[test]
+    fn unreadable_frames_are_counted_without_staying_pending() {
+        let frames = vec![
+            ReviewFrame {
+                status: "done".into(),
+                ..frame(1)
+            },
+            ReviewFrame {
+                status: "error".into(),
+                ..frame(2)
+            },
+        ];
+        let review = Review {
+            frames,
+            ..Review::default()
+        };
+        let tally = Tally::of(&review, &build_facts(&review), &HashSet::new());
+        assert_eq!(tally.unreadable, 1);
+        assert_eq!(tally.pending, 0);
+        assert_eq!(tally.bursts, 1, "only the readable frame enters a burst");
     }
 
     #[test]
