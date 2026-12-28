@@ -2423,6 +2423,139 @@ impl EngineApi for Mock {
                 },
             }),
             "open_in_greycard" => json!({ "ok": true }),
+            "greycard_presets" => {
+                let mut presets = mock_greycard_presets();
+                let remembered_name = inner.db.settings["greycard_preset"]
+                    .as_str()
+                    .unwrap_or("")
+                    .to_string();
+                let remembered_path = inner.db.settings["greycard_preset_path"]
+                    .as_str()
+                    .unwrap_or("")
+                    .to_string();
+                let has_remembered = !remembered_name.is_empty() || !remembered_path.is_empty();
+                if has_remembered {
+                    let mut matched = false;
+                    for preset in &mut presets {
+                        if preset["name"] == json!(remembered_name)
+                            || preset["path"] == json!(remembered_path)
+                        {
+                            preset["remembered"] = json!(true);
+                            matched = true;
+                        }
+                    }
+                    if !matched {
+                        presets.push(json!({
+                            "name": if remembered_name.is_empty() {
+                                remembered_path.rsplit('/').next().unwrap_or_default()
+                            } else {
+                                remembered_name.as_str()
+                            },
+                            "path": remembered_path,
+                            "sections": null,
+                            "remembered": true,
+                            "available": false,
+                        }));
+                    }
+                }
+                let picked = inner
+                    .db
+                    .frames
+                    .iter()
+                    .filter(|f| get_i64(f, "picked") == 1 && get_i64(f, "rejected") == 0)
+                    .count();
+                let keepers = mock_keeper_ids(&inner.db.frames, &inner.db.dets).len();
+                json!({
+                    "store": "/mock/greycard/presets",
+                    "presets": presets,
+                    "remembered": has_remembered.then(|| json!({
+                        "name": remembered_name,
+                        "path": remembered_path,
+                    })),
+                    "pickedCount": picked,
+                    "keeperCount": keepers,
+                })
+            }
+            "greycard_apply_preset" => {
+                let job = get_i64(&a, "jobId").max(1);
+                let wanted = a["preset"].as_str().unwrap_or("").trim();
+                let presets = mock_greycard_presets();
+                let Some(preset) = presets
+                    .iter()
+                    .find(|p| p["name"] == json!(wanted) || p["path"] == json!(wanted))
+                else {
+                    anyhow::bail!("No preset called {wanted} in /mock/greycard/presets");
+                };
+                let preset_name = preset["name"].as_str().unwrap_or_default().to_string();
+                let preset_path = preset["path"].as_str().unwrap_or_default().to_string();
+                let scope_word = a["scope"]
+                    .as_str()
+                    .unwrap_or("")
+                    .trim()
+                    .to_ascii_lowercase();
+                let selected: Vec<i64> = a["imageIds"]
+                    .as_array()
+                    .map(|ids| ids.iter().filter_map(Value::as_i64).collect())
+                    .unwrap_or_default();
+                let ids: Vec<i64> = match scope_word.as_str() {
+                    "picked" | "hand_picked" => inner
+                        .db
+                        .frames
+                        .iter()
+                        .filter(|f| get_i64(f, "picked") == 1 && get_i64(f, "rejected") == 0)
+                        .map(|f| get_i64(f, "id"))
+                        .collect(),
+                    "selected" | "selection" => selected.clone(),
+                    "single" | "photo" | "image" => {
+                        let id = a["imageId"].as_i64().or_else(|| selected.first().copied());
+                        match id {
+                            Some(id) => vec![id],
+                            None => anyhow::bail!("A single-photo preset needs a photo"),
+                        }
+                    }
+                    // "keepers" and every spelling of all suggested keepers;
+                    // no scope follows an id when one is given, else keepers.
+                    "" if a["imageId"].as_i64().is_some() => {
+                        vec![a["imageId"].as_i64().unwrap()]
+                    }
+                    "" if !selected.is_empty() => selected.clone(),
+                    "keepers" | "keeper" | "all" | "all_keepers" | "suggested"
+                    | "suggested_keepers" | "" => mock_keeper_ids(&inner.db.frames, &inner.db.dets),
+                    other => anyhow::bail!(
+                        "Unknown preset scope {other:?}; use keepers, picked or selected"
+                    ),
+                };
+                if ids.is_empty() {
+                    anyhow::bail!("No photos are selected to apply a preset to");
+                }
+                let known: std::collections::HashSet<i64> =
+                    inner.db.frames.iter().map(|f| get_i64(f, "id")).collect();
+                let total = ids.iter().filter(|id| known.contains(id)).count();
+                if total == 0 {
+                    anyhow::bail!("No photos are selected to apply a preset to");
+                }
+                if a["remember"] == json!(true) {
+                    if let Some(settings) = inner.db.settings.as_object_mut() {
+                        settings.insert("greycard_preset".into(), json!(preset_name.clone()));
+                        settings.insert("greycard_preset_path".into(), json!(preset_path.clone()));
+                    }
+                }
+                // The mock applies at once; the engine finishes in a task
+                // whose detail/error carry these counts.
+                json!({
+                    "operation": format!("Applying preset:{job}"),
+                    "task": 900 + job,
+                    "preset": preset_name,
+                    "presetPath": preset_path,
+                    "scope": if scope_word.is_empty() { "keepers" } else { &scope_word },
+                    "total": total,
+                    "applied": total,
+                    "unchanged": 0,
+                    "skipped": 0,
+                    "failed": 0,
+                    "failures": [],
+                })
+            }
             "write" => {
                 let job = get_i64(&a, "jobId");
                 let files = inner
@@ -3154,6 +3287,52 @@ fn scan_status(db: &Db, ingest: Option<&Ingest>, a: &Value) -> Value {
     })
 }
 
+/// The mock Greycard store: two presets, one with a name longer than the
+/// CLI's name column, as the real store's rows can be.
+fn mock_greycard_presets() -> Vec<Value> {
+    vec![
+        json!({
+            "name": "Warm Negative",
+            "path": "/mock/greycard/presets/warm-negative.gcp",
+            "sections": "Light, Color, Curves",
+            "remembered": false,
+            "available": true,
+        }),
+        json!({
+            "name": "Muted Slide Long Name Preset",
+            "path": "/mock/greycard/presets/muted-slide-long-name-preset.gcp",
+            "sections": "Light, Color, Grain",
+            "remembered": false,
+            "available": true,
+        }),
+    ]
+}
+
+/// The mock album's effective keepers, by the engine's rule: a hand pick, or
+/// a detection's suggested pick when no hand pick covers its burst.
+fn mock_keeper_ids(frames: &[Value], dets: &[Value]) -> Vec<i64> {
+    let hand_bursts: std::collections::HashSet<i64> = frames
+        .iter()
+        .filter(|f| get_i64(f, "picked") == 1 && get_i64(f, "rejected") == 0)
+        .map(|f| get_i64(f, "burst_key"))
+        .collect();
+    let suggested: std::collections::HashSet<i64> = dets
+        .iter()
+        .filter(|d| get_i64(d, "burst_pick") == 1)
+        .map(|d| get_i64(d, "image_id"))
+        .collect();
+    frames
+        .iter()
+        .filter(|f| get_i64(f, "rejected") == 0)
+        .filter(|f| {
+            get_i64(f, "picked") == 1
+                || (suggested.contains(&get_i64(f, "id"))
+                    && !hand_bursts.contains(&get_i64(f, "burst_key")))
+        })
+        .map(|f| get_i64(f, "id"))
+        .collect()
+}
+
 /// `shoot_stats` for an album of `frames` frames, exactly the browser mock's
 /// arithmetic.
 fn shoot_stats(frames: usize) -> Value {
@@ -3332,6 +3511,64 @@ mod tests {
 
     fn call(action: &str, args: Value) -> Value {
         mock().call(action, args).expect("the mock engine answers")
+    }
+
+    #[test]
+    fn greycard_presets_and_apply_remember_the_choice_on_the_mock() {
+        let listed = call("greycard_presets", json!({ "jobId": 1 }));
+        let names: Vec<&str> = listed["presets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|p| p["name"].as_str())
+            .collect();
+        assert!(names.contains(&"Warm Negative"), "{names:?}");
+        assert!(
+            listed["keeperCount"].as_i64().is_some_and(|n| n > 0),
+            "{listed}"
+        );
+        assert!(
+            listed["pickedCount"].as_i64().is_some_and(|n| n > 0),
+            "{listed}"
+        );
+
+        let applied = call(
+            "greycard_apply_preset",
+            json!({
+                "jobId": 1, "preset": "Warm Negative", "scope": "picked",
+                "includeEdited": false, "remember": true
+            }),
+        );
+        assert_eq!(applied["preset"], json!("Warm Negative"));
+        assert_eq!(applied["scope"], json!("picked"));
+        assert_eq!(applied["total"], listed["pickedCount"]);
+        assert_eq!(applied["applied"], listed["pickedCount"]);
+        assert_eq!(applied["failed"], json!(0));
+
+        let listed = call("greycard_presets", json!({ "jobId": 1 }));
+        assert_eq!(listed["remembered"]["name"], json!("Warm Negative"));
+        let marked: Vec<&Value> = listed["presets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|p| p["remembered"] == json!(true))
+            .collect();
+        assert_eq!(marked.len(), 1, "the remembered preset is marked: {listed}");
+        assert_eq!(marked[0]["name"], json!("Warm Negative"));
+
+        // An unknown preset and an empty selection are errors, not successes.
+        assert!(mock()
+            .call(
+                "greycard_apply_preset",
+                json!({"jobId": 1, "preset": "No Such Preset", "scope": "picked"})
+            )
+            .is_err());
+        assert!(mock()
+            .call(
+                "greycard_apply_preset",
+                json!({"jobId": 1, "preset": "Warm Negative", "scope": "selected", "imageIds": []})
+            )
+            .is_err());
     }
 
     #[test]

@@ -625,6 +625,43 @@ impl Api {
         self.call("open_in_greycard", json!({ "path": path }))
     }
 
+    /// The Greycard presets on offer for this album: `presets` (each `name`,
+    /// `path`, `sections`, `remembered`, `available`), the album's
+    /// `remembered` preset, and `pickedCount`/`keeperCount` for its scopes.
+    pub fn greycard_presets(&self, job_id: i64) -> anyhow::Result<Value> {
+        self.call("greycard_presets", json!({ "jobId": job_id }))
+    }
+
+    /// Lay one Greycard preset (`preset`: its exact name or `.gcp` path) over
+    /// a scope of this album's photos, in the background: `scope` is
+    /// "keepers" (every suggested keeper), "picked" (the hand picks) or
+    /// "selected" (exactly `image_ids`); "single" takes the one id in
+    /// `image_ids`. Photos that already carry a Greycard edit are skipped
+    /// unless `include_edited`. `remember` stores the preset on the album.
+    /// Runs as an operation task; its detail/error carry the exact counts
+    /// and per-file failures (see API.md).
+    pub fn greycard_apply_preset(
+        &self,
+        job_id: i64,
+        preset: &str,
+        scope: &str,
+        image_ids: &[i64],
+        include_edited: bool,
+        remember: bool,
+    ) -> anyhow::Result<Value> {
+        self.call(
+            "greycard_apply_preset",
+            json!({
+                "jobId": job_id,
+                "preset": preset,
+                "scope": scope,
+                "imageIds": image_ids,
+                "includeEdited": include_edited,
+                "remember": remember,
+            }),
+        )
+    }
+
     // ---- asset paths: what `asset()` turned into a URL -------------------
 
     /// A frame's cached thumbnail, for `images::ThumbService`.
@@ -818,6 +855,8 @@ mod tests {
         "remove_lightroom_plugin",
         "programs",
         "open_in_greycard",
+        "greycard_presets",
+        "greycard_apply_preset",
         "choose_folder",
     ];
 
@@ -937,6 +976,10 @@ mod tests {
         ("remove_lightroom_plugin", Api::remove_lightroom_plugin),
         ("programs", Api::programs),
         ("open_in_greycard", |api| api.open_in_greycard("")),
+        ("greycard_presets", |api| api.greycard_presets(1)),
+        ("greycard_apply_preset", |api| {
+            api.greycard_apply_preset(1, "Warm Negative", "keepers", &[], false, false)
+        }),
         ("choose_folder", |api| {
             api.choose_folder().map(|path| json!(path))
         }),

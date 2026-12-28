@@ -760,6 +760,17 @@ pub struct Settings {
     /// Run `greycard library index <folder>` in the background after writing XMP sidecars.
     #[serde(default)]
     pub greycard_sync: bool,
+    /// The Greycard preset this album remembers (its exact name), so the
+    /// preset picker can open on it. Empty means the album remembers none.
+    /// An album stores its own choice in its `settings_json`; the global
+    /// settings only carry it as the copy a new album would start from.
+    #[serde(default)]
+    pub greycard_preset: String,
+    /// Where the remembered Greycard preset lives (its `.gcp` path), so it
+    /// can be applied by path even if the store has moved. Empty with
+    /// [`Settings::greycard_preset`] when neither is known.
+    #[serde(default)]
+    pub greycard_preset_path: String,
     /// When an album finishes, write its stars and suggested picks (the pick
     /// colour label, because Lightroom keeps pick flags catalog-only). Off,
     /// only an export does it.
@@ -992,6 +1003,8 @@ impl Default for Settings {
             lightroom_bridge: false,
             use_lightroom: false,
             greycard_sync: false,
+            greycard_preset: String::new(),
+            greycard_preset_path: String::new(),
             auto_apply: true,
             analysis_workers: 3,
             preview_workers: 4,
@@ -2801,6 +2814,9 @@ mod tests {
         assert_eq!(older.mid_star_label, "Yellow");
         assert_eq!(older.low_star_label, "Red");
         assert!(!older.greycard_sync);
+        // The remembered preset defaults cleanly too: an older file has none.
+        assert!(fresh.greycard_preset.is_empty() && fresh.greycard_preset_path.is_empty());
+        assert!(older.greycard_preset.is_empty() && older.greycard_preset_path.is_empty());
 
         // Round-trip apply overlays valid types and ignores mismatched types.
         let patch = map(r#"{
@@ -2808,7 +2824,9 @@ mod tests {
                 "high_star_label": "Blue",
                 "mid_star_label": "None",
                 "low_star_label": "Yellow",
-                "greycard_sync": true
+                "greycard_sync": true,
+                "greycard_preset": "Warm Negative",
+                "greycard_preset_path": "/presets/warm-negative.gcp"
             }"#);
         let applied = fresh.apply(&patch);
         assert_eq!(applied.pick_label, "Purple");
@@ -2816,6 +2834,8 @@ mod tests {
         assert_eq!(applied.mid_star_label, "None");
         assert_eq!(applied.low_star_label, "Yellow");
         assert!(applied.greycard_sync);
+        assert_eq!(applied.greycard_preset, "Warm Negative");
+        assert_eq!(applied.greycard_preset_path, "/presets/warm-negative.gcp");
 
         let text = serde_json::to_string(&applied).unwrap();
         let reloaded: Settings = serde_json::from_str(&text).unwrap();
@@ -2824,5 +2844,7 @@ mod tests {
         assert_eq!(reloaded.mid_star_label, "None");
         assert_eq!(reloaded.low_star_label, "Yellow");
         assert!(reloaded.greycard_sync);
+        assert_eq!(reloaded.greycard_preset, "Warm Negative");
+        assert_eq!(reloaded.greycard_preset_path, "/presets/warm-negative.gcp");
     }
 }

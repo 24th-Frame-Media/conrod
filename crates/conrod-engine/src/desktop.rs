@@ -1570,6 +1570,8 @@ impl Desktop {
                 crate::greycard::open_in_ui(Path::new(&path))?;
                 Ok(json!({ "ok": true }))
             }
+            Command::GreycardPresets(a) => crate::greycard::presets_command(self, a.job_id),
+            Command::GreycardApplyPreset(a) => crate::greycard::apply_preset(self, a.job_id, &a),
             Command::ScanFeed(a) => crate::scan_feed::scan_feed(self, &a),
         }
     }
