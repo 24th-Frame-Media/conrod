@@ -29,7 +29,30 @@ gcc -O2 -o "$target/release/conrod-cli" "$tmp/stub.c"
 gcc -shared -fPIC -o "$target/release/build/libwebgpu_dawn.so" "$tmp/stub-lib.c"
 
 echo "== run scripts/package-linux.sh with the stand-ins"
+# Isolated metadata fixture: one real crate (the vendored femtovg renderer)
+# so the smoke check exercises the notices generator end to end and can
+# assert its real notice text lands in the staged file.
+python3 - "$root" "$tmp/metadata.json" <<'PY'
+import json, sys, tomllib
+root, out = sys.argv[1], sys.argv[2]
+lock = tomllib.load(open(f"{root}/Cargo.lock", "rb"))
+ver = next(str(p["version"]) for p in lock["package"]
+           if p["name"] == "i-slint-renderer-femtovg")
+meta = {
+    "workspace_members": [],
+    "packages": [{
+        "id": f"i-slint-renderer-femtovg {ver}",
+        "name": "i-slint-renderer-femtovg",
+        "version": ver,
+        "license": "GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0",
+        "license_file": None,
+        "manifest_path": f"{root}/vendor/i-slint-renderer-femtovg/Cargo.toml",
+    }],
+}
+json.dump(meta, open(out, "w"))
+PY
 SKIP_BUILD=1 ALLOW_MISSING_MODELS=1 CONROD_MODELS_SRC=/nonexistent \
+  CONROD_CARGO_METADATA=$tmp/metadata.json \
   bash scripts/package-linux.sh
 
 echo "== check the staged tree"
@@ -58,10 +81,16 @@ for f in bin/Conrod bin/conrod bin/conrod-cli \
          share/licenses/conrod/LICENSE share/licenses/conrod/NOTICE \
          share/licenses/conrod/LICENSE.llama.cpp \
          share/licenses/conrod/LICENSE.lucide-icons \
-         share/licenses/conrod/LICENSES.i-slint-renderer-femtovg/GPL-3.0-only.txt; do
+         share/licenses/conrod/LICENSES.i-slint-renderer-femtovg/GPL-3.0-only.txt \
+         share/licenses/conrod/THIRD-PARTY-NOTICES.txt; do
   [ -e "$stage/$f" ] || die "missing $f in the staged tree"
 done
 ls "$stage"/lib/conrod/libllama.so* >/dev/null 2>&1 || die "no libllama.so in lib/conrod"
+grep -q "i-slint-renderer-femtovg" "$stage/share/licenses/conrod/THIRD-PARTY-NOTICES.txt" \
+  || die "THIRD-PARTY-NOTICES.txt does not index the vendored femtovg renderer"
+grep -q "Royalty-free Desktop, Mobile, and Web Applications License" \
+  "$stage/share/licenses/conrod/THIRD-PARTY-NOTICES.txt" \
+  || die "THIRD-PARTY-NOTICES.txt does not carry the femtovg renderer real notice text"
 rpath=$(patchelf --print-rpath "$stage/bin/Conrod")
 case "$rpath" in
   *'$ORIGIN/../lib/conrod'*) ;;

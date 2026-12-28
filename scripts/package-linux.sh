@@ -22,6 +22,7 @@
 #                       and checked against scripts/assets.json)
 #   OUT_DIR             where the tarball goes (default <repo>/dist)
 #   SKIP_BUILD=1        reuse the binaries already in CARGO_TARGET_DIR
+#   CONROD_CARGO_METADATA  target-specific locked cargo metadata JSON (required with SKIP_BUILD=1)
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -34,7 +35,7 @@ name=conrod-$version-x86_64-linux
 stage=$out/stage/$name
 
 if [ -z "${SKIP_BUILD:-}" ]; then
-  cargo build --release -p conrod-ui -p conrod-cli
+  cargo build --release --locked -p conrod-ui -p conrod-cli
 fi
 for f in Conrod conrod-cli; do
   [ -e "$target/release/$f" ] || { echo "missing $target/release/$f" >&2; exit 1; }
@@ -120,6 +121,26 @@ install -m644 LICENSE "$stage/share/licenses/conrod/LICENSE"
 install -m644 NOTICE "$stage/share/licenses/conrod/NOTICE"
 install -m644 crates/conrod-ui/ui/icons/LICENSE "$stage/share/licenses/conrod/LICENSE.lucide-icons"
 cp -a vendor/i-slint-renderer-femtovg/LICENSES "$stage/share/licenses/conrod/LICENSES.i-slint-renderer-femtovg"
+# Third-party Rust notices from locked cargo metadata. No fallback: a real
+# build generates the metadata for its target here (network allowed, so
+# cargo can fetch anything the resolution still needs); SKIP_BUILD=1
+# callers (Flatpak staging, the stand-in smoke check) must pass
+# CONROD_CARGO_METADATA naming a metadata file made the same way.
+notices_out="$stage/share/licenses/conrod/THIRD-PARTY-NOTICES.txt"
+own_meta=
+if [ -n "${CONROD_CARGO_METADATA:-}" ]; then
+  meta=$CONROD_CARGO_METADATA
+elif [ -n "${SKIP_BUILD:-}" ]; then
+  echo "error: CONROD_CARGO_METADATA must name locked cargo metadata when SKIP_BUILD=1" >&2
+  exit 1
+else
+  own_meta=$(mktemp)
+  meta=$own_meta
+  host=$(rustc -vV | sed -n 's/^host: //p' | tr -d '\r')
+  cargo metadata --locked --format-version 1 --filter-platform "$host" > "$meta"
+fi
+python3 scripts/gen-third-party-notices.py --metadata "$meta" --out "$notices_out"
+if [ -n "$own_meta" ]; then rm -f "$own_meta"; fi
 
 mkdir -p "$out"
 tarball=$out/$name.tar.zst

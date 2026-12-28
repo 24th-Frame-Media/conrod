@@ -56,9 +56,23 @@ if [ -z "${SKIP_COMPILE:-}" ]; then
       cargo build --release --locked -p conrod-cli'
 fi
 
+# Locked cargo metadata for the host target inside the SDK (also when
+# SKIP_COMPILE reuses an existing SDK install), exposed to the packaging
+# script by explicit path. package-linux.sh has no fallback without it.
+metadata_file=$root/dist/cargo-metadata.json
+mkdir -p "$(dirname "$metadata_file")"
+flatpak run --user --share=network --cwd="$root" \
+  --filesystem="$root" --filesystem="$target" --filesystem="$cargo_home" \
+  --env=CARGO_HOME="$cargo_home" --env=CARGO_TARGET_DIR="$target" \
+  --command=bash org.gnome.Sdk//$gnome -euc '
+    . /usr/lib/sdk/rust-stable/enable.sh
+    host=$(rustc -vV | sed -n "s/^host: //p" | tr -d "\\r")
+    cargo metadata --locked --format-version 1 --filter-platform "$host" > dist/cargo-metadata.json'
+
 # Stage with the tarball script, models left out: Conrod downloads and
 # verifies them on first run, as the Windows build does.
 CARGO_TARGET_DIR=$target SKIP_BUILD=1 ALLOW_MISSING_MODELS=1 \
+  CONROD_CARGO_METADATA=$metadata_file \
   CONROD_MODELS_SRC=/nonexistent bash scripts/package-linux.sh
 stage=dist/stage/conrod-$version-x86_64-linux
 

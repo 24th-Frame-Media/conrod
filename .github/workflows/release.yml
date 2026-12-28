@@ -205,6 +205,18 @@ jobs:
       # The installer itself: `[package.metadata.packager]` in
       # crates/conrod-ui/Cargo.toml names the product, identity, icon,
       # resources and the patched NSIS template.
+      # Third-party Rust notices for the Windows target, generated from
+      # locked cargo metadata into resources/ (shipped by the installer and
+      # copied into the portable zip with the rest of resources/). Strict:
+      # any failure fails the release. tr -d '\r' because rustc -vV lines
+      # end CRLF on Windows.
+      - name: Generate third-party notices
+        shell: bash
+        run: |
+          host=$(rustc -vV | sed -n 's/^host: //p' | tr -d '\r')
+          cargo metadata --locked --format-version 1 --filter-platform "$host" > "$RUNNER_TEMP/metadata.json"
+          python scripts/gen-third-party-notices.py --metadata "$RUNNER_TEMP/metadata.json" --out crates/conrod-ui/resources/THIRD-PARTY-NOTICES.txt
+
       - name: Build the installer
         run: cargo packager --release -f nsis
 

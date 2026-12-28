@@ -24,6 +24,8 @@ fixtures/*_local.json
 # Release assets are fetched, not committed (see scripts/README.md)
 crates/conrod-ui/resources/models/
 crates/conrod-ui/resources/exiftool/
+# Generated at release time by scripts/gen-third-party-notices.py
+crates/conrod-ui/resources/THIRD-PARTY-NOTICES.txt
 
 MEMORY.md
 
