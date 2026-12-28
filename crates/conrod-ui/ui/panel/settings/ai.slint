@@ -171,6 +171,20 @@ export global AiState {
 
     // ---- photo helpers ----
     in-out property <[AiHelperRow]> helpers: [];
+    /// Under Reads race numbers: which reader reads them, and, for Roundel,
+    /// how sure it must be.
+    in-out property <[string]> number-reader-options: [];
+    in-out property <[string]> number-reader-labels: [];
+    in-out property <string> number-reader: "";
+    in-out property <string> number-reader-label: "";
+    in-out property <string> number-reader-hint: "";
+    in-out property <bool> number-reader-roundel: false;
+    in-out property <float> roundel-threshold: 0;
+    in-out property <float> roundel-threshold-least: 0;
+    in-out property <float> roundel-threshold-most: 1;
+    in-out property <float> roundel-threshold-step: 0.01;
+    in-out property <string> roundel-threshold-label: "";
+    in-out property <string> roundel-threshold-hint: "";
 
     in-out property <string> pool-text: "";
 
@@ -262,6 +276,10 @@ export global AiState {
     callback auto-toggled(bool);
     /// A Photo helper's switch, by helper id.
     callback helper-switch(string, bool);
+    /// The race-number reader: "roundel" or "pp-ocr".
+    callback number-reader-picked(string);
+    /// How sure Roundel must be, 0 to 1.
+    callback roundel-threshold-changed(float);
     /// A Photo helper's one action, by helper id and kind.
     callback helper-action(string, string);
 
@@ -1365,6 +1383,68 @@ component SharingBar inherits VerticalLayout {
 
 // ── the card body, shared by both hosts ────────────────────────────
 
+/// What stands under Reads race numbers: the reader, and how sure Roundel
+/// must be before it gives a number.
+component NumberReaderRows inherits VerticalLayout {
+    in property <bool> enabled: true;
+    padding-top: Theme.space-2;
+    padding-bottom: Theme.space-1;
+    spacing: Theme.space-1;
+    HorizontalLayout {
+        alignment: start;
+        Segmented {
+            options: AiState.number-reader-options;
+            labels: AiState.number-reader-labels;
+            current: AiState.number-reader;
+            picks: false;
+            enabled: root.enabled;
+            label: AiState.number-reader-label;
+            selected(reader) => { AiState.number-reader-picked(reader); }
+        }
+    }
+    Text {
+        accessible-role: none;
+        text: AiState.number-reader-hint;
+        color: Theme.text-muted;
+        font-size: Theme.font-xs;
+        wrap: word-wrap;
+    }
+    if AiState.number-reader-roundel: VerticalLayout {
+        padding-top: Theme.space-1;
+        spacing: Theme.space-1;
+        HorizontalLayout {
+            spacing: Theme.space-3;
+            alignment: start;
+            cross-axis-alignment: center;
+            Text {
+                accessible-role: none;
+                text: AiState.roundel-threshold-label;
+                color: Theme.text-secondary;
+                font-size: Theme.font-sm;
+            }
+            NumberField {
+                width: 84px;
+                value: AiState.roundel-threshold;
+                minimum: AiState.roundel-threshold-least;
+                maximum: AiState.roundel-threshold-most;
+                step: AiState.roundel-threshold-step;
+                big-step: 10 * AiState.roundel-threshold-step;
+                decimals: 2;
+                enabled: root.enabled;
+                label: AiState.roundel-threshold-label;
+                changed(value) => { AiState.roundel-threshold-changed(value); }
+            }
+        }
+        Text {
+            accessible-role: none;
+            text: AiState.roundel-threshold-hint;
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            wrap: word-wrap;
+        }
+    }
+}
+
 /// One Photo helper: its switch, its name with the model it uses directly
 /// under it, and its state as a chip at the right on the name's line. What
 /// the engine says about it (a reason, a hint) is the row's last line, inside
@@ -1497,6 +1577,7 @@ component HelperRowView inherits VerticalLayout {
                 font-size: Theme.font-xs;
                 wrap: word-wrap;
             }
+            if root.h.id == "race-numbers": NumberReaderRows { enabled: root.h.on; }
         }
         HorizontalLayout {
             horizontal-stretch: 0;
