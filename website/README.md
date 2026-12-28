@@ -90,7 +90,9 @@ Every picture is the real app, a real race photo, or a credited Wikimedia Common
 | `moment.webp` | Custom AI | The same, for Spotter and Decider |
 | `car-meet.webp` | Guide: car meets | "Car meet Singapore" by Iorisrandombses5001, Wikimedia Commons, CC0 |
 | `dealership.webp` | Guide: dealership stock | "Münster, Beresa, Mercedes-Benz C-Klasse Cabrio -- 2018 -- 1708" by Dietmar Rabich, Wikimedia Commons, CC BY-SA 4.0 |
-| `import.webp` | Guide: first race day | The Import photos sheet with a folder picked, real app with sample photos |
+| `setup.webp` | Guide: getting started | The setup wizard asking what you shoot, real app sample data |
+| `import.webp` | Guide: first race day | The Import photos sheet with a folder of photos picked, real app with sample photos |
+| `entry-list.webp` | Guide: race weekend | The Import photos sheet with Advanced open and the Entry list button, real app with sample photos |
 | `export.webp` | Guide: hand over | The Export sheet listing stars, colour labels and keywords, real app sample data |
 
 To replace one, keep the file name, and update `width`, `height` and `alt` in
