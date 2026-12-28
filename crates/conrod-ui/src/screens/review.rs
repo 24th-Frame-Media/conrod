@@ -222,6 +222,29 @@ impl Change {
     }
 }
 
+/// How the batch a save carries reached the history: a fresh mark recorded
+/// it in `past`; an undo parked its step in `future`; a redo put it back.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum SaveOp {
+    #[default]
+    Mark,
+    Undo,
+    Redo,
+}
+
+/// What the end of a save must put right, and the success words it may say
+/// only once the engine has taken the batch: the history changes it made,
+/// with the step they belong to, so a refused write leaves no step behind
+/// and no success said. Mirrors the bulk bar's put-back.
+#[derive(Debug, Clone, Default)]
+struct SaveTracking {
+    entries: Vec<UndoChange>,
+    step: Option<UndoEntry>,
+    op: SaveOp,
+    /// (words, photo name) for the deferred success toast.
+    toast: Option<(String, String)>,
+}
+
 /// The photos the filters leave, as the wall in use has them.
 #[derive(Clone)]
 struct Shown {
@@ -1606,8 +1629,11 @@ impl ReviewCtl {
     /// Write one decision through the serial queue, then drain it: the queue
     /// keeps press order and a failed write is reported, not swallowed. A
     /// change that clears a value (an undo of a star) is sent directly after
-    /// the queue, because the queue only carries plain values.
-    fn save(&self, changes: &[Change]) {
+    /// the queue, because the queue only carries plain values. The end of
+    /// the write goes to [`Self::finish_save`] with `tracking`: what to put
+    /// back and un-record when the engine refuses a mark, and the success
+    /// words to say only once it has taken the batch.
+    fn save_tracked(&self, changes: &[Change], tracking: SaveTracking) {
         let mut direct = Vec::new();
         {
             let mut model = self.model.borrow_mut();
@@ -1629,58 +1655,166 @@ impl ReviewCtl {
                 |_| {},
             );
             jobs.extend(direct.iter().map(|change| (change.id, change.send())));
+            let album = self.album.get();
             if jobs.is_empty() {
+                self.finish_save(album, &tracking, &[], None);
                 return;
             }
+            let all: Vec<i64> = jobs.iter().map(|(id, _)| *id).collect();
+            let done_tracking = tracking.clone();
             self.writes_out.set(self.writes_out.get() + 1);
             let sent = writer.run_or(
                 &app,
                 move |engine| {
                     let api = Api::new(engine);
-                    let mut failed: Option<String> = None;
+                    let mut failed_ids: Vec<i64> = Vec::new();
+                    let mut error: Option<String> = None;
                     for (id, values) in jobs {
-                        if let Err(error) = api.mark(id, values) {
-                            failed = Some(error.to_string());
+                        if let Err(e) = api.mark(id, values) {
+                            failed_ids.push(id);
+                            error = Some(e.to_string());
                         }
                     }
-                    failed
+                    (failed_ids, error)
                 },
-                move |app, failed: Option<String>| write_done(app, failed),
-                // A panic in the engine ends the write as a failed one: the
-                // count comes back down (or no read would ever run again) and
-                // the pane re-reads what the engine really holds.
-                move |app| write_done(app, Some(t("The engine stopped while saving.", None, None))),
+                move |_app, (failed_ids, error)| save_done(album, done_tracking, failed_ids, error),
+                // A panic in the engine ends the batch as fully refused: the
+                // count comes back down in `save_done` (or no read would ever
+                // run again) and every frame is put back.
+                move |_app| {
+                    save_done(
+                        album,
+                        tracking,
+                        all,
+                        Some(t("The engine stopped while saving.", None, None)),
+                    )
+                },
             );
             if !sent {
                 self.writes_out.set(self.writes_out.get().saturating_sub(1));
             }
             return;
         }
-        let mut failed: Option<String> = None;
+        let mut failed_ids: Vec<i64> = Vec::new();
+        let mut error: Option<String> = None;
         {
             let mut model = self.model.borrow_mut();
             let api = &self.api;
             model.queue.drain_with(
-                |id, values| api.mark(id, engine_values(&values)).map(|_| ()),
-                |error| failed = Some(error.to_string()),
+                |id, values| -> Result<(), anyhow::Error> {
+                    match api.mark(id, engine_values(&values)) {
+                        Ok(_) => Ok(()),
+                        Err(e) => {
+                            failed_ids.push(id);
+                            Err(e)
+                        }
+                    }
+                },
+                |e| error = Some(e.to_string()),
             );
         }
         for change in direct {
-            if let Err(error) = self.api.mark(change.id, change.send()) {
-                failed = Some(error.to_string());
+            if let Err(e) = self.api.mark(change.id, change.send()) {
+                failed_ids.push(change.id);
+                error = Some(e.to_string());
             }
         }
-        if let Some(error) = failed {
-            if let Some(app) = self.app() {
-                crate::toast(&app, &error, true);
+        let album = self.album.get();
+        self.finish_save(album, &tracking, &failed_ids, error.as_deref());
+    }
+
+    /// The end of a save, on the window thread: refused frames go back the
+    /// way the bulk bar puts them back, a batch nothing of which landed
+    /// leaves no history step (an undo or redo gets its step back), and the
+    /// success words are said only when the engine took the whole batch.
+    fn finish_save(
+        &self,
+        album: i64,
+        tracking: &SaveTracking,
+        failed_ids: &[i64],
+        error: Option<&str>,
+    ) {
+        let failed: HashSet<i64> = failed_ids.iter().copied().collect();
+        if album == self.album.get() && !failed_ids.is_empty() {
+            let restore: HashMap<i64, UndoChange> = tracking
+                .entries
+                .iter()
+                .map(|entry| (entry.id, entry.clone()))
+                .collect();
+            let mut model = self.model.borrow_mut();
+            for id in failed_ids {
+                if let Some(entry) = restore.get(id) {
+                    let back = match tracking.op {
+                        SaveOp::Undo => entry.after.clone(),
+                        _ => entry.restore.clone(),
+                    };
+                    model.patch(&Change::replay(entry.id, back, &entry.after));
+                }
             }
-            self.refresh();
+            // Nothing landed: the step this batch moved must not stand. A
+            // landed part keeps its step, as the bulk bar's does; the
+            // put-back above already restored the refused frames.
+            if tracking.step.is_some()
+                && !tracking.entries.is_empty()
+                && tracking
+                    .entries
+                    .iter()
+                    .all(|entry| failed.contains(&entry.id))
+            {
+                match tracking.op {
+                    SaveOp::Mark => {
+                        if model.past.last() == tracking.step.as_ref() {
+                            model.past.pop();
+                        }
+                    }
+                    SaveOp::Undo => {
+                        if model.future.last() == tracking.step.as_ref() {
+                            if let Some(step) = model.future.pop() {
+                                model.past.push(step);
+                            }
+                        }
+                    }
+                    SaveOp::Redo => {
+                        if model.past.last() == tracking.step.as_ref() {
+                            if let Some(step) = model.past.pop() {
+                                model.future.push(step);
+                            }
+                        }
+                    }
+                }
+            }
+            drop(model);
+            self.tell_pane(failed_ids);
+            self.sync_grid();
+            self.publish();
+        }
+        let Some(app) = self.app() else { return };
+        if failed_ids.is_empty() {
+            if let Some((words, name)) = &tracking.toast {
+                crate::toast(
+                    &app,
+                    &t(words, Some(&[("photo", name.clone())]), None),
+                    false,
+                );
+            }
+        } else {
+            let text = error.map(str::to_string).unwrap_or_else(|| {
+                tn(
+                    "1 photo could not be marked and was put back",
+                    "{n} photos could not be marked and were put back",
+                    failed_ids.len() as f64,
+                    Some(&[("n", failed_ids.len().to_string())]),
+                    None,
+                )
+            });
+            crate::toast(&app, &text, true);
         }
     }
 
     /// Apply a change list locally at once, then store it: the grid and the
-    /// cursor are truthful immediately.
-    fn apply_many(&self, changes: Vec<Change>) {
+    /// cursor are truthful immediately. `tracking` says what the end of the
+    /// write puts back when the engine refuses a mark.
+    fn apply_many(&self, changes: Vec<Change>, tracking: SaveTracking) {
         if changes.is_empty() {
             return;
         }
@@ -1696,7 +1830,7 @@ impl ReviewCtl {
             model.rebuild_marks(&ids);
         }
         self.tell_pane(&ids);
-        self.save(&changes);
+        self.save_tracked(&changes, tracking);
         self.sync_grid();
         self.publish();
     }
@@ -1708,20 +1842,31 @@ impl ReviewCtl {
         crate::screens::inspector::follow_marks(ids.iter().filter_map(|&id| model.marks(id)));
     }
 
-    /// One undo step for any number of frames.
-    fn mark_many(&self, changes: Vec<Change>) {
+    /// One undo step for any number of frames. `toast` is the success word
+    /// for the batch, said by the save's end only when the engine took it.
+    fn mark_many(&self, changes: Vec<Change>, toast: Option<(String, String)>) {
         if changes.is_empty() || self.model.borrow().loading {
             return;
         }
         let hit = self.model.borrow().undo_limit_hit;
-        {
+        let (entries, step) = {
             let mut model = self.model.borrow_mut();
             let entries: Vec<UndoChange> =
                 changes.iter().map(|change| model.entry(change)).collect();
-            model.record(entries, "batch");
-        }
+            model.record(entries.clone(), "batch");
+            let step = model.past.last().cloned();
+            (entries, step)
+        };
         self.warn_limit(hit);
-        self.apply_many(changes);
+        self.apply_many(
+            changes,
+            SaveTracking {
+                entries,
+                step,
+                op: SaveOp::Mark,
+                toast,
+            },
+        );
     }
 
     /// Say once that the oldest decisions stopped being undoable, as React's
@@ -1886,7 +2031,16 @@ impl ReviewCtl {
             .iter()
             .map(|change| Change::replay(change.id, change.restore.clone(), &change.after))
             .collect();
-        self.apply_many(changes);
+        let name = self.name_of(step.entry.id);
+        self.apply_many(
+            changes,
+            SaveTracking {
+                entries: step.entry.changes.clone(),
+                step: Some(step.entry.clone()),
+                op: SaveOp::Undo,
+                toast: Some(("Undone · {photo}".into(), name)),
+            },
+        );
         Some(step.entry.id)
     }
 
@@ -1907,7 +2061,16 @@ impl ReviewCtl {
             .iter()
             .map(|change| Change::replay(change.id, change.after.clone(), &change.after))
             .collect();
-        self.apply_many(changes);
+        let name = self.name_of(step.entry.id);
+        self.apply_many(
+            changes,
+            SaveTracking {
+                entries: step.entry.changes.clone(),
+                step: Some(step.entry.clone()),
+                op: SaveOp::Redo,
+                toast: Some(("Redone · {photo}".into(), name)),
+            },
+        );
         Some(step.entry.id)
     }
 
@@ -1925,27 +2088,18 @@ impl ReviewCtl {
             .map(|fact| fact.cull.is_some())
             .unwrap_or(false);
         let name = self.name_of(id);
-        self.mark_many(vec![change]);
-        let Some(app) = self.app() else { return };
-        if values.picked == Some(true) {
-            crate::toast(
-                &app,
-                &t("Kept · {photo}", Some(&[("photo", name)]), None),
-                false,
-            );
+        // The success word waits for the save's end: only what the engine
+        // took is said to have happened.
+        let toast = if values.picked == Some(true) {
+            Some(("Kept · {photo}".to_string(), name))
         } else if values.rejected == Some(true) {
-            crate::toast(
-                &app,
-                &t("Rejected · {photo}", Some(&[("photo", name)]), None),
-                false,
-            );
+            Some(("Rejected · {photo}".to_string(), name))
         } else if values.rejected == Some(false) && was_culled {
-            crate::toast(
-                &app,
-                &t("Restored · {photo}", Some(&[("photo", name)]), None),
-                false,
-            );
-        }
+            Some(("Restored · {photo}".to_string(), name))
+        } else {
+            None
+        };
+        self.mark_many(vec![change], toast);
     }
 
     fn name_of(&self, id: i64) -> String {
@@ -2524,7 +2678,7 @@ impl ReviewCtl {
                 .collect();
             (changes, next)
         };
-        self.mark_many(changes);
+        self.mark_many(changes, None);
         if advance {
             if let Some(next) = next {
                 self.go_to(Some(next));
@@ -2538,12 +2692,12 @@ impl ReviewCtl {
         match name {
             "undo" => {
                 if let Some(id) = self.undo() {
-                    self.after_history(id, "Undone · {photo}");
+                    self.after_history(id);
                 }
             }
             "redo" => {
                 if let Some(id) = self.redo() {
-                    self.after_history(id, "Redone · {photo}");
+                    self.after_history(id);
                 }
             }
             "step-frame" => self.step_frame(arg, false),
@@ -2619,11 +2773,9 @@ impl ReviewCtl {
         }
     }
 
-    fn after_history(&self, id: i64, words: &str) {
-        let name = self.name_of(id);
-        if let Some(app) = self.app() {
-            crate::toast(&app, &t(words, Some(&[("photo", name)]), None), false);
-        }
+    /// The cursor follows an undo or redo at once; the word for it is the
+    /// save's to say, once the engine has taken the batch.
+    fn after_history(&self, id: i64) {
         self.go_to(Some(id));
     }
 
@@ -3155,16 +3307,14 @@ fn batch_done(album: i64, entries: Vec<UndoChange>, failed: Vec<i64>) {
     ctl.finish_batch(album, &entries, failed);
 }
 
-/// A writer reply: one write fewer is out, and a failed one is said and re-read.
-fn write_done(app: &App, failed: Option<String>) {
+/// A save's writer reply: one write fewer is out, then the put-back, the
+/// history repair and the word for how it went.
+fn save_done(album: i64, tracking: SaveTracking, failed_ids: Vec<i64>, error: Option<String>) {
     let Some(ctl) = LIVE.with(|live| live.borrow().as_ref().and_then(|weak| weak.upgrade())) else {
         return;
     };
     ctl.writes_out.set(ctl.writes_out.get().saturating_sub(1));
-    if let Some(error) = failed {
-        crate::toast(app, &error, true);
-        ctl.enter_async();
-    }
+    ctl.finish_save(album, &tracking, &failed_ids, error.as_deref());
 }
 
 /// Install the Review body (on every run, at engine adoption, like the bar
@@ -4438,7 +4588,12 @@ mod tests {
         );
 
         ctl.writes_out.set(2);
-        write_done(&app, Some("The engine stopped while saving.".into()));
+        save_done(
+            ctl.album.get(),
+            SaveTracking::default(),
+            vec![1],
+            Some("The engine stopped while saving.".into()),
+        );
         assert_eq!(ctl.writes_out.get(), 1, "a panicked write is no longer out");
     }
 
@@ -4540,9 +4695,9 @@ mod tests {
                 },
             )
         };
-        ctl.save(&[pick(1)]);
-        ctl.save(&[pick(2)]);
-        ctl.save(&[pick(3)]);
+        ctl.save_tracked(&[pick(1)], SaveTracking::default());
+        ctl.save_tracked(&[pick(2)], SaveTracking::default());
+        ctl.save_tracked(&[pick(3)], SaveTracking::default());
         assert_eq!(ctl.writes_out.get(), 3);
         assert!(
             !ctl.reply_is_current(ctl.payload_token.get(), ctl.album.get(), ctl.edit_seq.get()),
@@ -5653,6 +5808,172 @@ mod tests {
             assert_eq!(model.past.len(), 1);
         }
         let _ = app;
+    }
+
+    /// Toasts currently showing, as texts.
+    fn toast_texts(app: &App) -> Vec<String> {
+        let toasts = app.global::<Shell>().get_toasts();
+        (0..toasts.row_count())
+            .filter_map(|at| toasts.row_data(at))
+            .map(|note| note.text.to_string())
+            .collect()
+    }
+
+    #[test]
+    fn a_refused_single_mark_leaves_no_undo_step_and_no_success_toast() {
+        let engine = Recorder::new(review());
+        let (app, ctl) = page(engine.clone());
+        app.global::<Shell>().set_job(1);
+        *engine.fail.lock().unwrap() = vec![1];
+        ctl.mark_current(MarkValues {
+            picked: Some(true),
+            ..Default::default()
+        });
+        settle(&app);
+        {
+            let model = ctl.model.borrow();
+            assert_eq!(
+                model.frame(1).unwrap().picked,
+                0,
+                "the refused mark is put back"
+            );
+            assert!(
+                model.past.is_empty(),
+                "no undo step for a mark that never landed"
+            );
+        }
+        let texts = toast_texts(&app);
+        assert!(
+            texts.iter().any(|text| text.contains("engine busy")),
+            "the failure is said: {texts:?}"
+        );
+        assert!(
+            !texts.iter().any(|text| text.contains("Kept")),
+            "no success word for a refused mark: {texts:?}"
+        );
+    }
+
+    #[test]
+    fn a_landed_single_mark_says_kept_once_the_engine_has_it() {
+        let (app, ctl) = page(Recorder::new(review()));
+        app.global::<Shell>().set_job(1);
+        ctl.mark_current(MarkValues {
+            picked: Some(true),
+            ..Default::default()
+        });
+        settle(&app);
+        assert_eq!(ctl.model.borrow().past.len(), 1);
+        assert_eq!(ctl.model.borrow().frame(1).unwrap().picked, 1);
+        let texts = toast_texts(&app);
+        assert!(
+            texts.iter().any(|text| text.contains("Kept")),
+            "the landed mark is said: {texts:?}"
+        );
+    }
+
+    #[test]
+    fn a_refused_undo_keeps_the_step_undoable_and_says_no_undone() {
+        let engine = Recorder::new(review());
+        let (app, ctl) = page(engine.clone());
+        app.global::<Shell>().set_job(1);
+        ctl.mark_current(MarkValues {
+            rejected: Some(true),
+            ..Default::default()
+        });
+        assert_eq!(ctl.model.borrow().past.len(), 1);
+        *engine.fail.lock().unwrap() = vec![1];
+        app.global::<Shell>().invoke_hotkey("undo".into(), 0);
+        settle(&app);
+        {
+            let model = ctl.model.borrow();
+            assert_eq!(
+                model.frame(1).unwrap().rejected,
+                1,
+                "the refused undo is put back"
+            );
+            assert_eq!(model.past.len(), 1, "the step is still there to undo");
+            assert!(
+                model.future.is_empty(),
+                "nothing was undone, so nothing is redoable"
+            );
+        }
+        let texts = toast_texts(&app);
+        assert!(
+            !texts.iter().any(|text| text.contains("Undone")),
+            "no success word for a refused undo: {texts:?}"
+        );
+        // The engine well again: the same step undoes now.
+        engine.fail.lock().unwrap().clear();
+        app.global::<Shell>().invoke_hotkey("undo".into(), 0);
+        settle(&app);
+        assert_eq!(ctl.model.borrow().frame(1).unwrap().rejected, 0);
+    }
+
+    #[test]
+    fn a_refused_redo_keeps_the_step_redoable_and_says_no_redone() {
+        let engine = Recorder::new(review());
+        let (app, ctl) = page(engine.clone());
+        app.global::<Shell>().set_job(1);
+        ctl.mark_current(MarkValues {
+            rejected: Some(true),
+            ..Default::default()
+        });
+        app.global::<Shell>().invoke_hotkey("undo".into(), 0);
+        settle(&app);
+        assert_eq!(ctl.model.borrow().future.len(), 1);
+        *engine.fail.lock().unwrap() = vec![1];
+        app.global::<Shell>().invoke_hotkey("redo".into(), 0);
+        settle(&app);
+        {
+            let model = ctl.model.borrow();
+            assert_eq!(
+                model.frame(1).unwrap().rejected,
+                0,
+                "the refused redo is put back"
+            );
+            assert_eq!(model.future.len(), 1, "the step is still there to redo");
+            assert!(model.past.is_empty(), "nothing was redone");
+        }
+        let texts = toast_texts(&app);
+        assert!(
+            !texts.iter().any(|text| text.contains("Redone")),
+            "no success word for a refused redo: {texts:?}"
+        );
+        engine.fail.lock().unwrap().clear();
+        app.global::<Shell>().invoke_hotkey("redo".into(), 0);
+        settle(&app);
+        assert_eq!(ctl.model.borrow().frame(1).unwrap().rejected, 1);
+    }
+
+    #[test]
+    fn a_partly_refused_batch_puts_back_only_the_refused_frames() {
+        let engine = Recorder::new(review());
+        let (app, ctl) = page(engine.clone());
+        app.global::<Shell>().set_job(1);
+        *engine.fail.lock().unwrap() = vec![2];
+        let rejected = |id| {
+            Change::plain(
+                id,
+                MarkValues {
+                    rejected: Some(true),
+                    ..Default::default()
+                },
+            )
+        };
+        ctl.mark_many(vec![rejected(1), rejected(2)], None);
+        settle(&app);
+        let model = ctl.model.borrow();
+        assert_eq!(
+            model.frame(1).unwrap().rejected,
+            1,
+            "the landed mark stands"
+        );
+        assert_eq!(
+            model.frame(2).unwrap().rejected,
+            0,
+            "the refused mark is put back"
+        );
+        assert_eq!(model.past.len(), 1, "the landed part keeps its undo step");
     }
 
     #[test]
