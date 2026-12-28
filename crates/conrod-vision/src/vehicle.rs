@@ -1,20 +1,14 @@
-//! The vehicle classifier: DINOv2-small's CLS token plus a small linear head,
-//! answering one crop with a make/model class (and a generation for the classes
-//! that have one) or nothing when it is not sure enough.
+//! The vehicle classifier: an ONNX backbone embedding plus a linear head,
+//! answering one crop with a make/model class (and a generation for the
+//! classes that have one) or nothing when the calibrated confidence is
+//! below the head's abstain threshold.
 //!
-//! The image tower is the same `dinov2-small-quantized.onnx` the similarity and
-//! grouping passes already use. The head is `vehicle-head.json`, a linear
-//! softmax over L2-normalised 384-d CLS tokens with a temperature and an abstain
-//! threshold trained for the plan's "90% precision when it answers" rule. It is
-//! deliberately a linear probe: adding a class means retraining a few seconds of
-//! logistic regression, not a GPU run, and the shipped tower never changes.
-//!
-//! Preprocessing is whatever the head was trained with: it records its own
-//! input `width`/`height` (or the older square `edge`, default 224) and whether
-//! the crop was squashed or letterboxed. A race car fills a wide crop, so a
-//! wide head keeps more detail and squashing keeps the whole car rather than
-//! cropping its nose and tail away. The Rust and Python sides must stay
-//! identical (LANCZOS, ImageNet mean/std, CLS token, unit norm).
+//! A tower/head pair supplies both halves: `backbone.onnx` + `head.json`
+//! for the unified classifier, or the older DINOv2 tower/head pair. The
+//! head records its input `width`/`height` (or the older square `edge`,
+//! default 224) and whether crops are squashed or letterboxed; the embedding
+//! width comes from the head weights. Rust and Python preprocessing must
+//! stay identical (LANCZOS, ImageNet mean/std, unit-norm embedding).
 
 use crate::detect::Device;
 use crate::imageops::{Filter, Rgb};
@@ -1009,5 +1003,177 @@ mod tests {
         let cold = softmax(&[2.0, 0.0], 0.5);
         assert!(cold[0] > warm[0]);
         assert!((warm.iter().sum::<f32>() - 1.0).abs() < 1e-6);
+    }
+
+    // Parity test (#59): local fixtures only, never in the repo. The dir
+    // holds backbone.onnx, head.json, reference.json (array of {"width",
+    // "height","rgb","embedding","logits","top1"}; rgb = raw interleaved
+    // RGB in the same dir; logits = flat dot+bias). Run:
+    //   CONROD_VEHICLE_PARITY=<dir> cargo test -p conrod-vision \
+    //     vehicle_parity -- --ignored --nocapture
+    // CONROD_VEHICLE_GPU=1 selects the GPU provider strictly (no fallback).
+    fn cosine(a: &[f32], b: &[f32]) -> Option<f64> {
+        if a.is_empty() || a.len() != b.len() {
+            return None;
+        }
+        let (mut d, mut x, mut y) = (0f64, 0f64, 0f64);
+        for (p, q) in a.iter().zip(b) {
+            if !p.is_finite() || !q.is_finite() {
+                return None;
+            }
+            d += f64::from(*p) * f64::from(*q);
+            x += f64::from(*p) * f64::from(*p);
+            y += f64::from(*q) * f64::from(*q);
+        }
+        (x > 0.0 && y > 0.0).then(|| d / (x.sqrt() * y.sqrt()))
+    }
+
+    fn floats(row: &Value, key: &str) -> Vec<f32> {
+        row[key]
+            .as_array()
+            .expect(key)
+            .iter()
+            .map(|v| v.as_f64().expect(key) as f32)
+            .collect()
+    }
+
+    #[test]
+    #[ignore = "requires local vehicle parity fixtures"]
+    fn vehicle_parity_python() {
+        let dir = std::path::PathBuf::from(
+            std::env::var_os("CONROD_VEHICLE_PARITY").expect("set CONROD_VEHICLE_PARITY=<dir>"),
+        );
+        let gpu = std::env::var("CONROD_VEHICLE_GPU").is_ok_and(|v| v == "1");
+        let (tower, head, reference) = (
+            dir.join("backbone.onnx"),
+            dir.join("head.json"),
+            dir.join("reference.json"),
+        );
+        for path in [&tower, &head, &reference] {
+            assert!(path.is_file(), "missing fixture: {}", path.display());
+        }
+        let text = std::fs::read_to_string(&reference).expect("read reference.json");
+        let doc: Value = serde_json::from_str(&text).expect("parse reference.json");
+        let rows = doc.as_array().expect("reference.json must be an array");
+        assert!(!rows.is_empty(), "reference.json is empty");
+        let mut cases = Vec::new();
+        for (i, row) in rows.iter().enumerate() {
+            let (w, h) = (
+                row["width"].as_u64().expect("width") as usize,
+                row["height"].as_u64().expect("height") as usize,
+            );
+            let name = row["rgb"].as_str().expect("rgb");
+            assert_eq!(
+                std::path::Path::new(name).components().count(),
+                1,
+                "case {i}: rgb must be a plain filename"
+            );
+            let bytes = std::fs::read(dir.join(name)).expect("read rgb");
+            assert_eq!(bytes.len(), w * h * 3, "case {i}: rgb size");
+            cases.push((
+                format!("[{i}] {name}"),
+                Rgb::new(w, h, bytes),
+                floats(row, "embedding"),
+                floats(row, "logits"),
+                row["top1"].as_str().expect("top1").to_owned(),
+            ));
+        }
+        let mut classifier = VehicleClassifier::load(
+            &tower,
+            &head,
+            if gpu { Device::DirectMl } else { Device::Cpu },
+        )
+        .expect("load vehicle classifier (strict device, no fallback)");
+        assert_eq!(
+            classifier.device == "CPU",
+            !gpu,
+            "device must not fall back"
+        );
+        assert!(
+            classifier.prototypes().is_none(),
+            "parity attaches no prototypes"
+        );
+        let (domains, classes, dim) = {
+            let head = classifier.head();
+            let mut names = vec![String::new()];
+            names.extend(head.domains.iter().map(|(n, _, _)| n.clone()));
+            (
+                names,
+                head.classes
+                    .iter()
+                    .map(|c| c.id.clone())
+                    .collect::<Vec<_>>(),
+                head.weights[0].len(),
+            )
+        };
+        let argmax = |v: &[f32]| {
+            v.iter()
+                .enumerate()
+                .max_by(|a, b| a.1.total_cmp(b.1))
+                .map(|(i, _)| i)
+        };
+        assert_eq!((classes.len(), dim), (1301, 768));
+        for (label, _, emb, logits, top1) in &cases {
+            assert_eq!(emb.len(), dim, "{label}: embedding length");
+            assert_eq!(logits.len(), classes.len(), "{label}: logits length");
+            assert_eq!(
+                classes[argmax(logits).expect("logits")],
+                *top1,
+                "{label}: reference top1"
+            );
+        }
+        classifier.embed(&cases[0].1).expect("warmup embed");
+        for (label, image, emb_ref, logits_ref, top1) in &cases {
+            let emb = classifier.embed(image).expect("embed");
+            let head = classifier.head();
+            let logits: Vec<f32> = head
+                .weights
+                .iter()
+                .zip(&head.bias)
+                .map(|(w, b)| b + w.iter().zip(&emb).map(|(p, q)| p * q).sum::<f32>())
+                .collect();
+            let ec = cosine(&emb, emb_ref).expect("embedding cosine");
+            let lc = cosine(&logits, logits_ref).expect("logits cosine");
+            assert!(
+                ec >= 0.9999 && lc >= 0.9999,
+                "{label}: embedding cosine {ec:.6}, logits cosine {lc:.6}"
+            );
+            assert_eq!(
+                classes[argmax(&logits).expect("logits")],
+                *top1,
+                "{label}: rust top1"
+            );
+            let mut default_expected = false;
+            for domain in &domains {
+                let (temp, thresh) = head.calibration(domain);
+                let conf = softmax(logits_ref, temp)
+                    .iter()
+                    .copied()
+                    .fold(f32::NEG_INFINITY, f32::max);
+                let expected = conf >= thresh;
+                if domain.is_empty() {
+                    default_expected = expected;
+                }
+                match (expected, head.classify_in(&emb, domain)) {
+                    (true, Some(p)) => assert_eq!(p.class_id, *top1, "{label} domain {domain:?}"),
+                    (true, None) => panic!("{label} domain {domain:?}: abstained, ref conf {conf:.6} >= {thresh:.6}"),
+                    (false, Some(p)) => panic!("{label} domain {domain:?}: answered {:?}, ref conf {conf:.6} < {thresh:.6}", p.class_id),
+                    (false, None) => {}
+                }
+            }
+            let started = std::time::Instant::now();
+            let pred = classifier.classify(image).expect("classify");
+            let ms = started.elapsed().as_secs_f64() * 1000.0;
+            eprintln!("{label} {}x{} embedding_cos={ec:.6} logits_cos={lc:.6} top1={top1} classify={ms:.1}ms answer={:?}", image.width, image.height, pred.as_ref().map(|p| &p.class_id));
+            match (default_expected, &pred) {
+                (true, Some(p)) => assert_eq!(p.class_id, *top1, "{label}: classify"),
+                (true, None) => panic!("{label}: classify abstained, want {top1}"),
+                (false, Some(p)) => panic!(
+                    "{label}: classify answered {:?}, want abstention",
+                    p.class_id
+                ),
+                (false, None) => {}
+            }
+        }
     }
 }
