@@ -283,6 +283,7 @@ impl EntryList {
         let mut scored: Vec<(&Entry, usize)> = Vec::new();
         for entry in &self.entries {
             let mut score = 0;
+            let mut surnames = BTreeSet::new();
             for driver in &entry.drivers {
                 let parts = words(driver);
                 let Some(surname) = parts.last() else {
@@ -291,7 +292,10 @@ impl EntryList {
                 let full = parts.join(" ");
                 if parts.len() > 1 && contains_phrase(&text, &full) {
                     score += 3;
-                } else if surname.len() >= 4 && contains_phrase(&text, surname) {
+                } else if surname.len() >= 4
+                    && contains_phrase(&text, surname)
+                    && surnames.insert(surname.clone())
+                {
                     score += 2;
                 }
             }

@@ -140,7 +140,7 @@ impl Reading {
         let mut best: Option<&Candidate> = None;
         let mut best_unlisted_p: Option<f64> = None;
         for c in &self.candidates {
-            if c.norm.is_empty() {
+            if c.norm.is_empty() || !c.p.is_finite() {
                 continue;
             }
             if let Some(listed) = listed {
@@ -154,7 +154,7 @@ impl Reading {
             }
         }
         let best = best?;
-        if best.p < threshold {
+        if !threshold.is_finite() || best.p < threshold {
             return None;
         }
         if let Some(unlisted_p) = best_unlisted_p {

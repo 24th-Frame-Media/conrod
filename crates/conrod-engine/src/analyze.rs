@@ -1413,6 +1413,10 @@ mod tests {
             ..VehicleAnalysis::default()
         };
         assert!(evidence_entry(&car88, &described, &list).is_none());
+        // A shared family name still amounts to just one word on the car.
+        let family =
+            entrylist::parse(r#"[{"number":"3","drivers":["Zak Best","Ann Best"]}]"#).unwrap();
+        assert!(evidence_entry(&car88, &described, &family).is_none());
         let blank = VehicleAnalysis::default();
         assert_eq!(
             evidence_entry(&blank, &described, &list).unwrap().number,
