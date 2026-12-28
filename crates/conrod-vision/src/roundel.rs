@@ -21,6 +21,12 @@ use std::path::Path;
 pub const DEFAULT_THRESHOLD: f64 = 0.68;
 /// Selector threshold for the conservative operating point (mode `Ours`).
 pub const CONSERVATIVE_THRESHOLD: f64 = 0.84;
+/// Margin by which the strongest unlisted candidate must beat the best
+/// listed one for a listed choice to abstain instead of winning (#48): a
+/// late entry missing from the list (71 at 0.97) must not be tagged as the
+/// weaker listed partial read (7 at 0.85), while a near tie still lets the
+/// entry list decide.
+pub const UNLISTED_MARGIN: f64 = 0.10;
 
 /// Horizontal stretches the reader runs per box, always all three.
 pub const STRETCHES: [f64; 3] = [1.0, 1.6, 2.4];
@@ -127,15 +133,19 @@ impl Reading {
     /// Top candidate by `p` (ties keep list order), optionally restricted
     /// to candidates whose `norm` satisfies `listed`. Probabilities always
     /// come from the full candidate list. `None` (abstain) when there is
-    /// no such candidate or its `p` is below `threshold`.
+    /// no such candidate or its `p` is below `threshold`, or when a
+    /// restricted choice would need dropping an unlisted candidate that
+    /// beats the best listed one by more than [`UNLISTED_MARGIN`].
     pub fn choose(&self, listed: Option<&dyn Fn(&str) -> bool>, threshold: f64) -> Option<Choice> {
         let mut best: Option<&Candidate> = None;
+        let mut best_unlisted_p: Option<f64> = None;
         for c in &self.candidates {
             if c.norm.is_empty() {
                 continue;
             }
             if let Some(listed) = listed {
                 if !listed(&c.norm) {
+                    best_unlisted_p = Some(best_unlisted_p.map_or(c.p, |p| p.max(c.p)));
                     continue;
                 }
             }
@@ -144,14 +154,18 @@ impl Reading {
             }
         }
         let best = best?;
-        if best.p >= threshold {
-            Some(Choice {
-                number: best.norm.clone(),
-                p: best.p,
-            })
-        } else {
-            None
+        if best.p < threshold {
+            return None;
         }
+        if let Some(unlisted_p) = best_unlisted_p {
+            if unlisted_p > best.p + UNLISTED_MARGIN {
+                return None;
+            }
+        }
+        Some(Choice {
+            number: best.norm.clone(),
+            p: best.p,
+        })
     }
 }
 
@@ -574,11 +588,16 @@ mod tests {
                 p: 0.90
             })
         );
-        // Listed: choice restricted, p unchanged (0.30 < 0.68 abstains).
+        // Listed: choice restricted, p unchanged (0.30 < 0.68 abstains). The
+        // unlisted rival here is only just stronger, so the list decides.
         let listed = |n: &str| n == "571";
-        assert_eq!(reading.choose(Some(&listed), DEFAULT_THRESHOLD), None);
+        let close = Reading {
+            candidates: vec![cand("41", 0.35), cand("571", 0.30)],
+            ..Default::default()
+        };
+        assert_eq!(close.choose(Some(&listed), DEFAULT_THRESHOLD), None);
         assert_eq!(
-            reading.choose(Some(&listed), 0.20),
+            close.choose(Some(&listed), 0.20),
             Some(Choice {
                 number: "571".into(),
                 p: 0.30
@@ -589,6 +608,38 @@ mod tests {
         assert_eq!(reading.choose(Some(&none), 0.0), None);
         // No candidates at all.
         assert_eq!(Reading::default().choose(None, 0.0), None);
+    }
+
+    #[test]
+    fn choose_abstains_when_an_unlisted_read_beats_the_listed_one_by_a_margin() {
+        // #48: car 71 is missing from the list; its strong read must not be
+        // dropped in favour of the weaker listed partial read 7.
+        let reading = Reading {
+            candidates: vec![cand("71", 0.97), cand("7", 0.85)],
+            ..Default::default()
+        };
+        let listed = |n: &str| n == "7";
+        assert_eq!(reading.choose(Some(&listed), DEFAULT_THRESHOLD), None);
+        // Unrestricted, the strong unlisted read wins as before.
+        assert_eq!(
+            reading.choose(None, DEFAULT_THRESHOLD),
+            Some(Choice {
+                number: "71".into(),
+                p: 0.97
+            })
+        );
+        // A near tie still lets the list decide (margin 0.05 < 0.10).
+        let close = Reading {
+            candidates: vec![cand("71", 0.90), cand("7", 0.85)],
+            ..Default::default()
+        };
+        assert_eq!(
+            close.choose(Some(&listed), DEFAULT_THRESHOLD),
+            Some(Choice {
+                number: "7".into(),
+                p: 0.85
+            })
+        );
     }
 
     #[test]

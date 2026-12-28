@@ -121,7 +121,10 @@ pub fn key(raw: &str) -> String {
 /// The digit run decides; the class letter must agree when both sides carry
 /// one, and it must be on the same side: `C151` and `151C` are different
 /// entries. A number with no class letter (`151`) matches either, because an
-/// entry list often omits it.
+/// entry list often omits it -- but only up to one letter on either side of
+/// the digits, as [`normalise`] allows. More than that is a class or model
+/// label (`GT3`, `RS3`), never the letterless car with the same
+/// digits; identical labels still match each other exactly.
 pub fn same(a: &str, b: &str) -> bool {
     let (ta, tb) = (compact(a), compact(b));
     if ta.is_empty() || tb.is_empty() {
@@ -136,7 +139,10 @@ pub fn same(a: &str, b: &str) -> bool {
         return false;
     }
     let letterless = |before: &str, after: &str| before.is_empty() && after.is_empty();
-    letterless(pa, sa) || letterless(pb, sb) || (pa == pb && sa == sb)
+    if letterless(pa, sa) || letterless(pb, sb) {
+        return pa.len() <= 1 && sa.len() <= 1 && pb.len() <= 1 && sb.len() <= 1;
+    }
+    pa == pb && sa == sb
 }
 
 /// A number typed by hand, where a stray word may sit in front of it (`no. 12`,
@@ -199,6 +205,22 @@ mod tests {
         assert!(!same("C151", "A151"));
         assert!(!same("151", "152"));
         assert!(!same("A", "B"));
+    }
+
+    #[test]
+    fn a_multi_letter_label_is_not_the_letterless_car_with_the_same_digits() {
+        // Class/model labels are not race numbers (see `normalise`), so they
+        // must not fuzzy-match a plain entry by digits alone (#46).
+        for label in ["GT3", "RS3", "3GT"] {
+            let plain = digits(label);
+            assert!(!same(label, &plain), "{label} vs {plain}");
+            assert!(!same(&plain, label), "{plain} vs {label}");
+        }
+        // Identical labels still match, and one class letter is still
+        // optional on either side.
+        assert!(same("GT3", "GT3"));
+        assert!(same("C151", "151"));
+        assert!(same("151", "151C"));
     }
 
     #[test]

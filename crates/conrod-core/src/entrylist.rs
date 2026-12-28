@@ -40,6 +40,17 @@ impl Entry {
     }
 }
 
+/// A unique driver-evidence match and how strongly it matched: a full
+/// driver name scores 3, a surname of four or more letters scores 2, and
+/// scores add across a car's drivers. A single surname (2) is weak evidence
+/// -- sponsor words such as Best, Wood and King are also surnames -- while
+/// a full name or two drivers' surnames (3 or more) is strong.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EvidenceMatch<'a> {
+    pub entry: &'a Entry,
+    pub score: usize,
+}
+
 /// What a car number resolves to in the list.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Lookup<'a> {
@@ -261,6 +272,12 @@ impl EntryList {
     /// surnames of four letters or more and full names count; two entries
     /// sharing a surname tie and return nothing.
     pub fn from_evidence(&self, evidence: &[String]) -> Option<&Entry> {
+        self.evidence_match(evidence).map(|m| m.entry)
+    }
+
+    /// [`EntryList::from_evidence`] with the match's score, for callers that
+    /// must weigh a weak surname-only match differently from a full name.
+    pub fn evidence_match(&self, evidence: &[String]) -> Option<EvidenceMatch<'_>> {
         let all: Vec<String> = evidence.iter().flat_map(|line| words(line)).collect();
         let text = all.join(" ");
         let mut scored: Vec<(&Entry, usize)> = Vec::new();
@@ -287,7 +304,10 @@ impl EntryList {
         if scored.iter().skip(1).any(|(_, score)| *score == top) {
             return None;
         }
-        Some(best)
+        Some(EvidenceMatch {
+            entry: best,
+            score: top,
+        })
     }
 
     /// The list as CSV with the columns [`parse_csv`] reads, so a JSON entry
@@ -419,6 +439,40 @@ mod tests {
         // Two Walkinshaw cars: the team alone does not pick one.
         assert!(list.from_evidence(&["Walkinshaw".into()]).is_none());
         assert!(list.from_evidence(&["a sponsor".into()]).is_none());
+    }
+
+    #[test]
+    fn evidence_match_reports_a_weak_surname_and_a_strong_full_name() {
+        let list = parse(BATHURST_EXCERPT).unwrap();
+        // One surname word: weak (2). The same word could be a sponsor.
+        let weak = list.evidence_match(&["Best".into()]).unwrap();
+        assert_eq!((weak.entry.number.as_str(), weak.score), ("3", 2));
+        // A full name: strong (3).
+        let strong = list.evidence_match(&["Zak Best".into()]).unwrap();
+        assert_eq!((strong.entry.number.as_str(), strong.score), ("3", 3));
+        // Two drivers' surnames naming one entry: strong (4).
+        let two = list
+            .evidence_match(&["Wood".into(), "Evans".into()])
+            .unwrap();
+        assert_eq!((two.entry.number.as_str(), two.score), ("2", 4));
+    }
+
+    #[test]
+    fn a_multi_letter_label_does_not_find_the_letterless_entry() {
+        let list = parse("number,team\n3,Three\n32,Thirty-two\n").unwrap();
+        assert!(list.get("GT3").is_none());
+        assert!(list.get("RS3").is_none());
+        assert_eq!(list.get("3").unwrap().team.as_deref(), Some("Three"));
+        // An identical multi-letter entry is still found exactly, and a
+        // one-letter class prefix still matches a letterless list entry.
+        let labelled = parse("number,team\nGT3,Labelled\n").unwrap();
+        assert_eq!(
+            labelled.get("GT3").unwrap().team.as_deref(),
+            Some("Labelled")
+        );
+        assert!(labelled.get("3").is_none());
+        let plain = parse("number,team\n151,Plain\n").unwrap();
+        assert_eq!(plain.get("C151").unwrap().team.as_deref(), Some("Plain"));
     }
 
     #[test]

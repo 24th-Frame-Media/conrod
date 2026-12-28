@@ -495,6 +495,18 @@ fn roundel_trace(
             ),
             None => format!("roundel: no readable candidate, abstained below {threshold:.2}"),
         }
+    } else if let (Some(listed_best), Some(overall)) = (best(true), best(false)) {
+        if overall.p > listed_best.p + conrod_vision::roundel::UNLISTED_MARGIN {
+            format!(
+                "roundel: stronger unlisted {:?} at {:.2} beats listed {:?} at {:.2}, abstained",
+                overall.norm, overall.p, listed_best.norm, listed_best.p
+            )
+        } else {
+            format!(
+                "roundel: best {:?} at {:.2} below threshold {threshold:.2}, abstained",
+                listed_best.norm, listed_best.p
+            )
+        }
     } else {
         match best(true) {
             Some(c) => format!(
@@ -728,8 +740,9 @@ pub fn read_vision(
 
     // 4b. A driver name on the car identifies the entry more reliably than a
     // single number read: car 2's nose board says 1, but "Wood" and "Evans" on
-    // the windscreen are entry 2. Only a unique driver match corrects the
-    // number; a team alone runs two cars and proves nothing.
+    // the windscreen are entry 2. Only a unique, strong driver match corrects
+    // a conflicting number (see `evidence_entry`); a team alone runs two cars
+    // and proves nothing.
     if let Some(list) = entries.as_deref() {
         if !list.is_empty() {
             if let Some(entry) = evidence_entry(&a, &described, list) {
@@ -1150,12 +1163,12 @@ fn entry_list(path: &str) -> (Option<Arc<EntryList>>, Option<String>) {
     (list, warning)
 }
 
-/// Fills the car from the entry list, where the final number is in it: team,
-/// drivers, make/model (the list wins over a missing, suggested or differing
-/// model read) and sponsors spelled as the list has them. A number missing from
 /// The one entry a driver name on the car points at. The model's visible text
 /// is the strongest source; its own driver/team fields are the fallback. Team
-/// names alone never decide because one team runs two cars.
+/// names alone never decide because one team runs two cars. A surname alone
+/// (score 2) may fill a missing number but never replace a conflicting one:
+/// sponsor words (Best, Wood, King) are surnames too (#47). Only a full name
+/// or two surnames naming one entry (score 3+) may correct a number.
 fn evidence_entry<'a>(
     a: &VehicleAnalysis,
     described: &VehicleDescription,
@@ -1164,10 +1177,21 @@ fn evidence_entry<'a>(
     let mut evidence = described.livery_text.clone();
     evidence.extend(a.driver.iter().cloned());
     evidence.extend(a.team.iter().cloned());
-    list.from_evidence(&evidence)
+    let matched = list.evidence_match(&evidence)?;
+    let conflicts = a
+        .race_number
+        .as_deref()
+        .is_some_and(|number| list.get(number) != Some(matched.entry));
+    if conflicts && matched.score < 3 {
+        return None;
+    }
+    Some(matched.entry)
 }
 
-/// a non-empty list is kept but trusted half as much, and fills nothing.
+/// Fills the car from the entry list, where the final number is in it: team,
+/// drivers, make/model (the list wins over a missing, suggested or differing
+/// model read) and sponsors spelled as the list has them. A number missing
+/// from a non-empty list is kept but trusted half as much, and fills nothing.
 /// Returns whether the team came from the list.
 fn apply_entry(a: &mut VehicleAnalysis, list: &EntryList, group: Option<&str>) -> bool {
     if list.is_empty() {
@@ -1348,22 +1372,57 @@ mod tests {
                 {"number":"1","drivers":["Chaz Mostert"]}]"#,
         )
         .unwrap();
+        // The windscreen names both of car 2's drivers: strong evidence, so
+        // it corrects even a confident conflicting number read.
         let a = VehicleAnalysis {
             race_number: Some("1".into()),
             number_conf: 0.95,
-            driver: Some("Wood".into()),
             ..VehicleAnalysis::default()
         };
-        let entry = evidence_entry(&a, &VehicleDescription::default(), &list).unwrap();
+        let described = VehicleDescription {
+            livery_text: vec!["Wood".into(), "Evans".into()],
+            ..VehicleDescription::default()
+        };
+        let entry = evidence_entry(&a, &described, &list).unwrap();
         assert_eq!(entry.number, "2");
-        // A sponsor name that happens to match a driver is not enough unless
-        // it names the driver; the entry list method itself is tested there.
         assert!(evidence_entry(
             &VehicleAnalysis::default(),
             &VehicleDescription::default(),
             &list
         )
         .is_none());
+    }
+
+    #[test]
+    fn a_sponsor_surname_alone_never_replaces_a_conflicting_number() {
+        // #47: "BEST" is a sponsor word on car 88 and also car 3's driver
+        // surname. Alone it must not replace the agreed conflicting number,
+        // but it may fill a blank one; a full name may correct.
+        let list = entrylist::parse(
+            r#"[{"number":"3","drivers":["Zak Best"]},
+                {"number":"88","drivers":["Ann Archer"]}]"#,
+        )
+        .unwrap();
+        let described = VehicleDescription {
+            livery_text: vec!["BEST".into()],
+            ..VehicleDescription::default()
+        };
+        let car88 = VehicleAnalysis {
+            race_number: Some("88".into()),
+            number_conf: 0.95,
+            ..VehicleAnalysis::default()
+        };
+        assert!(evidence_entry(&car88, &described, &list).is_none());
+        let blank = VehicleAnalysis::default();
+        assert_eq!(
+            evidence_entry(&blank, &described, &list).unwrap().number,
+            "3"
+        );
+        let full = VehicleDescription {
+            livery_text: vec!["Zak Best".into()],
+            ..VehicleDescription::default()
+        };
+        assert_eq!(evidence_entry(&car88, &full, &list).unwrap().number, "3");
     }
 
     #[test]
@@ -1810,13 +1869,23 @@ mod tests {
 
         #[test]
         fn the_entry_list_restricts_after_full_scoring() {
-            // The unlisted candidate scores higher; with a list loaded only
-            // the listed one can win, at its own (full-list) probability.
+            // The unlisted candidate scores a little higher; with a list
+            // loaded only the listed one can win, at its own (full-list)
+            // probability. A near tie is the list's to decide (#48).
             let list = entrylist::parse("number,team\n571,Team Beta\n41,Team Alpha\n").unwrap();
-            let r = reading(vec![cand("99", 0.95), cand("571", 0.3)]);
+            let r = reading(vec![cand("99", 0.35), cand("571", 0.3)]);
             let chosen = super::super::roundel_choice(&r, Some(&list), 0.2);
             assert_eq!(chosen.number.as_deref(), Some("571"));
             assert_eq!(chosen.confidence, 0.3);
+            // #48: a much stronger unlisted read (71 at 0.97, missing from
+            // the list) must not be dropped for the weaker listed 7 (0.85):
+            // abstain, so the vision model is asked instead.
+            let list = entrylist::parse("number,team\n7,Seven\n").unwrap();
+            let r = reading(vec![cand("71", 0.97), cand("7", 0.85)]);
+            let chosen = super::super::roundel_choice(&r, Some(&list), 0.68);
+            assert_eq!(chosen.number, None);
+            let trace = super::super::roundel_trace(&r, Some(&list), 0.68, &chosen);
+            assert!(trace.contains("stronger unlisted"), "{trace}");
             // No listed candidate at all: abstain, and say so.
             let r = reading(vec![cand("99", 0.95)]);
             let chosen = super::super::roundel_choice(&r, Some(&list), 0.0);
@@ -1882,6 +1951,21 @@ mod tests {
                     .number
                     .as_deref(),
                 Some("C151")
+            );
+            // #46: a multi-letter class/model label is not the letterless
+            // car with the same digits, while one class letter still is.
+            let plain = entrylist::parse("number,team\n3,Three\n").unwrap();
+            let r = reading(vec![cand("GT3", 0.9)]);
+            assert_eq!(
+                super::super::roundel_choice(&r, Some(&plain), 0.68).number,
+                None
+            );
+            let r = reading(vec![cand("C3", 0.9)]);
+            assert_eq!(
+                super::super::roundel_choice(&r, Some(&plain), 0.68)
+                    .number
+                    .as_deref(),
+                Some("C3")
             );
         }
 
