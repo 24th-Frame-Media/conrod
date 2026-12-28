@@ -13,6 +13,7 @@ use std::fs::{self, OpenOptions};
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -722,12 +723,23 @@ impl MetadataWriter {
             command.push(path_str(target));
             let output = self.tool()?.execute(&command)?;
             if !wrote_one(&output) {
-                let reason = output.lines().map(str::trim).find(|line| !line.is_empty());
-                return Err(io::Error::other(
-                    reason
-                        .unwrap_or("ExifTool could not write to it")
-                        .to_string(),
-                ));
+                // The summary on stdout ("0 image files updated") says only
+                // that it failed; why is on stderr ("Error creating file:
+                // ..."), which used to be thrown away.
+                let from_tool = self
+                    .tool()
+                    .ok()
+                    .and_then(|tool| first_error_line(&tool.last_stderr).map(str::to_string));
+                let reason = from_tool
+                    .or_else(|| {
+                        output
+                            .lines()
+                            .map(str::trim)
+                            .find(|line| !line.is_empty())
+                            .map(str::to_string)
+                    })
+                    .unwrap_or_else(|| "ExifTool could not write to it".to_string());
+                return Err(io::Error::other(reason));
             }
         }
         Ok(Outcome {
@@ -756,10 +768,19 @@ impl MetadataWriter {
         .to_vec();
         args.push(path_str(target));
         let output = self.tool()?.execute(&args)?;
-        let said = serde_json::from_str::<Value>(&output)
+        let parsed = serde_json::from_str::<Value>(&output)
             .ok()
-            .and_then(|all| all.get(0).cloned())
-            .ok_or_else(|| io::Error::other("ExifTool could not read it"))?;
+            .and_then(|all| all.get(0).cloned());
+        let Some(said) = parsed else {
+            let detail = self
+                .tool
+                .as_ref()
+                .and_then(|tool| first_error_line(&tool.last_stderr));
+            return Err(io::Error::other(match detail {
+                Some(detail) => format!("ExifTool could not read it: {detail}"),
+                None => "ExifTool could not read it".to_string(),
+            }));
+        };
         let word = |value: &Value| match value {
             Value::String(text) => text.clone(),
             other => other.to_string(),
@@ -828,13 +849,89 @@ fn path_str(p: &Path) -> String {
 /// Spawning exiftool per file costs ~300ms on Windows because it is Perl,
 /// which would dominate a run over a whole shoot; `-stay_open` amortises
 /// that one process over every write.
+///
+/// Stderr is piped and drained by a thread of its own: the reason a write
+/// fails (a read-only folder: "Error creating file: ...") is written there,
+/// while stdout carries only the summary ("0 image files updated"). Leaving
+/// stderr unread would also deadlock once it filled the pipe.
 pub struct ExifTool {
     child: Child,
     stdin: ChildStdin,
     stdout: BufReader<std::process::ChildStdout>,
+    /// One completed stderr chunk per command, from the drain thread.
+    stderr_rx: Receiver<String>,
+    /// The chunk of the last [`ExifTool::execute`].
+    last_stderr: String,
 }
 
 const SENTINEL: &str = "{ready}";
+
+/// Echoed to stderr after each command's processing completes (`-echo4`).
+/// Its arrival — not stdout's `{ready}`, which is a different pipe — ends
+/// a command's stderr.
+const END_MARKER: &str = "conrod-exiftool-end-9f27c4";
+
+/// How long to wait for that marker once stdout has said `{ready}`. It is
+/// emitted at the same completion, so this is scheduling slack, not a
+/// processing budget; a tool that misses it is killed as unusable.
+const END_MARKER_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Which stderr lines are worth keeping: the first error and the first
+/// warning of a command. Everything else is volume a bounded payload
+/// should not carry.
+fn keep_stderr_line(line: &str, kept: &mut Vec<String>) {
+    let line = line.trim();
+    let first_of_kind =
+        |kind: &str, kept: &[String]| !kept.iter().any(|kept| kept.starts_with(kind));
+    if (line.starts_with("Error") && first_of_kind("Error", kept))
+        || (line.starts_with("Warning") && first_of_kind("Warning", kept))
+    {
+        kept.push(line.to_string());
+    }
+}
+
+/// The drain thread's work: read stderr bytewise (bad UTF-8 must not stop
+/// the draining), keep the lines above, and hand one completed chunk per
+/// command to `execute` when its end marker arrives. EOF drops the sender,
+/// which `execute` sees as a disconnect.
+fn drain_stderr(stderr: std::process::ChildStderr, completed: Sender<String>) {
+    let mut reader = BufReader::new(stderr);
+    let mut kept: Vec<String> = Vec::new();
+    loop {
+        let mut bytes = Vec::new();
+        match reader.read_until(b'\n', &mut bytes) {
+            Ok(0) | Err(_) => return,
+            Ok(_) => {
+                let line = String::from_utf8_lossy(&bytes);
+                if line.trim() == END_MARKER {
+                    if completed.send(kept.join("\n")).is_err() {
+                        return;
+                    }
+                    kept.clear();
+                } else {
+                    keep_stderr_line(&line, &mut kept);
+                }
+            }
+        }
+    }
+}
+
+/// The first error a tool reported, else its first line. Warnings may come
+/// first but are not why a write failed.
+fn first_error_line(text: &str) -> Option<&str> {
+    let mut first: Option<&str> = None;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if line.starts_with("Error") {
+            return Some(line);
+        }
+        first.get_or_insert(line);
+    }
+    first
+}
 
 impl ExifTool {
     pub fn spawn(executable: &str) -> io::Result<Self> {
@@ -842,7 +939,7 @@ impl ExifTool {
         cmd.args(["-stay_open", "True", "-@", "-"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null());
+            .stderr(Stdio::piped());
         // A windowed build has no console, so each exiftool spawn would
         // otherwise flash a black window.
         #[cfg(windows)]
@@ -854,17 +951,28 @@ impl ExifTool {
         let mut child = cmd.spawn()?;
         let stdin = child.stdin.take().expect("stdin was piped");
         let stdout = BufReader::new(child.stdout.take().expect("stdout was piped"));
+        let stderr = child.stderr.take().expect("stderr was piped");
+        let (completed_tx, completed_rx) = std::sync::mpsc::channel();
+        // Detached on purpose: the thread ends at EOF when the process
+        // exits (Drop kills it first), and joining here could only hang.
+        std::thread::spawn(move || drain_stderr(stderr, completed_tx));
         Ok(ExifTool {
             child,
             stdin,
             stdout,
+            stderr_rx: completed_rx,
+            last_stderr: String::new(),
         })
     }
 
     pub fn execute(&mut self, args: &[String]) -> io::Result<String> {
+        self.last_stderr.clear();
         for arg in args {
             writeln!(self.stdin, "{}", sanitize_arg(arg))?;
         }
+        // End this command's stderr on its own pipe, after processing.
+        writeln!(self.stdin, "-echo4")?;
+        writeln!(self.stdin, "{END_MARKER}")?;
         writeln!(self.stdin, "-execute")?;
         self.stdin.flush()?;
         let mut out = String::new();
@@ -872,6 +980,9 @@ impl ExifTool {
             let mut line = String::new();
             let n = self.stdout.read_line(&mut line)?;
             if n == 0 {
+                // No chunk from a previous command may be mistaken for
+                // this one's.
+                while self.stderr_rx.try_recv().is_ok() {}
                 return Err(io::Error::new(
                     io::ErrorKind::UnexpectedEof,
                     "exiftool exited unexpectedly",
@@ -881,6 +992,31 @@ impl ExifTool {
                 break;
             }
             out.push_str(&line);
+        }
+        // Stdout and stderr are separate pipes: `{ready}` does not say the
+        // drain thread has seen this command's end marker yet. Wait for its
+        // one chunk, with a bound: a tool that misses the marker is killed
+        // as unusable rather than trusted half-finished, and a closed
+        // stderr is an explicit disconnect. Neither side needs more from
+        // stdin meanwhile, so this cannot deadlock.
+        match self.stderr_rx.recv_timeout(END_MARKER_TIMEOUT) {
+            Ok(stderr) => self.last_stderr = stderr,
+            Err(RecvTimeoutError::Timeout) => {
+                let _ = self.child.kill();
+                let _ = self.child.wait();
+                while self.stderr_rx.try_recv().is_ok() {}
+                self.last_stderr.clear();
+                return Err(io::Error::other(format!(
+                    "ExifTool did not end its stderr within {END_MARKER_TIMEOUT:?} (no end marker)"
+                )));
+            }
+            Err(RecvTimeoutError::Disconnected) => {
+                self.last_stderr.clear();
+                return Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "ExifTool stderr closed before its end-of-command marker",
+                ));
+            }
         }
         Ok(out)
     }
@@ -1039,6 +1175,28 @@ mod tests {
         assert!(!wrote_one(
             "    0 image files updated\n    1 files weren't updated due to errors\n"
         ));
+    }
+
+    #[test]
+    fn only_the_first_error_and_first_warning_are_kept() {
+        let mut kept: Vec<String> = Vec::new();
+        for line in [
+            "noise",
+            "Warning: one",
+            "Error: first",
+            "Error: second",
+            "Warning: two",
+        ] {
+            keep_stderr_line(line, &mut kept);
+        }
+        assert_eq!(kept, ["Warning: one", "Error: first"]);
+        assert_eq!(
+            first_error_line(&kept.join("\n")),
+            Some("Error: first"),
+            "the error is why a write failed, not the warning before it"
+        );
+        assert_eq!(first_error_line("Warning: only"), Some("Warning: only"));
+        assert_eq!(first_error_line(""), None);
     }
 
     #[test]
@@ -1557,5 +1715,89 @@ mod tests {
         assert_eq!(packet.caption, None);
         assert_eq!(packet.keywords, Some(words(&["Porsche"])));
         assert_eq!(iptc, words(&["Porsche"]));
+    }
+
+    /// A temp folder that becomes writable again when it goes away, however
+    /// the test ended.
+    #[cfg(unix)]
+    struct TempDir(PathBuf);
+
+    #[cfg(unix)]
+    impl TempDir {
+        fn new(name: &str) -> TempDir {
+            let folder = std::env::temp_dir()
+                .join(format!("conrod-io-writer-{name}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&folder);
+            fs::create_dir_all(&folder).unwrap();
+            TempDir(folder)
+        }
+    }
+
+    #[cfg(unix)]
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = fs::set_permissions(&self.0, fs::Permissions::from_mode(0o755));
+            }
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// Read-only folder: ExifTool cannot create its working file there, and
+    /// the write must say so — from stderr — instead of reporting the stdout
+    /// summary. The same stay-open writer then writes fine once the folder
+    /// is writable again.
+    #[cfg(unix)]
+    #[test]
+    #[ignore = "needs a working ExifTool ($EXIFTOOL or on PATH) and a non-root POSIX user, so a 0555 folder binds; run explicitly with --ignored"]
+    fn a_write_into_a_read_only_folder_says_why_and_recovers() {
+        let exe = std::env::var("EXIFTOOL")
+            .ok()
+            .filter(|exe| !exe.is_empty())
+            .unwrap_or_else(|| "exiftool".to_string());
+        assert!(
+            Command::new(&exe)
+                .arg("-ver")
+                .output()
+                .is_ok_and(|out| out.status.success()),
+            "needs a working ExifTool at {exe} (set EXIFTOOL)"
+        );
+        use std::os::unix::fs::PermissionsExt;
+        let dir = TempDir::new("readonly");
+        let jpeg = dir.0.join("frame.jpg");
+        image::RgbImage::new(16, 16).save(&jpeg).unwrap();
+        let mut writer = MetadataWriter::new(exe);
+        let wanted = values(4, "Blue", &["Porsche"], "");
+        let before = Before::default();
+
+        fs::set_permissions(&dir.0, fs::Permissions::from_mode(0o555)).unwrap();
+        // Permissions that do not bind (a root runner) prove nothing.
+        let probe = dir.0.join("probe");
+        assert!(
+            OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&probe)
+                .is_err(),
+            "a 0555 folder must bind; run as a non-root POSIX user"
+        );
+        let failed = writer.write(&jpeg, &wanted, &FILL, &before).unwrap_err();
+        let message = failed.to_string();
+        assert!(
+            message.contains("Error creating file"),
+            "stderr's reason, not the summary: {message}"
+        );
+        // The stay-open process is unharmed: it still reads the file.
+        let (packet, _) = writer.said_inside(&jpeg).unwrap();
+        assert_eq!(packet.rating, None);
+
+        fs::set_permissions(&dir.0, fs::Permissions::from_mode(0o755)).unwrap();
+        let done = writer.write(&jpeg, &wanted, &FILL, &before).unwrap();
+        assert!(done.changed);
+        let (packet, _) = writer.said_inside(&jpeg).unwrap();
+        assert_eq!(packet.rating.as_deref(), Some("4"));
+        assert_eq!(packet.label.as_deref(), Some("Blue"));
     }
 }
