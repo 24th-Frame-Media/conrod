@@ -458,8 +458,9 @@ pub fn quality_row() -> Value {
     })
 }
 
-/// Install whichever of `ids` is missing, one task each, and say what failed.
-/// An asset with no pinned source is skipped with a plain note, never fetched.
+/// Install whichever of `ids` is missing, one task for each model, and say what
+/// failed. An asset with no pinned source is skipped with a plain note, never
+/// fetched.
 pub fn ensure(hub: &TaskHub, stop: &AtomicBool, ids: &[&str]) -> Result<(), String> {
     ensure_from(hub, stop, ids, &assets::manifest())
 }
@@ -474,9 +475,48 @@ pub fn ensure_from(
     ensure_rows(hub, stop, ids, manifest, None)
 }
 
+/// One download as the status area names it: a model's files, installed one
+/// after another under one name and one progress figure.
+struct Group<'a> {
+    name: &'a str,
+    assets: Vec<&'a Asset>,
+}
+
+/// The assets behind `ids`, each once, gathered by the name a person sees. A
+/// model in two files (Plates, Text, Roundel) is one group, in the place its
+/// first file has in `ids`.
+fn groups<'a>(ids: &[&'a str], manifest: &'a [Asset]) -> Vec<Group<'a>> {
+    let mut out: Vec<Group<'a>> = Vec::new();
+    for id in ids {
+        let Some(asset) = manifest.iter().find(|a| a.id() == *id) else {
+            continue;
+        };
+        let name = name_of(id);
+        match out.iter_mut().find(|group| group.name == name) {
+            Some(group) if group.assets.iter().any(|a| a.id() == asset.id()) => {}
+            Some(group) => group.assets.push(asset),
+            None => out.push(Group {
+                name,
+                assets: vec![asset],
+            }),
+        }
+    }
+    out
+}
+
+/// How many models `assets` are to a person: a pair of files counts once.
+pub(crate) fn model_count(assets: &[&Asset]) -> usize {
+    assets
+        .iter()
+        .map(|asset| name_of(asset.id()))
+        .collect::<std::collections::HashSet<_>>()
+        .len()
+}
+
 /// Install `ids` and report every byte against one row id (a pack job), or
-/// against each asset's own row. `row` carries the whole job's total bytes, so
-/// a two-file pack ticks once instead of restarting at the second file.
+/// against each model's own row. `row` carries the whole job's total bytes, so
+/// a two-file pack ticks once instead of restarting at the second file. The
+/// status area gets one task for each model, however many files it has.
 fn ensure_rows(
     hub: &TaskHub,
     stop: &AtomicBool,
@@ -486,48 +526,71 @@ fn ensure_rows(
 ) -> Result<(), String> {
     let mut failures = Vec::new();
     let mut offset = 0u64;
-    for id in ids {
-        let Some(asset) = manifest.iter().find(|a| a.id() == *id) else {
+    for group in groups(ids, manifest) {
+        let mut wanted = Vec::with_capacity(group.assets.len());
+        for asset in group.assets {
+            if present(asset) {
+                offset = offset.saturating_add(asset.size);
+            } else if !asset.pinned() {
+                hub.note(format!(
+                    "{} is not available yet: no pinned source to download it from.",
+                    asset.name
+                ));
+                offset = offset.saturating_add(asset.size);
+            } else {
+                wanted.push(asset);
+            }
+        }
+        let Some(first) = wanted.first() else {
             continue;
         };
-        if present(asset) {
-            offset = offset.saturating_add(asset.size);
-            continue;
-        }
-        if !asset.pinned() {
-            hub.note(format!(
-                "{} is not available yet: no pinned source to download it from.",
-                asset.name
-            ));
-            offset = offset.saturating_add(asset.size);
-            continue;
-        }
         let row_id = row
             .map(|(id, _)| id.to_string())
-            .unwrap_or_else(|| row_id_for(id));
-        let task = hub.start(format!("Installing {}", name_of(id)), 100);
-        let mut report = |done: u64, total: u64| {
-            task.progress(done * 100 / total.max(1), 100);
-            match row {
-                Some((_, all)) => progress_note(&row_id, offset.saturating_add(done), all),
-                None => progress_note(&row_id, done, total),
-            }
-        };
-        match assets::install(asset, &asset.folder(), stop, &mut report) {
-            Ok(_) => {
-                // The update check compares against this verified hash.
-                crate::updates::record_install(asset);
-                task.finish();
-            }
-            Err(e) => {
-                task.fail(e.clone());
-                progress_error(&row_id, &e);
-                if !OPTIONAL.contains(id) {
-                    failures.push(e);
+            .unwrap_or_else(|| row_id_for(first.id()));
+        let all: u64 = wanted.iter().map(|asset| asset.size).sum();
+        let task = hub.start(format!("Installing {}", group.name), 100);
+        let mut before = 0u64;
+        let mut left = wanted.len();
+        let mut failed = Vec::new();
+        for asset in wanted {
+            let mut report = |done: u64, _: u64| {
+                let done = before.saturating_add(done.min(asset.size));
+                task.progress(done.saturating_mul(100) / all.max(1), 100);
+                match row {
+                    Some((_, job)) => progress_note(&row_id, offset.saturating_add(done), job),
+                    None => progress_note(&row_id, done, all),
                 }
+            };
+            // Another run may have fetched it while the first file came down.
+            let installed = if present(asset) {
+                Ok(())
+            } else {
+                assets::install(asset, &asset.folder(), stop, &mut report)
+                    // The update check compares against this verified hash.
+                    .map(|_| crate::updates::record_install(asset))
+            };
+            if let Err(e) = installed {
+                if !OPTIONAL.contains(&asset.id()) {
+                    failures.push(e.clone());
+                }
+                failed.push(e);
+            }
+            before = before.saturating_add(asset.size);
+            left -= 1;
+            if stop.load(Ordering::Relaxed) {
+                break;
             }
         }
-        offset = offset.saturating_add(asset.size);
+        if !failed.is_empty() {
+            let reason = failed.join("; ");
+            progress_error(&row_id, &reason);
+            task.fail(reason);
+        } else if left > 0 {
+            task.fail("stopped");
+        } else {
+            task.finish();
+        }
+        offset = offset.saturating_add(before);
         if stop.load(Ordering::Relaxed) {
             return Err("stopped".into());
         }
@@ -999,6 +1062,100 @@ mod tests {
         assert_eq!(p["error"], Value::Null);
         progress_done();
         assert!(install_progress().is_none());
+    }
+
+    /// The pair's two manifest entries, pinned to small local bodies.
+    fn roundel_pair(detector: &[u8], reader: &[u8]) -> Vec<Asset> {
+        vec![
+            asset(models::NUMBER_DETECTOR, detector),
+            asset("between.onnx", b"between"),
+            asset(models::NUMBER_READER, reader),
+        ]
+    }
+
+    #[test]
+    fn a_model_in_two_files_is_one_task_with_one_progress_figure() {
+        let _guard = HOME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let home = Home::new("pair");
+        let (detector, reader) = (vec![3u8; 10_000], vec![4u8; 30_000]);
+        let base = serve(
+            vec![
+                ("/number_det_v5.onnx", detector.clone()),
+                ("/number_rec_v5.onnx", reader.clone()),
+            ],
+            2,
+        );
+        home.mirror(&base);
+        let manifest = roundel_pair(&detector, &reader);
+        let hub = TaskHub::new();
+        let stop = AtomicBool::new(false);
+        // A run can ask for a file twice; it is still fetched once.
+        let ids = [ROUNDEL, ROUNDEL].concat();
+        ensure_from(&hub, &stop, &ids, &manifest).unwrap();
+        for id in ROUNDEL {
+            assert!(home.dir.join("models").join(id).is_file(), "{id}");
+        }
+        let tasks = hub.snapshot();
+        let labels: Vec<_> = tasks.iter().map(|task| task.label.as_str()).collect();
+        assert_eq!(labels, ["Installing Roundel (race numbers)"]);
+        assert_eq!(tasks[0].state, conrod_core::tasks::State::Done);
+        assert_eq!((tasks[0].done, tasks[0].total), (100, 100));
+        // The row counts both files: it does not start again at the second.
+        let p = install_progress().expect("progress for the pair");
+        assert_eq!(p["id"], "roundel");
+        assert_eq!((&p["done"], &p["total"]), (&json!(40_000), &json!(40_000)));
+        progress_done();
+    }
+
+    #[test]
+    fn half_a_pair_on_disk_fetches_the_other_half_and_a_failure_names_the_model() {
+        let _guard = HOME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let home = Home::new("half-pair");
+        let (detector, reader) = (vec![3u8; 10_000], vec![4u8; 30_000]);
+        // The reader arrives damaged first, then whole.
+        let bad = serve(vec![("/number_rec_v5.onnx", vec![9u8; 30_000])], 1);
+        home.mirror(&bad);
+        std::fs::write(
+            home.dir.join("models").join(models::NUMBER_DETECTOR),
+            &detector,
+        )
+        .unwrap();
+        let manifest = roundel_pair(&detector, &reader);
+        let hub = TaskHub::new();
+        let stop = AtomicBool::new(false);
+        let error = ensure_from(&hub, &stop, ROUNDEL, &manifest).unwrap_err();
+        assert!(error.contains("does not match"), "{error}");
+        let tasks = hub.snapshot();
+        assert_eq!(tasks.len(), 1);
+        assert_eq!(tasks[0].label, "Installing Roundel (race numbers)");
+        assert_eq!(tasks[0].state, conrod_core::tasks::State::Failed);
+        let good = serve(vec![("/number_rec_v5.onnx", reader.clone())], 1);
+        home.mirror(&good);
+        ensure_from(&hub, &stop, ROUNDEL, &manifest).unwrap();
+        let p = install_progress().expect("progress for what was missing");
+        assert_eq!((&p["done"], &p["total"]), (&json!(30_000), &json!(30_000)));
+        progress_done();
+    }
+
+    #[test]
+    fn every_pair_the_app_installs_is_one_group_and_counts_as_one_model() {
+        let manifest = assets::manifest();
+        let everything = everything();
+        let ids: Vec<&str> = everything.iter().map(String::as_str).collect();
+        let groups = groups(&ids, &manifest);
+        for (name, pair) in [
+            ("Plates", IDENTIFY_PLATES),
+            ("Text (OCR)", TEXT),
+            ("Roundel (race numbers)", ROUNDEL),
+        ] {
+            let found: Vec<_> = groups.iter().filter(|group| group.name == name).collect();
+            assert_eq!(found.len(), 1, "{name} is listed once");
+            let files: Vec<_> = found[0].assets.iter().map(|asset| asset.id()).collect();
+            assert_eq!(files, pair, "{name}");
+            assert_eq!(model_count(&found[0].assets), 1, "{name}");
+        }
+        let files: usize = groups.iter().map(|group| group.assets.len()).sum();
+        assert_eq!(files, ids.len(), "nothing is dropped or fetched twice");
     }
 
     #[test]
