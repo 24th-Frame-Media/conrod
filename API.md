@@ -54,7 +54,7 @@ Commands returning `operation` run in the background. Their `task` is the id of 
 | rescore | jobId | operation; apply learned/current scoring to stored features, preserving hand ratings |
 | rescan | jobId | operation; re-read every photo and re-measure sharpness inside the stored boxes, preserving all hand edits |
 | pick_keepers | jobId | Best subject per car per pass |
-| focus_points | jobId | operation; read the camera's autofocus area from each RAW, rate frames with no subject inside it, then regroup |
+| focus_points | jobId | operation; read the camera's autofocus area from each Canon RAW (CR3, CR2) file, rate frames with no subject inside it, then regroup |
 | redetect | jobId | operation; run the detector at a one-off 0.25 confidence and 2% box over the frames with no subject, then regroup |
 | composition | jobId | operation; measure placement, balance, symmetry, background clutter and leading lines for every frame |
 | collapse_copies | jobId | operation; hide the extra imports of one shot (same time, size and sampled bytes) as `copy_of`; bursts, picks, counts and writes ignore them |

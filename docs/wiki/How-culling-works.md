@@ -23,7 +23,7 @@ The camera's own focus area helps Conrod decide what you pointed at.
 
 Every other car in the frame is a background car. It is dimmed in Review. It is never rated, picked or read, so a sharp parked car behind the subject cannot become the keeper.
 
-Focus areas are read from Canon, Nikon, Sony, Fujifilm, Panasonic and Olympus or OM System cameras. With no focus data, the sharpest car rule above applies.
+Focus areas are read from Canon RAW files (CR3 and CR2). Readers for Nikon, Sony, Fujifilm, Panasonic and Olympus or OM System RAW files are written, but Conrod does not read those file types yet. With no focus data, the sharpest car rule above applies.
 
 ## The empty track
 

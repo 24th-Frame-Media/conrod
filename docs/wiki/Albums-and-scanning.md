@@ -4,7 +4,7 @@
 
 ## An album is a folder
 
-Each album points to one folder tree. Its name starts as the folder name. The album stores its shoot type, its switches, its grouping choices and its results. Conrod never moves or deletes your photographs. Its writing goes into sidecar files beside RAW files by default. One Settings switch can send it inside the RAW file instead. See [Settings reference](Settings-reference.md).
+Each album points to one folder tree. Its name starts as the folder name. The album stores its shoot type, its switches, its grouping choices and its results. Conrod never moves or deletes your photographs. Its writing goes into sidecar files beside Canon RAW files by default. One Settings switch can send it inside the Canon RAW file instead. See [Settings reference](Settings-reference.md).
 
 **Import photos** creates an album and starts its scan. Importing the same folder again adds only its new photos.
 

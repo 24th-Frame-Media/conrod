@@ -84,7 +84,7 @@ Scores and fractions for rare cases: **Sharp at**, **Blurred below**, **Detectio
 
 - **Write the files after each scan**: brings the files up to date as soon as an album is scanned. On by default. Off leaves it to **Export** in Review.
 - **Write star rating**, **Write colour label**, **Write caption** and **Write plate as a keyword**: each can be left out. A file has no place for a pick, so a pick becomes a keyword and the colour label chosen for it under Culling.
-- **Write sidecars next to RAW files**: on by default. RAW files then stay as they are, with an XMP file beside them. JPEGs carry the writing inside. Only with this off does Conrod write into the RAW file itself.
+- **Write sidecars next to RAW files**: on by default. Canon RAW files then stay as they are, with an XMP file beside them. JPEGs carry the writing inside. Only with this off does Conrod write into the Canon RAW file itself.
 - **Keyword prefix** goes in front of every keyword Conrod writes.
 
 **Overwrite existing metadata** (folded) decides, for stars, colour labels and captions, whether Conrod may replace what you set in another program. Off keeps it, and is the default for all three. What Conrod wrote itself it always brings up to date.

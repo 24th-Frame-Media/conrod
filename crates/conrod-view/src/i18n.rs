@@ -14,7 +14,9 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-/// One language the app offers, in the picker's order.
+/// One language in the future list, in the picker's order. [`spoken`] decides
+/// what the picker offers today: English, plus any language with a catalogue
+/// loaded. No catalogue is loaded in production yet, so English only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Locale {
     pub code: &'static str,
@@ -110,28 +112,44 @@ pub fn spoken() -> Vec<Locale> {
     })
 }
 
-/// Map a browser language tag to one of our locales. Anything unknown is English.
+/// Whether a catalogue is loaded for `code`, or it is English itself. Only
+/// spoken languages may be picked or auto-detected; the rest stay English until
+/// a catalogue ships.
+fn is_spoken(code: &str) -> bool {
+    code == "en" || STATE.with(|state| state.borrow().cache.contains_key(code))
+}
+
+/// Map a browser language tag to one of our locales. Anything unknown, and any
+/// language with no catalogue loaded, is English.
 pub fn normalize_locale(tag: &str) -> &'static str {
     let raw = tag.trim().to_lowercase().replace('_', "-");
     if raw.is_empty() {
         return "en";
     }
-    if raw == "pt-br" || raw.starts_with("pt") {
-        return "pt-BR";
-    }
-    for (prefix, code) in [
-        ("zh", "zh-Hans"),
-        ("es", "es"),
-        ("de", "de"),
-        ("fr", "fr"),
-        ("ja", "ja"),
-        ("tr", "tr"),
-    ] {
-        if raw.starts_with(prefix) {
-            return code;
+    let candidate = if raw == "pt-br" || raw.starts_with("pt") {
+        "pt-BR"
+    } else {
+        let mut found = "en";
+        for (prefix, code) in [
+            ("zh", "zh-Hans"),
+            ("es", "es"),
+            ("de", "de"),
+            ("fr", "fr"),
+            ("ja", "ja"),
+            ("tr", "tr"),
+        ] {
+            if raw.starts_with(prefix) {
+                found = code;
+                break;
+            }
         }
+        found
+    };
+    if is_spoken(candidate) {
+        candidate
+    } else {
+        "en"
     }
-    "en"
 }
 
 /// The system language, as one of our locales. The host supplies the tag.
@@ -149,13 +167,15 @@ pub fn get_locale_choice() -> String {
     STATE.with(|state| state.borrow().choice.clone())
 }
 
-/// Switch language. `code` is a locale code or `auto`. Catalogues are already
-/// in memory (or English has none), so the switch is immediate; the host does
-/// the storing and the DOM announcement.
+/// Switch language. `code` is a locale code or `auto`. A language with no
+/// catalogue loaded is refused and English is used, so the picker can never
+/// promise words the app does not have. Catalogues are already in memory (or
+/// English has none), so the switch is immediate; the host does the storing
+/// and the DOM announcement.
 pub fn set_locale(code: &str) -> String {
     let next = if code == AUTO {
         AUTO.to_string()
-    } else if LOCALE_CODES.contains(&code) {
+    } else if is_spoken(code) {
         code.to_string()
     } else {
         "en".to_string()
@@ -627,20 +647,33 @@ mod tests {
     }
 
     #[test]
-    fn locale_detection_maps_the_system_language_with_pt_and_zh_families() {
+    fn locale_detection_falls_back_to_english_until_a_catalogue_is_loaded() {
+        __reset_for_tests();
         assert_eq!(normalize_locale("en-GB"), "en");
+        assert_eq!(normalize_locale("pt-PT"), "en");
+        assert_eq!(normalize_locale("zh-CN"), "en");
+        assert_eq!(normalize_locale("zh-Hant"), "en");
+        assert_eq!(normalize_locale("de-AT"), "en");
+        assert_eq!(normalize_locale("ja"), "en");
+        assert_eq!(normalize_locale("xx-YY"), "en");
+        assert_eq!(normalize_locale(""), "en");
+        assert_eq!(detect_locale(Some("es-MX")), "en");
+        // With a catalogue loaded, detection maps the language family.
+        __set_catalog_for_tests("de", Catalog::new());
+        __set_catalog_for_tests("pt-BR", Catalog::new());
+        __set_catalog_for_tests("zh-Hans", Catalog::new());
+        assert_eq!(normalize_locale("de-AT"), "de");
         assert_eq!(normalize_locale("pt-PT"), "pt-BR");
         assert_eq!(normalize_locale("zh-CN"), "zh-Hans");
         assert_eq!(normalize_locale("zh-Hant"), "zh-Hans");
-        assert_eq!(normalize_locale("de-AT"), "de");
-        assert_eq!(normalize_locale("ja"), "ja");
-        assert_eq!(normalize_locale("xx-YY"), "en");
-        assert_eq!(normalize_locale(""), "en");
-        assert!(LOCALE_CODES.contains(&detect_locale(Some("es-MX"))));
+        assert_eq!(detect_locale(Some("de-DE")), "de");
+        __reset_for_tests();
     }
 
     #[test]
-    fn locales_list_the_eight_native_names_in_order() {
+    fn locales_list_is_future_plumbing_and_only_english_is_spoken() {
+        // The eight names stay listed for when catalogues ship. Until one is
+        // loaded, the picker offers English only and other choices are refused.
         assert_eq!(
             LOCALES.map(|locale| locale.name),
             [
@@ -656,9 +689,15 @@ mod tests {
         );
         assert_eq!(LOCALE_CODES.len(), 8);
         assert_eq!(AUTO, "auto");
+        __reset_for_tests();
+        assert_eq!(spoken(), vec![LOCALES[0]]);
+        assert_eq!(set_locale("de"), "en");
+        assert_eq!(get_locale_choice(), "en");
+        assert_eq!(get_locale(), "en");
         set_locale("en");
         assert_eq!(get_locale_choice(), "en");
         assert_eq!(get_locale(), "en");
+        __reset_for_tests();
     }
 
     #[test]

@@ -12,7 +12,7 @@
     <p>Conrod goes through a shoot with you. It finds the subjects, checks focus, blur and closed eyes, groups bursts and picks the strongest frame of each, so you start from a short list instead of thousands of photos.</p>
     <p>It also reads number plates, race numbers and livery text, names the people you have taught it, and writes ratings, labels and keywords that Lightroom and other editors pick up.</p>
     <ul>
-      <li>Works with RAW and JPEG files straight from the card, a disk or a network share</li>
+      <li>Works with Canon RAW (CR3, CR2) and JPEG files straight from the card, a disk or a network share</li>
       <li>Runs on your own graphics card; your photos never leave your computer</li>
       <li>Optional built-in AI models name makes, models and moments</li>
     </ul>
