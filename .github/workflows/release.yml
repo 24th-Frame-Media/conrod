@@ -328,8 +328,20 @@ jobs:
           VERSION: ${{ steps.version.outputs.value }}
         run: |
           flatpak install --user --noninteractive --bundle "dist/Conrod-$VERSION-x86_64.flatpak"
-          flatpak run --command=sh com.kapsikkum.Conrod -c \
-            'for f in /app/bin/Conrod /app/bin/conrod-cli /app/lib/conrod/*.so* /app/lib/conrod/llama-server; do ldd "$f" | grep "not found" && exit 1; done; true'
+          # Quoted heredoc via `sh -s`: $f expands in the sandbox, not here.
+          flatpak run --command=sh com.kapsikkum.Conrod -s <<'INNER_EOF'
+          export LC_ALL=C
+          for f in /app/bin/Conrod /app/bin/conrod-cli /app/lib/conrod/*.so* /app/lib/conrod/llama-server; do
+            out=$(ldd "$f" 2>&1) || { echo "ldd failed for $f:" >&2; printf '%s\n' "$out" >&2; exit 1; }
+            case "$out" in
+              *"not found"*) echo "missing dependency for $f:" >&2; printf '%s\n' "$out" >&2; exit 1 ;;
+            esac
+            case "$out" in
+              *"=>"*) ;;
+              *) echo "ldd listed no dependencies for $f:" >&2; printf '%s\n' "$out" >&2; exit 1 ;;
+            esac
+          done
+          INNER_EOF
           flatpak run --env=CONROD_HOME="$RUNNER_TEMP/conrod-home" \
             --command=conrod-cli com.kapsikkum.Conrod selftest
 

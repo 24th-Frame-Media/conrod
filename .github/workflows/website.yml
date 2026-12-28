@@ -61,7 +61,10 @@ jobs:
         run: |
           python3 -m http.server 4173 --directory "$RUNNER_TEMP/site" &
           trap 'kill %1' EXIT
-          for i in 1 2 3 4 5; do curl -fsS http://localhost:4173/ >/dev/null && break || sleep 1; done
+          for _ in 1 2 3 4 5; do
+            if curl -fsS http://localhost:4173/ >/dev/null; then break; fi
+            sleep 1
+          done
           curl -fsS http://localhost:4173/ -o /tmp/built.html
           curl -fsS http://localhost:4173/style.css >/dev/null
           curl -fsS http://localhost:4173/script.js >/dev/null
