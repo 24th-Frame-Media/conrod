@@ -91,6 +91,13 @@ grep -q "i-slint-renderer-femtovg" "$stage/share/licenses/conrod/THIRD-PARTY-NOT
 grep -q "Royalty-free Desktop, Mobile, and Web Applications License" \
   "$stage/share/licenses/conrod/THIRD-PARTY-NOTICES.txt" \
   || die "THIRD-PARTY-NOTICES.txt does not carry the femtovg renderer real notice text"
+for component in "ONNX Runtime 1.28.0" "ExifTool 13.58" "ExifTool 13.64" "Perl 5.44.0"; do
+  grep -q "$component" "$stage/share/licenses/conrod/THIRD-PARTY-NOTICES.txt" \
+    || die "THIRD-PARTY-NOTICES.txt is missing runtime component: $component"
+done
+grep -q "Copyright 2017-2023 The Dawn & Tint Authors" \
+  "$stage/share/licenses/conrod/THIRD-PARTY-NOTICES.txt" \
+  || die "THIRD-PARTY-NOTICES.txt is missing the Dawn licence text"
 rpath=$(patchelf --print-rpath "$stage/bin/Conrod")
 case "$rpath" in
   *'$ORIGIN/../lib/conrod'*) ;;

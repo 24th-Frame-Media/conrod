@@ -109,6 +109,38 @@
     }
    ]
   },
+  "cargo-packager-updater 0.2.3": {
+   "repository": "https://github.com/crabnebula-dev/cargo-packager",
+   "revision": "2e71af6d882157e706062b99f978c1723c9c5c64",
+   "files": [
+    {
+     "path": "LICENSE_APACHE-2.0",
+     "url": "https://raw.githubusercontent.com/crabnebula-dev/cargo-packager/2e71af6d882157e706062b99f978c1723c9c5c64/LICENSE_APACHE-2.0",
+     "sha256": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594"
+    },
+    {
+     "path": "LICENSE_MIT",
+     "url": "https://raw.githubusercontent.com/crabnebula-dev/cargo-packager/2e71af6d882157e706062b99f978c1723c9c5c64/LICENSE_MIT",
+     "sha256": "9e17784d32fbb3ac50c6c543c307d0fbcb16969585cb4cee8839b50e774708f9"
+    }
+   ]
+  },
+  "cargo-packager-utils 0.1.1": {
+   "repository": "https://github.com/crabnebula-dev/cargo-packager",
+   "revision": "33fa66c612174cfed80d859d1135a08d6ae0f01c",
+   "files": [
+    {
+     "path": "LICENSE_APACHE-2.0",
+     "url": "https://raw.githubusercontent.com/crabnebula-dev/cargo-packager/33fa66c612174cfed80d859d1135a08d6ae0f01c/LICENSE_APACHE-2.0",
+     "sha256": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594"
+    },
+    {
+     "path": "LICENSE_MIT",
+     "url": "https://raw.githubusercontent.com/crabnebula-dev/cargo-packager/33fa66c612174cfed80d859d1135a08d6ae0f01c/LICENSE_MIT",
+     "sha256": "9e17784d32fbb3ac50c6c543c307d0fbcb16969585cb4cee8839b50e774708f9"
+    }
+   ]
+  },
   "clipboard-win 5.5.0": {
    "repository": "https://github.com/DoumanAsh/clipboard-win",
    "revision": "a71229f8eab05000491982a0e6b4b3e66b3e0c6c",
@@ -117,6 +149,19 @@
      "path": "LICENSE",
      "url": "https://raw.githubusercontent.com/DoumanAsh/clipboard-win/a71229f8eab05000491982a0e6b4b3e66b3e0c6c/LICENSE",
      "sha256": "c9bff75738922193e67fa726fa225535870d2aa1059f91452c411736284ad566"
+    }
+   ]
+  },
+  "drm-fourcc 2.2.0": {
+   "repository": "https://github.com/danielzfranklin/drm-fourcc-rs",
+   "revision": "bb1b81f184650e1418e1dce512e34071675206d7",
+   "crate_revision": "7b9f80060ffd4b35cd236437e65a17fb517d163c",
+   "note": "The published 2.2.0 crate at 7b9f800 declares MIT in Cargo.toml but ships no licence file; the same project added this LICENSE at bb1b81f.",
+   "files": [
+    {
+     "path": "LICENSE",
+     "url": "https://raw.githubusercontent.com/danielzfranklin/drm-fourcc-rs/bb1b81f184650e1418e1dce512e34071675206d7/LICENSE",
+     "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
     }
    ]
   },
@@ -306,6 +351,19 @@
      "path": "LICENSE",
      "url": "https://raw.githubusercontent.com/mondeja/rspolib/8170d99ebad29d894712ccb3dc6d0be2198d3055/LICENSE",
      "sha256": "4fe9b5fce8fd028261959d039d19ef66182be088ab48ffa97dbeaef7b35e39c3"
+    }
+   ]
+  },
+  "simd_helpers 0.1.0": {
+   "repository": "https://github.com/lu-zero/simd_helpers",
+   "revision": "82040194cd05affb060bf94d6f19f82a771d07fb",
+   "crate_revision": "ca1a2f84aa386d758e98f8a609d990263932fb85",
+   "note": "The published 0.1.0 crate at ca1a2f8 declares MIT in Cargo.toml but ships no licence file; the same project added this LICENSE at 8204019.",
+   "files": [
+    {
+     "path": "LICENSE",
+     "url": "https://raw.githubusercontent.com/lu-zero/simd_helpers/82040194cd05affb060bf94d6f19f82a771d07fb/LICENSE",
+     "sha256": "d69f24ad84ec2ade64c0b68bdb31b41170e997b158370342056918329cc9af1e"
     }
    ]
   },

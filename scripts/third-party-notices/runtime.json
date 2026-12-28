@@ -1,0 +1,52 @@
+{
+ "format": 1,
+ "note": "Verbatim notices for the non-Cargo runtime components shipped with or linked by packaged Conrod builds. Each file is matched by SHA-256 from its recorded upstream tag.",
+ "components": {
+  "ONNX Runtime 1.28.0 prebuilt binaries (including Dawn GPU support)": {
+   "files": [
+    {
+     "path": "LICENSE",
+     "url": "https://raw.githubusercontent.com/microsoft/onnxruntime/v1.28.0/LICENSE",
+     "sha256": "2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c"
+    },
+    {
+     "path": "ThirdPartyNotices.txt",
+     "url": "https://raw.githubusercontent.com/microsoft/onnxruntime/v1.28.0/ThirdPartyNotices.txt",
+     "sha256": "0e07b95f3a8d6230037707c5c4a2b554d12c4cb67369669ac255635528ffcee2"
+    }
+   ]
+  },
+  "ExifTool 13.58 (Windows asset)": {
+   "files": [
+    {
+     "path": "README",
+     "url": "https://raw.githubusercontent.com/exiftool/exiftool/13.58/README",
+     "sha256": "53aec9b18d714a548a2aedff14a3ec4739823e702a1073524756206c35ccf40c"
+    }
+   ]
+  },
+  "ExifTool 13.64 (Linux asset)": {
+   "files": [
+    {
+     "path": "README",
+     "url": "https://raw.githubusercontent.com/exiftool/exiftool/13.64/README",
+     "sha256": "59f9e36a2c9b8872330011577645b2da4a7cb3e4a8513071c136bddd4d115611"
+    }
+   ]
+  },
+  "Perl 5.44.0 (Flatpak ExifTool runtime)": {
+   "files": [
+    {
+     "path": "Copying",
+     "url": "https://raw.githubusercontent.com/Perl/perl5/v5.44.0/Copying",
+     "sha256": "8979e6dd61852041643c5c5c40ea63b2bd1b438a67d114e62cbaef808c514315"
+    },
+    {
+     "path": "Artistic",
+     "url": "https://raw.githubusercontent.com/Perl/perl5/v5.44.0/Artistic",
+     "sha256": "dd90d4f42e4dcadf5a7c09eea0189d93c7b37ae560c91f0f6d5233ed3b9292a2"
+    }
+   ]
+  }
+ }
+}
