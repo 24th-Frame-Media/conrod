@@ -19,7 +19,6 @@ use std::sync::Arc;
 
 use conrod_view::engine_text::engine_text_str;
 use conrod_view::i18n::{fmt_number, t};
-use conrod_view::programs::Programs as FoundPrograms;
 use serde_json::{json, Value};
 use slint::{ComponentHandle, Model};
 
@@ -367,7 +366,7 @@ impl GreycardPresetCtl {
             if self.single.get().is_none() || !self.prefer_single.get() {
                 self.single.set(current);
                 *self.single_path.borrow_mut() = current
-                    .and_then(|id| super::review::preset_path(id))
+                    .and_then(super::review::preset_path)
                     .unwrap_or_default();
             }
         }
@@ -447,7 +446,7 @@ impl GreycardPresetCtl {
                 if ctl.generation.get() != generation {
                     return;
                 }
-                ctl.loaded(&app, reply);
+                ctl.loaded(app, reply);
             },
         );
     }
@@ -715,7 +714,7 @@ impl GreycardPresetCtl {
                 let Some(ctl) = installed() else {
                     return;
                 };
-                ctl.apply_landed(&app, reply);
+                ctl.apply_landed(app, reply);
             },
         );
     }
@@ -902,6 +901,7 @@ pub fn settle(app: &App) {
 mod tests {
     use super::*;
     use crate::testing::window;
+    use conrod_view::programs::Programs as FoundPrograms;
 
     fn mock() -> Arc<dyn EngineApi> {
         crate::bridge::mock::Mock::new(None, "review")

@@ -3029,7 +3029,7 @@ impl ReviewCtl {
                 &app,
                 "copy_picks".to_string(),
                 json!({ "jobId": album, "destination": destination, "ids": ids }),
-                |app, reply| copy_picks_done(&app, reply),
+                copy_picks_done,
             );
         } else {
             let reply = self.api.copy_picks(album, &destination, &ids);
