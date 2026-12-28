@@ -19,7 +19,7 @@ use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::OsString;
 use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{BufRead, BufReader, Cursor, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::SystemTime;
@@ -213,15 +213,21 @@ struct Head {
     /// What rawler decodes in place of the file, built from the ranges above;
     /// `None` when only the whole file will do.
     rawler: Option<Vec<u8>>,
+    /// A JPEG-only star from its embedded XMP packet, when the packet says
+    /// one. [`Head::rating`] prefers a valid EXIF star over it.
+    xmp_rating: Option<i64>,
 }
 
 impl Head {
     fn jpeg(bytes: &[u8]) -> Head {
         Head {
             kind: Kind::Jpeg,
-            tiff: jpeg_exif(bytes).map(<[u8]>::to_vec).unwrap_or_default(),
+            tiff: jpeg_exif(bytes),
             moov: Vec::new(),
             rawler: None,
+            // The full-image path never asks for a rating, so its XMP
+            // packet is not parsed here; the scan path asks via `jpeg_head`.
+            xmp_rating: None,
         }
     }
 
@@ -238,7 +244,9 @@ impl Head {
     }
 
     fn rating(&self) -> Option<i64> {
-        rating_of(&self.tiff)
+        // A valid EXIF star keeps the priority it always had; the embedded
+        // XMP star (JPEG only) is read only when EXIF has none.
+        rating_of(&self.tiff).or(self.xmp_rating)
     }
 
     /// The exposure settings, with rawler's reading laid over the header
@@ -418,7 +426,7 @@ pub fn look(path: &Path) -> Result<Look> {
         Kind::Jpeg => {
             let mut all = Vec::new();
             file.read_to_end(&mut all).map_err(|e| e.to_string())?;
-            let header = jpeg_exif(&all).map(<[u8]>::to_vec).unwrap_or_default();
+            let header = jpeg_exif(&all);
             (all, header)
         }
     };
@@ -489,8 +497,14 @@ fn read_head(file: &mut File, kind: Kind) -> Result<Head> {
             Ok(cr3_head(file, lead))
         }
         Kind::Cr2 => cr2_head(file, len),
-        // The TIFF inside the JPEG's APP1 segment is what the EXIF walk wants.
-        Kind::Jpeg => Ok(Head::jpeg(&read_at(file, 0, len.min(PREFIX) as usize)?)),
+        // The TIFF inside the JPEG's APP1 segment is what the EXIF walk wants,
+        // and its XMP APP1 segment what the rating fallback wants. Walking
+        // the segments finds both wherever they sit before the scan data,
+        // past the first 64 KB a flat prefix would stop at.
+        Kind::Jpeg => {
+            let mut buffered = BufReader::new(file);
+            jpeg_head(&mut buffered, true)
+        }
     }
 }
 
@@ -499,10 +513,11 @@ fn file_len(file: &File) -> Result<u64> {
 }
 
 /// The star rating (1 to 5) a file already carries: its sidecar XMP's
-/// `xmp:Rating` first (what Lightroom and Bridge write beside a RAW), then the
-/// EXIF `Rating` of its own header. Zero is "unrated" in both and a reject
-/// (-1) is not a star, so each reads as `None`. A file that cannot be read has
-/// no rating either: this never fails a scan.
+/// `xmp:Rating` first (what Lightroom and Bridge write beside a RAW), then a
+/// valid EXIF `Rating` of its own header, then (a JPEG only) the `xmp:Rating`
+/// of the XMP packet embedded in its APP1 segment. Zero is "unrated" in each
+/// and a reject (-1) is not a star, so each reads as `None`. A file that
+/// cannot be read has no rating either: this never fails a scan.
 pub fn file_rating(path: &Path) -> Option<i64> {
     sidecar_rating(path).unwrap_or_else(|| embedded_rating(path))
 }
@@ -598,19 +613,19 @@ fn xmp_rating(text: &str) -> Option<i64> {
     })
 }
 
-/// The EXIF `Rating` tag of the file's own header.
+/// The star the file's own header carries: the EXIF `Rating` tag, and for a
+/// JPEG (when EXIF has no valid star) its embedded XMP packet's `xmp:Rating`.
 pub(crate) fn embedded_rating(path: &Path) -> Option<i64> {
     let kind = Kind::of(path).ok()?;
     let _turn = drive::turn(path);
     let mut file = File::open(path).ok()?;
-    let header = match kind {
-        Kind::Cr3 => cr3_header(&mut file).ok()?,
-        Kind::Cr2 => header_prefix(&mut file).ok()?,
-        Kind::Jpeg => header_prefix(&mut file)
+    match kind {
+        Kind::Cr3 => rating_of(&cr3_header(&mut file).ok()?),
+        Kind::Cr2 => rating_of(&header_prefix(&mut file).ok()?),
+        Kind::Jpeg => jpeg_head(&mut BufReader::new(&mut file), true)
             .ok()
-            .map(|head| jpeg_exif(&head).map(<[u8]>::to_vec).unwrap_or_default())?,
-    };
-    rating_of(&header)
+            .and_then(|head| head.rating()),
+    }
 }
 
 /// The EXIF `Rating` of a header TIFF, when it is a star.
@@ -624,7 +639,8 @@ fn rating_of(header: &[u8]) -> Option<i64> {
 }
 
 /// How much of a file's start the header walk reads: a CR2's IFD0 and the
-/// strings it points at, or a JPEG's APP1 segment, sit inside it.
+/// strings it points at sit inside it. (A JPEG's APP1 segments are walked
+/// by header instead, so one past this prefix is still found.)
 const PREFIX: u64 = 65_536;
 
 /// The first 64 KB of the file: IFD0 and the strings it points at sit inside.
@@ -846,6 +862,7 @@ fn cr2_head(file: &mut File, len: u64) -> Result<Head> {
         tiff: prefix,
         moov: Vec::new(),
         rawler,
+        xmp_rating: None,
     })
 }
 
@@ -1137,6 +1154,7 @@ fn cr3_head(file: &mut File, lead: Cr3Lead) -> Head {
         tiff: cmt1(&lead.moov),
         moov: lead.moov,
         rawler,
+        xmp_rating: None,
     }
 }
 
@@ -1220,22 +1238,125 @@ fn cr3_small(start: &[u8]) -> Option<&[u8]> {
 
 // --- JPEG ---------------------------------------------------------------------
 
-/// The TIFF inside a JPEG's APP1 "Exif" segment.
-fn jpeg_exif(jpeg: &[u8]) -> Option<&[u8]> {
-    let mut at = 2;
-    while at + 4 <= jpeg.len() && jpeg[at] == 0xFF {
-        let marker = jpeg[at + 1];
-        let len = usize::from(u16::from_be_bytes([jpeg[at + 2], jpeg[at + 3]]));
-        let body = jpeg.get(at + 4..at + 2 + len)?;
-        if marker == 0xE1 && body.starts_with(b"Exif\0\0") {
-            return Some(&body[6..]);
-        }
-        if marker == 0xDA {
-            break; // image data: no metadata after this
-        }
-        at += 2 + len;
+/// The namespace header of a JPEG's standard XMP APP1 segment.
+const XMP_JPEG_HEADER: &[u8] = b"http://ns.adobe.com/xap/1.0/\0";
+
+/// Read into `buf` exactly, or report the EOF/truncation that ended it as
+/// `Ok(false)`: a short file ends the walk with what was found before it,
+/// while a real I/O error is kept.
+fn read_exact_or_eof<R: Read>(src: &mut R, buf: &mut [u8]) -> Result<bool> {
+    match src.read_exact(buf) {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => Ok(false),
+        Err(e) => Err(e.to_string()),
     }
-    None
+}
+
+/// A JPEG's EXIF TIFF and (when asked) embedded XMP star, from one walk of
+/// the segments before the scan data over any buffered reader: a
+/// `BufReader` over the file on the scan path, a `Cursor` over bytes
+/// already in memory on the decode path. Only an APP1 segment with the
+/// "Exif" or the standard XMP namespace header counts -- the same words in
+/// a comment, another segment or the image data are not this. Bodies of
+/// segments not wanted are skipped by seeking, never allocated; a wanted
+/// body is at most one segment (under 64 KB by its length field), and
+/// EOF or a truncated segment simply ends the walk.
+fn jpeg_segments<R: BufRead + Seek>(src: &mut R, want_xmp: bool) -> Result<(Vec<u8>, Option<i64>)> {
+    let (mut tiff, mut xmp_rating) = (Vec::new(), None);
+    let (mut exif_found, mut xmp_found) = (false, false);
+    let mut soi = [0u8; 2];
+    if !read_exact_or_eof(src, &mut soi)? || soi != [0xFF, 0xD8] {
+        return Ok((tiff, xmp_rating));
+    }
+    'segments: loop {
+        let mut byte = [0u8; 1];
+        if !read_exact_or_eof(src, &mut byte)? || byte[0] != 0xFF {
+            break;
+        }
+        // Fill bytes repeat the 0xFF; the marker is the first byte after them.
+        let marker = loop {
+            if !read_exact_or_eof(src, &mut byte)? {
+                break 'segments;
+            }
+            if byte[0] != 0xFF {
+                break byte[0];
+            }
+        };
+        match marker {
+            0x00 | 0xDA | 0xD9 => break,    // scan data (or the end): nothing after
+            0x01 | 0xD0..=0xD8 => continue, // standalone: carries no length
+            _ => {}
+        }
+        let mut len = [0u8; 2];
+        if !read_exact_or_eof(src, &mut len)? {
+            break;
+        }
+        let seg_len = usize::from(u16::from_be_bytes(len));
+        if seg_len < 2 {
+            break;
+        }
+        let body_len = seg_len - 2;
+        if marker == 0xE1 && (!exif_found || (want_xmp && !xmp_found)) {
+            let mut body = vec![0u8; body_len];
+            if !read_exact_or_eof(src, &mut body)? {
+                break;
+            }
+            if !exif_found && body.starts_with(b"Exif\0\0") {
+                exif_found = true;
+                tiff = body[6..].to_vec();
+            } else if want_xmp && !xmp_found && body.starts_with(XMP_JPEG_HEADER) {
+                xmp_found = true;
+                xmp_rating = xmp_packet_rating(&body[XMP_JPEG_HEADER.len()..]);
+            }
+            if exif_found && (!want_xmp || xmp_found) {
+                break;
+            }
+        } else {
+            // Keep the buffer when the next marker is already in it.
+            src.seek_relative(body_len as i64)
+                .map_err(|e| e.to_string())?;
+        }
+    }
+    Ok((tiff, xmp_rating))
+}
+
+/// The TIFF inside a JPEG's APP1 "Exif" segment, from bytes in memory. Its
+/// XMP packet is not parsed: no caller on this path asks for a rating.
+fn jpeg_exif(jpeg: &[u8]) -> Vec<u8> {
+    jpeg_segments(&mut Cursor::new(jpeg), false)
+        .map(|(tiff, _)| tiff)
+        .unwrap_or_default()
+}
+
+/// `xmp:Rating` of an XMP packet's bytes, when it is a star.
+fn xmp_packet_rating(packet: &[u8]) -> Option<i64> {
+    // Padding to let the packet be rewritten in place may follow it.
+    let end = packet
+        .iter()
+        .rposition(|byte| *byte != 0)
+        .map_or(0, |at| at + 1);
+    let text = std::str::from_utf8(&packet[..end]).ok()?;
+    let text = text.trim_start_matches('\u{feff}').trim_start().trim_end();
+    let rating = crate::xmp::read(text).ok()?.rating?;
+    rating
+        .trim()
+        .parse::<i64>()
+        .ok()
+        .filter(|rating| (1..=5).contains(rating))
+}
+
+/// A JPEG's header over a buffered reader: [`jpeg_segments`] with the
+/// pieces in a [`Head`]. A segment past the first 64 KB, or straddling it,
+/// is found as surely as one at the start.
+fn jpeg_head<R: BufRead + Seek>(src: &mut R, want_xmp: bool) -> Result<Head> {
+    let (tiff, xmp_rating) = jpeg_segments(src, want_xmp)?;
+    Ok(Head {
+        kind: Kind::Jpeg,
+        tiff,
+        moov: Vec::new(),
+        rawler: None,
+        xmp_rating,
+    })
 }
 
 #[cfg(test)]
@@ -1340,6 +1461,210 @@ mod exposure_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A TIFF whose IFD0 holds only the Rating tag.
+    fn rating_tiff(rating: u16) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(b"II");
+        out.extend_from_slice(&42u16.to_le_bytes());
+        out.extend_from_slice(&8u32.to_le_bytes()); // IFD0 at 8
+        out.extend_from_slice(&1u16.to_le_bytes());
+        out.extend_from_slice(&tiff::RATING.to_le_bytes());
+        out.extend_from_slice(&3u16.to_le_bytes()); // SHORT
+        out.extend_from_slice(&1u32.to_le_bytes());
+        out.extend_from_slice(&rating.to_le_bytes());
+        out.extend_from_slice(&[0, 0]);
+        out.extend_from_slice(&0u32.to_le_bytes()); // no next IFD
+        out
+    }
+
+    fn jpeg_segment(marker: u8, body: &[u8]) -> Vec<u8> {
+        let mut out = vec![0xFF, marker];
+        out.extend_from_slice(&u16::try_from(body.len() + 2).unwrap().to_be_bytes());
+        out.extend_from_slice(body);
+        out
+    }
+
+    fn app1(header: &[u8], body: &[u8]) -> Vec<u8> {
+        let mut payload = header.to_vec();
+        payload.extend_from_slice(body);
+        jpeg_segment(0xE1, &payload)
+    }
+
+    const XMP_HEADER: &[u8] = b"http://ns.adobe.com/xap/1.0/\0";
+
+    fn xmp_packet_attribute(rating: &str) -> String {
+        format!(
+            "<?xpacket begin=\"{}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n\
+             <x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\n\
+             <rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\n\
+             <rdf:Description rdf:about=\"\" xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\" \
+             xmp:Rating=\"{rating}\"/>\n</rdf:RDF>\n</x:xmpmeta>\n<?xpacket end=\"w\"?>",
+            '\u{feff}'
+        )
+    }
+
+    fn xmp_packet_element(rating: &str) -> String {
+        format!(
+            "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\n\
+             <rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\n\
+             <rdf:Description rdf:about=\"\" xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\">\n\
+             <xmp:Rating>{rating}</xmp:Rating>\n</rdf:Description>\n</rdf:RDF>\n</x:xmpmeta>"
+        )
+    }
+
+    #[test]
+    fn a_jpeg_xmp_rating_in_an_app1_packet_is_found_when_exif_has_no_star() {
+        let dir = std::env::temp_dir().join(format!("conrod-jpeg-xmp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let put = |name: &str, bytes: Vec<u8>| {
+            let path = dir.join(name);
+            std::fs::write(&path, bytes).unwrap();
+            path
+        };
+        let soi = [0xFF, 0xD8];
+        let eoi = [0xFF, 0xD9];
+        let join = |parts: &[&[u8]]| parts.concat();
+
+        // Only an embedded XMP rating: no EXIF segment at all.
+        let only = put(
+            "only.jpg",
+            join(&[
+                &soi,
+                &app1(XMP_HEADER, xmp_packet_attribute("4").as_bytes()),
+                &eoi,
+            ]),
+        );
+        assert_eq!(file_rating(&only), Some(4), "embedded XMP only");
+
+        // EXIF present but unrated (0): the XMP star stands.
+        let exif_zero = put(
+            "exif-zero.jpg",
+            join(&[
+                &soi,
+                &app1(b"Exif\0\0", &rating_tiff(0)),
+                &app1(XMP_HEADER, xmp_packet_attribute("4").as_bytes()),
+                &eoi,
+            ]),
+        );
+        assert_eq!(
+            file_rating(&exif_zero),
+            Some(4),
+            "EXIF 0 falls through to XMP"
+        );
+
+        // A valid EXIF star keeps its priority over a different XMP star.
+        let exif_five = put(
+            "exif-five.jpg",
+            join(&[
+                &soi,
+                &app1(b"Exif\0\0", &rating_tiff(5)),
+                &app1(XMP_HEADER, xmp_packet_attribute("4").as_bytes()),
+                &eoi,
+            ]),
+        );
+        assert_eq!(file_rating(&exif_five), Some(5), "valid EXIF wins over XMP");
+
+        // A sidecar keeps its priority over both embedded stars.
+        std::fs::write(dir.join("exif-five.xmp"), r#"<x xmp:Rating="3"/>"#).unwrap();
+        assert_eq!(
+            file_rating(&exif_five),
+            Some(3),
+            "sidecar wins over embedded"
+        );
+
+        // The same rating in a comment, a non-XMP segment, or plain text in an
+        // XMP segment is not an XMP packet and is never read.
+        for (name, bytes) in [
+            (
+                "comment.jpg",
+                join(&[&soi, &jpeg_segment(0xFE, b"xmp:Rating=\"4\""), &eoi]),
+            ),
+            (
+                "app2.jpg",
+                join(&[
+                    &soi,
+                    &jpeg_segment(0xE2, xmp_packet_attribute("4").as_bytes()),
+                    &eoi,
+                ]),
+            ),
+            (
+                "bare-text.jpg",
+                join(&[&soi, &app1(XMP_HEADER, b"xmp:Rating=\"4\""), &eoi]),
+            ),
+        ] {
+            let path = put(name, bytes);
+            assert_eq!(file_rating(&path), None, "{name}: not an XMP packet");
+        }
+
+        // Unrated / reject XMP stars are no star.
+        let zero = put(
+            "zero.jpg",
+            join(&[
+                &soi,
+                &app1(XMP_HEADER, xmp_packet_attribute("0").as_bytes()),
+                &eoi,
+            ]),
+        );
+        assert_eq!(file_rating(&zero), None, "XMP 0 is unrated");
+
+        // The XMP segment starts past the first 64 KB the header walk reads
+        // (two large APP2 segments precede it); it is still found, as an
+        // element this time, and the seed scan sees the same star.
+        let filler = jpeg_segment(0xE2, &vec![0u8; 40_000]);
+        let far = put(
+            "far.jpg",
+            join(&[
+                &soi,
+                &filler,
+                &filler,
+                &app1(XMP_HEADER, xmp_packet_element("5").as_bytes()),
+                &eoi,
+            ]),
+        );
+        assert_eq!(file_rating(&far), Some(5), "XMP past the 64 KB prefix");
+        for path in [&only, &exif_zero, &exif_five, &far] {
+            let sidecars = Sidecars::list([path.as_path()]);
+            assert_eq!(
+                scan_header(path, Some(&sidecars)).unwrap().rating,
+                file_rating(path),
+                "{}: scan and file_rating agree",
+                path.display()
+            );
+            assert_eq!(
+                scan_header(path, None).unwrap().rating,
+                None,
+                "{}: no rating asked for, none read",
+                path.display()
+            );
+        }
+        // The seed pass disowns a scanned star Conrod wrote itself: with the
+        // record of that write it does so whatever source the star came
+        // from, so an embedded-XMP star Conrod measured is not mistaken for
+        // the photographer's, while a by-hand star always stands.
+        let conrod_wrote = |by_hand: bool| crate::writer::Before {
+            written: Some(crate::writer::Written {
+                said: crate::writer::Values {
+                    rating: Some(4),
+                    by_hand,
+                    ..Default::default()
+                },
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert!(
+            crate::writer::own_stars(&only, 4, &conrod_wrote(false)).is_some(),
+            "Conrod's own embedded-XMP star is disowned"
+        );
+        assert_eq!(
+            crate::writer::own_stars(&only, 4, &conrod_wrote(true)),
+            None,
+            "a by-hand embedded-XMP star stands"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_jpeg_app1_segment_yields_the_same_fields() {
         let tiff = exposure_tiff();
@@ -1349,8 +1674,49 @@ mod exposure_tests {
         jpeg.extend_from_slice(&len.to_be_bytes());
         jpeg.extend_from_slice(b"Exif\0\0");
         jpeg.extend_from_slice(&tiff);
-        let exif = jpeg_exif(&jpeg).expect("APP1 segment");
-        assert_eq!(exposure_from_tiff(exif).focal_length, Some(35.0));
+        let exif = jpeg_exif(&jpeg);
+        assert!(!exif.is_empty(), "APP1 segment");
+        assert_eq!(exposure_from_tiff(&exif).focal_length, Some(35.0));
+    }
+
+    #[test]
+    fn a_failing_jpeg_reader_keeps_its_error_but_a_truncated_one_ends_quietly() {
+        struct AlwaysFails;
+        impl Read for AlwaysFails {
+            fn read(&mut self, _buf: &mut [u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "nope",
+                ))
+            }
+        }
+        impl BufRead for AlwaysFails {
+            fn fill_buf(&mut self) -> std::io::Result<&[u8]> {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "nope",
+                ))
+            }
+            fn consume(&mut self, _amt: usize) {}
+        }
+        impl Seek for AlwaysFails {
+            fn seek(&mut self, _pos: SeekFrom) -> std::io::Result<u64> {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "nope",
+                ))
+            }
+        }
+        let err = jpeg_segments(&mut AlwaysFails, true).unwrap_err();
+        assert!(err.contains("nope"), "{err}");
+        // EOF part-way through SOI, and a segment body cut short, end the
+        // walk with what was found (nothing), not an error.
+        for bytes in [vec![0xFF], vec![0xFF, 0xD8, 0xFF, 0xE1, 0, 10, b'E']] {
+            assert_eq!(
+                jpeg_segments(&mut Cursor::new(bytes), true).unwrap(),
+                (Vec::new(), None)
+            );
+        }
     }
 
     /// IFD0 pointing at an EXIF IFD with one ASCII entry, `LensModel`.
