@@ -7,7 +7,7 @@
     <name>kapsikkum</name>
   </developer>
   <metadata_license>CC0-1.0</metadata_license>
-  <project_license>AGPL-3.0-only</project_license>
+  <project_license>AGPL-3.0-or-later</project_license>
   <description>
     <p>Conrod goes through a shoot with you. It finds the subjects, checks focus, blur and closed eyes, groups bursts and picks the strongest frame of each, so you start from a short list instead of thousands of photos.</p>
     <p>It also reads number plates, race numbers and livery text, names the people you have taught it, and writes ratings, labels and keywords that Lightroom and other editors pick up.</p>

@@ -322,4 +322,6 @@ See [`API.md`](API.md) for the internal command API and [`RELEASING.md`](RELEASI
 
 ## License
 
-Detection uses Ultralytics YOLO (**AGPL-3.0**). Plate detection is **MIT**. Because Conrod links an AGPL-3.0 detector, the project is **AGPL-3.0** as well; the full licence text is in [`LICENSE`](LICENSE) and the project grant notice is in [`NOTICE`](NOTICE). [`scripts/assets.json`](scripts/assets.json) lists each downloadable asset (models and runtimes) with its source URLs, SHA-256 hash, size and licence identifier; it does not hold full licence texts. Packages also carry the verified licence notices staged by the packaging scripts (llama.cpp, Lucide icons, the vendored Slint femtovg renderer, and in the Flatpak Perl and ExifTool). Other third-party licence texts (Slint itself, the Rust crates, ONNX Runtime, model weights beyond the identifiers in `assets.json`) are not yet staged in the packages.
+Conrod is licensed under **AGPL-3.0-or-later**. See [`LICENSE`](LICENSE) for the full text and [`NOTICE`](NOTICE) for the project grant.
+
+Third-party components have their own terms. Detection uses Ultralytics YOLO (AGPL-3.0). Plate detection is MIT. [`scripts/assets.json`](scripts/assets.json) lists licence identifiers and hashes for downloadable models and runtimes. Package notices do not yet cover all dependencies and models. See [issue #53](https://github.com/24th-Frame-Media/conrod/issues/53).

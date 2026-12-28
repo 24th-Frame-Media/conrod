@@ -21,7 +21,7 @@ identifier = "com.kapsikkum.conrod"
 publisher = "kapsikkum"
 description = "Cull, review and keyword your photographs"
 category = "Photography"
-copyright = "Copyright (C) kapsikkum. AGPL-3.0-only."
+copyright = "Copyright (C) kapsikkum. AGPL-3.0-or-later."
 icons = ["icons/conrod.ico"]
 licenseFile = "../../LICENSE"
 # The one binary. `path` is a name in cargo's release directory, as

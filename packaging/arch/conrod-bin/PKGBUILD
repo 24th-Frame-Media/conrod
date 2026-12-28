@@ -10,7 +10,7 @@ pkgrel=1
 pkgdesc="Cull, review and keyword your photographs (prebuilt, with the llama.cpp Vulkan runtime)"
 arch=('x86_64')
 url="https://github.com/24th-Frame-Media/conrod"
-license=('AGPL-3.0-only')
+license=('AGPL-3.0-or-later')
 depends=('vulkan-icd-loader' 'perl-image-exiftool' 'libarchive' 'openssl'
          'glibc' 'gcc-libs' 'dbus' 'fontconfig' 'freetype2' 'lcms2'
          'libxkbcommon' 'wayland' 'libgl' 'libx11' 'libxcursor' 'libxi'
