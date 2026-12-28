@@ -37,10 +37,10 @@
       "dest": "models",
       "extract": false,
       "licence": "Apache-2.0 (upstream SigLIP 2 backbone, modified for Conrod Vehicle)",
-      "sha256": "e3dc31c79cc43654c47690515a648729b0eeaddee23f18c1323fad7646b656bf",
-      "size": 372774836,
+      "sha256": "cbae5b717f165e1f01c704faada9735ab7344771b3f766dad23a1a8caa142ced",
+      "size": 372774332,
       "sources": [
-        "https://huggingface.co/kapsikkum/conrod-vehicle-onnx/resolve/e6a66956d24e83746081c47089820a07d61d8555/backbone.onnx"
+        "https://huggingface.co/kapsikkum/conrod-vehicle-onnx/resolve/4b9fd8ea813cb2087c5ac86519aed3a27b565319/backbone.onnx"
       ]
     },
     {
@@ -51,7 +51,7 @@
       "sha256": "8623117cd5dc49a05b9b94aed0362a91162a22085a49f0ab428ab865a2bc6aec",
       "size": 20150012,
       "sources": [
-        "https://huggingface.co/kapsikkum/conrod-vehicle-onnx/resolve/e6a66956d24e83746081c47089820a07d61d8555/head.json"
+        "https://huggingface.co/kapsikkum/conrod-vehicle-onnx/resolve/4b9fd8ea813cb2087c5ac86519aed3a27b565319/head.json"
       ]
     },
     {
