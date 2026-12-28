@@ -778,13 +778,28 @@ fn apply_classifier_pref(
         attributes.insert("make".into(), json!(pred.make));
         attributes.insert("make_source".into(), json!("classifier"));
     }
+    let classifier_model_evidence = |attributes: &mut Map<String, Value>, displaced: bool| {
+        if displaced {
+            for key in ["model_evidence", "model_suggested"] {
+                let saved = format!("read_{key}");
+                if !attributes.contains_key(&saved) {
+                    let old = attributes.get(key).cloned().unwrap_or(Value::Null);
+                    attributes.insert(saved, old);
+                }
+            }
+        }
+        attributes.insert("model_evidence".into(), json!("classifier"));
+        attributes.insert("model_suggested".into(), json!(false));
+    };
     if take_model {
         if let Some(old) = &model {
             keep_read(attributes, "model", old);
         }
+        classifier_model_evidence(attributes, true);
         attributes.insert("model".into(), json!(pred.model));
         attributes.insert("model_source".into(), json!("classifier"));
     } else if model.is_none() && (same_make || take_make) && !hand_model {
+        classifier_model_evidence(attributes, false);
         attributes.insert("model".into(), json!(pred.model));
         attributes.insert("model_source".into(), json!("classifier"));
     }
@@ -3482,6 +3497,34 @@ mod tests {
         assert_eq!(manual["model"], "Focus");
         assert!(manual.get("model_source").is_none());
         assert_eq!(manual["class_model"], "Falcon");
+    }
+
+    #[test]
+    fn a_classifier_model_is_not_left_marked_as_a_design_suggestion() {
+        let mut attrs: Map<String, Value> = serde_json::from_value(json!({
+            "make": "Holden", "model": "Commodore",
+            "model_evidence": "design", "model_suggested": true,
+            "vlm_conf": 0.42
+        }))
+        .unwrap();
+        apply_classifier_pref(&mut attrs, &class_prediction("Ford", "Falcon"), true);
+        assert_eq!(attrs["model"], "Falcon");
+        assert_eq!(attrs["model_evidence"], "classifier");
+        assert_eq!(attrs["model_suggested"], false);
+        assert_eq!(attrs["read_model_evidence"], "design");
+        assert_eq!(attrs["read_model_suggested"], true);
+        assert_eq!(attrs["vlm_conf"], 0.42);
+
+        // If the vision model gave no model, only the new evidence is stored.
+        let mut blank: Map<String, Value> = serde_json::from_value(json!({
+            "make": "Ford", "model_suggested": true
+        }))
+        .unwrap();
+        apply_classifier_pref(&mut blank, &class_prediction("Ford", "Falcon"), true);
+        assert_eq!(blank["model"], "Falcon");
+        assert_eq!(blank["model_evidence"], "classifier");
+        assert_eq!(blank["model_suggested"], false);
+        assert!(blank.get("read_model_suggested").is_none());
     }
 
     #[test]

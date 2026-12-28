@@ -1711,9 +1711,7 @@ mod tests {
         let _guard = HOME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let home = Home::new("unified-pair");
         let (tower, head) = (vec![5u8; 12_000], vec![6u8; 3_000]);
-        let path = |name: &str| -> &'static str {
-            Box::leak(format!("/{name}").into_boxed_str())
-        };
+        let path = |name: &str| -> &'static str { Box::leak(format!("/{name}").into_boxed_str()) };
         let routes: Vec<(&'static str, Vec<u8>)> = vec![
             (path(models::VEHICLE_UNIFIED_TOWER), tower.clone()),
             (path(models::VEHICLE_UNIFIED_HEAD), head.clone()),
