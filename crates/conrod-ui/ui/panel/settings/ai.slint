@@ -179,6 +179,8 @@ export global AiState {
     in-out property <string> number-reader-label: "";
     in-out property <string> number-reader-hint: "";
     in-out property <bool> number-reader-roundel: false;
+    /// Off while the helper is off, or on for signs alone.
+    in-out property <bool> number-reader-enabled: true;
     in-out property <float> roundel-threshold: 0;
     in-out property <float> roundel-threshold-least: 0;
     in-out property <float> roundel-threshold-most: 1;
@@ -1577,7 +1579,7 @@ component HelperRowView inherits VerticalLayout {
                 font-size: Theme.font-xs;
                 wrap: word-wrap;
             }
-            if root.h.id == "race-numbers": NumberReaderRows { enabled: root.h.on; }
+            if root.h.id == "race-numbers": NumberReaderRows { enabled: AiState.number-reader-enabled; }
         }
         HorizontalLayout {
             horizontal-stretch: 0;

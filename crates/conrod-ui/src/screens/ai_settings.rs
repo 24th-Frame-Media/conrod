@@ -2741,6 +2741,12 @@ fn number_reader(draft: &Settings) -> &'static str {
     )
 }
 
+/// Whether the race-numbers helper reads numbers: not when it is on for signs
+/// alone. Switched off altogether, it still names the reader it would use.
+fn reads_numbers(session: &Session) -> bool {
+    session.bool_key("read_numbers", true) || !session.bool_key("read_text", true)
+}
+
 /// The rows under Reads race numbers: which reader reads them, and how sure
 /// Roundel must be. Their words and limits are the settings catalogue's.
 fn fill_number_reader(state: &AiState, session: &Session) {
@@ -2762,6 +2768,9 @@ fn fill_number_reader(state: &AiState, session: &Session) {
     let chosen = number_reader(&session.draft);
     state.set_number_reader(chosen.into());
     state.set_number_reader_roundel(chosen == NUMBER_READER_ROUNDEL);
+    state.set_number_reader_enabled(
+        helper_on(&session.draft, "race-numbers") && reads_numbers(session),
+    );
     state.set_roundel_threshold_label(one(threshold.label).into());
     state.set_roundel_threshold_hint(one(threshold.hint.unwrap_or("")).into());
     let sure = session
@@ -3002,14 +3011,21 @@ fn helper_facts(session: &Session, cards: &[Card], id: &str, on: bool) -> Helper
     }
 
     let serving = serving_for(id, &serving_context(session, cards));
+    // Race numbers need every model they load: the text reader on disk does not
+    // make up for a missing Roundel.
+    let ready = if id == "race-numbers" {
+        !serving.is_empty() && serving.iter().all(|served| served.ready)
+    } else {
+        serving.iter().any(|served| served.ready)
+    };
     let running = session.install_active()
-        && !serving.iter().any(|served| served.ready)
+        && !ready
         && session.install.as_ref().is_some_and(|install| {
             !install.id.starts_with("update:") && !install.id.starts_with("size:")
         });
     HelperFacts {
         on,
-        ready: serving.iter().any(|served| served.ready),
+        ready,
         install: Some(HelperInstall {
             running,
             failed: None,
@@ -3031,17 +3047,17 @@ fn serving_context(session: &Session, cards: &[Card]) -> ServingContext {
     let mut push = |key: &str, serving: Serving| {
         bundled.entry(key.to_string()).or_default().push(serving);
     };
-    // Roundel reads the numbers unless the older reader is chosen; the text
-    // reader beside it reads signs, and only while that is on.
-    let numbers = if number_reader(&session.draft) == NUMBER_READER_ROUNDEL {
-        let mut models = vec![("roundel", "Roundel (race numbers)")];
-        if session.bool_key("read_text", false) {
-            models.push(("text", "Text reader (OCR)"));
-        }
-        models
-    } else {
-        vec![("text", "Text reader (OCR)"), ("plate", "Number OCR")]
-    };
+    // What a run would load, as the engine decides it: Roundel for the numbers
+    // unless the older reader is chosen, and the text reader for the older
+    // reader and for signs. With only signs on, no number reader runs.
+    let signs = session.bool_key("read_text", true);
+    let mut numbers = Vec::new();
+    if number_reader(&session.draft) == NUMBER_READER_ROUNDEL && reads_numbers(session) {
+        numbers.push(("roundel", "Roundel (race numbers)"));
+    }
+    if signs || numbers.is_empty() {
+        numbers.push(("text", "Text reader (OCR)"));
+    }
     for (key, models) in [
         (
             "cars-people",
@@ -3848,6 +3864,66 @@ mod tests {
             "the older reader has no confidence to set"
         );
         assert_eq!(numbers_row(&app).model_head.as_str(), "Text (OCR)");
+    }
+
+    #[test]
+    fn race_numbers_are_ready_only_with_every_model_they_load() {
+        testing::backend();
+        let app = testing::window();
+        let row = |session: &Session| {
+            fill(&app, session);
+            numbers_row(&app)
+        };
+        let mut session = loaded();
+        let on_disk = |session: &mut Session, id: &str, here: bool| {
+            let row = session
+                .rows
+                .iter_mut()
+                .find(|row| row.id.as_deref() == Some(id))
+                .unwrap_or_else(|| panic!("{id}"));
+            row.ready = here;
+            row.downloaded = Some(here);
+        };
+        assert_eq!(row(&session).word.as_str(), "Ready");
+
+        // Roundel is missing and the text reader is not.
+        on_disk(&mut session, "roundel", false);
+        let missing = row(&session);
+        assert_ne!(missing.word.as_str(), "Ready");
+        assert_eq!(missing.action_kind.as_str(), "download");
+
+        // It is coming down, then the download breaks off.
+        session.install = Some(InstallInfo {
+            id: "roundel".into(),
+            done: 10,
+            total: 100,
+            ..InstallInfo::default()
+        });
+        assert_eq!(row(&session).action_kind.as_str(), "");
+        assert_ne!(row(&session).word.as_str(), "Ready");
+        session.install.as_mut().unwrap().error = Some("stopped".into());
+        assert_eq!(row(&session).action_kind.as_str(), "download");
+        session.install = None;
+
+        // Signs alone, and the older reader, do without Roundel.
+        session.set("read_numbers", json!(false));
+        let signs = row(&session);
+        assert_eq!(signs.word.as_str(), "Ready");
+        assert_eq!(signs.model_head.as_str(), "Text (OCR)");
+        let state = app.global::<AiState>();
+        assert!(!state.get_number_reader_enabled(), "no reader to choose");
+        session.set("read_numbers", json!(true));
+        session.set("number_reader", json!("pp-ocr"));
+        assert_eq!(row(&session).word.as_str(), "Ready");
+        assert!(state.get_number_reader_enabled());
+
+        // Roundel alone does without the text reader; with signs on it is needed.
+        on_disk(&mut session, "roundel", true);
+        on_disk(&mut session, "text", false);
+        session.set("number_reader", json!("roundel"));
+        assert_eq!(row(&session).action_kind.as_str(), "download");
+        session.set("read_text", json!(false));
+        assert_eq!(row(&session).word.as_str(), "Ready");
     }
 
     #[test]

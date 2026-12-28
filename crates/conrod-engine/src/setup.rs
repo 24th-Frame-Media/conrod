@@ -1300,7 +1300,10 @@ mod tests {
                 assert_eq!(std::fs::read(dir.join(id)).unwrap(), body, "{id}");
                 assert!(!dir.join(format!("{id}.part")).exists(), "{id}");
             }
-            assert!(lock(&fetching().0).is_empty(), "a claim was left behind");
+            let claimed = lock(&fetching().0)
+                .iter()
+                .any(|file| file.starts_with(&dir));
+            assert!(!claimed, "a claim was left behind");
             progress_done();
         }
     }
