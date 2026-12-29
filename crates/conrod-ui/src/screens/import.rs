@@ -105,7 +105,7 @@ struct Draft {
     busy: bool,
     summary: Summary,
     /// The line at the top of the sheet when Lightroom sent this folder
-    /// ("From Lightroom: 812 photos in Bathurst Friday"), or empty.
+    /// (its photo count and the name Lightroom gave it), or empty.
     from_lightroom: String,
     /// The name Lightroom sent with this folder, carried into the scan so
     /// the album keeps it exactly. Cleared when the folder is edited by hand.
