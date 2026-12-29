@@ -1,242 +1,159 @@
-# Conrod Bridge - Lightroom Classic plug-in
+# Conrod - Lightroom Classic plug-in
 
-A two-way, file-based bridge between Lightroom Classic and the conrod
-photo-culling app. Neither app has to be running while the other works:
-packages are written atomically and picked up later, so a 3,000-frame import
-cannot time out.
-
-The plug-in lives in `ConrodBridge.lrplugin/`. It is plain Lua (Lightroom
-Classic's Lua 5.1): no network, no credentials, no signing, no external
-modules.
+Cull a folder in Conrod, then bring the stars, flags and colours back into
+Lightroom. The plug-in adds one window inside Lightroom that says what to do
+next, and the same steps as menu items.
 
 ## Install
 
-Conrod installs the plug-in for you: **Settings → Lightroom → Install plug-in**
+Conrod installs the plug-in for you: **Settings > Lightroom > Install plug-in**
 copies this folder into `%APPDATA%\Adobe\Lightroom\Modules\` (macOS:
 `~/Library/Application Support/Adobe/Lightroom/Modules/`) and keeps it current
 when the app updates. Restart Lightroom Classic after an install or update.
 
-By hand:
+By hand: in Lightroom Classic choose **File > Plug-in Manager > Add**, then
+`lightroom-plugin/ConrodBridge.lrplugin`. Requires Lightroom Classic 6 or later.
 
-1. In Lightroom Classic: **File > Plug-in Manager > Add**, then choose
-   `lightroom-plugin/ConrodBridge.lrplugin`.
-2. Or copy the `ConrodBridge.lrplugin` folder into
-   `%APPDATA%\Adobe\Lightroom\Modules\` and restart Lightroom Classic.
-3. The three commands appear under **Library > Plug-in Extras**.
+## Use it
 
-Requires Lightroom Classic 6 or later. `Info.lua` targets `LrSdkVersion = 6.0`
-and `LrSdkMinimumVersion = 6.0`, so the same bundle runs on current releases
-without claiming newer APIs.
+Open the window with **Library > Plug-in Extras > Open the Conrod window**. It
+stays open and follows the folder or collection you are looking at.
 
-## Folders
+1. Press **Cull in Conrod**. Conrod opens with the folder filled in.
+2. In Conrod, press **Start**.
+3. Back in Lightroom, press **Get results**.
 
-All under `<home>\.conrod\bridge`, where `<home>` is what
-`LrPathUtils.getStandardFilePath('home')` returns (the user's profile folder).
-Lightroom has no `os.getenv`, so nothing else is tried: when Lightroom does not
-say where home is, the plug-in says so and does nothing. The plug-in creates
-`in\` and `out\` when needed.
+The window says in one sentence where you are and what comes next. A button is
+dimmed when it cannot work, and its tooltip says why.
 
-| folder | written by | read by | purpose |
-|---|---|---|---|
-| `in\` | this plug-in | conrod | the photographer's ratings, flags and labels |
-| `out\` | conrod | this plug-in | verdict packages and preset packages to apply to the catalog |
-| `done\` | either | nothing | consumed packages, renamed `<name>.<unix>.done` |
-| `failed\` | either | nothing | packages that could not be read or validated |
+| Button | What it does |
+|---|---|
+| Cull in Conrod | Sends the folder (with or without subfolders), the collection, or only the selected photos to Conrod. The stars, flags and colours already in Lightroom go along. |
+| Get results | Finds the newest results for the folder in view. If none is waiting but Conrod has finished, it asks Conrod for them and waits up to a minute (you can cancel). Shows what will change, then waits for **Apply**. |
+| Apply a preset | Gives the photos Conrod listed a develop preset Lightroom already has. Shows what will happen first. |
+| Show this photo in Conrod | Shows the selected photo in Conrod. |
 
-Only `*.json` is read; `*.tmp` is ignored, so a partial write is never
-mistaken for a package. After a successful import the package is moved to
-`done\`. A package that fails validation is moved to `failed\` with a message.
+The same four, plus **Send my stars and flags to Conrod**, are under
+**Library > Plug-in Extras**.
 
-## What each menu item does
+### What Get results brings in
 
-### Send flags to Conrod
+Ticks: Stars, Flags, Colours, Keywords, Collection. They are remembered.
+**Replace what I set by hand** is off every time the window opens: with it off,
+stars, flags and colours you set yourself stay as they are. "Rejected" is only a
+flag in Lightroom; no photo is deleted. Nothing is written until you press
+**Apply**, and each batch of 50 photos is one step in Lightroom's history.
 
-Reads the current selection (`catalog:getTargetPhotos()`; with nothing selected
-Lightroom returns the whole filmstrip/folder), reads `path`, `rating`,
-`pickStatus`, `colorNameForLabel` (plus `fileName` and `dateTimeOriginal`),
-and writes `in\<album>-<unix>.json` with `direction: "to-conrod"`.
+Nothing outside the folder in view is changed. Develop settings are never
+touched, except by **Apply a preset**.
 
-- Every photo entry carries `path`, `rating`, `pick`, `label`; unknown values
-  are JSON `null`, never invented. `colorNameForLabel` values `none`/`grey`
-  become `null`.
-- One entry per file: if a master and a virtual copy of it are both selected,
-  the master's flags are sent, so conrod's path matching is never ambiguous.
-- Entries are sorted by normalised path, so package diffs stay readable.
-- Written as `<name>.json.tmp` and renamed into place.
-- Shows `Wrote N flags (M picked, K rejected, R rated)` and the file path.
-- Writes nothing to the catalog and touches no develop settings.
+### Plug-in Manager
 
-### Apply verdicts and presets from Conrod
+**File > Plug-in Manager > Conrod** says whether Conrod was found and whether
+anything is waiting. Under **Troubleshooting** are **Choose Conrod...**, a
+button that opens the shared folder, one that shows what is waiting, and a box
+with the details to copy when you contact the Conrod team.
 
-Lists `out\*.json` newest first (album label, photo count, age) and lets you
-choose one; the newest is preselected. Preset packages say so in the list and
-name the preset. **Check only** validates and reports without changing
-anything.
+## For developers
 
-On **Apply** the plug-in:
+Neither app has to be running while the other works: requests and results are
+small files, written whole and then put in place, and picked up later.
 
-1. Validates `format`, `direction: "to-lightroom"` and the package kind.
-   Version 1 is a verdict package; version 2 with `kind: "preset"` is a preset
-   package (see below). An unknown kind, a mismatched version and kind, or a
-   higher version is moved to `failed\` with the reason, never half-applied.
-2. Matches by absolute path (lower-case, `/` and `\` normalised). Only master
-   photos are matched; virtual copies share their master's path and are
-   skipped so the verdict lands on the photo you see.
-3. Shows a preflight: **matched / not in this catalog / skipped (no verdict)**.
-4. Applies in chunks of 50 inside
-   `catalog:withWriteAccessDo("Conrod verdicts", …, { timeout = 60 })`, with a
-   progress dialog and Cancel between chunks.
-   - `rating` only when the entry carries one.
-   - `pickStatus` (-1/0/1) only when the entry carries one.
-   - `colorNameForLabel` only when the entry carries one.
-   - `keywords` are added (`photo:addKeyword`), never removed.
-   - `collection`, when present: found or created inside a collection set named
-     `Conrod`, and the **picked** photos of the chunk are added to it.
-5. On success moves the package to `done\<name>.<unix>.done`.
-   On failure or Cancel it stays in `out\` and the dialog reports exactly what
-   was applied. Re-running is safe: setting the same values again and
-   re-adding keywords/photos is idempotent.
+### Layout
 
-Every value is checked before a write block starts. Lightroom reports a value
-it refuses only when the block ends, names no photo, and undoes the whole
-block, so a block that still ends that way is tried again one photo at a time:
-the photos Lightroom accepts are applied, the one it refuses is counted as
-failed. "No stars" is written as nil (0 is refused) and only on a photo that
-has stars when replacing is allowed. A colour is never cleared. Protected calls
-use `LrTasks.pcall`, because a plain `pcall` inside a write block breaks
-creating keywords and collections. A rating or colour label is written only when the photo has none
-unless the package's `overwrite` object allows replacing it; a pick flag is set
-only on an unflagged photo and is never cleared.
+`ConrodBridge.lrplugin/`:
 
-#### Preset packages
+| file | job |
+|---|---|
+| `Info.lua` | manifest: SDK 6, six menu items, `PluginInfo.lua` |
+| `Menu*.lua` | one per menu item: loads `Loader.lua` and runs an action |
+| `Loader.lua` | loads the other files by name with `loadfile`, so a failure names the file and the cause; the modal message with a Details button |
+| `Runner.lua` | runs an action in its own task, reports anything unexpected |
+| `Window.lua` | the floating window; refreshes at most every 2 s, only reads |
+| `Actions.lua` | what each button and menu item does |
+| `Catalog.lua` | what is in view, the selection, batched reads (slices of 500, yielding) |
+| `Packages.lua`, `Results.lua`, `Presets.lua` | read Conrod's files, plan, apply |
+| `Write.lua` | write blocks and the retry rules below |
+| `App.lua`, `Requests.lua`, `Paths.lua`, `Prefs.lua` | finding and starting Conrod, writing requests, files, LrPrefs |
+| `Manager.lua`, `PluginInfo.lua` | the Plug-in Manager page |
+| `Text.lua` | every sentence the plug-in shows |
+| `Json.lua`, `Selftest.lua` | JSON, and its tests |
 
-A preset package (version 2, `kind: "preset"`) names one preset Lightroom
-already has and the photos to give it to. It never changes ratings, picks,
-labels, keywords or collections, and a verdict package never applies a preset.
+Menu scripts load again on every use, so nothing lives in module state;
+choices are in `LrPrefs`. The plug-in works with `LrSdkMinimumVersion = 6`.
+Newer calls (`presentFloatingDialog`, `showBezel`, `LrPrefs`, `LrTasks.sleep`,
+`developPresetFolders`, `applyDevelopPreset`) are checked for before use.
 
-On **Apply** the plug-in:
+### The shared folder
 
-1. Finds the preset by exact name and group through
-   `LrApplication.developPresetFolders()`, where the group is the folder name.
-   A preset with no group is listed by Lightroom in the folder
-   "User Presets", so a null group means that folder. The package's `uuid` is
-   ignored: Lightroom's `preset:getUuid()` is not the id inside the preset
-   file. With no match, or more than one, nothing is changed and the package
-   stays in `out\`. The message says to restart Lightroom Classic or import
-   the preset file, and shows `preset.file`. If a preset folder cannot be
-   read, the message says Lightroom's presets could not be read and nothing is
-   changed. Settings are never built from the file; only the preset object
-   Lightroom returns is applied.
-2. Skips every listed photo that already has adjustments, unless
-   `include_edited` is exactly `true`. Edited photos are found with a catalog
-   search on `hasAdjustments`. If that search fails or errors, the plug-in
-   stops, changes nothing and leaves the package in `out\`: it never assumes
-   a photo is unedited.
-3. Shows a preflight with exact counts: will get the preset, skipped because
-   edited, not in this catalog, and videos or invalid entries. **Check only**
-   shows the same counts and changes nothing.
-4. Applies the preset with `photo:applyDevelopPreset(preset, nil)`, keeping
-   Lightroom's defaults, in chunks of 50 inside
-   `catalog:withWriteAccessDo("Apply Conrod preset: <name>", ...)`, so Edit >
-   Undo names the step. Only master photos are matched; videos and invalid
-   entries are counted and skipped.
-5. Moves the package to `done\` only when every photo that should get the
-   preset got it. The dialog reports exact applied and failed counts: a chunk
-   that fails and is rolled back counts none of its photos as applied, and a
-   chunk Lightroom leaves queued or aborted because it was busy counts as not
-   applied, stops the run, and says Lightroom was busy. On a
-   partial failure or Cancel the package stays in `out\`. Running it again
-   then skips the photos already done, because they now have adjustments, and
-   tries the rest again. That is not true when edited photos are included:
-   with `include_edited` exactly `true`, running it again applies the preset
-   again to every photo it can reach, including the photos already done,
-   which overwrites later edits to the preset's settings.
+`<home>\.conrod\bridge`, where home is `LrPathUtils.getStandardFilePath('home')`
+(Lightroom has no `os.getenv`; when it does not say, the plug-in says so and
+does nothing).
 
-### Show pending packages
+| path | written by | purpose |
+|---|---|---|
+| `in\` | plug-in | requests to Conrod |
+| `out\` | Conrod | results and presets |
+| `done\`, `failed\` | plug-in | used files, renamed `<name>.<unix>.done` |
+| `status\albums.json` | Conrod | state of each album; read only, never guessed; older than a day is reported as old |
+| `app.json` | Conrod | where Conrod is, its version, `bridge_version` |
 
-Lists `out\` newest first with album label, photo count and age. Preset
-packages are named as presets in the list. Then reveals the folder in Explorer.
+Requests (`direction: "to-conrod"`) are `import` (folder, collection or
+selection, with marks), `open`, `results` and the version 1 flags file. They
+need `bridge_version >= 2`, except the flags file. Conrod is started by running
+the program named in `app.json` (or chosen in the Plug-in Manager) when it is an
+existing file called `conrod`, `conrod.exe` or `Conrod.app`: on Windows as
+`"start "" "<exe>""`, on macOS as `open '<path>'`. A path with `"` or `%` is
+refused.
 
-## Package format
+Results are version 1 files (`direction: "to-lightroom"`), presets are version 2
+with `kind: "preset"`; a higher version is refused. Both are matched to the
+folder in view by `album.root` (equal, above or below) or by their photo paths.
 
-```json
-{
-  "format": "conrod.lightroom.bridge",
-  "version": 1,
-  "direction": "to-conrod",
-  "album": { "label": "Race Week", "root": "D:\\…\\01_RAW" },
-  "created_at": "2026-11-19T16:00:00Z",
-  "producer": { "app": "conrod-bridge", "version": "1.0.0" },
-  "photos": [
-    { "path": "D:\\…\\20261006_0202.CR3",
-      "rating": 5, "pick": 1, "label": "green" }
-  ]
-}
-```
+### What Lightroom does that shapes the code
 
-Verdict packages (`version: 1`, `direction: "to-lightroom"`) may also carry
-`collection`, per-photo `keywords`, and conrod's own `stars`, `verdict`,
-`burst` and `keeper` fields. The plug-in ignores
-`stars`/`verdict`/`burst`/`keeper`; the rest are applied as described above.
+- A value Lightroom refuses (rating 0, `label = nil`) is reported only when the
+  write block ends, names no photo, and undoes the block, even inside `pcall`.
+  So values are checked first, and a block that still ends that way is retried
+  photo by photo.
+- "No stars" is written as `nil`, never 0. A colour is never cleared by the
+  plug-in. `'none'` and `''` would clear one; `'gray'`/`'grey'` set a custom
+  label that reads back as `'white'`, which counts as a colour set by hand.
+- A plain `pcall` inside a write block breaks creating keywords and
+  collections; everything uses `LrTasks.pcall`.
+- A write block that never ran (Lightroom busy) changes nothing and is never
+  counted. One press is one write block per 50 photos.
+- `getTargetPhotos()` returns the whole filmstrip when nothing is selected, so
+  the selection is counted only when `getTargetPhoto()` is not nil.
+- Presets are found by exact name and group (no group means "User Presets");
+  Lightroom's preset id is not the id inside the file and is never used.
 
-Preset packages are version 2 with `kind: "preset"`. Their photos carry the
-path only, and they carry a `preset` block and `include_edited`:
-
-```json
-{
-  "format": "conrod.lightroom.bridge",
-  "version": 2,
-  "kind": "preset",
-  "direction": "to-lightroom",
-  "album": { "label": "Race Week" },
-  "created_at": "2026-11-19T16:00:00Z",
-  "producer": { "app": "conrod", "version": "1.0.0" },
-  "preset": { "name": "Track Warm", "group": "Racing",
-    "uuid": "0123...", "file": "D:\\...\\Track Warm.xmp" },
-  "include_edited": false,
-  "photos": [ { "path": "D:\\...\\20261006_0202.CR3" } ]
-}
-```
-
-`group` may be null; `uuid` is ignored. Unknown fields are ignored. The full definition
-is `docs/plans/lightroom-bridge.md` in the conrod repository.
-
-## Self-test
-
-`Json.lua` (encoder/decoder) is covered by `Selftest.lua`:
-
-```sh
-nix shell nixpkgs#lua5_1 -c lua scripts/run-json-selftest.lua
-```
-
-It prints one line per test and exits non-zero on failure. `Selftest.lua`
-itself prints nothing and never exits, because it loads inside Lightroom.
-
-The plug-in logic itself is covered by `scripts/test-lightroom-plugin.lua`,
-which runs the real plug-in files under plain Lua 5.1 with stubbed Lightroom
-modules:
+### Tests
 
 ```sh
 nix shell nixpkgs#lua5_1 -c lua scripts/test-lightroom-plugin.lua
+nix shell nixpkgs#lua5_1 -c lua scripts/run-json-selftest.lua
 ```
 
-To run the JSON tests inside Lightroom, temporarily add this to
-`LrLibraryMenuItems` in `Info.lua`, reload the plug-in in the Plug-in Manager,
-and use the menu item:
+`scripts/test-lightroom-plugin.lua` runs the real plug-in files under plain
+Lua 5.1 against a stand-in for Lightroom that follows what real Lightroom does:
+tasks are coroutines (a plain `pcall` around a yielding call fails), the missing
+globals are removed while plug-in code runs, a refused value ends the whole
+block, windows block their task, and time is fake. It also collects every text
+the plug-in shows and fails when one outside Details or Troubleshooting uses a
+banned word. Add `--texts <file>` to write all texts, by screen, for review.
 
-```lua
-{ title = 'Run self-test', file = 'MenuSelftest.lua' },
-```
+To run the JSON tests inside Lightroom, temporarily add
+`{ title = 'Run self-test', file = 'MenuSelftest.lua' }` to
+`LrLibraryMenuItems` in `Info.lua`.
 
-## Safety
+### Safety
 
 - Never deletes, renames or moves a photo file.
-- Develop settings change only for a version 2 preset package, only by applying
-  a preset Lightroom already has, and only to the photos that package lists
-  (skipping photos that already have adjustments unless the package includes
-  them). A preset package never writes a rating, flag, label, keyword or
-  collection, and no package writes a rating, flag or label it does not carry.
-- Catalog write locks are held for 50 photos at a time, never for a whole
-  package.
-- Missing previews or offline photos are not fatal: they are counted, and only
-  the photos present in the catalog are changed.
+- Nothing is written to the catalog without a button press and, for results and
+  presets, a confirmed summary.
+- Develop settings change only through **Apply a preset**, only by applying a
+  preset Lightroom returns, only to the photos Conrod listed, and photos that
+  already have edits are skipped unless Conrod says to include them. A preset
+  file never writes stars, flags, colours, keywords or a collection.
+- Write blocks hold the catalog for 50 photos at a time.
