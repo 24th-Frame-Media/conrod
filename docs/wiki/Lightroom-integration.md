@@ -12,13 +12,15 @@ Conrod only speaks of Lightroom where Lightroom Classic is on this computer. If 
 
 The plug-in puts Conrod's stars, flags, colours and keywords into your Lightroom Classic catalog, so they show there at once without reading the metadata again. It is optional. Your files already carry the same stars and labels.
 
-Where Lightroom Classic is found, **Settings > External** shows a **Lightroom plug-in** card. **Install plug-in** copies it to Lightroom. **Remove plug-in** removes only Conrod's folder. The card shows the installed version and the version this build carries. Restart Lightroom Classic after installing it. There is nothing else to set up. The plug-in finds Conrod by itself. If it cannot, it says: "Open Conrod once, then try again."
+Where Lightroom Classic is found, **Settings > External** shows a **Conrod in Lightroom** card. Press **Install in Lightroom** to put the plug-in there. Press **Remove from Lightroom** to take it out again. Your photos are not touched either way. The card says "Not installed" or which version is installed, and which version this build carries. Restart Lightroom Classic after installing it. There is nothing else to set up. The plug-in finds Conrod by itself. If it cannot, it says: "Open Conrod once, then try again."
 
 ## Cull in Lightroom, in three presses
 
-1. In Lightroom, open the folder or collection and choose **Library > Plug-in Extras > Cull in Conrod**. You can also select some photos first and cull only those.
-2. In Conrod, open that album and press **Start**.
-3. Back in Lightroom, choose **Library > Plug-in Extras > Get results from Conrod**. The window first says what will happen, in photo terms. For example, how many photos will be flagged as picks or rejected, and how many photos you already marked stay as they are. Then press **Apply**.
+1. In Lightroom, open a folder or a collection, or select photos, and choose **Library > Plug-in Extras > Cull in Conrod**. A folder sends the whole folder. A collection or a selection sends only the photos you sent. Only those photos are brought into Conrod.
+2. In Conrod, the import sheet opens ready for a new album. Press **Start** there. If the folder is already an album, Conrod opens it. If the sent photos include new ones, Conrod asks **Already in Conrod** and you press **Add photos**. Only the sent photos are added, and the scan starts.
+
+   If the photos you sent are on more than one drive, Conrod says so and starts nothing. Conrod can cull one drive at a time. Select the photos of one drive in Lightroom and try again. If Conrod is not open, your request is saved. The next start shows it. A request nobody answers is dropped after a day. A collection finds its album by the folders its photos are in.
+3. Back in Lightroom, choose **Library > Plug-in Extras > Get results from Conrod**. The window first says what will happen, in photo terms. For example, how many photos will be flagged as picks or rejected, and how many photos you already marked stay as they are. Photos in a collection that are not in Conrod's album folder are left alone. Then press **Apply**.
 
 Stars, flags, colours and keywords you set by hand stay as they are, unless you tick **Replace what I set by hand**. That choice says what it does before you press anything. A rejected photo is only flagged. No photo is deleted.
 
@@ -37,7 +39,7 @@ If Lightroom is busy, the plug-in says so and says whether any photo changed. No
 
 ## Presets in Lightroom
 
-Lightroom presets are applied in Lightroom, by the plug-in. The steps are in [hand-over](../guide/hand-over.md#presets).
+Lightroom presets are applied in Lightroom, by the plug-in. The steps are in [hand-over](../guide/hand-over.md#presets). Greycard can also use Lightroom presets. Greycard converts them, so the look can differ from Lightroom. Conrod itself does not convert a preset.
 
 A `.xmp` preset that is only in Conrod's library is copied into Lightroom's preset folder when that folder is there, and never overwrites a file that is already there. Restart Lightroom so it can see it. A `.lrtemplate` preset is not copied. Bring it into Lightroom with Lightroom's own import first, then apply it from Conrod. A Lightroom profile is not a preset. Conrod does not take profiles in as presets.
 

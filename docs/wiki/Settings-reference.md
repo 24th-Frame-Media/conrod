@@ -95,9 +95,9 @@ Scores and fractions for rare cases: **Sharp at**, **Blurred below**, **Detectio
 
 - **Keep the Greycard library up to date**: when Conrod has written to an album's files, Greycard reads those folders again. Off unless you turn it on.
 
-**Other photo programs** (folded) holds **I use Lightroom Classic**, for a Lightroom on another computer. On a computer with Lightroom Classic, this tab also shows its plug-in card. See [Lightroom integration](Lightroom-integration.md).
+**Other photo programs** (folded) holds **I use Lightroom Classic**, for a Lightroom on another computer. On a computer with Lightroom Classic, this tab also shows the **Conrod in Lightroom** card, with **Install in Lightroom** and **Remove from Lightroom**. See [Lightroom integration](Lightroom-integration.md).
 
-**Presets** holds **Photo presets** and a **Presets…** button. It opens the Presets window, where you look through presets, bring your own in, take imported ones out, and apply one to an album's photos with Greycard, Lightroom or darktable. See [hand-over](../guide/hand-over.md#presets).
+**Presets** holds **Photo presets** and a **Presets…** button. It opens the Presets window, where you look through presets, bring your own in, take imported ones out, and apply one to an album's photos with Greycard, Lightroom or darktable. Greycard can also use Lightroom presets. Greycard converts them, so the look can differ from Lightroom. See [hand-over](../guide/hand-over.md#presets).
 
 ## Advanced
 

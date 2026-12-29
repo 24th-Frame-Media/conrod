@@ -16,7 +16,7 @@ On Windows, beta 2 has to be updated by hand once. Then: Lightroom culling in th
 ### New
 
 - Lightroom works in three presses. In Lightroom, choose Cull in Conrod. In Conrod, press Start. Back in Lightroom, press Get results. Stars, flags, colours and keywords come into Lightroom. Marks you set by hand stay as they are, unless you tick Replace what I set by hand. The plug-in works in blocks of 500 photos and says how many times to press Ctrl+Z (Cmd+Z on a Mac) to undo it all. A rejected photo is only flagged. No photo is deleted.
-- Presets now work for Lightroom, Greycard and darktable. Bring Lightroom (.xmp and .lrtemplate), Greycard (.gcp) and darktable (.dtstyle) presets into Conrod's own library, then apply one to your picks with the matching program. Photos that already have an edit are skipped unless you ask for them too. Conrod does not turn a preset from one program into another program's preset. Lightroom presets are applied in Lightroom by the plug-in. A Lightroom profile is not a preset. In darktable, a photo already in darktable's library must be selected there and load sidecar file... chosen.
+- Presets now work for Lightroom, Greycard and darktable. Bring Lightroom (.xmp and .lrtemplate), Greycard (.gcp) and darktable (.dtstyle) presets into Conrod's own library, then apply one to your picks. Lightroom takes only Lightroom presets and darktable only darktable styles. Greycard can also use Lightroom presets. Greycard converts them, so the look can differ from Lightroom. Conrod itself does not convert a preset. Photos that already have an edit are skipped unless you ask for them too. Lightroom presets are applied in Lightroom by the plug-in. A Lightroom profile is not a preset. In darktable, a photo already in darktable's library must be selected there and load sidecar file... chosen.
 - Composition labels are back. They are measured at the end of an import. An album made before gets them when you open it in Review.
 - You can choose your updates in Settings > About Conrod, under Get updates from. Stable releases gives you finished versions only. Beta releases gives you test versions sooner. Beta versions may have faults.
 
@@ -28,6 +28,8 @@ On Windows, beta 2 has to be updated by hand once. Then: Lightroom culling in th
 
 - Opening more than 20 picks now asks first. Cancel opens nothing.
 - Taking a photo reject back also takes the reject off its cars, except a car Conrod set aside for its own reason, such as blur, which stays set aside.
+- Cars whose race number was read before Conrod closed are now offered to identify again, so they can be named.
+- Cars that beta 2 already skipped are not repaired by opening the album, and a full identify brings them back except cars you edited by hand.
 
 ### Known limits
 

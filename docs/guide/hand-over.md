@@ -27,17 +27,17 @@ Greycard reads the same files, so stars, picks, labels and keywords are already 
 
 ## Presets
 
-Presets are Conrod's own library, plus the presets Lightroom, Greycard and darktable keep on this computer. Open **Presets…** in **Settings > External**, or in Review from the **Shoot** menu or beside a photo. Searching, bringing presets in and taking imported ones out work with no album open. Applying needs an album open.
+Presets are Conrod's own library, plus the presets Lightroom, Greycard and darktable keep on this computer. Open the window with **Presets…** in **Settings > External**, with **Apply a preset…** in Review's **Shoot** menu, or with **Apply a preset…** beside a photo. Searching, bringing presets in and taking imported ones out work with no album open. Applying needs an album open.
 
-**Bring presets in.** Press **Import files…** or **Import a folder…** and choose your files. Conrod takes Lightroom presets (`.xmp` and `.lrtemplate`), Greycard presets (`.gcp`) and darktable styles (`.dtstyle`), and keeps the originals in its own library. A Lightroom profile is not a preset, and Conrod does not take profiles in.
+**Bring presets in.** Press **Import files…** or **Import a folder…** and choose your files. Conrod takes Lightroom presets (`.xmp` and `.lrtemplate`), Greycard presets (`.gcp`) and darktable styles (`.dtstyle`), and keeps the originals in its own library. A Lightroom profile is not a preset, and Conrod does not take profiles in. If a preset you bring in has a name you already use, the window says so. Press **Replace** to use the new one, or **Keep mine** to keep yours. The new one is then not brought in.
 
-**Apply a preset.** Choose a preset, choose the photo program to apply it with, choose what to lay it over (**Suggested keepers**, **Hand picks**, **Current selection**, or **This photo**), then press **Apply**. Each program uses only its own presets. Conrod does not turn a preset from one program into another program's preset. Photos that already have an edit are skipped, unless you tick **Also apply to photos that already have an edit**. Nothing changes until you press **Apply**, and Conrod never applies a preset during an import or scan.
+**Apply a preset.** Choose a preset, choose the photo program to apply it with under **Apply with**, choose what to lay it over under **Apply to** (**Suggested keepers**, **Hand picks**, **Current selection**, or **This photo**), then press **Apply**. Lightroom takes only Lightroom presets. darktable takes only darktable styles. Greycard can also use Lightroom presets. Greycard converts them, so the look can differ from Lightroom. Conrod itself does not convert a preset. Photos that already have an edit are skipped, unless you tick **Also apply to photos that already have an edit**. Nothing changes until you press **Apply**, and Conrod never applies a preset during an import or scan.
 
 - **Greycard.** The preset is added as one step in that photo's Greycard history, so it can be undone there. **Open in Greycard** then opens the album or photo.
 - **Lightroom.** The preset is applied in Lightroom by the plug-in, not by Conrod. After you press **Apply** in Conrod, open Lightroom and choose **Library > Plug-in Extras > Apply a preset from Conrod**. A `.xmp` preset that is only in Conrod's library is copied into Lightroom's preset folder when that folder is there, never overwriting. Restart Lightroom so it can see it. A `.lrtemplate` preset is not copied. Bring it into Lightroom with Lightroom's own import first. If Lightroom does not know the preset yet, the plug-in says so and nothing was changed. Restart Lightroom, or import the preset in Lightroom, then try again.
 - **darktable.** Conrod writes the style into each photo's darktable sidecar file. If the photo is already in darktable's library, that library keeps its own edit until you select the photo in darktable and choose **load sidecar file...**. That is the step that brings Conrod's writing into the photo you see in darktable.
 
-The album remembers the preset, the program and whether edited photos were included, for next time.
+Conrod remembers the preset and the program for this album. The tick for photos that already have an edit is not remembered. It is off again next time you open the window.
 
 ## Lightroom Classic: the optional plug-in
 
@@ -45,9 +45,11 @@ The plug-in applies stars, picks and colour labels inside the Lightroom Classic 
 
 Conrod only shows Lightroom items where Lightroom Classic is on this computer. If yours is on another computer, tick **I use Lightroom Classic** in **Settings > External**, under **Other photo programs**, and the items show here too.
 
-1. On the computer with Lightroom Classic, open **Settings > External**. Press **Install plug-in** on the **Lightroom plug-in** card. Press **Remove plug-in** to take only Conrod's folder away.
+1. On the computer with Lightroom Classic, open **Settings > External**. The **Conrod in Lightroom** card shows whether the plug-in is installed. Press **Install in Lightroom** to put it there. Press **Remove from Lightroom** to take it out again. Your photos are not touched either way.
 2. Restart Lightroom Classic after installing it. There is nothing else to set up.
-3. The everyday path is three presses. In Lightroom, open the folder or collection and choose **Library > Plug-in Extras > Cull in Conrod**. In Conrod, open that album and press **Start**. Back in Lightroom, choose **Library > Plug-in Extras > Get results from Conrod**, read what will happen, then press **Apply**.
+3. The everyday path is three presses. In Lightroom, open a folder or a collection, or select photos, and choose **Library > Plug-in Extras > Cull in Conrod**. A folder sends the whole folder. A collection or a selection sends only the photos you sent. In Conrod, the import sheet opens ready for a new album. Press **Start** there. If the folder is already an album, Conrod opens it. If the sent photos include new ones, Conrod asks and you press **Add photos**. The scan then starts. Back in Lightroom, choose **Library > Plug-in Extras > Get results from Conrod**, read what will happen, then press **Apply**.
+
+If the photos you sent are on more than one drive, Conrod says so and starts nothing. Conrod can cull one drive at a time. Select the photos of one drive in Lightroom and try again. If Conrod is not open, your request is saved and the next start shows it. A request nobody answers is dropped after a day. A collection finds its album by the folders its photos are in. Photos in the collection that are not in that album's folder are left alone when you press **Apply**.
 
 The plug-in brings stars, flags, colours and keywords. Marks you set by hand stay as they are, unless you tick **Replace what I set by hand**. A rejected photo is only flagged. No photo is deleted. It works in blocks of 500 photos. Afterwards it says how many times to press **Ctrl+Z** (Cmd+Z on a Mac) to undo it all.
 

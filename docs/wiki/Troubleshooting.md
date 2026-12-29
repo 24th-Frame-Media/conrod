@@ -53,7 +53,7 @@
 | What you see | What it means | What to do |
 |---|---|---|
 | No Lightroom items anywhere | Lightroom Classic is not on this computer | Nothing to fix. If Lightroom is on another computer, tick **I use Lightroom Classic** in **Settings > External**. |
-| No **Install plug-in** button | The plug-in card only shows where Lightroom Classic is found | Install it on the computer that has Lightroom Classic. |
+| No **Install in Lightroom** button | The **Conrod in Lightroom** card only shows where Lightroom Classic is found | Install it on the computer that has Lightroom Classic. If Lightroom is on another computer, tick **I use Lightroom Classic** in **Settings > External**. |
 | Lightroom shows nothing after a cull in Conrod | The results are in Conrod, but Lightroom has not taken them yet | In Lightroom Classic, open the same folder or collection, choose **Library > Plug-in Extras > Get results from Conrod**, read what will happen, then press **Apply**. The files also carry the same stars and labels. Read them with **Metadata > Read Metadata from Files**, or import the photos again. |
 | I pressed **Get results** and my hand marks changed | **Replace what I set by hand** was ticked in the Conrod window | Untick it next time. Marks you set by hand stay as they are while it is off. |
 | How do I undo what **Get results** changed? | The plug-in works in blocks of 500 photos, and one undo press takes back one block | The last message says how many times to press **Ctrl+Z** (Cmd+Z on a Mac). Press it that many times. A rejected photo is only flagged. No photo was deleted. |
