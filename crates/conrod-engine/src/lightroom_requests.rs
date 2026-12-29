@@ -209,8 +209,8 @@ static LAST_STATUS: Mutex<Option<(PathBuf, Instant, Instant, String)>> = Mutex::
 /// How often the albums were actually read, per bridge folder (tests prove
 /// the throttle with it: polls that change nothing must not recount).
 #[cfg(test)]
-static STATUS_LOOKS: Mutex<std::collections::HashMap<PathBuf, usize>> =
-    Mutex::new(std::collections::HashMap::new());
+static STATUS_LOOKS: Mutex<std::collections::BTreeMap<PathBuf, usize>> =
+    Mutex::new(std::collections::BTreeMap::new());
 /// A failed status write is said once, never on every scan tick.
 static STATUS_LOGGED: AtomicBool = AtomicBool::new(false);
 
@@ -330,9 +330,20 @@ pub fn maybe_write(d: &Desktop, force: bool) {
         }
         // Looking counts from now, whether or not anything is written: a
         // status poll that finds no change must not recount every album.
-        match last.as_mut() {
-            Some((path, looked, _, _)) if *path == directory => *looked = Instant::now(),
-            slot => *slot = Some((directory.clone(), Instant::now(), Instant::now(), String::new())),
+        let same = last
+            .as_ref()
+            .is_some_and(|(path, _, _, _)| *path == directory);
+        if same {
+            if let Some((_, looked, _, _)) = last.as_mut() {
+                *looked = Instant::now();
+            }
+        } else {
+            *last = Some((
+                directory.clone(),
+                Instant::now(),
+                Instant::now(),
+                String::new(),
+            ));
         }
     }
     #[cfg(test)]
@@ -419,7 +430,7 @@ fn set_job_setting(d: &Desktop, job: i64, key: &str, value: Value) {
     let path = format!("$.{key}");
     let _ = lock(&d.db).execute(
         "UPDATE jobs SET settings_json=json_set(COALESCE(settings_json,'{}'),?1,?2) WHERE id=?3",
-        params![path, value, job],
+        params![path, value.to_string(), job],
     );
 }
 
@@ -1400,7 +1411,6 @@ mod tests {
         assert_eq!(first["added"], 2, "only the sent, present photos");
         assert_eq!(first["missingPhotos"], 1, "the gone one is counted");
         let paths: Vec<String> = lib
-            .d()
             .run("review", json!({ "jobId": job }))
             .unwrap()["frames"]
             .as_array()
