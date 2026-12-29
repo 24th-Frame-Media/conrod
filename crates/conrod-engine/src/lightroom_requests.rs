@@ -121,9 +121,7 @@ pub fn drive_of(path: &str) -> String {
 fn split_head(path: &str) -> (String, Vec<String>, &'static str) {
     let trimmed = path.trim();
     let bytes = trimmed.as_bytes();
-    let sep = if trimmed.contains('\\') && !trimmed.contains('/') {
-        "\\"
-    } else if bytes.len() >= 2 && bytes[1] == b':' {
+    let sep = if trimmed.contains('\\') || (bytes.len() >= 2 && bytes[1] == b':') {
         "\\"
     } else {
         "/"
