@@ -1,13 +1,13 @@
 {
-  "_help": "Hand-written release-note wording. 'commits' is keyed by a commit hash (7+ characters): a string is the note (in the section its commit type implies), 'skip' leaves the commit out, { section, text } picks the section (New, Improved, Fixed), and an array gives several notes. Several commits may share one sentence; repeats collapse. 'versions' is keyed by version (or 'Unreleased'): 'highlights' is the one-line summary, 'add' is extra notes for work that has no commit of its own, 'date' overrides the tag date, 'handwritten' leaves every commit out so only 'add' is told. Write for a photographer: say what changed in their workflow, not how.",
+  "_help": "Hand-written release-note wording. 'commits' is keyed by a commit hash (7+ characters): a string is the note (in the section its commit type implies), 'skip' leaves the commit out, { section, text } picks the section (Before you update, New, Improved, Fixed, Known limits), and an array gives several notes. Several commits may share one sentence; repeats collapse. 'versions' is keyed by version (or 'Unreleased'): 'highlights' is the one-line summary, 'add' is extra notes for work that has no commit of its own, 'date' overrides the tag date, 'handwritten' leaves every commit out so only 'add' is told. Write for a photographer: say what changed in their workflow, not how.",
   "versions": {
     "2.0.0-beta.3": {
-      "highlights": "On Windows, beta 2 has to be updated by hand once. Then: Lightroom culling in three presses, presets for any photo program, and composition labels are back.",
+      "highlights": "On Windows, beta 2 has to be updated by hand once. Then: Lightroom culling in three presses, presets for Lightroom, Greycard and darktable, and composition labels are back.",
       "handwritten": true,
       "add": [
         {
-          "section": "New",
-          "text": "On Windows, beta 2 cannot update itself. Download the beta 3 setup file and double-click it to install beta 3 once by hand. Close Conrod first and save your work. If Conrod is still open, setup asks to close it so it can go on. Your library, settings and entry list stay as they are. After uninstalling, some empty folders may remain in %LOCALAPPDATA%\\Conrod. They hold nothing, so you can delete them."
+          "section": "Before you update",
+          "text": "On Windows, beta 2 cannot update itself. Download the beta 3 setup file and double-click it to install beta 3 once by hand. Close Conrod first. If it is still open, setup closes it without asking. Your library, settings and entry list stay as they are. After uninstalling, some empty folders may remain in %LOCALAPPDATA%\\Conrod. They hold nothing, so you can delete them."
         },
         {
           "section": "New",
@@ -15,7 +15,7 @@
         },
         {
           "section": "New",
-          "text": "Presets now work with any photo program. Bring Lightroom (.xmp and .lrtemplate), Greycard (.gcp) and darktable (.dtstyle) presets into Conrod's own library, then apply one to your picks with the matching program. Photos that already have an edit are skipped unless you ask for them too. Conrod does not turn a preset from one program into another program's preset. Lightroom presets are applied in Lightroom by the plug-in. A Lightroom profile is not a preset. In darktable, a photo already in darktable's library must be selected there and load sidecar file... chosen."
+          "text": "Presets now work for Lightroom, Greycard and darktable. Bring Lightroom (.xmp and .lrtemplate), Greycard (.gcp) and darktable (.dtstyle) presets into Conrod's own library, then apply one to your picks with the matching program. Photos that already have an edit are skipped unless you ask for them too. Conrod does not turn a preset from one program into another program's preset. Lightroom presets are applied in Lightroom by the plug-in. A Lightroom profile is not a preset. In darktable, a photo already in darktable's library must be selected there and load sidecar file... chosen."
         },
         {
           "section": "New",
@@ -38,16 +38,16 @@
           "text": "Taking a photo reject back also takes the reject off its cars, except a car Conrod set aside for its own reason, such as blur, which stays set aside."
         },
         {
-          "section": "Fixed",
-          "text": "Known limit: culling is unchanged from beta 2. It can still reject a good large close-up, and sideways motion blur can still get 3 stars or more. Look through the rejects before deleting anything."
+          "section": "Known limits",
+          "text": "Culling is unchanged from beta 2. It can still reject a good large close-up, and sideways motion blur can still get 3 stars or more. Look through the rejects before deleting anything."
         },
         {
-          "section": "Fixed",
-          "text": "Known limit: still not in beta 3 are Lightroom edits both ways with Greycard and darktable, car details in Lightroom, more camera brands, better sharpness, the live helper, and Spotter and Roundel changes."
+          "section": "Known limits",
+          "text": "Still not in beta 3 are Lightroom edits both ways with Greycard and darktable, car details in Lightroom, more camera brands, and the live helper."
         },
         {
-          "section": "Fixed",
-          "text": "Known limit: a full race day on Windows, a real event, tablet and phone have not been tested yet."
+          "section": "Known limits",
+          "text": "A full race day on Windows, a real event, tablet and phone have not been tested yet."
         }
       ]
     },
