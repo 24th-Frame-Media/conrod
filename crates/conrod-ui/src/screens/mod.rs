@@ -8,7 +8,7 @@ pub mod benchmark;
 pub mod detections_ctl;
 pub mod export;
 pub mod global_stats;
-pub mod greycard_preset;
+pub mod presets;
 pub mod grid_ctl;
 pub mod identifications;
 pub mod import;
