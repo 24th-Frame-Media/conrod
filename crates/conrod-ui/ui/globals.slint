@@ -165,6 +165,9 @@ export global UpdateState {
     in-out property <bool> up-to-date: false;
     /// Offline, a bad manifest or a bad signature: shown, never swallowed.
     in-out property <string> error: "";
+    /// Storing an update choice failed: shown in the card, and the control
+    /// is put back to the choice still in force.
+    in-out property <string> save-error: "";
     in-out property <bool> downloading: false;
     /// Bytes downloaded and the installer's size, both 0 until the first chunk.
     in-out property <int> downloaded: 0;

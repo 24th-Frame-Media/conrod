@@ -609,26 +609,37 @@ fn run_inner() -> Result<(), String> {
         let weak = app.as_weak();
         state.on_set_channel(move |word| {
             let channel = update::Channel::parse(&word);
-            update::install::set_channel(channel);
             if let Some(app) = weak.upgrade() {
-                app.global::<UpdateState>()
-                    .set_channel(channel.word().into());
+                update::change_channel(&app, channel);
             }
         });
         let weak = app.as_weak();
         state.on_set_check_enabled(move |enabled| {
-            update::install::set_enabled(enabled);
+            let saved = update::install::set_enabled(enabled);
             if let Some(app) = weak.upgrade() {
-                app.global::<UpdateState>().set_enabled(enabled);
+                let state = app.global::<UpdateState>();
+                match saved {
+                    Ok(()) => {
+                        state.set_enabled(enabled);
+                        state.set_save_error("".into());
+                    }
+                    Err(error) => {
+                        state.set_enabled(!enabled);
+                        state.set_save_error(format!("{error}").into());
+                    }
+                }
             }
         });
     }
 
     // Once a day, off the start-up path: a signed update from the release's
     // manifest (Phase 8.4). A `--mock` run makes no network call: its
-    // snapshots stay deterministic and offline.
+    // snapshots stay deterministic and offline, but still show the stored
+    // update choices.
     if !cli.mock {
         update::launch_check(&app);
+    } else {
+        update::prime(&app);
     }
 
     let wizard_step = cli.step.unwrap_or(0);
