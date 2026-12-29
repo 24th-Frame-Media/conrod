@@ -164,6 +164,13 @@ pub struct Written {
     /// When the file changed last, as that write left it, in Unix seconds.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub seen: Option<f64>,
+    /// The marks last carried into darktable's sidecar, when the photo has
+    /// one: what Conrod last put there, so a word the photographer changed
+    /// in darktable since is known for Conrod's and left standing. Undo
+    /// writes the earlier values again, which carries those marks back
+    /// the same way.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dt: Option<crate::darktable::Marks>,
 }
 
 impl Written {
@@ -206,6 +213,22 @@ pub struct Outcome {
     /// Whether that file had to change.
     pub changed: bool,
     pub written: Written,
+    /// The marks the target now says, when this write worked them out:
+    /// what [`MetadataWriter::write`] carries into darktable's sidecar.
+    /// `None` when the file was left exactly as the last write left it.
+    pub marks: Option<crate::darktable::Marks>,
+}
+
+/// The marks a packet says, as darktable's sidecar is to carry them.
+fn marks_of(packet: &Packet) -> crate::darktable::Marks {
+    let rating = there(packet, Kind::Rating);
+    let label = there(packet, Kind::Label);
+    crate::darktable::Marks {
+        rating: (!rating.is_empty()).then_some(rating),
+        label: (!label.is_empty()).then_some(label),
+        keywords: packet.keywords.clone().unwrap_or_default(),
+        paths: packet.paths.clone().unwrap_or_default(),
+    }
 }
 
 /// One value: what the file is to say now, if that is something else, and
@@ -358,6 +381,9 @@ fn plan(
     if list != paths {
         say.push((Prop::Paths, Say::List(list)));
     }
+    // What was last carried into darktable's sidecar stands until this
+    // write carries again; a look ahead must not lose it.
+    next.dt = last.dt.clone();
     (say, next)
 }
 
@@ -456,6 +482,7 @@ fn settled(target: &Path, wanted: &Values, rules: &Rules, before: &Before) -> Op
         target: target.to_path_buf(),
         changed: false,
         written: last.clone(),
+        marks: None,
     })
 }
 
@@ -475,6 +502,8 @@ struct Beside {
     shared: bool,
     fresh: bool,
     written: Written,
+    /// The marks the sidecar now says.
+    marks: crate::darktable::Marks,
 }
 
 /// Work out one photo's sidecar without touching it. `Err` when there is one
@@ -503,6 +532,7 @@ fn beside(image: &Path, wanted: &Values, rules: &Rules, before: &Before) -> io::
             shared: false,
             fresh: true,
             written,
+            marks: marks_of(&now),
         });
     };
     let text = String::from_utf8(fs::read(&target)?)
@@ -514,6 +544,11 @@ fn beside(image: &Path, wanted: &Values, rules: &Rules, before: &Before) -> io::
     let last = before.written.clone().or(own);
     let (say, written) = plan(&now, wanted, rules, last.as_ref(), before.star);
     let shared = now.has_others();
+    let mut settled = now.clone();
+    for (prop, say) in &say {
+        settled.put(*prop, say.clone());
+    }
+    let marks = marks_of(&settled);
     let text = if say.is_empty() {
         None
     } else if whole {
@@ -530,6 +565,7 @@ fn beside(image: &Path, wanted: &Values, rules: &Rules, before: &Before) -> io::
         shared,
         fresh: false,
         written,
+        marks,
     })
 }
 
@@ -579,6 +615,15 @@ impl MetadataWriter {
     }
 
     /// Have a photo's file say `wanted`, as far as `rules` allow.
+    ///
+    /// When the photo has a darktable sidecar of darktable's own, the marks
+    /// this write settled are carried into it too — darktable reads that
+    /// file, not this one, and would otherwise never see stars, label or
+    /// keywords written after its sidecar was made. The carry costs one
+    /// look for the sidecar when there is none. A sidecar that cannot be
+    /// written fails the write after this file was already written: the
+    /// caller keeps the old record either way, and the next write retries
+    /// from it.
     pub fn write(
         &mut self,
         image: &Path,
@@ -586,11 +631,25 @@ impl MetadataWriter {
         rules: &Rules,
         before: &Before,
     ) -> io::Result<Outcome> {
-        if let Some(outcome) = Self::settled(image, wanted, rules, before) {
-            return Ok(outcome);
-        }
-        let mut outcome = self.write_out(image, wanted, rules, before)?;
+        let mut outcome = match Self::settled(image, wanted, rules, before) {
+            Some(outcome) => outcome,
+            None => self.write_out(image, wanted, rules, before)?,
+        };
         outcome.written.seen = modified(&outcome.target);
+        if let Some(marks) = &outcome.marks {
+            let was = before
+                .written
+                .as_ref()
+                .and_then(|written| written.dt.as_ref());
+            let carried = crate::darktable::carry_marks(image, marks, was);
+            match carried {
+                Ok(crate::darktable::Carried::Written(snapshot)) => {
+                    outcome.written.dt = Some(snapshot);
+                }
+                Ok(_) => outcome.written.dt = was.cloned(),
+                Err(e) => return Err(io::Error::other(e)),
+            }
+        }
         Ok(outcome)
     }
 
@@ -647,8 +706,9 @@ impl MetadataWriter {
             }
         }
         Ok(Outcome {
-            target: plan.target,
             changed: plan.text.is_some(),
+            marks: Some(plan.marks.clone()),
+            target: plan.target,
             written: plan.written,
         })
     }
@@ -665,8 +725,9 @@ impl MetadataWriter {
         let mut plan = beside(image, wanted, rules, before).ok()?;
         plan.written.seen = modified(&plan.target);
         Some(Outcome {
-            target: plan.target,
             changed: plan.text.is_some(),
+            marks: Some(plan.marks.clone()),
+            target: plan.target,
             written: plan.written,
         })
     }
@@ -700,6 +761,11 @@ impl MetadataWriter {
         }
         let (now, iptc) = self.said_inside(target)?;
         let (say, written) = plan(&now, wanted, &rules, before.written.as_ref(), before.star);
+        let mut settled = now.clone();
+        for (prop, say) in &say {
+            settled.put(*prop, say.clone());
+        }
+        let marks = marks_of(&settled);
         let mut args = Vec::new();
         for (prop, say) in &say {
             args.extend(change_args(*prop, say, jpeg));
@@ -746,6 +812,7 @@ impl MetadataWriter {
             target: target.to_path_buf(),
             changed,
             written,
+            marks: Some(marks),
         })
     }
 
@@ -1226,6 +1293,99 @@ mod tests {
         assert!(!out
             .written
             .stands(&values(5, "Blue", &["Porsche", "Pick"], "pick"), &FILL));
+    }
+
+    #[test]
+    fn marks_are_carried_into_a_darktable_sidecar_and_back() {
+        let mut shot = Shot::new("dt-carry");
+        // darktable has already been at this photo: a sidecar of its own.
+        let dt_sidecar = crate::darktable::sidecar_for(&shot.image);
+        fs::write(
+            &dt_sidecar,
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\
+             <x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\
+             <rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\
+             <rdf:Description rdf:about=\"\" xmlns:darktable=\"http://darktable.sf.net/\" \
+             darktable:xmp_version=\"5\" darktable:history_end=\"1\">\
+             <darktable:history><rdf:Seq>\
+             <rdf:li darktable:num=\"0\" darktable:operation=\"exposure\" darktable:enabled=\"1\" \
+             darktable:modversion=\"7\" darktable:params=\"00\" darktable:multi_name=\"\" \
+             darktable:multi_name_hand_edited=\"0\" darktable:multi_priority=\"0\" \
+             darktable:blendop_version=\"13\" darktable:blendop_params=\"\"/>\
+             </rdf:Seq></darktable:history></rdf:Description></rdf:RDF></x:xmpmeta>",
+        )
+        .unwrap();
+        let dt_text = || fs::read_to_string(&dt_sidecar).unwrap();
+        let first = shot.write(&values(4, "Blue", &["Ford"], "pick"), &FILL, None);
+        let text = dt_text();
+        assert!(text.contains("xmp:Rating=\"4\""), "{text}");
+        assert!(
+            text.contains("<rdf:li>3</rdf:li>"),
+            "Blue carried as 3: {text}"
+        );
+        assert!(text.contains("<rdf:li>Ford</rdf:li>"), "{text}");
+        assert_eq!(
+            first
+                .written
+                .dt
+                .as_ref()
+                .and_then(|dt| dt.rating.as_deref()),
+            Some("4")
+        );
+        // The photographer re-stars it in darktable: that word stands,
+        // while Conrod's new keyword still lands.
+        save_later(
+            &dt_sidecar,
+            &dt_text().replace("xmp:Rating=\"4\"", "xmp:Rating=\"2\""),
+        );
+        let second = shot.write(
+            &values(5, "Blue", &["Ford", "Bathurst"], "pick"),
+            &FILL,
+            Some(&first.written),
+        );
+        let text = dt_text();
+        assert!(
+            text.contains("xmp:Rating=\"2\""),
+            "darktable's stars stand: {text}"
+        );
+        assert!(text.contains("<rdf:li>Bathurst</rdf:li>"), "{text}");
+        assert_eq!(
+            second
+                .written
+                .dt
+                .as_ref()
+                .and_then(|dt| dt.rating.as_deref()),
+            Some("4"),
+            "the snapshot still says what Conrod last carried"
+        );
+        assert_eq!(
+            shot.packet().rating.as_deref(),
+            Some("5"),
+            "IMG_1.xmp says five"
+        );
+        // Undo, as the engine does it: the earlier values written again
+        // with the later record as `before`. Both files go back.
+        let undone = shot.write(
+            &values(4, "Blue", &["Ford"], "pick"),
+            &FILL,
+            Some(&second.written),
+        );
+        assert_eq!(shot.packet().rating.as_deref(), Some("4"));
+        let packet = xmp::read(&dt_text()).unwrap();
+        assert_eq!(
+            packet.keywords,
+            Some(vec!["Ford".to_string()]),
+            "{}",
+            dt_text()
+        );
+        assert_eq!(
+            undone
+                .written
+                .dt
+                .as_ref()
+                .and_then(|dt| dt.rating.as_deref()),
+            Some("4")
+        );
     }
 
     #[test]

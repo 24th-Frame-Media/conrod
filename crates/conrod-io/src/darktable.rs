@@ -25,6 +25,18 @@
 //! `IMG_1.CR3.xmp` would therefore silently drop the rating, colour label
 //! and keywords Conrod and Lightroom keep in `IMG_1.xmp` (or in the JPEG).
 //! A new sidecar carries them over, in the form darktable itself writes.
+//! [`carry_marks`] keeps them carried afterwards, when Conrod writes its
+//! marks into `IMG_1.xmp` on a photo that already has a darktable sidecar.
+//!
+//! A photo already in darktable's library keeps the library's own version
+//! of it — its database history, not the sidecar beside the file — until
+//! the photographer loads the sidecar again: in darktable 5.6 that is the
+//! **"load sidecar file..."** button of the history module (`src/libs/
+//! copy_history.c` in tag `release-5.6.2`, tooltip "open an XMP sidecar
+//! file and apply it to selected images"; `po/darktable.pot` at the same
+//! tag writes the words out). Writing the sidecar therefore never changes
+//! what darktable shows for a photo it already holds, and wording that
+//! says a style was applied must say it is waiting in the sidecar.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
@@ -701,6 +713,69 @@ fn edited_in_sidecar(text: &str) -> Edited {
     Edited::Yes
 }
 
+/// How a library folder stands to this photo's folder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FolderMatch {
+    /// The same folder, however written.
+    Same,
+    /// Plausibly the same folder under another drive letter: it cannot be
+    /// told from this photo, nor told apart from it.
+    Alias,
+    /// A clearly different folder: that row is another photo.
+    Different,
+}
+
+fn normalize_folder(folder: &str) -> String {
+    let mut folder = folder.replace('\\', "/");
+    // The long-path spellings Windows hands out (`\\?\C:\…`, `\\?\UNC\s\…`).
+    if let Some(rest) = folder.strip_prefix("//?/UNC/") {
+        folder = format!("//{rest}");
+    } else if let Some(rest) = folder.strip_prefix("//?/") {
+        folder = rest.to_string();
+    }
+    while folder.len() > 1 && folder.ends_with('/') {
+        folder.pop();
+    }
+    folder
+}
+
+fn strip_drive(folder: &str) -> &str {
+    let bytes = folder.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        &folder[2..]
+    } else {
+        folder
+    }
+}
+
+fn folder_match(db_folder: &str, parent: &Path) -> FolderMatch {
+    let want = normalize_folder(&parent.to_string_lossy());
+    let have = normalize_folder(db_folder);
+    if have == want || have.to_lowercase() == want.to_lowercase() {
+        return FolderMatch::Same;
+    }
+    if let (Ok(have), Ok(want)) = (std::fs::canonicalize(&have), std::fs::canonicalize(parent)) {
+        if have == want {
+            return FolderMatch::Same;
+        }
+    }
+    if strip_drive(&have).to_lowercase() == strip_drive(&want).to_lowercase() {
+        return FolderMatch::Alias;
+    }
+    FolderMatch::Different
+}
+
+/// `Yes` if either says so, else `Unknown` if either does, else `No`.
+fn combine(one: Edited, other: Edited) -> Edited {
+    if one == Edited::Yes || other == Edited::Yes {
+        Edited::Yes
+    } else if one == Edited::Unknown || other == Edited::Unknown {
+        Edited::Unknown
+    } else {
+        Edited::No
+    }
+}
+
 fn edited_in_library(image: &Path, library_db: &Path) -> Edited {
     let Ok(conn) = open_read_only(library_db) else {
         return Edited::Unknown;
@@ -709,22 +784,63 @@ fn edited_in_library(image: &Path, library_db: &Path) -> Edited {
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let mut stmt = match conn.prepare("SELECT id, history_end FROM images WHERE filename = ?1") {
+    let parent = image.parent().unwrap_or_else(|| Path::new(""));
+    let mut stmt = match conn.prepare(
+        "SELECT i.id, i.history_end, f.folder FROM images i \
+         JOIN film_rolls f ON f.id = i.film_id WHERE i.filename = ?1",
+    ) {
         Ok(stmt) => stmt,
         Err(_) => return Edited::Unknown,
     };
     let rows = stmt.query_map([&basename], |row| {
-        Ok((row.get::<_, i64>(0)?, row.get::<_, Option<i64>>(1)?))
+        Ok((
+            row.get::<_, i64>(0)?,
+            row.get::<_, Option<i64>>(1)?,
+            row.get::<_, Option<String>>(2)?.unwrap_or_default(),
+        ))
     });
     let Ok(rows) = rows else {
         return Edited::Unknown;
     };
-    let found: Vec<(i64, Option<i64>)> = rows.filter_map(Result::ok).collect();
-    // The library names photos by file name within their folder; two with
-    // the same name in different folders cannot be told apart from here.
-    let [(id, history_end)] = found.as_slice() else {
-        return Edited::Unknown;
-    };
+    let mut found: Vec<(i64, Option<i64>, String)> = Vec::new();
+    for row in rows {
+        match row {
+            Ok(row) => found.push(row),
+            Err(_) => return Edited::Unknown,
+        }
+    }
+    // darktable has never seen this photo: Conrod usually meets photos
+    // first, and an unseen photo is an untouched one.
+    if found.is_empty() {
+        return Edited::No;
+    }
+    // The library names photos by file name within their folder, and file
+    // names repeat from folder to folder (cameras restart their numbering):
+    // only rows in this photo's folder are this photo. Several versions of
+    // it may stand there; it is edited if any of them is.
+    let mut verdict = Edited::No;
+    let mut matched = false;
+    let mut alias = false;
+    for (id, history_end, folder) in &found {
+        match folder_match(folder, parent) {
+            FolderMatch::Same => {
+                matched = true;
+                verdict = combine(verdict, library_verdict(&conn, *id, *history_end));
+            }
+            FolderMatch::Alias => alias = true,
+            FolderMatch::Different => {}
+        }
+    }
+    if matched {
+        verdict
+    } else if alias {
+        Edited::Unknown
+    } else {
+        Edited::No
+    }
+}
+
+fn library_verdict(conn: &Connection, id: i64, history_end: Option<i64>) -> Edited {
     let mut hash_stmt = match conn
         .prepare("SELECT basic_hash, auto_hash, current_hash FROM history_hash WHERE imgid = ?1")
     {
@@ -764,28 +880,41 @@ fn edited_in_library(image: &Path, library_db: &Path) -> Edited {
 
 /// Whether darktable has edited `image` beyond its automatic modules.
 ///
-/// The sidecar darktable reads (`IMG_1.CR3.xmp`) is asked first: its
-/// history hashes say untouched-from-basic or untouched-from-auto plainly
-/// (`dt_history_hash_get_status`), and without hashes the enabled entries
-/// in force are scanned the way `_image_altered_deprecated` in `exif.cc`
-/// scans them. `auto_presets_applied` with no hashes leaves the scan unable
-/// to tell an automatic preset from a hand edit, which is `Unknown`, as is
-/// anything unreadable or locked. With no sidecar, darktable's library
-/// (`library.db`, opened read only) is asked the same way. No sidecar and
-/// no library means darktable never touched the photo.
+/// Both places darktable keeps an edit are asked when both are given, and
+/// the answers combine: `Yes` if either says yes, else `Unknown` if either
+/// is unknown, else `No`. Neither outranks the other — darktable can be set
+/// to write sidecars only on import, leaving its library newer than the
+/// file beside the photo, which alone would say less.
+///
+/// The sidecar's history hashes say untouched-from-basic or
+/// untouched-from-auto plainly (`dt_history_hash_get_status`), and without
+/// hashes the enabled entries in force are scanned the way
+/// `_image_altered_deprecated` in `exif.cc` scans them.
+/// `auto_presets_applied` with no hashes leaves the scan unable to tell an
+/// automatic preset from a hand edit, which is `Unknown`, as is anything
+/// unreadable or locked. The library (`library.db`, opened read only) is
+/// asked the same way, by folder as well as file name; a photo that is not
+/// in it, and a library file that is not there, both say `No` — Conrod
+/// usually meets photos before darktable does.
 pub fn edited(image: &Path, library_db: Option<&Path>) -> Edited {
     let sidecar = sidecar_for(image);
-    match std::fs::read(&sidecar) {
+    let mut verdict = match std::fs::read(&sidecar) {
         Ok(bytes) => match Encoding::decode(&bytes) {
             Some((text, _)) => edited_in_sidecar(&text),
             None => Edited::Unknown,
         },
-        Err(e) if e.kind() == io::ErrorKind::NotFound => match library_db {
-            Some(db) => edited_in_library(image, db),
-            None => Edited::No,
-        },
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Edited::No,
         Err(_) => Edited::Unknown,
+    };
+    if let Some(db) = library_db {
+        let library = match std::fs::symlink_metadata(db) {
+            Ok(_) => edited_in_library(image, db),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Edited::No,
+            Err(_) => Edited::Unknown,
+        };
+        verdict = combine(verdict, library);
     }
+    verdict
 }
 
 // --- splicing a sidecar --------------------------------------------------------------
@@ -1488,23 +1617,400 @@ pub fn apply_style(image: &Path, style: &Style) -> Result<Applied, String> {
     }
     let carry = carry_from(image)?;
     let text = fresh_sidecar(style, &carry);
-    // `create_new` makes the look and the making one step (as `writer.rs`
-    // does for its own new sidecars): if darktable makes one in between,
-    // the style goes on top of that instead.
-    let made = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&sidecar)
-        .and_then(|mut file| {
-            file.write_all(text.as_bytes()).inspect_err(|_| {
-                let _ = std::fs::remove_file(&sidecar);
-            })
-        });
-    match made {
-        Ok(_) => Ok(Applied::Written),
-        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => apply_to_existing(style, &sidecar),
-        Err(e) => Err(format!("{} cannot be written: {e}", sidecar.display())),
+    // Written to a temp file first and linked into place without
+    // overwriting: if darktable makes a sidecar in between, the style goes
+    // on top of that one instead.
+    match put_new(&sidecar, text.as_bytes())? {
+        true => Ok(Applied::Written),
+        false => apply_to_existing(style, &sidecar),
     }
+}
+
+/// Write `bytes` as a new file at `path`, in one step that never overwrites:
+/// a temp file in the same folder is written, synced and closed, then hard
+/// linked into place. `Ok(true)` when the file was made; `Ok(false)` when
+/// one appeared meanwhile and stands untouched. A failure leaves nothing
+/// behind — least of all a half-written file at `path`, which removing an
+/// open file (as a direct create-and-clean-up would) cannot guarantee on
+/// Windows.
+fn put_new(path: &Path, bytes: &[u8]) -> Result<bool, String> {
+    let temporary = temp_beside(path);
+    let put = || -> io::Result<bool> {
+        {
+            let mut file = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&temporary)?;
+            file.write_all(bytes)?;
+            file.sync_all()?;
+        }
+        match std::fs::hard_link(&temporary, path) {
+            Ok(()) => Ok(true),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(false),
+            Err(e) => Err(e),
+        }
+    };
+    let made = put();
+    let _ = std::fs::remove_file(&temporary);
+    made.map_err(|e| format!("{} cannot be written: {e}", path.display()))
+}
+
+/// A photo's marks as [`carry_marks`] carries them: the rating, the colour
+/// label as its word, and the keywords with their hierarchical paths.
+/// `None` rating or label is no value.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Marks {
+    pub rating: Option<String>,
+    pub label: Option<String>,
+    pub keywords: Vec<String>,
+    pub paths: Vec<String>,
+}
+
+/// What carrying marks into a darktable sidecar came to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Carried {
+    /// The sidecar now says these marks (the snapshot the caller keeps as
+    /// what it last carried; fields the photographer changed in darktable
+    /// keep their old snapshot, so they are never overwritten later).
+    Written(Marks),
+    /// A darktable sidecar is there, but nothing changed — its marks
+    /// already say what was to be carried, or the photographer's word in
+    /// darktable stands where Conrod's would have gone.
+    Kept,
+    /// No darktable sidecar of darktable's own is there to carry into.
+    Absent,
+}
+
+/// The marks a sidecar packet states.
+fn marks_of(text: &str) -> Result<Marks, String> {
+    let packet = crate::xmp::read(text)?;
+    let rating = packet.rating.and_then(|rating| {
+        rating
+            .trim()
+            .parse::<i64>()
+            .ok()
+            .filter(|stars| (-1..=5).contains(stars))
+            .map(|stars| stars.to_string())
+    });
+    let mut label = packet
+        .label
+        .filter(|label| !label.trim().is_empty())
+        .map(|label| label.trim().to_string());
+    if label.is_none() {
+        if let Ok(doc) = Document::parse(text) {
+            if let Some(element) = doc
+                .descendants()
+                .find(|node| node.has_tag_name((DT, "colorlabels")))
+            {
+                let number = element
+                    .descendants()
+                    .find(|node| node.has_tag_name((RDF, "li")))
+                    .map(|li| {
+                        li.descendants()
+                            .filter(Node::is_text)
+                            .filter_map(|text| text.text())
+                            .collect::<String>()
+                    })
+                    .and_then(|text| text.trim().parse::<i64>().ok());
+                label = number
+                    .and_then(|number| match number {
+                        0 => Some("Red"),
+                        1 => Some("Yellow"),
+                        2 => Some("Green"),
+                        3 => Some("Blue"),
+                        4 => Some("Purple"),
+                        _ => None,
+                    })
+                    .map(str::to_string);
+            }
+        }
+    }
+    Ok(Marks {
+        rating,
+        label,
+        keywords: packet.keywords.unwrap_or_default(),
+        paths: packet.paths.unwrap_or_default(),
+    })
+}
+
+/// `existing` with what Conrod carried last (`was`) taken out and `desired`
+/// put after what stands: keywords darktable or another program wrote stay.
+fn settle_words(existing: &[String], was: &[String], desired: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = existing
+        .iter()
+        .filter(|word| !was.contains(word))
+        .cloned()
+        .collect();
+    for word in desired {
+        if !out.contains(word) {
+            out.push(word.clone());
+        }
+    }
+    out
+}
+
+/// The tag of the element beginning `source`, prefix and name.
+fn tag_of(source: &str) -> String {
+    source
+        .trim_start()
+        .strip_prefix('<')
+        .unwrap_or_default()
+        .chars()
+        .take_while(|c| !c.is_whitespace() && *c != '>' && *c != '/')
+        .collect()
+}
+
+/// `text` — a darktable sidecar — saying `marks` for rating, colour label
+/// and keywords, as darktable itself writes them, and nothing else changed.
+fn carried_text(text: &str, marks: &Marks) -> Result<String, String> {
+    const XMP: &str = "http://ns.adobe.com/xap/1.0/";
+    const DC: &str = "http://purl.org/dc/elements/1.1/";
+    const LR: &str = "http://ns.adobe.com/lightroom/1.0/";
+    let doc = Document::parse(text).map_err(|e| format!("The sidecar cannot be read: {e}"))?;
+    let target = descriptions(&doc)
+        .find(|block| {
+            block.attribute((DT, "xmp_version")).is_some()
+                || block
+                    .descendants()
+                    .any(|node| node.has_tag_name((DT, "history")))
+        })
+        .or_else(|| descriptions(&doc).next())
+        .ok_or("The sidecar has no place for marks")?;
+    let rdf = target.lookup_prefix(RDF).unwrap_or("rdf").to_string();
+    let xmp = target.lookup_prefix(XMP).unwrap_or("xmp").to_string();
+    let label_number = marks.label.as_deref().and_then(colour_label);
+    let label_word = match &marks.label {
+        Some(word) if label_number.is_none() => Some(word.clone()),
+        _ => None,
+    };
+
+    let elements_with = |namespace: &str, name: &str| -> Vec<Node> {
+        doc.descendants()
+            .filter(|node| node.has_tag_name((namespace, name)))
+            .collect()
+    };
+    let prefix_of = |nodes: &[Node], namespace: &str, fallback: &str| -> String {
+        nodes
+            .first()
+            .map(|node| tag_of(&text[node.range()]))
+            .filter(|tag| tag.contains(':'))
+            .map_or_else(
+                || {
+                    target
+                        .lookup_prefix(namespace)
+                        .unwrap_or(fallback)
+                        .to_string()
+                },
+                |tag| {
+                    tag.rsplit_once(':')
+                        .map_or_else(|| fallback.to_string(), |(p, _)| p.to_string())
+                },
+            )
+    };
+    let bag = |tag: &str, words: &[String]| -> String {
+        let mut out = format!("<{tag}><{rdf}:Bag>");
+        for word in words {
+            let _ = write!(out, "<{rdf}:li>{}</{rdf}:li>", escaped_text(word));
+        }
+        let _ = write!(out, "</{rdf}:Bag></{tag}>");
+        out
+    };
+    let subjects = elements_with(DC, "subject");
+    let hierarchies = elements_with(LR, "hierarchicalSubject");
+    let colour_labels = elements_with(DT, "colorlabels");
+    let dc_tag = format!("{}:subject", prefix_of(&subjects, DC, "dc"));
+    let lr_tag = format!("{}:hierarchicalSubject", prefix_of(&hierarchies, LR, "lr"));
+    let label_tag = format!("{}:colorlabels", prefix_of(&colour_labels, DT, "darktable"));
+    let mut elements = String::new();
+    if let Some(number) = label_number {
+        let _ = write!(
+            elements,
+            "<{label_tag}><{rdf}:Seq><{rdf}:li>{number}</{rdf}:li></{rdf}:Seq></{label_tag}>"
+        );
+    }
+    if !marks.keywords.is_empty() {
+        elements.push_str(&bag(&dc_tag, &marks.keywords));
+    }
+    if !marks.paths.is_empty() {
+        elements.push_str(&bag(&lr_tag, &marks.paths));
+    }
+
+    let source = &text[target.range()];
+    if source.ends_with("/>") {
+        // A description holding nothing, opened up for the marks.
+        let head = start_tag(source);
+        let tag = tag_of(head);
+        let mut inserts = String::new();
+        let declare = |inserts: &mut String, prefix: &str, uri: &str, needed: bool| {
+            if needed && target.lookup_prefix(uri).is_none() {
+                let _ = write!(inserts, " xmlns:{prefix}=\"{uri}\"");
+            }
+        };
+        declare(
+            &mut inserts,
+            &xmp,
+            XMP,
+            marks.rating.is_some() || label_word.is_some(),
+        );
+        declare(&mut inserts, "dc", DC, !marks.keywords.is_empty());
+        declare(&mut inserts, "lr", LR, !marks.paths.is_empty());
+        if let Some(rating) = &marks.rating {
+            let _ = write!(inserts, " {xmp}:Rating=\"{}\"", escaped_attribute(rating));
+        }
+        if let Some(word) = &label_word {
+            let _ = write!(inserts, " {xmp}:Label=\"{}\"", escaped_attribute(word));
+        }
+        return splice(
+            text,
+            vec![(
+                target.range(),
+                format!("{head}{inserts}>{elements}</{tag}>"),
+            )],
+        );
+    }
+
+    let mut cuts: Vec<(Range<usize>, String)> = Vec::new();
+    // Rating and label words are stated once, on the target description.
+    for block in descriptions(&doc) {
+        for attribute in block.attributes().filter(|attribute| {
+            attribute.namespace() == Some(XMP)
+                && (attribute.name() == "Rating" || attribute.name() == "Label")
+        }) {
+            cuts.push((with_gap(text, attribute.range()), String::new()));
+        }
+    }
+    for element in subjects.iter().chain(&hierarchies).chain(&colour_labels) {
+        cuts.push((with_gap(text, element.range()), String::new()));
+    }
+    let mut inserts = String::new();
+    let declare = |inserts: &mut String, prefix: &str, uri: &str, needed: bool| {
+        if needed && target.lookup_prefix(uri).is_none() {
+            let _ = write!(inserts, " xmlns:{prefix}=\"{uri}\"");
+        }
+    };
+    declare(
+        &mut inserts,
+        &xmp,
+        XMP,
+        marks.rating.is_some() || label_word.is_some(),
+    );
+    declare(&mut inserts, "dc", DC, !marks.keywords.is_empty());
+    declare(&mut inserts, "lr", LR, !marks.paths.is_empty());
+    if let Some(rating) = &marks.rating {
+        let _ = write!(inserts, " {xmp}:Rating=\"{}\"", escaped_attribute(rating));
+    }
+    if let Some(word) = &label_word {
+        let _ = write!(inserts, " {xmp}:Label=\"{}\"", escaped_attribute(word));
+    }
+    if !inserts.is_empty() {
+        let opened = target.range().start + start_tag(source).len();
+        cuts.push((opened..opened, inserts));
+    }
+    if !elements.is_empty() {
+        let at = doc
+            .descendants()
+            .find(|node| node.has_tag_name((DT, "history")))
+            .map_or_else(
+                || {
+                    let end = source.rfind("</").unwrap_or(source.len());
+                    target.range().start + source[..end].trim_end().len()
+                },
+                |history| history.range().start,
+            );
+        cuts.push((at..at, elements));
+    }
+    splice(text, cuts)
+}
+
+/// Carry a photo's marks into its darktable sidecar, when it has one of
+/// darktable's own: the rating, colour label and keywords Conrod wrote to
+/// `IMG_1.xmp`, stated the way darktable writes them, so that darktable
+/// still sees them now that its sidecar — not `IMG_1.xmp` — is the file it
+/// reads (see the module docs). Nothing else in the sidecar changes.
+///
+/// `was` is what the caller last carried (its snapshot, in `Written` for
+/// the metadata writer): a field still saying what was carried takes the
+/// new value, a field the photographer changed in darktable since stands,
+/// and keywords Conrod did not write stay where they are. The returned
+/// snapshot is what the caller keeps as `was` next time.
+pub fn carry_marks(image: &Path, marks: &Marks, was: Option<&Marks>) -> Result<Carried, String> {
+    let sidecar = sidecar_for(image);
+    match std::fs::symlink_metadata(&sidecar) {
+        Ok(meta) if meta.file_type().is_symlink() => {
+            return Err(format!(
+                "{} is a symbolic link, so it is left alone",
+                sidecar.display()
+            ));
+        }
+        Ok(_) => {}
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Carried::Absent),
+        Err(e) => return Err(format!("{} cannot be read: {e}", sidecar.display())),
+    }
+    let bytes = std::fs::read(&sidecar)
+        .map_err(|e| format!("{} cannot be read: {e}", sidecar.display()))?;
+    let (text, encoding) =
+        Encoding::decode(&bytes).ok_or_else(|| format!("{} cannot be read", sidecar.display()))?;
+    let doc =
+        Document::parse(&text).map_err(|e| format!("{} cannot be read: {e}", sidecar.display()))?;
+    let is_darktable = darktable_attr(&doc, "xmp_version").is_some()
+        || doc
+            .descendants()
+            .any(|node| node.has_tag_name((DT, "history")));
+    if !is_darktable {
+        return Ok(Carried::Absent);
+    }
+    let current = marks_of(&text)?;
+    let desired = Marks {
+        rating: match &marks.rating {
+            None => None,
+            Some(rating) if rating.trim().is_empty() => None,
+            Some(rating) => {
+                let stars: i64 = rating
+                    .trim()
+                    .parse()
+                    .map_err(|_| format!("The rating {rating:?} is not a star count"))?;
+                if !(-1..=5).contains(&stars) {
+                    return Err(format!("The rating {rating:?} is not a star count"));
+                }
+                Some(stars.to_string())
+            }
+        },
+        label: marks
+            .label
+            .as_ref()
+            .map(|label| label.trim().to_string())
+            .filter(|label| !label.is_empty()),
+        keywords: marks.keywords.clone(),
+        paths: marks.paths.clone(),
+    };
+    let was_marks = was.cloned().unwrap_or_default();
+    let mut result = current.clone();
+    let mut snapshot = was_marks.clone();
+    if current.rating == was_marks.rating {
+        snapshot.rating = desired.rating.clone();
+        result.rating = desired.rating.clone();
+    }
+    if current.label == was_marks.label {
+        snapshot.label = desired.label.clone();
+        result.label = desired.label.clone();
+    }
+    result.keywords = settle_words(&current.keywords, &was_marks.keywords, &desired.keywords);
+    snapshot.keywords = desired.keywords.clone();
+    result.paths = settle_words(&current.paths, &was_marks.paths, &desired.paths);
+    snapshot.paths = desired.paths.clone();
+
+    if result == current && snapshot == was_marks {
+        return Ok(Carried::Kept);
+    }
+    if result != current {
+        let out = carried_text(&text, &result)?;
+        if marks_of(&out)? != result {
+            return Err("The sidecar would not say what it should".to_string());
+        }
+        swap_in(&sidecar, &encoding.encode(&out))?;
+    }
+    Ok(Carried::Written(snapshot))
 }
 
 fn apply_to_existing(style: &Style, sidecar: &Path) -> Result<Applied, String> {
@@ -1596,7 +2102,8 @@ mod tests {
              <x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\
              <rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\
              <rdf:Description rdf:about=\"\" xmlns:darktable=\"http://darktable.sf.net/\" \
-             xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\" darktable:xmp_version=\"5\" \
+             xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" \
+             darktable:xmp_version=\"5\" \
              darktable:raw_params=\"0\" darktable:auto_presets_applied=\"0\" \
              darktable:history_end=\"{end}\" {extra_attrs} xmp:Rating=\"2\">\
              <foo:note xmlns:foo=\"urn:foo\">keep-foreign</foo:note>\
@@ -1840,12 +2347,18 @@ mod tests {
             let _ = fs::remove_file(&db);
             let conn = Connection::open(&db).unwrap();
             conn.execute_batch(
-                "CREATE TABLE images (id INTEGER PRIMARY KEY, filename TEXT, history_end INTEGER);
+                "CREATE TABLE film_rolls (id INTEGER PRIMARY KEY, folder TEXT);
+                 CREATE TABLE images (id INTEGER PRIMARY KEY, film_id INTEGER, filename TEXT, history_end INTEGER);
                  CREATE TABLE history (imgid INTEGER, num INTEGER, operation TEXT, enabled INTEGER);
                  CREATE TABLE history_hash (imgid INTEGER, basic_hash BLOB, auto_hash BLOB, current_hash BLOB);",
             )
             .unwrap();
-            conn.execute("INSERT INTO images VALUES (7, 'IMG_1.CR3', 2)", [])
+            conn.execute(
+                "INSERT INTO film_rolls VALUES (1, ?1)",
+                [shot.folder.to_string_lossy().as_ref()],
+            )
+            .unwrap();
+            conn.execute("INSERT INTO images VALUES (7, 1, 'IMG_1.CR3', 2)", [])
                 .unwrap();
             for (at, (op, enabled, _)) in ops.iter().enumerate() {
                 conn.execute(
@@ -1871,18 +2384,147 @@ mod tests {
         assert_eq!(edited(&shot.image, Some(&db)), Edited::No);
         make(None, &[("rawprepare", 1, 0), ("exposure", 1, 0)]);
         assert_eq!(edited(&shot.image, Some(&db)), Edited::Yes);
-        // No row for this photo, and a locked-away or junk database, are
-        // Unknown: never No on a guess.
+        // A photo darktable has never seen is not edited: Conrod usually
+        // meets photos first. A missing library file says the same. A junk
+        // one stays Unknown.
         make(None, &[]);
         let other = shot.folder.join("OTHER.CR3");
-        assert_eq!(edited(&other, Some(&db)), Edited::Unknown);
+        assert_eq!(edited(&other, Some(&db)), Edited::No);
         let junk = shot.folder.join("junk.db");
         fs::write(&junk, b"junk").unwrap();
         assert_eq!(edited(&shot.image, Some(&junk)), Edited::Unknown);
         assert_eq!(
             edited(&shot.image, Some(&shot.folder.join("absent.db"))),
-            Edited::Unknown
+            Edited::No
         );
+    }
+
+    /// A library with `rows` of (folder, hashes, ops) for one file name.
+    #[allow(clippy::too_many_arguments)]
+    fn library_with(
+        shot: &Shot,
+        name: &str,
+        rows: &[(&str, Option<(&[u8], &[u8])>, &[&str])],
+    ) -> PathBuf {
+        let db = shot.folder.join(name);
+        let _ = fs::remove_file(&db);
+        let conn = Connection::open(&db).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE film_rolls (id INTEGER PRIMARY KEY, folder TEXT);
+             CREATE TABLE images (id INTEGER PRIMARY KEY, film_id INTEGER, filename TEXT, history_end INTEGER);
+             CREATE TABLE history (imgid INTEGER, num INTEGER, operation TEXT, enabled INTEGER);
+             CREATE TABLE history_hash (imgid INTEGER, basic_hash BLOB, auto_hash BLOB, current_hash BLOB);",
+        )
+        .unwrap();
+        for (at, (folder, hashes, ops)) in rows.iter().enumerate() {
+            let id = at as i64 + 1;
+            conn.execute(
+                "INSERT INTO film_rolls VALUES (?1, ?2)",
+                rusqlite::params![id, folder],
+            )
+            .unwrap();
+            conn.execute("INSERT INTO images VALUES (?1, ?1, 'IMG_1.CR3', 9)", [id])
+                .unwrap();
+            for (num, op) in ops.iter().enumerate() {
+                conn.execute(
+                    "INSERT INTO history VALUES (?1, ?2, ?3, 1)",
+                    rusqlite::params![id, num as i64, op],
+                )
+                .unwrap();
+            }
+            if let Some((basic, current)) = hashes {
+                conn.execute(
+                    "INSERT INTO history_hash VALUES (?1, ?2, NULL, ?3)",
+                    rusqlite::params![id, basic, current],
+                )
+                .unwrap();
+            }
+        }
+        drop(conn);
+        db
+    }
+
+    #[test]
+    fn the_library_is_matched_by_folder_not_name_alone() {
+        let shot = Shot::new("lib-folders");
+        let mine = shot.folder.to_string_lossy().into_owned();
+        let other_dir = shot.folder.join("elsewhere");
+        fs::create_dir_all(&other_dir).unwrap();
+        let other = other_dir.to_string_lossy().into_owned();
+        // The same file name edited in another folder, untouched here:
+        // this photo is not in the library at all.
+        let db = library_with(&shot, "a.db", &[(&other, None, &["exposure"])]);
+        assert_eq!(edited(&shot.image, Some(&db)), Edited::No);
+        // Both folders in the library: the verdict is this folder's.
+        let db = library_with(
+            &shot,
+            "b.db",
+            &[
+                (&other, None, &["exposure"]),
+                (&mine, None, &["rawprepare"]),
+            ],
+        );
+        assert_eq!(edited(&shot.image, Some(&db)), Edited::No);
+        let db = library_with(
+            &shot,
+            "c.db",
+            &[
+                (&other, None, &["rawprepare"]),
+                (&mine, None, &["exposure"]),
+            ],
+        );
+        assert_eq!(edited(&shot.image, Some(&db)), Edited::Yes);
+        // Versions of this photo in this folder: edited if any is.
+        let db = library_with(
+            &shot,
+            "d.db",
+            &[(&mine, None, &["rawprepare"]), (&mine, None, &["exposure"])],
+        );
+        assert_eq!(edited(&shot.image, Some(&db)), Edited::Yes);
+        // The folder as Windows writes it: backslashes, other case, a
+        // trailing separator, non-ASCII elsewhere in the path.
+        let windows = format!("{}\\", mine.replace('/', "\\")).to_uppercase();
+        let db = library_with(&shot, "e.db", &[(&windows, None, &["exposure"])]);
+        assert_eq!(edited(&shot.image, Some(&db)), Edited::Yes);
+        // The same folder under another drive letter cannot be told apart
+        // from this photo there.
+        let alien = format!("Z:{}\\", mine.replace('\\', "#"));
+        let alias = alien.replace('#', "/");
+        let db = library_with(&shot, "f.db", &[(&alias, None, &["rawprepare"])]);
+        assert_eq!(edited(&shot.image, Some(&db)), Edited::Unknown);
+    }
+
+    #[test]
+    fn edited_asks_both_sidecar_and_library() {
+        let shot = Shot::new("both");
+        let mine = shot.folder.to_string_lossy().into_owned();
+        let untouched = sidecar_with(
+            &li(0, "exposure", 0, "", false),
+            1,
+            "darktable:history_basic_hash=\"aabb\" darktable:history_current_hash=\"aabb\"",
+        );
+        shot.put_sidecar(&untouched);
+        let db_yes = library_with(&shot, "yes.db", &[(&mine, None, &["exposure"])]);
+        assert_eq!(
+            edited(&shot.image, Some(&db_yes)),
+            Edited::Yes,
+            "the library is newer than the sidecar"
+        );
+        let db_no = library_with(&shot, "no.db", &[(&mine, None, &["rawprepare"])]);
+        assert_eq!(edited(&shot.image, Some(&db_no)), Edited::No);
+        assert_eq!(
+            edited(&shot.image, Some(&shot.folder.join("gone.db"))),
+            Edited::No,
+            "a missing library file is no library"
+        );
+        // Sidecar edited, library untouched: still Yes.
+        let edited_sidecar = sidecar_with(&li(0, "exposure", 0, "", false), 1, "");
+        shot.put_sidecar(&edited_sidecar);
+        assert_eq!(edited(&shot.image, Some(&db_no)), Edited::Yes);
+        // Sidecar unreadable, library untouched: Unknown, never No.
+        shot.put_sidecar("not xml");
+        assert_eq!(edited(&shot.image, Some(&db_no)), Edited::Unknown);
+        assert_eq!(edited(&shot.image, None), Edited::Unknown);
     }
 
     #[test]
@@ -2238,6 +2880,238 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("café ☃"), "{text}");
+    }
+
+    #[test]
+    fn put_new_never_overwrites_what_appeared() {
+        let shot = Shot::new("put-new");
+        let path = shot.folder.join("IMG_1.CR3.xmp");
+        assert_eq!(put_new(&path, b"first"), Ok(true));
+        assert_eq!(fs::read(&path).unwrap(), b"first");
+        // One that appeared meanwhile stands, and the temp file is gone.
+        assert_eq!(put_new(&path, b"second"), Ok(false));
+        assert_eq!(fs::read(&path).unwrap(), b"first");
+        let leftovers: Vec<String> = fs::read_dir(&shot.folder)
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.contains("conrod-tmp"))
+            .collect();
+        assert!(leftovers.is_empty(), "{leftovers:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_new_sidecar_leaves_nothing_behind() {
+        let shot = Shot::new("put-new-fail");
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&shot.folder, fs::Permissions::from_mode(0o555)).unwrap();
+        let result = apply_style(&shot.image, &style(vec![item("exposure")]));
+        fs::set_permissions(&shot.folder, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(result.is_err(), "{result:?}");
+        assert!(!shot.sidecar().exists(), "no half-written sidecar");
+        let names: Vec<String> = fs::read_dir(&shot.folder)
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, vec!["IMG_1.CR3".to_string()], "{names:?}");
+    }
+
+    fn marks(rating: Option<&str>, label: Option<&str>, keywords: &[&str]) -> Marks {
+        Marks {
+            rating: rating.map(str::to_string),
+            label: label.map(str::to_string),
+            keywords: keywords.iter().map(|word| word.to_string()).collect(),
+            paths: Vec::new(),
+        }
+    }
+
+    /// A darktable sidecar holding just the given marks.
+    fn marks_sidecar(rating: Option<&str>, label: Option<i64>, keywords: &[&str]) -> String {
+        let rating_attr = rating.map_or(String::new(), |r| format!(" xmp:Rating=\"{r}\""));
+        let label_el = label.map_or(String::new(), |n| {
+            format!(
+                "<darktable:colorlabels><rdf:Seq><rdf:li>{n}</rdf:li></rdf:Seq></darktable:colorlabels>"
+            )
+        });
+        let keywords_el = if keywords.is_empty() {
+            String::new()
+        } else {
+            let items: String = keywords
+                .iter()
+                .map(|word| format!("<rdf:li>{word}</rdf:li>"))
+                .collect();
+            format!("<dc:subject><rdf:Bag>{items}</rdf:Bag></dc:subject>")
+        };
+        format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\
+             <x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\
+             <rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\
+             <rdf:Description rdf:about=\"\" xmlns:darktable=\"http://darktable.sf.net/\" \
+             xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" \
+             darktable:xmp_version=\"5\" \
+             darktable:history_end=\"1\"{rating_attr}>{label_el}{keywords_el}\
+             <darktable:history><rdf:Seq>{}</rdf:Seq></darktable:history>\
+             </rdf:Description></rdf:RDF></x:xmpmeta>",
+            li(0, "exposure", 0, "", false)
+        )
+    }
+
+    #[test]
+    fn carry_marks_only_touches_a_darktable_sidecar() {
+        let shot = Shot::new("carry-absent");
+        assert_eq!(
+            carry_marks(&shot.image, &marks(Some("4"), None, &[]), None),
+            Ok(Carried::Absent)
+        );
+        assert!(!shot.sidecar().exists());
+        // A foreign file where darktable's sidecar would sit is not ours
+        // to write into.
+        let foreign = "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"/>";
+        shot.put_sidecar(foreign);
+        assert_eq!(
+            carry_marks(&shot.image, &marks(Some("4"), None, &[]), None),
+            Ok(Carried::Absent)
+        );
+        assert_eq!(shot.sidecar_text(), foreign);
+    }
+
+    #[test]
+    fn carry_marks_writes_then_recognises_its_own() {
+        let shot = Shot::new("carry-write");
+        shot.put_sidecar(&marks_sidecar(None, None, &[]));
+        let want = marks(Some("4"), Some("Green"), &["Ford"]);
+        assert_eq!(
+            carry_marks(&shot.image, &want, None),
+            Ok(Carried::Written(want.clone()))
+        );
+        let text = shot.sidecar_text();
+        assert!(text.contains("xmp:Rating=\"4\""), "{text}");
+        assert!(text.contains("<rdf:li>2</rdf:li>"), "Green is 2: {text}");
+        assert!(text.contains("<rdf:li>Ford</rdf:li>"), "{text}");
+        assert!(
+            text.contains("darktable:operation=\"exposure\""),
+            "history stands: {text}"
+        );
+        // The same again, told what was carried last time: nothing to do.
+        assert_eq!(
+            carry_marks(&shot.image, &want, Some(&want)),
+            Ok(Carried::Kept)
+        );
+        // Conrod's stars move on, and the sidecar follows its own.
+        let moved = marks(Some("5"), Some("Green"), &["Ford"]);
+        assert_eq!(
+            carry_marks(&shot.image, &moved, Some(&want)),
+            Ok(Carried::Written(moved.clone()))
+        );
+        assert!(shot.sidecar_text().contains("xmp:Rating=\"5\""));
+        // And back off again: a cleared rating is removed, not emptied.
+        let cleared = marks(None, Some("Green"), &["Ford"]);
+        assert_eq!(
+            carry_marks(&shot.image, &cleared, Some(&moved)),
+            Ok(Carried::Written(cleared.clone()))
+        );
+        assert!(
+            !shot.sidecar_text().contains("xmp:Rating"),
+            "{}",
+            shot.sidecar_text()
+        );
+    }
+
+    #[test]
+    fn carry_marks_keeps_the_photographers_word_in_darktable() {
+        let shot = Shot::new("carry-keep");
+        // Three stars in darktable, set by hand there after Conrod carried
+        // its four: Conrod's five do not overwrite them, but its new
+        // keyword still lands.
+        shot.put_sidecar(&marks_sidecar(Some("3"), None, &["Ford"]));
+        let was = marks(Some("4"), None, &["Ford"]);
+        let want = marks(Some("5"), None, &["Ford", "Bathurst"]);
+        let snapshot = marks(Some("4"), None, &["Ford", "Bathurst"]);
+        assert_eq!(
+            carry_marks(&shot.image, &want, Some(&was)),
+            Ok(Carried::Written(snapshot))
+        );
+        let text = shot.sidecar_text();
+        assert!(text.contains("xmp:Rating=\"3\""), "{text}");
+        assert!(text.contains("<rdf:li>Bathurst</rdf:li>"), "{text}");
+        // Never carried before, and darktable already has a rating: it
+        // stands, and nothing is written.
+        let shot = Shot::new("carry-keep-first");
+        shot.put_sidecar(&marks_sidecar(Some("3"), None, &[]));
+        assert_eq!(
+            carry_marks(&shot.image, &marks(Some("5"), None, &[]), None),
+            Ok(Carried::Kept)
+        );
+        assert!(shot.sidecar_text().contains("xmp:Rating=\"3\""));
+    }
+
+    #[test]
+    fn carry_marks_keeps_keywords_conrod_did_not_write() {
+        let shot = Shot::new("carry-keywords");
+        shot.put_sidecar(&marks_sidecar(None, None, &["foreign", "old"]));
+        let was = marks(None, None, &["old"]);
+        let want = marks(None, None, &["new"]);
+        assert_eq!(
+            carry_marks(&shot.image, &want, Some(&was)),
+            Ok(Carried::Written(want.clone()))
+        );
+        let packet = crate::xmp::read(&shot.sidecar_text()).unwrap();
+        assert_eq!(
+            packet.keywords,
+            Some(vec!["foreign".to_string(), "new".to_string()])
+        );
+    }
+
+    #[test]
+    fn carry_marks_labels_as_colours_or_words() {
+        let shot = Shot::new("carry-labels");
+        shot.put_sidecar(&marks_sidecar(None, None, &[]));
+        let word = marks(None, Some("Our Club Colour"), &[]);
+        assert_eq!(
+            carry_marks(&shot.image, &word, None),
+            Ok(Carried::Written(word.clone()))
+        );
+        let text = shot.sidecar_text();
+        assert!(text.contains("xmp:Label=\"Our Club Colour\""), "{text}");
+        assert!(!text.contains("colorlabels"), "{text}");
+        let blue = marks(None, Some("Blue"), &[]);
+        assert_eq!(
+            carry_marks(&shot.image, &blue, Some(&word)),
+            Ok(Carried::Written(blue))
+        );
+        let text = shot.sidecar_text();
+        assert!(text.contains("<darktable:colorlabels>"), "{text}");
+        assert!(text.contains("<rdf:li>3</rdf:li>"), "Blue is 3: {text}");
+        assert!(!text.contains("xmp:Label"), "{text}");
+    }
+
+    #[test]
+    fn carry_marks_refuses_a_broken_sidecar_untouched() {
+        let shot = Shot::new("carry-corrupt");
+        let broken = marks_sidecar(Some("1"), None, &[]);
+        let broken = format!("{broken}<oops");
+        shot.put_sidecar(&broken);
+        assert!(carry_marks(&shot.image, &marks(Some("4"), None, &[]), None).is_err());
+        assert_eq!(shot.sidecar_text(), broken);
+    }
+
+    #[test]
+    fn carry_marks_goes_back_as_utf16() {
+        let shot = Shot::new("carry-utf16");
+        let text = marks_sidecar(None, None, &[]);
+        let mut bytes = vec![0xFF, 0xFE];
+        bytes.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
+        fs::write(shot.sidecar(), &bytes).unwrap();
+        assert_eq!(
+            carry_marks(&shot.image, &marks(Some("4"), None, &[]), None),
+            Ok(Carried::Written(marks(Some("4"), None, &[])))
+        );
+        let raw = fs::read(shot.sidecar()).unwrap();
+        assert_eq!(&raw[..2], &[0xFF, 0xFE]);
+        let (back, _) = Encoding::decode(&raw).unwrap();
+        assert!(back.contains("xmp:Rating=\"4\""), "{back}");
     }
 
     #[test]
