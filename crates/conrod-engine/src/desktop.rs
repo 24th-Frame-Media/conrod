@@ -98,6 +98,48 @@ fn scan_identifies(cfg: &Settings) -> bool {
 /// `native_scan_stage` in the album's `settings_json`.
 const RESUME_STAGE: &str = "native_resume_stage";
 
+/// The album setting that records a read-only scan (`readOnly: true`, or
+/// `autoApply: false`) for as long as its run is unfinished. A resume, a
+/// queued scan after a restart and a watched-folder batch carry no
+/// readOnly of their own, so without this they would write into the
+/// photographer's files. Cleared when the run finishes; an explicit
+/// Export writes regardless.
+const READ_ONLY_RUN: &str = "native_read_only_run";
+
+/// Whether the album's stored settings keep an unfinished run read-only.
+fn stored_read_only_run(settings: &Map<String, Value>) -> bool {
+    settings
+        .get(READ_ONLY_RUN)
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
+/// Record whether this album's unfinished run is read-only, next to
+/// whatever else its `settings_json` carries.
+fn write_read_only_run(conn: &Connection, job: i64, read_only: bool) -> Result<()> {
+    let stored: String = conn
+        .query_row("SELECT settings_json FROM jobs WHERE id=?", [job], |r| {
+            r.get(0)
+        })
+        .map_err(err)?;
+    let mut map: Map<String, Value> = serde_json::from_str(&stored).unwrap_or_default();
+    if stored_read_only_run(&map) == read_only {
+        return Ok(());
+    }
+    if read_only {
+        map.insert(READ_ONLY_RUN.into(), json!(true));
+    } else {
+        map.remove(READ_ONLY_RUN);
+    }
+    let saved = serde_json::to_string(&map).map_err(err)?;
+    conn.execute(
+        "UPDATE jobs SET settings_json=? WHERE id=?",
+        params![saved, job],
+    )
+    .map_err(err)?;
+    Ok(())
+}
+
 /// How far an album's pipeline got. Ordered: every stage before it is done.
 ///
 /// A crash or Stop leaves the album in one of these; a resume starts at the
@@ -889,6 +931,17 @@ impl Desktop {
         }
     }
 
+    /// Record whether this album's unfinished run is read-only, so a stop,
+    /// a restart, the queue and the watcher all resume it the same way.
+    /// Best effort like `note_resume_stage`: this run's own read-only
+    /// choice still applies in memory even if the record fails.
+    fn note_read_only_run(&self, job: i64, read_only: bool) {
+        if let Err(e) = write_read_only_run(&lock(&self.db), job, read_only) {
+            self.hub
+                .note(format!("Could not record the read-only run: {e}"));
+        }
+    }
+
     /// The scan in progress (or the one that just ended), if any.
     pub fn progress(&self) -> Option<Arc<crate::progress::Progress>> {
         lock(&self.progress).clone()
@@ -1246,6 +1299,8 @@ impl Desktop {
     }
 
     pub(crate) fn resume_album(self: &Arc<Self>, job: i64) -> Result<()> {
+        // No readOnly or autoApply of its own: start_scan inherits the
+        // promise stored with the unfinished run, if there is one.
         let stored = crate::operations::settings(self, job)?;
         let stage = stored
             .extra
@@ -2238,9 +2293,15 @@ impl Desktop {
             // This run writes nothing into the source files: an explicit
             // read-only run, or the import sheet unticked (which an album
             // that already exists must honour for this run too, not only at
-            // creation). Run-local: the album's stored choice is untouched,
-            // so a later explicit Export still writes.
-            let suppress_auto_apply = a.read_only == Some(true) || a.auto_apply == Some(false);
+            // creation). The album's stored `auto_apply` choice is
+            // untouched, so a later explicit Export still writes. A run
+            // that says nothing either way (a resume, the queue, the
+            // watcher) inherits the read-only promise stored with the
+            // unfinished run; only an explicit writable answer lifts it.
+            let suppress_requested = a.read_only == Some(true) || a.auto_apply == Some(false);
+            let writable_requested = !suppress_requested
+                && (a.read_only == Some(false) || a.auto_apply == Some(true));
+            let suppress_auto_apply = suppress_requested;
             // How far this run's tail goes, which stage it reads at, and what the
             // import found. A resume keeps the album's own stage; a folder that is
             // already an album only gains the frames it does not have yet.
@@ -2255,6 +2316,8 @@ impl Desktop {
                     .ok_or("No such album")?;
                 let map = serde_json::from_str::<Map<String, Value>>(&stored).unwrap_or_default();
                 settings = settings.apply(&map);
+                let suppress_auto_apply = suppress_requested
+                    || (!writable_requested && stored_read_only_run(&map));
                 let paths = unfinished_paths(&db, job)?;
                 // Frames left to read start the pipeline at the scan again; with
                 // none, continue at the stage the album stopped in.
@@ -2338,10 +2401,22 @@ impl Desktop {
                     }
                     // The newest session starts after everything the album
                     // already holds: record that edge with the frames that
-                    // cross it, in the same transaction.
+                    // cross it, in the same transaction. The read-only
+                    // promise rides in that transaction too: this run's
+                    // answer, or the unfinished run's stored one.
+                    let prior_stored: String =
+                        tx.query_row("SELECT settings_json FROM jobs WHERE id=?", [job], |r| {
+                            r.get(0)
+                        })
+                        .map_err(err)?;
+                    let prior_map: Map<String, Value> =
+                        serde_json::from_str(&prior_stored).unwrap_or_default();
+                    let suppress_auto_apply = suppress_requested
+                        || (!writable_requested && stored_read_only_run(&prior_map));
                     let prior_max = max_image_id(&tx, job)?;
                     conrod_store::add_images(&tx, job, &plan.fresh).map_err(err)?;
                     set_newest_boundary(&tx, job, prior_max)?;
+                    write_read_only_run(&tx, job, suppress_auto_apply)?;
                     let stored: String = tx
                         .query_row("SELECT settings_json FROM jobs WHERE id=?", [job], |r| {
                             r.get(0)
@@ -2509,6 +2584,9 @@ impl Desktop {
                     if let Some(map) = stored.as_object_mut() {
                         conrod_core::settings::follow_global_vlm(map);
                         map.insert("native_scan_stage".into(), json!(stage_word));
+                        if suppress_auto_apply {
+                            map.insert(READ_ONLY_RUN.into(), json!(true));
+                        }
                     }
                     let job = conrod_store::create_job(&tx, &root, a.label.as_deref(), &stored)
                         .map_err(err)?;
@@ -2604,6 +2682,9 @@ impl Desktop {
                 task.fail(e.clone());
                 return Err(e);
             }
+            // An index-only run is finished at once, write pass and all:
+            // any read-only promise from an earlier unfinished run ends.
+            self.note_read_only_run(job, false);
             task.finish();
             return Ok(with_skipped(
                 json!({"jobId": job, "duplicates": duplicates, "added": added, "existing": existing, "scanning": false}),
@@ -2651,7 +2732,10 @@ impl Desktop {
             }
             // One scan at a time: the album is already made (its rows, its
             // settings), so it waits its turn and starts when this one ends.
+            // Its read-only promise is stored now, so the queued start (in
+            // this process or after a restart) keeps it.
             drop(active);
+            self.note_read_only_run(job, suppress_auto_apply);
             task.finish();
             let position = self.enqueue(job)?;
             return Ok(with_skipped(json!({
@@ -2676,6 +2760,7 @@ impl Desktop {
         if from == Tail::Scan {
             self.note_resume_stage(job, Tail::Scan);
         }
+        self.note_read_only_run(job, suppress_auto_apply);
         task.finish();
         let desktop = self.clone();
         let eligibility = self.clone();
@@ -3028,6 +3113,12 @@ impl Desktop {
                 .execute("UPDATE jobs SET status=? WHERE id=?", params![outcome, job])
             {
                 desktop.hub.start("Saving scan status", 0).fail(err(e));
+            }
+            if outcome == "done" {
+                // This run finished, so its read-only promise ends with it.
+                // The captured `auto_apply` above already decided this run,
+                // and a stopped or failed run keeps the flag for its resume.
+                desktop.note_read_only_run(job, false);
             }
             desktop.recount_found(job);
             if let Some(progress) = desktop.run_progress(job) {
@@ -5987,6 +6078,147 @@ mod tests {
         );
         drop(after);
         std::fs::remove_dir_all(&after_root).unwrap();
+    }
+
+    /// A read-only scan that never finished keeps its read-only promise
+    /// across a restart: the flag is stored with the unfinished run, a
+    /// resumed scan (which carries no readOnly of its own) writes nothing
+    /// beside the sources, and an explicit Export still writes. The scan
+    /// is held in the queue so the unfinished state is deterministic, then
+    /// the library is reopened, which is the restart that used to lose it.
+    #[test]
+    fn a_stopped_read_only_scan_stays_read_only_after_reopen_and_resume() {
+        struct AutoApplyOn;
+        impl AutoApplyOn {
+            fn new() -> (AutoApplyOn, std::sync::MutexGuard<'static, ()>) {
+                let guard = lock(&crate::HOME_LOCK);
+                crate::metadata::set_auto_apply_enabled(true);
+                (AutoApplyOn, guard)
+            }
+        }
+        impl Drop for AutoApplyOn {
+            fn drop(&mut self) {
+                crate::metadata::set_auto_apply_enabled(false);
+            }
+        }
+        let (_on, _lock) = AutoApplyOn::new();
+
+        let root = std::env::temp_dir().join(format!(
+            "conrod-readonly-resume-{}-{}",
+            std::process::id(),
+            now()
+        ));
+        let photos = root.join("photos");
+        std::fs::create_dir_all(&photos).unwrap();
+        let source = photos.join("card.CR3");
+        std::fs::write(&source, b"camera-bytes").unwrap();
+        let bytes_before = std::fs::read(&source).unwrap();
+        let mtime_before = std::fs::metadata(&source).unwrap().modified().unwrap();
+        let read_only_flag = |desktop: &Desktop, job: i64| -> Option<bool> {
+            let db = lock(&desktop.db);
+            let stored: String = db
+                .query_row("SELECT settings_json FROM jobs WHERE id=?", [job], |r| {
+                    r.get(0)
+                })
+                .unwrap();
+            let map: Map<String, Value> = serde_json::from_str(&stored).unwrap();
+            map.get("native_read_only_run").and_then(Value::as_bool)
+        };
+
+        let job = {
+            let desktop = Desktop::open(root.clone()).unwrap();
+            let job = {
+                let db = lock(&desktop.db);
+                let job = conrod_store::create_job(
+                    &db,
+                    &photos,
+                    Some("Test"),
+                    &json!(Settings::default()),
+                )
+                .unwrap();
+                db.execute(
+                    "INSERT INTO images(job_id,path,status,width,height,rating) VALUES(?,?,'done',6000,4000,0.9)",
+                    params![job, source.to_string_lossy()],
+                )
+                .unwrap();
+                job
+            };
+            // Hold the one scan slot, so this scan waits in line unfinished.
+            let held = Arc::new(Scan::held());
+            *lock(&desktop.active) = Some((0, held.clone()));
+            let reply = desktop
+                .dispatch("scan", json!({"jobId": job, "readOnly": true}))
+                .unwrap();
+            assert_eq!(reply["queued"], true, "the read-only scan is queued: {reply}");
+            assert_eq!(
+                read_only_flag(&desktop, job),
+                Some(true),
+                "the read-only promise is stored with the unfinished run"
+            );
+            held.release();
+            job
+        };
+
+        // Reopen, as after an app restart: the queued album is stopped and
+        // resumable, and a resume carries no readOnly of its own.
+        let desktop = Desktop::open(root.clone()).unwrap();
+        let status: String = {
+            let db = lock(&desktop.db);
+            db.query_row("SELECT status FROM jobs WHERE id=?", [job], |r| {
+                r.get(0)
+            })
+            .unwrap()
+        };
+        assert_eq!(status, "stopped", "the queued album reconciles to stopped");
+        desktop.resume_album(job).unwrap();
+        for _ in 0..1200 {
+            let status: String = {
+                let db = lock(&desktop.db);
+                db.query_row("SELECT status FROM jobs WHERE id=?", [job], |r| {
+                    r.get(0)
+                })
+                .unwrap()
+            };
+            if !desktop.scanning() && status != "scanning" && status != "queued" {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        assert_eq!(
+            std::fs::read(&source).unwrap(),
+            bytes_before,
+            "the resumed read-only scan left the source bytes alone"
+        );
+        assert_eq!(
+            std::fs::metadata(&source).unwrap().modified().unwrap(),
+            mtime_before,
+            "the resumed read-only scan left the source mtime alone"
+        );
+        assert!(
+            !photos.join("card.xmp").exists(),
+            "no sidecar was written by the resumed scan"
+        );
+        assert_eq!(
+            read_only_flag(&desktop, job),
+            None,
+            "the flag clears when the run finishes"
+        );
+
+        // An explicit Export still writes, because the photographer asked.
+        desktop.dispatch("write", json!({"jobId": job})).unwrap();
+        for _ in 0..1200 {
+            if lock(&desktop.operations).is_empty() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        assert!(
+            photos.join("card.xmp").exists(),
+            "an explicit write after a read-only run still writes"
+        );
+        drop(desktop);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
