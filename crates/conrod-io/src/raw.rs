@@ -1300,12 +1300,15 @@ fn read_exact_or_eof<R: Read>(src: &mut R, buf: &mut [u8]) -> Result<bool> {
 /// segments not wanted are skipped by seeking, never allocated; a wanted
 /// body is at most one segment (under 64 KB by its length field), and
 /// EOF or a truncated segment simply ends the walk.
-fn jpeg_segments<R: BufRead + Seek>(src: &mut R, want_xmp: bool) -> Result<(Vec<u8>, Option<i64>)> {
-    let (mut tiff, mut xmp_rating) = (Vec::new(), None);
+fn jpeg_segments<R: BufRead + Seek>(
+    src: &mut R,
+    want_xmp: bool,
+) -> Result<(Vec<u8>, Option<i64>, Option<Vec<u8>>)> {
+    let (mut tiff, mut xmp_rating, mut xmp_packet) = (Vec::new(), None, None);
     let (mut exif_found, mut xmp_found) = (false, false);
     let mut soi = [0u8; 2];
     if !read_exact_or_eof(src, &mut soi)? || soi != [0xFF, 0xD8] {
-        return Ok((tiff, xmp_rating));
+        return Ok((tiff, xmp_rating, xmp_packet));
     }
     'segments: loop {
         let mut byte = [0u8; 1];
@@ -1345,6 +1348,7 @@ fn jpeg_segments<R: BufRead + Seek>(src: &mut R, want_xmp: bool) -> Result<(Vec<
                 tiff = body[6..].to_vec();
             } else if want_xmp && !xmp_found && body.starts_with(XMP_JPEG_HEADER) {
                 xmp_found = true;
+                xmp_packet = Some(body[XMP_JPEG_HEADER.len()..].to_vec());
                 xmp_rating = xmp_packet_rating(&body[XMP_JPEG_HEADER.len()..]);
             }
             if exif_found && (!want_xmp || xmp_found) {
@@ -1356,15 +1360,35 @@ fn jpeg_segments<R: BufRead + Seek>(src: &mut R, want_xmp: bool) -> Result<(Vec<
                 .map_err(|e| e.to_string())?;
         }
     }
-    Ok((tiff, xmp_rating))
+    Ok((tiff, xmp_rating, xmp_packet))
 }
 
 /// The TIFF inside a JPEG's APP1 "Exif" segment, from bytes in memory. Its
 /// XMP packet is not parsed: no caller on this path asks for a rating.
 fn jpeg_exif(jpeg: &[u8]) -> Vec<u8> {
     jpeg_segments(&mut Cursor::new(jpeg), false)
-        .map(|(tiff, _)| tiff)
+        .map(|(tiff, _, _)| tiff)
         .unwrap_or_default()
+}
+
+/// A JPEG's embedded XMP packet as text, when it has one: the packet in its
+/// standard APP1 segment, UTF-8 or BOM-marked UTF-16 as it stands there.
+/// `darktable` needs the whole packet (not only its star) to carry a JPEG's
+/// rating, colour label and keywords into a sidecar of its own.
+pub(crate) fn embedded_xmp_text(path: &Path) -> Option<String> {
+    if Kind::of(path).ok()? != Kind::Jpeg {
+        return None;
+    }
+    let mut file = File::open(path).ok()?;
+    let packet = jpeg_segments(&mut BufReader::new(&mut file), true)
+        .ok()?
+        .2?;
+    let text = xmp_text(&packet)?;
+    let text = text
+        .trim_start_matches('\u{feff}')
+        .trim_start()
+        .trim_end_matches(|c: char| c == '\0' || c.is_whitespace());
+    Some(text.to_string())
 }
 
 /// `xmp:Rating` of an XMP packet's bytes, when it is a star.
@@ -1388,7 +1412,7 @@ fn xmp_packet_rating(packet: &[u8]) -> Option<i64> {
 /// pieces in a [`Head`]. A segment past the first 64 KB, or straddling it,
 /// is found as surely as one at the start.
 fn jpeg_head<R: BufRead + Seek>(src: &mut R, want_xmp: bool) -> Result<Head> {
-    let (tiff, xmp_rating) = jpeg_segments(src, want_xmp)?;
+    let (tiff, xmp_rating, _) = jpeg_segments(src, want_xmp)?;
     Ok(Head {
         kind: Kind::Jpeg,
         tiff,
@@ -1933,7 +1957,7 @@ mod exposure_tests {
         for bytes in [vec![0xFF], vec![0xFF, 0xD8, 0xFF, 0xE1, 0, 10, b'E']] {
             assert_eq!(
                 jpeg_segments(&mut Cursor::new(bytes), true).unwrap(),
-                (Vec::new(), None)
+                (Vec::new(), None, None)
             );
         }
     }
