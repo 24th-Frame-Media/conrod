@@ -107,7 +107,7 @@ pub struct Overwrite {
 /// Why a package must go to `failed\`: the same wording the plugin uses.
 pub fn validate(value: &Value, direction: &str) -> Result<()> {
     let Some(object) = value.as_object() else {
-        return Err("the package is not a JSON object".into());
+        return Err("What Lightroom sent is not a JSON object".into());
     };
     if object.get("format").and_then(Value::as_str) != Some(FORMAT) {
         return Err(format!(
@@ -123,11 +123,13 @@ pub fn validate(value: &Value, direction: &str) -> Result<()> {
     };
     if version > VERSION {
         return Err(format!(
-            "package version {version} is newer than conrod supports ({VERSION})"
+            "Version {version} of what Lightroom sent is newer than Conrod supports ({VERSION})"
         ));
     }
     if version < 1 {
-        return Err(format!("package version {version} is not supported"));
+        return Err(format!(
+            "Version {version} of what Lightroom sent is not supported"
+        ));
     }
     if object.get("direction").and_then(Value::as_str) != Some(direction) {
         return Err(format!(
@@ -565,7 +567,7 @@ pub fn pending(d: &Desktop, dir: Option<&str>) -> Result<Value> {
         "out" => "out",
         other => {
             return Err(format!(
-                "lightroom_pending: unknown folder {other:?} (expected \"in\" or \"out\")"
+                "Conrod could not read what Lightroom sent. It does not know a folder called {other:?}."
             ))
         }
     };
@@ -605,11 +607,13 @@ struct Counts {
 }
 
 fn read_package(path: &Path) -> Result<Envelope> {
-    let text =
-        fs::read_to_string(path).map_err(|e| format!("cannot read {} ({e})", path.display()))?;
-    let value: Value = serde_json::from_str(&text).map_err(|e| format!("not JSON ({e})"))?;
+    let text = fs::read_to_string(path)
+        .map_err(|e| format!("Conrod could not read {} ({e})", path.display()))?;
+    let value: Value = serde_json::from_str(&text)
+        .map_err(|e| format!("What Lightroom sent is not JSON ({e})"))?;
     validate(&value, TO_CONROD)?;
-    serde_json::from_value(value).map_err(|e| format!("unexpected package shape ({e})"))
+    serde_json::from_value(value)
+        .map_err(|e| format!("What Lightroom sent has an unexpected shape ({e})"))
 }
 
 fn valid_rating(rating: i64) -> bool {
@@ -850,7 +854,7 @@ fn open_catalog(path: &Path) -> Result<Connection> {
         })
         .map_err(|e| {
             format!(
-                "lightroom_import: cannot open {} read-only ({e})",
+                "Conrod could not open the catalog at {} to read it ({e})",
                 path.display()
             )
         })
@@ -905,7 +909,7 @@ fn catalog_entries(conn: &Connection, names: &HashSet<String>) -> Result<Vec<Cat
         );
         let mut statement = conn
             .prepare(&sql)
-            .map_err(|e| format!("lightroom_import: this catalog cannot be read ({e})"))?;
+            .map_err(|e| format!("Conrod could not read the catalog ({e})"))?;
         let mut found = statement
             .query_map(
                 rusqlite::params_from_iter(chunk.iter().map(|name| name.as_str())),
@@ -940,10 +944,9 @@ fn catalog_entries(conn: &Connection, names: &HashSet<String>) -> Result<Vec<Cat
                     })
                 },
             )
-            .map_err(|e| format!("lightroom_import: this catalog cannot be read ({e})"))?;
+            .map_err(|e| format!("Conrod could not read the catalog ({e})"))?;
         for entry in found.by_ref() {
-            let entry = entry
-                .map_err(|e| format!("lightroom_import: this catalog cannot be read ({e})"))?;
+            let entry = entry.map_err(|e| format!("Conrod could not read the catalog ({e})"))?;
             if seen.insert(entry.path.clone()) {
                 entries.push(entry);
             }
@@ -975,10 +978,7 @@ fn colour_label(text: &str) -> Option<String> {
 
 fn import_catalog(d: &Desktop, job: i64, path: &Path, counts: &mut Counts) -> Result<()> {
     if !path.is_file() {
-        return Err(format!(
-            "lightroom_import: no catalog at {}",
-            path.display()
-        ));
+        return Err(format!("There is no catalog at {}.", path.display()));
     }
     let catalog = open_catalog(path)?;
     let frames = album_frames(d, job)?;
@@ -1663,6 +1663,96 @@ mod tests {
         assert_eq!(done.len(), 1);
         assert!(done[0].starts_with("bathurst-1000-1."));
         assert!(done[0].ends_with(".done"));
+    }
+
+    /// "Send my stars and flags to Conrod" as the plug-in writes it today:
+    /// `Requests.marks` is envelope version 1 with no kind, producer
+    /// `conrod-bridge` 2.0.0, album label and root, and photos carrying only
+    /// path, rating, pick and label (JSON null where Lightroom has none),
+    /// in a file named `flags-<label>-<time>.json`. It is listed by
+    /// `lightroom_pending` and read by `lightroom_import` as catalog flags.
+    #[test]
+    fn send_my_stars_and_flags_arrives_as_the_plug_in_writes_it() {
+        let lib = Lib::new("lightroom-send-marks");
+        let keeper = lib.frame("a.CR3", Some(1));
+        let plain = lib.frame("b.CR3", Some(2));
+        lib.sql("UPDATE images SET picked=1 WHERE id=?", params![keeper]);
+        let marks = json!({
+            "album": {"label": "Bathurst 1000", "root": lib.root.to_string_lossy()},
+            "created_at": iso_from_epoch(now()),
+            "direction": TO_CONROD,
+            "format": FORMAT,
+            "photos": [
+                {"label": "green", "path": lib.root.join("a.CR3").to_string_lossy(), "pick": 1, "rating": 5},
+                {"label": null, "path": lib.root.join("b.CR3").to_string_lossy(), "pick": -1, "rating": null},
+            ],
+            "producer": {"app": "conrod-bridge", "version": "2.0.0"},
+            "version": VERSION,
+        });
+        let path = write_package_json(&lib, "flags-Bathurst-1000-1763600000", marks);
+
+        let pending = lib.run("lightroom_pending", json!({"dir": "in"})).unwrap();
+        let listed = pending["packages"].as_array().unwrap();
+        assert_eq!(listed.len(), 1, "the flags file is listed");
+        assert_eq!(listed[0]["name"], "flags-Bathurst-1000-1763600000");
+        assert_eq!(listed[0]["album"], "Bathurst 1000");
+        assert_eq!(listed[0]["photos"], 2);
+
+        let out = lib
+            .run("lightroom_import", json!({"jobId": lib.job}))
+            .unwrap();
+        assert_eq!(out["matched"], 2);
+        assert_eq!(out["failed"], 0);
+        assert_eq!(out["skipped"], 0);
+        assert_eq!(
+            lib.one::<i64>(
+                "SELECT catalog_rating FROM images WHERE id=?",
+                params![keeper]
+            ),
+            5,
+            "stars land as the catalog rating"
+        );
+        assert_eq!(
+            lib.one::<i64>(
+                "SELECT catalog_pick FROM images WHERE id=?",
+                params![keeper]
+            ),
+            1,
+            "the flag lands as the catalog pick"
+        );
+        assert_eq!(
+            lib.one::<String>(
+                "SELECT catalog_label FROM images WHERE id=?",
+                params![keeper]
+            ),
+            "green",
+            "the colour lands as the catalog label"
+        );
+        assert_eq!(
+            lib.one::<Option<i64>>(
+                "SELECT catalog_rating FROM images WHERE id=?",
+                params![plain]
+            ),
+            None
+        );
+        assert_eq!(
+            lib.one::<i64>("SELECT catalog_pick FROM images WHERE id=?", params![plain]),
+            -1
+        );
+        assert_eq!(
+            lib.one::<Option<String>>(
+                "SELECT catalog_label FROM images WHERE id=?",
+                params![plain]
+            ),
+            None
+        );
+        // Conrod's own marks are untouched: flags from Lightroom are a
+        // second opinion.
+        assert_eq!(
+            lib.one::<i64>("SELECT picked FROM images WHERE id=?", params![keeper]),
+            1
+        );
+        assert!(!path.exists(), "the flags file was read and moved away");
     }
 
     #[test]

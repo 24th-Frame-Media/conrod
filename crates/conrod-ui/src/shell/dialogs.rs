@@ -266,8 +266,8 @@ mod tests {
         let got = answers.clone();
         confirm(
             &app,
-            "Remove the Conrod Bridge",
-            "Remove the Conrod Bridge from Lightroom Classic?",
+            "Remove the album",
+            "Remove the album from this library?",
             "Remove",
             true,
             move |go| got.borrow_mut().push(go),
