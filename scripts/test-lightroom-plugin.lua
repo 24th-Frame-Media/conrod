@@ -642,6 +642,12 @@ local function makeCatalog(photos)
     returnExisting)
     mayYield()
     inBlock()
+    -- Lightroom refuses these names, and says so only when the block ends.
+    if type(name) ~= 'string' or name == '' or name:find('^%s') or name:find('%s$')
+      or name:find('[,;|]') then
+      refuse('Invalid keyword name: ' .. tostring(name))
+      return nil
+    end
     local existing = self._keywords[name]
     if existing then
       if returnExisting then
@@ -3061,6 +3067,51 @@ test('a smart collection called Conrod is not used as our collection set', funct
   runMenu('MenuGetResults.lua', 'Get results, smart collection')
   eq(#catalog._collectionSets, 1, 'our own set was made')
   eq(#catalog._collectionSets[1]._children[1]._added, 1, 'photo in our collection')
+end)
+
+test('a keyword name Lightroom refuses is left out, counted, and the photo keeps its stars', function()
+  local first, second = makePhoto(racePath(1)), makePhoto(racePath(2))
+  local catalog = setup({ first, second }, trackSpecs(), { state = 'done' })
+  writeOut('race.json', resultsPackage({ photos = {
+    { path = racePath(1), rating = 4, pick = 1, keywords = { 'BMW M3', 'Sponsor, Inc', 'a|b', 'x;y' } },
+    { path = racePath(2), rating = 2, keywords = { 'Black' } },
+  } }))
+  modalAnswers = { 'other' }
+  runMenu('MenuGetResults.lua', 'Get results, refused keywords')
+  eq(first._rating, 4, 'stars kept')
+  eq(first._pick, 1, 'flag kept')
+  eq(#first._keywordsAdded, 1, 'only the name Lightroom takes')
+  eq(first._keywordsAdded[1]._name, 'BMW M3', 'its name')
+  eq(second._rating, 2, 'the other photo too')
+  eq(catalog._writeCalls, 1, 'one block, nothing retried')
+  contains('Done. 1 pick, 2 photos with stars, 2 photos with keywords.')
+  contains('3 keywords were left out because Lightroom does not accept their names.')
+  detailsContain('keyword "Sponsor, Inc" left out')
+  check(inDone('race'), 'the results are put away: nothing more can be done')
+end)
+
+test('the summary says before Apply which keywords will be left out', function()
+  setup({ makePhoto(racePath(1)) }, trackSpecs(), { state = 'done' })
+  writeOut('race.json', resultsPackage({ photos = {
+    { path = racePath(1), rating = 3, keywords = { 'Pick|up' } } } }))
+  runMenu('MenuGetResults.lua', 'Get results, refused keyword preview')
+  local text
+  for _, dialog in ipairs(dialogs) do
+    if dialog.kind == 'confirm' then
+      text = dialog.text
+    end
+  end
+  check(text and text:find('1 keyword will be left out because Lightroom does not accept its name.', 1, true), 'said before Apply: ' .. tostring(text))
+end)
+
+test('Write.keywordProblem accepts the real keywords and turns the others down', function()
+  local Write = useModule('Write')
+  for _, name in ipairs({ 'BMW', 'BMW M3', 'Conrod keeper', 'Conrod burst 12', "O'Neil", 'Motorsport', 'No. 7' }) do
+    eq(Write.keywordProblem(name), nil, name)
+  end
+  for _, name in ipairs({ '', ' x', 'x ', 'a,b', 'a;b', 'a|b', 'a\nb' }) do
+    check(Write.keywordProblem(name) ~= nil, 'refused: ' .. name)
+  end
 end)
 
 test('a keyword made in a block Lightroom undid is made again', function()

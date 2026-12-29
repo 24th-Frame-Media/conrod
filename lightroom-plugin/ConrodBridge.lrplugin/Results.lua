@@ -93,7 +93,7 @@ end
 function Results.plan(info, byPath, options)
   local plan = {
     picks = 0, rejects = 0, unflagged = 0, stars = 0, starsRemoved = 0,
-    colours = 0, keywordPhotos = 0, collectionAdds = 0,
+    colours = 0, keywordPhotos = 0, keywordsRefused = 0, collectionAdds = 0,
     kept = 0, others = 0, bad = 0, matched = 0,
     collectionName = collectionName(info.data),
     items = {}, problems = {},
@@ -170,9 +170,24 @@ function Results.plan(info, byPath, options)
         end
 
         if options.keywords and entry.keywords and #entry.keywords > 0 then
-          item.keywords = entry.keywords
-          plan.keywordPhotos = plan.keywordPhotos + 1
-          changes = true
+          -- Names Lightroom would refuse are left out here: the photo keeps
+          -- its stars, flags and colour, and the refusal is counted.
+          local accepted, refused = {}, {}
+          for _, name in ipairs(entry.keywords) do
+            if Write.keywordProblem(name) then
+              refused[#refused + 1] = name
+            else
+              accepted[#accepted + 1] = name
+            end
+          end
+          if #refused > 0 then
+            item.keywordsRefused = refused
+          end
+          if #accepted > 0 then
+            item.keywords = accepted
+            plan.keywordPhotos = plan.keywordPhotos + 1
+            changes = true
+          end
         end
 
         if options.collection and plan.collectionName and entry.pick == 1 then
@@ -186,6 +201,7 @@ function Results.plan(info, byPath, options)
         end
         if changes then
           plan.items[#plan.items + 1] = item
+          plan.keywordsRefused = plan.keywordsRefused + #(item.keywordsRefused or {})
         end
       end
     end
@@ -346,7 +362,7 @@ function Results.apply(catalog, plan, progress)
   end
 
   local done = { picks = 0, rejects = 0, unflagged = 0, stars = 0, starsRemoved = 0,
-    colours = 0, keywordPhotos = 0, collectionAdds = 0 }
+    colours = 0, keywordPhotos = 0, keywordsRefused = 0, collectionAdds = 0 }
   for _, item in ipairs(result.applied) do
     if item.pick == 1 then
       done.picks = done.picks + 1
@@ -365,6 +381,9 @@ function Results.apply(catalog, plan, progress)
     end
     if item.keywords and #item.keywords > 0 then
       done.keywordPhotos = done.keywordPhotos + 1
+    end
+    if item.keywordsRefused then
+      done.keywordsRefused = done.keywordsRefused + #item.keywordsRefused
     end
     if item.collect and not collectionProblem then
       done.collectionAdds = done.collectionAdds + 1

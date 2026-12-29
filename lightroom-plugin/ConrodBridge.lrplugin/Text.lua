@@ -323,6 +323,9 @@ function Text.resultsPreview(plan, options)
   if options.keywords and plan.keywordPhotos > 0 then
     lines[#lines + 1] = string.format('%s will get keywords.', Text.photos(plan.keywordPhotos))
   end
+  if options.keywords and (plan.keywordsRefused or 0) > 0 then
+    lines[#lines + 1] = Text.keywordsLeftOut(plan.keywordsRefused, true)
+  end
   if options.collection and plan.collectionName and plan.collectionAdds > 0 then
     lines[#lines + 1] = string.format('%s will be added to the collection "%s".',
       Text.photos(plan.collectionAdds), plan.collectionName)
@@ -417,6 +420,18 @@ function Text.stoppedByUser(changed, notChanged, button)
   end
   return string.format('Stopped. %s and %s. Press %s again to carry on.',
     Text.changedPhotos(changed), Text.leftPhotos(notChanged), button)
+end
+
+-- Keywords Lightroom does not accept by name. Everything else of the photo
+-- is still brought in.
+function Text.keywordsLeftOut(number, future)
+  local verb = future and 'will be' or 'was'
+  if number == 1 then
+    return string.format('1 keyword %s left out because Lightroom does not accept its name.',
+      verb)
+  end
+  return string.format('%d keywords %s left out because Lightroom does not accept their names.',
+    number, future and 'will be' or 'were')
 end
 
 function Text.refused(number)
