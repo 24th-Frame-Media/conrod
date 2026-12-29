@@ -101,10 +101,10 @@ fn clean_l10n(text: &str) -> String {
 /// a reason, never guessed at.
 pub(crate) fn parse_dtstyle(text: &str) -> std::result::Result<ParsedPreset, String> {
     if !text.contains("<darktable_style") {
-        return Err("This is not a darktable style file".to_string());
+        return Err("This is not a darktable style".to_string());
     }
     if !text.contains("<info>") || !text.contains("<style>") {
-        return Err("This is not a darktable style file".to_string());
+        return Err("This is not a darktable style".to_string());
     }
     let name = element_text(text, "name")
         .map(|name| clean_l10n(&name))

@@ -471,15 +471,25 @@ fn apply_files(
     tally
 }
 
+/// A Conrod-owned private store, removed when the guard drops: on
+/// success at the end of the apply, and on every early return between.
+struct PrivateStore(PathBuf);
+
+impl Drop for PrivateStore {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 /// Convert an `.xmp` or `.lrtemplate` preset into a Conrod-owned private
 /// store and resolve the produced `.gcp`. Returns the resolved preset and
-/// the private store to remove when the apply is done. The user's own
-/// Greycard store is never written.
+/// the private store guard to hold until the apply is done. The user's
+/// own Greycard store is never written.
 fn convert_to_gcp(
     ctx: &ProgramContext,
     binary: &Path,
     preset: &CatalogPreset,
-) -> Result<(ResolvedPreset, PathBuf)> {
+) -> Result<(ResolvedPreset, PrivateStore)> {
     static N: AtomicUsize = AtomicUsize::new(0);
     let unique = format!(
         "{}-{}-{}",
@@ -487,21 +497,21 @@ fn convert_to_gcp(
         (crate::now() * 1000.0) as u64,
         N.fetch_add(1, Ordering::Relaxed)
     );
-    let store = ctx.desktop.root.join("presets-greycard").join(unique);
-    std::fs::create_dir_all(&store)
-        .map_err(|e| format!("cannot create {} ({e})", store.display()))?;
+    let store_path = ctx.desktop.root.join("presets-greycard").join(unique);
+    std::fs::create_dir_all(&store_path)
+        .map_err(|e| format!("cannot create {} ({e})", store_path.display()))?;
+    let store = PrivateStore(store_path);
     let run = run_cli(
         binary,
         &[
             OsString::from("presets"),
             OsString::from("--dir"),
-            store.as_os_str().to_os_string(),
+            store.0.as_os_str().to_os_string(),
             OsString::from("--import"),
             OsString::from(&preset.path),
         ],
     )?;
     if !run.success {
-        let _ = std::fs::remove_dir_all(&store);
         return Err(cli_error(&run));
     }
     // The import line names the produced file: `imported <name> (...) into
@@ -526,13 +536,12 @@ fn convert_to_gcp(
         None => {
             // Fall back to the one `.gcp` the private store now holds.
             let mut found = Vec::new();
-            super::walk_files(&store, &["gcp"], &mut found);
+            super::walk_files(&store.0, &["gcp"], &mut found);
             found.sort();
             found.into_iter().next()
         }
     };
     let Some(produced) = produced else {
-        let _ = std::fs::remove_dir_all(&store);
         return Err("Greycard did not produce a preset file".to_string());
     };
     Ok((
@@ -611,15 +620,18 @@ impl PresetProgram for GreycardProgram {
                 Ok(parsed) if !parsed.detail.is_empty() => parsed.detail.clone(),
                 _ => listed.sections.clone().unwrap_or_default(),
             };
+            let parsed = parsed.ok();
             files.push(PresetFile {
                 name: listed.name,
                 group,
-                uuid: parsed.ok().and_then(|p| p.uuid),
+                uuid: parsed.as_ref().and_then(|p| p.uuid.clone()),
                 format: "gcp",
                 origin: "greycard",
                 path,
                 detail,
                 sha: sha256_hex(&bytes),
+                internal_name: parsed.and_then(|p| p.name),
+                internal_group: None,
             });
         }
         (files, problems)
@@ -636,21 +648,20 @@ impl PresetProgram for GreycardProgram {
         task: &Task,
     ) -> Result<ApplyOutcome> {
         let binary = binary(ctx)?;
-        let (resolved, cleanup) = if preset.format == "gcp" {
+        let mut store_guard: Option<PrivateStore> = None;
+        let resolved = if preset.format == "gcp" {
             let path = PathBuf::from(&preset.path);
             if !path.is_file() {
                 return Err("That preset file does not exist".to_string());
             }
-            (
-                ResolvedPreset {
-                    name: preset.name.clone(),
-                    reference: path_reference(&path),
-                },
-                None,
-            )
+            ResolvedPreset {
+                name: preset.name.clone(),
+                reference: path_reference(&path),
+            }
         } else {
             let (resolved, store) = convert_to_gcp(ctx, &binary, preset)?;
-            (resolved, Some(store))
+            store_guard = Some(store);
+            resolved
         };
         let mut outcome = ApplyOutcome::default();
         let to_apply: Vec<PathBuf> = if include_edited || stop.load(Ordering::Relaxed) {
@@ -690,9 +701,8 @@ impl PresetProgram for GreycardProgram {
                 path: path.display().to_string(),
                 error,
             }));
-        if let Some(store) = cleanup {
-            let _ = std::fs::remove_dir_all(&store);
-        }
+        // The guard drops here, at the end of the apply it guarded.
+        drop(store_guard);
         Ok(outcome)
     }
 }
@@ -875,5 +885,49 @@ unchanged     /photos/meta.jpg has Warm Negative already
         assert!(failures[0].0.ends_with("broken.jpg"), "{failures:?}");
         assert!(failures[0].1.contains("corrupt"), "{}", failures[0].1);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_convert_failure_leaves_no_private_store_behind() {
+        // The CLI cannot even start (no such binary): the private
+        // conversion folder must still be cleaned up.
+        let lib = crate::testkit::Lib::new("preset-convert-cleanup");
+        let incoming =
+            std::env::temp_dir().join(format!("conrod-convert-src-{}", std::process::id()));
+        std::fs::create_dir_all(&incoming).unwrap();
+        let source = incoming.join("Warm.xmp");
+        std::fs::write(&source, "<x:xmpmeta/>").unwrap();
+        let ctx = ProgramContext {
+            desktop: lib.d(),
+            greycard_binary: Some(PathBuf::from("/nonexistent/greycard-bin")),
+            lightroom_roots: None,
+            lightroom_settings_dir: None,
+            lightroom_ready: None,
+        };
+        let preset = CatalogPreset {
+            id: "xmp:test".into(),
+            name: "Track Warm".into(),
+            group: "Racing".into(),
+            format: "xmp",
+            origin: "library",
+            path: source.to_string_lossy().into_owned(),
+            detail: String::new(),
+            uuid: Some("ABC-123".into()),
+            sha: "test".into(),
+            programs: vec!["greycard".into()],
+            holders: Vec::new(),
+            file_name: "Track Warm".into(),
+            file_group: Some("Racing".into()),
+            removable: true,
+            available: true,
+            remembered: false,
+        };
+        let missing = PathBuf::from("/nonexistent/greycard-bin");
+        assert!(convert_to_gcp(&ctx, &missing, &preset).is_err());
+        let priv_root = lib.d().root.join("presets-greycard");
+        let left = priv_root.exists() && std::fs::read_dir(&priv_root).unwrap().next().is_some();
+        assert!(!left, "the private store was left behind");
+        let _ = std::fs::remove_dir_all(&incoming);
     }
 }
