@@ -883,6 +883,35 @@ fn library_verdict(conn: &Connection, id: i64, history_end: Option<i64>) -> Edit
     }
 }
 
+/// Whether darktable's library holds this photo at all — a row for its
+/// file name in its folder (versions and drive-letter aliases counted),
+/// whatever state that row is in. Read only, like [`edited`]; a database
+/// that cannot be read holds no photo we can name.
+pub fn in_library(image: &Path, library_db: &Path) -> bool {
+    let Ok(conn) = open_read_only(library_db) else {
+        return false;
+    };
+    let basename = image
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let parent = image.parent().unwrap_or_else(|| Path::new(""));
+    let mut stmt = match conn.prepare(
+        "SELECT f.folder FROM images i JOIN film_rolls f ON f.id = i.film_id \
+         WHERE i.filename = ?1",
+    ) {
+        Ok(stmt) => stmt,
+        Err(_) => return false,
+    };
+    let Ok(rows) = stmt.query_map([&basename], |row| row.get::<_, Option<String>>(0)) else {
+        return false;
+    };
+    let folders: Vec<String> = rows.filter_map(Result::ok).flatten().collect();
+    folders
+        .iter()
+        .any(|folder| folder_match(folder, parent) != FolderMatch::Different)
+}
+
 /// Whether darktable has edited `image` beyond its automatic modules.
 ///
 /// Both places darktable keeps an edit are asked when both are given, and
