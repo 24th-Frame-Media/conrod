@@ -1610,8 +1610,10 @@ impl Desktop {
                 crate::greycard::open_in_ui(Path::new(&path))?;
                 Ok(json!({ "ok": true }))
             }
-            Command::GreycardPresets(a) => crate::greycard::presets_command(self, a.job_id),
-            Command::GreycardApplyPreset(a) => crate::greycard::apply_preset(self, a.job_id, &a),
+            Command::PresetsList(a) => crate::presets::list_command(self, a.job_id),
+            Command::PresetsImport(a) => crate::presets::import_command(self, &a),
+            Command::PresetsRemove(a) => crate::presets::remove_command(self, &a.id),
+            Command::PresetApply(a) => crate::presets::apply_command(self, &a),
             Command::CopyPicks(a) => crate::copy_picks::copy_picks(self, &a),
             Command::ScanFeed(a) => crate::scan_feed::scan_feed(self, &a),
         }

@@ -154,13 +154,13 @@ fn folder(d: &Desktop, name: &str) -> PathBuf {
     bridge_root(d).join(name)
 }
 
-fn ensure_directory(path: &Path) -> Result<()> {
+pub(crate) fn ensure_directory(path: &Path) -> Result<()> {
     fs::create_dir_all(path).map_err(|e| format!("cannot create {} ({e})", path.display()))
 }
 
 /// The plugin's `filePart`: a package name that is safe on Windows and short
 /// enough to read in a dialog.
-fn slug(text: &str) -> String {
+pub(crate) fn slug(text: &str) -> String {
     let mut out = String::new();
     let mut last_dash = false;
     for ch in text.chars() {
@@ -190,7 +190,7 @@ fn slug(text: &str) -> String {
 }
 
 /// `<name>.json.tmp` then a rename, so a reader never sees a partial package.
-fn write_package(dir: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf> {
+pub(crate) fn write_package(dir: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf> {
     ensure_directory(dir)?;
     let temporary = dir.join(format!("{name}.json.tmp"));
     let final_path = dir.join(format!("{name}.json"));
@@ -264,7 +264,7 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
     (year, month as u32, day as u32)
 }
 
-fn iso_from_epoch(seconds: f64) -> String {
+pub(crate) fn iso_from_epoch(seconds: f64) -> String {
     let seconds = seconds.max(0.0) as i64;
     let days = seconds.div_euclid(86_400);
     let rest = seconds.rem_euclid(86_400);
