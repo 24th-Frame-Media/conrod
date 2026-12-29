@@ -194,7 +194,7 @@ pub const SHEETS: [&str; 12] = [
     "global-stats",
     "identifications",
     "lightroom-import",
-    "greycard-preset",
+    "presets",
     "wizard",
     "whats-new",
     "shortcuts",
