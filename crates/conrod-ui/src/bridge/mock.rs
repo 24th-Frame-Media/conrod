@@ -2558,18 +2558,26 @@ impl EngineApi for Mock {
                 })
             }
             // The mock copies nothing: it reports the picks it was handed.
+            // The engine finishes in a task whose detail carries these
+            // counts; the mock answers with them at once, like the
+            // greycard preset apply above.
             "copy_picks" => {
                 let ids = a
                     .get("ids")
                     .and_then(Value::as_array)
                     .cloned()
                     .unwrap_or_default();
+                let job = get_i64(&a, "jobId");
                 json!({
+                    "operation": format!("Copying picks:{job}"),
+                    "task": 950 + job,
                     "copied": ids.len(),
+                    "alreadyThere": 0,
                     "failed": [],
                     "failedCount": 0,
                     "destination": a.get("destination").cloned().unwrap_or(Value::Null),
                     "total": ids.len(),
+                    "neededBytes": 0,
                 })
             }
             "write" => {

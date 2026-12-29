@@ -3955,13 +3955,20 @@ fn mount(ctl: &Rc<ReviewCtl>, engine: Arc<dyn EngineApi>, state: Option<&str>) {
     }
 }
 
-/// A copy_picks reply as a toast: how many landed, and the first failure
-/// in its own words when any did not. A reply that names no count (an older
-/// engine) copied nothing it can claim.
+/// A copy_picks reply as a toast. Counts answered at once (the mock, and
+/// engines that copy where they stand) are the whole result: how many
+/// landed, how many were already there, and the first failure in its own
+/// words. An operation and task id alone mean the copy is running in the
+/// background; its progress and final counts, with every failure reason,
+/// are the task's detail in Activity.
 fn copy_picks_done(app: &App, reply: anyhow::Result<Value>) {
     match reply {
-        Ok(value) => {
+        Ok(value) if value.get("copied").is_some() => {
             let copied = value.get("copied").and_then(Value::as_i64).unwrap_or(0);
+            let already = value
+                .get("alreadyThere")
+                .and_then(Value::as_i64)
+                .unwrap_or(0);
             let failed = value
                 .get("failed")
                 .and_then(Value::as_array)
@@ -3971,12 +3978,25 @@ fn copy_picks_done(app: &App, reply: anyhow::Result<Value>) {
                 .get("failedCount")
                 .and_then(Value::as_i64)
                 .unwrap_or(failed.len() as i64);
-            if failed_count == 0 {
+            if failed_count == 0 && already == 0 {
                 crate::toast(
                     app,
                     &t(
                         "{count} picks copied",
                         Some(&[("count", copied.to_string())]),
+                        None,
+                    ),
+                    false,
+                );
+            } else if failed_count == 0 {
+                crate::toast(
+                    app,
+                    &t(
+                        "{copied} picks copied; {already} already there",
+                        Some(&[
+                            ("copied", copied.to_string()),
+                            ("already", already.to_string()),
+                        ]),
                         None,
                     ),
                     false,
@@ -3987,14 +4007,26 @@ fn copy_picks_done(app: &App, reply: anyhow::Result<Value>) {
                     .and_then(|entry| entry.get("error"))
                     .and_then(Value::as_str)
                     .unwrap_or_default();
-                let words = t(
-                    "{copied} picks copied; {failed} failed",
-                    Some(&[
-                        ("copied", copied.to_string()),
-                        ("failed", failed_count.to_string()),
-                    ]),
-                    None,
-                );
+                let words = if already > 0 {
+                    t(
+                        "{copied} picks copied; {already} already there; {failed} failed",
+                        Some(&[
+                            ("copied", copied.to_string()),
+                            ("already", already.to_string()),
+                            ("failed", failed_count.to_string()),
+                        ]),
+                        None,
+                    )
+                } else {
+                    t(
+                        "{copied} picks copied; {failed} failed",
+                        Some(&[
+                            ("copied", copied.to_string()),
+                            ("failed", failed_count.to_string()),
+                        ]),
+                        None,
+                    )
+                };
                 crate::toast(
                     app,
                     &if first.is_empty() {
@@ -4006,6 +4038,23 @@ fn copy_picks_done(app: &App, reply: anyhow::Result<Value>) {
                 );
             }
         }
+        Ok(value) if value.get("operation").is_some() => {
+            let total = value.get("total").and_then(Value::as_i64).unwrap_or(0);
+            crate::toast(
+                app,
+                &t(
+                    "Copying {count} picks",
+                    Some(&[("count", total.to_string())]),
+                    None,
+                ),
+                false,
+            );
+        }
+        Ok(_) => crate::toast(
+            app,
+            &t("Copying picks did not report a result.", None, None),
+            true,
+        ),
         Err(error) => crate::toast(app, &error.to_string(), true),
     }
 }
