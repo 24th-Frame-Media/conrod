@@ -14,6 +14,8 @@ return {
   LrToolkitIdentifier = 'com.conrod.bridge',
   LrPluginName = 'Conrod',
 
+  LrPluginInfoProvider = 'PluginInfo.lua',
+
   VERSION = {
     major = 2,
     minor = 0,
