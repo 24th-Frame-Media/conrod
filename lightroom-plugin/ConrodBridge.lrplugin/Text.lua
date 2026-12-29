@@ -275,6 +275,11 @@ function Text.scanning(done, photos)
     .. 'Press %s when it has finished.', done or 0, Text.photos(photos or 0), Text.name.results)
 end
 
+function Text.notInAlbum(number)
+  return string.format('%s in this collection %s not in the folder Conrod worked on and %s left alone.',
+    Text.photos(number), number == 1 and 'is' or 'are', number == 1 and 'is' or 'are')
+end
+
 function Text.resultsPreview(plan, options)
   local lines = {}
   if options.flags and plan.picks > 0 then
@@ -322,6 +327,9 @@ function Text.resultsPreview(plan, options)
     lines[#lines + 1] = string.format('%s from Conrod %s not in this folder and %s left alone.',
       Text.photos(plan.others), plan.others == 1 and 'is' or 'are',
       plan.others == 1 and 'is' or 'are')
+  end
+  if plan.notInAlbum and plan.notInAlbum > 0 then
+    lines[#lines + 1] = Text.notInAlbum(plan.notInAlbum)
   end
   if plan.bad and plan.bad > 0 then
     lines[#lines + 1] = string.format('%s from Conrod could not be used and %s left alone.',
@@ -464,6 +472,9 @@ function Text.presetPreview(plan)
     lines[#lines + 1] = string.format('%s from Conrod %s not in this folder and %s left alone.',
       Text.photos(#plan.others), #plan.others == 1 and 'is' or 'are',
       #plan.others == 1 and 'is' or 'are')
+  end
+  if plan.notInAlbum and plan.notInAlbum > 0 then
+    lines[#lines + 1] = Text.notInAlbum(plan.notInAlbum)
   end
   if #plan.skipped > 0 then
     lines[#lines + 1] = string.format('%s %s left alone.',
