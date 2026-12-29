@@ -27,8 +27,8 @@ use slint::{ComponentHandle, Model};
 
 use crate::bridge::exec::Exec;
 use crate::bridge::EngineApi;
-use crate::screens::{programs, review_sheets};
 use crate::dialogs;
+use crate::screens::{programs, review_sheets};
 use crate::{App, ImportLine, PresetView, PresetsState, ProgramChoice, Shell};
 
 thread_local! {
@@ -340,7 +340,11 @@ fn search_words(query: &str) -> Vec<String> {
 
 /// A short, quoted list of names for a sentence: three, then "and N more".
 fn name_list(names: &[String]) -> String {
-    let shown: Vec<String> = names.iter().take(3).map(|name| format!("“{name}”")).collect();
+    let shown: Vec<String> = names
+        .iter()
+        .take(3)
+        .map(|name| format!("“{name}”"))
+        .collect();
     let mut line = shown.join(", ");
     if names.len() > 3 {
         line.push_str(&t(
@@ -409,7 +413,9 @@ impl PresetsCtl {
         done: impl FnOnce(&App, anyhow::Result<Value>) + Send + 'static,
     ) -> bool {
         #[cfg(test)]
-        self.sent.borrow_mut().push((action.to_string(), args.clone()));
+        self.sent
+            .borrow_mut()
+            .push((action.to_string(), args.clone()));
         let exec = self.exec.borrow();
         match exec.as_ref() {
             Some(exec) => {
@@ -665,15 +671,21 @@ impl PresetsCtl {
                 .map(|preset| preset.id.clone())
         });
         let current = self.selected.borrow().clone();
-        let kept = keep
-            .then_some(current)
-            .filter(|id| presets.iter().any(|preset| preset.available && &preset.id == id));
+        let kept = keep.then_some(current).filter(|id| {
+            presets
+                .iter()
+                .any(|preset| preset.available && &preset.id == id)
+        });
         let remembered = self
             .remembered
             .borrow()
             .as_ref()
             .map(|remembered| remembered.id.clone())
-            .filter(|id| presets.iter().any(|preset| preset.available && &preset.id == id));
+            .filter(|id| {
+                presets
+                    .iter()
+                    .any(|preset| preset.available && &preset.id == id)
+            });
         let chosen = by_want.or(kept).or(remembered).unwrap_or_default();
         if !keep {
             self.program.borrow_mut().clear();
@@ -834,8 +846,8 @@ impl PresetsCtl {
                 String::new()
             } else {
                 tn(
-                    "One place could not be read. The other presets are listed.",
-                    "Some places could not be read. The other presets are listed.",
+                    "One preset file or folder could not be read. The others are listed.",
+                    "Some preset files or folders could not be read. The others are listed.",
                     problems.len() as f64,
                     None,
                     None,
@@ -1073,7 +1085,9 @@ impl PresetsCtl {
             "single" => self.single.get().is_some(),
             _ => false,
         };
-        let chosen = self.preset_of(&self.selected.borrow()).filter(|p| p.available);
+        let chosen = self
+            .preset_of(&self.selected.borrow())
+            .filter(|p| p.available);
         let program_ok = chosen.as_ref().is_some_and(|preset| {
             self.programs
                 .borrow()
@@ -1095,8 +1109,9 @@ impl PresetsCtl {
         } else if !scope_has {
             match scope.as_str() {
                 "keepers" => t("This album has no suggested keepers yet.", None, None),
-                "picked" => t("No photos are picked yet.", None, None),
-                _ => t("There are no photos to apply it to.", None, None),
+                "picked" => t("No photos are picked in this album yet.", None, None),
+                "selected" => t("No photos are selected.", None, None),
+                _ => t("Select a photo first.", None, None),
             }
         } else {
             String::new()
@@ -1117,6 +1132,12 @@ impl PresetsCtl {
             .position(|line| self.line_is(line, &selected))
         {
             let state = app.global::<PresetsState>();
+            // Far from the top, the list is put there at once; the tick
+            // then lets the list bring just the line into view.
+            let top = (at.saturating_sub(1) as f32) * 44.0;
+            if state.get_list_y() > -top + 300.0 || state.get_list_y() < -top - 300.0 {
+                state.set_list_y(-top);
+            }
             state.set_reveal_at(at as i32);
             state.set_reveal_tick(state.get_reveal_tick() + 1);
         }
@@ -1125,8 +1146,7 @@ impl PresetsCtl {
     fn search(&self, words: &str) {
         *self.query.borrow_mut() = words.to_string();
         if let Some(app) = self.app.upgrade() {
-            app.global::<PresetsState>()
-                .set_list_y(0.0);
+            app.global::<PresetsState>().set_list_y(0.0);
             self.render(&app);
         }
     }
@@ -1135,10 +1155,7 @@ impl PresetsCtl {
         if self.busy.get() {
             return;
         }
-        if !self
-            .preset_of(id)
-            .is_some_and(|preset| preset.available)
-        {
+        if !self.preset_of(id).is_some_and(|preset| preset.available) {
             return;
         }
         *self.selected.borrow_mut() = id.to_string();
@@ -1352,7 +1369,9 @@ impl PresetsCtl {
             view.decision.clear();
         }
         *self.import.borrow_mut() = Some(view);
-        let first_in = imported.first().map(|row| (text(row, "id"), text(row, "name")));
+        let first_in = imported
+            .first()
+            .map(|row| (text(row, "id"), text(row, "name")));
         if let Some(first_in) = first_in {
             *self.want.borrow_mut() = Some(first_in);
         }
@@ -1657,7 +1676,7 @@ impl PresetsCtl {
         let call = self.last_apply.borrow().clone();
         let here = call
             .as_ref()
-            .map_or(true, |call| call.job == Self::job_now(app));
+            .is_none_or(|call| call.job == Self::job_now(app));
         let program = call.as_ref().map(|call| call.program.as_str());
         let done = ended == Ended::Done;
         let next = if done && program == Some(LIGHTROOM) {
@@ -1713,12 +1732,10 @@ impl PresetsCtl {
         match demo {
             "search" => self.search("warm"),
             "imported" => self.run_import(
-                vec![
-                    "/mock/in/Pit Lane Punch.xmp".to_string(),
-                    "/mock/in/IMG_4021.xmp".to_string(),
-                    "/mock/in/Fresh Look.gcp".to_string(),
-                    "/mock/in/same/Night Neon.dtstyle".to_string(),
-                ],
+                crate::bridge::mock::FIXTURE_PRESET_IMPORT
+                    .iter()
+                    .map(|path| path.to_string())
+                    .collect(),
                 false,
                 None,
             ),
@@ -1768,20 +1785,18 @@ pub fn settle(app: &App) {
         // The engine keeps only its last few tasks. Newer ones listed and
         // ours gone: it has ended, and the activity log holds what it said.
         // None newer: it has not been listed yet, so wait.
-        None => {
-            if tasks.iter().any(|task| task.id > task_id) {
-                ctl.running.borrow_mut().take();
-                ctl.busy.set(false);
-                ctl.finish(
-                    app,
-                    t(
-                        "This run has ended. Its result is in the activity log.",
-                        None,
-                        None,
-                    ),
-                    Ended::Neutral,
-                );
-            }
+        None if tasks.iter().any(|task| task.id > task_id) => {
+            ctl.running.borrow_mut().take();
+            ctl.busy.set(false);
+            ctl.finish(
+                app,
+                t(
+                    "This run has ended. Its result is in the activity log.",
+                    None,
+                    None,
+                ),
+                Ended::Neutral,
+            );
         }
         _ => {}
     }
@@ -1846,7 +1861,11 @@ mod tests {
                 position: slint::LogicalPosition::new(0.0, 0.0),
             });
         let job = app.global::<Shell>().get_job();
-        land(app, ctl, listed(engine, (job >= 0).then_some(i64::from(job))));
+        land(
+            app,
+            ctl,
+            listed(engine, (job >= 0).then_some(i64::from(job))),
+        );
     }
 
     fn names(app: &App) -> Vec<String> {
@@ -1964,7 +1983,11 @@ mod tests {
         assert_eq!(state.get_why_not(), "");
         assert!(!state.get_include_edited());
         // The scope words carry the album's counts.
-        let labels: Vec<String> = state.get_scope_labels().iter().map(|l| l.to_string()).collect();
+        let labels: Vec<String> = state
+            .get_scope_labels()
+            .iter()
+            .map(|l| l.to_string())
+            .collect();
         assert!(labels[0].starts_with("Suggested keepers ("), "{labels:?}");
         assert!(labels[1].starts_with("Hand picks ("), "{labels:?}");
         // Origins read as a photographer would say them.
@@ -2032,7 +2055,7 @@ mod tests {
         let darktable = &programs[2];
         assert_eq!(darktable.0, "darktable");
         assert!(!darktable.1 && !darktable.2, "{programs:?}");
-        assert_eq!(darktable.3, "Darktable preset applying is not wired up yet");
+        assert_eq!(darktable.3, "darktable was not found on this computer");
         assert!(!state.get_can_apply());
         assert_eq!(
             state.get_why_not(),
@@ -2042,7 +2065,10 @@ mod tests {
         assert_eq!(*ctl.program.borrow(), "");
         ctl.apply();
         assert!(
-            ctl.sent.borrow().iter().all(|(name, _)| name != "preset_apply"),
+            ctl.sent
+                .borrow()
+                .iter()
+                .all(|(name, _)| name != "preset_apply"),
             "nothing is sent for a program that is not ready"
         );
     }
@@ -2073,7 +2099,11 @@ mod tests {
         // An apply press sends nothing.
         pick(&app, "dtstyle:mock-autumn-colours");
         ctl.apply();
-        assert!(ctl.sent.borrow().iter().all(|(name, _)| name != "preset_apply"));
+        assert!(ctl
+            .sent
+            .borrow()
+            .iter()
+            .all(|(name, _)| name != "preset_apply"));
         // Importing works.
         *ctl.pick_files.borrow_mut() = Rc::new(|| vec![PathBuf::from("/in/Fresh Look.gcp")]);
         state.invoke_import_files();
@@ -2100,7 +2130,10 @@ mod tests {
             "/in/same/Night Neon.dtstyle",
         ];
         let reply = engine
-            .call("presets_import", json!({ "paths": paths, "replace": false }))
+            .call(
+                "presets_import",
+                json!({ "paths": paths, "replace": false }),
+            )
             .unwrap();
         ctl.imported(&app, None, false, Ok(reply));
         assert_eq!(
@@ -2114,7 +2147,14 @@ mod tests {
             state.get_conflict_line()
         );
         // The list is asked for again, and what came in is chosen.
-        assert!(ctl.sent.borrow().iter().filter(|(n, _)| n == "presets_list").count() >= 2);
+        assert!(
+            ctl.sent
+                .borrow()
+                .iter()
+                .filter(|(n, _)| n == "presets_list")
+                .count()
+                >= 2
+        );
         land(&app, &ctl, listed(&engine, Some(1)));
         let chosen: Vec<_> = state.get_rows().iter().filter(|r| r.selected).collect();
         assert_eq!(chosen.len(), 1);
@@ -2191,7 +2231,7 @@ mod tests {
             Ok(json!({
                 "imported": [], "unchanged": [], "conflicts": [],
                 "refused": [
-                    { "path": "/in/IMG_4021.xmp", "reason": "This belongs to a photo, it is not a preset" },
+                    { "path": "/in/IMG_4021.xmp", "reason": "This file holds the edits of one photo. It is not a preset" },
                     { "path": "C:\\in\\notes.txt", "reason": "Conrod does not know this kind of file" },
                 ],
             })),
@@ -2207,7 +2247,7 @@ mod tests {
             [
                 (
                     "IMG_4021.xmp".to_string(),
-                    "This belongs to a photo, it is not a preset".to_string()
+                    "This file holds the edits of one photo. It is not a preset".to_string()
                 ),
                 (
                     "notes.txt".to_string(),
@@ -2223,10 +2263,21 @@ mod tests {
             false,
             Ok(json!({ "imported": [], "unchanged": [], "conflicts": [], "refused": [] })),
         );
-        assert_eq!(state.get_import_summary(), "No presets were found to import.");
+        assert_eq!(
+            state.get_import_summary(),
+            "No presets were found to import."
+        );
         // An import the engine itself refuses says why, in its words.
-        ctl.imported(&app, None, false, Err(anyhow::anyhow!("Conrod cannot save presets here")));
-        assert_eq!(state.get_import_summary(), "Conrod cannot save presets here");
+        ctl.imported(
+            &app,
+            None,
+            false,
+            Err(anyhow::anyhow!("Conrod cannot save presets here")),
+        );
+        assert_eq!(
+            state.get_import_summary(),
+            "Conrod cannot save presets here"
+        );
     }
 
     #[test]
@@ -2240,7 +2291,11 @@ mod tests {
         state.invoke_remove_asked();
         assert!(!app.get_confirm_open());
         ctl.remove("xmp:mock-track-warm");
-        assert!(ctl.sent.borrow().iter().all(|(name, _)| name != "presets_remove"));
+        assert!(ctl
+            .sent
+            .borrow()
+            .iter()
+            .all(|(name, _)| name != "presets_remove"));
         // An imported one: Remove asks, and only a yes sends the command.
         pick(&app, "dtstyle:lib-night-neon");
         assert!(state.get_can_remove());
@@ -2248,7 +2303,11 @@ mod tests {
         assert!(app.get_confirm_open());
         assert!(app.get_confirm_text().contains("“Night Neon”"));
         app.invoke_confirm_answered(false);
-        assert!(ctl.sent.borrow().iter().all(|(name, _)| name != "presets_remove"));
+        assert!(ctl
+            .sent
+            .borrow()
+            .iter()
+            .all(|(name, _)| name != "presets_remove"));
         state.invoke_remove_asked();
         app.invoke_confirm_answered(true);
         assert!(ctl
@@ -2258,7 +2317,11 @@ mod tests {
             .any(|(name, args)| name == "presets_remove"
                 && args["id"] == json!("dtstyle:lib-night-neon")));
         // Gone: nothing is chosen, and the list is read again.
-        ctl.removed(&app, "dtstyle:lib-night-neon", Ok(json!({ "removed": true })));
+        ctl.removed(
+            &app,
+            "dtstyle:lib-night-neon",
+            Ok(json!({ "removed": true })),
+        );
         assert_eq!(*ctl.selected.borrow(), "");
     }
 
@@ -2388,7 +2451,7 @@ mod tests {
         });
         *ctl.running.borrow_mut() = Some(Running { task: 42 });
         ctl.busy.set(true);
-        let waiting = "Preset \"Track Warm\" is waiting in Lightroom Classic: 12 waiting, 2 skipped (already edited), 0 failed of 14 files";
+        let waiting = "“Track Warm” is ready for 12 photos in Lightroom Classic. 2 were left alone because they already have an edit.";
         set_tasks(&app, vec![(42, "running", "Writing the list", "")]);
         settle(&app);
         assert_eq!(state.get_status_line(), "Writing the list");
@@ -2418,10 +2481,12 @@ mod tests {
                 program: program.into(),
                 ..Default::default()
             });
-            *ctl.running.borrow_mut() = Some(Running { task: i64::from(task) });
+            *ctl.running.borrow_mut() = Some(Running {
+                task: i64::from(task),
+            });
             ctl.busy.set(true);
         };
-        let failed = "Lightroom Classic could not be reached. Nothing was changed";
+        let failed = "“Track Warm” is ready for 0 photos in Lightroom Classic. 1 failed. /p/a.CR3: Lightroom Classic already has a different preset with this name in the same group. Rename one of them, then try again";
         run(43, "lightroom");
         set_tasks(&app, vec![(43, "failed", "", failed)]);
         settle(&app);
@@ -2430,13 +2495,16 @@ mod tests {
         assert_eq!(state.get_next_line(), "", "no next step after a failure");
         assert!(!state.get_can_open());
 
-        let done = "Preset \"Warm Negative\": 2 applied, 1 unchanged, 0 skipped (already edited), 0 failed of 3 files";
+        let done = "“Warm Negative” was applied to 2 photos. 1 already had it.";
         run(44, "greycard");
         set_tasks(&app, vec![(44, "done", done, "")]);
         settle(&app);
         assert_eq!(state.get_result_line(), done);
         assert_eq!(state.get_next_line(), "");
-        assert!(state.get_can_open(), "Greycard ran it and its window is here");
+        assert!(
+            state.get_can_open(),
+            "Greycard ran it and its window is here"
+        );
 
         // Greycard's window is not installed: no button.
         crate::screens::programs::set(&app, greycard_found(false));
@@ -2502,7 +2570,7 @@ mod tests {
         assert_eq!(state.get_problems().row_count(), 1);
         assert_eq!(
             state.get_problems_head(),
-            "One place could not be read. The other presets are listed."
+            "One preset file or folder could not be read. The others are listed."
         );
     }
 
@@ -2531,6 +2599,56 @@ mod tests {
         assert!(!state.get_can_apply());
         pick(&app, "xmp:mock-track-warm");
         assert_eq!(*ctl.selected.borrow(), "");
+    }
+
+    #[test]
+    fn the_engines_plain_refusals_are_shown_as_they_are_and_empty_scopes_say_why() {
+        let (app, ctl, engine) = sheet();
+        raise(&app, &ctl, &engine);
+        let state = app.global::<PresetsState>();
+        // A refusal at once, by the command.
+        ctl.busy.set(true);
+        ctl.apply_landed(
+            &app,
+            Err(anyhow::anyhow!(
+                "This preset is no longer there. Close this window and open it again"
+            )),
+        );
+        assert_eq!(
+            state.get_result_line(),
+            "This preset is no longer there. Close this window and open it again"
+        );
+        assert!(state.get_result_bad());
+        assert!(!ctl.busy.get());
+        // A task that fails before touching a photo.
+        for words in [
+            "This album has no suggested keepers yet",
+            "No photos are picked in this album yet",
+            "No photos are selected",
+            "Select a photo first",
+            "This album is still being scanned. Wait until it is done, or stop the scan, then try again",
+        ] {
+            *ctl.running.borrow_mut() = Some(Running { task: 60 });
+            ctl.busy.set(true);
+            set_tasks(&app, vec![(60, "failed", "", words)]);
+            settle(&app);
+            assert_eq!(state.get_result_line(), words);
+            assert!(state.get_result_bad());
+        }
+        // The window's own words for an empty choice follow the engine's.
+        let mut value = listed(&engine, Some(1));
+        value["keeperCount"] = json!(0);
+        value["pickedCount"] = json!(0);
+        land(&app, &ctl, value);
+        assert_eq!(
+            state.get_why_not(),
+            "This album has no suggested keepers yet."
+        );
+        state.invoke_scope_picked("picked".into());
+        assert_eq!(
+            state.get_why_not(),
+            "No photos are picked in this album yet."
+        );
     }
 
     #[test]
@@ -2643,11 +2761,34 @@ mod tests {
     #[test]
     fn no_text_of_the_window_uses_a_technical_word_or_an_em_dash() {
         let texts = window_texts();
-        assert!(texts.len() > 60, "the scan found the texts: {}", texts.len());
+        assert!(
+            texts.len() > 60,
+            "the scan found the texts: {}",
+            texts.len()
+        );
         let banned = [
-            "xmp", "lrtemplate", "gcp", "dtstyle", ".json", "json", "sidecar", "uuid",
-            "package", "packet", "bridge", "verdict", "metadata", "chunk", "timeout", "lua",
-            "invalid", "greycard history", "greycard store", "—", "–", " id ",
+            "xmp",
+            "lrtemplate",
+            "gcp",
+            "dtstyle",
+            ".json",
+            "json",
+            "sidecar",
+            "uuid",
+            "package",
+            "packet",
+            "bridge",
+            "verdict",
+            "metadata",
+            "chunk",
+            "timeout",
+            "lua",
+            "invalid",
+            "greycard history",
+            "greycard store",
+            "—",
+            "–",
+            " id ",
         ];
         for text in &texts {
             let lower = text.to_lowercase();
