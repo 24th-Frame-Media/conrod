@@ -1269,6 +1269,62 @@ mod tests {
     }
 
     #[test]
+    fn marks_wait_for_the_album_and_land_at_its_scan_end() {
+        let lib = Lib::new("lr-marks-pending");
+        let shoot = lib.root.join("shoot");
+        fs::create_dir_all(&shoot).unwrap();
+        fs::write(shoot.join("a.CR3"), b"").unwrap();
+        let folder = shoot.to_string_lossy().into_owned();
+        put_request(
+            &lib,
+            "req-pending",
+            import_request(
+                json!([{"path": format!("{folder}/a.CR3"), "rating": 2, "pick": -1, "label": "red"}]),
+                &folder,
+            ),
+        );
+        // No album for this folder yet (Lib's job root is elsewhere): the
+        // marks wait, unapplied.
+        lib.run("lightroom_requests", json!({})).unwrap();
+        let image = lib.frame("a", None);
+        lib.sql(
+            "UPDATE jobs SET root=? WHERE id=?",
+            params![folder.clone(), lib.job],
+        );
+        lib.sql(
+            "UPDATE images SET path=? WHERE id=?",
+            params![shoot.join("a.CR3").to_string_lossy(), image],
+        );
+        set_origin(lib.d(), lib.job, "Shoot");
+        scan_finished(lib.d(), lib.job, "done");
+        let rating: i64 = lib.one("SELECT catalog_rating FROM images WHERE id=?", [image]);
+        assert_eq!(rating, 2, "the waiting marks landed at the scan's end");
+        let pick: i64 = lib.one("SELECT catalog_pick FROM images WHERE id=?", [image]);
+        assert_eq!(pick, -1);
+    }
+
+    #[test]
+    fn an_album_from_lightroom_keeps_the_exact_name_lightroom_sent() {
+        let lib = Lib::new("lr-exact-label");
+        let shoot = lib.root.join("shoot");
+        fs::create_dir_all(&shoot).unwrap();
+        fs::write(shoot.join("a.CR3"), b"").unwrap();
+        let out = lib
+            .run(
+                "scan",
+                json!({
+                    "root": shoot, "stage": "index",
+                    "label": "shoot", "lightroomOrigin": "Bathurst Friday",
+                }),
+            )
+            .unwrap();
+        let job =
+            i64::try_from(out["jobId"].as_i64().unwrap()).unwrap_or(0);
+        let label: String = lib.one("SELECT label FROM jobs WHERE id=?", [job]);
+        assert_eq!(label, "Bathurst Friday");
+    }
+
+    #[test]
     fn albums_status_says_each_album_state() {
         let lib = Lib::new("lr-albums-status");
         lib.sql(

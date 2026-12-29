@@ -386,6 +386,38 @@ mod tests {
     }
 
     #[test]
+    fn a_finished_lightroom_scan_is_announced_once() {
+        let app = window();
+        crate::screens::import::install(&app, None, false, None);
+        // The poller must exist for its announced set.
+        CTL.with(|slot| {
+            *slot.borrow_mut() = Some(Rc::new(Requests {
+                exec: Rc::new(RefCell::new(None)),
+                fetching: Cell::new(false),
+                announced: RefCell::new(HashSet::new()),
+                timer: slint::Timer::default(),
+            }))
+        });
+        let value = json!({
+            "requests": [],
+            "ready": [{"jobId": 4, "label": "Day one", "resultsAt": "2026-11-19T16:00:00Z"}],
+        });
+        handle(&app, &value);
+        handle(&app, &value);
+        let toasts = app.global::<crate::Shell>().get_toasts();
+        let texts: Vec<String> = (0..toasts.row_count())
+            .filter_map(|at| toasts.row_data(at))
+            .map(|note| note.text.to_string())
+            .collect();
+        assert_eq!(
+            texts,
+            ["Ready for Lightroom. In Lightroom, press Get results."],
+            "said once, in exactly these words"
+        );
+        CTL.with(|slot| *slot.borrow_mut() = None);
+    }
+
+    #[test]
     fn a_missing_drive_is_named() {
         let app = window();
         crate::screens::import::install(&app, None, false, None);
