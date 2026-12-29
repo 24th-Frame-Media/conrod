@@ -303,8 +303,11 @@ const MIGRATIONS: &[(&str, &str, &str)] = &[
     // Composition, read off the thumbnail with the frame's main subject box
     // (see conrod_vision::composition): where the subject sits, how the frame
     // balances, how busy the background is, and whether a leading line runs
-    // into it. `comp_at` is when the measure was taken, Unix seconds, so the
-    // UI can say how fresh it is. A re-run rewrites all of them.
+    // into it. `comp_at` stamps the last measurement attempt, Unix seconds:
+    // the value columns stay NULL when the thumbnail was missing or unreadable,
+    // so a skipped frame is attempted once, not on every pass, until its
+    // detections or thumbnail change (see the `comp_invalidate` triggers in
+    // `migrate`). A re-run rewrites all of them.
     ("images", "comp_placement", "REAL"),
     ("images", "comp_mode", "TEXT"),
     ("images", "comp_balance_x", "REAL"),
@@ -441,6 +444,45 @@ fn migrate(conn: &Connection) -> Result<()> {
          CREATE INDEX IF NOT EXISTS idx_images_job_visible ON images(job_id, visible);
          CREATE INDEX IF NOT EXISTS idx_det_group ON detections(group_key)
              WHERE group_key IS NOT NULL;",
+    )?;
+    // A composition measurement is about the frame's main subject box, so any
+    // change to a frame's detections -- a replaced set (rescan, re-detect), a
+    // moved box, a bystander mark that changes which subject is main -- takes
+    // the measurement back to NULL and the next measurement pass redoes it.
+    // Readers and identifiers write other detection columns (numbers, plates,
+    // attributes, picks) and leave a still-valid measurement alone. Created
+    // here, after the columns above exist, so an older library gains them on
+    // its first open by this build.
+    conn.execute_batch(
+        "CREATE TRIGGER IF NOT EXISTS comp_invalidate_insert
+             AFTER INSERT ON detections BEGIN
+                 UPDATE images SET comp_placement=NULL,comp_mode=NULL,comp_balance_x=NULL,
+                     comp_balance_y=NULL,comp_symmetry=NULL,comp_clutter=NULL,comp_lines=NULL,
+                     comp_subject_share=NULL,comp_at=NULL WHERE id=NEW.image_id;
+             END;
+         CREATE TRIGGER IF NOT EXISTS comp_invalidate_delete
+             AFTER DELETE ON detections BEGIN
+                 UPDATE images SET comp_placement=NULL,comp_mode=NULL,comp_balance_x=NULL,
+                     comp_balance_y=NULL,comp_symmetry=NULL,comp_clutter=NULL,comp_lines=NULL,
+                     comp_subject_share=NULL,comp_at=NULL WHERE id=OLD.image_id;
+             END;
+         CREATE TRIGGER IF NOT EXISTS comp_invalidate_update
+             AFTER UPDATE OF x1,y1,x2,y2,bystander,af_bystander,region_type,image_id
+             ON detections
+             WHEN NEW.x1 IS NOT OLD.x1 OR NEW.y1 IS NOT OLD.y1
+               OR NEW.x2 IS NOT OLD.x2 OR NEW.y2 IS NOT OLD.y2
+               OR NEW.bystander IS NOT OLD.bystander
+               OR NEW.af_bystander IS NOT OLD.af_bystander
+               OR NEW.region_type IS NOT OLD.region_type
+               OR NEW.image_id IS NOT OLD.image_id
+             BEGIN
+                 UPDATE images SET comp_placement=NULL,comp_mode=NULL,comp_balance_x=NULL,
+                     comp_balance_y=NULL,comp_symmetry=NULL,comp_clutter=NULL,comp_lines=NULL,
+                     comp_subject_share=NULL,comp_at=NULL WHERE id=OLD.image_id;
+                 UPDATE images SET comp_placement=NULL,comp_mode=NULL,comp_balance_x=NULL,
+                     comp_balance_y=NULL,comp_symmetry=NULL,comp_clutter=NULL,comp_lines=NULL,
+                     comp_subject_share=NULL,comp_at=NULL WHERE id=NEW.image_id;
+             END;",
     )?;
     backfill_read_at(conn)?;
     Ok(())

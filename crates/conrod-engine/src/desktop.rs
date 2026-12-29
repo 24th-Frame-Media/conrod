@@ -458,6 +458,11 @@ pub struct Desktop {
         Mutex<std::collections::HashMap<i64, Arc<crate::stage_control::StageControl>>>,
     pub(crate) operations:
         Mutex<std::collections::BTreeMap<String, Arc<std::sync::atomic::AtomicBool>>>,
+    /// Albums whose quiet composition pass (see
+    /// `composition::measure_missing_quiet`) is running now. Kept apart from
+    /// `operations` on purpose: the quiet pass must never make the
+    /// photographer's own operation refuse for a busy album.
+    pub(crate) comp_quiet: Mutex<std::collections::HashSet<i64>>,
     /// What start-up is doing, for the splash (`startup-progress`, `startup_status`).
     pub startup: crate::startup::Tracker,
 }
@@ -756,6 +761,7 @@ impl Desktop {
             identify: Mutex::new(None),
             stage_controls: Mutex::new(std::collections::HashMap::new()),
             operations: Mutex::new(std::collections::BTreeMap::new()),
+            comp_quiet: Mutex::new(std::collections::HashSet::new()),
             startup,
         });
         crate::watching::restore(&desktop);
@@ -1166,6 +1172,16 @@ impl Desktop {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .as_ref()
             .is_some_and(|(_, scan)| !scan.is_finished() || self.finishing.load(Ordering::Acquire))
+    }
+    /// Whether `job` is busy enough that quiet background work must leave it
+    /// alone: scanning (including its finishing tail), waiting in the scan
+    /// queue, or running a registered operation of its own.
+    pub(crate) fn album_busy(&self, job: i64) -> bool {
+        self.scanning()
+            || lock(&self.queue).contains(&job)
+            || lock(&self.operations)
+                .keys()
+                .any(|k| k.ends_with(&format!(":{job}")))
     }
     /// Wait for one scan at a time: put `job` at the back of the line and mark
     /// it queued. An album already waiting keeps its place, so asking again
@@ -2071,7 +2087,14 @@ impl Desktop {
 
     /// The review payload, typed for the UI: the same SQL as [`review_payload`],
     /// with the album's entry list reconciled in.
-    pub fn review_data(&self, job: i64) -> Result<ReviewPayload> {
+    ///
+    /// Opening an album for review is also where never-measured frames of an
+    /// older album get their composition pass, quietly and in the background
+    /// (see `composition::measure_missing_quiet`): the read itself never
+    /// waits on it, and the writes it lands bump the library version the
+    /// window polls, so the labels arrive without reopening the album.
+    pub fn review_data(self: &Arc<Self>, job: i64) -> Result<ReviewPayload> {
+        crate::composition::measure_missing_quiet(self, job);
         let mut payload = review_payload_typed(&lock(&self.reader), job)?;
         let settings = crate::operations::settings(self, job)?;
         payload.newest_after_id = settings.newest_session_after_id;
@@ -2089,7 +2112,7 @@ impl Desktop {
             .ok()
     }
 
-    fn review(&self, job: i64) -> Result<Value> {
+    fn review(self: &Arc<Self>, job: i64) -> Result<Value> {
         serde_json::to_value(self.review_data(job)?).map_err(err)
     }
 
@@ -2903,6 +2926,37 @@ impl Desktop {
                     }
                     if final_status == "done" {
                         desktop.note_resume_stage(job, Tail::Pick);
+                    }
+                }
+                // Composition labels, measured right after grouping and
+                // before the slow identify lane, so they are there when the
+                // album opens. Unconditional on `from`: a resume starting
+                // after Group (Pick, Identify, Taste) still gets them, and
+                // only frames never measured are read. The pass parks on the
+                // Pick stage's pause (and the whole-run hold) at its batch
+                // boundaries and ends at once on Stop; either way the scan
+                // stays stopped and resumable at the stage already recorded.
+                // Information only: a failure here fails this task alone and
+                // never the scan's result, and no column the photographer
+                // owns is written.
+                if final_status == "done" {
+                    let task = desktop
+                        .hub
+                        .start(format!("Measuring composition · album {job}"), 0);
+                    let control = desktop.stage_control(job);
+                    let outcome = {
+                        let gate = || control.park_task("pick", &scan.stop, None, &task);
+                        crate::composition::measure_unmeasured(
+                            &desktop, job, &scan.stop, &task, &gate,
+                        )
+                    };
+                    match outcome {
+                        Ok(_) if scan.stop.load(Ordering::Relaxed) => task.cancel(),
+                        Ok(_) => task.finish(),
+                        Err(e) => task.fail(e),
+                    }
+                    if scan.stop.load(Ordering::Relaxed) {
+                        final_status = "stopped";
                     }
                 }
                 if final_status == "done" && from <= Tail::Pick {
@@ -4244,7 +4298,10 @@ pub(crate) fn write_frame_measurements(
     f: &crate::FrameResult,
     thumb: &Path,
 ) -> Result<()> {
-    tx.execute("UPDATE images SET status='done',error=NULL,width=?,height=?,camera=?,taken_at=?,sharpness=?,rating=?,sharpness_whole=?,pan_share=?,thumb_path=?,exposure_verdict=?,highlight_clip=?,shadow_clip=?,dark_frame=?,detail_edges=?,white_clip=?,black_clip=?,obstructed=?,empty_view=NULL,flaw=?,tilt_deg=?,converge_deg=?,level_verdict=?,buck_score=?,exposure_time=?,exposure_bias=?,f_number=?,focal_length=?,focus_distance=?,lens=?,iso=?,file_size=?,af_x1=COALESCE(?,af_x1),af_y1=COALESCE(?,af_y1),af_x2=COALESCE(?,af_x2),af_y2=COALESCE(?,af_y2),af_mode=CASE WHEN ? THEN ? ELSE af_mode END,af_sharpness=CASE WHEN ? THEN ? ELSE af_sharpness END WHERE id=?",params![f.size.0 as i64,f.size.1 as i64,f.camera,f.taken,f.whole,f.rating,f.whole_raw,f.pan_share,thumb.to_string_lossy(),f.exposure.as_ref().map(|e| e.verdict),f.exposure.as_ref().map(|e| e.highlight_clip),f.exposure.as_ref().map(|e| e.shadow_clip),f.exposure.as_ref().map(|e| e.dark_frame),f.census.detail_edges,f.census.white_clip,f.census.black_clip,f.census.obstructed.map(|v| v as i64),f.flaw.map(|flaw| flaw.reason()),f.level.as_ref().and_then(|l| l.tilt_deg),f.level.as_ref().and_then(|l| l.verticals_converge_deg),f.level.as_ref().map(|l| l.verdict),f.buck,f.exif.exposure_time,f.exif.exposure_bias,f.exif.f_number,f.exif.focal_length,f.exif.focus_distance,f.lens,f.exif.iso,f.file_size,f.af.map(|a| a.x1),f.af.map(|a| a.y1),f.af.map(|a| a.x2),f.af.map(|a| a.y2),f.af.is_some(),f.af.and_then(|a| a.mode).map(i64::from),f.af.is_some(),f.af_sharpness,image]).map_err(err)?;
+    // The comp_* columns are taken back with the frame's measurements: a
+    // fresh thumbnail and size (and the callers' fresh detections) make any
+    // older composition reading stale, and the next pass redoes it.
+    tx.execute("UPDATE images SET status='done',error=NULL,width=?,height=?,camera=?,taken_at=?,sharpness=?,rating=?,sharpness_whole=?,pan_share=?,thumb_path=?,comp_placement=NULL,comp_mode=NULL,comp_balance_x=NULL,comp_balance_y=NULL,comp_symmetry=NULL,comp_clutter=NULL,comp_lines=NULL,comp_subject_share=NULL,comp_at=NULL,exposure_verdict=?,highlight_clip=?,shadow_clip=?,dark_frame=?,detail_edges=?,white_clip=?,black_clip=?,obstructed=?,empty_view=NULL,flaw=?,tilt_deg=?,converge_deg=?,level_verdict=?,buck_score=?,exposure_time=?,exposure_bias=?,f_number=?,focal_length=?,focus_distance=?,lens=?,iso=?,file_size=?,af_x1=COALESCE(?,af_x1),af_y1=COALESCE(?,af_y1),af_x2=COALESCE(?,af_x2),af_y2=COALESCE(?,af_y2),af_mode=CASE WHEN ? THEN ? ELSE af_mode END,af_sharpness=CASE WHEN ? THEN ? ELSE af_sharpness END WHERE id=?",params![f.size.0 as i64,f.size.1 as i64,f.camera,f.taken,f.whole,f.rating,f.whole_raw,f.pan_share,thumb.to_string_lossy(),f.exposure.as_ref().map(|e| e.verdict),f.exposure.as_ref().map(|e| e.highlight_clip),f.exposure.as_ref().map(|e| e.shadow_clip),f.exposure.as_ref().map(|e| e.dark_frame),f.census.detail_edges,f.census.white_clip,f.census.black_clip,f.census.obstructed.map(|v| v as i64),f.flaw.map(|flaw| flaw.reason()),f.level.as_ref().and_then(|l| l.tilt_deg),f.level.as_ref().and_then(|l| l.verticals_converge_deg),f.level.as_ref().map(|l| l.verdict),f.buck,f.exif.exposure_time,f.exif.exposure_bias,f.exif.f_number,f.exif.focal_length,f.exif.focus_distance,f.lens,f.exif.iso,f.file_size,f.af.map(|a| a.x1),f.af.map(|a| a.y1),f.af.map(|a| a.x2),f.af.map(|a| a.y2),f.af.is_some(),f.af.and_then(|a| a.mode).map(i64::from),f.af.is_some(),f.af_sharpness,image]).map_err(err)?;
     Ok(())
 }
 
