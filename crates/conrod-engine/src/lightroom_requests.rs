@@ -1478,11 +1478,158 @@ mod tests {
             paths.iter().all(|path| sent.contains(path)),
             "nothing unsent was imported: {paths:?}"
         );
-        // A later import of the same folder (no list sent by the window)
-        // still honours the kept list: B and top.CR3 stay out.
+        // The keep list counts for THAT request only: a plain import of the
+        // whole folder afterwards offers and adds the rest.
         let again = scan(Vec::new());
         assert_eq!(again["jobId"], job);
-        assert_eq!(again["added"], 0);
+        assert_eq!(again["added"], 2, "B and top.CR3 come in on a plain import");
+    }
+
+    /// The stored-list fault, as a test: a full album, then a collection
+    /// from it, then new files in the folder, then a plain import must
+    /// bring the new files in -- the collection's list must not stick.
+    #[test]
+    fn a_collection_does_not_shrink_a_full_album_forever() {
+        let lib = Lib::new("lr-collection-not-sticky");
+        let shoot = lib.root.join("shoot");
+        fs::create_dir_all(&shoot).unwrap();
+        for name in ["a.jpg", "b.jpg", "c.jpg"] {
+            fs::write(shoot.join(name), b"").unwrap();
+        }
+        let plain = |only: Vec<String>| {
+            lib.run(
+                "scan",
+                json!({ "root": shoot, "stage": "index", "onlyPhotos": only }),
+            )
+            .unwrap()
+        };
+        let full = plain(Vec::new());
+        assert_eq!(full["added"], 3);
+        let job = full["jobId"].as_i64().unwrap();
+        // A collection of one photo from this album.
+        let one = vec![format!("{}/a.jpg", shoot.to_string_lossy())];
+        let coll = plain(one);
+        assert_eq!(coll["jobId"], job);
+        // New files land in the folder; a plain import must find them.
+        fs::write(shoot.join("d.jpg"), b"").unwrap();
+        let again = plain(Vec::new());
+        assert_eq!(again["added"], 1, "the new file comes in: {again}");
+    }
+
+    /// Resume keeps to the sent photos without any stored list: it works by
+    /// job id from the frames already in the library, never by listing the
+    /// folder again -- across a stop and an app restart.
+    #[test]
+    fn a_resumed_collection_scan_never_lists_the_folder_again() {
+        let lib = Lib::new("lr-resume-keeps-list");
+        let shoot = lib.root.join("shoot");
+        fs::create_dir_all(&shoot).unwrap();
+        for name in ["a.jpg", "b.jpg"] {
+            fs::write(shoot.join(name), b"").unwrap();
+        }
+        let sent = vec![format!("{}/a.jpg", shoot.to_string_lossy())];
+        let first = lib
+            .run(
+                "scan",
+                json!({ "root": shoot, "stage": "index", "onlyPhotos": sent }),
+            )
+            .unwrap();
+        let job = first["jobId"].as_i64().unwrap();
+        assert_eq!(first["added"], 1);
+        // A new file appears, then the app restarts and the album resumes.
+        fs::write(shoot.join("c.jpg"), b"").unwrap();
+        let reopened = crate::desktop::Desktop::open(lib.root.clone()).unwrap();
+        reopened
+            .dispatch("scan", json!({ "jobId": job, "stage": "index" }))
+            .unwrap();
+        let count: i64 = lib.one(
+            "SELECT count(*) FROM images WHERE job_id=? AND COALESCE(copy_of,0)=0",
+            [job],
+        );
+        assert_eq!(count, 1, "resume added nothing from the folder");
+        // Queued the same way: waiting its turn at the restart, then resumed.
+        lib.sql("UPDATE jobs SET status='queued' WHERE id=?", [job]);
+        let reopened2 = crate::desktop::Desktop::open(lib.root.clone()).unwrap();
+        reopened2
+            .dispatch("scan", json!({ "jobId": job, "stage": "index" }))
+            .unwrap();
+        let count: i64 = lib.one(
+            "SELECT count(*) FROM images WHERE job_id=? AND COALESCE(copy_of,0)=0",
+            [job],
+        );
+        assert_eq!(count, 1, "the queued resume added nothing either");
+    }
+
+    /// If the taken folder cannot be written, the request stays where it
+    /// is, unacted-on, for the next look -- never acted on from `in\` and
+    /// never leaving a reply file beside it there.
+    #[test]
+    fn a_request_whose_take_fails_is_left_for_the_next_look() {
+        let lib = Lib::new("lr-take-fails");
+        let shoot = lib.root.join("shoot");
+        fs::create_dir_all(&shoot).unwrap();
+        fs::write(shoot.join("a.CR3"), b"").unwrap();
+        let image = lib.frame("a", None);
+        let folder = shoot.to_string_lossy().into_owned();
+        lib.sql(
+            "UPDATE jobs SET root=? WHERE id=?",
+            params![folder.clone(), lib.job],
+        );
+        lib.sql(
+            "UPDATE images SET path=? WHERE id=?",
+            params![shoot.join("a.CR3").to_string_lossy(), image],
+        );
+        // Make the taken folder unwritable (same user: rename must fail).
+        let taken = lib.root.join("bridge/in/.taken");
+        fs::create_dir_all(&taken).unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&taken, fs::Permissions::from_mode(0o500)).unwrap();
+        let request = put_request(
+            &lib,
+            "req-stuck",
+            import_request(
+                json!([{"path": format!("{folder}/a.CR3"), "rating": 4, "pick": 1, "label": "green"}]),
+                &folder,
+            ),
+        );
+        let out = lib.run("lightroom_requests", json!({})).unwrap();
+        fs::set_permissions(&taken, fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(out["requests"], json!([]), "not acted on this look");
+        assert!(request.exists(), "still waiting in `in\\`");
+        assert!(
+            !lib.root.join("bridge/in/req-stuck.reply.json").exists(),
+            "no reply file lands in `in\\`"
+        );
+        let rating: Option<i64> = lib.d().db.lock().unwrap().query_row(
+            "SELECT catalog_rating FROM images WHERE id=?",
+            [image],
+            |row| row.get(0),
+        ).ok().flatten();
+        assert_eq!(rating, None, "marks were not applied from `in\\`");
+        // Next look, writable again: taken and acted on normally.
+        let out = lib.run("lightroom_requests", json!({})).unwrap();
+        assert_eq!(out["requests"].as_array().unwrap().len(), 1);
+    }
+
+    /// A taken request that passes the 24-hour line while unanswered is
+    /// filed away, not presented again at the next start.
+    #[test]
+    fn an_unanswered_request_older_than_a_day_is_filed_away() {
+        let lib = Lib::new("lr-taken-stale");
+        let folder = lib.root.to_string_lossy().into_owned();
+        let path = put_request(&lib, "req-slow", import_request(json!([]), &folder));
+        let first = lib.run("lightroom_requests", json!({})).unwrap();
+        assert_eq!(first["requests"].as_array().unwrap().len(), 1);
+        let taken = lib.root.join("bridge/in/.taken/req-slow.json");
+        assert!(taken.exists());
+        // A day passes while the question stays open.
+        let mut value: Value = serde_json::from_str(&fs::read_to_string(&taken).unwrap()).unwrap();
+        value["created_at"] = json!(iso_from_epoch(now() - 100_000.0));
+        fs::write(&taken, serde_json::to_vec(&value).unwrap()).unwrap();
+        let _ = path;
+        let out = lib.run("lightroom_requests", json!({})).unwrap();
+        assert_eq!(out["requests"], json!([]), "not presented again");
+        assert!(!taken.exists(), "filed away");
     }
 
     #[test]
