@@ -289,6 +289,44 @@ function Text.scanning(done, photos)
     .. 'Press %s when it has finished.', done or 0, Text.photos(photos or 0), Text.name.results)
 end
 
+-- Album names for a sentence: "A", "A" and "B", "A", "B" and 3 more.
+function Text.nameList(names)
+  local quoted = {}
+  for index, name in ipairs(names) do
+    quoted[index] = '"' .. name .. '"'
+  end
+  if #quoted <= 2 then
+    return table.concat(quoted, ' and ')
+  end
+  return string.format('%s, %s and %d more', quoted[1], quoted[2], #quoted - 2)
+end
+
+-- Albums that cannot send results yet (being worked on, or not finished).
+function Text.albumsNotReady(names)
+  return string.format('Conrod has not finished %s yet, so %s photos are left out.',
+    Text.nameList(names), #names == 1 and 'its' or 'their')
+end
+
+-- Albums that were asked and did not answer, and have nothing older either.
+function Text.albumsSilent(names)
+  return string.format('Conrod did not answer for %s, so %s photos are left out.',
+    Text.nameList(names), #names == 1 and 'its' or 'their')
+end
+
+-- Some of the results are older than the others because Conrod did not
+-- answer for these albums.
+function Text.resultsOlderFor(names, created)
+  return string.format('Conrod did not answer for %s. %s results are from %s.',
+    Text.nameList(names), #names == 1 and 'Its' or 'Their', Text.when(created))
+end
+
+-- Photos of a collection that no results file speaks for. True however many
+-- albums the collection spans, and whether or not they are ready.
+function Text.noResultsFor(number)
+  return string.format('%s in this collection %s no results from Conrod and %s left alone.',
+    Text.photos(number), number == 1 and 'has' or 'have', number == 1 and 'is' or 'are')
+end
+
 function Text.notInAlbum(number)
   return string.format('%s in this collection %s not in the folder Conrod worked on and %s left alone.',
     Text.photos(number), number == 1 and 'is' or 'are', number == 1 and 'is' or 'are')
@@ -326,9 +364,14 @@ function Text.resultsPreview(plan, options)
   if options.keywords and (plan.keywordsRefused or 0) > 0 then
     lines[#lines + 1] = Text.keywordsLeftOut(plan.keywordsRefused, true)
   end
-  if options.collection and plan.collectionName and plan.collectionAdds > 0 then
+  if options.collection and plan.collectionAdds > 0 and plan.collectionNames
+    and #plan.collectionNames == 1 then
     lines[#lines + 1] = string.format('%s will be added to the collection "%s".',
-      Text.photos(plan.collectionAdds), plan.collectionName)
+      Text.photos(plan.collectionAdds), plan.collectionNames[1])
+  elseif options.collection and plan.collectionAdds > 0 and plan.collectionNames
+    and #plan.collectionNames > 1 then
+    lines[#lines + 1] = string.format('%s will be added to the collections %s.',
+      Text.photos(plan.collectionAdds), Text.nameList(plan.collectionNames))
   end
   if #lines == 0 then
     lines[#lines + 1] = Text.results.nothingNew
@@ -344,6 +387,9 @@ function Text.resultsPreview(plan, options)
     lines[#lines + 1] = string.format('%s from Conrod %s not in this folder and %s left alone.',
       Text.photos(plan.others), plan.others == 1 and 'is' or 'are',
       plan.others == 1 and 'is' or 'are')
+  end
+  if plan.noResults and plan.noResults > 0 then
+    lines[#lines + 1] = Text.noResultsFor(plan.noResults)
   end
   if plan.notInAlbum and plan.notInAlbum > 0 then
     lines[#lines + 1] = Text.notInAlbum(plan.notInAlbum)

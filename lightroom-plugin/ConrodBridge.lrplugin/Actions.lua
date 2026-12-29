@@ -27,6 +27,11 @@ local Actions = {}
 Actions.WAIT_SECONDS = 60
 Actions.WAIT_STEP = 1
 Actions.QUICK_SECONDS = 6
+-- How many albums one press of Get results asks Conrod about. A view that
+-- spans more (a drive root over thirty albums) asks the closest ones, as
+-- App.albumsOfView orders them; the rest only count through the results that
+-- already wait for them. The wait is bounded as a whole, not per album.
+Actions.MAX_ASKED = 10
 
 local safe = Util.pcall
 
@@ -75,10 +80,15 @@ local function matcherFor(ctx)
   if view.kind == 'folder' then
     return function(info) return Packages.matchesFolder(info, view.path) end
   elseif view.kind == 'collection' then
-    local album, footprint = ctx.album, ctx.footprint
+    local albums, footprint = ctx.albums or {}, ctx.footprint
     return function(info)
-      if album then
-        return Packages.belongsToAlbum(info, album)
+      if #albums > 0 then
+        for _, album in ipairs(albums) do
+          if Packages.belongsToAlbum(info, album) then
+            return true
+          end
+        end
+        return false
       end
       if footprint and footprint.total == 0 and footprint.missing > 0 then
         return info.label == view.name
@@ -102,14 +112,23 @@ function Actions.gather(cache)
   ctx.packages = ctx.folders and Packages.list(ctx.folders, cache) or {}
   local view = ctx.view
   local usableStatus = ctx.status.kind == 'ok'
+  ctx.albums = {}
   if view.kind == 'folder' then
-    ctx.album = usableStatus and App.albumForFolder(ctx.status, view.path) or nil
+    if usableStatus then
+      ctx.albums = App.albumsOfView(ctx.status, view)
+    end
   elseif view.kind == 'collection' then
     if (usableStatus and #ctx.status.albums > 0) or #ctx.packages > 0 then
       ctx.footprint = collectionFootprint(ctx, cache)
       if usableStatus then
-        ctx.album = App.albumForCollection(ctx.status, ctx.footprint, view.name)
+        ctx.albums = App.albumsOfView(ctx.status, view, ctx.footprint)
       end
+    end
+  end
+  ctx.album = App.primaryAlbum(ctx.albums, view)
+  for _, album in ipairs(ctx.albums) do
+    if album.state == 'done' then
+      ctx.anyDone = true
     end
   end
   ctx.matches = matcherFor(ctx)
@@ -122,11 +141,21 @@ end
 
 -- How many photos of the collection the album does not hold, for the
 -- summary. Nothing for a folder, or when no album was taken.
-local function notInAlbum(ctx, rows)
-  if ctx.view.kind ~= 'collection' or not ctx.album or ctx.status.kind ~= 'ok' then
+local function notInAlbum(ctx, rows, info)
+  if ctx.view.kind ~= 'collection' or ctx.status.kind ~= 'ok' then
     return 0
   end
-  return App.notInAlbum(ctx.status, Catalog.footprintOfRows(rows), ctx.album)
+  local album = ctx.album
+  for _, candidate in ipairs(ctx.albums) do
+    if info and Packages.belongsToAlbum(info, candidate) then
+      album = candidate
+      break
+    end
+  end
+  if not album then
+    return 0
+  end
+  return App.notInAlbum(ctx.status, Catalog.footprintOfRows(rows), album)
 end
 
 local function viewIsUsable(view)
@@ -198,6 +227,10 @@ function Actions.describe(ctx)
     why.results = Text.why.noView
   elseif ctx.waitingResults then
     why.results = nil
+  elseif ctx.anyDone then
+    -- Some album of the view is finished, whatever the one the line speaks of
+    -- is doing: the button must not say no.
+    why.results = reasonForRequests()
   elseif state.kind == 'scanning' then
     why.results = Text.why.scanning
   elseif state.kind == 'indexed' or state.kind == 'queued' or state.kind == 'stopped'
@@ -407,17 +440,26 @@ end
 
 --- Get results -----------------------------------------------------------------------------------------------------------------
 
-local function findResults(ctx)
-  return Packages.newest(ctx.packages, 'results', ctx.matches)
+-- Is this results file the album's? By its number (the album's own), else by
+-- its folder; a file that names no album at all (an older Conrod) counts for
+-- an album when it belongs to the view.
+local function speaksFor(ctx, info, album)
+  if Packages.belongsToAlbum(info, album) then
+    return true
+  end
+  return info.albumId == nil and ctx.matches(info)
 end
 
--- Waits for fresh results that Conrod was asked for (the request sits at
--- requestPath). A running Conrod answers by itself, so Conrod is not started
--- before QUICK_SECONDS have passed; then it is started once, and the wait goes
--- on up to WAIT_SECONDS in all. Returns the new file's info, or nil plus
--- 'timeout', 'cancelled' or 'cannotStart' (and the cause). A request nobody
--- took is taken back, so that it cannot be answered later, unasked.
-local function waitForResults(context, ctx, requestPath)
+-- Waits for fresh results that Conrod was asked for: asks is a list of
+-- { album, path }, path being where that album's request sits. A running
+-- Conrod answers by itself, so Conrod is not started before QUICK_SECONDS
+-- have passed without any answer; then it is started once, and the wait goes
+-- on, for all albums together, up to WAIT_SECONDS in all. Sets ask.fresh to
+-- the new file's info of each album that answered. Returns nil, or
+-- 'timeout', 'cancelled' or 'cannotStart' (and the cause) when some did not.
+-- A request nobody took is taken back, so that it cannot be answered later,
+-- unasked.
+local function waitForResults(context, ctx, asks)
   local before = {}
   for _, info in ipairs(ctx.packages) do
     before[info.path] = true
@@ -427,8 +469,9 @@ local function waitForResults(context, ctx, requestPath)
   progress:setIndeterminate()
   local waited = 0
   local launched = false
-  local found, reason, cause
-  while waited < Actions.WAIT_SECONDS do
+  local answered = 0
+  local reason, cause
+  while waited < Actions.WAIT_SECONDS and answered < #asks do
     if progress:isCanceled() then
       reason = 'cancelled'
       break
@@ -437,17 +480,20 @@ local function waitForResults(context, ctx, requestPath)
     waited = waited + Actions.WAIT_STEP
     local folders = Paths.folders()
     local list = folders and Packages.list(folders) or {}
-    local fresh = {}
-    for _, info in ipairs(list) do
-      if not before[info.path] then
-        fresh[#fresh + 1] = info
+    for _, ask in ipairs(asks) do
+      if not ask.fresh then
+        for _, info in ipairs(list) do
+          local kind = Packages.kindOf(info)
+          if not before[info.path] and (kind == 'results' or kind == 'tooNew')
+            and speaksFor(ctx, info, ask.album) then
+            ask.fresh = info
+            answered = answered + 1
+            break
+          end
+        end
       end
     end
-    found = findResults({ packages = fresh, matches = ctx.matches })
-    if found then
-      break
-    end
-    if not launched and waited >= Actions.QUICK_SECONDS then
+    if answered == 0 and not launched and waited >= Actions.QUICK_SECONDS then
       launched = true
       local ok, launchProblem = App.launch(ctx.app)
       if not ok then
@@ -457,11 +503,23 @@ local function waitForResults(context, ctx, requestPath)
     end
   end
   progress:done()
-  if found then
-    return found
+  for _, ask in ipairs(asks) do
+    if not ask.fresh then
+      Paths.removeFile(ask.path)
+    end
   end
-  Paths.removeFile(requestPath)
-  return nil, reason or 'timeout', cause
+  if answered == #asks then
+    return nil
+  end
+  return reason or 'timeout', cause
+end
+
+-- What an album is called to a photographer.
+local function nameOf(album)
+  if album.label and album.label ~= '' then
+    return album.label
+  end
+  return Util.leafName(album.root)
 end
 
 local function changedCounts(plan, result)
@@ -520,37 +578,12 @@ function Actions.getResults(context, opts)
     return
   end
 
-  local info, kind = findResults(ctx)
-  local album = ctx.album
-  -- What the photographer decided in Conrod since the scan ended is only in
-  -- Conrod: when it can be asked, it is asked first, even if results are
-  -- already waiting.
-  local askFirst = album and album.state == 'done' and App.canRequest(ctx.app)
-  local olderNote
-  if askFirst then
-    local path, writeProblem = Requests.results(album.root)
-    if not path then
-      Ui.problem(Text.app.cannotSend, writeProblem)
-      return
-    end
-    local fresh, reason, cause = waitForResults(context, ctx, path)
-    if fresh then
-      info = fresh
-      kind = Packages.kindOf(fresh)
-    elseif reason == 'cancelled' then
-      Ui.say(Text.results.stoppedWaiting, 'info')
-      return
-    elseif info then
-      olderNote = Text.results.older(info.created)
-    elseif reason == 'cannotStart' then
-      Ui.problem(Text.app.cannotStart, cause)
-      return
-    else
-      Ui.say(Text.results.timedOut, 'warning')
-      return
-    end
-  elseif not info then
-    if not album then
+  local albums = ctx.albums
+  local used = {}
+  local olderNote, notReady, silent = nil, {}, {}
+  if #albums == 0 then
+    local info, kind = Packages.newest(ctx.packages, 'results', ctx.matches)
+    if not info then
       if ctx.status.kind ~= 'ok' then
         Ui.say(Text.stateLine(stateOf(ctx)) .. ' ' .. Text.nextStep(stateOf(ctx).kind), 'info')
       else
@@ -558,34 +591,143 @@ function Actions.getResults(context, opts)
       end
       return
     end
-    if album.state == 'scanning' then
-      Ui.say(Text.scanning(album.done, album.photos), 'info')
-      return
-    elseif album.state ~= 'done' then
-      Ui.say(Text.results.notFinished, 'info')
+    used[1] = { info = info, kind = kind }
+  else
+    -- Every album that can hold photos of the view speaks for its own photos.
+    local entries, asks = {}, {}
+    local canAsk = App.canRequest(ctx.app)
+    for _, album in ipairs(albums) do
+      local old, oldKind = Packages.newest(ctx.packages, 'results', function(info)
+        return speaksFor(ctx, info, album)
+      end)
+      local entry = { album = album, info = old, kind = oldKind }
+      entries[#entries + 1] = entry
+      -- What the photographer decided in Conrod since the scan ended is only
+      -- in Conrod: a finished album is asked first, even if results already
+      -- wait for it.
+      if album.state == 'done' and canAsk and #asks < Actions.MAX_ASKED then
+        local path, writeProblem = Requests.results(album.root, album.id)
+        if not path then
+          for _, ask in ipairs(asks) do
+            Paths.removeFile(ask.path)
+          end
+          Ui.problem(Text.app.cannotSend, writeProblem)
+          return
+        end
+        entry.ask = { album = album, path = path }
+        asks[#asks + 1] = entry.ask
+      end
+    end
+    local reason, cause
+    if #asks > 0 then
+      reason, cause = waitForResults(context, ctx, asks)
+    end
+    if reason == 'cancelled' then
+      Ui.say(Text.results.stoppedWaiting, 'info')
       return
     end
-    if not needConrod(ctx.app) then
+    local older = {}
+    for _, entry in ipairs(entries) do
+      local album = entry.album
+      if entry.ask and entry.ask.fresh then
+        entry.info, entry.kind = entry.ask.fresh, Packages.kindOf(entry.ask.fresh)
+        used[#used + 1] = entry
+      elseif entry.info then
+        -- Nothing newer came: what waits is used, and says how old it is.
+        if entry.ask then
+          older[#older + 1] = entry
+        end
+        used[#used + 1] = entry
+      elseif entry.ask then
+        silent[#silent + 1] = nameOf(album)
+      elseif album.state ~= 'done' then
+        notReady[#notReady + 1] = nameOf(album)
+      end
+    end
+    if #used == 0 then
+      if reason == 'cannotStart' then
+        Ui.problem(Text.app.cannotStart, cause)
+      elseif reason == 'timeout' then
+        Ui.say(Text.results.timedOut, 'warning')
+      else
+        local album = ctx.album
+        if album.state == 'scanning' then
+          Ui.say(Text.scanning(album.done, album.photos), 'info')
+        elseif album.state ~= 'done' then
+          Ui.say(Text.results.notFinished, 'info')
+        else
+          needConrod(ctx.app)
+        end
+      end
       return
+    end
+    if #older > 0 then
+      local oldest, names = nil, {}
+      for _, entry in ipairs(older) do
+        names[#names + 1] = nameOf(entry.album)
+        if not oldest or (entry.info.created or 0) < oldest then
+          oldest = entry.info.created or 0
+        end
+      end
+      if #older == #used then
+        olderNote = Text.results.older(oldest)
+      else
+        olderNote = Text.resultsOlderFor(names, oldest)
+      end
     end
   end
 
-  if kind == 'tooNew' then
-    Ui.problem(Text.packagesTooNew, 'version ' .. tostring(info.version))
-    return
+  -- The newest album speaks first: a photo that two albums hold comes from it.
+  table.sort(used, function(a, b)
+    local first = a.album and a.album.id or 0
+    local second = b.album and b.album.id or 0
+    return first > second
+  end)
+  local infos, seen = {}, {}
+  for _, entry in ipairs(used) do
+    if entry.kind == 'tooNew' then
+      Ui.problem(Text.packagesTooNew, 'version ' .. tostring(entry.info.version))
+      return
+    end
+    if not seen[entry.info.path] then
+      seen[entry.info.path] = true
+      infos[#infos + 1] = entry.info
+    end
   end
 
-  local byPath = Catalog.byPath(rows)
-  local plan = Results.plan(info, byPath, options)
-  plan.notInAlbum = notInAlbum(ctx, rows)
+  local function planFor(viewRows)
+    local made = Results.planAll(infos, Catalog.byPath(viewRows), options)
+    if view.kind == 'collection' and #albums > 0 then
+      local without = 0
+      for _, row in ipairs(viewRows) do
+        if not row.copy and not made.claimed[row] then
+          without = without + 1
+        end
+      end
+      made.noResults = without
+    end
+    return made
+  end
+
+  local plan = planFor(rows)
   if plan.matched == 0 and plan.bad == 0 then
     Ui.say(Text.results.noMatch, 'info')
     return
   end
   local headline = string.format('%s: %s', Text.results.title, view.name or '')
   local preview = Text.resultsPreview(plan, options)
+  local notes = {}
   if olderNote then
-    preview = olderNote .. '\n' .. preview
+    notes[#notes + 1] = olderNote
+  end
+  if #notReady > 0 then
+    notes[#notes + 1] = Text.albumsNotReady(notReady)
+  end
+  if #silent > 0 then
+    notes[#notes + 1] = Text.albumsSilent(silent)
+  end
+  if #notes > 0 then
+    preview = table.concat(notes, '\n') .. '\n' .. preview
   end
   if #plan.items == 0 then
     Ui.say(preview, 'info')
@@ -605,7 +747,7 @@ function Actions.getResults(context, opts)
     Ui.say(Text.stoppedByUser(0, #plan.items, Text.name.results), 'info')
     return
   end
-  plan = Results.plan(info, Catalog.byPath(freshRows), options)
+  plan = planFor(freshRows)
 
   local progress = Ui.progress(context, Text.name.results)
   progress:setPortionComplete(0, #plan.items)
@@ -632,13 +774,28 @@ function Actions.getResults(context, opts)
   end
   local complete = #result.failed == 0
   if complete then
-    Paths.moveAside(ctx.folders, 'done', info.path, '.done')
-    -- Older results of this album are never offered later.
+    -- What was used, and every older result of the same albums, is put away:
+    -- it is never offered later.
+    local away = {}
+    for _, entry in ipairs(used) do
+      away[entry.info.path] = true
+      Paths.moveAside(ctx.folders, 'done', entry.info.path, '.done')
+    end
     for _, other in ipairs(ctx.packages) do
-      if other.path ~= info.path and Packages.kindOf(other) == 'results'
-        and (other.created or 0) <= (info.created or 0)
-        and (album and Packages.belongsToAlbum(other, album) or (not album and ctx.matches(other))) then
-        Paths.moveAside(ctx.folders, 'done', other.path, '.done')
+      if not away[other.path] and Packages.kindOf(other) == 'results' then
+        for _, entry in ipairs(used) do
+          local mine
+          if entry.album then
+            mine = speaksFor(ctx, other, entry.album)
+          else
+            mine = ctx.matches(other)
+          end
+          if mine and (other.created or 0) <= (entry.info.created or 0) then
+            away[other.path] = true
+            Paths.moveAside(ctx.folders, 'done', other.path, '.done')
+            break
+          end
+        end
       end
     end
   end
@@ -719,7 +876,7 @@ function Actions.applyPreset(context, opts)
     presetName = objectName
   end
   plan.presetName = presetName
-  plan.notInAlbum = notInAlbum(ctx, rows)
+  plan.notInAlbum = notInAlbum(ctx, rows, info)
 
   if #plan.toApply == 0 then
     Ui.say(Text.preset.nothing, 'info')

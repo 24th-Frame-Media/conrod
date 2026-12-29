@@ -248,11 +248,104 @@ end
 function App.notInAlbum(status, footprint, album)
   local held = 0
   for _, folder in ipairs(footprint.folders) do
-    if App.albumForFolder(status, folder.path) == album then
+    if Util.matchRoot(folder.path, album.roots or { album.root }) then
       held = held + folder.count
     end
   end
   return footprint.total - held + footprint.missing
+end
+
+-- Albums are sorted newest first among equals: the newest album wins.
+local function newerFirst(a, b)
+  return (a.id or 0) > (b.id or 0)
+end
+
+-- Every album that can hold photos of the view, closest first. Two albums can
+-- have the same root (a second card copied into the folder), and an event
+-- folder can hold albums of its subfolders, so one album is never enough.
+--   folder view: an album whose root is the folder, or above it (it holds the
+--     folder), then those whose root is below it. Same root first, then the
+--     closest one above, then the ones below, newest first.
+--   collection view: an album whose root is, or is above, the folder of at
+--     least one photo; most photos held first. An album that holds none of the
+--     photos is never in the list.
+-- Returns albums, in that order.
+function App.albumsOfView(status, view, footprint)
+  local found = {}
+  if view.kind == 'folder' and view.path then
+    for _, album in ipairs(status.albums) do
+      local roots = album.roots or { album.root }
+      local kind, length = Util.matchRoot(view.path, roots)
+      if kind == 'same' then
+        found[#found + 1] = { album = album, rank = 1, length = length }
+      elseif kind then
+        found[#found + 1] = { album = album, rank = 2, length = length }
+      else
+        for _, root in ipairs(roots) do
+          if Util.isInside(root, view.path) then
+            found[#found + 1] = { album = album, rank = 3, length = 0 }
+            break
+          end
+        end
+      end
+    end
+    table.sort(found, function(a, b)
+      if a.rank ~= b.rank then
+        return a.rank < b.rank
+      end
+      if a.length ~= b.length then
+        return a.length > b.length
+      end
+      return newerFirst(a.album, b.album)
+    end)
+  elseif view.kind == 'collection' and footprint then
+    if footprint.total == 0 then
+      local album = footprint.missing > 0 and App.albumForLabel(status, view.name) or nil
+      return album and { album } or {}
+    end
+    for _, album in ipairs(status.albums) do
+      local held = 0
+      for _, folder in ipairs(footprint.folders) do
+        if Util.matchRoot(folder.path, album.roots or { album.root }) then
+          held = held + folder.count
+        end
+      end
+      if held > 0 then
+        found[#found + 1] = { album = album, held = held }
+      end
+    end
+    table.sort(found, function(a, b)
+      if a.held ~= b.held then
+        return a.held > b.held
+      end
+      return newerFirst(a.album, b.album)
+    end)
+  end
+  local albums = {}
+  for index, entry in ipairs(found) do
+    albums[index] = entry.album
+  end
+  return albums
+end
+
+-- The album the window talks about when several match: the one that carries
+-- the collection's name, else the newest one that is being scanned (the one
+-- that needs attention), else the closest.
+function App.primaryAlbum(albums, view)
+  if view.kind == 'collection' and view.name then
+    for _, album in ipairs(albums) do
+      if album.label == view.name then
+        return album
+      end
+    end
+  end
+  local scanning
+  for _, album in ipairs(albums) do
+    if album.state == 'scanning' and (not scanning or newerFirst(album, scanning)) then
+      scanning = album
+    end
+  end
+  return scanning or albums[1]
 end
 
 -- An album with exactly this name. Only the last resort for a collection.

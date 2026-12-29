@@ -547,6 +547,9 @@ struct Request {
     folders: Vec<(String, bool)>,
     photos: Vec<Value>,
     path: String,
+    /// The album a `results` request names. Two albums can share one root, so
+    /// the root alone does not say which one is asked for.
+    job: Option<i64>,
     /// When Lightroom made the request (its marks' made-at), if it said.
     created: Option<f64>,
 }
@@ -706,6 +709,7 @@ fn parse_request(value: &Value) -> std::result::Result<Request, String> {
                 folders: parsed_folders,
                 photos,
                 path: String::new(),
+                job: None,
                 created: value["created_at"].as_str().and_then(epoch_from_iso),
             })
         }
@@ -714,6 +718,7 @@ fn parse_request(value: &Value) -> std::result::Result<Request, String> {
             if !is_absolute(path) {
                 return Err(format!("the request path is not absolute: {path:?}"));
             }
+            let job = value["job_id"].as_i64().filter(|_| kind == "results");
             Ok(Request {
                 kind,
                 source_type: String::new(),
@@ -721,6 +726,7 @@ fn parse_request(value: &Value) -> std::result::Result<Request, String> {
                 folders: Vec::new(),
                 photos: Vec::new(),
                 path: path.to_string(),
+                job,
                 created: value["created_at"].as_str().and_then(epoch_from_iso),
             })
         }
@@ -1163,8 +1169,26 @@ fn finished_among(d: &Desktop, mut hits: Vec<Holding>) -> Option<Holding> {
         .find(|hit| contract_state(d, &hit.album) == "done")
 }
 
-fn results_reply(d: &Desktop, path: &str) -> Value {
-    let hits = holding(d, path);
+/// The album a request names by its number, if there still is one. A number
+/// that no album has any more (deleted) is no number: the root decides.
+fn named_album(d: &Desktop, job: Option<i64>) -> Option<Holding> {
+    let job = job?;
+    let album = album_rows(d)
+        .ok()?
+        .into_iter()
+        .find(|album| album.id == job)?;
+    Some(Holding {
+        album,
+        exact: true,
+        sent_root: None,
+    })
+}
+
+fn results_reply(d: &Desktop, path: &str, job: Option<i64>) -> Value {
+    let hits = match named_album(d, job) {
+        Some(hit) => vec![hit],
+        None => holding(d, path),
+    };
     // Known but not finished still owes the plug-in a state; unknown owes it
     // nothing but the name it asked for.
     let known = !hits.is_empty();
@@ -1388,7 +1412,7 @@ pub fn consume(d: &Desktop) -> Result<Value> {
                 reply
             }
             "open" => open_reply(d, &request.path),
-            _ => results_reply(d, &request.path),
+            _ => results_reply(d, &request.path, request.job),
         };
         if let Some(object) = reply.as_object_mut() {
             object.insert("file".into(), json!(name));
@@ -2445,6 +2469,62 @@ mod tests {
             "created_at": iso_from_epoch(now()),
             "path": path,
         })
+    }
+
+    #[test]
+    fn a_results_request_names_the_album_and_conrod_answers_for_exactly_that_one() {
+        let lib = Lib::new("lr-results-by-id");
+        // two cards copied into one folder: two albums with the same root
+        let root = lib.root.clone();
+        let second = conrod_store::create_job(
+            &lock(&lib.d().db),
+            &root,
+            Some("Card two"),
+            &json!(conrod_core::settings::Settings::default()),
+        )
+        .unwrap();
+        for job in [lib.job, second] {
+            lib.sql("UPDATE jobs SET status='done' WHERE id=?", params![job]);
+        }
+        let mut third_card = request_of("results", &root.to_string_lossy());
+        let reply_for = |lib: &Lib, name: &str, job: Option<i64>| {
+            let mut request = request_of("results", &root.to_string_lossy());
+            if let Some(job) = job {
+                request["job_id"] = json!(job);
+            }
+            ask(lib, name, request)
+        };
+        let reply = reply_for(&lib, "by-id-second", Some(second));
+        assert_eq!(
+            (&reply["ok"], &reply["jobId"]),
+            (&json!(true), &json!(second))
+        );
+        let reply = reply_for(&lib, "by-id-first", Some(lib.job));
+        assert_eq!(reply["jobId"], lib.job, "{reply}");
+        // the package written is the named album's
+        let package = |reply: &Value| -> Value {
+            let name = reply["package"].as_str().unwrap();
+            let path = lib.root.join("bridge/out").join(format!("{name}.json"));
+            serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
+        };
+        assert_eq!(package(&reply)["album"]["job_id"], lib.job);
+        // an id nobody has any more: the root decides, as it always did
+        let reply = reply_for(&lib, "by-id-gone", Some(9999));
+        assert_eq!(reply["ok"], true, "{reply}");
+        assert!([json!(lib.job), json!(second)].contains(&reply["jobId"]));
+        // not finished: the named album is not answered for, nor is another
+        lib.sql(
+            "UPDATE jobs SET status='indexed' WHERE id=?",
+            params![second],
+        );
+        let reply = reply_for(&lib, "by-id-not-done", Some(second));
+        assert_eq!(
+            (&reply["ok"], &reply["known"]),
+            (&json!(false), &json!(true))
+        );
+        third_card["job_id"] = json!("not a number");
+        let reply = ask(&lib, "by-id-text", third_card);
+        assert_eq!(reply["ok"], true, "a job_id that is no number is no job_id");
     }
 
     #[test]

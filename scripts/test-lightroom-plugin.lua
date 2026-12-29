@@ -89,7 +89,7 @@ end
 local currentCatalog, currentFolders
 local presetFoldersCalls, homePathValue, yieldCalls = 0, nil, 0
 local tasks, taskErrors, currentTask, clockNow, sleepCount
-local sleepHook, answerRequests, answeredCount
+local sleepHook, answerRequests, answeredCount, silentAlbums
 local modalAnswers, confirmAnswers, openPanelResult
 local dialogs, shown, windows, executed, executeCode, bezels, revealed
 local prefsStore, cancelAtCheck, cancelTitle, cancelScopeIndex, progressScopes
@@ -114,7 +114,7 @@ local function resetScenario()
   yieldCalls = 0
   tasks, taskErrors, currentTask = {}, {}, nil
   clockNow, sleepCount, sleepHook = 1000000, 0, nil
-  answerRequests, answeredCount = true, 0
+  answerRequests, answeredCount, silentAlbums = true, 0, {}
   modalAnswers, confirmAnswers = {}, {}
   openPanelResult = nil
   dialogs, shown, windows, executed, bezels, revealed = {}, {}, {}, {}, {}, {}
@@ -1140,33 +1140,44 @@ end
 -- that wants Conrod silent sets answerRequests = false.
 local function conrodAnswers()
   local inbox = bridgeDir('in') .. '/'
-  local asked = false
-  for path in pairs(files) do
+  local asked = {}
+  for path, text in pairs(files) do
     local leaf = path:sub(#inbox + 1)
     if path:sub(1, #inbox) == inbox and not leaf:find('/') and leaf:match('^results%-') then
-      files[inbox .. '.taken/' .. leaf] = files[path]
+      files[inbox .. '.taken/' .. leaf] = text
       files[path] = nil
-      asked = true
+      asked[#asked + 1] = leaf
     end
   end
-  if not asked then
-    return
-  end
-  local newest, newestAt
+  table.sort(asked)
   local outbox = bridgeDir('out') .. '/'
-  for path, text in pairs(files) do
-    if path:sub(1, #outbox) == outbox and path:match('%.json$') then
-      local data = TestJson.decode(text)
-      if type(data) == 'table' and data.direction == 'to-lightroom' and data.kind == nil
-        and type(data.created_at) == 'string' and (not newestAt or data.created_at > newestAt) then
-        newest, newestAt = data, data.created_at
+  for _, leaf in ipairs(asked) do
+    local request = TestJson.decode(files[inbox .. '.taken/' .. leaf])
+    local job = type(request) == 'table' and request.job_id or nil
+    if not (job and silentAlbums[job]) then
+      local newest, newestAt, ofJob, ofJobAt
+      for path, text in pairs(files) do
+        if path:sub(1, #outbox) == outbox and path:match('%.json$') then
+          local data = TestJson.decode(text)
+          if type(data) == 'table' and data.direction == 'to-lightroom' and data.kind == nil
+            and type(data.created_at) == 'string' then
+            if not newestAt or data.created_at > newestAt then
+              newest, newestAt = data, data.created_at
+            end
+            if job and data.album and data.album.job_id == job
+              and (not ofJobAt or data.created_at > ofJobAt) then
+              ofJob, ofJobAt = data, data.created_at
+            end
+          end
+        end
+      end
+      local answer = ofJob or newest
+      if answer then
+        answeredCount = answeredCount + 1
+        answer.created_at = os.date('!%Y-%m-%dT%H:%M:%SZ', os.time())
+        files[outbox .. 'fresh-' .. answeredCount .. '.json'] = TestJson.encode(answer)
       end
     end
-  end
-  if newest then
-    answeredCount = answeredCount + 1
-    newest.created_at = os.date('!%Y-%m-%dT%H:%M:%SZ', os.time())
-    files[outbox .. 'fresh-' .. answeredCount .. '.json'] = TestJson.encode(newest)
   end
 end
 
@@ -1575,7 +1586,7 @@ local function presetPackage(opts)
     format = 'conrod.lightroom.bridge', version = opts.version or 2,
     kind = opts.kind == nil and 'preset' or opts.kind,
     direction = 'to-lightroom',
-    album = { label = 'Race', root = opts.root or FOLDER, aliases = opts.aliases },
+    album = { label = 'Race', root = opts.root or FOLDER, aliases = opts.aliases, job_id = opts.jobId },
     created_at = opts.created or iso(-60),
     producer = { app = 'conrod', version = 'test' },
     preset = {
@@ -2721,11 +2732,12 @@ test('photos in several albums: the album with most is taken and the rest is sai
   writeOut('race.json', resultsPackage({ jobId = 2,
     photos = { { path = racePath(1), pick = 1 }, { path = racePath(2), pick = 1 } } }))
   local window = openWindow()
-  eq(window.props.stateLine, 'Conrod has finished. 2 keepers are ready.', 'the album with most')
+  eq(window.props.stateLine, 'Conrod is working: 10 of 40 photos.', 'the album that is being worked on first')
   closeWindow(window)
   runMenu('MenuGetResults.lua', 'Get results, spread')
   eq(inRace[1]._pick, 1, 'applied')
-  contains('1 photo in this collection is not in the folder Conrod worked on and is left alone.')
+  contains('2 photos in this collection have no results from Conrod and are left alone.')
+  contains('Conrod has not finished "Best of" yet, so its photos are left out.')
   eq(inOther[1]._pick or 0, 0, 'the photo of the other album is not touched')
   eq(allWrites(inOther[1]), '', 'and nothing was written to it')
 end)
@@ -2778,7 +2790,7 @@ test('offline photos and virtual copies: copies count once, a missing path is no
     photos = { { path = racePath(1), pick = 1 } } }))
   runMenu('MenuGetResults.lua', 'Get results, offline')
   eq(photos[1]._pick, 1, 'applied')
-  contains('2 photos in this collection are not in the folder Conrod worked on and are left alone.')
+  contains('3 photos in this collection have no results from Conrod and are left alone.')
 end)
 
 test('when no photo has a path the name is the last resort', function()
@@ -3536,6 +3548,259 @@ test('Get results with no folder open asks for the folder that was culled', func
   contains('Open the folder or the collection you culled, then press Get results.')
 end)
 
+--- Tests: Get results covers every album the photos in view belong to ----------------------
+
+local function confirmTextOf()
+  local text
+  for _, dialog in ipairs(dialogs) do
+    if dialog.kind == 'confirm' then
+      text = dialog.text
+    end
+  end
+  return text
+end
+
+local function progressBarsOf(title)
+  local number = 0
+  for _, scope in ipairs(progressScopes) do
+    if scope._title == title then
+      number = number + 1
+    end
+  end
+  return number
+end
+
+local function requestsOf()
+  local list = requestsWritten('results-')
+  table.sort(list, function(a, b) return a.data.job_id < b.data.job_id end)
+  return list
+end
+
+test('two albums with the same folder: each is asked by its number, one summary for both', function()
+  local photos = racePhotos(4)
+  setup(photos, trackSpecs(), {})
+  writeStatus({
+    album('done', { id = 1, label = 'Card A' }),
+    album('done', { id = 2, label = 'Card B' }),
+  })
+  writeOut('a.json', resultsPackage({ label = 'Card A', jobId = 1, created = iso(-3600),
+    photos = { { path = racePath(1), pick = 1 }, { path = racePath(2), pick = 1 } } }))
+  writeOut('b.json', resultsPackage({ label = 'Card B', jobId = 2, created = iso(-3600),
+    photos = { { path = racePath(3), pick = -1 }, { path = racePath(4), rating = 4 } } }))
+  local window = openWindow()
+  eq(enabled(window, 'Get results'), true, 'the button works')
+  check(click(window, 'Get results'), 'pressed')
+  local asked = requestsOf()
+  eq(#asked, 2, 'one request for each album')
+  eq(asked[1].data.job_id, 1, 'the first album by its number')
+  eq(asked[2].data.job_id, 2, 'the second album by its number')
+  eq(asked[1].data.path, FOLDER, 'and its folder')
+  eq(asked[2].data.path, FOLDER, 'the same one')
+  eq(#executed, 0, 'a Conrod that answers is not started')
+  local text = confirmTextOf()
+  check(text, 'one summary')
+  check(text:find('2 photos will be flagged as picks.', 1, true), 'totals of both albums: ' .. text)
+  check(text:find('1 photo will be flagged as rejected.', 1, true), 'totals of both albums: ' .. text)
+  check(text:find('1 photo will get stars.', 1, true), 'totals of both albums: ' .. text)
+  eq(photos[1]._pick, 1, 'album A')
+  eq(photos[2]._pick, 1, 'album A')
+  eq(photos[3]._pick, -1, 'album B')
+  eq(photos[4]._rating, 4, 'album B')
+  eq(progressBarsOf('Waiting for Conrod to send the results.'), 1, 'one waiting bar')
+  check(not inOut('a.json') and not inOut('b.json'), 'every file of both albums is put away')
+  closeWindow(window)
+end)
+
+test('a collection over two albums takes each photo from one file, the newest album first', function()
+  local photos = racePhotos(3)
+  collectionScenario('Both days', photos)
+  writeStatus({
+    album('done', { id = 1, label = 'Day 1' }),
+    album('done', { id = 2, label = 'Day 2' }),
+  })
+  writeOut('one.json', resultsPackage({ label = 'Day 1', jobId = 1, collection = 'Keepers - Day 1',
+    photos = { { path = racePath(1), pick = -1 }, { path = racePath(2), pick = -1 },
+      { path = racePath(3), pick = -1 } } }))
+  writeOut('two.json', resultsPackage({ label = 'Day 2', jobId = 2, collection = 'Keepers - Day 2',
+    photos = { { path = racePath(2), pick = 1 }, { path = racePath(3), pick = 1 } } }))
+  runMenu('MenuGetResults.lua', 'Get results, two albums')
+  eq(photos[1]._pick, -1, 'only the older album has this photo')
+  eq(photos[2]._pick, 1, 'a photo of both albums comes from the newest album')
+  eq(photos[3]._pick, 1, 'also this one')
+  eq(allWrites(photos[2]), 'pickStatus=1', 'written once')
+  eq(allWrites(photos[3]), 'pickStatus=1', 'written once')
+  local text = confirmTextOf()
+  check(text:find('1 photo will be flagged as rejected.', 1, true), 'totals over both: ' .. tostring(text))
+  check(text:find('2 photos will be flagged as picks.', 1, true), 'totals over both')
+  check(not text:find('no results', 1, true), 'nothing is said of photos without results when there are none')
+end)
+
+test('each album keeps its own collection and the summary names them without getting long', function()
+  local photos = racePhotos(2)
+  local catalog = collectionScenario('Both days', photos)
+  writeStatus({
+    album('done', { id = 1, label = 'Day 1' }),
+    album('done', { id = 2, label = 'Day 2' }),
+  })
+  writeOut('one.json', resultsPackage({ jobId = 1, collection = 'Conrod keepers - Day 1',
+    photos = { { path = racePath(1), pick = 1 } } }))
+  writeOut('two.json', resultsPackage({ jobId = 2, collection = 'Conrod keepers - Day 2',
+    photos = { { path = racePath(2), pick = 1 } } }))
+  runMenu('MenuGetResults.lua', 'Get results, two collections')
+  check(confirmTextOf():find('2 photos will be added to the collections "Conrod keepers - Day 2" and "Conrod keepers - Day 1".', 1, true),
+    'both named: ' .. tostring(confirmTextOf()))
+  eq(#catalog._collectionSets[1]._children, 2, 'two collections')
+  for _, child in ipairs(catalog._collectionSets[1]._children) do
+    eq(#child._added, 1, 'one photo in each')
+  end
+  contains('To undo, press Ctrl+Z (Cmd+Z on a Mac).', 'the undo hint is still there')
+end)
+
+test('the undo hint counts the steps of both albums together', function()
+  local photos, first, second = racePhotos(600), {}, {}
+  for index, photo in ipairs(photos) do
+    local list = index <= 300 and first or second
+    list[#list + 1] = { path = photo._path, pick = 1 }
+  end
+  collectionScenario('Both', photos)
+  writeStatus({
+    album('done', { id = 1, label = 'Day 1' }),
+    album('done', { id = 2, label = 'Day 2' }),
+  })
+  writeOut('one.json', resultsPackage({ jobId = 1, photos = first }))
+  writeOut('two.json', resultsPackage({ jobId = 2, photos = second }))
+  runMenu('MenuGetResults.lua', 'Get results, 600 over two albums')
+  contains('Done. 600 picks.')
+  contains('Ctrl+Z (Cmd+Z on a Mac) 2 times.', 'two write blocks in all')
+end)
+
+test('photos of an album that is still being scanned are left out, in one sentence with its name', function()
+  local inRace, inOther = racePhotos(2), otherPhotos(2)
+  collectionScenario('Both', join(inRace, inOther))
+  writeStatus({
+    album('done', { id = 1, label = 'Race', root = FOLDER }),
+    album('scanning', { id = 2, label = 'Other shoot', root = OTHER }),
+  })
+  writeOut('race.json', resultsPackage({ jobId = 1,
+    photos = { { path = racePath(1), pick = 1 }, { path = racePath(2), pick = 1 } } }))
+  runMenu('MenuGetResults.lua', 'Get results, one scanning')
+  eq(#requestsWritten('results-'), 1, 'only the finished album is asked')
+  eq(inRace[1]._pick, 1, 'the others still come')
+  local text = confirmTextOf()
+  check(text:find('Conrod has not finished "Other shoot" yet, so its photos are left out.', 1, true), text)
+  check(text:find('2 photos in this collection have no results from Conrod and are left alone.', 1, true), text)
+end)
+
+test('the window says what the album with the name or the one being scanned does, and the button never says no', function()
+  local photos = join(racePhotos(2), otherPhotos(2))
+  collectionScenario('Beta', photos)
+  writeStatus({
+    album('scanning', { id = 1, label = 'Alpha', root = FOLDER }),
+    album('done', { id = 2, label = 'Gamma', root = OTHER }),
+  })
+  local window = openWindow()
+  eq(window.props.stateLine, 'Conrod is working: 10 of 40 photos.', 'the one that is being scanned')
+  eq(enabled(window, 'Get results'), true, 'but a finished album can bring its results')
+  closeWindow(window)
+  collectionScenario('Gamma', photos)
+  writeStatus({
+    album('scanning', { id = 1, label = 'Alpha', root = FOLDER }),
+    album('done', { id = 2, label = 'Gamma', root = OTHER }),
+  })
+  window = openWindow()
+  eq(window.props.stateLine, 'Conrod has finished. The results are ready.', 'the name decides first')
+  closeWindow(window)
+end)
+
+test('an album that does not answer is told apart: older results with its name, or left out', function()
+  local photos = racePhotos(4)
+  collectionScenario('Both', photos)
+  writeStatus({
+    album('done', { id = 1, label = 'Card A' }),
+    album('done', { id = 2, label = 'Card B' }),
+  })
+  silentAlbums[2] = true
+  writeOut('a.json', resultsPackage({ jobId = 1, created = iso(-7200),
+    photos = { { path = racePath(1), pick = 1 }, { path = racePath(2), pick = 1 } } }))
+  writeOut('b.json', resultsPackage({ jobId = 2, created = iso(-3600),
+    photos = { { path = racePath(3), pick = 1 }, { path = racePath(4), pick = 1 } } }))
+  runMenu('MenuGetResults.lua', 'Get results, one silent')
+  local text = confirmTextOf()
+  local moment = os.date('*t', os.time() - 3600)
+  local months = { 'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec' }
+  local said = string.format('Conrod did not answer for "Card B". Its results are from %d %s, %02d:%02d.',
+    moment.day, months[moment.month], moment.hour, moment.min)
+  eq(text:sub(1, #said), said, 'names the album and the time')
+  eq(#executed, 0, 'Conrod answered the other album, so it is running and is not started')
+  check(sleptTotal >= 60 and sleptTotal < 130, 'one bounded wait for both, not one each: ' .. sleptTotal)
+  eq(photos[1]._pick, 1, 'the one that answered')
+  eq(photos[4]._pick, 1, 'the older ones are still used')
+  eq(#requestsWritten('results-'), 2, 'both requests were taken by Conrod and stay where it put them')
+
+  -- nothing older for the silent album: its photos are left out, and said
+  collectionScenario('Both', photos)
+  writeStatus({
+    album('done', { id = 1, label = 'Card A' }),
+    album('done', { id = 2, label = 'Card B' }),
+  })
+  silentAlbums[2] = true
+  writeOut('a.json', resultsPackage({ jobId = 1, created = iso(-7200),
+    photos = { { path = racePath(1), pick = 1 } } }))
+  dialogs = {}
+  runMenu('MenuGetResults.lua', 'Get results, one silent, nothing older')
+  local again = confirmTextOf() or textOf('normal')
+  check(again:find('Conrod did not answer for "Card B", so its photos are left out.', 1, true), again)
+  check(again:find('3 photos in this collection have no results from Conrod and are left alone.', 1, true), again)
+end)
+
+test('a drive root over many albums asks only the closest ones, and waits once for all of them', function()
+  local photos = racePhotos(3)
+  setup(photos, trackSpecs(), {})
+  local list = {}
+  for index = 1, 14 do
+    list[index] = album('done', { id = index, label = 'Cam ' .. index,
+      root = string.format('%s\\Cam %02d', FOLDER, index) })
+  end
+  writeStatus(list)
+  for index = 1, 14 do
+    writeOut(string.format('cam%02d.json', index), resultsPackage({ jobId = index,
+      root = string.format('%s\\Cam %02d', FOLDER, index), created = iso(-3600),
+      photos = { { path = string.format('%s\\Cam %02d\\IMG_0001.CR3', FOLDER, index), pick = 1 } } }))
+  end
+  local started = os.clock()
+  runMenu('MenuGetResults.lua', 'Get results, many albums')
+  eq(#requestsWritten('results-'), Actions and Actions.MAX_ASKED or 10, 'ten requests, no more')
+  check(os.clock() - started < 20, 'quick')
+  check(sleptTotal < 20, 'one short wait: ' .. sleptTotal)
+end)
+
+test('Get results with several albums and an old Conrod works from what already waits', function()
+  local photos = racePhotos(2)
+  setup(photos, trackSpecs(), { app = { bridge = 1 } })
+  writeStatus({
+    album('done', { id = 1, label = 'Card A' }),
+    album('done', { id = 2, label = 'Card B' }),
+  })
+  writeOut('b.json', resultsPackage({ jobId = 2, photos = { { path = racePath(2), pick = 1 } } }))
+  runMenu('MenuGetResults.lua', 'Get results, old Conrod, two albums')
+  eq(photos[2]._pick, 1, 'applied')
+  eq(#requestsWritten('results-'), 0, 'nothing asked of a Conrod that cannot be asked')
+end)
+
+test('Apply a preset finds the preset file of a second album with the same folder', function()
+  local photos = racePhotos(2)
+  collectionScenario('Both', photos)
+  writeStatus({
+    album('done', { id = 1, label = 'Card A' }),
+    album('done', { id = 2, label = 'Card B' }),
+  })
+  local entries = { { path = racePath(1) }, { path = racePath(2) } }
+  writeOut('theirs.json', presetPackage({ jobId = 2, photos = entries }))
+  local window = openWindow()
+  eq(enabled(window, 'Apply a preset'), true, 'the preset of the second album is found')
+  closeWindow(window)
+end)
+
 --- Tests: an album Conrod keeps under the name of its share --------------------------------
 
 -- Lightroom says Z:\\Race (or the share itself); Conrod's album was made with
@@ -3670,7 +3935,7 @@ local function presetScenario(count, opts)
   return catalog, photos, presets, entries
 end
 
-test('a collection gets the preset of the album its photos are in, and the rest is said', function()
+test('a collection gets the newest preset of the albums its photos are in, and the rest is said', function()
   local inRace, inOther = racePhotos(2), otherPhotos(1)
   collectionScenario('Best of', join(inRace, inOther))
   writeStatus({
@@ -3696,11 +3961,11 @@ test('a collection gets the preset of the album its photos are in, and the rest 
   end
   check(confirm, 'a summary was shown first')
   eq(confirm.text, table.concat({
-    '2 photos will get the preset "Track Warm".',
-    '1 photo in this collection is not in the folder Conrod worked on and is left alone.',
+    '1 photo will get the preset "Track Warm".',
+    '2 photos in this collection are not in the folder Conrod worked on and are left alone.',
   }, '\n'), 'summary')
-  eq(#inRace[1]._presetCalls, 1, 'applied')
-  eq(#inOther[1]._presetCalls, 0, 'not applied to a photo of the other album')
+  eq(#inOther[1]._presetCalls, 1, 'the newest preset file is the one that is used')
+  eq(#inRace[1]._presetCalls, 0, 'not applied to a photo of the other album')
   closeWindow(window)
 end)
 

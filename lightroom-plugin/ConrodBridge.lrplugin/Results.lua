@@ -88,16 +88,11 @@ local function collectionName(data)
   return name
 end
 
--- options = { stars, flags, colours, keywords, collection, replace }
--- byPath = Catalog.byPath(rows) for the photos in view.
-function Results.plan(info, byPath, options)
-  local plan = {
-    picks = 0, rejects = 0, unflagged = 0, stars = 0, starsRemoved = 0,
-    colours = 0, keywordPhotos = 0, keywordsRefused = 0, collectionAdds = 0,
-    kept = 0, others = 0, bad = 0, matched = 0,
-    collectionName = collectionName(info.data),
-    items = {}, problems = {},
-  }
+-- Adds what one results file says to the plan. A photo belongs to the first
+-- file that has an entry for it (claimed): the files come newest album first,
+-- so a photo that two albums hold is written once, from the newest.
+local function addFile(plan, info, byPath, options, claimed, strangers)
+  local name = collectionName(info.data)
   for _, raw in ipairs(info.data.photos) do
     local entry, problem = readEntry(raw)
     if not entry then
@@ -106,9 +101,21 @@ function Results.plan(info, byPath, options)
     else
       local row = Util.lookup(byPath, entry.path, info.roots)
       if not row then
-        plan.others = plan.others + 1
+        local key = Util.pathKey(entry.path)
+        if not (key and strangers[key]) then
+          if key then
+            strangers[key] = true
+          end
+          plan.others = plan.others + 1
+        end
+      elseif claimed[row] ~= nil and claimed[row] ~= info then
+        -- another album's file already spoke for this photo
       else
-        plan.matched = plan.matched + 1
+        if claimed[row] == nil then
+          plan.matched = plan.matched + 1
+        end
+        claimed[row] = info
+        plan.claimed[row] = true
         local item = { photo = row.photo, path = row.path }
         local kept = false
         local changes = false
@@ -190,10 +197,14 @@ function Results.plan(info, byPath, options)
           end
         end
 
-        if options.collection and plan.collectionName and entry.pick == 1 then
-          item.collect = true
+        if options.collection and name and entry.pick == 1 then
+          item.collect = name
           plan.collectionAdds = plan.collectionAdds + 1
           changes = true
+          if not plan.collectionSeen[name] then
+            plan.collectionSeen[name] = true
+            plan.collectionNames[#plan.collectionNames + 1] = name
+          end
         end
 
         if kept then
@@ -206,7 +217,31 @@ function Results.plan(info, byPath, options)
       end
     end
   end
+end
+
+-- options = { stars, flags, colours, keywords, collection, replace }
+-- byPath = Catalog.byPath(rows) for the photos in view.
+-- infos = the results files to use, newest album first.
+function Results.planAll(infos, byPath, options)
+  local plan = {
+    picks = 0, rejects = 0, unflagged = 0, stars = 0, starsRemoved = 0,
+    colours = 0, keywordPhotos = 0, keywordsRefused = 0, collectionAdds = 0,
+    kept = 0, others = 0, bad = 0, matched = 0,
+    collectionName = infos[1] and collectionName(infos[1].data) or nil,
+    collectionNames = {}, collectionSeen = {},
+    claimed = {},
+    items = {}, problems = {},
+  }
+  local claimed, strangers = {}, {}
+  for _, info in ipairs(infos) do
+    addFile(plan, info, byPath, options, claimed, strangers)
+  end
   return plan
+end
+
+-- One file: the plan of Results.planAll for it alone.
+function Results.plan(info, byPath, options)
+  return Results.planAll({ info }, byPath, options)
 end
 
 --- Writing -------------------------------------------------------------------------------------
@@ -330,22 +365,30 @@ function Results.apply(catalog, plan, progress)
       for _, item in ipairs(items) do
         writeItem(catalog, item, keywordCache)
       end
-      if plan.collectionName then
-        local picked = {}
-        for _, item in ipairs(items) do
-          if item.collect then
-            picked[#picked + 1] = item.photo
+      -- Each album keeps its own collection: the photos are grouped by the
+      -- name their file gave.
+      local order, groups = {}, {}
+      for _, item in ipairs(items) do
+        if item.collect then
+          if not groups[item.collect] then
+            groups[item.collect] = {}
+            order[#order + 1] = item.collect
           end
+          local group = groups[item.collect]
+          group[#group + 1] = item.photo
         end
-        if #picked > 0 then
-          local collection = findOrCreateCollection(catalog, plan.collectionName)
-          if collection then
-            collection:addPhotos(picked)
-            collectionProblem = nil
-          else
-            collectionProblem = 'could not make the collection ' .. plan.collectionName
-          end
+      end
+      local problem
+      for _, name in ipairs(order) do
+        local collection = findOrCreateCollection(catalog, name)
+        if collection then
+          collection:addPhotos(groups[name])
+        else
+          problem = 'could not make the collection ' .. name
         end
+      end
+      if #order > 0 then
+        collectionProblem = problem
       end
     end)
     return status, cause

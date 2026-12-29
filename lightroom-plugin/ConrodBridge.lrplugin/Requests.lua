@@ -84,11 +84,18 @@ function Requests.open(path)
   return write('open', Util.leafName(path), data)
 end
 
--- Ask Conrod to write the finished album's results now.
-function Requests.results(path)
+-- Ask Conrod to write the finished album's results now. Two albums can have
+-- the same folder, so the album's number goes along: Conrod answers for that
+-- album, and one that is gone is answered by its folder.
+function Requests.results(path, albumId)
   local data = envelope(2, 'results')
   data.path = path
-  return write('results', Util.leafName(path), data)
+  local name = Util.leafName(path)
+  if type(albumId) == 'number' then
+    data.job_id = albumId
+    name = name .. '-' .. string.format('%d', albumId)
+  end
+  return write('results', name, data)
 end
 
 -- The stars and flags of these photos, as they are in Lightroom (the
