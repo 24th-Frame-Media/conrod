@@ -34,9 +34,26 @@ pub fn folder_photos(d: &Desktop, a: &FolderArgs) -> Result<Value> {
     if !root.is_dir() {
         return Err("Choose a photo folder".into());
     }
-    let discovered = crate::discover_files(&root, a.recursive);
-    let skipped = discovered.skipped;
-    let found = discovered.paths;
+    // Only the named photos are looked at (a Lightroom collection or
+    // selection): their folders are read, never the whole listing under
+    // `root`, and the wall shows only them. Named photos that are gone are
+    // counted in `missingPhotos`, not hidden.
+    let (skipped, found, missing_photos) = if a.only.is_empty() {
+        let discovered = crate::discover_files(&root, a.recursive);
+        (discovered.skipped, discovered.paths, 0)
+    } else {
+        let mut there = Vec::new();
+        let mut gone = 0usize;
+        for name in &a.only {
+            let path = PathBuf::from(name);
+            if path.is_file() {
+                there.push(path);
+            } else {
+                gone += 1;
+            }
+        }
+        (Vec::new(), there, gone)
+    };
     if found.is_empty() && !skipped.is_empty() {
         return Err(format!(
             "No photos could be imported from that folder: {} photo{} skipped because {} path is not valid UTF-8 ({}); rename {} to a UTF-8 name and import again",
@@ -82,6 +99,9 @@ pub fn folder_photos(d: &Desktop, a: &FolderArgs) -> Result<Value> {
         "album": album,
         "folders": folders,
     });
+    if missing_photos > 0 {
+        reply["missingPhotos"] = json!(missing_photos);
+    }
     if !skipped.is_empty() {
         reply["skippedNonUtf8"] = json!(skipped
             .iter()

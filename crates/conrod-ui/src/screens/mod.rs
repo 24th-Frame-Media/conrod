@@ -18,6 +18,7 @@ pub mod known;
 pub mod library;
 pub mod lightroom;
 pub mod lightroom_import;
+pub mod lightroom_requests;
 pub mod loupe_ctl;
 mod model_workers;
 mod pictures;
