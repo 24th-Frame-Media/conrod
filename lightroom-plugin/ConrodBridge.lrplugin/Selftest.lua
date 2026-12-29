@@ -1,8 +1,8 @@
 -- Selftest.lua -- tests for Json.lua, runnable two ways:
 --
---   1. Outside Lightroom (any Lua 5.1/LuaJIT on PATH):
---        lua Selftest.lua          -- prints one line per test, exit 1 on failure
---        luajit Selftest.lua
+--   1. Outside Lightroom (any Lua 5.1/LuaJIT on PATH), through the runner
+--      that prints one line per test and exits 1 on failure:
+--        lua scripts/run-json-selftest.lua
 --
 --   2. Inside Lightroom Classic: register MenuSelftest.lua temporarily in
 --      ConrodBridge.lrplugin/Info.lua (see README.md). It shows the same
@@ -11,8 +11,12 @@
 -- The tests cover the encoder/decoder contract the bridge relies on, not
 -- Lightroom APIs.
 
+-- Inside Lightroom the plug-in folder is _PLUGIN.path; outside it the folder
+-- of this script.
 local scriptDirectory = '.'
-if type(arg) == 'table' and type(arg[0]) == 'string' then
+if type(rawget(_G, '_PLUGIN')) == 'table' and type(_PLUGIN.path) == 'string' then
+  scriptDirectory = _PLUGIN.path
+elseif type(arg) == 'table' and type(arg[0]) == 'string' then
   local directory = arg[0]:match('^(.*)[/\\][^/\\]+$')
   if directory and directory ~= '' then
     scriptDirectory = directory
@@ -232,19 +236,6 @@ function Selftest.run()
 
   lines[#lines + 1] = string.format('%d tests, %d failed', total, failures)
   return lines, failures
-end
-
--- Standalone run: Lightroom has no `arg` table, so this only fires for
--- lua/luajit from a shell.
-if type(arg) == 'table' and type(rawget(_G, '_PLUGIN')) ~= 'table' then
-  local lines, failures = Selftest.run()
-  for _, line in ipairs(lines) do
-    print(line)
-  end
-  if failures > 0 then
-    os.exit(1)
-  end
-  os.exit(0)
 end
 
 return Selftest
