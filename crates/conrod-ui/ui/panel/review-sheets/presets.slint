@@ -456,6 +456,21 @@ export component PresetsSheet inherits Rectangle {
         else { PresetsState.dismissed(); }
     }
 
+    /// How an apply ended stands last in the sheet, which can be past the foot
+    /// of a laptop's screen: the sheet goes down to it. Its length is known a
+    /// frame or two after the words are there, hence the few tries.
+    property <bool> ended: PresetsState.has-result;
+    property <int> tries: 0;
+    changed ended => { root.tries = root.ended ? 6 : 0; }
+    Timer {
+        interval: 30ms;
+        running: root.open && root.tries > 0;
+        triggered => {
+            root.tries -= 1;
+            sheet.body-y = -100000px;
+        }
+    }
+
     sheet := Sheet {
         open <=> root.open;
         sheet-width: 640px;
@@ -637,7 +652,6 @@ export component PresetsSheet inherits Rectangle {
 
         // ── What the apply is doing, and how it ended ─────────────────
         if PresetsState.busy && PresetsState.status-line != "": Text {
-            accessible-role: none;
             text: PresetsState.status-line;
             color: Theme.text-muted;
             font-size: Theme.font-xs;
@@ -651,7 +665,6 @@ export component PresetsSheet inherits Rectangle {
             border-radius: Theme.radius-md;
             height: result-text.preferred-height + 2 * Theme.space-3;
             result-text := Text {
-                accessible-role: none;
                 x: Theme.space-3;
                 y: Theme.space-3;
                 width: parent.width - 2 * Theme.space-3;
@@ -662,7 +675,6 @@ export component PresetsSheet inherits Rectangle {
             }
         }
         if PresetsState.has-result && PresetsState.next-line != "": Text {
-            accessible-role: none;
             text: PresetsState.next-line;
             color: Theme.text;
             font-size: Theme.font-sm;

@@ -2498,6 +2498,41 @@ mod tests {
         assert!(ctl.running.borrow().is_none());
     }
 
+    /// On a laptop the sheet is longer than the screen: what to do next in
+    /// Lightroom must not stand below its foot.
+    #[test]
+    fn the_next_step_is_in_sight_on_a_laptop_screen() {
+        let (app, ctl, engine) = sheet();
+        app.window()
+            .set_size(slint::LogicalSize::new(1440.0, 920.0));
+        app.global::<Shell>().set_sheet_presets(true);
+        app.show().unwrap();
+        land(&app, &ctl, listed(&engine, Some(1)));
+        let next = "Now open Lightroom and choose “Apply a preset from Conrod” under Library, Plug-in Extras.";
+        *ctl.last_apply.borrow_mut() = Some(ApplyCall {
+            job: 1,
+            program: "lightroom".into(),
+            ..Default::default()
+        });
+        ctl.finish(&app, "Ready for 3 photos.".into(), Ended::Done);
+        let place = || {
+            i_slint_backend_testing::ElementHandle::find_by_accessible_label(&app, next)
+                .next()
+                .map(|line| line.absolute_position().y + line.size().height)
+        };
+        for _ in 0..20 {
+            place();
+            i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(40));
+        }
+        let foot = i_slint_backend_testing::ElementHandle::find_by_accessible_label(&app, "Apply")
+            .next()
+            .expect("the button")
+            .absolute_position()
+            .y;
+        let end = place().expect("the next step is there, for a screen reader too");
+        assert!(end <= foot, "it ends at {end}, the buttons begin at {foot}");
+    }
+
     #[test]
     fn a_failed_task_shows_its_error_and_a_greycard_run_offers_its_window() {
         let (app, ctl, _) = sheet();
