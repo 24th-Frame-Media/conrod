@@ -449,7 +449,7 @@ export component PresetsSheet inherits Rectangle {
     height: 100%;
     background: transparent;
     /// The list is as tall as the window allows, six lines at the most.
-    property <length> list-height: clamp(root.height - 520px, 150px, 308px);
+    property <length> list-height: clamp(root.height - 520px - (PresetsState.has-import ? 200px : 0px), 150px, 308px);
 
     changed open => {
         if (root.open) { PresetsState.opened(); }
