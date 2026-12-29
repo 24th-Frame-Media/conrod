@@ -209,17 +209,31 @@ pub(crate) struct Words {
 }
 
 impl Words {
-    pub(crate) fn of(d: &Desktop, settings: &Settings) -> Result<Words> {
-        Ok(Words {
+    fn of(d: &Desktop, settings: &Settings) -> Result<Words> {
+        let numbers = crate::catalog::mapping(&d.root, settings)?;
+        Ok(Words::with(numbers, settings))
+    }
+
+    /// As [`Words::of`], but an entry list that cannot be read only costs the
+    /// words that come from it. True says that this happened.
+    pub(crate) fn even_without_entry_list(d: &Desktop, settings: &Settings) -> (Words, bool) {
+        match crate::catalog::mapping(&d.root, settings) {
+            Ok(numbers) => (Words::with(numbers, settings), false),
+            Err(_) => (Words::with(None, settings), true),
+        }
+    }
+
+    fn with(numbers: Option<NumberMap>, settings: &Settings) -> Words {
+        Words {
             entries: crate::analyze::entries_for(settings),
-            numbers: crate::catalog::mapping(&d.root, settings)?,
+            numbers,
             options: KeywordOptions {
                 prefix: settings.keyword_prefix.clone(),
                 write_plate: settings.write_plate_keyword,
             },
             pick: format!("{}Pick", settings.keyword_prefix),
             caption: settings.write_caption,
-        })
+        }
     }
 
     /// What was read of the photo's subjects, as its file is to tell it. A
@@ -987,6 +1001,34 @@ mod tests {
             Vec::<String>::new()
         );
         assert_eq!(package_keywords(package, "plain.CR3"), Vec::<String>::new());
+    }
+
+    /// The stars must not wait for a spreadsheet, and the photographer must
+    /// not wonder where the drivers went.
+    #[test]
+    fn an_entry_list_that_cannot_be_read_costs_only_its_own_words_and_is_told() {
+        let (lib, ids) = album("lr-keywords-list", &["a.CR3"]);
+        let car = lib.detection(ids[0], "vehicle", 0.9);
+        lib.sql(
+            "UPDATE detections SET number='12',attributes=? WHERE id=?",
+            params![r#"{"make":"BMW"}"#, car],
+        );
+        lib.run("lightroom_export", json!({"jobId": lib.job}))
+            .unwrap();
+        assert!(results_in(&lib)[0].1.get("entry_list_unread").is_none());
+
+        let gone = lib.root.join("entries/gone.csv");
+        lib.sql(
+            "UPDATE jobs SET settings_json=json_set(settings_json,'$.extra.map_path',?) WHERE id=?",
+            params![gone.to_string_lossy(), lib.job],
+        );
+        let made = lib
+            .run("lightroom_export", json!({"jobId": lib.job}))
+            .unwrap();
+        let bytes = std::fs::read(made["path"].as_str().unwrap()).unwrap();
+        let package: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(package["entry_list_unread"], true);
+        assert!(package_keywords(&package, "a.CR3").contains(&"BMW".to_string()));
     }
 
     #[test]

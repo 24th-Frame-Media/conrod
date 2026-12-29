@@ -642,9 +642,8 @@ local function makeCatalog(photos)
     returnExisting)
     mayYield()
     inBlock()
-    -- Lightroom refuses these names, and says so only when the block ends.
-    if type(name) ~= 'string' or name == '' or name:find('^%s') or name:find('%s$')
-      or name:find('[,;|]') then
+    -- Lightroom refuses an empty name, and says so only when the block ends.
+    if type(name) ~= 'string' or name == '' then
       refuse('Invalid keyword name: ' .. tostring(name))
       return nil
     end
@@ -3081,49 +3080,18 @@ test('a smart collection called Conrod is not used as our collection set', funct
   eq(#catalog._collectionSets[1]._children[1]._added, 1, 'photo in our collection')
 end)
 
-test('a keyword name Lightroom refuses is left out, counted, and the photo keeps its stars', function()
-  local first, second = makePhoto(racePath(1)), makePhoto(racePath(2))
-  local catalog = setup({ first, second }, trackSpecs(), { state = 'done' })
+-- Real Lightroom Classic 16.0.1 takes every name but an empty one, which
+-- undoes the whole block it is in.
+test('keywords with a comma, a bar or an accent all arrive, and an empty one costs nothing', function()
+  local photo = makePhoto(racePath(1))
+  setup({ photo }, trackSpecs(), { state = 'done' })
   writeOut('race.json', resultsPackage({ photos = {
-    { path = racePath(1), rating = 4, pick = 1, keywords = { 'BMW M3', 'Sponsor, Inc', 'a|b', 'x;y' } },
-    { path = racePath(2), rating = 2, keywords = { 'Black' } },
-  } }))
-  modalAnswers = { 'other' }
-  runMenu('MenuGetResults.lua', 'Get results, refused keywords')
-  eq(first._rating, 4, 'stars kept')
-  eq(first._pick, 1, 'flag kept')
-  eq(#first._keywordsAdded, 1, 'only the name Lightroom takes')
-  eq(first._keywordsAdded[1]._name, 'BMW M3', 'its name')
-  eq(second._rating, 2, 'the other photo too')
-  eq(catalog._writeCalls, 1, 'one block, nothing retried')
-  contains('Done. 1 pick, 2 photos with stars, 2 photos with keywords.')
-  contains('3 keywords were left out because Lightroom does not accept their names.')
-  detailsContain('keyword "Sponsor, Inc" left out')
-  check(inDone('race'), 'the results are put away: nothing more can be done')
-end)
-
-test('the summary says before Apply which keywords will be left out', function()
-  setup({ makePhoto(racePath(1)) }, trackSpecs(), { state = 'done' })
-  writeOut('race.json', resultsPackage({ photos = {
-    { path = racePath(1), rating = 3, keywords = { 'Pick|up' } } } }))
-  runMenu('MenuGetResults.lua', 'Get results, refused keyword preview')
-  local text
-  for _, dialog in ipairs(dialogs) do
-    if dialog.kind == 'confirm' then
-      text = dialog.text
-    end
-  end
-  check(text and text:find('1 keyword will be left out because Lightroom does not accept its name.', 1, true), 'said before Apply: ' .. tostring(text))
-end)
-
-test('Write.keywordProblem accepts the real keywords and turns the others down', function()
-  local Write = useModule('Write')
-  for _, name in ipairs({ 'BMW', 'BMW M3', 'Conrod keeper', 'Conrod burst 12', "O'Neil", 'Motorsport', 'No. 7' }) do
-    eq(Write.keywordProblem(name), nil, name)
-  end
-  for _, name in ipairs({ '', ' x', 'x ', 'a,b', 'a;b', 'a|b', 'a\nb' }) do
-    check(Write.keywordProblem(name) ~= nil, 'refused: ' .. name)
-  end
+    { path = racePath(1), rating = 4, keywords = { 'BMW M3', '', '  ', ' Sponsor, Inc ', 'a|b', 'x;y', "D'Arcy" } } } }))
+  runMenu('MenuGetResults.lua', 'Get results, odd keywords')
+  eq(photo._rating, 4, 'stars kept')
+  local names = {}
+  for index, keyword in ipairs(photo._keywordsAdded) do names[index] = keyword._name end
+  eq(table.concat(names, '/'), "BMW M3/Sponsor, Inc/a|b/x;y/D'Arcy", 'every real name')
 end)
 
 test('a keyword made in a block Lightroom undid is made again', function()
@@ -3413,6 +3381,20 @@ test('when Conrod does not answer the older results are used, and the summary sa
   eq(#requestsWritten('results-'), 0, 'the request nobody took does not stay behind')
   eq(photos[1]._pick, 1, 'applied after the summary')
   closeWindow(window)
+end)
+
+test('an entry list Conrod could not read is told before Apply, and only then', function()
+  local catalog, photos = waitScenario()
+  local package = resultsPackage({ created = iso(-3600), photos = { { path = racePath(1), pick = 1 } } })
+  answerRequests = false
+  writeOut('race.json', package)
+  runMenu('MenuGetResults.lua', 'Get results')
+  lacks('could not read your entry list')
+  photos[1]._pick = 0
+  writeOut('race2.json', (package:gsub('^{', '{"entry_list_unread":true,', 1)))
+  runMenu('MenuGetResults.lua', 'Get results')
+  contains('Conrod could not read your entry list, so the keywords that come from it are missing.')
+  eq(photos[1]._pick, 1, 'applied all the same')
 end)
 
 test('Conrod that cannot be started with older results waiting: they are offered with the sentence', function()

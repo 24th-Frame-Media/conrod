@@ -96,6 +96,10 @@ pub struct Envelope {
     /// hand-set star rating or colour label.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub overwrite: Option<Overwrite>,
+    /// The entry list could not be read, so its words are missing from the
+    /// keywords. Only there when it is true; the plug-in tells it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub entry_list_unread: bool,
     #[serde(default)]
     pub photos: Vec<Value>,
 }
@@ -502,9 +506,8 @@ pub fn export(d: &Desktop, job: i64) -> Result<Value> {
         prefix => prefix,
     };
     let judged = metadata::photos(d, job, &settings)?;
-    // The entry list and the numbers are read once for the whole album. If
-    // they cannot be, the photos still go with their stars and flags.
-    let words = metadata::Words::of(d, &settings).ok();
+    // The entry list and the numbers are read once for the whole album.
+    let (words, entry_list_unread) = metadata::Words::even_without_entry_list(d, &settings);
     let mut photos = Vec::with_capacity(judged.len());
     for photo in &judged {
         // Marked in Review while the package is built: the photo is left out
@@ -530,9 +533,7 @@ pub fn export(d: &Desktop, job: i64) -> Result<Value> {
         }
         // What the photo's file is told (BMW, the number, the driver, ...),
         // not the bare "Pick" that "keeper" already says here.
-        if let Some(words) = &words {
-            keywords.extend(words.subject_keywords(photo));
-        }
+        keywords.extend(words.subject_keywords(photo));
         let mut seen = HashSet::new();
         keywords.retain(|keyword| seen.insert(keyword.to_lowercase()));
         let photo = Photo {
@@ -570,6 +571,7 @@ pub fn export(d: &Desktop, job: i64) -> Result<Value> {
             rating: settings.overwrite_rating,
             label: settings.overwrite_label,
         }),
+        entry_list_unread,
         photos,
     };
     let directory = folder(d, "out");
@@ -823,6 +825,7 @@ pub fn apply_marks(d: &Desktop, job: i64, photos: &[Value], made_at: Option<f64>
         producer: None,
         collection: None,
         overwrite: None,
+        entry_list_unread: false,
         photos: photos.to_vec(),
     };
     let mut counts = Counts::default();
@@ -1458,6 +1461,7 @@ mod tests {
                 rating: false,
                 label: false,
             }),
+            entry_list_unread: false,
             photos: vec![serde_json::to_value(photo).unwrap()],
         };
         let text = serde_json::to_string(&envelope).unwrap();

@@ -266,6 +266,7 @@ Text.results = {
   unreadable = 'Conrod\'s results could not be read. Nothing was changed. '
     .. 'Press ' .. Text.name.results .. ' again. If it keeps happening, '
     .. 'send the details to the Conrod team.',
+  entryListUnread = 'Conrod could not read your entry list, so the keywords that come from it are missing.',
   older = function(created)
     return string.format('Conrod did not answer. These are the results from %s.',
       Text.when(created))
@@ -360,9 +361,6 @@ function Text.resultsPreview(plan, options)
   end
   if options.keywords and plan.keywordPhotos > 0 then
     lines[#lines + 1] = string.format('%s will get keywords.', Text.photos(plan.keywordPhotos))
-  end
-  if options.keywords and (plan.keywordsRefused or 0) > 0 then
-    lines[#lines + 1] = Text.keywordsLeftOut(plan.keywordsRefused, true)
   end
   if options.collection and plan.collectionAdds > 0 and plan.collectionNames
     and #plan.collectionNames == 1 then
@@ -466,18 +464,6 @@ function Text.stoppedByUser(changed, notChanged, button)
   end
   return string.format('Stopped. %s and %s. Press %s again to carry on.',
     Text.changedPhotos(changed), Text.leftPhotos(notChanged), button)
-end
-
--- Keywords Lightroom does not accept by name. Everything else of the photo
--- is still brought in.
-function Text.keywordsLeftOut(number, future)
-  local verb = future and 'will be' or 'was'
-  if number == 1 then
-    return string.format('1 keyword %s left out because Lightroom does not accept its name.',
-      verb)
-  end
-  return string.format('%d keywords %s left out because Lightroom does not accept their names.',
-    number, future and 'will be' or 'were')
 end
 
 function Text.refused(number)

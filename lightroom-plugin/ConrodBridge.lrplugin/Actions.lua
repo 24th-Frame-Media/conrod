@@ -540,20 +540,6 @@ local function failureDetails(result)
   return table.concat(lines, '\n')
 end
 
--- The keywords Lightroom does not accept, behind Details.
-local function keywordDetails(result)
-  local lines = {}
-  for _, item in ipairs(result.applied) do
-    for _, name in ipairs(item.keywordsRefused or {}) do
-      lines[#lines + 1] = string.format('%s: keyword "%s" left out', Util.leafName(item.path or ''), name)
-    end
-  end
-  if #lines == 0 then
-    return ''
-  end
-  return '\n' .. table.concat(lines, '\n')
-end
-
 -- opts = { bringIn = { stars, flags, colours, keywords, collection, replace } }
 function Actions.getResults(context, opts)
   opts = opts or {}
@@ -720,6 +706,12 @@ function Actions.getResults(context, opts)
   if olderNote then
     notes[#notes + 1] = olderNote
   end
+  for _, info in ipairs(infos) do
+    if info.data.entry_list_unread == true then
+      notes[#notes + 1] = Text.results.entryListUnread
+      break
+    end
+  end
   if #notReady > 0 then
     notes[#notes + 1] = Text.albumsNotReady(notReady)
   end
@@ -768,10 +760,6 @@ function Actions.getResults(context, opts)
   if #result.failed > 0 then
     lines[#lines + 1] = Text.refused(#result.failed)
   end
-  local keywordsOut = result.done.keywordsRefused or 0
-  if keywordsOut > 0 then
-    lines[#lines + 1] = Text.keywordsLeftOut(keywordsOut, false)
-  end
   local complete = #result.failed == 0
   if complete then
     -- What was used, and every older result of the same albums, is put away:
@@ -799,8 +787,8 @@ function Actions.getResults(context, opts)
       end
     end
   end
-  if #result.failed > 0 or keywordsOut > 0 then
-    Ui.problem(table.concat(lines, ' '), details .. keywordDetails(result))
+  if #result.failed > 0 then
+    Ui.problem(table.concat(lines, ' '), details)
   else
     Ui.say(table.concat(lines, ' '), 'info')
   end

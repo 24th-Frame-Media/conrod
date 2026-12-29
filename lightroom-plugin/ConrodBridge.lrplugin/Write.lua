@@ -84,24 +84,6 @@ function Write.valueProblem(rating, pick, label)
   return nil
 end
 
--- Lightroom refuses some keyword names, and (like any refused value) only
--- when the block ends, which undoes the photo's stars with it. So a name is
--- checked here before it is used: not empty, no space or line break at either
--- end, none of , ; | (they split or nest keywords). Returns a reason, or nil
--- when acceptable.
-function Write.keywordProblem(name)
-  if type(name) ~= 'string' or name == '' then
-    return 'keyword is empty'
-  end
-  if name:find('^%s') or name:find('%s$') then
-    return 'keyword starts or ends with a space'
-  end
-  if name:find('[,;|%c]') then
-    return 'keyword has a character Lightroom does not accept'
-  end
-  return nil
-end
-
 -- Applies items in blocks of up to Write.BATCH. block(items) runs one write
 -- block and returns its status and cause. A block Lightroom refuses is undone
 -- as a whole, so it is split in halves until the refused photo is alone: few
