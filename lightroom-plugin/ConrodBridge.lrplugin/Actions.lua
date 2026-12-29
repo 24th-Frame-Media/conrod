@@ -29,8 +29,66 @@ local safe = Util.pcall
 
 --- What is going on (reading only) --------------------------------------------------------------------
 
+-- Where the photos of a collection are. A refresh must not read thousands of
+-- paths again, so the answer is kept in cache per collection and photo count:
+-- it is read again only when the collection has more or fewer photos.
+local KEPT = 'collections'
+local KEPT_MAX = 20
+
+local function collectionFootprint(ctx, cache)
+  local view = ctx.view
+  local photos = Catalog.viewPhotos(view)
+  if not photos then
+    return { photos = 0, total = 0, missing = 1, folders = {}, unreadable = true }
+  end
+  local count = #photos
+  local kept = cache and cache[KEPT]
+  local key = view.id and ('id ' .. view.id) or ('name ' .. view.name)
+  local entry = kept and kept[key]
+  if entry and entry.photos == count then
+    return entry
+  end
+  local footprint = Catalog.footprint(ctx.catalog, photos)
+  if cache and not footprint.unreadable then
+    kept = kept or {}
+    local number = 0
+    for _ in pairs(kept) do
+      number = number + 1
+    end
+    if number >= KEPT_MAX then
+      kept = {}
+    end
+    kept[key] = footprint
+    cache[KEPT] = kept
+  end
+  return footprint
+end
+
+-- Which waiting files belong to the view: those of the folder, or for a
+-- collection those of the album that holds its photos. Without an album, a
+-- file counts when it holds photos from the collection's folders.
+local function matcherFor(ctx)
+  local view = ctx.view
+  if view.kind == 'folder' then
+    return function(info) return Packages.matchesFolder(info, view.path) end
+  elseif view.kind == 'collection' then
+    local album, footprint = ctx.album, ctx.footprint
+    return function(info)
+      if album then
+        return Packages.belongsToAlbum(info, album)
+      end
+      if footprint and footprint.total == 0 and footprint.missing > 0 then
+        return info.label == view.name
+      end
+      return footprint ~= nil and Packages.coversFolders(info, footprint)
+    end
+  end
+  return function() return false end
+end
+
 -- Gathers everything the window shows. cache (optional) keeps parsed files
--- between calls so a refresh does not read big files again.
+-- and where the photos of collections are between calls, so a refresh does
+-- not read big files again.
 function Actions.gather(cache)
   local ctx = { catalog = Catalog.active() }
   ctx.view = Catalog.view(ctx.catalog)
@@ -40,18 +98,32 @@ function Actions.gather(cache)
   ctx.folders, ctx.foldersProblem = Paths.folders()
   ctx.packages = ctx.folders and Packages.list(ctx.folders, cache) or {}
   local view = ctx.view
+  local usableStatus = ctx.status.kind == 'ok'
   if view.kind == 'folder' then
-    ctx.album = ctx.status.kind == 'ok' and App.albumForFolder(ctx.status, view.path) or nil
-    local function matches(info) return Packages.matchesFolder(info, view.path) end
-    ctx.waitingResults = Packages.newest(ctx.packages, 'results', matches)
-    ctx.waitingPreset = Packages.newest(ctx.packages, 'preset', matches)
+    ctx.album = usableStatus and App.albumForFolder(ctx.status, view.path) or nil
   elseif view.kind == 'collection' then
-    ctx.album = ctx.status.kind == 'ok' and App.albumForLabel(ctx.status, view.name) or nil
-    local function matches(info) return info.label == view.name end
-    ctx.waitingResults = Packages.newest(ctx.packages, 'results', matches)
-    ctx.waitingPreset = Packages.newest(ctx.packages, 'preset', matches)
+    if (usableStatus and #ctx.status.albums > 0) or #ctx.packages > 0 then
+      ctx.footprint = collectionFootprint(ctx, cache)
+      if usableStatus then
+        ctx.album = App.albumForCollection(ctx.status, ctx.footprint, view.name)
+      end
+    end
+  end
+  ctx.matches = matcherFor(ctx)
+  if view.kind == 'folder' or view.kind == 'collection' then
+    ctx.waitingResults = Packages.newest(ctx.packages, 'results', ctx.matches)
+    ctx.waitingPreset = Packages.newest(ctx.packages, 'preset', ctx.matches)
   end
   return ctx
+end
+
+-- How many photos of the collection the album does not hold, for the
+-- summary. Nothing for a folder, or when no album was taken.
+local function notInAlbum(ctx, rows)
+  if ctx.view.kind ~= 'collection' or not ctx.album or ctx.status.kind ~= 'ok' then
+    return 0
+  end
+  return App.notInAlbum(ctx.status, Catalog.footprintOfRows(rows), ctx.album)
 end
 
 local function viewIsUsable(view)
@@ -233,16 +305,6 @@ local function readView(context, ctx, includeSub, title)
   return rows, readProblem
 end
 
-local function pathKeys(rows)
-  local keys = {}
-  for _, row in ipairs(rows) do
-    if row.path then
-      keys[Util.pathKey(row.path)] = true
-    end
-  end
-  return keys
-end
-
 -- Sends a request and starts or focuses Conrod. Returns true when the request
 -- is saved; says what to do when it cannot be sent or Conrod cannot start.
 local function launch(app, savedSay)
@@ -342,23 +404,13 @@ end
 
 --- Get results -----------------------------------------------------------------------------------------------------------------
 
-local function findResults(ctx, rows)
-  local view = ctx.view
-  local keys
-  if view.kind == 'collection' then
-    keys = pathKeys(rows)
-  end
-  return Packages.newest(ctx.packages, 'results', function(info)
-    if keys then
-      return Packages.matchesPhotos(info, keys)
-    end
-    return Packages.matchesFolder(info, view.path)
-  end)
+local function findResults(ctx)
+  return Packages.newest(ctx.packages, 'results', ctx.matches)
 end
 
 -- Asks Conrod for fresh results and waits for them, up to a minute. Returns
 -- the new file's info, or nil plus 'timeout' or 'cancelled'.
-local function waitForResults(context, ctx, rows, album)
+local function waitForResults(context, ctx)
   local before = {}
   for _, info in ipairs(ctx.packages) do
     before[info.path] = true
@@ -383,8 +435,7 @@ local function waitForResults(context, ctx, rows, album)
         fresh[#fresh + 1] = info
       end
     end
-    local copy = { catalog = ctx.catalog, view = ctx.view, packages = fresh }
-    found = findResults(copy, rows)
+    found = findResults({ packages = fresh, matches = ctx.matches })
     if found then
       break
     end
@@ -438,7 +489,7 @@ function Actions.getResults(context, opts)
     return
   end
 
-  local info, kind = findResults(ctx, rows)
+  local info, kind = findResults(ctx)
   if not info then
     local album = ctx.album
     if not album then
@@ -468,7 +519,7 @@ function Actions.getResults(context, opts)
       return
     end
     local reason
-    info, reason = waitForResults(context, ctx, rows, album)
+    info, reason = waitForResults(context, ctx)
     if not info then
       if reason == 'cancelled' then
         Ui.say(Text.results.stoppedWaiting, 'info')
@@ -487,6 +538,7 @@ function Actions.getResults(context, opts)
 
   local byPath = Catalog.byPath(rows)
   local plan = Results.plan(info, byPath, options)
+  plan.notInAlbum = notInAlbum(ctx, rows)
   if plan.matched == 0 and plan.bad == 0 then
     Ui.say(Text.results.noMatch, 'info')
     return
@@ -568,13 +620,7 @@ function Actions.applyPreset(context, opts)
     return
   end
 
-  local keys = view.kind == 'collection' and pathKeys(rows) or nil
-  local info, kind = Packages.newest(ctx.packages, 'preset', function(candidate)
-    if keys then
-      return Packages.matchesPhotos(candidate, keys)
-    end
-    return Packages.matchesFolder(candidate, view.path)
-  end)
+  local info, kind = Packages.newest(ctx.packages, 'preset', ctx.matches)
   if not info then
     Ui.say(Text.preset.none, 'info')
     return
@@ -618,6 +664,7 @@ function Actions.applyPreset(context, opts)
     presetName = objectName
   end
   plan.presetName = presetName
+  plan.notInAlbum = notInAlbum(ctx, rows)
 
   if #plan.toApply == 0 then
     Ui.say(Text.preset.nothing, 'info')

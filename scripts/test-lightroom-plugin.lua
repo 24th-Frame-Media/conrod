@@ -679,8 +679,8 @@ local function folderSource(path, photos, subPhotos)
   return source
 end
 
-local function collectionSource(name, photos, smart)
-  local source = { _name = name, _photos = photos, _smart = smart or false }
+local function collectionSource(name, photos, smart, id)
+  local source = { _name = name, _photos = photos, _smart = smart or false, localIdentifier = id }
   function source:getName()
     return self._name
   end
@@ -1496,6 +1496,9 @@ local function resultsPackage(opts)
   if opts.collection then
     package.collection = opts.collection
   end
+  if opts.jobId then
+    package.album.job_id = opts.jobId
+  end
   if opts.version then
     package.version = opts.version
   end
@@ -1847,7 +1850,7 @@ test('a subfolder takes the state of the album above it', function()
   closeWindow(window)
 end)
 
-test('a collection takes the state of the album with the same name', function()
+test('a collection takes the state of the album that holds its photos', function()
   local photos = racePhotos(2)
   setup(photos, trackSpecs(), { view = 'collection' })
   writeStatus({ album('done', { label = 'Race picks', root = 'D:\\Photos' }) })
@@ -1860,11 +1863,13 @@ test('a collection takes the state of the album with the same name', function()
   closeWindow(window)
 end)
 
-test('a collection is not taken for a folder album with another name', function()
+test('an album that holds none of the photos is not taken because of its name', function()
   local photos = racePhotos(2)
-  setup(photos, trackSpecs(), { view = 'collection', state = 'done' })
+  setup(photos, trackSpecs(), { view = 'collection' })
+  writeStatus({ album('done', { label = 'Race picks', root = 'D:\\Photos\\Elsewhere' }) })
   local window = openWindow()
-  eq(window.props.stateLine, 'Not in Conrod yet.', 'no album with that name')
+  eq(window.props.stateLine, 'Not in Conrod yet.', 'no album holds the photos')
+  eq(enabled(window, 'Get results'), false, 'nothing to get')
   closeWindow(window)
 end)
 
@@ -2573,6 +2578,264 @@ test('results for a collection match by the photos in it', function()
   eq(photos[3]._pick, 1, 'applied')
 end)
 
+--- Tests: a collection finds its album by where its photos are ----------------------------
+
+local OTHER = 'D:\\Photos\\Other'
+
+local function otherPhotos(count, from)
+  local photos = {}
+  for index = 1, count do
+    photos[index] = makePhoto(racePath((from or 0) + index, OTHER))
+  end
+  return photos
+end
+
+local function join(...)
+  local all = {}
+  for _, list in ipairs({ ... }) do
+    for _, photo in ipairs(list) do
+      all[#all + 1] = photo
+    end
+  end
+  return all
+end
+
+local function collectionScenario(name, photos, opts)
+  opts = opts or {}
+  local catalog = setup(photos, trackSpecs(), { view = 'collection' })
+  catalog._activeSources = { collectionSource(name, photos, opts.smart, opts.id or 7) }
+  return catalog
+end
+
+test('a collection takes the album its photos are in, not the album with its name', function()
+  local photos = racePhotos(3)
+  collectionScenario('Best of', photos)
+  writeStatus({ album('done', { id = 4, label = 'Bathurst Friday' }) })
+  writeOut('friday.json', resultsPackage({ label = 'Bathurst Friday', jobId = 4,
+    photos = { { path = racePath(2), pick = 1 } } }))
+  local window = openWindow()
+  eq(window.props.stateLine, 'Conrod has finished. 1 keeper is ready.', 'the album of the photos')
+  eq(enabled(window, 'Get results'), true, 'Get results is on')
+  check(click(window, 'Get results'), 'the button works')
+  eq(photos[2]._pick, 1, 'results applied')
+  eq(photos[1]._pick or 0, 0, 'nothing else touched')
+  closeWindow(window)
+end)
+
+test('two collections called the same in two shoots each get their own shoot', function()
+  local mine = racePhotos(3)
+  collectionScenario('Picks', mine)
+  writeStatus({
+    album('done', { id = 1, label = 'Picks', root = OTHER }),
+    album('done', { id = 2, label = 'Picks', root = FOLDER }),
+  })
+  writeOut('other.json', resultsPackage({ label = 'Picks', root = OTHER, jobId = 1, created = iso(-10),
+    photos = { { path = racePath(1, OTHER), pick = 1 }, { path = racePath(2, OTHER), pick = 1 },
+      { path = racePath(3, OTHER), pick = 1 } } }))
+  writeOut('mine.json', resultsPackage({ label = 'Picks', root = FOLDER, jobId = 2, created = iso(-60),
+    photos = { { path = racePath(1), pick = 1 } } }))
+  local window = openWindow()
+  eq(window.props.stateLine, 'Conrod has finished. 1 keeper is ready.', 'the results of the right shoot')
+  closeWindow(window)
+  runMenu('MenuGetResults.lua', 'Get results, two Picks')
+  eq(mine[1]._pick, 1, 'applied')
+  lacks('not in this folder', 'nothing from the other shoot')
+  check(inOut('other.json'), 'the other shoot is not used up')
+  check(inDone('mine'), 'the right file is moved aside')
+end)
+
+test('a results file whose album holds none of the photos is not offered', function()
+  local photos = racePhotos(2)
+  collectionScenario('Picks', photos)
+  writeStatus({
+    album('done', { id = 1, label = 'Picks', root = OTHER }),
+    album('done', { id = 2, label = 'Race', root = FOLDER }),
+  })
+  writeOut('other.json', resultsPackage({ label = 'Picks', root = OTHER, jobId = 1,
+    photos = { { path = racePath(1, OTHER), pick = 1 } } }))
+  local window = openWindow()
+  eq(window.props.stateLine, 'Conrod has finished. The results are ready.', 'no results of the other shoot')
+  closeWindow(window)
+end)
+
+test('photos in several albums: the album with most is taken and the rest is said', function()
+  local inRace, inOther = racePhotos(3), otherPhotos(1)
+  collectionScenario('Best of', join(inRace, inOther))
+  writeStatus({
+    album('scanning', { id = 1, label = 'Best of', root = OTHER }),
+    album('done', { id = 2, label = 'Race', root = FOLDER }),
+  })
+  writeOut('race.json', resultsPackage({ jobId = 2,
+    photos = { { path = racePath(1), pick = 1 }, { path = racePath(2), pick = 1 } } }))
+  local window = openWindow()
+  eq(window.props.stateLine, 'Conrod has finished. 2 keepers are ready.', 'the album with most')
+  closeWindow(window)
+  runMenu('MenuGetResults.lua', 'Get results, spread')
+  eq(inRace[1]._pick, 1, 'applied')
+  contains('1 photo in this collection is not in the folder Conrod worked on and is left alone.')
+  eq(inOther[1]._pick or 0, 0, 'the photo of the other album is not touched')
+  eq(allWrites(inOther[1]), '', 'and nothing was written to it')
+end)
+
+test('an equal split goes to the album with the collection name, then to the first', function()
+  local photos = join(racePhotos(2), otherPhotos(2))
+  collectionScenario('Beta', photos)
+  writeStatus({
+    album('scanning', { id = 1, label = 'Alpha', root = FOLDER }),
+    album('done', { id = 2, label = 'Beta', root = OTHER }),
+  })
+  local window = openWindow()
+  eq(window.props.stateLine, 'Conrod has finished. The results are ready.', 'the name decides')
+  closeWindow(window)
+
+  collectionScenario('Gamma', photos)
+  writeStatus({
+    album('scanning', { id = 1, label = 'Alpha', root = FOLDER }),
+    album('done', { id = 2, label = 'Beta', root = OTHER }),
+  })
+  window = openWindow()
+  eq(window.props.stateLine, 'Conrod is working: 10 of 40 photos.', 'no name matches: the first')
+  closeWindow(window)
+end)
+
+test('a collection with photos in an album and an album of the same name elsewhere', function()
+  local photos = racePhotos(2)
+  collectionScenario('Best of', photos)
+  writeStatus({
+    album('done', { id = 1, label = 'Best of', root = OTHER }),
+    album('scanning', { id = 2, label = 'Race', root = FOLDER }),
+  })
+  local window = openWindow()
+  eq(window.props.stateLine, 'Conrod is working: 10 of 40 photos.', 'where the photos are')
+  closeWindow(window)
+end)
+
+test('offline photos and virtual copies: copies count once, a missing path is not guessed', function()
+  local photos = racePhotos(2)
+  photos[#photos + 1] = makePhoto(racePath(1), { virtualCopy = true })
+  photos[#photos + 1] = makePhoto(nil)
+  photos[#photos + 1] = makePhoto(nil)
+  local mine = photos
+  collectionScenario('Best of', mine)
+  writeStatus({
+    album('done', { id = 1, label = 'Best of', root = OTHER }),
+    album('done', { id = 2, label = 'Race', root = FOLDER }),
+  })
+  writeOut('race.json', resultsPackage({ jobId = 2,
+    photos = { { path = racePath(1), pick = 1 } } }))
+  runMenu('MenuGetResults.lua', 'Get results, offline')
+  eq(photos[1]._pick, 1, 'applied')
+  contains('2 photos in this collection are not in the folder Conrod worked on and are left alone.')
+end)
+
+test('when no photo has a path the name is the last resort', function()
+  local photos = { makePhoto(nil), makePhoto(nil) }
+  collectionScenario('Best of', photos)
+  writeStatus({
+    album('scanning', { id = 1, label = 'Race', root = FOLDER }),
+    album('done', { id = 2, label = 'Best of', root = OTHER }),
+  })
+  local window = openWindow()
+  eq(window.props.stateLine, 'Conrod has finished. The results are ready.', 'by name')
+  closeWindow(window)
+  collectionScenario('Other name', photos)
+  writeStatus({
+    album('scanning', { id = 1, label = 'Race', root = FOLDER }),
+    album('done', { id = 2, label = 'Best of', root = OTHER }),
+  })
+  window = openWindow()
+  eq(window.props.stateLine, 'Not in Conrod yet.', 'no name, no album')
+  closeWindow(window)
+end)
+
+test('an empty collection is not in Conrod', function()
+  collectionScenario('Best of', {})
+  writeStatus({ album('done', { label = 'Best of' }) })
+  local window = openWindow()
+  eq(window.props.stateLine, 'Not in Conrod yet.', 'nothing to look for')
+  eq(enabled(window, 'Get results'), false, 'no results')
+  eq(#batchSizes, 0, 'nothing was read')
+  closeWindow(window)
+end)
+
+test('a smart collection is read like any other', function()
+  local photos = racePhotos(3)
+  collectionScenario('Rated 4 and up', photos, { smart = true })
+  writeStatus({ album('done', { id = 5, label = 'Race' }) })
+  local window = openWindow()
+  eq(window.props.stateLine, 'Conrod has finished. The results are ready.', 'by its photos')
+  eq(window.props.folderLine, 'Collection: Rated 4 and up', 'collection line')
+  closeWindow(window)
+end)
+
+test('without a status file a collection still finds the results of the shoot its photos are in', function()
+  local photos = racePhotos(2)
+  collectionScenario('Picks', photos)
+  writeOut('other.json', resultsPackage({ label = 'Picks', root = OTHER, jobId = 1, created = iso(-10),
+    photos = { { path = racePath(1, OTHER), pick = 1 } } }))
+  writeOut('mine.json', resultsPackage({ label = 'Picks', root = FOLDER, jobId = 2,
+    photos = { { path = racePath(1), pick = 1 }, { path = racePath(2), pick = 1 } } }))
+  local window = openWindow()
+  eq(window.props.nextLine, 'Next: press Get results.', 'its results are waiting')
+  eq(enabled(window, 'Get results'), true, 'Get results is on')
+  closeWindow(window)
+  runMenu('MenuGetResults.lua', 'Get results, no status')
+  eq(photos[1]._pick, 1, 'applied')
+  eq(photos[2]._pick, 1, 'applied, from its own shoot')
+end)
+
+test('a refresh does not read the paths again, only when the collection changes', function()
+  local photos = racePhotos(5000)
+  local catalog = collectionScenario('Best of', photos)
+  writeStatus({ album('done', { id = 2, label = 'Race' }) })
+  local window = openWindow()
+  eq(window.props.stateLine, 'Conrod has finished. The results are ready.', 'found')
+  advance(20)
+  eq(#batchSizes, 1, 'one batch call for the paths')
+  eq(batchSizes[1], 5000, 'all in one call')
+  eq(directReads, 0, 'no single photo reads')
+  writeStatus({ album('scanning', { id = 2, label = 'Race' }) })
+  advance(5)
+  eq(window.props.stateLine, 'Conrod is working: 10 of 40 photos.', 'the new news is used')
+  eq(#batchSizes, 1, 'new news does not read the photos again')
+  photos[#photos + 1] = makePhoto(racePath(5001))
+  advance(5)
+  eq(#batchSizes, 2, 'a photo more: read again')
+  eq(batchSizes[2], 5001, 'one call')
+  eq(catalog._writeCalls, 0, 'nothing written')
+  closeWindow(window)
+end)
+
+test('two collections of the same name and size are not mixed up in the window', function()
+  local mine, other = racePhotos(2), otherPhotos(2)
+  local catalog = collectionScenario('Picks', mine)
+  catalog._activeSources = { collectionSource('Picks', mine, false, 1) }
+  writeStatus({
+    album('done', { id = 1, label = 'Picks', root = OTHER }),
+    album('scanning', { id = 2, label = 'Picks', root = FOLDER }),
+  })
+  local window = openWindow()
+  eq(window.props.stateLine, 'Conrod is working: 10 of 40 photos.', 'first collection')
+  catalog._activeSources = { collectionSource('Picks', other, false, 2) }
+  advance(3)
+  eq(window.props.stateLine, 'Conrod has finished. The results are ready.', 'second collection')
+  closeWindow(window)
+end)
+
+test('a folder view still takes its album by the folder, and reads no photos', function()
+  local photos = racePhotos(3)
+  setup(photos, trackSpecs(), {})
+  writeStatus({
+    album('done', { id = 1, label = 'Race', root = OTHER }),
+    album('scanning', { id = 2, label = 'Whatever it is called', root = FOLDER }),
+  })
+  local window = openWindow()
+  eq(window.props.stateLine, 'Conrod is working: 10 of 40 photos.', 'by the folder')
+  advance(10)
+  eq(#batchSizes, 0, 'no photo reads')
+  closeWindow(window)
+end)
+
 test('a results file with an entry Lightroom would refuse writes the rest and says so', function()
   local photos = racePhotos(5)
   local catalog = setup(photos, trackSpecs(), { state = 'done' })
@@ -3054,6 +3317,40 @@ local function presetScenario(count, opts)
     preset = opts.preset }))
   return catalog, photos, presets, entries
 end
+
+test('a collection gets the preset of the album its photos are in, and the rest is said', function()
+  local inRace, inOther = racePhotos(2), otherPhotos(1)
+  collectionScenario('Best of', join(inRace, inOther))
+  writeStatus({
+    album('done', { id = 1, label = 'Best of', root = OTHER }),
+    album('done', { id = 2, label = 'Race', root = FOLDER }),
+  })
+  local function entriesOf(photos)
+    local list = {}
+    for index, photo in ipairs(photos) do
+      list[index] = { path = photo._path }
+    end
+    return list
+  end
+  writeOut('theirs.json', presetPackage({ root = OTHER, created = iso(-5), photos = entriesOf(inOther) }))
+  writeOut('mine.json', presetPackage({ root = FOLDER, photos = entriesOf(inRace) }))
+  local window = openWindow()
+  check(click(window, 'Apply a preset'), 'pressed')
+  local confirm
+  for _, dialog in ipairs(dialogs) do
+    if dialog.kind == 'confirm' then
+      confirm = dialog
+    end
+  end
+  check(confirm, 'a summary was shown first')
+  eq(confirm.text, table.concat({
+    '2 photos will get the preset "Track Warm".',
+    '1 photo in this collection is not in the folder Conrod worked on and is left alone.',
+  }, '\n'), 'summary')
+  eq(#inRace[1]._presetCalls, 1, 'applied')
+  eq(#inOther[1]._presetCalls, 0, 'not applied to a photo of the other album')
+  closeWindow(window)
+end)
 
 test('Apply a preset shows what will happen, applies the named preset and says what changed', function()
   local catalog, photos, presets = presetScenario(4)
@@ -3743,15 +4040,18 @@ test('the fixed sentences of the plug-in are recorded for the banned-word check'
     keywordPhotos = 2, collectionAdds = 1, collectionName = 'Keepers', kept = 1, others = 1, bad = 1,
     toApply = { 1 }, edited = { 1 }, skipped = { 1 }, presetName = 'X' }
   local all = { stars = true, flags = true, colours = true, keywords = true, collection = true, replace = true }
+  plan.notInAlbum = 1
   record('normal', Text.resultsPreview(plan, all))
+  plan.notInAlbum = 3
   plan.picks, plan.rejects, plan.unflagged, plan.stars, plan.starsRemoved, plan.colours = 1, 1, 1, 1, 1, 1
   plan.keywordPhotos, plan.collectionAdds, plan.kept, plan.others, plan.bad = 1, 1, 1, 1, 1
   record('normal', Text.resultsPreview(plan, all))
   record('normal', Text.resultsDone({ picks = 2, rejects = 1, stars = 2, colours = 1, keywordPhotos = 1,
     collectionAdds = 3 }, all))
-  record('normal', Text.presetPreview({ toApply = { 1 }, edited = { 1 }, skipped = { 1 }, others = { 1 }, presetName = 'X' }))
+  record('normal', Text.presetPreview({ toApply = { 1 }, edited = { 1 }, skipped = { 1 }, others = { 1 },
+    notInAlbum = 1, presetName = 'X' }))
   record('normal', Text.presetPreview({ toApply = { 1, 2 }, edited = { 1, 2 }, skipped = { 1, 2 }, others = { 1, 2 },
-    presetName = 'X' }))
+    notInAlbum = 3, presetName = 'X' }))
 end)
 
 local BANNED = {
