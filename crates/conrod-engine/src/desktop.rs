@@ -1599,6 +1599,7 @@ impl Desktop {
             Command::LightroomImport(a) => {
                 crate::lightroom::import(self, a.job_id, a.catalog.as_deref())
             }
+            Command::LightroomRequests {} => crate::lightroom_requests::consume(self),
             Command::LightroomPluginStatus {} => crate::lightroom::status(self, None, None),
             Command::InstallLightroomPlugin {} => crate::lightroom::install(None, None),
             Command::RemoveLightroomPlugin {} => crate::lightroom::remove(None),
@@ -1711,6 +1712,8 @@ impl Desktop {
             .execute("DELETE FROM jobs WHERE id=?", [job])
             .map_err(err)?;
         task.finish();
+        // The plug-in's albums status loses the album at once.
+        crate::lightroom_requests::maybe_write(self, true);
         Ok(Value::Null)
     }
 
@@ -1924,7 +1927,11 @@ impl Desktop {
         let queue: Vec<i64> = lock(&self.queue).iter().copied().collect();
         // Model updates waiting: the Settings entry's small dot.
         let model_updates = crate::updates::waiting();
-        json!({"revision":self.hub.version(),"tasks":tasks,"log":self.hub.log(),"operations":operations,"activeJob":active_job,"queue":queue,"scan":scan,"modelUpdates":model_updates})
+        let reply = json!({"revision":self.hub.version(),"tasks":tasks,"log":self.hub.log(),"operations":operations,"activeJob":active_job,"queue":queue,"scan":scan,"modelUpdates":model_updates});
+        // The plug-in's albums status follows the scans (throttled inside);
+        // the window's pump reads this often enough to carry it.
+        crate::lightroom_requests::maybe_write(self, false);
+        reply
     }
 
     /// What this album's scan is doing right now, for the worker screen's entry
@@ -2552,6 +2559,15 @@ impl Desktop {
                 return Err(e);
             }
         };
+        // An album that came from Lightroom carries its origin, so the scan's
+        // end writes its results package (see `lightroom_requests`).
+        if job > 0 {
+            if let Some(origin) = a.lightroom_origin.as_deref().filter(|o| !o.trim().is_empty()) {
+                crate::lightroom_requests::set_origin(self, job, origin);
+            }
+            // A new album (or new frames) changes what the plug-in is told.
+            crate::lightroom_requests::maybe_write(self, true);
+        }
         // Refused photos are said out loud -- in the reply, the task's
         // detail and the activity log -- never dropped silently, and
         // never stored under a lossy spelling and marked done.
@@ -2607,6 +2623,8 @@ impl Desktop {
                 return Err(e);
             }
             task.finish();
+            // An album was added or indexed: the plug-in's status follows.
+            crate::lightroom_requests::maybe_write(self, true);
             return Ok(with_skipped(
                 json!({"jobId": job, "duplicates": duplicates, "added": added, "existing": existing, "scanning": false}),
             ));
@@ -3032,6 +3050,9 @@ impl Desktop {
                 desktop.hub.start("Saving scan status", 0).fail(err(e));
             }
             desktop.recount_found(job);
+            // The plug-in's albums status, always once at a scan's end; an
+            // album from Lightroom also gets its results package here.
+            crate::lightroom_requests::scan_finished(&desktop, job, outcome);
             if let Some(progress) = desktop.run_progress(job) {
                 progress.end_last_pass();
                 if final_status != "error" {

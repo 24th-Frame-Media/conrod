@@ -232,6 +232,10 @@ pub struct ScanArgs {
     /// down with `/` between, as `folder_photos` names them.
     #[serde(default)]
     pub leave_out: Vec<String>,
+    /// This album came from Lightroom: the source's name, kept on the album
+    /// so its finished scan writes a results package for the plug-in.
+    #[serde(default)]
+    pub lightroom_origin: Option<String>,
 }
 
 /// `copy_picks`: copy the original files of these frames of one album to a
@@ -856,6 +860,10 @@ pub enum Command {
     LightroomPending(LightroomPendingArgs),
     /// Apply Lightroom's flags from `bridge\in`, or from a `.lrcat` when given.
     LightroomImport(LightroomImportArgs),
+    /// Consume the version-2 Lightroom requests waiting in `bridge\in`
+    /// (import, open, results), oldest first, and say which albums from
+    /// Lightroom have results ready.
+    LightroomRequests {},
     /// Is the Conrod Bridge plug-in installed, current, and is Lightroom open?
     LightroomPluginStatus {},
     /// Copy the bundled plug-in into Lightroom Classic's Modules folder.

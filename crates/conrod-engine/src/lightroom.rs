@@ -29,7 +29,7 @@ pub const FORMAT: &str = "conrod.lightroom.bridge";
 pub const VERSION: i64 = 1;
 const TO_LIGHTROOM: &str = "to-lightroom";
 const TO_CONROD: &str = "to-conrod";
-const COLORS: [&str; 5] = ["red", "yellow", "green", "blue", "purple"];
+pub(crate) const COLORS: [&str; 5] = ["red", "yellow", "green", "blue", "purple"];
 /// Lightroom's catalog timestamps count seconds from 2001-01-01T00:00:00Z.
 const LR_EPOCH_OFFSET: f64 = 978_307_200.0;
 /// How far a fallback match's capture time may differ, in seconds.
@@ -285,7 +285,7 @@ fn offset_seconds(text: &str) -> Option<i64> {
 
 /// `2026-11-19T16:00:00Z` (and a numeric offset) as Unix seconds. Fractional
 /// seconds are ignored: this only ages a package.
-fn epoch_from_iso(text: &str) -> Option<f64> {
+pub(crate) fn epoch_from_iso(text: &str) -> Option<f64> {
     let text = text.trim();
     let (date, clock) = text.split_once('T').or_else(|| text.split_once(' '))?;
     let mut parts = date.split('-');
@@ -314,7 +314,7 @@ fn epoch_from_iso(text: &str) -> Option<f64> {
     )
 }
 
-fn modified_epoch(path: &Path) -> Option<f64> {
+pub(crate) fn modified_epoch(path: &Path) -> Option<f64> {
     fs::metadata(path)
         .ok()?
         .modified()
@@ -328,7 +328,7 @@ fn modified_epoch(path: &Path) -> Option<f64> {
 
 /// Case-insensitive, one separator, no trailing space: the plugin normalises
 /// exactly this way on Windows.
-fn normalize_path(path: &str) -> String {
+pub(crate) fn normalize_path(path: &str) -> String {
     let unified = path.trim().replace('/', "\\");
     let (prefix, rest) = match unified.strip_prefix("\\\\") {
         Some(rest) => ("\\\\", rest),
@@ -458,7 +458,10 @@ pub fn export(d: &Desktop, job: i64) -> Result<Value> {
         }
         let keeper = photo.verdict == Verdict::Keeper;
         let rejected = photo.verdict == Verdict::Rejected;
-        let stars = Some(photo.stars.unwrap_or(0));
+        // No stars is null, never 0: the plug-in refuses a rating of 0 and
+        // the refusal loses the photo's whole write block. Older packages
+        // that carry 0 are still read (see `valid_rating`).
+        let stars = photo.stars.filter(|stars| *stars > 0);
         let mut keywords = Vec::new();
         if keeper {
             keywords.push(format!("{prefix} keeper"));
@@ -682,6 +685,29 @@ fn apply_package(d: &Desktop, job: i64, envelope: &Envelope, counts: &mut Counts
     Ok(counts.matched - before)
 }
 
+/// Apply marks that arrived with a Lightroom import request, through the
+/// same code a flag package uses: `catalog_*` second opinions, matched by
+/// path, changing nothing else. Returns how many photos they matched.
+pub fn apply_marks(d: &Desktop, job: i64, photos: &[Value]) -> Result<i64> {
+    let envelope = Envelope {
+        format: FORMAT.into(),
+        version: VERSION,
+        direction: TO_CONROD.into(),
+        album: Album {
+            job_id: Some(job),
+            label: None,
+            root: None,
+        },
+        created_at: None,
+        producer: None,
+        collection: None,
+        overwrite: None,
+        photos: photos.to_vec(),
+    };
+    let mut counts = Counts::default();
+    apply_package(d, job, &envelope, &mut counts)
+}
+
 fn import_packages(d: &Desktop, job: i64, counts: &mut Counts) -> Result<()> {
     let source = folder(d, "in");
     let done = folder(d, "done");
@@ -705,6 +731,15 @@ fn import_packages(d: &Desktop, job: i64, counts: &mut Counts) -> Result<()> {
     // sequence and a test (or a support log) reads the same way.
     packages.sort();
     for path in packages {
+        // A version-2 request (`lightroom_requests` consumes those) is not a
+        // flag package: leave it in `in\` for the window, never failed here.
+        let waiting_request = fs::read_to_string(&path)
+            .ok()
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+            .is_some_and(|value| crate::lightroom_requests::is_request_value(&value));
+        if waiting_request {
+            continue;
+        }
         let stem = path
             .file_stem()
             .and_then(|s| s.to_str())
