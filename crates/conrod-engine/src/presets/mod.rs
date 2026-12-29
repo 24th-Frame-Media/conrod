@@ -393,15 +393,20 @@ fn xml_attr(tag: &str, attr: &str) -> Option<String> {
     Some(decode_xml_entities(&tail[1..end]))
 }
 
-/// The first `<rdf:li>` text inside the first `<elem>` element.
+/// The first `<rdf:li>` text inside the first `<elem>` element, and never
+/// beyond that element: a preset saved without a group has an empty
+/// `<rdf:li xml:lang="x-default"/>` there, which is no text.
 fn rdf_alt_text(text: &str, elem: &str) -> Option<String> {
-    let open = format!("<{elem}");
-    let start = text.find(&open)?;
-    let after_open = text[start..].find('>')? + start + 1;
-    let li = text[after_open..].find("<rdf:li")? + after_open;
-    let value_start = text[li..].find('>')? + li + 1;
-    let value_end = text[value_start..].find("</rdf:li>")? + value_start;
-    Some(decode_xml_entities(text[value_start..value_end].trim()))
+    let start = text.find(&format!("<{elem}>"))? + elem.len() + 2;
+    let end = text[start..].find(&format!("</{elem}>"))? + start;
+    let inner = &text[start..end];
+    let li = inner.find("<rdf:li")?;
+    let value_start = inner[li..].find('>')? + li + 1;
+    if inner[..value_start].ends_with("/>") {
+        return Some(String::new());
+    }
+    let value_end = inner[value_start..].find("</rdf:li>")? + value_start;
+    Some(decode_xml_entities(inner[value_start..value_end].trim()))
 }
 
 /// Parse a Lightroom `.xmp` preset: the main description's UUID, name
@@ -425,10 +430,12 @@ fn parse_xmp(text: &str) -> std::result::Result<ParsedPreset, Refusal> {
             "This is a Lightroom profile, not a preset",
         ));
     }
-    let name = rdf_alt_text(text, "crs:Name")
+    // A Look inside the preset has a name and a group of its own.
+    let own = &text[..text.find("<crs:Look>").unwrap_or(text.len())];
+    let name = rdf_alt_text(own, "crs:Name")
         .filter(|name| !name.trim().is_empty())
         .or_else(|| xml_attr(tag, "crs:Name"));
-    let group = rdf_alt_text(text, "crs:Group")
+    let group = rdf_alt_text(own, "crs:Group")
         .filter(|group| !group.trim().is_empty())
         .or_else(|| xml_attr(tag, "crs:Cluster"))
         .unwrap_or_default()
@@ -437,16 +444,13 @@ fn parse_xmp(text: &str) -> std::result::Result<ParsedPreset, Refusal> {
     // The preset's own UUID is the main description's; a nested Look
     // carries one too, later in the file, and is not this preset's.
     let uuid = xml_attr(tag, "crs:UUID")
-        .or_else(|| {
-            let upto = text.find("<crs:Look>").unwrap_or(text.len());
-            xml_attr(&text[..upto], "crs:UUID")
-        })
+        .or_else(|| xml_attr(own, "crs:UUID"))
         .filter(|uuid| !uuid.trim().is_empty());
     let looks_preset = preset_type
         .as_deref()
         .is_some_and(|kind| kind.eq_ignore_ascii_case("normal"))
         || uuid.is_some()
-        || rdf_alt_text(text, "crs:Name").is_some();
+        || rdf_alt_text(own, "crs:Name").is_some();
     if !looks_preset {
         return Err(Refusal::not_preset(if text.contains("xmpMM:DocumentID") {
             "This file holds the edits of one photo. It is not a preset"
@@ -2057,6 +2061,26 @@ crs:PresetType=\"Look\" crs:UUID=\"LOOK-1\">\
             lightroom_settings_dir: Some(lightroom_settings_dir),
             lightroom_ready: Some(lightroom_ready),
             darktable_config: None,
+        }
+    }
+
+    /// As Lightroom saves a preset that was made from a look and put in no
+    /// group: the empty group is its own, the look's name and group are not.
+    #[test]
+    fn a_preset_without_a_group_does_not_borrow_the_one_of_its_look() {
+        let look = "<crs:Look><rdf:Description crs:Name=\"Film\" crs:UUID=\"LOOK-1\">\
+<crs:Group><rdf:Alt><rdf:li xml:lang=\"x-default\">Film Looks</rdf:li></rdf:Alt></crs:Group>\
+</rdf:Description></crs:Look>";
+        let empty = "<crs:Group><rdf:Alt><rdf:li xml:lang=\"x-default\"/></rdf:Alt></crs:Group>";
+        for group in [empty, ""] {
+            let text = XMP_NO_GROUP.replace(
+                "</rdf:Description></rdf:RDF>",
+                &format!("{group}{look}</rdf:Description></rdf:RDF>"),
+            );
+            let parsed = parse_xmp(&text).unwrap();
+            assert_eq!(parsed.name.as_deref(), Some("Track Warm"));
+            assert_eq!(parsed.group, "", "with {group:?}");
+            assert_eq!(parsed.uuid.as_deref(), Some("DEF-456"));
         }
     }
 
