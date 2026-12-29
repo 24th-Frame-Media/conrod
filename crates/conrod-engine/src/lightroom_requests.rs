@@ -440,12 +440,6 @@ pub fn set_origin(d: &Desktop, job: i64, origin: &str) {
     set_job_setting(d, job, "lightroom_origin", json!(origin.to_string()));
 }
 
-/// Keep the exact list of photos Lightroom sent, on the album: a later
-/// import of this folder honours it instead of pulling in the rest.
-pub fn set_only_photos(d: &Desktop, job: i64, paths: &[String]) {
-    set_job_setting(d, job, "lightroom_only", json!(paths));
-}
-
 /// One SQL statement (json_set, under the writer lock): a settings change
 /// the scan makes in between is never lost to a read-modify-write.
 fn set_job_setting(d: &Desktop, job: i64, key: &str, value: Value) {
@@ -678,17 +672,6 @@ fn album_for_root(d: &Desktop, root: &str) -> Option<AlbumRow> {
         .find(|album| folder_key(&album.root) == key)
 }
 
-/// How many photos an import of `folder` would find on this computer: the
-/// folder's own discovery, subfolders only when the request asked for them.
-fn folder_count(folder: &str, recursive: bool) -> usize {
-    if !Path::new(folder).is_dir() {
-        return 0;
-    }
-    crate::discover_files(Path::new(folder), recursive)
-        .paths
-        .len()
-}
-
 /// The request's named photos, as absolute paths (the keep list).
 fn named_paths(request: &Request) -> Vec<String> {
     request
@@ -754,12 +737,20 @@ fn import_reply(d: &Desktop, request: &Request) -> Value {
     let mut folders = Vec::new();
     let mut missing = Vec::new();
     let mut folder_photo_count = 0usize;
+    // Each folder is listed once: the count and the fresh count share it
+    // (a network drive is not walked twice for one request).
+    let mut discovered: Vec<Vec<PathBuf>> = Vec::new();
     for (path, recursive) in &request.folders {
         let exists = Path::new(path).is_dir();
+        let here: Vec<PathBuf> = if exists && is_folder {
+            crate::discover_files(Path::new(path), *recursive).paths
+        } else {
+            Vec::new()
+        };
         let count = if !exists {
             0
         } else if is_folder {
-            folder_count(path, *recursive)
+            here.len()
         } else {
             // Named photos under this folder that are there.
             let key = folder_key(path);
@@ -776,6 +767,7 @@ fn import_reply(d: &Desktop, request: &Request) -> Value {
                 .count()
         };
         folder_photo_count += count;
+        discovered.push(here);
         if !exists {
             missing.push(json!({ "path": path, "drive": drive_of(path) }));
         }
@@ -809,13 +801,10 @@ fn import_reply(d: &Desktop, request: &Request) -> Value {
         .filter_map(|row| row["path"].as_str().map(normalize_path))
         .collect();
         let fresh = if is_folder {
-            request
-                .folders
+            discovered
                 .iter()
-                .filter(|(path, _)| Path::new(path).is_dir())
-                .map(|(path, rec)| {
-                    crate::discover_files(Path::new(path), *rec)
-                        .paths
+                .map(|paths| {
+                    paths
                         .iter()
                         .filter(|found| !known.contains(&normalize_path(&found.to_string_lossy())))
                         .count()
@@ -1119,6 +1108,26 @@ pub fn consume(d: &Desktop) -> Result<Value> {
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default();
+        // The age check comes first, taken requests too: one that stayed
+        // unanswered past a day is filed away, never presented again.
+        if was_taken {
+            let stale = fs::read_to_string(&path)
+                .ok()
+                .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+                .filter(|value| is_request_value(value))
+                .and_then(|value| {
+                    value["created_at"]
+                        .as_str()
+                        .and_then(epoch_from_iso)
+                        .or_else(|| modified_epoch(&path))
+                })
+                .is_some_and(|at| now() - at > MAX_AGE_S);
+            if stale {
+                let _ = file_away(&path, &done, "done", None);
+                let _ = fs::remove_file(reply_cache(&path));
+                continue;
+            }
+        }
         // A reply cached at take time: present it again, side effects done.
         if was_taken {
             if let Ok(cached) = fs::read_to_string(reply_cache(&path)) {
@@ -1184,14 +1193,17 @@ pub fn consume(d: &Desktop) -> Result<Value> {
                 continue;
             }
         };
-        // Take it before acting on it, and cache the answer beside it.
+        // Take it before acting on it, and cache the answer beside it. If
+        // the take fails, leave the request where it is for the next look:
+        // acting on it here would repeat its side effects every poll and
+        // drop a reply file into `in\`.
         let taken_path = if was_taken {
             path.clone()
         } else {
             let target = taken.join(&name);
             match fs::rename(&path, &target) {
                 Ok(()) => target,
-                Err(_) => path.clone(),
+                Err(_) => continue,
             }
         };
         let mut reply = match request.kind.as_str() {

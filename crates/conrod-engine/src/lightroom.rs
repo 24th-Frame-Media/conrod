@@ -1222,12 +1222,12 @@ pub fn install(modules: Option<&Path>, source: Option<&Path>) -> Result<Value> {
     let source = match source.map(Path::to_path_buf).or_else(plugin_source) {
         Some(path) => path,
         None => {
-            return Err("Conrod is not bundled with this build".into());
+            return Err("The Lightroom plug-in is missing from this build".into());
         }
     };
     if !source.is_dir() {
         return Err(format!(
-            "Conrod is missing from this build ({})",
+            "The Lightroom plug-in is missing from this build ({})",
             source.display()
         ));
     }

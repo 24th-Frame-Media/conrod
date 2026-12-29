@@ -2295,30 +2295,13 @@ impl Desktop {
                 let root = validated_root.expect("validated above");
                 // Exactly the named photos when Lightroom sent a keep list:
                 // only their folders are read, never the ancestor's listing,
-                // so nothing unsent is ever pulled in. An album made that way
-                // keeps its list: a later import of the same folder honours
-                // it too. Named photos that are gone are counted, not hidden.
-                let named: Vec<String> = if !a.only_photos.is_empty() {
-                    a.only_photos.clone()
-                } else {
-                    let stored: Option<String> = lock(&self.reader)
-                        .query_row(
-                            "SELECT settings_json FROM jobs WHERE root=?",
-                            [root.to_string_lossy().as_ref()],
-                            |r| r.get(0),
-                        )
-                        .optional()
-                        .map_err(err)?;
-                    stored
-                        .and_then(|text| serde_json::from_str::<Map<String, Value>>(&text).ok())
-                        .and_then(|map| map.get("lightroom_only")?.as_array().cloned())
-                        .map(|list| {
-                            list.iter()
-                                .filter_map(|item| item.as_str().map(str::to_string))
-                                .collect()
-                        })
-                        .unwrap_or_default()
-                };
+                // so nothing unsent is ever pulled in. The list counts for
+                // this scan only and is NOT kept on the album: a later plain
+                // import of the folder finds everything in it again (resume
+                // needs no list -- it works by job id from the frames
+                // already in the library). Named photos that are gone are
+                // counted, not hidden.
+                let named: Vec<String> = a.only_photos.clone();
                 let (skipped, mut found, missing_photos) = if named.is_empty() {
                     let discovered = crate::discover_files(&root, a.recursive);
                     (discovered.skipped, discovered.paths, 0)
@@ -2628,9 +2611,6 @@ impl Desktop {
                 .filter(|o| !o.trim().is_empty())
             {
                 crate::lightroom_requests::set_origin(self, job, origin);
-            }
-            if !a.only_photos.is_empty() {
-                crate::lightroom_requests::set_only_photos(self, job, &a.only_photos);
             }
             // A new album (or new frames) changes what the plug-in is told.
             crate::lightroom_requests::maybe_write(self, true);
