@@ -22,7 +22,7 @@ Open **Settings > AI models**. It has three cards, plus the known vehicles and c
 
 Below the cards:
 
-- **Known vehicles and names**: fill blanks from cars you have met before, tidy make and model names, and your entry list.
+- **Known vehicles and names**: fill blanks from cars you have met before, and use your entry list.
 - **Compare models**: opens the Model benchmark, where you say what is on a few of your photos and see which reading model gets the most right.
 
 An album can follow the global reading switch or set its own. The album's own choice wins. When vision is off for an album, the reading screens say why in plain words.
