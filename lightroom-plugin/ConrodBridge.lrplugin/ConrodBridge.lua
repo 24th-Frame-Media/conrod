@@ -56,8 +56,10 @@ local function trim(text)
 end
 
 -- Lua's pcall() detaches the call from Lightroom's cooperative tasking, so
--- anything that may yield (dialogs, write-access gates, progress) is called
--- through LrTasks.pcall() instead.
+-- anything that may yield (dialogs, write blocks, creating keywords and
+-- collections) fails inside it ("attempt to yield across metamethod/C-call
+-- boundary"). Every protected call in this plug-in goes through
+-- LrTasks.pcall(), inside a write block most of all.
 local function taskPcall(func, ...)
   if type(LrTasks.pcall) == 'function' then
     return LrTasks.pcall(func, ...)
@@ -65,22 +67,45 @@ local function taskPcall(func, ...)
   return pcall(func, ...)
 end
 
--- Checks the result of a catalog:withWriteAccessDo call. Since SDK 4.0 the
--- call returns "executed", "queued" or "aborted" and does not throw when
--- write access is not obtained within the timeout: an aborted block never
--- ran its function. Anything other than "executed" means the chunk counts
--- as not applied. A nil status is the pre-4.0 result and is accepted only
--- when ran says the function body really ran.
-local function checkWriteStatus(status, ran)
+-- Runs one catalog:withWriteAccessDo block. Since SDK 4.0 the call returns
+-- "executed", "queued" or "aborted" and does not throw when write access is
+-- not obtained within the timeout: an aborted block never ran its function.
+-- A nil status is the pre-4.0 result and is accepted only when the body
+-- really ran. Returns:
+--   'executed'  the block ran to the end and Lightroom kept its changes
+--   'busy'      the block never ran; nothing was changed
+--   'refused'   the block ran and Lightroom ended it, which undoes the whole
+--               block: one value Lightroom refuses ends the batch even when
+--               the call sits inside a pcall (Lightroom Classic 16.0.1:
+--               setRawMetadata('rating', 0) is "Invalid rating: 0").
+-- The second result is the technical cause.
+local function runWriteBlock(catalog, name, body)
+  local ran = false
+  local ok, status = taskPcall(function()
+    return catalog:withWriteAccessDo(name, function()
+      ran = true
+      body()
+    end, { timeout = WRITE_TIMEOUT })
+  end)
+  if not ok then
+    if ran then
+      return 'refused', tostring(status)
+    end
+    return 'busy', tostring(status)
+  end
   if not ran then
-    error('Lightroom was busy: write access was not obtained, so nothing '
-      .. 'was changed in this chunk', 0)
+    return 'busy', string.format('the write block did not run (%s)', tostring(status))
   end
   if status ~= nil and status ~= 'executed' then
-    error(string.format('Lightroom was busy: the write block did not run '
-      .. 'to completion (withWriteAccessDo returned %s), so nothing in '
-      .. 'this chunk counts as applied', tostring(status)), 0)
+    return 'busy', string.format('the write block did not run to completion (%s)',
+      tostring(status))
   end
+  return 'executed'
+end
+
+local function busyError(detail)
+  error(string.format('Lightroom was busy: write access was not obtained, '
+    .. 'so nothing was changed in this chunk (%s)', tostring(detail)), 0)
 end
 
 -- Absolute paths from Windows, compared case-insensitively with one
@@ -112,13 +137,20 @@ local function formatCount(count)
   return string.format('%d', count or 0)
 end
 
+local function plural(count, singular, pluralForm)
+  if count == 1 then
+    return string.format('%d %s', count, singular)
+  end
+  return string.format('%d %s', count, pluralForm or (singular .. 's'))
+end
+
 local function isDirectory(path)
-  local ok, kind = pcall(function() return LrFileUtils.exists(path) end)
+  local ok, kind = taskPcall(function() return LrFileUtils.exists(path) end)
   return ok and kind == 'directory'
 end
 
 local function exists(path)
-  local ok, kind = pcall(function() return LrFileUtils.exists(path) end)
+  local ok, kind = taskPcall(function() return LrFileUtils.exists(path) end)
   return ok and kind ~= false
 end
 
@@ -126,16 +158,16 @@ local function ensureDirectory(path)
   if isDirectory(path) then
     return true
   end
-  pcall(function() LrFileUtils.createAllDirectories(path) end)
+  taskPcall(function() LrFileUtils.createAllDirectories(path) end)
   if isDirectory(path) then
     return true
   end
-  pcall(function() LrFileUtils.createDirectory(path) end)
+  taskPcall(function() LrFileUtils.createDirectory(path) end)
   return isDirectory(path)
 end
 
 local function readText(path)
-  local ok, contents = pcall(function() return LrFileUtils.readFile(path) end)
+  local ok, contents = taskPcall(function() return LrFileUtils.readFile(path) end)
   if ok and type(contents) == 'string' then
     return contents
   end
@@ -183,14 +215,14 @@ local function writeTextAtomic(directory, name, text)
   end
   local temporaryPath = LrPathUtils.child(staging, 'package.tmp')
   local function clean()
-    pcall(function() LrFileUtils.delete(staging) end)
+    taskPcall(function() LrFileUtils.delete(staging) end)
   end
   local handle, openError = io.open(temporaryPath, 'wb')
   if not handle then
     clean()
     return nil, string.format('cannot write %s (%s)', temporaryPath, tostring(openError))
   end
-  local wrote, writeError = pcall(function()
+  local wrote, writeError = taskPcall(function()
     assert(handle:write(text))
   end)
   local closed, closeError = handle:close()
@@ -223,7 +255,7 @@ local function listDirectory(directory)
   if not isDirectory(directory) then
     return entries
   end
-  pcall(function()
+  taskPcall(function()
     for entry in LrFileUtils.directoryEntries(directory) do
       entries[#entries + 1] = entry
     end
@@ -248,7 +280,7 @@ local function cleanStaleWrites(directory)
     local stamp = tonumber(leaf:match('^%.conrod%-write%-(%d+)%-%d+$'))
     if stamp and stamp < cutoff and isDirectory(path) then
       local part = LrPathUtils.child(path, 'package.tmp')
-      pcall(function()
+      taskPcall(function()
         if LrFileUtils.exists(part) == 'file' then
           LrFileUtils.delete(part)
         end
@@ -261,7 +293,7 @@ local function cleanStaleWrites(directory)
 end
 
 local function fileModifiedUnix(path)
-  local ok, attributes = pcall(function() return LrFileUtils.fileAttributes(path) end)
+  local ok, attributes = taskPcall(function() return LrFileUtils.fileAttributes(path) end)
   if ok and type(attributes) == 'table' and type(attributes.fileModificationDate) == 'number' then
     return attributes.fileModificationDate + LR_EPOCH_OFFSET
   end
@@ -275,7 +307,7 @@ local function utcOffsetSeconds()
   if not asLocal or not asUtc then
     return 0
   end
-  return os.difftime(asLocal, asUtc)
+  return asLocal - asUtc
 end
 
 local function isoToUnix(text)
@@ -342,51 +374,19 @@ end
 
 --- Locations ----------------------------------------------------------------
 
-local function catalogHome(catalog)
-  local home = os.getenv('USERPROFILE')
-  if not home or home == '' then
-    home = os.getenv('HOME')
+local function homeFolder()
+  local ok, value = taskPcall(function() return LrPathUtils.getStandardFilePath('home') end)
+  if ok and type(value) == 'string' and value ~= '' then
+    return value
   end
-  if not home or home == '' then
-    local drive, rest = os.getenv('HOMEDRIVE'), os.getenv('HOMEPATH')
-    if drive and rest then
-      home = drive .. rest
-    end
-  end
-  if not home or home == '' then
-    local ok, value = pcall(function() return LrPathUtils.getStandardFilePath('home') end)
-    if ok and type(value) == 'string' and value ~= '' then
-      home = value
-    end
-  end
-  if not home or home == '' then
-    -- Last resort: walk up from the catalog looking for the app's data root.
-    local ok, catalogPath = pcall(function() return catalog:getPath() end)
-    if ok and type(catalogPath) == 'string' then
-      local directory = LrPathUtils.parent(catalogPath)
-      while directory do
-        if isDirectory(LrPathUtils.child(directory, '.conrod')) then
-          home = directory
-          break
-        end
-        local parent = LrPathUtils.parent(directory)
-        if not parent or parent == directory then
-          break
-        end
-        directory = parent
-      end
-      if not home then
-        home = LrPathUtils.parent(catalogPath)
-      end
-    end
-  end
-  return home
+  return nil
 end
 
-local function bridgeRoot(catalog)
-  local home = catalogHome(catalog)
+local function bridgeRoot()
+  local home = homeFolder()
   if not home then
-    error('cannot find the user profile folder (USERPROFILE is not set)')
+    error('Lightroom did not say where your user folder is, so the Conrod '
+      .. 'folder cannot be found', 0)
   end
   return LrPathUtils.child(LrPathUtils.child(home, '.conrod'), 'bridge')
 end
@@ -475,13 +475,24 @@ local function toPick(raw)
   return 0
 end
 
+-- True when the photo has a colour or a custom label. A photo with none
+-- reports 'gray'; a custom label reads back as 'white'.
+local function hasColourLabel(raw)
+  if type(raw) ~= 'string' then
+    return false
+  end
+  local name = raw:lower()
+  return not (name == '' or name == 'none' or name == 'gray' or name == 'grey')
+end
+
 local function toLabel(raw)
   if type(raw) ~= 'string' then
     return nil
   end
   local name = raw:lower()
-  -- 'grey' (and an empty string) is how Lightroom reports "no label".
-  if name == '' or name == 'none' or name == 'grey' then
+  -- 'gray' (and 'grey', 'none' and an empty string) is how Lightroom
+  -- reports "no label"; a photo without a colour reports 'gray'.
+  if name == '' or name == 'none' or name == 'grey' or name == 'gray' then
     return nil
   end
   if COLORS[name] then
@@ -493,7 +504,7 @@ end
 --- Sending flags ------------------------------------------------------------
 
 local function activeSource(catalog)
-  local ok, sources = pcall(function() return catalog:getActiveSources() end)
+  local ok, sources = taskPcall(function() return catalog:getActiveSources() end)
   if not ok or type(sources) ~= 'table' or #sources == 0 then
     return nil, nil
   end
@@ -502,12 +513,12 @@ local function activeSource(catalog)
     return nil, nil
   end
   local name = nil
-  local okName, value = pcall(function() return source:getName() end)
+  local okName, value = taskPcall(function() return source:getName() end)
   if okName and type(value) == 'string' and value ~= '' then
     name = value
   end
   local folderPath = nil
-  local okPath, path = pcall(function() return source:getPath() end)
+  local okPath, path = taskPcall(function() return source:getPath() end)
   if okPath and type(path) == 'string' and path ~= '' then
     folderPath = path
   end
@@ -595,7 +606,7 @@ local function sendFlags(context)
   })
 
   local progress = startProgress(context, 'Reading Lightroom flags')
-  progress:setCaption(string.format('%d photos', #photos))
+  progress:setCaption(plural(#photos, 'photo'))
 
   -- One entry per file: when a virtual copy and its master are both selected,
   -- keep the master (same rule the apply direction uses). Duplicate paths
@@ -659,7 +670,7 @@ local function sendFlags(context)
   local envelope = buildPackage(label, root, entries)
   local text = Json.encode(envelope)
 
-  local folders = bridgeFolders(bridgeRoot(catalog))
+  local folders = bridgeFolders(bridgeRoot())
   if not ensureDirectory(folders['in']) then
     error('cannot create ' .. folders['in'])
   end
@@ -683,15 +694,15 @@ local function sendFlags(context)
   end
 
   local lines = {
-    string.format('Wrote %d flags (%d picked, %d rejected, %d rated)',
-      #entries, picked, rejected, rated),
+    string.format('Wrote %s (%d picked, %d rejected, %d rated)',
+      plural(#entries, 'flag'), picked, rejected, rated),
     '',
     string.format('Album: %s', label),
     string.format('Folder: %s', root ~= '' and root or '(mixed)'),
     string.format('File: %s', written),
   }
   if skipped > 0 then
-    lines[#lines + 1] = string.format('Skipped %d photos without a file path.', skipped)
+    lines[#lines + 1] = string.format('Skipped %s without a file path.', plural(skipped, 'photo'))
   end
   LrDialogs.message('Conrod Bridge', table.concat(lines, '\n'), 'info')
 end
@@ -767,12 +778,12 @@ local function packageDescription(package)
     return string.format('%s -- unreadable -- %s', label, packageAge(package))
   end
   if package.isPreset then
-    return string.format('%s -- preset %s -- %s photos -- %s',
+    return string.format('%s -- preset %s -- %s -- %s',
       label, package.presetName or '(unnamed preset)',
-      formatCount(package.count or 0), packageAge(package))
+      plural(package.count or 0, 'photo'), packageAge(package))
   end
-  return string.format('%s -- %s photos -- %s',
-    label, formatCount(package.count or 0), packageAge(package))
+  return string.format('%s -- %s -- %s',
+    label, plural(package.count or 0, 'photo'), packageAge(package))
 end
 
 -- Returns true plus the package kind ('verdicts' or 'preset') on success, or
@@ -833,9 +844,9 @@ local function validatePackage(data)
 end
 
 -- Reads the preset block of a version 2 package. JSON null decodes to
--- Json.null, so group, uuid and file may be nil, Json.null or a string; the
--- name must be a non-empty string. include_edited counts only when it is
--- exactly true. Returns a preset table plus the flag, or nil plus a reason.
+-- Json.null, so group and file may be nil, Json.null or a string; the
+-- name must be a non-empty string; the uuid is ignored. include_edited
+-- counts only when it is exactly true. Returns a preset table plus the flag, or nil plus a reason.
 local function presetFromPackage(data)
   local preset = data.preset
   if type(preset) ~= 'table' or preset == Json.null then
@@ -860,10 +871,6 @@ local function presetFromPackage(data)
   if groupProblem then
     return nil, groupProblem
   end
-  local uuid, uuidProblem = optionalText(preset.uuid, 'preset.uuid')
-  if uuidProblem then
-    return nil, uuidProblem
-  end
   local file, fileProblem = optionalText(preset.file, 'preset.file')
   if fileProblem then
     return nil, fileProblem
@@ -871,7 +878,6 @@ local function presetFromPackage(data)
   return {
     name = preset.name,
     group = group,
-    uuid = uuid,
     file = file,
   }, data.include_edited == true
 end
@@ -952,6 +958,30 @@ local function keywordsOf(entry)
   return names, nil
 end
 
+-- Lightroom reports a refused value only when the write block ENDS, names
+-- no photo, and undoes the whole block. So every value is checked here,
+-- before any block starts, against what Lightroom accepts: stars 0 to 5
+-- (0 is written as nil, see writeMarks), a flag of -1, 0 or 1, one of the
+-- five colour names. Returns a reason, or nil when all is acceptable.
+local function valueProblem(rating, pick, label)
+  if rating ~= nil then
+    if type(rating) ~= 'number' or rating % 1 ~= 0 or rating < 0 or rating > 5 then
+      return 'rating is not an integer 0-5'
+    end
+  end
+  if pick ~= nil then
+    if type(pick) ~= 'number' or (pick ~= -1 and pick ~= 0 and pick ~= 1) then
+      return 'pick is not -1, 0 or 1'
+    end
+  end
+  if label ~= nil then
+    if type(label) ~= 'string' or not COLORS[label] then
+      return 'label is not a colour name'
+    end
+  end
+  return nil
+end
+
 local function classifyEntry(entry, byPath)
   local kind = type(entry)
   if kind ~= 'table' then
@@ -962,35 +992,22 @@ local function classifyEntry(entry, byPath)
     return { status = 'skipped', reason = 'entry has no path' }
   end
 
-  local rating = entry.rating
+  local rating, pick, label = entry.rating, entry.pick, entry.label
   if rating == Json.null then
     rating = nil
   end
-  if rating ~= nil then
-    if type(rating) ~= 'number' or rating % 1 ~= 0 or rating < 0 or rating > 5 then
-      return { status = 'skipped', path = path, reason = 'rating is not an integer 0-5' }
-    end
-  end
-
-  local pick = entry.pick
   if pick == Json.null then
     pick = nil
   end
-  if pick ~= nil then
-    if type(pick) ~= 'number' or (pick ~= -1 and pick ~= 0 and pick ~= 1) then
-      return { status = 'skipped', path = path, reason = 'pick is not -1, 0 or 1' }
-    end
-  end
-
-  local label = entry.label
   if label == Json.null then
     label = nil
   end
-  if label ~= nil then
-    if type(label) ~= 'string' or not COLORS[label:lower()] then
-      return { status = 'skipped', path = path, reason = 'label is not a colour name' }
-    end
+  if type(label) == 'string' then
     label = label:lower()
+  end
+  local problem = valueProblem(rating, pick, label)
+  if problem then
+    return { status = 'skipped', path = path, reason = problem }
   end
 
   local keywords, keywordProblem = keywordsOf(entry)
@@ -1035,12 +1052,28 @@ local function classifyEntries(entries, byPath)
   return matched, missing, skipped
 end
 
+-- getChildCollectionSets() can also return smart collections, which are
+-- not ours and cannot hold collections: only a real set counts.
+local function isRealCollection(candidate)
+  if type(candidate) ~= 'table' then
+    return false
+  end
+  if type(candidate.isSmartCollection) == 'function' then
+    local ok, smart = taskPcall(function() return candidate:isSmartCollection() end)
+    if not ok or smart then
+      return false
+    end
+  end
+  return true
+end
+
 local function findOrCreateCollectionSet(catalog)
-  local ok, sets = pcall(function() return catalog:getChildCollectionSets() end)
+  local ok, sets = taskPcall(function() return catalog:getChildCollectionSets() end)
   if ok and type(sets) == 'table' then
     for _, candidate in ipairs(sets) do
-      local okName, name = pcall(function() return candidate:getName() end)
-      if okName and name == COLLECTION_SET_NAME then
+      local okName, name = taskPcall(function() return candidate:getName() end)
+      if okName and name == COLLECTION_SET_NAME and isRealCollection(candidate)
+        and type(candidate.getChildCollections) == 'function' then
         return candidate
       end
     end
@@ -1059,11 +1092,11 @@ local function findOrCreateCollection(catalog, name)
   if not set then
     return nil
   end
-  local ok, children = pcall(function() return set:getChildCollections() end)
+  local ok, children = taskPcall(function() return set:getChildCollections() end)
   if ok and type(children) == 'table' then
     for _, candidate in ipairs(children) do
-      local okName, childName = pcall(function() return candidate:getName() end)
-      if okName and childName == name then
+      local okName, childName = taskPcall(function() return candidate:getName() end)
+      if okName and childName == name and isRealCollection(candidate) then
         return candidate
       end
     end
@@ -1095,82 +1128,70 @@ local function keywordFor(catalog, name, cache)
   return keyword
 end
 
-local function setLabel(photo, name)
-  -- 'colorNameForLabel' is the documented writable key; 'label' is the
-  -- formatted-metadata name for the same value and is kept as a fallback for
-  -- builds that only accept that spelling.
-  local ok = pcall(function() photo:setRawMetadata('colorNameForLabel', name) end)
-  if ok then
-    return true
-  end
-  return pcall(function() photo:setRawMetadata('label', name) end)
-end
-
--- Applies one chunk inside a single write block. Per-photo errors are caught
--- and counted, so one bad entry never aborts the package.
+-- Writes one photo's marks. Never clears anything it was not told to, and
+-- never sends Lightroom a value it refuses: "no stars" is nil (0 is refused),
+-- a flag is -1, 0 or 1, a colour is one of the five names. What clears a
+-- colour is not known, so a colour is never cleared. The caller checked every
+-- value in classifyEntry before the block starts.
 --
--- Conrod never clears a choice the photographer made by hand: a rating or
--- colour label is only written when the photo has none, unless the package
--- says to overwrite, and a pick flag is only set on an unflagged photo (a
--- flag is never cleared, and a rejection never replaces a hand pick).
-local function applyChunk(catalog, chunk, collectionName, keywordCache, result, overwrite)
-  overwrite = overwrite or {}
-  local function current(photo, key)
-    local ok, value = pcall(function() return photo:getRawMetadata(key) end)
+-- Conrod never clears a choice the photographer made by hand unless asked:
+-- a rating, flag or colour label is only written when the photo has none,
+-- unless overwrite says to replace it; a rating of 0 only removes stars
+-- when replacing is allowed and the photo has stars.
+local function writeMarks(catalog, item, keywordCache, overwrite)
+  local photo = item.photo
+  local function current(key)
+    local ok, value = taskPcall(function() return photo:getRawMetadata(key) end)
     if ok then
       return value
     end
     return nil
   end
-  -- Buffer this chunk's counts and merge them only after the write block
-  -- succeeds. If the block throws, Lightroom rolls the chunk back, so
-  -- photos counted inside it must not stay counted as applied. A block
-  -- that returns "aborted" never ran at all (see checkWriteStatus).
-  local chunkApplied, chunkFailed, chunkProblems = 0, 0, {}
-  local chunkAddedToCollection, chunkCollectionError = 0, nil
-  local ran = false
-  local status = catalog:withWriteAccessDo('Conrod verdicts', function()
-    ran = true
-    for _, item in ipairs(chunk) do
-      local okPhoto, problem = pcall(function()
-        local photo = item.photo
-        if item.rating ~= nil
-          and (overwrite.rating or (tonumber(current(photo, 'rating')) or 0) == 0)
-        then
-          photo:setRawMetadata('rating', item.rating)
-        end
-        if item.pick ~= nil and item.pick ~= 0 then
-          local pick = toPick(current(photo, 'pickStatus')) or 0
-          if pick == 0 then
-            photo:setRawMetadata('pickStatus', item.pick)
-          end
-        end
-        if item.label ~= nil
-          and (overwrite.label or toLabel(current(photo, 'colorNameForLabel')) == nil)
-        then
-          if not setLabel(photo, item.label) then
-            error('the colour label could not be set')
-          end
-        end
-        for _, name in ipairs(item.keywords or {}) do
-          local keyword = keywordFor(catalog, name, keywordCache)
-          if keyword then
-            photo:addKeyword(keyword)
-          end
-        end
-      end)
-      if okPhoto then
-        chunkApplied = chunkApplied + 1
-      else
-        chunkFailed = chunkFailed + 1
-        chunkProblems[#chunkProblems + 1] =
-          string.format('%s: %s', LrPathUtils.leafName(item.path), tostring(problem))
+  if item.rating ~= nil then
+    local hasStars = (tonumber(current('rating')) or 0) > 0
+    if item.rating > 0 then
+      if overwrite.rating or not hasStars then
+        photo:setRawMetadata('rating', item.rating)
       end
+    elseif overwrite.rating and hasStars then
+      photo:setRawMetadata('rating', nil)
     end
+  end
+  if item.pick ~= nil then
+    local pick = toPick(current('pickStatus')) or 0
+    if overwrite.pick then
+      if pick ~= item.pick then
+        photo:setRawMetadata('pickStatus', item.pick)
+      end
+    elseif item.pick ~= 0 and pick == 0 then
+      photo:setRawMetadata('pickStatus', item.pick)
+    end
+  end
+  if item.label ~= nil
+    and (overwrite.label or not hasColourLabel(current('colorNameForLabel')))
+  then
+    photo:setRawMetadata('colorNameForLabel', item.label)
+  end
+  for _, name in ipairs(item.keywords or {}) do
+    local keyword = keywordFor(catalog, name, keywordCache)
+    if keyword then
+      photo:addKeyword(keyword)
+    end
+  end
+end
 
+-- One write block for these items. Returns the block status, its technical
+-- cause, and how many picked photos went into the collection.
+local function writeVerdictBlock(catalog, items, collectionName, keywordCache, overwrite)
+  local added, collectionError = 0, nil
+  local status, cause = runWriteBlock(catalog, 'Conrod verdicts', function()
+    added, collectionError = 0, nil
+    for _, item in ipairs(items) do
+      writeMarks(catalog, item, keywordCache, overwrite)
+    end
     if collectionName then
       local picked = {}
-      for _, item in ipairs(chunk) do
+      for _, item in ipairs(items) do
         if item.pick == 1 then
           picked[#picked + 1] = item.photo
         end
@@ -1179,24 +1200,75 @@ local function applyChunk(catalog, chunk, collectionName, keywordCache, result, 
         local collection = findOrCreateCollection(catalog, collectionName)
         if collection then
           collection:addPhotos(picked)
-          chunkAddedToCollection = chunkAddedToCollection + #picked
+          added = added + #picked
         else
-          chunkCollectionError =
+          collectionError =
             string.format('could not create the collection %q', collectionName)
         end
       end
     end
-  end, { timeout = WRITE_TIMEOUT })
-  checkWriteStatus(status, ran)
+  end)
+  return status, cause, added, collectionError
+end
 
-  result.applied = result.applied + chunkApplied
-  result.failed = result.failed + chunkFailed
-  for _, problem in ipairs(chunkProblems) do
-    result.problems[#result.problems + 1] = problem
+-- Applies one chunk inside a single write block. Lightroom ends the whole
+-- block when it refuses one photo's value and undoes everything in it, so a
+-- chunk that ends that way is not counted and is tried again one photo at a
+-- time in separate small blocks: the photos Lightroom accepts are applied,
+-- the one it refuses is counted as failed, nothing is lost silently. Counts
+-- are merged only for blocks that executed. A block that never ran means
+-- Lightroom was busy: that stops the run.
+local function applyChunk(catalog, chunk, collectionName, keywordCache, result, overwrite)
+  overwrite = overwrite or {}
+  local sendable = {}
+  for _, item in ipairs(chunk) do
+    local problem = valueProblem(item.rating, item.pick, item.label)
+    if problem then
+      result.failed = result.failed + 1
+      result.problems[#result.problems + 1] =
+        string.format('%s: %s', LrPathUtils.leafName(item.path), problem)
+    else
+      sendable[#sendable + 1] = item
+    end
   end
-  result.addedToCollection = result.addedToCollection + chunkAddedToCollection
-  if chunkCollectionError then
-    result.collectionError = chunkCollectionError
+  chunk = sendable
+  if #chunk == 0 then
+    return
+  end
+  local status, cause, added, collectionError =
+    writeVerdictBlock(catalog, chunk, collectionName, keywordCache, overwrite)
+  if status == 'busy' then
+    busyError(cause)
+  end
+  if status == 'executed' then
+    result.applied = result.applied + #chunk
+    result.addedToCollection = result.addedToCollection + added
+    if collectionError then
+      result.collectionError = collectionError
+    end
+    return
+  end
+  result.retriedSingly = (result.retriedSingly or 0) + #chunk
+  -- Keywords created in the undone block no longer exist.
+  for name in pairs(keywordCache) do
+    keywordCache[name] = nil
+  end
+  for _, item in ipairs(chunk) do
+    local single, singleCause, singleAdded, singleCollectionError =
+      writeVerdictBlock(catalog, { item }, collectionName, keywordCache, overwrite)
+    if single == 'busy' then
+      busyError(singleCause)
+    elseif single == 'executed' then
+      result.applied = result.applied + 1
+      result.addedToCollection = result.addedToCollection + singleAdded
+      if singleCollectionError then
+        result.collectionError = singleCollectionError
+      end
+    else
+      result.failed = result.failed + 1
+      result.problems[#result.problems + 1] =
+        string.format('%s: %s', LrPathUtils.leafName(item.path), singleCause)
+    end
   end
 end
 
@@ -1232,7 +1304,7 @@ local function applyMatched(catalog, matched, collectionName, progress, overwrit
 
     index = last + 1
     progress:setPortionComplete(index - 1, #matched)
-    progress:setCaption(string.format('%d of %d photos', math.min(index - 1, #matched), #matched))
+    progress:setCaption(string.format('%d of %s', math.min(index - 1, #matched), plural(#matched, 'photo')))
     LrTasks.yield()
   end
   return result
@@ -1252,7 +1324,7 @@ local function moveToFolder(package, folders, folderName, suffix)
     target = LrPathUtils.child(directory,
       string.format('%s.%d-%d%s', base, stamp, counter, suffix))
   end
-  local ok, moved, problem = pcall(function() return LrFileUtils.move(package.path, target) end)
+  local ok, moved, problem = taskPcall(function() return LrFileUtils.move(package.path, target) end)
   if ok and moved ~= false and exists(target) then
     return target
   end
@@ -1283,23 +1355,18 @@ end
 -- paths. The settings always come from Lightroom's own preset object; this
 -- plug-in never builds settings from the preset file itself.
 
--- Finds the preset Lightroom already has: by uuid when the package carries
--- one, otherwise by exact name and group (the folder name). With no group,
--- the name alone must match exactly one preset. Returns the preset, or nil
--- plus 'notfound' or 'ambiguous' when there is not exactly one match, or
--- plus 'unreadable' and a detail when a folder's presets cannot be read: a
--- folder that fails must never be quietly skipped, or a preset could look
--- unique, or missing, when it is neither.
-local function findDevelopPreset(presetInfo)
-  if type(presetInfo.uuid) == 'string' and presetInfo.uuid ~= '' then
-    local ok, preset = taskPcall(function()
-      return LrApplication.developPresetByUuid(presetInfo.uuid)
-    end)
-    if ok and preset ~= nil then
-      return preset
-    end
-  end
+-- The folder Lightroom lists a preset file in when the file has no group.
+local DEFAULT_PRESET_GROUP = 'User Presets'
 
+-- Finds the preset Lightroom already has by exact name and group (the
+-- folder name); no group means the folder "User Presets". Lightroom's own
+-- preset ids are not the ids inside the preset files, so they are never
+-- used. Returns the preset, or nil plus 'notfound' or 'ambiguous' when there
+-- is not exactly one match, or plus 'unreadable' and a detail when a
+-- folder's presets cannot be read: a folder that fails must never be quietly
+-- skipped, or a preset could look unique, or missing, when it is neither.
+local function findDevelopPreset(presetInfo)
+  local wantedGroup = presetInfo.group or DEFAULT_PRESET_GROUP
   local okFolders, folders = taskPcall(function()
     return LrApplication.developPresetFolders()
   end)
@@ -1351,7 +1418,7 @@ local function findDevelopPreset(presetInfo)
             end
           end
         end
-        if presetInfo.group == nil or groupName == presetInfo.group then
+        if groupName == wantedGroup then
           candidates[#candidates + 1] = preset
         end
       end
@@ -1465,34 +1532,38 @@ local function classifyPresetEntries(entries, byPath, videoByPath, edited)
   return toApply, editedSkipped, missing, invalid
 end
 
--- Applies one chunk inside a single write block. Results are buffered and
--- merged only after the block returns: if the block throws, Lightroom rolls
--- the chunk back, so none of its photos may be counted as applied.
-local function applyPresetChunk(catalog, chunk, preset, presetName, result)
-  local chunkApplied, chunkFailed, chunkProblems = 0, 0, {}
-  local ran = false
-  local status =
-    catalog:withWriteAccessDo('Apply Conrod preset: ' .. presetName, function()
-    ran = true
-    for _, item in ipairs(chunk) do
-      local okPhoto, problem = taskPcall(function()
-        item.photo:applyDevelopPreset(preset, nil)
-      end)
-      if okPhoto then
-        chunkApplied = chunkApplied + 1
-      else
-        chunkFailed = chunkFailed + 1
-        chunkProblems[#chunkProblems + 1] = string.format(
-          '%s: %s', LrPathUtils.leafName(item.path), tostring(problem))
-      end
+-- One write block that gives the preset to these photos.
+local function writePresetBlock(catalog, items, preset, presetName)
+  return runWriteBlock(catalog, 'Apply Conrod preset: ' .. presetName, function()
+    for _, item in ipairs(items) do
+      item.photo:applyDevelopPreset(preset, nil)
     end
-  end, { timeout = WRITE_TIMEOUT })
-  checkWriteStatus(status, ran)
+  end)
+end
 
-  result.applied = result.applied + chunkApplied
-  result.failed = result.failed + chunkFailed
-  for _, problem in ipairs(chunkProblems) do
-    result.problems[#result.problems + 1] = problem
+-- Same rule as applyChunk: a block Lightroom ends is undone as a whole, so
+-- it is not counted and is tried again one photo at a time.
+local function applyPresetChunk(catalog, chunk, preset, presetName, result)
+  local status, cause = writePresetBlock(catalog, chunk, preset, presetName)
+  if status == 'busy' then
+    busyError(cause)
+  end
+  if status == 'executed' then
+    result.applied = result.applied + #chunk
+    return
+  end
+  result.retriedSingly = (result.retriedSingly or 0) + #chunk
+  for _, item in ipairs(chunk) do
+    local single, singleCause = writePresetBlock(catalog, { item }, preset, presetName)
+    if single == 'busy' then
+      busyError(singleCause)
+    elseif single == 'executed' then
+      result.applied = result.applied + 1
+    else
+      result.failed = result.failed + 1
+      result.problems[#result.problems + 1] = string.format(
+        '%s: %s', LrPathUtils.leafName(item.path), singleCause)
+    end
   end
 end
 
@@ -1518,15 +1589,15 @@ local function applyPresetMatched(catalog, toApply, preset, presetName, progress
       -- never as applied, and stop: earlier chunks keep their counts.
       result.failed = result.failed + #chunk
       result.problems[#result.problems + 1] = string.format(
-        'chunk of %d photos: %s', #chunk, tostring(problem))
+        'chunk of %s: %s', plural(#chunk, 'photo'), tostring(problem))
       result.stopped = string.format('write access failed: %s', tostring(problem))
       return result
     end
 
     index = last + 1
     progress:setPortionComplete(index - 1, #toApply)
-    progress:setCaption(string.format('%d of %d photos',
-      math.min(index - 1, #toApply), #toApply))
+    progress:setCaption(string.format('%d of %s',
+      math.min(index - 1, #toApply), plural(#toApply, 'photo')))
     LrTasks.yield()
   end
   return result
@@ -1534,11 +1605,8 @@ end
 
 local function presetPreflightText(package, presetInfo, includeEdited,
   toApply, editedSkipped, missing, invalid)
-  local presetLine = string.format('Preset: %s', presetInfo.name)
-  if presetInfo.group ~= nil then
-    presetLine = string.format('Preset: %s (group: %s)',
-      presetInfo.name, presetInfo.group)
-  end
+  local presetLine = string.format('Preset: %s (group: %s)',
+    presetInfo.name, presetInfo.group or DEFAULT_PRESET_GROUP)
   local lines = {
     string.format('Package: %s', package.name),
     string.format('Album:   %s', package.label or '(no album label)'),
@@ -1623,10 +1691,8 @@ local function applyPresetPackage(context, catalog, folders, package, checkOnly)
     return
   end
   if not preset then
-    local label = string.format('%q', presetInfo.name)
-    if presetInfo.group ~= nil then
-      label = string.format('%q in group %q', presetInfo.name, presetInfo.group)
-    end
+    local label = string.format('%q in group %q', presetInfo.name,
+      presetInfo.group or DEFAULT_PRESET_GROUP)
     local heading
     if notFoundReason == 'ambiguous' then
       heading = string.format(
@@ -1717,7 +1783,7 @@ local function applyPresetPackage(context, catalog, folders, package, checkOnly)
 
   if LrDialogs.confirm('Conrod Bridge',
       summary .. '\n\nThe preset is applied in chunks of ' .. CHUNK_SIZE
-        .. ' photos, then moved to the done folder.',
+        .. ' photos at a time, then moved to the done folder.',
       'Apply', 'Cancel') ~= 'ok' then
     return
   end
@@ -1737,29 +1803,33 @@ local function applyPresetPackage(context, catalog, folders, package, checkOnly)
   applyProgress:done()
 
   local lines = {
-    string.format('Applied %d photos.', result.applied),
+    string.format('Applied %s.', plural(result.applied, 'photo')),
   }
   if result.failed > 0 then
-    lines[1] = string.format('Applied %d photos, %d failed.',
-      result.applied, result.failed)
+    lines[1] = string.format('Applied %s, %d failed.',
+      plural(result.applied, 'photo'), result.failed)
   end
   local notAttempted = #toApply - result.applied - result.failed
   if notAttempted > 0 then
     lines[#lines + 1] =
-      string.format('Not attempted: %d photos.', notAttempted)
+      string.format('Not attempted: %s.', plural(notAttempted, 'photo'))
+  end
+  if result.retriedSingly then
+    lines[#lines + 1] = 'Lightroom refused a photo and undid its batch, so the '
+      .. 'batch was tried again one photo at a time.'
   end
   if #editedSkipped > 0 then
     lines[#lines + 1] = string.format(
-      '%d photos were skipped because they already have adjustments.',
-      #editedSkipped)
+      '%s skipped because of existing adjustments.',
+      plural(#editedSkipped, 'photo was', 'photos were'))
   end
   if #missing > 0 then
     lines[#lines + 1] = string.format(
-      '%d package photos are not in this catalog.', #missing)
+      '%s not in this catalog.', plural(#missing, 'package photo is', 'package photos are'))
   end
   if #invalid > 0 then
     lines[#lines + 1] = string.format(
-      '%d entries were skipped (videos or invalid).', #invalid)
+      '%s skipped (videos or invalid).', plural(#invalid, 'entry was', 'entries were'))
   end
   if #result.problems > 0 then
     lines[#lines + 1] = ''
@@ -1913,7 +1983,7 @@ end
 
 local function applyPackages(context)
   local catalog = LrApplication.activeCatalog()
-  local folders = bridgeFolders(bridgeRoot(catalog))
+  local folders = bridgeFolders(bridgeRoot())
 
   if not isDirectory(folders['out']) then
     LrDialogs.message('Conrod Bridge',
@@ -1998,7 +2068,7 @@ local function applyPackages(context)
 
   if LrDialogs.confirm('Conrod Bridge',
       summary .. '\n\nThe package is applied in chunks of ' .. CHUNK_SIZE
-        .. ' photos, then moved to the done folder.',
+        .. ' photos at a time, then moved to the done folder.',
       'Apply', 'Cancel') ~= 'ok' then
     return
   end
@@ -2012,28 +2082,33 @@ local function applyPackages(context)
   local result = applyMatched(catalog, matched, collectionName, applyProgress, {
     rating = overwrite.rating == true,
     label = overwrite.label == true,
+    pick = overwrite.pick == true,
   })
   applyProgress:done()
 
   local lines = {
-    string.format('Applied %d photos.', result.applied),
+    string.format('Applied %s.', plural(result.applied, 'photo')),
   }
   if result.failed > 0 then
-    lines[1] = string.format('Applied %d photos, %d failed.', result.applied, result.failed)
+    lines[1] = string.format('Applied %s, %d failed.', plural(result.applied, 'photo'), result.failed)
   end
   if collectionName then
     if result.addedToCollection > 0 then
-      lines[#lines + 1] = string.format('Added %d picked photos to "%s".',
-        result.addedToCollection, collectionName)
+      lines[#lines + 1] = string.format('Added %s to "%s".',
+        plural(result.addedToCollection, 'picked photo'), collectionName)
     elseif result.collectionError then
       lines[#lines + 1] = result.collectionError
     end
   end
+  if result.retriedSingly then
+    lines[#lines + 1] = 'Lightroom refused a photo and undid its batch, so the '
+      .. 'batch was tried again one photo at a time.'
+  end
   if #missing > 0 then
-    lines[#lines + 1] = string.format('%d package photos are not in this catalog.', #missing)
+    lines[#lines + 1] = string.format('%s not in this catalog.', plural(#missing, 'package photo is', 'package photos are'))
   end
   if #skipped > 0 then
-    lines[#lines + 1] = string.format('%d entries were skipped (no verdict or invalid).', #skipped)
+    lines[#lines + 1] = string.format('%s skipped (no verdict or invalid).', plural(#skipped, 'entry was', 'entries were'))
   end
   if #result.problems > 0 then
     lines[#lines + 1] = ''
@@ -2059,8 +2134,8 @@ local function applyPackages(context)
   if result.applied ~= #matched then
     lines[#lines + 1] = ''
     lines[#lines + 1] = string.format(
-      'Applied %d of %d matched photos, so the package was not moved to done.',
-      result.applied, #matched)
+      'Applied %d of %s, so the package was not moved to done.',
+      result.applied, plural(#matched, 'matched photo'))
     lines[#lines + 1] = 'The package is still in:'
     lines[#lines + 1] = folders['out']
     lines[#lines + 1] = 'Re-running it is safe: already-applied photos are idempotent.'
@@ -2085,7 +2160,7 @@ end
 
 local function showPending(context)
   local catalog = LrApplication.activeCatalog()
-  local folders = bridgeFolders(bridgeRoot(catalog))
+  local folders = bridgeFolders(bridgeRoot())
   local lines = {}
 
   if not ensureDirectory(folders['out']) then
@@ -2100,8 +2175,7 @@ local function showPending(context)
   if #packages == 0 then
     lines[#lines + 1] = 'No pending packages.'
   else
-    lines[#lines + 1] = string.format('%d pending package%s:',
-      #packages, #packages == 1 and '' or 's')
+    lines[#lines + 1] = string.format('%s pending:', plural(#packages, 'package'))
     lines[#lines + 1] = ''
     for index, package in ipairs(packages) do
       lines[#lines + 1] = string.format('%d. %s', index, packageDescription(package))
@@ -2113,7 +2187,7 @@ local function showPending(context)
   lines[#lines + 1] = folders['out']
 
   LrDialogs.message('Conrod Bridge', table.concat(lines, '\n'), 'info')
-  pcall(function() LrShell.revealInShell(folders['out']) end)
+  taskPcall(function() LrShell.revealInShell(folders['out']) end)
 end
 
 --- Menu entry points --------------------------------------------------------

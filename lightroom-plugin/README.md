@@ -30,9 +30,11 @@ without claiming newer APIs.
 
 ## Folders
 
-All under `%USERPROFILE%\.conrod\bridge` (resolved from `USERPROFILE`; if that
-is missing the plug-in falls back through `LrPathUtils` to the catalog's
-folder). The plug-in creates `in\` and `out\` when needed.
+All under `<home>\.conrod\bridge`, where `<home>` is what
+`LrPathUtils.getStandardFilePath('home')` returns (the user's profile folder).
+Lightroom has no `os.getenv`, so nothing else is tried: when Lightroom does not
+say where home is, the plug-in says so and does nothing. The plug-in creates
+`in\` and `out\` when needed.
 
 | folder | written by | read by | purpose |
 |---|---|---|---|
@@ -95,8 +97,14 @@ On **Apply** the plug-in:
    was applied. Re-running is safe: setting the same values again and
    re-adding keywords/photos is idempotent.
 
-Per-photo errors are caught and counted; one bad entry does not abort the
-package. A rating or colour label is written only when the photo has none
+Every value is checked before a write block starts. Lightroom reports a value
+it refuses only when the block ends, names no photo, and undoes the whole
+block, so a block that still ends that way is tried again one photo at a time:
+the photos Lightroom accepts are applied, the one it refuses is counted as
+failed. "No stars" is written as nil (0 is refused) and only on a photo that
+has stars when replacing is allowed. A colour is never cleared. Protected calls
+use `LrTasks.pcall`, because a plain `pcall` inside a write block breaks
+creating keywords and collections. A rating or colour label is written only when the photo has none
 unless the package's `overwrite` object allows replacing it; a pick flag is set
 only on an unflagged photo and is never cleared.
 
@@ -108,17 +116,17 @@ labels, keywords or collections, and a verdict package never applies a preset.
 
 On **Apply** the plug-in:
 
-1. Finds the preset. With a `uuid` it uses
-   `LrApplication.developPresetByUuid(uuid)`. Otherwise (or when that returns
-   nothing) it looks for an exact name and group match through
+1. Finds the preset by exact name and group through
    `LrApplication.developPresetFolders()`, where the group is the folder name.
-   When the group is null, the name alone must match exactly one preset. With
-   no match, or more than one, nothing is changed and the package stays in
-   `out\`. The message says to restart Lightroom Classic or import the preset
-   file, and shows `preset.file`. If a preset folder cannot be read, the
-   message says Lightroom's presets could not be read and nothing is changed.
-   Settings are never built from the file; only the preset object Lightroom
-   returns is applied.
+   A preset with no group is listed by Lightroom in the folder
+   "User Presets", so a null group means that folder. The package's `uuid` is
+   ignored: Lightroom's `preset:getUuid()` is not the id inside the preset
+   file. With no match, or more than one, nothing is changed and the package
+   stays in `out\`. The message says to restart Lightroom Classic or import
+   the preset file, and shows `preset.file`. If a preset folder cannot be
+   read, the message says Lightroom's presets could not be read and nothing is
+   changed. Settings are never built from the file; only the preset object
+   Lightroom returns is applied.
 2. Skips every listed photo that already has adjustments, unless
    `include_edited` is exactly `true`. Edited photos are found with a catalog
    search on `hasAdjustments`. If that search fails or errors, the plug-in
@@ -190,18 +198,19 @@ path only, and they carry a `preset` block and `include_edited`:
 }
 ```
 
-`group` and `uuid` may be null. Unknown fields are ignored. The full definition
+`group` may be null; `uuid` is ignored. Unknown fields are ignored. The full definition
 is `docs/plans/lightroom-bridge.md` in the conrod repository.
 
 ## Self-test
 
 `Json.lua` (encoder/decoder) is covered by `Selftest.lua`:
 
-```powershell
-lua Selftest.lua        # or luajit Selftest.lua
+```sh
+nix shell nixpkgs#lua5_1 -c lua scripts/run-json-selftest.lua
 ```
 
-It prints one line per test and exits non-zero on failure.
+It prints one line per test and exits non-zero on failure. `Selftest.lua`
+itself prints nothing and never exits, because it loads inside Lightroom.
 
 The plug-in logic itself is covered by `scripts/test-lightroom-plugin.lua`,
 which runs the real plug-in files under plain Lua 5.1 with stubbed Lightroom

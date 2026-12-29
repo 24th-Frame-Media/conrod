@@ -23,14 +23,30 @@ local TestJson = dofile(pluginDir .. '/Json.lua')
 
 local HOME_ROOT = '/conrod-test-home'
 
--- The plug-in finds the bridge folder from USERPROFILE/HOME. Point both at
--- the virtual home so a test run can never touch a real bridge folder.
-local realGetenv = os.getenv
-os.getenv = function(name)
-  if name == 'USERPROFILE' or name == 'HOME' then
-    return HOME_ROOT
+-- Real Lightroom Classic has no os.getenv, os.difftime, os.rename,
+-- os.remove, os.execute, os.exit, print or setfenv. The plug-in finds the
+-- bridge folder from LrPathUtils.getStandardFilePath('home') instead (the
+-- stub returns the virtual home, so a test run can never touch a real
+-- bridge folder). inLrEnv() nils the missing globals while plug-in code
+-- loads and runs, matching real Lightroom.
+local function inLrEnv(func, ...)
+  local savedGetenv, savedDifftime = os.getenv, os.difftime
+  local savedRename, savedRemove = os.rename, os.remove
+  local savedExecute, savedExit = os.execute, os.exit
+  local savedPrint, savedSetfenv = _G.print, _G.setfenv
+  os.getenv, os.difftime = nil, nil
+  os.rename, os.remove = nil, nil
+  os.execute, os.exit = nil, nil
+  _G.print, _G.setfenv = nil, nil
+  local ok, first, second, third = pcall(func, ...)
+  os.getenv, os.difftime = savedGetenv, savedDifftime
+  os.rename, os.remove = savedRename, savedRemove
+  os.execute, os.exit = savedExecute, savedExit
+  _G.print, _G.setfenv = savedPrint, savedSetfenv
+  if not ok then
+    error(first, 0)
   end
-  return realGetenv(name)
+  return first, second, third
 end
 
 --- Virtual file system ---------------------------------------------------------
@@ -74,7 +90,7 @@ local dialogs, confirmAnswers, confirmPos
 local chooserAction, choosePath, propertiesRef, popupTitles
 local cancelAtCheck
 local currentCatalog, currentFolders, currentPresetByUuid
-local presetByUuidCalls, presetFoldersCalls
+local presetByUuidCalls, presetFoldersCalls, homePathValue, yieldCalls = nil, nil, nil, 0
 
 local function resetDialogs()
   dialogs = {}
@@ -100,9 +116,124 @@ local function resetScenario()
   currentPresetByUuid = {}
   presetByUuidCalls = {}
   presetFoldersCalls = 0
+  homePathValue = HOME_ROOT
+  yieldCalls = 0
+end
+
+-- The plug-in writes its own files with io.open. Paths under the virtual home
+-- go to the virtual file system; anything else is the real io.open.
+local realIoOpen = io.open
+io.open = function(path, mode)
+  if type(path) == 'string' and path:sub(1, #HOME_ROOT) == HOME_ROOT then
+    local reading = type(mode) == 'string' and mode:find('r', 1, true)
+    if reading then
+      if files[path] == nil then
+        return nil, path .. ': No such file or directory'
+      end
+      local text = files[path]
+      return {
+        read = function() return text end,
+        close = function() return true end,
+        lines = function() return function() return nil end end,
+      }
+    end
+    local parent = path:match('^(.*)/[^/]+$')
+    if not dirs[parent] then
+      return nil, path .. ': No such file or directory'
+    end
+    local buffer = {}
+    return {
+      write = function(self, text)
+        buffer[#buffer + 1] = text
+        return self
+      end,
+      close = function()
+        files[path] = table.concat(buffer)
+        return true
+      end,
+    }
+  end
+  return realIoOpen(path, mode)
 end
 
 --- Lightroom stubs ---------------------------------------------------------------
+
+-- Lightroom runs plug-in code as cooperative tasks. Calls that wait for
+-- Lightroom (dialogs, write blocks, creating keywords and collections, ...)
+-- yield. A plain pcall is a C function and Lua 5.1 cannot yield across it,
+-- so a yielding call inside a plain pcall fails with "attempt to yield across
+-- metamethod/C-call boundary"; LrTasks.pcall is the one that lets it
+-- through. The stand-in tasks are coroutines, so the same thing happens here.
+local function mayYield()
+  if coroutine.running() then
+    coroutine.yield()
+  end
+end
+
+local function taskPcall(func, ...)
+  local co = coroutine.create(func)
+  local args = { ... }
+  while true do
+    local results = { coroutine.resume(co, unpack(args)) }
+    if not results[1] then
+      return false, results[2]
+    end
+    if coroutine.status(co) == 'dead' then
+      return true, unpack(results, 2)
+    end
+    args = { coroutine.yield(unpack(results, 2)) }
+  end
+end
+
+-- The write block that is running, if any. Lightroom refuses changes made
+-- outside one. A value Lightroom refuses does not raise where it is set: the
+-- error is raised when the block ENDS, it names no photo, no pcall inside
+-- the block can catch it, and everything the block did is undone (proven in
+-- Lightroom Classic 16.0.1 with rating 0 and with label = nil). The stand-in
+-- does the same.
+local activeBlock = nil
+
+local function inBlock()
+  if not activeBlock then
+    error('This function may only be called from within a write access gate.', 3)
+  end
+end
+
+local function touch(photo)
+  inBlock()
+  if not activeBlock.saved[photo] then
+    local keywords = {}
+    for index, keyword in ipairs(photo._keywordsAdded) do
+      keywords[index] = keyword
+    end
+    activeBlock.saved[photo] = {
+      rating = photo._rating,
+      pick = photo._pick,
+      label = photo._label,
+      labelCustom = photo._labelCustom,
+      edited = photo._edited,
+      keywords = keywords,
+      presetCalls = #photo._presetCalls,
+      setLog = #photo._setLog,
+      sets = {},
+    }
+    for key, value in pairs(photo._sets) do
+      activeBlock.saved[photo].sets[key] = value
+    end
+    activeBlock.order[#activeBlock.order + 1] = photo
+  end
+end
+
+local function refuse(message)
+  activeBlock.poisoned = activeBlock.poisoned or message
+end
+
+local function onUndo(func)
+  inBlock()
+  activeBlock.undo[#activeBlock.undo + 1] = func
+end
+
+local VALID_LABELS = { red = true, yellow = true, green = true, blue = true, purple = true }
 
 local function makePhoto(path, opts)
   opts = opts or {}
@@ -113,13 +244,20 @@ local function makePhoto(path, opts)
     _rating = opts.rating,
     _pick = opts.pick,
     _label = opts.label,
+    _labelCustom = opts.customLabel or false,
     _sets = {},
+    _setLog = {},
     _keywordsAdded = {},
     _presetCalls = {},
+    _presetAttempts = 0,
     _edited = opts.edited or false,
     _failPreset = opts.failPreset or false,
     _failSets = opts.failSets or false,
+    _selected = opts.selected or false,
   }
+  function photo:isSelected()
+    return self._selected
+  end
   function photo:getRawMetadata(key)
     if key == 'path' then
       return self._path
@@ -130,31 +268,71 @@ local function makePhoto(path, opts)
     elseif key == 'rating' then
       return self._rating
     elseif key == 'pickStatus' then
-      return self._pick
+      return self._pick or 0
     elseif key == 'colorNameForLabel' then
-      return self._label
+      -- A photo with no colour reports "gray"; a custom label reads "white".
+      if self._labelCustom then
+        return 'white'
+      end
+      return self._label or 'gray'
     elseif key == 'fileName' then
       return leafOf(self._path)
     end
     return nil
   end
   function photo:setRawMetadata(key, value)
+    touch(self)
+    local poisonedBefore = activeBlock.poisoned
     if self._failSets then
-      error('setRawMetadata failed (injected)')
+      refuse('setRawMetadata failed (injected)')
+      return
+    end
+    if key == 'rating' then
+      if value ~= nil and (type(value) ~= 'number' or value < 1 or value > 5
+        or value % 1 ~= 0) then
+        refuse('Invalid rating: ' .. tostring(value))
+      end
+    elseif key == 'pickStatus' then
+      if value ~= -1 and value ~= 0 and value ~= 1 then
+        refuse('Invalid pick status: ' .. tostring(value))
+      end
+    elseif key == 'colorNameForLabel' or key == 'label' then
+      if value == nil and key == 'label' then
+        refuse('Invalid label: nil')
+      elseif value == nil then
+        refuse('Invalid color label: nil')
+      end
+    else
+      refuse('Unknown or read-only key: ' .. tostring(key))
+    end
+    if activeBlock.poisoned ~= poisonedBefore then
+      return
     end
     self._sets[key] = value
+    self._setLog[#self._setLog + 1] = { key = key, value = value }
     if key == 'rating' then
       self._rating = value
     elseif key == 'pickStatus' then
       self._pick = value
     elseif key == 'colorNameForLabel' or key == 'label' then
-      self._label = value
+      -- 'none' and '' clear the colour; the five colour names set it; any
+      -- other text (including 'gray' and 'grey') sets a custom label.
+      if value == 'none' or value == '' then
+        self._label, self._labelCustom = nil, false
+      elseif VALID_LABELS[value] then
+        self._label, self._labelCustom = value, false
+      else
+        self._label, self._labelCustom = nil, true
+      end
     end
   end
   function photo:addKeyword(keyword)
+    touch(self)
     self._keywordsAdded[#self._keywordsAdded + 1] = keyword
   end
   function photo:applyDevelopPreset(preset, plugin, amount, updateAI)
+    touch(self)
+    self._presetAttempts = self._presetAttempts + 1
     self._presetCalls[#self._presetCalls + 1] = {
       preset = preset,
       plugin = plugin,
@@ -162,7 +340,7 @@ local function makePhoto(path, opts)
       updateAI = updateAI,
     }
     if self._failPreset then
-      error('applyDevelopPreset failed for ' .. self._path)
+      refuse('applyDevelopPreset failed for ' .. self._path)
     end
     self._edited = true
   end
@@ -208,7 +386,9 @@ local function buildPresetFolders(specs)
       return self._name
     end
     function preset:getUuid()
-      return self._uuid
+      -- Real Lightroom: getUuid() is NOT the crs:UUID of the preset file.
+      -- Return an unrelated id so a plug-in that trusts it fails here.
+      return 'unrelated-uuid-not-from-the-file'
     end
     function preset:getFile()
       return self._file
@@ -237,11 +417,21 @@ local function makeCatalog(photos)
     _writeReturnNil = false,
     _writeCalls = 0,
     _writeNames = {},
+    _writeLog = {},
+    _collectionSets = {},
+    _keywords = {},
   }
   function catalog:getAllPhotos()
     return self._photos
   end
+  function catalog:getTargetPhotos()
+    return self._targetPhotos or {}
+  end
+  function catalog:getActiveSources()
+    return self._activeSources or {}
+  end
   function catalog:batchGetRawMetadata(photosArg, keys)
+    mayYield()
     local result = {}
     for _, photo in ipairs(photosArg) do
       result[photo] = {}
@@ -252,6 +442,7 @@ local function makeCatalog(photos)
     return result
   end
   function catalog:findPhotos(args)
+    mayYield()
     self._findPhotosCalls = self._findPhotosCalls + 1
     self._findPhotosArgs = args
     if self._findPhotosError then
@@ -271,6 +462,7 @@ local function makeCatalog(photos)
     return found
   end
   function catalog:withWriteAccessDo(actionName, func, timeoutParams)
+    mayYield()
     self._writeCalls = self._writeCalls + 1
     self._writeNames[#self._writeNames + 1] = actionName
     if self._abortWriteOnCall == self._writeCalls then
@@ -279,9 +471,53 @@ local function makeCatalog(photos)
     if self._failWriteOnCall == self._writeCalls then
       error('write access failed (injected)')
     end
-    func()
-    if self._throwWriteOnCall == self._writeCalls then
-      error('write block failed after running (injected)')
+    local block = { saved = {}, order = {}, poisoned = nil, undo = {} }
+    activeBlock = block
+    local co = coroutine.create(func)
+    local ok, problem = true, nil
+    while true do
+      local resumed, value = coroutine.resume(co)
+      if not resumed then
+        ok, problem = false, value
+        break
+      end
+      if coroutine.status(co) == 'dead' then
+        break
+      end
+    end
+    activeBlock = nil
+    local failure = nil
+    if not ok then
+      failure = problem
+    elseif block.poisoned then
+      failure = block.poisoned
+    elseif self._throwWriteOnCall == self._writeCalls
+      or self._throwWriteAlways then
+      failure = 'write block failed after running (injected)'
+    end
+    self._writeLog[#self._writeLog + 1] = {
+      name = actionName, touched = #block.order, failed = failure ~= nil,
+    }
+    if failure then
+      -- Lightroom rolls the whole block back: nothing in it is kept.
+      for _, photo in ipairs(block.order) do
+        local saved = block.saved[photo]
+        photo._rating, photo._pick, photo._label = saved.rating, saved.pick, saved.label
+        photo._labelCustom = saved.labelCustom
+        while #photo._setLog > saved.setLog do
+          photo._setLog[#photo._setLog] = nil
+        end
+        photo._edited = saved.edited
+        photo._keywordsAdded = saved.keywords
+        while #photo._presetCalls > saved.presetCalls do
+          photo._presetCalls[#photo._presetCalls] = nil
+        end
+        photo._sets = saved.sets
+      end
+      for index = #block.undo, 1, -1 do
+        block.undo[index]()
+      end
+      error(failure, 0)
     end
     if self._writeReturnNil then
       return nil
@@ -292,36 +528,100 @@ local function makeCatalog(photos)
     return HOME_ROOT .. '/catalog.lrcat'
   end
   function catalog:getChildCollectionSets()
-    return {}
+    local sets = {}
+    -- A smart collection can show up here; it has no child collections.
+    if self._smartSet then
+      sets[#sets + 1] = self._smartSet
+    end
+    for _, set in ipairs(self._collectionSets) do
+      sets[#sets + 1] = set
+    end
+    return sets
   end
   function catalog:createCollectionSet(name, parent, canReturnPrior)
-    local set = { _name = name }
+    mayYield()
+    inBlock()
+    for _, set in ipairs(self._collectionSets) do
+      if set._name == name then
+        if canReturnPrior then
+          return set
+        end
+        error('a collection set with that name already exists')
+      end
+    end
+    local set = { _name = name, _children = {} }
     function set:getName()
       return self._name
     end
     function set:getChildCollections()
-      return {}
+      return self._children
     end
+    self._collectionSets[#self._collectionSets + 1] = set
+    onUndo(function()
+      for index, candidate in ipairs(self._collectionSets) do
+        if candidate == set then
+          table.remove(self._collectionSets, index)
+          break
+        end
+      end
+    end)
     return set
   end
   function catalog:createCollection(name, parent, canReturnPrior)
+    mayYield()
+    inBlock()
+    for _, child in ipairs(parent._children) do
+      if child._name == name then
+        if canReturnPrior then
+          return child
+        end
+        error('a collection with that name already exists')
+      end
+    end
     local collection = { _name = name, _added = {} }
     function collection:getName()
       return self._name
     end
     function collection:addPhotos(photosArg)
+      inBlock()
+      local before = #self._added
       for _, photo in ipairs(photosArg) do
         self._added[#self._added + 1] = photo
       end
+      onUndo(function()
+        while #self._added > before do
+          self._added[#self._added] = nil
+        end
+      end)
     end
+    parent._children[#parent._children + 1] = collection
+    onUndo(function()
+      for index, candidate in ipairs(parent._children) do
+        if candidate == collection then
+          table.remove(parent._children, index)
+          break
+        end
+      end
+    end)
     return collection
   end
   function catalog:createKeyword(name, synonyms, includeOnExport, parent,
     returnExisting)
+    mayYield()
+    inBlock()
+    local existing = self._keywords[name]
+    if existing then
+      if returnExisting then
+        return existing
+      end
+      error('a keyword with that name already exists')
+    end
     local keyword = { _name = name }
     function keyword:getName()
       return self._name
     end
+    self._keywords[name] = keyword
+    onUndo(function() self._keywords[name] = nil end)
     return keyword
   end
   return catalog
@@ -364,7 +664,10 @@ local LrPathUtils = {
     end
     return path:match('^(.*)[/\\][^/\\]+$')
   end,
-  getStandardFilePath = function()
+  getStandardFilePath = function(what)
+    if what == 'home' then
+      return homePathValue
+    end
     return HOME_ROOT
   end,
 }
@@ -378,9 +681,11 @@ local LrFileUtils = {
     end
     return false
   end,
+  -- Returns whether there was no error, and whether a folder was made.
   createAllDirectories = function(path)
+    local existed = dirs[path]
     addDir(path)
-    return true
+    return true, not existed
   end,
   createDirectory = function(path)
     addDir(path)
@@ -452,16 +757,19 @@ local LrFileUtils = {
 
 local LrDialogs = {
   message = function(title, text, style)
+    mayYield()
     dialogs[#dialogs + 1] =
       { kind = 'message', title = title, text = text, style = style }
   end,
   confirm = function(...)
+    mayYield()
     local answer = confirmAnswers[confirmPos] or 'ok'
     confirmPos = confirmPos + 1
     dialogs[#dialogs + 1] = { kind = 'confirm', args = { ... } }
     return answer
   end,
   presentModalDialog = function(spec)
+    mayYield()
     dialogs[#dialogs + 1] = {
       kind = 'modal',
       title = spec.title,
@@ -545,12 +853,21 @@ local stubs = {
   },
   LrTasks = {
     startAsyncTask = function(func, name)
-      func()
+      local co = coroutine.create(func)
+      while true do
+        local ok, problem = coroutine.resume(co)
+        if not ok then
+          error(problem, 0)
+        end
+        if coroutine.status(co) == 'dead' then
+          return
+        end
+      end
     end,
-    pcall = function(func, ...)
-      return pcall(func, ...)
-    end,
+    pcall = taskPcall,
     yield = function()
+      yieldCalls = yieldCalls + 1
+      mayYield()
     end,
   },
   LrView = LrView,
@@ -631,12 +948,16 @@ local function checkNoCritical()
 end
 
 local function loadBridge()
-  return dofile(pluginDir .. '/ConrodBridge.lua')
+  local bridge
+  inLrEnv(function()
+    bridge = dofile(pluginDir .. '/ConrodBridge.lua')
+  end)
+  return bridge
 end
 
 local function runApply()
   local bridge = loadBridge()
-  bridge.applyPackages()
+  inLrEnv(function() bridge.applyPackages() end)
   checkNoCritical()
   return bridge
 end
@@ -755,7 +1076,7 @@ test('v1 verdict package applies exactly as before, to the master only', functio
   eq(#master._presetCalls, 0, 'verdict package must not apply a preset')
   eq(catalog._findPhotosCalls, 0, 'verdict package must not search')
   eq(catalog._writeNames[1], 'Conrod verdicts', 'undo name')
-  contains('Applied 1 photos.', 'verdict result')
+  contains('Applied 1 photo.', 'verdict result')
   check(inDone('verdicts'), 'verdict package should move to done')
   check(not inOut('verdicts.json'), 'verdict package should leave out')
 end)
@@ -799,11 +1120,11 @@ test('wrong kinds and versions are refused and moved to failed', function()
   check(inFailed('bad'), 'version 2 without kind should move to failed')
 end)
 
-test('preset found by uuid, and preset packages never write verdict fields', function()
+test('preset matched by name and group only, package uuid ignored, no verdict fields written', function()
   local photo = makePhoto('D:\\Photos\\IMG_0001.CR3')
   local catalog, presets = setup({ photo }, trackSpecs())
   writePackage('preset.json', presetPackageText({
-    preset = { name = 'Wrong Name', group = 'Wrong Group',
+    preset = { name = 'Track Warm', group = 'Racing',
       uuid = 'uuid-track-1', file = TRACK.file },
     photos = {
       { path = 'D:\\Photos\\IMG_0001.CR3', rating = 1, pick = 1,
@@ -811,8 +1132,7 @@ test('preset found by uuid, and preset packages never write verdict fields', fun
     },
   }))
   runApply()
-  eq(#presetByUuidCalls, 1, 'uuid lookups')
-  eq(presetByUuidCalls[1], 'uuid-track-1', 'uuid looked up')
+  eq(#presetByUuidCalls, 0, 'uuid lookups')
   eq(#photo._presetCalls, 1, 'preset calls')
   eq(photo._presetCalls[1].preset, presets[1], 'preset object applied')
   eq(photo._presetCalls[1].plugin, nil, 'plugin argument stays nil')
@@ -821,7 +1141,7 @@ test('preset found by uuid, and preset packages never write verdict fields', fun
   eq(#photo._keywordsAdded, 0, 'preset package must not add keywords')
   eq(catalog._writeNames[1], 'Apply Conrod preset: Track Warm', 'undo name')
   containsPattern('Will get the preset:%s+1', 'preflight count')
-  contains('Applied 1 photos.', 'result')
+  contains('Applied 1 photo.', 'result')
   check(inDone('preset'), 'package should move to done')
 end)
 
@@ -842,26 +1162,29 @@ test('preset found by exact name and group', function()
   check(inDone('preset'), 'package should move to done')
 end)
 
-test('unknown uuid falls back to name and group', function()
+test('a package uuid naming another preset does not redirect the match', function()
   local photo = makePhoto('D:\\Photos\\IMG_0001.CR3')
-  local _, presets = setup({ photo }, trackSpecs())
+  local _, presets = setup({ photo }, {
+    TRACK,
+    { name = 'Other Preset', group = 'Racing', uuid = 'uuid-other' },
+  })
   writePackage('preset.json', presetPackageText({
     preset = { name = 'Track Warm', group = 'Racing',
-      uuid = 'uuid-not-there', file = TRACK.file },
+      uuid = 'uuid-other', file = TRACK.file },
     photos = { { path = 'D:\\Photos\\IMG_0001.CR3' } },
   }))
   runApply()
-  eq(presetByUuidCalls[1], 'uuid-not-there', 'uuid tried first')
+  eq(#presetByUuidCalls, 0, 'uuid never looked up')
   eq(#photo._presetCalls, 1, 'preset calls')
-  eq(photo._presetCalls[1].preset, presets[1], 'preset found by name and group')
+  eq(photo._presetCalls[1].preset, presets[1], 'name and group match applied, not the uuid preset')
   check(inDone('preset'), 'package should move to done')
 end)
 
-test('ambiguous name with null group changes nothing and leaves the package', function()
+test('two presets with the same name in one group change nothing and leave the package', function()
   local photo = makePhoto('D:\\Photos\\IMG_0001.CR3')
   setup({ photo }, {
-    { name = 'Track Warm', group = 'Racing', uuid = 'uuid-a' },
-    { name = 'Track Warm', group = 'Other', uuid = 'uuid-b' },
+    { name = 'Track Warm', uuid = 'uuid-a' },
+    { name = 'Track Warm', uuid = 'uuid-b' },
   })
   writePackage('preset.json', presetPackageText({
     preset = { name = 'Track Warm', file = TRACK.file },
@@ -915,7 +1238,7 @@ test('edited photos are skipped unless include_edited is exactly true', function
   eq(#clean._presetCalls, 1, 'clean photo applied')
   containsPattern('Skipped because edited:%s+1', 'preflight edited count')
   containsPattern('Will get the preset:%s+1', 'preflight will-get count')
-  contains('Applied 1 photos.', 'result')
+  contains('Applied 1 photo.', 'result')
   check(inDone('preset'), 'package should move to done')
 end)
 
@@ -981,7 +1304,7 @@ test('photos missing from the catalog are counted', function()
   runApply()
   containsPattern('Not in this catalog:%s+1', 'missing count')
   eq(#present._presetCalls, 1, 'present photo applied')
-  contains('1 package photos are not in this catalog.', 'result missing line')
+  contains('1 package photo is not in this catalog.', 'result missing line')
   check(inDone('preset'), 'package should move to done')
 end)
 
@@ -1084,9 +1407,11 @@ test('one failing photo is counted, the rest apply, and a re-run skips done phot
   }))
   runApply()
   eq(#first._presetCalls, 1, 'first applied')
-  eq(#bad._presetCalls, 1, 'bad photo attempted')
+  eq(#bad._presetCalls, 0, 'refused photo changed nothing')
+  check(bad._presetAttempts >= 1, 'bad photo attempted')
   eq(#third._presetCalls, 1, 'third applied')
   contains('Applied 2 photos, 1 failed.', 'exact counts')
+  contains('tried again one photo at a time', 'retry is said')
   contains('will skip the photos already done', 're-run advice')
   check(inOut('preset.json'), 'package should stay in out after partial failure')
 
@@ -1097,8 +1422,8 @@ test('one failing photo is counted, the rest apply, and a re-run skips done phot
   runApply()
   eq(#first._presetCalls, 1, 'first not re-applied')
   eq(#third._presetCalls, 1, 'third not re-applied')
-  eq(#bad._presetCalls, 2, 'failed photo retried once')
-  contains('Applied 1 photos.', 're-run result')
+  eq(#bad._presetCalls, 1, 'failed photo applied on the re-run')
+  contains('Applied 1 photo.', 're-run result')
   check(inDone('preset'), 'package should move to done after clean finish')
 end)
 
@@ -1114,7 +1439,7 @@ test('re-running with include_edited applies the preset again to done photos', f
     },
   }))
   runApply()
-  contains('Applied 1 photos, 1 failed.', 'first run counts')
+  contains('Applied 1 photo, 1 failed.', 'first run counts')
   contains('will apply the preset again to every photo, including the photos already done',
     're-run advice for include_edited')
 
@@ -1122,7 +1447,7 @@ test('re-running with include_edited applies the preset again to done photos', f
   resetDialogs()
   runApply()
   eq(#first._presetCalls, 2, 'done photo gets the preset again')
-  eq(#bad._presetCalls, 2, 'failed photo retried')
+  eq(#bad._presetCalls, 1, 'failed photo applied on the re-run')
   containsPattern('Will get the preset:%s+2', 're-run will-get count')
   check(inDone('preset'), 'package should move to done after clean finish')
 end)
@@ -1141,7 +1466,7 @@ test('non-ASCII preset names and photo paths match exactly', function()
   local catalog = currentCatalog
   runApply()
   eq(#photo._presetCalls, 1, 'preset calls')
-  contains('Applied 1 photos.', 'result')
+  contains('Applied 1 photo.', 'result')
   eq(catalog._writeNames[1], 'Apply Conrod preset: Café Δawn Ür', 'undo name')
   check(inDone('preset'), 'package should move to done')
 end)
@@ -1157,11 +1482,11 @@ test('Windows path case and slash differences still match', function()
   check(inDone('preset'), 'package should move to done')
 end)
 
-test('null uuid and group from Json.lua fall back to a unique name match', function()
+test('a null group means the folder User Presets', function()
   local photo = makePhoto('D:\\Photos\\IMG_0001.CR3')
   local _, presets = setup({ photo }, {
-    { name = 'Other Preset', group = 'Racing', uuid = 'uuid-other' },
-    { name = 'Track Warm', group = 'Racing', uuid = 'uuid-track-1' },
+    { name = 'Track Warm', group = 'Racing', uuid = 'uuid-racing' },
+    { name = 'Track Warm', uuid = 'uuid-user' },
   })
   writePackage('preset.json', presetPackageText({
     preset = { name = 'Track Warm', group = TestJson.null,
@@ -1171,8 +1496,22 @@ test('null uuid and group from Json.lua fall back to a unique name match', funct
   runApply()
   eq(#presetByUuidCalls, 0, 'null uuid must not be looked up')
   eq(#photo._presetCalls, 1, 'preset calls')
-  eq(photo._presetCalls[1].preset, presets[2], 'unique name match applied')
+  eq(photo._presetCalls[1].preset, presets[2], 'the User Presets preset applied')
   check(inDone('preset'), 'package should move to done')
+end)
+
+test('a null group never matches a preset that sits in another group', function()
+  local photo = makePhoto('D:\\Photos\\IMG_0001.CR3')
+  setup({ photo }, trackSpecs())
+  writePackage('preset.json', presetPackageText({
+    preset = { name = 'Track Warm', file = TRACK.file },
+    photos = { { path = 'D:\\Photos\\IMG_0001.CR3' } },
+  }))
+  runApply()
+  contains('"User Presets"', 'group named')
+  contains('could not find the preset', 'not found message')
+  eq(#photo._presetCalls, 0, 'preset calls')
+  check(inOut('preset.json'), 'package should stay in out')
 end)
 
 test('preset packages are labelled in the chooser and in Show pending', function()
@@ -1189,10 +1528,10 @@ test('preset packages are labelled in the chooser and in Show pending', function
   contains('Apply verdicts and presets from Conrod', 'chooser title')
 
   resetDialogs()
-  bridge.showPending()
+  inLrEnv(function() bridge.showPending() end)
   checkNoCritical()
   contains('preset Track Warm', 'pending list')
-  contains('1 pending package', 'pending count')
+  contains('1 package pending', 'pending count')
 end)
 
 test('preset chunk aborted by a busy Lightroom is not applied and the package stays', function()
@@ -1244,7 +1583,7 @@ test('verdict write access aborted keeps the package and says Lightroom was busy
   check(not inDone('verdicts'), 'package must not move to done')
 end)
 
-test('verdict chunk that throws after running is not counted as applied', function()
+test('verdict block that Lightroom ends is undone, then every photo is tried alone', function()
   local first = makePhoto('D:\\Photos\\IMG_0001.CR3')
   local second = makePhoto('D:\\Photos\\IMG_0002.CR3')
   local catalog = setup({ first, second }, trackSpecs())
@@ -1256,8 +1595,30 @@ test('verdict chunk that throws after running is not counted as applied', functi
     },
   }))
   runApply()
-  contains('Applied 0 photos.', 'rolled-back chunk must not count as applied')
-  contains('Stopped: write access failed', 'stopped message')
+  eq(catalog._writeCalls, 3, 'one batch then two single photos')
+  eq(catalog._writeLog[1].failed, true, 'the batch was ended')
+  eq(first._sets.rating, 5, 'first written once, by its own block')
+  eq(second._sets.rating, 4, 'second written once, by its own block')
+  contains('Applied 2 photos.', 'both counted exactly once')
+  contains('tried again one photo at a time', 'retry is said')
+  check(inDone('verdicts'), 'package should move to done')
+end)
+
+test('verdict blocks that Lightroom keeps ending are never counted as applied', function()
+  local first = makePhoto('D:\\Photos\\IMG_0001.CR3')
+  local second = makePhoto('D:\\Photos\\IMG_0002.CR3')
+  local catalog = setup({ first, second }, trackSpecs())
+  catalog._throwWriteAlways = true
+  writePackage('verdicts.json', verdictPackageText({
+    photos = {
+      { path = 'D:\\Photos\\IMG_0001.CR3', rating = 5 },
+      { path = 'D:\\Photos\\IMG_0002.CR3', rating = 4 },
+    },
+  }))
+  runApply()
+  contains('Applied 0 photos, 2 failed.', 'exact counts')
+  eq(next(first._sets), nil, 'first unchanged')
+  eq(next(second._sets), nil, 'second unchanged')
   check(inOut('verdicts.json'), 'package should stay in out')
   check(not inDone('verdicts'), 'package must not move to done')
 end)
@@ -1293,14 +1654,461 @@ test('verdict package with a failed photo is not moved to done', function()
     },
   }))
   runApply()
-  contains('Applied 1 photos, 1 failed.', 'exact counts')
+  contains('Applied 1 photo, 1 failed.', 'exact counts')
   contains('was not moved to done', 'safety net message')
   check(inOut('verdicts.json'), 'package should stay in out')
   check(not inDone('verdicts'), 'package must not move to done')
 end)
 
+--- Part 1 (#65): what real Lightroom does ---------------------------------------
+
+local function allWrites(photo)
+  local keys = {}
+  for _, entry in ipairs(photo._setLog) do
+    keys[#keys + 1] = entry.key .. '=' .. tostring(entry.value)
+  end
+  return table.concat(keys, ',')
+end
+
+test('stand-in: a refused value ends the whole block and undoes it, even inside pcall', function()
+  local first = makePhoto('D:\\Photos\\IMG_0001.CR3')
+  local second = makePhoto('D:\\Photos\\IMG_0002.CR3')
+  local catalog = makeCatalog({ first, second })
+  local ok, problem = pcall(function()
+    catalog:withWriteAccessDo('x', function()
+      first:setRawMetadata('rating', 4)
+      pcall(function() second:setRawMetadata('rating', 0) end)
+      first:setRawMetadata('pickStatus', 1)
+    end)
+  end)
+  check(not ok, 'withWriteAccessDo should raise')
+  check(tostring(problem):find('Invalid rating: 0', 1, true), 'cause is passed on')
+  eq(first._rating, nil, 'first photo is rolled back')
+  eq(next(first._sets), nil, 'first photo sets are rolled back')
+  check(not pcall(function() first:setRawMetadata('rating', 3) end),
+    'a change outside a write block is refused')
+end)
+
+test('stand-in: no colour reports gray, no flag reports 0, no stars reports nil', function()
+  local photo = makePhoto('D:\\Photos\\IMG_0001.CR3')
+  eq(photo:getRawMetadata('colorNameForLabel'), 'gray', 'colour')
+  eq(photo:getRawMetadata('pickStatus'), 0, 'flag')
+  eq(photo:getRawMetadata('rating'), nil, 'stars')
+end)
+
+test('unrated photos with rating 0 do not end the batch, the others are written', function()
+  local unrated = makePhoto('D:\\Photos\\IMG_0001.CR3')
+  local fourStars = makePhoto('D:\\Photos\\IMG_0002.CR3')
+  local picked = makePhoto('D:\\Photos\\IMG_0003.CR3')
+  local catalog = setup({ unrated, fourStars, picked }, trackSpecs())
+  writePackage('verdicts.json', verdictPackageText({
+    photos = {
+      { path = 'D:\\Photos\\IMG_0001.CR3', rating = 0, pick = 0 },
+      { path = 'D:\\Photos\\IMG_0002.CR3', rating = 4 },
+      { path = 'D:\\Photos\\IMG_0003.CR3', rating = 0, pick = 1, label = 'green' },
+    },
+  }))
+  runApply()
+  eq(catalog._writeCalls, 1, 'one batch, no retry needed')
+  eq(allWrites(unrated), '', 'unrated photo is not touched')
+  eq(allWrites(fourStars), 'rating=4', 'four stars written')
+  eq(allWrites(picked), 'pickStatus=1,colorNameForLabel=green', 'rating 0 skipped, rest written')
+  contains('Applied 3 photos.', 'all counted')
+  check(inDone('verdicts'), 'package should move to done')
+end)
+
+test('rating 0 removes stars only with replace on, and only when the photo has stars', function()
+  local starred = makePhoto('D:\\Photos\\IMG_0001.CR3', { rating = 3 })
+  local unrated = makePhoto('D:\\Photos\\IMG_0002.CR3')
+  local catalog = setup({ starred, unrated }, trackSpecs())
+  writePackage('verdicts.json', TestJson.encode({
+    format = 'conrod.lightroom.bridge', version = 1, direction = 'to-lightroom',
+    album = { label = 'Album A' }, overwrite = { rating = true },
+    photos = {
+      { path = 'D:\\Photos\\IMG_0001.CR3', rating = 0 },
+      { path = 'D:\\Photos\\IMG_0002.CR3', rating = 0 },
+    },
+  }))
+  runApply()
+  eq(allWrites(starred), 'rating=nil', 'stars removed with nil, never 0')
+  eq(starred._rating, nil, 'photo has no stars now')
+  eq(allWrites(unrated), '', 'unrated photo is not touched')
+  eq(catalog._writeCalls, 1, 'one batch')
+
+  setup({ makePhoto('D:\\Photos\\IMG_0001.CR3', { rating = 3 }) }, trackSpecs())
+  local keep = currentCatalog._photos[1]
+  writePackage('verdicts.json', verdictPackageText({
+    photos = { { path = 'D:\\Photos\\IMG_0001.CR3', rating = 0 } },
+  }))
+  runApply()
+  eq(allWrites(keep), '', 'stars set by hand stay when replace is off')
+  eq(keep._rating, 3, 'still 3 stars')
+end)
+
+test('flags: -1, 0 and 1 are accepted, nothing is sent for a flag already set by hand', function()
+  local rejected = makePhoto('D:\\Photos\\IMG_0001.CR3')
+  local handPick = makePhoto('D:\\Photos\\IMG_0002.CR3', { pick = 1 })
+  local replaced = makePhoto('D:\\Photos\\IMG_0003.CR3', { pick = 1 })
+  local cleared = makePhoto('D:\\Photos\\IMG_0004.CR3', { pick = 1 })
+  setup({ rejected, handPick, replaced, cleared }, trackSpecs())
+  writePackage('verdicts.json', TestJson.encode({
+    format = 'conrod.lightroom.bridge', version = 1, direction = 'to-lightroom',
+    album = { label = 'Album A' }, overwrite = { pick = true },
+    photos = {
+      { path = 'D:\\Photos\\IMG_0001.CR3', pick = -1 },
+      { path = 'D:\\Photos\\IMG_0003.CR3', pick = -1 },
+      { path = 'D:\\Photos\\IMG_0004.CR3', pick = 0 },
+    },
+  }))
+  runApply()
+  eq(allWrites(rejected), 'pickStatus=-1', 'rejected')
+  eq(allWrites(handPick), '', 'not in the package')
+  eq(allWrites(replaced), 'pickStatus=-1', 'replaced')
+  eq(allWrites(cleared), 'pickStatus=0', 'flag cleared with 0')
+
+  setup({ makePhoto('D:\\Photos\\IMG_0001.CR3', { pick = 1 }) }, trackSpecs())
+  local keep = currentCatalog._photos[1]
+  writePackage('verdicts.json', verdictPackageText({
+    photos = { { path = 'D:\\Photos\\IMG_0001.CR3', pick = -1 } },
+  }))
+  runApply()
+  eq(allWrites(keep), '', 'a hand pick is kept when replace is off')
+end)
+
+test('colours: a photo with no colour (gray) is written, a colour is never cleared', function()
+  local plain = makePhoto('D:\\Photos\\IMG_0001.CR3')
+  local red = makePhoto('D:\\Photos\\IMG_0002.CR3', { label = 'red' })
+  local replaced = makePhoto('D:\\Photos\\IMG_0003.CR3', { label = 'red' })
+  local nolabel = makePhoto('D:\\Photos\\IMG_0004.CR3', { label = 'blue' })
+  setup({ plain, red, replaced, nolabel }, trackSpecs())
+  writePackage('verdicts.json', TestJson.encode({
+    format = 'conrod.lightroom.bridge', version = 1, direction = 'to-lightroom',
+    album = { label = 'Album A' }, overwrite = { label = true },
+    photos = {
+      { path = 'D:\\Photos\\IMG_0001.CR3', label = 'green' },
+      { path = 'D:\\Photos\\IMG_0003.CR3', label = 'green' },
+      { path = 'D:\\Photos\\IMG_0004.CR3', label = TestJson.null, rating = 2 },
+    },
+  }))
+  runApply()
+  eq(allWrites(plain), 'colorNameForLabel=green', 'colour written on a gray photo')
+  eq(allWrites(replaced), 'colorNameForLabel=green', 'colour replaced')
+  eq(allWrites(nolabel), 'rating=2', 'a null colour never clears the colour')
+  eq(nolabel._label, 'blue', 'colour stays')
+
+  setup({ makePhoto('D:\\Photos\\IMG_0001.CR3', { label = 'red' }) }, trackSpecs())
+  local keep = currentCatalog._photos[1]
+  writePackage('verdicts.json', verdictPackageText({
+    photos = { { path = 'D:\\Photos\\IMG_0001.CR3', label = 'green' } },
+  }))
+  runApply()
+  eq(allWrites(keep), '', 'a hand colour is kept when replace is off')
+end)
+
+test('one photo Lightroom refuses: its batch is undone, the others are written alone', function()
+  local first = makePhoto('D:\\Photos\\IMG_0001.CR3')
+  local bad = makePhoto('D:\\Photos\\IMG_0002.CR3', { failSets = true })
+  local third = makePhoto('D:\\Photos\\IMG_0003.CR3')
+  local catalog = setup({ first, bad, third }, trackSpecs())
+  writePackage('verdicts.json', verdictPackageText({
+    photos = {
+      { path = 'D:\\Photos\\IMG_0001.CR3', rating = 5 },
+      { path = 'D:\\Photos\\IMG_0002.CR3', rating = 4 },
+      { path = 'D:\\Photos\\IMG_0003.CR3', rating = 3 },
+    },
+  }))
+  runApply()
+  eq(catalog._writeCalls, 4, 'one batch, then three single photos')
+  eq(catalog._writeLog[1].failed, true, 'the batch was ended')
+  eq(catalog._writeLog[1].touched, 3, 'Lightroom reports the refusal only at the end of the batch')
+  eq(first._rating, 5, 'first written')
+  eq(third._rating, 3, 'third written')
+  eq(bad._rating, nil, 'refused photo unchanged')
+  contains('Applied 2 photos, 1 failed.', 'exact counts')
+  check(inOut('verdicts.json'), 'package should stay in out')
+end)
+
+test('a batch of 120 unrated photos with rating 0 is written without a retry', function()
+  local photos, entries = manyPhotos(120, 'IMG')
+  for _, entry in ipairs(entries) do
+    entry.rating = 0
+    entry.pick = 1
+  end
+  local catalog = setup(photos, trackSpecs())
+  writePackage('verdicts.json', verdictPackageText({ photos = entries }))
+  runApply()
+  eq(catalog._writeCalls, 3, 'three batches of 50, 50 and 20')
+  eq(photos[120]._pick, 1, 'last photo flagged')
+  contains('Applied 120 photos.', 'all counted')
+end)
+
+test('home folder comes from Lightroom, and an unknown home is said plainly', function()
+  local photo = makePhoto('D:\\Photos\\IMG_0001.CR3')
+  setup({ photo }, trackSpecs())
+  homePathValue = nil
+  local bridge = loadBridge()
+  inLrEnv(function() bridge.applyPackages() end)
+  local text = allDialogText()
+  check(text:find('where your user folder is', 1, true), 'plain message, got: ' .. text)
+  eq(#photo._presetCalls, 0, 'nothing changed')
+  for path in pairs(files) do
+    check(path:find('catalog', 1, true) == nil, 'nothing written near the catalog: ' .. path)
+  end
+
+  homePathValue = '/somewhere/else'
+  resetDialogs()
+  addDir('/somewhere/else/.conrod/bridge/out')
+  files['/somewhere/else/.conrod/bridge/out/preset.json'] = presetPackageText({
+    photos = { { path = 'D:\\Photos\\IMG_0001.CR3' } },
+  })
+  chooserAction = 'cancel'
+  inLrEnv(function() bridge.applyPackages() end)
+  eq(#popupTitles, 1, 'packages found under the home Lightroom reports')
+end)
+
+test('send flags says 1 flag, not 1 flags, and writes under the reported home', function()
+  local photo = makePhoto('D:\\Photos\\IMG_0001.CR3', { rating = 3, pick = 1 })
+  local catalog = setup({ photo }, trackSpecs())
+  catalog._targetPhotos = { photo }
+  local bridge = loadBridge()
+  inLrEnv(function() bridge.sendFlags() end)
+  checkNoCritical()
+  contains('Wrote 1 flag (1 picked, 0 rejected, 1 rated)', 'singular')
+  local path = anyFileIn(bridgeDir('in'), '', '.json')
+  check(path, 'a flags file was written')
+  local data = TestJson.decode(files[path])
+  eq(data.direction, 'to-conrod', 'direction')
+  eq(#data.photos, 1, 'one photo')
+  eq(data.photos[1].rating, 3, 'rating sent')
+  eq(data.photos[1].pick, 1, 'pick sent')
+end)
+
+test('stand-in: a plain pcall around a yielding call fails, LrTasks.pcall works', function()
+  local catalog = makeCatalog({})
+  local plainOk, plainProblem, taskOk, taskKeyword
+  local LrTasks = stubs.LrTasks
+  LrTasks.startAsyncTask(function()
+    catalog:withWriteAccessDo('x', function()
+      plainOk, plainProblem = pcall(function()
+        return catalog:createKeyword('plain', {}, true, nil, true)
+      end)
+    end)
+    catalog:withWriteAccessDo('x', function()
+      taskOk, taskKeyword = LrTasks.pcall(function()
+        return catalog:createKeyword('task', {}, true, nil, true)
+      end)
+    end)
+  end)
+  eq(plainOk, false, 'plain pcall should fail')
+  check(tostring(plainProblem):find('yield across', 1, true), 'cause: ' .. tostring(plainProblem))
+  eq(taskOk, true, 'LrTasks.pcall should work')
+  eq(taskKeyword._name, 'task', 'keyword created')
+end)
+
+test('stand-in: gray sets a custom label, none and the empty text clear it, label nil is refused', function()
+  local photo = makePhoto('D:\\Photos\\IMG_0001.CR3', { label = 'red' })
+  local catalog = makeCatalog({ photo })
+  local function write(key, value)
+    return pcall(function()
+      catalog:withWriteAccessDo('x', function() photo:setRawMetadata(key, value) end)
+    end)
+  end
+  eq(write('colorNameForLabel', 'gray'), true, 'gray is accepted as a custom label')
+  eq(photo:getRawMetadata('colorNameForLabel'), 'white', 'a custom label reads white')
+  eq(write('colorNameForLabel', 'none'), true, 'none')
+  eq(photo:getRawMetadata('colorNameForLabel'), 'gray', 'none clears the colour')
+  eq(write('colorNameForLabel', 'green'), true, 'green')
+  eq(write('colorNameForLabel', ''), true, 'empty text')
+  eq(photo:getRawMetadata('colorNameForLabel'), 'gray', 'the empty text clears the colour')
+  eq(write('colorNameForLabel', 'green'), true, 'green again')
+  local ok, problem = write('label', nil)
+  eq(ok, false, 'label nil is raised')
+  eq(photo:getRawMetadata('colorNameForLabel'), 'green', 'nothing of that block is kept')
+end)
+
+test('keywords, stars, flag, colour and collection all land, and no photo is counted as failed', function()
+  local photos, entries = manyPhotos(120, 'IMG')
+  for index, entry in ipairs(entries) do
+    entry.rating = 3
+    entry.pick = index % 2 == 0 and 1 or -1
+    entry.label = 'green'
+    entry.keywords = { 'Conrod keeper', 'Burst ' .. (index % 5) }
+  end
+  local catalog = setup(photos, trackSpecs())
+  writePackage('verdicts.json', TestJson.encode({
+    format = 'conrod.lightroom.bridge', version = 1, direction = 'to-lightroom',
+    album = { label = 'Album A' }, collection = 'Keepers', photos = entries,
+  }))
+  runApply()
+  contains('Applied 120 photos.', 'all counted, none failed')
+  check(not allDialogText():find('failed', 1, true), 'no failure text')
+  eq(catalog._writeCalls, 3, 'three batches, no retry')
+  for _, photo in ipairs({ photos[1], photos[60], photos[120] }) do
+    eq(photo._rating, 3, 'stars')
+    eq(photo._label, 'green', 'colour')
+    eq(#photo._keywordsAdded, 2, 'both keywords')
+  end
+  eq(photos[2]._pick, 1, 'flag pick')
+  eq(photos[1]._pick, -1, 'flag reject')
+  local set = catalog._collectionSets[1]
+  eq(set._name, 'Conrod', 'collection set made once')
+  eq(#catalog._collectionSets, 1, 'one set only')
+  eq(#set._children, 1, 'one collection only')
+  eq(#set._children[1]._added, 60, 'picked photos in the collection')
+  eq(set._children[1]._name, 'Keepers', 'collection name')
+  eq(catalog._keywords['Conrod keeper']._name, 'Conrod keeper', 'keyword created once')
+  check(inDone('verdicts'), 'package should move to done')
+end)
+
+test('a smart collection named Conrod is not used as our collection set', function()
+  local photo = makePhoto('D:\\Photos\\IMG_0001.CR3')
+  local catalog = setup({ photo }, trackSpecs())
+  catalog._smartSet = { getName = function() return 'Conrod' end,
+    isSmartCollection = function() return true end }
+  writePackage('verdicts.json', TestJson.encode({
+    format = 'conrod.lightroom.bridge', version = 1, direction = 'to-lightroom',
+    album = { label = 'Album A' }, collection = 'Keepers',
+    photos = { { path = 'D:\\Photos\\IMG_0001.CR3', pick = 1 } },
+  }))
+  runApply()
+  eq(#catalog._collectionSets, 1, 'our own set was made')
+  eq(#catalog._collectionSets[1]._children[1]._added, 1, 'photo in our collection')
+  contains('Applied 1 photo.', 'applied')
+end)
+
+test('a keyword made in a batch Lightroom undid is made again, not reused', function()
+  local first = makePhoto('D:\\Photos\\IMG_0001.CR3')
+  local second = makePhoto('D:\\Photos\\IMG_0002.CR3')
+  local catalog = setup({ first, second }, trackSpecs())
+  catalog._throwWriteOnCall = 1
+  writePackage('verdicts.json', verdictPackageText({
+    photos = {
+      { path = 'D:\\Photos\\IMG_0001.CR3', keywords = { 'Conrod keeper' } },
+      { path = 'D:\\Photos\\IMG_0002.CR3', keywords = { 'Conrod keeper' } },
+    },
+  }))
+  runApply()
+  eq(#first._keywordsAdded, 1, 'first keyword')
+  eq(#second._keywordsAdded, 1, 'second keyword')
+  eq(first._keywordsAdded[1], catalog._keywords['Conrod keeper'], 'the keyword that exists')
+  contains('Applied 2 photos.', 'both applied')
+end)
+
+test('a custom label counts as a colour set by hand, and is kept unless replace is on', function()
+  local custom = makePhoto('D:\\Photos\\IMG_0001.CR3', { customLabel = true })
+  local plain = makePhoto('D:\\Photos\\IMG_0002.CR3')
+  setup({ custom, plain }, trackSpecs())
+  writePackage('verdicts.json', verdictPackageText({
+    photos = {
+      { path = 'D:\\Photos\\IMG_0001.CR3', label = 'green' },
+      { path = 'D:\\Photos\\IMG_0002.CR3', label = 'green' },
+    },
+  }))
+  runApply()
+  eq(allWrites(custom), '', 'custom label kept')
+  eq(allWrites(plain), 'colorNameForLabel=green', 'plain photo coloured')
+end)
+
+test('no colour text other than the five names is ever sent to Lightroom', function()
+  local photos = {}
+  local entries = {}
+  for index, label in ipairs({ 'red', 'yellow', 'green', 'blue', 'purple', 'GREEN', 'Blue' }) do
+    photos[index] = makePhoto('D:\\Photos\\IMG_000' .. index .. '.CR3')
+    entries[index] = { path = 'D:\\Photos\\IMG_000' .. index .. '.CR3', label = label }
+  end
+  for index, label in ipairs({ 'gray', 'grey', 'none', '', 'white', 'orange' }) do
+    local path = 'D:\\Photos\\BAD_000' .. index .. '.CR3'
+    photos[#photos + 1] = makePhoto(path)
+    entries[#entries + 1] = { path = path, label = label, rating = 2 }
+  end
+  local catalog = setup(photos, trackSpecs())
+  writePackage('verdicts.json', verdictPackageText({ photos = entries }))
+  runApply()
+  eq(catalog._writeCalls, 1, 'no batch was ended')
+  for index = 1, 5 do
+    eq(photos[index]._label, entries[index].label, 'colour ' .. index)
+  end
+  eq(photos[6]._label, 'green', 'upper case folded')
+  for index = 8, #photos do
+    eq(allWrites(photos[index]), '', 'photo with a bad colour is skipped whole: ' .. index)
+  end
+  contains('Applied 7 photos.', 'only the valid ones')
+  contains('6 entries were skipped', 'the rest counted')
+end)
+
+test('values Lightroom would refuse never reach it, and the rest of the batch is written', function()
+  local good = makePhoto('D:\\Photos\\IMG_0001.CR3')
+  local tooMany = makePhoto('D:\\Photos\\IMG_0002.CR3')
+  local fraction = makePhoto('D:\\Photos\\IMG_0003.CR3')
+  local badPick = makePhoto('D:\\Photos\\IMG_0004.CR3')
+  local catalog = setup({ good, tooMany, fraction, badPick }, trackSpecs())
+  writePackage('verdicts.json', verdictPackageText({
+    photos = {
+      { path = 'D:\\Photos\\IMG_0001.CR3', rating = 5 },
+      { path = 'D:\\Photos\\IMG_0002.CR3', rating = 6 },
+      { path = 'D:\\Photos\\IMG_0003.CR3', rating = 2.5 },
+      { path = 'D:\\Photos\\IMG_0004.CR3', pick = 2 },
+    },
+  }))
+  runApply()
+  eq(catalog._writeCalls, 1, 'one batch, no retry')
+  eq(good._rating, 5, 'good photo written')
+  eq(tooMany._rating, nil, 'rating 6 not sent')
+  eq(fraction._rating, nil, 'rating 2.5 not sent')
+  eq(badPick._pick, nil, 'pick 2 not sent')
+  contains('Applied 1 photo.', 'one applied')
+  contains('3 entries were skipped', 'three skipped')
+end)
+
+local function luaFilesOfPlugin()
+  local names = {}
+  local pipe = io.popen('ls "' .. pluginDir .. '"')
+  for line in pipe:lines() do
+    if line:match('%.lua$') then
+      names[#names + 1] = line
+    end
+  end
+  pipe:close()
+  table.sort(names)
+  return names
+end
+
+test('every plug-in file loads in the Lightroom environment', function()
+  local names = luaFilesOfPlugin()
+  check(#names >= 8, 'found the plug-in files, got ' .. #names)
+  for _, name in ipairs(names) do
+    setup({}, trackSpecs())
+    local chunk, loadProblem = loadfile(pluginDir .. '/' .. name)
+    check(chunk, name .. ' does not compile: ' .. tostring(loadProblem))
+    local ok, problem = pcall(inLrEnv, chunk)
+    check(ok, name .. ' fails to load or run in Lightroom: ' .. tostring(problem))
+    checkNoCritical()
+  end
+end)
+
+test('no plug-in file mentions a function Lightroom does not have', function()
+  local banned = { 'os%.getenv', 'os%.difftime', 'os%.exit', 'os%.rename',
+    'os%.remove', 'os%.execute', 'setfenv', '[^%w_%.:]print%s*%(' }
+  for _, name in ipairs(luaFilesOfPlugin()) do
+    local handle = io.open(pluginDir .. '/' .. name, 'rb')
+    local code = handle:read('*a')
+    handle:close()
+    code = code:gsub('%-%-[^\n]*', '')
+    for _, pattern in ipairs(banned) do
+      check(not code:find(pattern), name .. ' uses ' .. pattern)
+    end
+  end
+end)
+
+test('the preset search never asks Lightroom for a preset by its own id', function()
+  local handle = io.open(pluginDir .. '/ConrodBridge.lua', 'rb')
+  local code = handle:read('*a')
+  handle:close()
+  check(not code:find('developPresetByUuid', 1, true), 'by-uuid lookup is gone')
+  check(not code:find('getUuid', 1, true), 'getUuid is not used')
+end)
+
 print(string.format('%d tests, %d failed', total, failures))
-os.getenv = realGetenv
 if failures > 0 then
   os.exit(1)
 end
