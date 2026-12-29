@@ -29,6 +29,13 @@ base64 = "0.22"
 sha2 = "0.10"
 # Retry-After as an HTTP-date; already in the dependency tree via ureq.
 httpdate = "1"
+# darktable's data.db and library.db, read only: the user's own styles, and
+# whether a photo was edited there. Same version and features as the other
+# workspace crates that talk to SQLite.
+rusqlite = { version = "0.32", features = ["bundled", "functions"] }
+# darktable's compressed (`gz...`) XMP parameters decode to the same bytes as
+# its plain hex, which is how a style already applied is recognised.
+flate2 = "1"
 
 [lints]
 workspace = true

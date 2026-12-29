@@ -3,6 +3,7 @@
 pub mod af;
 pub mod assets;
 pub mod canon_af;
+pub mod darktable;
 pub mod drive;
 pub mod raw;
 pub mod settings;

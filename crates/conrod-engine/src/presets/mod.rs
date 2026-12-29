@@ -54,6 +54,10 @@ pub(crate) struct ProgramContext<'a> {
     /// path that does not exist means "no such folder here".
     pub lightroom_settings_dir: Option<PathBuf>,
     pub lightroom_ready: Option<bool>,
+    /// Some in tests: darktable's config folder (its `data.db` and
+    /// `library.db` live there). `Some` to a path that does not exist
+    /// means no config folder was found there.
+    pub darktable_config: Option<PathBuf>,
 }
 
 impl<'a> ProgramContext<'a> {
@@ -64,6 +68,7 @@ impl<'a> ProgramContext<'a> {
             lightroom_roots: None,
             lightroom_settings_dir: None,
             lightroom_ready: None,
+            darktable_config: None,
         }
     }
 }
@@ -2055,6 +2060,7 @@ crs:PresetType=\"Look\" crs:UUID=\"LOOK-1\">\
             lightroom_roots: Some(lightroom_roots),
             lightroom_settings_dir: Some(lightroom_settings_dir),
             lightroom_ready: Some(lightroom_ready),
+            darktable_config: None,
         }
     }
 
@@ -2320,13 +2326,14 @@ crs:PresetType=\"Look\" crs:UUID=\"LOOK-1\">\
             false,
         );
         assert_eq!(out["imported"].as_array().unwrap().len(), 1, "{out}");
-        let ctx = test_ctx(
+        let mut ctx = test_ctx(
             lib.d(),
             bin,
             vec![lr_root.clone()],
             lr_root.join("Settings"),
             true,
         );
+        ctx.darktable_config = Some(lib.root.join("no-darktable-config"));
         let (rows, problems, infos) = build_catalogue(&ctx);
         assert!(problems.is_empty(), "{problems:?}");
         let tracks: Vec<&CatalogPreset> = rows.iter().filter(|r| r.name == "Track Warm").collect();
@@ -2349,7 +2356,10 @@ crs:PresetType=\"Look\" crs:UUID=\"LOOK-1\">\
             .iter()
             .find(|(id, _, _, _)| *id == "darktable")
             .unwrap();
-        assert!(!dt.2 && dt.3.contains("not wired up"), "{infos:?}");
+        assert!(
+            !dt.2 && dt.3.contains("darktable was not found on this computer"),
+            "{infos:?}"
+        );
         let _ = fs::remove_dir_all(&lr_root);
         let _ = fs::remove_dir_all(&stub_dir);
     }
@@ -2664,7 +2674,7 @@ crs:PresetType=\"Look\" crs:UUID=\"LOOK-1\">\
 
     #[cfg(unix)]
     #[test]
-    fn lightroom_waits_and_darktable_refuses_until_wired() {
+    fn lightroom_waits_and_darktable_refuses_until_found() {
         let (lib, bin, dir) = stub_album("preset-lr-apply", &["a.jpg"]);
         let frame = keeper(&lib, "a.jpg");
         let incoming = tempdir("lr-apply-in");
@@ -2675,7 +2685,7 @@ crs:PresetType=\"Look\" crs:UUID=\"LOOK-1\">\
             incoming.join("style.dtstyle"),
             "<?xml version=\"1.0\"?><darktable_style version=\"1.0\"><info>\
              <name>My Look</name><description>d</description></info>\
-             <style><plugin><num>1</num></plugin></style></darktable_style>",
+             <style><plugin><num>1</num><operation>exposure</operation></plugin></style></darktable_style>",
         )
         .unwrap();
         let out = import_into(
@@ -2690,7 +2700,7 @@ crs:PresetType=\"Look\" crs:UUID=\"LOOK-1\">\
             false,
         );
         assert_eq!(out["imported"].as_array().unwrap().len(), 2, "{out}");
-        let ctx = test_ctx(lib.d(), bin.clone(), vec![], settings, true);
+        let ctx = test_ctx(lib.d(), bin.clone(), vec![], settings.clone(), true);
         let xmp = find_row(&ctx, "Track Warm");
         let stop = AtomicBool::new(false);
         let task = lib.d().hub.start("test lr", 0);
@@ -2714,7 +2724,8 @@ crs:PresetType=\"Look\" crs:UUID=\"LOOK-1\">\
         );
         assert!(report.outcome().is_ok());
 
-        // A .gcp cannot go to Lightroom; a dtstyle cannot go anywhere yet.
+        // A .gcp cannot go to Lightroom; a dtstyle only goes to darktable,
+        // and refuses with the plain reason where darktable is not found.
         let task = lib.d().hub.start("test lr gcp", 0);
         let warm = find_row(&ctx, "Warm Negative");
         let req = apply_req(&warm.id, "lightroom", PresetScope::Selected(vec![frame]));
@@ -2723,9 +2734,14 @@ crs:PresetType=\"Look\" crs:UUID=\"LOOK-1\">\
             .contains("cannot apply a gcp"));
         let style = find_row(&ctx, "My Look");
         assert_eq!(style.programs, vec!["darktable".to_string()]);
+        let mut no_dt = test_ctx(lib.d(), bin.clone(), vec![], settings, true);
+        no_dt.darktable_config = Some(lib.root.join("no-darktable-config"));
         let req = apply_req(&style.id, "darktable", PresetScope::Selected(vec![frame]));
-        let err = apply_with(lib.d(), lib.job, &req, &ctx, &stop, &task).unwrap_err();
-        assert!(err.contains("not wired up"), "{err}");
+        let err = apply_with(lib.d(), lib.job, &req, &no_dt, &stop, &task).unwrap_err();
+        assert!(
+            err.contains("darktable was not found on this computer"),
+            "{err}"
+        );
         task.fail("test");
         let _ = fs::remove_dir_all(&incoming);
         let _ = fs::remove_dir_all(&dir);

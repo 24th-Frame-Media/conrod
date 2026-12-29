@@ -514,6 +514,7 @@ crs:PresetType=\"Normal\" crs:UUID=\"ABC-123\" crs:HasSettings=\"True\">\
             lightroom_roots: Some(vec![base.join("Settings"), develop.clone()]),
             lightroom_settings_dir: Some(base.join("Settings")),
             lightroom_ready: Some(true),
+            darktable_config: None,
         };
         let (files, problems) = LightroomProgram.own_presets(&ctx);
         assert!(problems.is_empty(), "{problems:?}");
@@ -546,6 +547,7 @@ crs:PresetType=\"Normal\" crs:UUID=\"ABC-123\" crs:HasSettings=\"True\">\
             lightroom_roots: Some(vec![settings.clone()]),
             lightroom_settings_dir: Some(settings.clone()),
             lightroom_ready: Some(true),
+            darktable_config: None,
         };
         let preset = catalogue_preset(&lib, &source, "xmp");
         let stop = AtomicBool::new(false);
@@ -673,6 +675,7 @@ crs:PresetType=\"Normal\" crs:UUID=\"ABC-123\" crs:HasSettings=\"True\">\
             lightroom_roots: Some(vec![settings.clone()]),
             lightroom_settings_dir: Some(settings.clone()),
             lightroom_ready: Some(true),
+            darktable_config: None,
         };
         let mut preset = catalogue_preset(&lib, &source, "lrtemplate");
         preset.uuid = Some("CCCC-DDDD".into());
@@ -726,18 +729,21 @@ crs:PresetType=\"Normal\" crs:UUID=\"ABC-123\" crs:HasSettings=\"True\">\
             lightroom_roots: None,
             lightroom_settings_dir: None,
             lightroom_ready: Some(false),
+            darktable_config: None,
         };
         let (ready, note) = LightroomProgram.readiness(&not_ready);
         assert!(!ready);
         assert!(note.contains("was not found"), "{note}");
         let ready_ctx = ProgramContext {
             lightroom_ready: Some(true),
+            darktable_config: None,
             ..ProgramContext {
                 desktop: lib.d(),
                 greycard_binary: None,
                 lightroom_roots: None,
                 lightroom_settings_dir: None,
                 lightroom_ready: None,
+                darktable_config: None,
             }
         };
         assert!(LightroomProgram.readiness(&ready_ctx).0);
@@ -763,6 +769,7 @@ crs:PresetType=\"Normal\" crs:UUID=\"ABC-123\" crs:HasSettings=\"True\">\
             lightroom_roots: Some(vec![settings.clone()]),
             lightroom_settings_dir: Some(settings.clone()),
             lightroom_ready: Some(true),
+            darktable_config: None,
         };
         let preset = catalogue_preset(&lib, &source, "xmp");
         let stop = AtomicBool::new(false);
@@ -823,6 +830,7 @@ crs:PresetType=\"Normal\" crs:UUID=\"ABC-123\" crs:HasSettings=\"True\">\
             lightroom_roots: Some(vec![base.join("Settings")]),
             lightroom_settings_dir: Some(base.join("Settings")),
             lightroom_ready: Some(true),
+            darktable_config: None,
         };
         let preset = catalogue_preset(&lib, &source, "xmp");
         let stop = AtomicBool::new(false);
@@ -886,6 +894,7 @@ crs:PresetType=\"Normal\" crs:UUID=\"ABC-123\" crs:HasSettings=\"True\">\
             lightroom_roots: Some(vec![settings.clone()]),
             lightroom_settings_dir: Some(settings.clone()),
             lightroom_ready: Some(true),
+            darktable_config: None,
         };
         let mut preset = catalogue_preset(&lib, &source, "xmp");
         preset.file_group = Some("Racing".into());
@@ -946,6 +955,7 @@ crs:PresetType=\"Normal\" crs:UUID=\"ABC-123\" crs:HasSettings=\"True\">\
             lightroom_roots: Some(vec![settings.clone()]),
             lightroom_settings_dir: Some(settings.clone()),
             lightroom_ready: Some(true),
+            darktable_config: None,
         };
         let stop = AtomicBool::new(false);
         let mut preset = catalogue_preset(&lib, &source, "xmp");
@@ -1033,6 +1043,7 @@ crs:PresetType=\"Normal\" crs:UUID=\"ABC-123\" crs:HasSettings=\"True\">\
             lightroom_roots: Some(vec![settings.clone()]),
             lightroom_settings_dir: Some(settings.clone()),
             lightroom_ready: Some(true),
+            darktable_config: None,
         };
         let preset = catalogue_preset(&lib, &source, "xmp");
         let stop = AtomicBool::new(false);
@@ -1094,6 +1105,7 @@ crs:Version=\"15.4\" crs:Exposure2012=\"0\" crs:HasSettings=\"True\">\
             lightroom_roots: Some(vec![settings.clone()]),
             lightroom_settings_dir: Some(settings.clone()),
             lightroom_ready: Some(true),
+            darktable_config: None,
         };
         let (files, problems) = LightroomProgram.own_presets(&ctx);
         assert_eq!(files.len(), 1, "only the good preset: {files:?}");

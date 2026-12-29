@@ -443,6 +443,8 @@ struct Tally {
     failure: Option<String>,
     failures: usize,
     in_a_row: usize,
+    /// Files whose marks could not be carried into darktable's sidecar.
+    dt_warnings: usize,
 }
 
 impl Tally {
@@ -455,7 +457,19 @@ impl Tally {
 
     /// What the task ends on.
     fn outcome(self, total: usize, task: &Task) -> Result<()> {
-        task.detail(format!("{} of {total} files written", self.written));
+        let mut detail = format!("{} of {total} files written", self.written);
+        if self.dt_warnings > 0 {
+            detail.push_str(&format!(
+                ". darktable may still show the old stars for {} {}.",
+                self.dt_warnings,
+                if self.dt_warnings == 1 {
+                    "photo"
+                } else {
+                    "photos"
+                }
+            ));
+        }
+        task.detail(detail);
         let rest = if self.in_a_row >= HOPELESS {
             ". The others were not tried"
         } else {
@@ -536,6 +550,10 @@ fn run(
                 Ok(done) => {
                     tally.in_a_row = 0;
                     tally.written += usize::from(done.changed);
+                    if let Some(warning) = &done.warning {
+                        tally.dt_warnings += 1;
+                        d.hub.note(format!("{}: {warning}", plan.path.display()));
+                    }
                     if plan.before.written.as_ref() != Some(&done.written) {
                         remember(d, &plan.photo, &done.written)?;
                     }
@@ -699,6 +717,53 @@ mod tests {
         );
         assert_eq!(said(&lib, "soft.CR3").rating.as_deref(), Some("5"));
         assert_eq!(said(&lib, "plain.CR3").label.as_deref(), Some("Blue"));
+    }
+
+    #[test]
+    fn trouble_with_a_darktable_sidecar_warns_once_per_photo_and_never_fails() {
+        let (lib, ids) = album("dt-warn", &["keep.CR3"]);
+        patch(&lib, json!({"greycard_sync": false}));
+        let dt = conrod_io::darktable::sidecar_for(&lib.root.join("keep.CR3"));
+        // What stands where darktable's sidecar would be cannot be written:
+        // the write still stands, and says so in its ending words.
+        std::fs::create_dir(&dt).unwrap();
+        let task = write_out(&lib);
+        assert_eq!(task["state"], "done", "{task}");
+        let detail = task["detail"].as_str().unwrap_or_default();
+        assert_eq!(
+            detail,
+            "1 of 1 files written. darktable may still show the old stars for 1 photo."
+        );
+        let stars = said(&lib, "keep.CR3").rating.clone();
+        assert!(stars.is_some(), "the stars landed in IMG_1.xmp's name");
+        // Restored, the next write carries them over as usual.
+        std::fs::remove_dir(&dt).unwrap();
+        std::fs::write(
+            &dt,
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\
+             <x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\
+             <rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\
+             <rdf:Description rdf:about=\"\" xmlns:darktable=\"http://darktable.sf.net/\" \
+             darktable:xmp_version=\"5\" darktable:history_end=\"1\">\
+             <darktable:history><rdf:Seq>\
+             <rdf:li darktable:num=\"0\" darktable:operation=\"exposure\" darktable:enabled=\"1\" \
+             darktable:modversion=\"7\" darktable:params=\"00\" darktable:multi_name=\"\" \
+             darktable:multi_name_hand_edited=\"0\" darktable:multi_priority=\"0\" \
+             darktable:blendop_version=\"13\" darktable:blendop_params=\"\"/>\
+             </rdf:Seq></darktable:history></rdf:Description></rdf:RDF></x:xmpmeta>",
+        )
+        .unwrap();
+        lib.sql("UPDATE images SET rating=0.3 WHERE id=?", [ids[0]]);
+        let task = write_out(&lib);
+        assert_eq!(task["state"], "done", "{task}");
+        let detail = task["detail"].as_str().unwrap_or_default();
+        assert!(!detail.contains("old stars"), "{detail}");
+        let dt_text = std::fs::read_to_string(&dt).unwrap();
+        let now = said(&lib, "keep.CR3").rating.unwrap_or_default();
+        assert!(
+            dt_text.contains(&format!("xmp:Rating=\"{now}\"")),
+            "{dt_text}"
+        );
     }
 
     #[test]

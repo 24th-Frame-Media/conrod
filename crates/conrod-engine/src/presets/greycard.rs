@@ -928,6 +928,7 @@ unchanged     /photos/meta.jpg has Warm Negative already
             lightroom_roots: None,
             lightroom_settings_dir: None,
             lightroom_ready: None,
+            darktable_config: None,
         };
         let preset = CatalogPreset {
             id: "xmp:test".into(),
@@ -967,6 +968,7 @@ unchanged     /photos/meta.jpg has Warm Negative already
             lightroom_roots: None,
             lightroom_settings_dir: None,
             lightroom_ready: None,
+            darktable_config: None,
         };
         let (files, problems) = GreycardProgram.own_presets(&ctx);
         assert!(

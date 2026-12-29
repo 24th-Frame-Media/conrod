@@ -206,6 +206,23 @@ pub struct Outcome {
     /// Whether that file had to change.
     pub changed: bool,
     pub written: Written,
+    /// Trouble carrying this write's marks into darktable's sidecar, when
+    /// the photo has one of Conrod's making there: the write itself stands
+    /// either way, and the record is exactly as it would be without
+    /// darktable. Callers surface this once per photo.
+    pub warning: Option<String>,
+}
+
+/// The marks a packet says, as darktable's sidecar is to carry them.
+fn marks_of(packet: &Packet) -> crate::darktable::Marks {
+    let rating = there(packet, Kind::Rating);
+    let label = there(packet, Kind::Label);
+    crate::darktable::Marks {
+        rating: (!rating.is_empty()).then_some(rating),
+        label: (!label.is_empty()).then_some(label),
+        keywords: packet.keywords.clone().unwrap_or_default(),
+        paths: packet.paths.clone().unwrap_or_default(),
+    }
 }
 
 /// One value: what the file is to say now, if that is something else, and
@@ -456,6 +473,7 @@ fn settled(target: &Path, wanted: &Values, rules: &Rules, before: &Before) -> Op
         target: target.to_path_buf(),
         changed: false,
         written: last.clone(),
+        warning: None,
     })
 }
 
@@ -475,6 +493,8 @@ struct Beside {
     shared: bool,
     fresh: bool,
     written: Written,
+    /// The marks the sidecar now says.
+    marks: crate::darktable::Marks,
 }
 
 /// Work out one photo's sidecar without touching it. `Err` when there is one
@@ -503,6 +523,7 @@ fn beside(image: &Path, wanted: &Values, rules: &Rules, before: &Before) -> io::
             shared: false,
             fresh: true,
             written,
+            marks: marks_of(&now),
         });
     };
     let text = String::from_utf8(fs::read(&target)?)
@@ -514,6 +535,11 @@ fn beside(image: &Path, wanted: &Values, rules: &Rules, before: &Before) -> io::
     let last = before.written.clone().or(own);
     let (say, written) = plan(&now, wanted, rules, last.as_ref(), before.star);
     let shared = now.has_others();
+    let mut settled = now.clone();
+    for (prop, say) in &say {
+        settled.put(*prop, say.clone());
+    }
+    let marks = marks_of(&settled);
     let text = if say.is_empty() {
         None
     } else if whole {
@@ -530,6 +556,7 @@ fn beside(image: &Path, wanted: &Values, rules: &Rules, before: &Before) -> io::
         shared,
         fresh: false,
         written,
+        marks,
     })
 }
 
@@ -579,6 +606,16 @@ impl MetadataWriter {
     }
 
     /// Have a photo's file say `wanted`, as far as `rules` allow.
+    ///
+    /// When the photo has a sidecar of Conrod's making in darktable's name
+    /// (`IMG_1.CR3.xmp`, and darktable has not written it since), the marks
+    /// this write settled are carried into it too — darktable reads that
+    /// file, not this one, and would otherwise never see stars, label or
+    /// keywords written after its sidecar was made. A sidecar darktable
+    /// itself wrote is never touched. The carry costs one look for the
+    /// sidecar when there is none, and trouble with it never fails the
+    /// write nor touches the record: it comes back as a warning on the
+    /// outcome instead.
     pub fn write(
         &mut self,
         image: &Path,
@@ -586,11 +623,16 @@ impl MetadataWriter {
         rules: &Rules,
         before: &Before,
     ) -> io::Result<Outcome> {
-        if let Some(outcome) = Self::settled(image, wanted, rules, before) {
-            return Ok(outcome);
-        }
-        let mut outcome = self.write_out(image, wanted, rules, before)?;
+        let (mut outcome, marks) = match Self::settled(image, wanted, rules, before) {
+            Some(outcome) => (outcome, Self::settled_marks(image, rules)),
+            None => self.write_out(image, wanted, rules, before)?,
+        };
         outcome.written.seen = modified(&outcome.target);
+        if let Some(marks) = marks {
+            if let Err(e) = crate::darktable::carry_marks(image, &marks) {
+                outcome.warning = Some(e);
+            }
+        }
         Ok(outcome)
     }
 
@@ -603,15 +645,36 @@ impl MetadataWriter {
         settled(&target, wanted, rules, before)
     }
 
+    /// The marks the target says now, for carrying when a write found
+    /// nothing to change there: read back from the sidecar beside a RAW,
+    /// or from a JPEG's embedded packet. Marks written inside a RAW by
+    /// ExifTool cannot be read back here, so those are not carried on a
+    /// settled write.
+    fn settled_marks(image: &Path, rules: &Rules) -> Option<crate::darktable::Marks> {
+        if rules.beside(image) {
+            let target = sidecar_there(image)?;
+            let text = fs::read_to_string(&target).ok()?;
+            let packet = xmp::read(&text).ok()?;
+            Some(marks_of(&packet))
+        } else if is_jpeg(image) {
+            let text = crate::raw::embedded_xmp_text(image)?;
+            let packet = xmp::read(&text).ok()?;
+            Some(marks_of(&packet))
+        } else {
+            None
+        }
+    }
+
     fn write_out(
         &mut self,
         image: &Path,
         wanted: &Values,
         rules: &Rules,
         before: &Before,
-    ) -> io::Result<Outcome> {
+    ) -> io::Result<(Outcome, Option<crate::darktable::Marks>)> {
         if !rules.beside(image) {
-            return self.inside(image, image, wanted, rules, before);
+            let (outcome, marks) = self.inside(image, image, wanted, rules, before)?;
+            return Ok((outcome, Some(marks)));
         }
         let plan = match beside(image, wanted, rules, before) {
             Ok(plan) => plan,
@@ -619,7 +682,8 @@ impl MetadataWriter {
             // broken rather than writing over it.
             Err(e) if e.kind() == io::ErrorKind::InvalidData => {
                 let target = sidecar_there(image).unwrap_or_else(|| sidecar_for(image));
-                return self.inside(image, &target, wanted, rules, before);
+                let (outcome, marks) = self.inside(image, &target, wanted, rules, before)?;
+                return Ok((outcome, Some(marks)));
             }
             Err(e) => return Err(e),
         };
@@ -646,11 +710,16 @@ impl MetadataWriter {
                 swap_in(&plan.target, text, plan.shared)?;
             }
         }
-        Ok(Outcome {
-            target: plan.target,
-            changed: plan.text.is_some(),
-            written: plan.written,
-        })
+        let marks = plan.marks;
+        Ok((
+            Outcome {
+                changed: plan.text.is_some(),
+                target: plan.target,
+                warning: None,
+                written: plan.written,
+            },
+            Some(marks),
+        ))
     }
 
     /// What [`MetadataWriter::write`] would come to, without touching the
@@ -665,8 +734,9 @@ impl MetadataWriter {
         let mut plan = beside(image, wanted, rules, before).ok()?;
         plan.written.seen = modified(&plan.target);
         Some(Outcome {
-            target: plan.target,
             changed: plan.text.is_some(),
+            target: plan.target,
+            warning: None,
             written: plan.written,
         })
     }
@@ -688,7 +758,7 @@ impl MetadataWriter {
         wanted: &Values,
         rules: &Rules,
         before: &Before,
-    ) -> io::Result<Outcome> {
+    ) -> io::Result<(Outcome, crate::darktable::Marks)> {
         let jpeg = target == image && is_jpeg(image);
         // Greycard keeps its flag beside a photo, and ExifTool does not know it.
         let rules = Rules {
@@ -700,6 +770,11 @@ impl MetadataWriter {
         }
         let (now, iptc) = self.said_inside(target)?;
         let (say, written) = plan(&now, wanted, &rules, before.written.as_ref(), before.star);
+        let mut settled = now.clone();
+        for (prop, say) in &say {
+            settled.put(*prop, say.clone());
+        }
+        let marks = marks_of(&settled);
         let mut args = Vec::new();
         for (prop, say) in &say {
             args.extend(change_args(*prop, say, jpeg));
@@ -742,11 +817,15 @@ impl MetadataWriter {
                 return Err(io::Error::other(reason));
             }
         }
-        Ok(Outcome {
-            target: target.to_path_buf(),
-            changed,
-            written,
-        })
+        Ok((
+            Outcome {
+                target: target.to_path_buf(),
+                changed,
+                warning: None,
+                written,
+            },
+            marks,
+        ))
     }
 
     /// What `target` says now, with its IPTC keywords.
@@ -1226,6 +1305,229 @@ mod tests {
         assert!(!out
             .written
             .stands(&values(5, "Blue", &["Porsche", "Pick"], "pick"), &FILL));
+    }
+
+    /// A darktable sidecar of Conrod's making: darktable's version marker,
+    /// none of the timestamps or hashes only darktable writes.
+    fn our_dt_sidecar() -> &'static str {
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\
+         <x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\
+         <rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\
+         <rdf:Description rdf:about=\"\" xmlns:darktable=\"http://darktable.sf.net/\" \
+         darktable:xmp_version=\"5\" darktable:history_end=\"1\">\
+         <darktable:history><rdf:Seq>\
+         <rdf:li darktable:num=\"0\" darktable:operation=\"exposure\" darktable:enabled=\"1\" \
+         darktable:modversion=\"7\" darktable:params=\"00\" darktable:multi_name=\"\" \
+         darktable:multi_name_hand_edited=\"0\" darktable:multi_priority=\"0\" \
+         darktable:blendop_version=\"13\" darktable:blendop_params=\"\"/>\
+         </rdf:Seq></darktable:history></rdf:Description></rdf:RDF></x:xmpmeta>"
+    }
+
+    fn dt_sidecar_text(image: &Path) -> String {
+        fs::read_to_string(crate::darktable::sidecar_for(image)).unwrap()
+    }
+
+    #[test]
+    fn marks_follow_through_a_style_applied_between_writes() {
+        let mut shot = Shot::new("dt-order");
+        let first = shot.write(&values(3, "Blue", &["Ford"], ""), &FILL, None);
+        assert_eq!(first.warning, None);
+        // The style lands in between, carrying the 3 stars with it.
+        let style = crate::darktable::parse_style(
+            "<darktable_style version=\"1.0\"><info><name>Warm</name></info><style>\
+             <plugin><num>0</num><module>7</module><operation>exposure</operation>\
+             <op_params>000000000000f03f0000000000000000</op_params><enabled>1</enabled>\
+             <blendop_params></blendop_params><blendop_version>13</blendop_version>\
+             <multi_priority>0</multi_priority><multi_name></multi_name>\
+             <multi_name_hand_edited>0</multi_name_hand_edited></plugin></style></darktable_style>",
+        )
+        .unwrap();
+        assert_eq!(
+            crate::darktable::apply_style(&shot.image, &style),
+            Ok(crate::darktable::Applied::Written)
+        );
+        let dt = crate::darktable::sidecar_for(&shot.image);
+        assert!(
+            dt_sidecar_text(&shot.image).contains("xmp:Rating=\"3\""),
+            "{}",
+            dt_sidecar_text(&shot.image)
+        );
+        // Re-rate in Conrod: darktable's sidecar follows to 5.
+        let second = shot.write(
+            &values(5, "Blue", &["Ford"], ""),
+            &FILL,
+            Some(&first.written),
+        );
+        assert_eq!(second.warning, None);
+        assert!(
+            dt_sidecar_text(&shot.image).contains("xmp:Rating=\"5\""),
+            "{}",
+            dt_sidecar_text(&shot.image)
+        );
+        // Undo is writing the earlier values again: both files go back.
+        let _ = shot.write(
+            &values(3, "Blue", &["Ford"], ""),
+            &FILL,
+            Some(&second.written),
+        );
+        assert_eq!(shot.packet().rating.as_deref(), Some("3"));
+        assert!(
+            dt_sidecar_text(&shot.image).contains("xmp:Rating=\"3\""),
+            "{}",
+            dt_sidecar_text(&shot.image)
+        );
+        let _ = dt;
+    }
+
+    #[test]
+    fn a_sidecar_darktable_wrote_is_never_touched() {
+        let mut shot = Shot::new("dt-written");
+        let dt = crate::darktable::sidecar_for(&shot.image);
+        // As darktable 5.6.2 itself wrote this sidecar (imported, then
+        // written back): timestamps, a hash, its own keywords.
+        fs::write(&dt, DT_WRITTEN).unwrap();
+        let out = shot.write(&values(5, "Red", &["Ford"], "pick"), &FILL, None);
+        assert_eq!(out.warning, None);
+        assert_eq!(shot.packet().rating.as_deref(), Some("5"));
+        assert_eq!(
+            fs::read(&dt).unwrap(),
+            DT_WRITTEN.as_bytes(),
+            "byte for byte as darktable left it"
+        );
+    }
+
+    /// A sidecar as darktable 5.6.2 wrote it after importing the photo
+    /// this test uses and writing its sidecar back.
+    const DT_WRITTEN: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="XMP Core 4.4.0-Exiv2">
+ <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+  <rdf:Description rdf:about=""
+    xmlns:exif="http://ns.adobe.com/exif/1.0/"
+    xmlns:xmp="http://ns.adobe.com/xap/1.0/"
+    xmlns:xmpMM="http://ns.adobe.com/xap/1.0/mm/"
+    xmlns:darktable="http://darktable.sf.net/"
+    xmlns:dc="http://purl.org/dc/elements/1.1/"
+    xmlns:lr="http://ns.adobe.com/lightroom/1.0/"
+   exif:DateTimeOriginal="2026:10:06 18:01:48.620"
+   xmp:Rating="1"
+   xmpMM:DerivedFrom="r.CR3"
+   darktable:import_timestamp="63934127913640498"
+   darktable:change_timestamp="63934128042000895"
+   darktable:export_timestamp="-1"
+   darktable:print_timestamp="-1"
+   darktable:xmp_version="5"
+   darktable:raw_params="0"
+   darktable:auto_presets_applied="0"
+   darktable:history_end="1"
+   darktable:iop_order_version="1"
+   darktable:history_current_hash="e41db9dac93b71d1610496850eb6d37d">
+   <darktable:masks_history>
+    <rdf:Seq/>
+   </darktable:masks_history>
+   <darktable:history>
+    <rdf:Seq>
+     <rdf:li
+      darktable:num="0"
+      darktable:operation="colorequal"
+      darktable:enabled="1"
+      darktable:modversion="4"
+      darktable:params="gz03eJw7e+aMLQNDgz0DGIDoA/YgmhHKl10+w75ebZf9iafb7SHyyJiB4XVgzEFGBv5DBsZyhxgwALp6TP0Ab8EZ3Q=="
+      darktable:multi_name="autumn colors"
+      darktable:multi_name_hand_edited="1"
+      darktable:multi_priority="0"
+      darktable:blendop_version="13"
+      darktable:blendop_params="gz08eJxjYGBgYAFiCQYYOOHEgAZY0QWAgBGLGANDgz0Ej1Q+dlAx68oBEMbFxwX+AwGIBgCbGCeh"/>
+    </rdf:Seq>
+   </darktable:history>
+   <dc:subject>
+    <rdf:Bag>
+     <rdf:li>autumn</rdf:li>
+     <rdf:li>changed</rdf:li>
+     <rdf:li>colors</rdf:li>
+     <rdf:li>cr3</rdf:li>
+     <rdf:li>darktable</rdf:li>
+     <rdf:li>examples</rdf:li>
+     <rdf:li>format</rdf:li>
+     <rdf:li>style</rdf:li>
+    </rdf:Bag>
+   </dc:subject>
+   <lr:hierarchicalSubject>
+    <rdf:Bag>
+     <rdf:li>darktable|changed</rdf:li>
+     <rdf:li>darktable|format|cr3</rdf:li>
+     <rdf:li>darktable|style|darktable|examples|colors|autumn</rdf:li>
+    </rdf:Bag>
+   </lr:hierarchicalSubject>
+  </rdf:Description>
+ </rdf:RDF>
+</x:xmpmeta>
+"#;
+
+    #[test]
+    fn trouble_with_the_darktable_sidecar_warns_and_the_write_stands() {
+        let mut shot = Shot::new("dt-trouble");
+        let dt = crate::darktable::sidecar_for(&shot.image);
+        fs::write(&dt, our_dt_sidecar()).unwrap();
+        let first = shot.write(&values(4, "Blue", &["Ford"], ""), &FILL, None);
+        assert_eq!(first.warning, None);
+        assert!(dt_sidecar_text(&shot.image).contains("xmp:Rating=\"4\""));
+        // The darktable sidecar becomes unwritable (a directory stands
+        // where the file was): the write still stands and warns, and the
+        // record records the new stars as Conrod's own.
+        fs::remove_file(&dt).unwrap();
+        fs::create_dir(&dt).unwrap();
+        let second = shot.write(
+            &values(5, "Blue", &["Ford"], ""),
+            &FILL,
+            Some(&first.written),
+        );
+        assert_eq!(shot.packet().rating.as_deref(), Some("5"));
+        assert_eq!(second.written.said.rating, Some(5));
+        let warning = second.warning.expect("the trouble is reported, separately");
+        assert!(warning.contains("frame.CR3.xmp"), "{warning}");
+        // Once it can be written again, the next re-rate lands there too:
+        // nothing about the failed carry turned Conrod's 5 into a word it
+        // must not touch.
+        fs::remove_dir(&dt).unwrap();
+        fs::write(&dt, our_dt_sidecar()).unwrap();
+        let third = shot.write(
+            &values(2, "Blue", &["Ford"], ""),
+            &FILL,
+            Some(&second.written),
+        );
+        assert_eq!(third.warning, None);
+        assert!(
+            dt_sidecar_text(&shot.image).contains("xmp:Rating=\"2\""),
+            "{}",
+            dt_sidecar_text(&shot.image)
+        );
+    }
+
+    #[test]
+    fn a_settled_write_still_brings_the_sidecar_up_to_date() {
+        let mut shot = Shot::new("dt-settled");
+        let dt = crate::darktable::sidecar_for(&shot.image);
+        fs::write(&dt, our_dt_sidecar()).unwrap();
+        let first = shot.write(&values(4, "Blue", &["Ford"], ""), &FILL, None);
+        assert!(dt_sidecar_text(&shot.image).contains("xmp:Rating=\"4\""));
+        // The darktable sidecar falls behind (edited by hand); IMG_1.xmp
+        // is untouched since, so the next write is settled there — and
+        // still carries.
+        save_later(
+            &dt,
+            &dt_sidecar_text(&shot.image).replace("xmp:Rating=\"4\"", "xmp:Rating=\"1\""),
+        );
+        let again = shot.write(
+            &values(4, "Blue", &["Ford"], ""),
+            &FILL,
+            Some(&first.written),
+        );
+        assert!(!again.changed, "IMG_1.xmp itself needed nothing");
+        assert!(
+            dt_sidecar_text(&shot.image).contains("xmp:Rating=\"4\""),
+            "{}",
+            dt_sidecar_text(&shot.image)
+        );
     }
 
     #[test]
