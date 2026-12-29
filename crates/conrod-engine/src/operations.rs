@@ -3042,6 +3042,44 @@ mod tests {
     }
 
     #[test]
+    fn a_car_with_only_its_number_read_is_still_named_after_a_restart() {
+        use crate::testkit::Lib;
+        let lib = Lib::new("identify-half-read");
+        // Conrod closed between the numbers and the naming: this is what the
+        // number reading leaves behind.
+        let half = lib.detection(lib.frame("a.jpg", None), "vehicle", 0.9);
+        lib.sql(
+            "UPDATE detections SET read_at=NULL,number='23',attributes='{\"race_number\":\"23\",\"ocr_read\":true}' WHERE id=?",
+            [half],
+        );
+        // An album finished before `read_at` existed.
+        let old = lib.detection(lib.frame("b.jpg", None), "vehicle", 0.9);
+        lib.sql(
+            "UPDATE detections SET read_at=NULL,attributes='{\"make\":\"Ford\"}' WHERE id=?",
+            [old],
+        );
+        // A library is migrated once per file and process, so the next start
+        // is played with a copy under a new path.
+        let next = lib.root.join("next-start");
+        std::fs::create_dir_all(&next).unwrap();
+        lib.db()
+            .execute(
+                "VACUUM INTO ?",
+                [next.join("conrod.db").to_string_lossy().as_ref()],
+            )
+            .unwrap();
+        let opened = Desktop::open(next).unwrap();
+        let pending = rows(
+            &lock(&opened.db),
+            &pending_detections("vehicle", identify_eligibility("everything"), true),
+            [lib.job],
+        )
+        .unwrap();
+        let ids: Vec<i64> = pending.iter().filter_map(|r| r["id"].as_i64()).collect();
+        assert_eq!(ids, vec![half], "the half read car, and only that one");
+    }
+
+    #[test]
     fn a_hand_edited_car_is_never_offered_to_identify_again() {
         use crate::testkit::Lib;
         let lib = Lib::new("identify-hand-edited");
