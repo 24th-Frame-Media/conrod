@@ -123,6 +123,7 @@ pub mod pace;
 #[cfg(test)]
 mod pantest;
 pub mod passes;
+pub mod presets;
 pub mod progress;
 pub mod recull;
 pub mod region_training;

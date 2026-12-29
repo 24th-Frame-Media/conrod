@@ -625,31 +625,54 @@ pub struct LightroomPendingArgs {
     pub dir: Option<String>,
 }
 
-/// `greycard_presets`: the presets in the user's store, with the preset the
-/// album remembers and its picked/keeper counts. `jobId` ties it to an album;
-/// without one there is no remembered preset and the counts are zero.
+/// `presets_list`: every preset on offer (Conrod's library and each photo
+/// program's own), which programs can apply each, whether each program is
+/// ready, the preset the album remembers and its picked/keeper counts.
+/// `jobId` ties it to an album; without one there is no remembered preset
+/// and the counts are zero.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct GreycardPresetsArgs {
+pub struct PresetsListArgs {
     #[serde(default, deserialize_with = "positive_opt")]
     pub job_id: Option<i64>,
 }
 
-/// `greycard_apply_preset`: lay one Greycard preset over an album's photos, as
-/// one step in each file's Greycard history. An explicit ask only; nothing in
-/// the import or scan ever applies a preset. `preset` is the preset's exact
-/// name or its `.gcp` path. `scope` is "keepers" (every suggested keeper, the
-/// default), "picked" (the hand picks), "selected" (exactly `imageIds`) or
-/// "single" (the one `imageId`); a missing scope follows `imageId`/`imageIds`
-/// when one is given, else keepers. `includeEdited` (default false) also
-/// applies to photos that already carry a Greycard edit. `remember` stores the
-/// preset on the album for next time.
+/// `presets_import`: bring preset files (and folders, searched recursively)
+/// into Conrod's own library. `replace` writes over a library preset of the
+/// same name with different content instead of reporting a conflict.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct GreycardApplyPresetArgs {
+pub struct PresetsImportArgs {
+    #[serde(default)]
+    pub paths: Vec<String>,
+    #[serde(default)]
+    pub replace: bool,
+}
+
+/// `presets_remove`: take one preset out of Conrod's own library, by the id
+/// `presets_list` gave it. A program's own presets are refused.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PresetsRemoveArgs {
+    pub id: String,
+}
+
+/// `preset_apply`: lay one preset over an album's photos with one photo
+/// program. An explicit ask only; nothing in the import or scan ever applies
+/// a preset. `presetId` is an id from `presets_list`; `program` is a program
+/// id from the same answer. `scope` is "keepers" (every suggested keeper,
+/// the default), "picked" (the hand picks), "selected" (exactly `imageIds`)
+/// or "single" (the one `imageId`); a missing scope follows
+/// `imageId`/`imageIds` when one is given, else keepers. `includeEdited`
+/// (default false) also applies to photos that already carry an edit.
+/// `remember` stores the preset on the album.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PresetApplyArgs {
     #[serde(deserialize_with = "positive")]
     pub job_id: i64,
-    pub preset: String,
+    pub preset_id: String,
+    pub program: String,
     #[serde(default)]
     pub scope: Option<String>,
     #[serde(default, deserialize_with = "positive_all")]
@@ -846,12 +869,16 @@ pub enum Command {
     OpenInGreycard {
         path: String,
     },
-    /// The Greycard presets on offer, the album's remembered one, and the
-    /// album's picked/keeper counts.
-    GreycardPresets(GreycardPresetsArgs),
-    /// Lay one Greycard preset over a scope of the album's photos, in the
-    /// background. Explicit only: the scan never applies a preset itself.
-    GreycardApplyPreset(GreycardApplyPresetArgs),
+    /// Every preset on offer, the photo programs and their readiness, the
+    /// album's remembered one, and the album's picked/keeper counts.
+    PresetsList(PresetsListArgs),
+    /// Bring preset files or folders into Conrod's own preset library.
+    PresetsImport(PresetsImportArgs),
+    /// Take one preset out of Conrod's own library.
+    PresetsRemove(PresetsRemoveArgs),
+    /// Lay one preset over a scope of the album's photos with one program,
+    /// in the background. Explicit only: the scan never applies a preset.
+    PresetApply(PresetApplyArgs),
     /// Copy the original files of the named picks to a chosen folder.
     CopyPicks(CopyPicksArgs),
     /// What one pipeline step has produced so far, for the Scan page's live feed.
@@ -1378,80 +1405,105 @@ mod tests {
     }
 
     #[test]
-    fn greycard_preset_commands_parse_their_arguments() {
-        let Ok(Command::GreycardPresets(a)) =
-            Command::parse("greycard_presets", json!({"jobId": 4}))
+    fn preset_commands_parse_their_arguments() {
+        let Ok(Command::PresetsList(a)) = Command::parse("presets_list", json!({"jobId": 4}))
         else {
-            panic!("expected GreycardPresets");
+            panic!("expected PresetsList");
         };
         assert_eq!(a.job_id, Some(4));
-        let Ok(Command::GreycardPresets(a)) = Command::parse("greycard_presets", Value::Null)
-        else {
-            panic!("expected GreycardPresets");
+        let Ok(Command::PresetsList(a)) = Command::parse("presets_list", Value::Null) else {
+            panic!("expected PresetsList");
         };
         assert_eq!(a.job_id, None, "no album: no remembered preset");
-        assert!(Command::parse("greycard_presets", json!({"jobId": 0})).is_err());
+        assert!(Command::parse("presets_list", json!({"jobId": 0})).is_err());
 
-        let Ok(Command::GreycardApplyPreset(a)) = Command::parse(
-            "greycard_apply_preset",
+        let Ok(Command::PresetsImport(a)) = Command::parse(
+            "presets_import",
+            json!({"paths": ["/presets/a.xmp", "/presets/racing"], "replace": true}),
+        ) else {
+            panic!("expected PresetsImport");
+        };
+        assert_eq!(a.paths, vec!["/presets/a.xmp", "/presets/racing"]);
+        assert!(a.replace);
+        let Ok(Command::PresetsImport(a)) = Command::parse("presets_import", json!({})) else {
+            panic!("expected PresetsImport");
+        };
+        assert!(a.paths.is_empty() && !a.replace, "both default off");
+
+        let Ok(Command::PresetsRemove(a)) =
+            Command::parse("presets_remove", json!({"id": "xmp:abc"}))
+        else {
+            panic!("expected PresetsRemove");
+        };
+        assert_eq!(a.id, "xmp:abc");
+        assert!(Command::parse("presets_remove", json!({})).is_err());
+
+        let Ok(Command::PresetApply(a)) = Command::parse(
+            "preset_apply",
             json!({
-                "jobId": 4, "preset": "Warm Negative", "scope": "picked",
-                "includeEdited": true, "remember": true
+                "jobId": 4, "presetId": "xmp:abc", "program": "greycard",
+                "scope": "picked", "includeEdited": true, "remember": true
             }),
         ) else {
-            panic!("expected GreycardApplyPreset");
+            panic!("expected PresetApply");
         };
         assert_eq!(a.job_id, 4);
-        assert_eq!(a.preset, "Warm Negative");
+        assert_eq!(a.preset_id, "xmp:abc");
+        assert_eq!(a.program, "greycard");
         assert_eq!(a.scope.as_deref(), Some("picked"));
         assert!(a.include_edited && a.remember);
         assert!(a.image_ids.is_empty() && a.image_id.is_none());
 
         // A bare ask: keepers, edited files skipped, nothing remembered.
-        let Ok(Command::GreycardApplyPreset(a)) = Command::parse(
-            "greycard_apply_preset",
-            json!({"jobId": 4, "preset": "/presets/warm-negative.gcp"}),
+        let Ok(Command::PresetApply(a)) = Command::parse(
+            "preset_apply",
+            json!({"jobId": 4, "presetId": "gcp:abc", "program": "greycard"}),
         ) else {
-            panic!("expected GreycardApplyPreset");
+            panic!("expected PresetApply");
         };
         assert_eq!(a.scope, None);
         assert!(!a.include_edited && !a.remember, "both default off");
 
         // The selection scopes carry their photo ids.
-        let Ok(Command::GreycardApplyPreset(a)) = Command::parse(
-            "greycard_apply_preset",
-            json!({"jobId": 4, "preset": "Warm Negative", "scope": "selected", "imageIds": [3, 9]}),
+        let Ok(Command::PresetApply(a)) = Command::parse(
+            "preset_apply",
+            json!({"jobId": 4, "presetId": "xmp:abc", "program": "lightroom", "scope": "selected", "imageIds": [3, 9]}),
         ) else {
-            panic!("expected GreycardApplyPreset");
+            panic!("expected PresetApply");
         };
         assert_eq!(a.image_ids, vec![3, 9]);
-        let Ok(Command::GreycardApplyPreset(a)) = Command::parse(
-            "greycard_apply_preset",
-            json!({"jobId": 4, "preset": "Warm Negative", "scope": "single", "imageId": 7}),
+        let Ok(Command::PresetApply(a)) = Command::parse(
+            "preset_apply",
+            json!({"jobId": 4, "presetId": "xmp:abc", "program": "darktable", "scope": "single", "imageId": 7}),
         ) else {
-            panic!("expected GreycardApplyPreset");
+            panic!("expected PresetApply");
         };
         assert_eq!(a.image_id, Some(7));
 
-        assert!(Command::parse("greycard_apply_preset", json!({"jobId": 4})).is_err());
-        assert!(
-            Command::parse("greycard_apply_preset", json!({"preset": "Warm Negative"})).is_err()
-        );
+        assert!(Command::parse("preset_apply", json!({"jobId": 4})).is_err());
         assert!(Command::parse(
-            "greycard_apply_preset",
-            json!({"jobId": 0, "preset": "Warm Negative"})
+            "preset_apply",
+            json!({"presetId": "xmp:abc", "program": "greycard"})
         )
         .is_err());
         assert!(Command::parse(
-            "greycard_apply_preset",
-            json!({"jobId": 4, "preset": "Warm Negative", "imageIds": [3, 0]})
+            "preset_apply",
+            json!({"jobId": 0, "presetId": "xmp:abc", "program": "greycard"})
         )
         .is_err());
         assert!(Command::parse(
-            "greycard_apply_preset",
-            json!({"jobId": 4, "preset": "Warm Negative", "imageId": 0})
+            "preset_apply",
+            json!({"jobId": 4, "presetId": "xmp:abc", "program": "greycard", "imageIds": [3, 0]})
         )
         .is_err());
+        assert!(Command::parse(
+            "preset_apply",
+            json!({"jobId": 4, "presetId": "xmp:abc", "program": "greycard", "imageId": 0})
+        )
+        .is_err());
+        // The unreleased Greycard-only names are replaced, not aliased.
+        assert!(Command::parse("greycard_presets", json!({})).is_err());
+        assert!(Command::parse("greycard_apply_preset", json!({})).is_err());
     }
 
     #[test]

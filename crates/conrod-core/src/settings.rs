@@ -363,8 +363,7 @@ pub fn migrate_preset_settings(map: &mut Map<String, Value>) -> bool {
     if named && !map.contains_key("preset_name") {
         map.insert("preset_name".into(), name.unwrap());
     }
-    if (named || path.as_ref().is_some_and(Value::is_string))
-        && !map.contains_key("preset_program")
+    if (named || path.as_ref().is_some_and(Value::is_string)) && !map.contains_key("preset_program")
     {
         map.insert("preset_program".into(), Value::String("greycard".into()));
     }
@@ -2923,7 +2922,10 @@ mod tests {
 
         let mut stored = legacy.clone();
         assert!(migrate_preset_settings(&mut stored));
-        assert!(!migrate_preset_settings(&mut stored), "a second pass is free");
+        assert!(
+            !migrate_preset_settings(&mut stored),
+            "a second pass is free"
+        );
         assert_eq!(stored["preset_name"], Value::String("Warm Negative".into()));
         assert_eq!(stored["preset_program"], Value::String("greycard".into()));
     }
