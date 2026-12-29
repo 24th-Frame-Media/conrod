@@ -3625,10 +3625,7 @@ fn mock_apply_words(
         .as_array()
         .is_some_and(|all| all.iter().any(|p| p == &json!(program_id)))
     {
-        return Err(format!(
-            "{program_name} cannot apply a {} preset",
-            preset["format"].as_str().unwrap_or_default()
-        ));
+        return Err(format!("{program_name} cannot use this preset"));
     }
     if program["ready"] != json!(true) {
         return Err(program["note"].as_str().unwrap_or_default().to_string());
@@ -4010,7 +4007,7 @@ mod tests {
         );
         assert_eq!(
             words("darktable", (3, 0), "keepers").unwrap_err(),
-            "darktable cannot apply a xmp preset"
+            "darktable cannot use this preset"
         );
     }
 
