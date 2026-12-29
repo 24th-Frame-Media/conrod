@@ -45,4 +45,4 @@ Press **Export** in Review. Stars, colour labels and keywords go into your files
 
 > **Not in Conrod yet.** Counting different cars at a meet, with the same car counted once from its plate and look, is live-helper work ([issue 24](https://github.com/24th-Frame-Media/conrod/issues/24)). For now you have to count them yourself.
 
-> **Presets.** In Review, open the **Shoot** menu and choose **Apply a Greycard preset…** to lay one Greycard preset over all suggested keepers, your hand picks, or the photos you have selected. Photos that already have an edit are skipped unless you tick the box. See [hand-over](hand-over.md#greycard).
+> **Presets.** Open **Apply a preset…** in Review's **Shoot** menu (or **Presets…** in **Settings > External**) and lay a preset over all suggested keepers, your hand picks, or the photos you have selected, with Greycard, Lightroom or darktable. Photos that already have an edit are skipped unless you tick the box. See [hand-over](hand-over.md#presets).

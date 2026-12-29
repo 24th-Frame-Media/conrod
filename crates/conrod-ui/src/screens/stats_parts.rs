@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! What the two statistics sheets share: the numbers of an album or a library
 //! as `ui/panel/stats-parts.slint` lays them out.

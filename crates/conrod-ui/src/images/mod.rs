@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Adapted from greycard crates/greycard-viewport/src/render/reduce.rs and
 // crates/greycard-engine/src/thumbpool.rs @0f3e037
 

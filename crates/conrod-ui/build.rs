@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Adapted from greycard crates/greycard-slint/build.rs @0f3e037
 
 //! Compile the window, and on Windows put Conrod's icon and version fields in

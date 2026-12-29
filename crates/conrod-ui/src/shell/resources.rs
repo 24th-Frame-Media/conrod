@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! Where the bundled files are: `resources/` beside the executable, as the
 //! installer lays it out (the Tauri resource dir is gone).

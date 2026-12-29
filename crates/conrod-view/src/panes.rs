@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Adapted from greycard crates/greycard-ui/src/panes.rs @0f3e037
 //
 //! Tab over the loupe: the two side panes and the strip put away and

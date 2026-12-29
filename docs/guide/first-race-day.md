@@ -20,7 +20,7 @@ Copy each card into its own folder on your computer. Use one folder for the day,
 8. Leave **Write the files after the scan** ticked. Stars, picks, colour labels and keywords then go into your files when the scan finishes. By default that writing goes beside each RAW file. See [Settings reference](../wiki/Settings-reference.md) for the switch that sends it inside the RAW file instead.
 9. Press the main button to start.
 
-![Conrod Import photos sheet: a folder picked with its photos on the left, and shoot type, workflow and identify settings on the right](../../website/assets/img/import.webp)
+![Conrod Import photos sheet: a folder picked with its photos on the left, and shoot type, workflow and identify settings on the right. Demo screen with sample photos and a scratch folder path.](../../website/assets/img/import.webp)
 
 ## 3. While it scans
 
@@ -28,7 +28,7 @@ The album is locked while it runs, and its Scan page opens. The wall shows each 
 
 **Pause** holds the run and **Resume** goes on from there. **Stop** ends the run, and what was done stays. If Conrod closes mid-scan, the next start puts the album back to stopped, ready to resume.
 
-> **Memory.** Scans use fewer workers when the computer has little memory left. If Conrod has to close, it says why and writes `conrod.log` in `.conrod`. Open Conrod again and press **Resume** to carry on where it stopped. Memory levels off with album size on Windows and Linux.
+> **Memory.** Scans use fewer workers when the computer has little memory left. If Conrod has to close, it says why and writes `conrod.log` in `.conrod`. Open Conrod again and press **Resume** to carry on where it stopped. A full race day on Windows has not been tested yet.
 
 ## 4. Check the cull in Review
 

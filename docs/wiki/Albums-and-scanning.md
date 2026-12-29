@@ -8,7 +8,9 @@ Each album points to one folder tree. Its name starts as the folder name. The al
 
 **Import photos** creates an album and starts its scan. Importing the same folder again adds only its new photos.
 
-In Review, **Show** offers **Best of newest session**: the sharpest pick of each burst from the latest import. From that view, **Copy picks…** copies the original files to a folder you choose without changing the sources, and **Open picks** opens them in your usual photo program. Turn **Write the files after the scan** off on the import sheet to keep the card untouched; you can still use Export later when you want to write ratings and labels.
+In Review, **Show** offers **Best of newest session**: the sharpest pick of each burst from the latest import. In a watched folder, photos arriving within four hours of the last batch belong to the same newest session. A batch that arrives four hours or more after the last one starts a new session.
+
+From that view, **Copy picks…** copies the original files to a folder you choose without changing the sources. It runs in the background and can be cancelled. It never overwrites a file. What is already there is skipped, and pressing it again adds nothing new. **Open picks** opens them in your usual photo program. If there are more than 20, Conrod asks first. Cancel opens nothing. Turning **Write the files after the scan** off on the import sheet keeps the card untouched; you can still use Export later when you want to write ratings and labels.
 
 ## Shoot types
 

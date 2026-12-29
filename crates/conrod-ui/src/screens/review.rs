@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! The Review page body (`--page review`), lane L41: React's `useReview`
 //! model and decision loop, the toolbar's Select button and the sidebar filters.
