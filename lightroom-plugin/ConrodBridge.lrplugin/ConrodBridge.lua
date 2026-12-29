@@ -8,9 +8,13 @@
 --   %USERPROFILE%\.conrod\bridge\done\    packages consumed successfully
 --   %USERPROFILE%\.conrod\bridge\failed\  packages that could not be read
 --
--- Rules honoured here: never delete or rename a photo, never touch develop
--- settings, never write a rating/pick/label the package does not carry, and
--- keep catalog write locks short (50 photos per write block).
+-- Rules honoured here: never delete or rename a photo, never write a
+-- rating/pick/label, keyword or collection the package does not carry, and
+-- keep catalog write locks short (50 photos per write block). Develop
+-- settings are changed only by a version 2 preset package, only by applying
+-- a preset Lightroom already has, and only to the photos that package lists
+-- (skipping photos that already have adjustments unless the package says
+-- to include them).
 
 local LrApplication = import 'LrApplication'
 local LrBinding = import 'LrBinding'
@@ -28,7 +32,8 @@ local Json = dofile(LrPathUtils.child(_PLUGIN.path, 'Json.lua'))
 local Bridge = {}
 
 local FORMAT = 'conrod.lightroom.bridge'
-local FORMAT_VERSION = 1
+local FORMAT_VERSION = 1 -- the version this plug-in writes to conrod
+local MAX_PACKAGE_VERSION = 2 -- the newest incoming package version accepted
 local PLUGIN_VERSION = '1.0.0'
 local CHUNK_SIZE = 50
 local WRITE_TIMEOUT = 60
@@ -697,6 +702,21 @@ local function parsePackage(path)
   if type(data.photos) == 'table' then
     info.count = #data.photos
   end
+  local kind = data.kind
+  if kind == Json.null then
+    kind = nil
+  end
+  if type(kind) == 'string' then
+    info.kind = kind
+  end
+  info.isPreset = kind == 'preset'
+  if info.isPreset and type(data.preset) == 'table'
+    and data.preset ~= Json.null and type(data.preset.name) == 'string' then
+    info.presetName = data.preset.name
+  end
+  if type(data.version) == 'number' then
+    info.version = data.version
+  end
   return info
 end
 
@@ -728,10 +748,21 @@ local function packageDescription(package)
   if package.error and not package.data then
     return string.format('%s -- unreadable -- %s', label, packageAge(package))
   end
+  if package.isPreset then
+    return string.format('%s -- preset %s -- %s photos -- %s',
+      label, package.presetName or '(unnamed preset)',
+      formatCount(package.count or 0), packageAge(package))
+  end
   return string.format('%s -- %s photos -- %s',
     label, formatCount(package.count or 0), packageAge(package))
 end
 
+-- Returns true plus the package kind ('verdicts' or 'preset') on success, or
+-- nil plus a reason. Version 1 verdict packages carry no kind (or the kind
+-- "verdicts"); version 2 packages must carry kind "preset". Anything else,
+-- and any higher version, is refused so a package can never reach the wrong
+-- path: a verdict package never applies a preset, and a preset package never
+-- writes ratings, picks, labels, keywords or collections.
 local function validatePackage(data)
   if type(data) ~= 'table' then
     return nil, 'the package is not a JSON object'
@@ -744,9 +775,9 @@ local function validatePackage(data)
   if type(version) ~= 'number' or version % 1 ~= 0 then
     return nil, string.format('version %s is missing or not an integer', tostring(version))
   end
-  if version > FORMAT_VERSION then
+  if version > MAX_PACKAGE_VERSION then
     return nil, string.format('package version %d is newer than this plug-in supports (%d)',
-      version, FORMAT_VERSION)
+      version, MAX_PACKAGE_VERSION)
   end
   if version < 1 then
     return nil, string.format('package version %d is not supported', version)
@@ -758,7 +789,73 @@ local function validatePackage(data)
   if type(data.photos) ~= 'table' then
     return nil, 'photos is missing or not an array'
   end
-  return true
+  local kind = data.kind
+  if kind == Json.null then
+    kind = nil
+  end
+  if version == 1 then
+    if kind == nil or kind == 'verdicts' then
+      return true, 'verdicts'
+    end
+    if kind == 'preset' then
+      return nil, 'kind "preset" needs package version 2, this package is version 1'
+    end
+    return nil, string.format('unknown kind %q for a version 1 package (expected verdicts)',
+      tostring(kind))
+  end
+  -- version == 2
+  if kind == 'preset' then
+    return true, 'preset'
+  end
+  if kind == nil then
+    return nil, 'version 2 packages must have kind "preset", this package has no kind'
+  end
+  return nil, string.format('version 2 packages must have kind "preset", got kind %q',
+    tostring(kind))
+end
+
+-- Reads the preset block of a version 2 package. JSON null decodes to
+-- Json.null, so group, uuid and file may be nil, Json.null or a string; the
+-- name must be a non-empty string. include_edited counts only when it is
+-- exactly true. Returns a preset table plus the flag, or nil plus a reason.
+local function presetFromPackage(data)
+  local preset = data.preset
+  if type(preset) ~= 'table' or preset == Json.null then
+    return nil, 'preset is missing or not an object'
+  end
+  if type(preset.name) ~= 'string' or trim(preset.name) == '' then
+    return nil, 'preset.name is missing or not a string'
+  end
+  local function optionalText(value, field)
+    if value == nil or value == Json.null then
+      return nil, nil
+    end
+    if type(value) ~= 'string' then
+      return nil, string.format('%s is not a string or null', field)
+    end
+    if value == '' then
+      return nil, nil
+    end
+    return value, nil
+  end
+  local group, groupProblem = optionalText(preset.group, 'preset.group')
+  if groupProblem then
+    return nil, groupProblem
+  end
+  local uuid, uuidProblem = optionalText(preset.uuid, 'preset.uuid')
+  if uuidProblem then
+    return nil, uuidProblem
+  end
+  local file, fileProblem = optionalText(preset.file, 'preset.file')
+  if fileProblem then
+    return nil, fileProblem
+  end
+  return {
+    name = preset.name,
+    group = group,
+    uuid = uuid,
+    file = file,
+  }, data.include_edited == true
 end
 
 local function packageCollection(data)
@@ -774,14 +871,20 @@ local function packageCollection(data)
 end
 
 -- Masters only: a virtual copy shares its master's path, and a verdict written
--- to the master is the one the photographer sees in the Library.
-local function buildPhotoMap(catalog, progress)
+-- to the master is the one the photographer sees in the Library. When withVideo
+-- is set, a second table keyed the same way marks the paths that are videos,
+-- so a preset package can count them instead of trying to develop them.
+local function buildPhotoMap(catalog, progress, withVideo)
   local photos = catalog:getAllPhotos()
-  local byPath = {}
+  local byPath, videoByPath = {}, {}
   if type(photos) ~= 'table' then
-    return byPath
+    return byPath, videoByPath
   end
-  local read = metadataReader(catalog, photos, { 'path', 'isVirtualCopy' })
+  local keys = { 'path', 'isVirtualCopy' }
+  if withVideo then
+    keys[#keys + 1] = 'isVideo'
+  end
+  local read = metadataReader(catalog, photos, keys)
   for index, photo in ipairs(photos) do
     local ok, isCopy = pcall(function() return read(photo, 'isVirtualCopy') end)
     if not ok or not isCopy then
@@ -790,20 +893,23 @@ local function buildPhotoMap(catalog, progress)
         local key = normalizePath(path)
         if byPath[key] == nil then
           byPath[key] = photo
+          if withVideo and read(photo, 'isVideo') then
+            videoByPath[key] = true
+          end
         end
       end
     end
     if index % 1000 == 0 then
       if progress then
         if progress:isCanceled() then
-          return byPath
+          return byPath, videoByPath
         end
         progress:setCaption(string.format('Reading catalog paths (%d)', index))
       end
       LrTasks.yield()
     end
   end
-  return byPath
+  return byPath, videoByPath
 end
 
 local function keywordsOf(entry)
@@ -1133,6 +1239,492 @@ local function failPackage(package, folders, reason)
   LrDialogs.message('Conrod Bridge', table.concat(lines, '\n'), 'warning')
 end
 
+--- Preset packages (version 2) ------------------------------------------------
+--
+-- A preset package names an existing Lightroom preset and a list of photo
+-- paths. The settings always come from Lightroom's own preset object; this
+-- plug-in never builds settings from the preset file itself.
+
+-- Finds the preset Lightroom already has: by uuid when the package carries
+-- one, otherwise by exact name and group (the folder name). With no group,
+-- the name alone must match exactly one preset. Returns the preset, or nil
+-- plus 'notfound' or 'ambiguous' when there is not exactly one match.
+local function findDevelopPreset(presetInfo)
+  if type(presetInfo.uuid) == 'string' and presetInfo.uuid ~= '' then
+    local ok, preset = taskPcall(function()
+      return LrApplication.developPresetByUuid(presetInfo.uuid)
+    end)
+    if ok and preset ~= nil then
+      return preset
+    end
+  end
+
+  local okFolders, folders = taskPcall(function()
+    return LrApplication.developPresetFolders()
+  end)
+  if not okFolders or type(folders) ~= 'table' then
+    return nil, 'notfound'
+  end
+
+  local candidates = {}
+  local seen = {}
+  local function visit(folder, depth)
+    if folder == nil or seen[folder] then
+      return
+    end
+    seen[folder] = true
+    local folderName = nil
+    local okName, name = pcall(function() return folder:getName() end)
+    if okName and type(name) == 'string' then
+      folderName = name
+    end
+    local okPresets, presets = pcall(function() return folder:getDevelopPresets() end)
+    if okPresets and type(presets) == 'table' then
+      for _, preset in ipairs(presets) do
+        local okPresetName, presetName =
+          pcall(function() return preset:getName() end)
+        if okPresetName and presetName == presetInfo.name then
+          local groupName = folderName
+          if groupName == nil then
+            local okParent, parent =
+              pcall(function() return preset:getParent() end)
+            if okParent and parent ~= nil then
+              local okParentName, parentName =
+                pcall(function() return parent:getName() end)
+              if okParentName and type(parentName) == 'string' then
+                groupName = parentName
+              end
+            end
+          end
+          if presetInfo.group == nil or groupName == presetInfo.group then
+            candidates[#candidates + 1] = preset
+          end
+        end
+      end
+    end
+    -- The documented folder API lists direct presets only. If a build also
+    -- exposes child folders, walk them too; this is guarded and optional.
+    if depth < 8 then
+      local okChildFn, childFn =
+        pcall(function() return folder.getChildFolders end)
+      if okChildFn and type(childFn) == 'function' then
+        local okChildren, children =
+          pcall(function() return folder:getChildFolders() end)
+        if okChildren and type(children) == 'table' then
+          for _, child in ipairs(children) do
+            visit(child, depth + 1)
+          end
+        end
+      end
+    end
+  end
+  for _, folder in ipairs(folders) do
+    visit(folder, 0)
+  end
+
+  if #candidates == 1 then
+    return candidates[1]
+  end
+  if #candidates > 1 then
+    return nil, 'ambiguous'
+  end
+  return nil, 'notfound'
+end
+
+-- The set of photos that already have adjustments, found with the catalog
+-- search. The SDK documents "hasAdjustments" as a Boolean criterion, the
+-- Boolean operations as "isTrue" and "isFalse", and every criterion table
+-- as holding criteria, operation and value, so the search is:
+--   catalog:findPhotos { searchDesc = {
+--     criteria = "hasAdjustments", operation = "isTrue", value = true } }
+-- Returns nil plus a reason when the search fails or errors; the caller
+-- must then stop and change nothing rather than assume photos are unedited.
+local function editedPhotos(catalog)
+  local ok, found = taskPcall(function()
+    return catalog:findPhotos({
+      searchDesc = {
+        criteria = 'hasAdjustments',
+        operation = 'isTrue',
+        value = true,
+      },
+    })
+  end)
+  if not ok then
+    return nil, tostring(found)
+  end
+  if type(found) ~= 'table' then
+    return nil, 'the search returned no photo list'
+  end
+  -- Keyed by photo object, and also by normalised master path: the same
+  -- photo may come back from different calls as a different object. A
+  -- virtual copy contributes its object only, never its master's path.
+  local byPhoto, byPath = {}, {}
+  if #found > 0 then
+    local read = metadataReader(catalog, found, { 'path', 'isVirtualCopy' })
+    for _, photo in ipairs(found) do
+      byPhoto[photo] = true
+      local okCopy, isCopy =
+        pcall(function() return read(photo, 'isVirtualCopy') end)
+      if not okCopy or not isCopy then
+        local path = read(photo, 'path')
+        if type(path) == 'string' and path ~= '' then
+          byPath[normalizePath(path)] = true
+        end
+      end
+    end
+  end
+  return { byPhoto = byPhoto, byPath = byPath }
+end
+
+local function classifyPresetEntries(entries, byPath, videoByPath, edited)
+  local toApply, editedSkipped, missing, invalid = {}, {}, {}, {}
+  for _, entry in ipairs(entries) do
+    if type(entry) ~= 'table' or entry == Json.null
+      or type(entry.path) ~= 'string' or entry.path == '' then
+      local entryPath = nil
+      if type(entry) == 'table' and entry ~= Json.null
+        and type(entry.path) == 'string' then
+        entryPath = entry.path
+      end
+      invalid[#invalid + 1] =
+        { status = 'invalid', path = entryPath, reason = 'entry has no path' }
+    else
+      local key = normalizePath(entry.path)
+      local photo = byPath[key]
+      if not photo then
+        missing[#missing + 1] = { status = 'missing', path = entry.path }
+      elseif videoByPath and videoByPath[key] then
+        invalid[#invalid + 1] =
+          { status = 'invalid', path = entry.path, reason = 'video' }
+      elseif edited and (edited.byPhoto[photo] or edited.byPath[key]) then
+        editedSkipped[#editedSkipped + 1] =
+          { status = 'skipped', path = entry.path, photo = photo }
+      else
+        toApply[#toApply + 1] =
+          { status = 'matched', path = entry.path, photo = photo }
+      end
+    end
+  end
+  return toApply, editedSkipped, missing, invalid
+end
+
+-- Applies one chunk inside a single write block. Results are buffered and
+-- merged only after the block returns: if the block throws, Lightroom rolls
+-- the chunk back, so none of its photos may be counted as applied.
+local function applyPresetChunk(catalog, chunk, preset, presetName, result)
+  local chunkApplied, chunkFailed, chunkProblems = 0, 0, {}
+  catalog:withWriteAccessDo('Apply Conrod preset: ' .. presetName, function()
+    for _, item in ipairs(chunk) do
+      local okPhoto, problem = pcall(function()
+        item.photo:applyDevelopPreset(preset, nil)
+      end)
+      if okPhoto then
+        chunkApplied = chunkApplied + 1
+      else
+        chunkFailed = chunkFailed + 1
+        chunkProblems[#chunkProblems + 1] = string.format(
+          '%s: %s', LrPathUtils.leafName(item.path), tostring(problem))
+      end
+    end
+  end, { timeout = WRITE_TIMEOUT })
+  result.applied = result.applied + chunkApplied
+  result.failed = result.failed + chunkFailed
+  for _, problem in ipairs(chunkProblems) do
+    result.problems[#result.problems + 1] = problem
+  end
+end
+
+local function applyPresetMatched(catalog, toApply, preset, presetName, progress)
+  local result = { applied = 0, failed = 0, problems = {}, stopped = nil }
+  local index = 1
+  while index <= #toApply do
+    if progress:isCanceled() then
+      result.stopped = 'canceled'
+      return result
+    end
+    local last = math.min(index + CHUNK_SIZE - 1, #toApply)
+    local chunk = {}
+    for position = index, last do
+      chunk[#chunk + 1] = toApply[position]
+    end
+
+    local ok, problem = taskPcall(function()
+      applyPresetChunk(catalog, chunk, preset, presetName, result)
+    end)
+    if not ok then
+      -- The whole chunk was rolled back. Count every photo in it as failed,
+      -- never as applied, and stop: earlier chunks keep their counts.
+      result.failed = result.failed + #chunk
+      result.problems[#result.problems + 1] = string.format(
+        'chunk of %d photos: %s', #chunk, tostring(problem))
+      result.stopped = string.format('write access failed: %s', tostring(problem))
+      return result
+    end
+
+    index = last + 1
+    progress:setPortionComplete(index - 1, #toApply)
+    progress:setCaption(string.format('%d of %d photos',
+      math.min(index - 1, #toApply), #toApply))
+    LrTasks.yield()
+  end
+  return result
+end
+
+local function presetPreflightText(package, presetInfo, includeEdited,
+  toApply, editedSkipped, missing, invalid)
+  local presetLine = string.format('Preset: %s', presetInfo.name)
+  if presetInfo.group ~= nil then
+    presetLine = string.format('Preset: %s (group: %s)',
+      presetInfo.name, presetInfo.group)
+  end
+  local lines = {
+    string.format('Package: %s', package.name),
+    string.format('Album:   %s', package.label or '(no album label)'),
+    string.format('Age:     %s', packageAge(package)),
+    presetLine,
+    string.format('Include edited photos: %s', includeEdited and 'yes' or 'no'),
+    '',
+    string.format('Will get the preset:         %d', #toApply),
+    string.format('Skipped because edited:      %d', #editedSkipped),
+    string.format('Not in this catalog:         %d', #missing),
+    string.format('Videos or invalid entries:   %d', #invalid),
+  }
+  return table.concat(lines, '\n')
+end
+
+local function presetDetailText(toApply, editedSkipped, missing, invalid)
+  local lines = {}
+  local function addList(title, items, describe, limit)
+    if #items == 0 then
+      return
+    end
+    lines[#lines + 1] = ''
+    lines[#lines + 1] = title
+    for index = 1, math.min(#items, limit or 10) do
+      lines[#lines + 1] = '  ' .. describe(items[index])
+    end
+    if #items > (limit or 10) then
+      lines[#lines + 1] =
+        string.format('  ... and %d more', #items - (limit or 10))
+    end
+  end
+  addList('Will get the preset:', toApply, function(item)
+    return LrPathUtils.leafName(item.path)
+  end)
+  addList('Skipped because edited:', editedSkipped, function(item)
+    return LrPathUtils.leafName(item.path)
+  end, 5)
+  addList('Not in this catalog:', missing, function(item)
+    return item.path
+  end, 5)
+  addList('Videos or invalid:', invalid, function(item)
+    local name = item.path and LrPathUtils.leafName(item.path) or '(no path)'
+    return string.format('%s (%s)', name, item.reason or 'invalid')
+  end, 5)
+  return table.concat(lines, '\n')
+end
+
+-- What a re-run does after a partial failure or a cancel. With edited photos
+-- excluded, the photos already done now have adjustments, so a re-run skips
+-- them and retries the rest. With edited photos included there is no such
+-- skip: a re-run applies the preset again to every photo it can reach.
+local function presetRerunText(includeEdited)
+  if includeEdited then
+    return 'Running it again will apply the preset again to every photo, '
+      .. 'including the photos already done. That sets the same preset '
+      .. 'settings again, so edits made since then to those settings '
+      .. 'will be overwritten.'
+  end
+  return 'Running it again will skip the photos already done (they now '
+    .. 'have adjustments) and try the remaining photos again.'
+end
+
+local function applyPresetPackage(context, catalog, folders, package, checkOnly)
+  local presetInfo, second = presetFromPackage(package.data)
+  if not presetInfo then
+    failPackage(package, folders, second)
+    return
+  end
+  local includeEdited = second == true
+
+  local preset, notFoundReason = findDevelopPreset(presetInfo)
+  if not preset then
+    local label = string.format('%q', presetInfo.name)
+    if presetInfo.group ~= nil then
+      label = string.format('%q in group %q', presetInfo.name, presetInfo.group)
+    end
+    local heading
+    if notFoundReason == 'ambiguous' then
+      heading = string.format(
+        'More than one preset in Lightroom Classic matches %s.', label)
+    else
+      heading = string.format(
+        'Conrod could not find the preset %s in Lightroom Classic.', label)
+    end
+    LrDialogs.message('Conrod Bridge', table.concat({
+      heading,
+      '',
+      'Nothing was changed.',
+      '',
+      'Restart Lightroom Classic, or import the preset file in Lightroom '
+        .. 'Classic, then run this package again:',
+      '',
+      presetInfo.file or '(the package does not name a preset file)',
+      '',
+      'The package is still in:',
+      folders['out'],
+    }, '\n'), 'warning')
+    return
+  end
+
+  local progress = startProgress(context, 'Conrod preset')
+  progress:setCaption('Reading catalog paths')
+  progress:setIndeterminate()
+  local byPath, videoByPath = buildPhotoMap(catalog, progress, true)
+  local canceled = progress:isCanceled()
+  progress:done()
+  if canceled then
+    return
+  end
+
+  local edited = nil
+  if not includeEdited then
+    local problem
+    edited, problem = editedPhotos(catalog)
+    if not edited then
+      LrDialogs.message('Conrod Bridge', table.concat({
+        'Conrod could not tell which photos already have adjustments, '
+          .. 'so nothing was changed.',
+        '',
+        string.format('The search for edited photos failed: %s',
+          tostring(problem)),
+        '',
+        'The package is still in:',
+        folders['out'],
+      }, '\n'), 'warning')
+      return
+    end
+  end
+
+  local toApply, editedSkipped, missing, invalid =
+    classifyPresetEntries(package.data.photos, byPath, videoByPath, edited)
+
+  local summary = presetPreflightText(package, presetInfo, includeEdited,
+    toApply, editedSkipped, missing, invalid)
+  local details =
+    presetDetailText(toApply, editedSkipped, missing, invalid)
+
+  if checkOnly then
+    LrDialogs.message('Conrod Bridge',
+      table.concat({
+        'Check only: nothing was changed.',
+        '',
+        summary,
+        details,
+      }, '\n'),
+      'info')
+    return
+  end
+
+  if #toApply == 0 then
+    LrDialogs.message('Conrod Bridge',
+      table.concat({
+        'Nothing to apply.',
+        '',
+        summary,
+        details,
+        '',
+        'The package was left in:',
+        folders['out'],
+      }, '\n'),
+      'warning')
+    return
+  end
+
+  if LrDialogs.confirm('Conrod Bridge',
+      summary .. '\n\nThe preset is applied in chunks of ' .. CHUNK_SIZE
+        .. ' photos, then moved to the done folder.',
+      'Apply', 'Cancel') ~= 'ok' then
+    return
+  end
+
+  local presetName = presetInfo.name
+  local okPresetName, presetObjectName =
+    pcall(function() return preset:getName() end)
+  if okPresetName and type(presetObjectName) == 'string'
+    and presetObjectName ~= '' then
+    presetName = presetObjectName
+  end
+
+  local applyProgress = startProgress(context, 'Applying Conrod preset')
+  applyProgress:setPortionComplete(0, #toApply)
+  local result =
+    applyPresetMatched(catalog, toApply, preset, presetName, applyProgress)
+  applyProgress:done()
+
+  local lines = {
+    string.format('Applied %d photos.', result.applied),
+  }
+  if result.failed > 0 then
+    lines[1] = string.format('Applied %d photos, %d failed.',
+      result.applied, result.failed)
+  end
+  local notAttempted = #toApply - result.applied - result.failed
+  if notAttempted > 0 then
+    lines[#lines + 1] =
+      string.format('Not attempted: %d photos.', notAttempted)
+  end
+  if #editedSkipped > 0 then
+    lines[#lines + 1] = string.format(
+      '%d photos were skipped because they already have adjustments.',
+      #editedSkipped)
+  end
+  if #missing > 0 then
+    lines[#lines + 1] = string.format(
+      '%d package photos are not in this catalog.', #missing)
+  end
+  if #invalid > 0 then
+    lines[#lines + 1] = string.format(
+      '%d entries were skipped (videos or invalid).', #invalid)
+  end
+  if #result.problems > 0 then
+    lines[#lines + 1] = ''
+    lines[#lines + 1] = 'Failed photos:'
+    for index = 1, math.min(#result.problems, 8) do
+      lines[#lines + 1] = '  ' .. result.problems[index]
+    end
+    if #result.problems > 8 then
+      lines[#lines + 1] =
+        string.format('  ... and %d more', #result.problems - 8)
+    end
+  end
+
+  if result.stopped or result.failed > 0 then
+    lines[#lines + 1] = ''
+    if result.stopped then
+      lines[#lines + 1] = 'Stopped: ' .. result.stopped
+    end
+    lines[#lines + 1] = 'The package is still in:'
+    lines[#lines + 1] = folders['out']
+    lines[#lines + 1] = presetRerunText(includeEdited)
+    LrDialogs.message('Conrod Bridge', table.concat(lines, '\n'), 'warning')
+    return
+  end
+
+  local target, moveProblem = moveToFolder(package, folders, 'done', '.done')
+  if target then
+    lines[#lines + 1] = ''
+    lines[#lines + 1] = 'Moved to:'
+    lines[#lines + 1] = target
+  else
+    lines[#lines + 1] = ''
+    lines[#lines + 1] = 'The preset was applied but could not be moved '
+      .. 'to the done folder:'
+    lines[#lines + 1] = tostring(moveProblem)
+  end
+  LrDialogs.message('Conrod Bridge', table.concat(lines, '\n'), 'info')
+end
+
 local function choosePackage(context, packages)
   local newest = packages[1]
   local ok, choice, checkOnly = taskPcall(function()
@@ -1163,7 +1755,7 @@ local function choosePackage(context, packages)
       },
     }
     local answer = LrDialogs.presentModalDialog({
-      title = 'Apply verdicts from Conrod',
+      title = 'Apply verdicts and presets from Conrod',
       contents = contents,
       actionVerb = 'Apply',
       cancelVerb = 'Cancel',
@@ -1244,7 +1836,7 @@ local function detailText(matched, missing, skipped)
   return table.concat(lines, '\n')
 end
 
-local function applyVerdicts(context)
+local function applyPackages(context)
   local catalog = LrApplication.activeCatalog()
   local folders = bridgeFolders(bridgeRoot(catalog))
 
@@ -1273,9 +1865,14 @@ local function applyVerdicts(context)
     return
   end
 
-  local valid, reason = validatePackage(package.data)
+  local valid, kindOrReason = validatePackage(package.data)
   if not valid then
-    failPackage(package, folders, reason)
+    failPackage(package, folders, kindOrReason)
+    return
+  end
+
+  if kindOrReason == 'preset' then
+    applyPresetPackage(context, catalog, folders, package, checkOnly)
     return
   end
 
@@ -1451,9 +2048,12 @@ function Bridge.sendFlags()
   runAsync('Send flags to Conrod', sendFlags)
 end
 
-function Bridge.applyVerdicts()
-  runAsync('Apply verdicts from Conrod', applyVerdicts)
+function Bridge.applyPackages()
+  runAsync('Apply a package from Conrod', applyPackages)
 end
+
+-- Kept so older menu files that call the verdicts name keep working.
+Bridge.applyVerdicts = Bridge.applyPackages
 
 function Bridge.showPending()
   runAsync('Show pending packages', showPending)

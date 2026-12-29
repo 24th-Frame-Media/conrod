@@ -24,7 +24,7 @@ return {
       file = 'MenuSendFlags.lua',
     },
     {
-      title = 'Apply verdicts from Conrod',
+      title = 'Apply verdicts and presets from Conrod',
       file = 'MenuApplyVerdicts.lua',
     },
     {
