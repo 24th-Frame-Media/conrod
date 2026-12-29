@@ -55,8 +55,8 @@ import {
     LightroomImportSheet, LightroomImportState, PendingPackageView,
 } from "panel/review-sheets/lightroom-import.slint";
 import {
-    GreycardPresetSheet, GreycardPresetState, GreycardPresetView,
-} from "panel/review-sheets/greycard-preset.slint";
+    ImportLine, PresetsCard, PresetsSheet, PresetsState, PresetView, ProgramChoice,
+} from "panel/review-sheets/presets.slint";
 import {
     ShootStatsSheet, ShootStatsState,
 } from "panel/review-sheets/shoot-stats.slint";
@@ -125,8 +125,8 @@ export {
     LightroomImportState, PendingPackageView,
 } from "panel/review-sheets/lightroom-import.slint";
 export {
-    GreycardPresetState, GreycardPresetView,
-} from "panel/review-sheets/greycard-preset.slint";
+    ImportLine, PresetsState, PresetView, ProgramChoice,
+} from "panel/review-sheets/presets.slint";
 export { ShootStatsState } from "panel/review-sheets/shoot-stats.slint";
 export { ExportReader, ExportRow, ExportState } from "panel/review-sheets/export.slint";
 export {
@@ -222,7 +222,7 @@ export global Shell {
     in-out property <bool> sheet-global-stats: false;
     in-out property <bool> sheet-identifications: false;
     in-out property <bool> sheet-lightroom-import: false;
-    in-out property <bool> sheet-greycard-preset: false;
+    in-out property <bool> sheet-presets: false;
     in-out property <bool> sheet-wizard: false;
     in-out property <bool> sheet-confirm: false;
     in-out property <bool> sheet-shortcuts: false;
@@ -1922,9 +1922,9 @@ export component App inherits Window {
         closed => { Shell.sheet = ""; }
     }
 
-    // SHEET:greycard-preset
-    GreycardPresetSheet {
-        open <=> Shell.sheet-greycard-preset;
+    // SHEET:presets
+    PresetsSheet {
+        open <=> Shell.sheet-presets;
         closed => { Shell.sheet = ""; }
     }
 

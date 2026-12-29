@@ -14,6 +14,7 @@ import { MaintenanceState } from "maintenance.slint";
 import { AboutState, AboutTab, LanguageCard } from "about.slint";
 import { AdvancedState, AdvancedTab, DisplayCard } from "advanced.slint";
 import { LightroomPluginCard } from "../lightroom.slint";
+import { PresetsCard } from "../review-sheets/presets.slint";
 import {
     Button, ButtonKind, ConfirmSheet, Icon, IconButton, Segmented, Select,
     Switch, TextField, NumberField, ScrollPane, TipArea,
@@ -781,15 +782,18 @@ export component SettingsPage inherits Rectangle {
                         if SettingsState.active == "lightroom" && !SettingsState.searching && root.cols < 2: VerticalLayout {
                             spacing: Theme.space-4;
                             for card in SettingsState.cards: ExternalCard { data: card; }
+                            PresetsCard { }
                             if Programs.lightroom-found: LightroomPluginCard { }
                         }
                         if SettingsState.active == "lightroom" && !SettingsState.searching && root.cols >= 2: HorizontalLayout {
                             spacing: root.gutter;
                             alignment: start;
-                            for card in SettingsState.cards: VerticalLayout {
+                            for card[at] in SettingsState.cards: VerticalLayout {
                                 width: root.col-w;
+                                spacing: Theme.space-4;
                                 alignment: start;
                                 ExternalCard { data: card; }
+                                if at == 0: PresetsCard { }
                             }
                             if Programs.lightroom-found: VerticalLayout {
                                 width: root.col-w;

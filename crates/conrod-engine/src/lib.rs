@@ -113,6 +113,7 @@ pub mod identify_live;
 pub mod importing;
 pub mod library;
 pub mod lightroom;
+pub mod lightroom_requests;
 mod looks;
 pub mod memory;
 pub mod metadata;

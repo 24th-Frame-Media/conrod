@@ -1,0 +1,12 @@
+{
+  "created_at": "2026-12-29T04:58:25Z",
+  "direction": "to-conrod",
+  "format": "conrod.lightroom.bridge",
+  "kind": "open",
+  "path": "C:\\Users\\photographer\\conrod-lr-test\\photos\\jpg5.jpg",
+  "producer": {
+    "app": "conrod-bridge",
+    "version": "2.0.0"
+  },
+  "version": 2
+}

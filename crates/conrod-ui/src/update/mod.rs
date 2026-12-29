@@ -49,6 +49,11 @@ pub const PORTABLE_MARKER: &str = "portable";
 const PREFS_FILE: &str = "updates.json";
 /// A day between automatic checks, as the React app did one per Settings visit.
 const DAY_SECONDS: i64 = 24 * 60 * 60;
+/// The marker that the channel in `updates.json` is the person's own choice.
+/// Written only when the person changes the control in Settings: up to beta 2
+/// every successful check wrote `update_channel` with no control existing, so
+/// that key alone is never read as a choice.
+const CHANNEL_CHOSEN_KEY: &str = "update_channel_chosen";
 
 /// Which manifest the app follows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -86,6 +91,26 @@ impl Channel {
     }
 }
 
+/// Whether `version` names a pre-release build (`2.0.0-beta.2`, not `2.0.0`).
+pub fn is_pre_release(version: &str) -> bool {
+    semver::Version::parse(version).is_ok_and(|parsed| !parsed.pre.is_empty())
+}
+
+/// The channel a build follows when the person has never chosen one: a
+/// pre-release build follows beta, a release build follows stable.
+pub fn default_channel_for(version: &str) -> Channel {
+    if is_pre_release(version) {
+        Channel::Beta
+    } else {
+        Channel::Stable
+    }
+}
+
+/// [`default_channel_for`] for this build.
+pub fn default_channel() -> Channel {
+    default_channel_for(env!("CARGO_PKG_VERSION"))
+}
+
 /// Where the update preferences live: beside the settings, in the data root.
 /// Kept out of `settings.json` because that file is the typed engine
 /// [`conrod_core::settings::Settings`], which round-trips only the keys it
@@ -99,8 +124,12 @@ pub fn prefs_path(root: &Path) -> PathBuf {
 pub struct Prefs {
     /// Check for an update at launch, at most once a day. On by default.
     pub check: bool,
-    /// Which manifest to follow.
+    /// Which manifest to follow: the person's choice when they made one,
+    /// otherwise the channel this build defaults to.
     pub channel: Channel,
+    /// Whether the person chose `channel` in Settings themselves. Only then
+    /// is a channel written to the file.
+    pub channel_chosen: bool,
     /// Unix seconds of the last check that produced an answer; 0 for never.
     pub checked_at: i64,
 }
@@ -109,7 +138,8 @@ impl Default for Prefs {
     fn default() -> Prefs {
         Prefs {
             check: true,
-            channel: Channel::Stable,
+            channel: default_channel(),
+            channel_chosen: false,
             checked_at: 0,
         }
     }
@@ -118,21 +148,38 @@ impl Default for Prefs {
 impl Prefs {
     /// Read the file; a missing, unreadable or malformed file is the default
     /// prefs. Keys this build does not know are left in the file untouched by
-    /// [`Prefs::save`], so another lane may add its own.
+    /// [`Prefs::update`], so another lane may add its own.
     pub fn load(root: &Path) -> Prefs {
+        Self::load_with_default(root, default_channel())
+    }
+
+    /// [`Prefs::load`] with the unchosen channel a given build follows, so
+    /// what an unchoosing build does at the next release is testable without
+    /// waiting for the version to change.
+    fn load_with_default(root: &Path, default: Channel) -> Prefs {
+        let base = Prefs {
+            channel: default,
+            ..Prefs::default()
+        };
         let text = match std::fs::read_to_string(prefs_path(root)) {
             Ok(text) => text,
-            Err(_) => return Prefs::default(),
+            Err(_) => return base,
         };
         let Ok(Value::Object(map)) = serde_json::from_str::<Value>(&text) else {
-            return Prefs::default();
+            return base;
         };
-        let mut prefs = Prefs::default();
+        let mut prefs = base;
         if let Some(Value::Bool(check)) = map.get("update_check") {
             prefs.check = *check;
         }
-        if let Some(Value::String(channel)) = map.get("update_channel") {
-            prefs.channel = Channel::parse(channel);
+        // The channel counts only with the marker the person's own change
+        // writes. Without it the stored word may be the one every check wrote
+        // before the control existed, so the build's default stands.
+        if let Some(Value::Bool(true)) = map.get(CHANNEL_CHOSEN_KEY) {
+            prefs.channel_chosen = true;
+            if let Some(Value::String(channel)) = map.get("update_channel") {
+                prefs.channel = Channel::parse(channel);
+            }
         }
         if let Some(Value::Number(checked)) = map.get("update_checked_at") {
             prefs.checked_at = checked.as_i64().unwrap_or(0);
@@ -140,10 +187,23 @@ impl Prefs {
         prefs
     }
 
-    /// Write the three keys, keeping whatever else the file holds. Atomic: a
-    /// crash mid-write leaves the old file readable.
-    pub fn save(&self, root: &Path) -> std::io::Result<()> {
+    /// Change the prefs and write them back as one step under [`SAVE_LOCK`]:
+    /// the load, the change and the save cannot interleave with another
+    /// writer, so a check finishing cannot write back the state it loaded
+    /// before the person chose a channel and remove that choice. Every
+    /// writer goes through here.
+    pub fn update(root: &Path, change: impl FnOnce(&mut Prefs)) -> std::io::Result<()> {
         let _guard = SAVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut prefs = Prefs::load(root);
+        change(&mut prefs);
+        prefs.save_locked(root)
+    }
+
+    /// The write half of [`Prefs::update`], with [`SAVE_LOCK`] already held:
+    /// the check keys, and the channel only when it was chosen, keeping
+    /// whatever else the file holds. Atomic: a crash mid-write leaves the old
+    /// file readable.
+    fn save_locked(&self, root: &Path) -> std::io::Result<()> {
         std::fs::create_dir_all(root)?;
         let path = prefs_path(root);
         // Merge over what is there, so a key another part of the app added is
@@ -156,10 +216,18 @@ impl Prefs {
             _ => Map::new(),
         };
         map.insert("update_check".into(), Value::Bool(self.check));
-        map.insert(
-            "update_channel".into(),
-            Value::String(self.channel.word().into()),
-        );
+        if self.channel_chosen {
+            map.insert(
+                "update_channel".into(),
+                Value::String(self.channel.word().into()),
+            );
+            map.insert(CHANNEL_CHOSEN_KEY.into(), Value::Bool(true));
+        } else {
+            // A check never writes a channel nobody chose. Removing the keys
+            // also clears the word the old checks wrote on their own.
+            map.remove("update_channel");
+            map.remove(CHANNEL_CHOSEN_KEY);
+        }
         map.insert("update_checked_at".into(), Value::from(self.checked_at));
         let text =
             serde_json::to_string_pretty(&Value::Object(map)).map_err(std::io::Error::other)?;
@@ -217,19 +285,25 @@ pub fn busy() -> bool {
     crate::scan_live::busy()
 }
 
-/// The launch hook: one check a day, on a worker, after the window is up.
-/// `main.rs` calls this once; `--mock` runs the same path so a snapshot of the
-/// settings sheet has data.
-pub fn launch_check(app: &crate::App) {
+/// Show the stored choices in `UpdateState` before any check has answered,
+/// so the first paint is not a guess. A `--mock` run shows them too, without
+/// making a network call. Returns the prefs it showed.
+pub fn prime(app: &crate::App) -> Prefs {
     use slint::ComponentHandle;
-    let root = conrod_core::settings::data_root();
-    let prefs = Prefs::load(&root);
-    // What the settings sheet shows before any check has answered: the stored
-    // choices, so the first paint is not a guess.
+    let prefs = Prefs::load(&conrod_core::settings::data_root());
     let state = app.global::<crate::UpdateState>();
     state.set_enabled(prefs.check);
     state.set_channel(prefs.channel.word().into());
     state.set_portable(is_portable());
+    prefs
+}
+
+/// The launch hook: one check a day, on a worker, after the window is up.
+/// `main.rs` calls this once; `--mock` runs [`prime`] instead so a snapshot
+/// of the settings sheet has data but makes no network call.
+pub fn launch_check(app: &crate::App) {
+    use slint::ComponentHandle;
+    let prefs = prime(app);
     if !prefs.due(now()) {
         return;
     }
@@ -242,6 +316,37 @@ pub fn check_now(app: &crate::App) {
     let root = conrod_core::settings::data_root();
     let prefs = Prefs::load(&root);
     check::start(app.as_weak(), prefs.channel);
+}
+
+/// The person changed the channel in Settings: store the choice, throw away
+/// an update already found for the other channel so Install can never take
+/// it, stale any check still running for the old channel, and check again
+/// now. Choosing the channel already shown only records the choice.
+pub fn change_channel(app: &crate::App, channel: Channel) {
+    use slint::ComponentHandle;
+    let state = app.global::<crate::UpdateState>();
+    let shown = state.get_channel().to_string();
+    state.set_save_error("".into());
+    // Store first: if the choice cannot be saved, the control goes back to
+    // the channel still in force and the card says why, instead of showing
+    // a choice a restart would lose.
+    if let Err(error) = install::set_channel(channel) {
+        state.set_channel(shown.into());
+        state.set_save_error(format!("{error}").into());
+        return;
+    }
+    if shown == channel.word() {
+        return;
+    }
+    check::invalidate_checks();
+    state.set_channel(channel.word().into());
+    state.set_available(false);
+    state.set_up_to_date(false);
+    state.set_version("".into());
+    state.set_notes("".into());
+    state.set_download_url("".into());
+    state.set_error("".into());
+    check::start_fresh(app.as_weak(), channel);
 }
 
 #[cfg(test)]
@@ -259,7 +364,8 @@ mod tests {
     fn first_run_checks_once_a_day() {
         let prefs = Prefs::default();
         assert!(prefs.check, "checking is on by default");
-        assert_eq!(prefs.channel, Channel::Stable);
+        assert_eq!(prefs.channel, default_channel());
+        assert!(!prefs.channel_chosen, "nobody has chosen a channel yet");
         assert!(prefs.due(1_000_000), "never checked is due");
         let checked = Prefs {
             checked_at: 1_000_000,
@@ -287,16 +393,19 @@ mod tests {
         let prefs = Prefs {
             check: false,
             channel: Channel::Beta,
+            channel_chosen: true,
             checked_at: 1_700_000_000,
         };
         // Something a later settings lane stores in the same file.
         std::fs::write(prefs_path(&root), r#"{"something_else": {"kept": true}}"#).unwrap();
-        prefs.save(&root).expect("prefs save");
+        let stored = prefs.clone();
+        Prefs::update(&root, |loaded| *loaded = stored).expect("prefs update");
         assert_eq!(Prefs::load(&root), prefs);
         let text = std::fs::read_to_string(prefs_path(&root)).unwrap();
         assert!(text.contains("something_else"), "foreign keys survive");
         assert!(text.contains("\"update_check\": false"));
         assert!(text.contains("\"update_channel\": \"beta\""));
+        assert!(text.contains("\"update_channel_chosen\": true"));
         assert!(text.contains("\"update_checked_at\": 1700000000"));
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -314,6 +423,150 @@ mod tests {
         )
         .unwrap();
         assert_eq!(Prefs::load(&root), Prefs::default());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_first_run_follows_this_builds_default_channel() {
+        assert_eq!(Prefs::default().channel, default_channel());
+        assert!(!Prefs::default().channel_chosen);
+    }
+
+    #[test]
+    fn a_saved_stable_without_a_choice_marker_is_not_a_choice() {
+        // Up to beta 2 every successful check wrote this value, and nobody
+        // could choose it: a beta build must not follow it.
+        let root = scratch("legacy-stable");
+        std::fs::write(
+            prefs_path(&root),
+            r#"{"update_check": true, "update_channel": "stable", "update_checked_at": 1700000000}"#,
+        )
+        .unwrap();
+        let prefs = Prefs::load(&root);
+        assert_eq!(
+            prefs.channel,
+            default_channel(),
+            "the legacy stable value is ignored"
+        );
+        assert!(!prefs.channel_chosen, "no choice was ever made");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_check_save_never_writes_a_channel_the_user_did_not_choose() {
+        let root = scratch("check-save");
+        std::fs::write(
+            prefs_path(&root),
+            r#"{"update_channel": "stable", "something_else": {"kept": true}}"#,
+        )
+        .unwrap();
+        Prefs::update(&root, |prefs| prefs.checked_at = 1_700_000_100).expect("prefs update");
+        let text = std::fs::read_to_string(prefs_path(&root)).unwrap();
+        assert!(
+            !text.contains("update_channel"),
+            "no channel is written for a check: {text}"
+        );
+        assert!(text.contains("something_else"), "foreign keys survive");
+        assert!(text.contains("\"update_checked_at\": 1700000100"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_default_channel_follows_the_build() {
+        assert_eq!(default_channel_for("2.0.0-beta.2"), Channel::Beta);
+        assert_eq!(default_channel_for("2.0.0-rc.1"), Channel::Beta);
+        assert_eq!(default_channel_for("1.0.7"), Channel::Stable);
+        assert_eq!(default_channel_for("2.0.0"), Channel::Stable);
+        assert_eq!(default_channel_for("not a version"), Channel::Stable);
+        assert!(is_pre_release("2.0.0-beta.2"));
+        assert!(!is_pre_release("2.0.0"));
+    }
+
+    #[test]
+    fn a_chosen_stable_is_honoured_on_a_beta_build() {
+        let root = scratch("chosen-stable");
+        std::fs::write(
+            prefs_path(&root),
+            r#"{"update_channel": "stable", "update_channel_chosen": true}"#,
+        )
+        .unwrap();
+        let prefs = Prefs::load(&root);
+        assert_eq!(prefs.channel, Channel::Stable);
+        assert!(prefs.channel_chosen);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_build_that_never_chose_moves_with_the_release_and_a_choice_stays() {
+        // The file beta 2's checks left behind: no choice was ever made.
+        let root = scratch("never-chose");
+        std::fs::write(
+            prefs_path(&root),
+            r#"{"update_channel": "stable", "update_checked_at": 1700000000}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            Prefs::load_with_default(&root, default_channel_for("2.0.0-beta.2")).channel,
+            Channel::Beta,
+            "on the beta the unchosen default is beta"
+        );
+        assert_eq!(
+            Prefs::load_with_default(&root, default_channel_for("2.0.0")).channel,
+            Channel::Stable,
+            "the same person, now on the release build, follows stable"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+        // Someone who chose beta stays on beta on the release build.
+        let root = scratch("chose-beta");
+        std::fs::write(
+            prefs_path(&root),
+            r#"{"update_channel": "beta", "update_channel_chosen": true}"#,
+        )
+        .unwrap();
+        let prefs = Prefs::load_with_default(&root, default_channel_for("2.0.0"));
+        assert_eq!(prefs.channel, Channel::Beta);
+        assert!(prefs.channel_chosen);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_check_finishing_cannot_undo_a_channel_choice_made_mid_check() {
+        use std::sync::mpsc;
+        let root = scratch("update-race");
+        std::fs::write(prefs_path(&root), r#"{"update_channel": "stable"}"#).unwrap();
+        let (started_tx, started_rx) = mpsc::channel::<()>();
+        let (release_tx, release_rx) = mpsc::channel::<()>();
+        // The check worker: inside its update, holding the lock, checked_at
+        // not yet changed.
+        let worker_root = root.clone();
+        let worker = std::thread::spawn(move || {
+            Prefs::update(&worker_root, |prefs| {
+                let _ = started_tx.send(());
+                let _ = release_rx.recv();
+                prefs.checked_at = 1_700_000_200;
+            })
+            .expect("the worker update saves");
+        });
+        started_rx.recv().expect("the worker is inside its update");
+        // The person chooses Stable meanwhile.
+        let person_root = root.clone();
+        let (attempting_tx, attempting_rx) = mpsc::channel::<()>();
+        let person = std::thread::spawn(move || {
+            let _ = attempting_tx.send(());
+            Prefs::update(&person_root, |prefs| {
+                prefs.channel = Channel::Stable;
+                prefs.channel_chosen = true;
+            })
+            .expect("the choice saves");
+        });
+        attempting_rx.recv().expect("the choice is being made");
+        release_tx.send(()).expect("release the worker");
+        worker.join().unwrap();
+        person.join().unwrap();
+        let prefs = Prefs::load(&root);
+        assert_eq!(prefs.checked_at, 1_700_000_200, "the check still landed");
+        assert_eq!(prefs.channel, Channel::Stable, "the choice survived it");
+        assert!(prefs.channel_chosen, "the marker survived it");
         let _ = std::fs::remove_dir_all(&root);
     }
 

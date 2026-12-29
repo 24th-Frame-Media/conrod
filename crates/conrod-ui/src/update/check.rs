@@ -4,6 +4,7 @@
 //! window through the event loop. Nothing here logs the endpoint's query string
 //! or the key: a check that fails says why, in the window, and nothing else.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use cargo_packager_updater::{Config, Update, WindowsConfig, WindowsUpdateInstallMode};
@@ -26,6 +27,16 @@ enum Outcome {
     /// The check did not reach an answer: offline, a bad manifest, a bad
     /// signature. The message is shown, never swallowed.
     Failed(String),
+}
+
+/// Bumped whenever a check starts and whenever the channel changes. A worker
+/// whose number no longer matches is stale: its answer belongs to the old
+/// channel and must never be shown or offered.
+static GENERATION: AtomicU64 = AtomicU64::new(0);
+
+/// The number the next check's answer must still carry to be shown.
+pub fn current_generation() -> u64 {
+    GENERATION.load(Ordering::SeqCst)
 }
 
 /// The update the last successful check found, kept here so an install has
@@ -53,14 +64,14 @@ pub fn is_newer(current: &str, remote: &str) -> bool {
     }
 }
 
-/// The updater configuration: both channels are endpoints of the same
-/// `updater` release; only the channel's own manifest is requested.
-pub fn config(channel: Channel) -> Config {
+/// The updater configuration for one manifest endpoint: both channels are
+/// endpoints of the same `updater` release, and only the channel's own
+/// manifest is requested.
+fn config_at(endpoint: &str) -> Config {
     Config {
-        endpoints: vec![channel
-            .endpoint()
+        endpoints: vec![endpoint
             .parse()
-            .expect("the shipped endpoint is a valid URL")],
+            .expect("the updater endpoint is a valid URL")],
         pubkey: PUBKEY.into(),
         // Passive: a progress bar, no questions. The installer itself is the
         // same NSIS one a download-and-run gets.
@@ -85,12 +96,19 @@ fn friendly(error: String) -> String {
 
 /// The blocking check, on the caller's thread. `Ok(None)` is up to date.
 pub fn find(channel: Channel) -> Result<Option<Update>, String> {
-    let found = cargo_packager_updater::check_update(current_version(), config(channel))
+    find_from(current_version(), channel.endpoint())
+}
+
+/// [`find`] against a given build and manifest endpoint. The signature check
+/// is the crate's, unchanged: it verifies the downloaded installer, and the
+/// manifest's signature travels with the update it announces.
+pub fn find_from(current: semver::Version, endpoint: &str) -> Result<Option<Update>, String> {
+    let found = cargo_packager_updater::check_update(current.clone(), config_at(endpoint))
         .map_err(|error| friendly(error.to_string()))?;
     // The crate compares versions too; keeping the rule here makes it testable
     // and visible: a manifest that names this build, or an older one, is not
-    // an update.
-    Ok(found.filter(|update| is_newer(env!("CARGO_PKG_VERSION"), &update.version)))
+    // an update. Never an older version, on either channel.
+    Ok(found.filter(|update| is_newer(&current.to_string(), &update.version)))
 }
 
 /// Take the update the last check found. The install path owns it from here.
@@ -122,21 +140,44 @@ pub fn remember(update: Update) {
     *pending().lock().unwrap_or_else(|e| e.into_inner()) = Some(update);
 }
 
+/// Throw away the update the last check found, so nothing can install it.
+pub fn discard_pending() {
+    *pending().lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+/// The channel changed: stale every check still running and throw away the
+/// update found for the old channel.
+pub fn invalidate_checks() {
+    GENERATION.fetch_add(1, Ordering::SeqCst);
+    discard_pending();
+}
+
 /// Check on a worker and report through [`crate::UpdateState`]. The launch
 /// check and "Check now" are the same call: the difference is that the launch
 /// one ran a moment ago, so its answer is quiet, and "Check now" is the
 /// person's own click.
 pub fn start(app: Weak<App>, channel: Channel) {
+    start_inner(app, channel, false);
+}
+
+/// [`start`] after the channel changed: a check for the old channel may
+/// still be running, and its answer is stale, so this one takes its place.
+pub fn start_fresh(app: Weak<App>, channel: Channel) {
+    start_inner(app, channel, true);
+}
+
+fn start_inner(app: Weak<App>, channel: Channel, fresh: bool) {
     if let Some(app) = app.upgrade() {
         let state = app.global::<crate::UpdateState>();
         // One check at a time: the launch check and a quick "Check now" can
-        // arrive together.
-        if state.get_checking() {
+        // arrive together. A fresh check replaces the running one instead.
+        if state.get_checking() && !fresh {
             return;
         }
         state.set_checking(true);
         state.set_error("".into());
     }
+    let generation = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
 
     let worker = app.clone();
     let spawned = std::thread::Builder::new()
@@ -152,15 +193,20 @@ pub fn start(app: Weak<App>, channel: Channel) {
                 Err(error) => Outcome::Failed(error),
             };
             // A check that reached an answer settles the daily rule; one that
-            // did not is retried at the next launch.
-            if !matches!(outcome, Outcome::Failed(_)) {
+            // did not is retried at the next launch. A stale check, replaced
+            // after a channel change, settles nothing and shows nothing. The
+            // saved prefs keep the channel as loaded: a check never writes a
+            // channel the person did not choose.
+            if generation == current_generation() && !matches!(outcome, Outcome::Failed(_)) {
                 let root = conrod_core::settings::data_root();
-                let mut prefs = Prefs::load(&root);
-                prefs.channel = channel;
-                prefs.checked_at = now();
-                let _ = prefs.save(&root);
+                let _ = Prefs::update(&root, |prefs| prefs.checked_at = now());
             }
             let _ = worker.upgrade_in_event_loop(move |app| {
+                if generation != current_generation() {
+                    // The channel changed while this check ran: the fresh
+                    // check owns the window now, checking flag included.
+                    return;
+                }
                 let state = app.global::<crate::UpdateState>();
                 state.set_checking(false);
                 match outcome {
@@ -190,7 +236,7 @@ pub fn start(app: Weak<App>, channel: Channel) {
                 }
             });
         });
-    if spawned.is_err() {
+    if spawned.is_err() && generation == current_generation() {
         if let Some(app) = app.upgrade() {
             let state = app.global::<crate::UpdateState>();
             state.set_checking(false);
@@ -282,7 +328,7 @@ mod tests {
 
     #[test]
     fn the_config_follows_the_channel() {
-        let stable = config(Channel::Stable);
+        let stable = config_at(Channel::Stable.endpoint());
         assert_eq!(stable.endpoints.len(), 1);
         assert_eq!(stable.endpoints[0].as_str(), Channel::Stable.endpoint());
         assert_eq!(stable.pubkey, PUBKEY);
@@ -290,8 +336,129 @@ mod tests {
             stable.windows.as_ref().and_then(|w| w.install_mode.clone()),
             Some(WindowsUpdateInstallMode::Passive)
         );
-        let beta = config(Channel::Beta);
+        let beta = config_at(Channel::Beta.endpoint());
         assert_eq!(beta.endpoints[0].as_str(), Channel::Beta.endpoint());
+    }
+
+    /// A manifest naming `version`, under every platform key the updater
+    /// looks up, served like the published one.
+    fn manifest(version: &str) -> String {
+        let platform = |key: &str| {
+            format!(
+                r#""{key}": {{"signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIGNhcmdvLXBhY2thZ2VyIHNlY3JldCBrZXkK", "url": "https://example.invalid/Conrod-{version}-setup.exe", "format": "nsis"}}"#
+            )
+        };
+        format!(
+            r#"{{"version": "{version}", "notes": "Local test notes.", "pub_date": "2026-12-08T00:00:00Z", "platforms": {{{}}}}}"#,
+            [
+                platform("windows-x86_64"),
+                platform("windows-x86_64-nsis"),
+                platform("linux-x86_64"),
+                platform("macos-x86_64"),
+            ]
+            .join(",")
+        )
+    }
+
+    /// Serve `body` as JSON on a loopback port until the process ends, and
+    /// hand back its URL: the real check runs against a local manifest.
+    fn serve(body: String) -> String {
+        use std::io::{Read, Write};
+        let listener =
+            std::net::TcpListener::bind("127.0.0.1:0").expect("a loopback manifest port");
+        let url = format!("http://{}/latest.json", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { continue };
+                let mut request = [0u8; 8192];
+                let _ = stream.read(&mut request);
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = stream.write_all(response.as_bytes());
+            }
+        });
+        url
+    }
+
+    fn version(text: &str) -> semver::Version {
+        semver::Version::parse(text).unwrap()
+    }
+
+    #[test]
+    fn the_channel_check_never_offers_an_older_version() {
+        // A beta that follows stable: 1.0.7 is not an update for it, and
+        // 2.0.0 is.
+        let stable_url = serve(manifest("1.0.7"));
+        assert!(
+            find_from(version("2.0.0-beta.3"), &stable_url)
+                .unwrap()
+                .is_none(),
+            "2.0.0-beta.3 following stable is up to date on 1.0.7"
+        );
+        let stable_url = serve(manifest("2.0.0"));
+        let offered = find_from(version("2.0.0-beta.3"), &stable_url)
+            .unwrap()
+            .expect("2.0.0 is offered to 2.0.0-beta.3 on stable");
+        assert_eq!(offered.version, "2.0.0");
+        // A beta that follows beta: beta.3 is offered to beta.2, beta.1 is not.
+        let beta_url = serve(manifest("2.0.0-beta.3"));
+        let offered = find_from(version("2.0.0-beta.2"), &beta_url)
+            .unwrap()
+            .expect("beta.3 is offered to beta.2 on beta");
+        assert_eq!(offered.version, "2.0.0-beta.3");
+        let beta_url = serve(manifest("2.0.0-beta.1"));
+        assert!(
+            find_from(version("2.0.0-beta.2"), &beta_url)
+                .unwrap()
+                .is_none(),
+            "an older beta is not an update"
+        );
+    }
+
+    #[test]
+    fn both_channel_followers_are_offered_the_release() {
+        use super::super::{default_channel_for, Channel};
+        // Every release lands in both manifests, so one served manifest
+        // stands for beta.json and latest.json alike.
+        let url = serve(manifest("2.0.0"));
+        // Never chose, still on the beta: the build defaults to beta and is
+        // offered the release.
+        assert_eq!(default_channel_for("2.0.0-beta.2"), Channel::Beta);
+        let offered = find_from(version("2.0.0-beta.2"), &url)
+            .unwrap()
+            .expect("the unchoosing beta is offered 2.0.0");
+        assert_eq!(offered.version, "2.0.0");
+        // Having taken it, the same person now runs 2.0.0 and the unchosen
+        // default has moved to stable with the build.
+        assert_eq!(default_channel_for("2.0.0"), Channel::Stable);
+        assert!(
+            find_from(version("2.0.0"), &url).unwrap().is_none(),
+            "on the release itself there is nothing newer to take"
+        );
+        // Chose beta: still on the beta channel at 2.0.0, so the next beta
+        // is offered.
+        let beta_url = serve(manifest("2.1.0-beta.1"));
+        let offered = find_from(version("2.0.0"), &beta_url)
+            .unwrap()
+            .expect("the beta-choosing release build is offered the next beta");
+        assert_eq!(offered.version, "2.1.0-beta.1");
+    }
+
+    #[test]
+    fn a_channel_change_throws_away_the_pending_update_and_stales_old_checks() {
+        let url = serve(manifest("2.0.0-beta.3"));
+        let update = find_from(version("2.0.0-beta.2"), &url)
+            .unwrap()
+            .expect("beta.3 is found first");
+        remember(update);
+        assert!(has_pending(), "the found update waits to install");
+        let stale = current_generation();
+        invalidate_checks();
+        assert!(!has_pending(), "the other channel's update is thrown away");
+        assert_ne!(current_generation(), stale, "old checks are stale");
     }
 
     #[test]

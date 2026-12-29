@@ -203,8 +203,51 @@ function App.albumForFolder(status, folderPath)
   return best
 end
 
--- A collection has no folder. Conrod names the album after what Lightroom
--- sent, so only an album with exactly that name is taken.
+-- A collection has no folder, so its album is found by where its photos
+-- are (footprint: see Catalog.footprint). Every folder goes to the album that
+-- holds it; the album with most of the photos wins. Only among albums that
+-- hold equally many does the name of the collection decide, and then the
+-- first one in the list. An album that holds none of the photos is never
+-- taken. The name alone is the last resort when no photo has a path.
+function App.albumForCollection(status, footprint, name)
+  if not footprint or footprint.total == 0 then
+    if footprint and footprint.missing > 0 then
+      return App.albumForLabel(status, name)
+    end
+    return nil
+  end
+  local score = {}
+  for _, folder in ipairs(footprint.folders) do
+    local album = App.albumForFolder(status, folder.path)
+    if album then
+      score[album] = (score[album] or 0) + folder.count
+    end
+  end
+  local best, top = nil, 0
+  for _, album in ipairs(status.albums) do
+    local held = score[album] or 0
+    if held > top then
+      best, top = album, held
+    elseif held == top and held > 0 and album.label == name and best.label ~= name then
+      best = album
+    end
+  end
+  return best
+end
+
+-- How many photos of the footprint this album does not hold: those in other
+-- folders, and those whose path could not be read.
+function App.notInAlbum(status, footprint, album)
+  local held = 0
+  for _, folder in ipairs(footprint.folders) do
+    if App.albumForFolder(status, folder.path) == album then
+      held = held + folder.count
+    end
+  end
+  return footprint.total - held + footprint.missing
+end
+
+-- An album with exactly this name. Only the last resort for a collection.
 function App.albumForLabel(status, label)
   if not label then
     return nil

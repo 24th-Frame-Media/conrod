@@ -29,7 +29,7 @@ pub const FORMAT: &str = "conrod.lightroom.bridge";
 pub const VERSION: i64 = 1;
 const TO_LIGHTROOM: &str = "to-lightroom";
 const TO_CONROD: &str = "to-conrod";
-const COLORS: [&str; 5] = ["red", "yellow", "green", "blue", "purple"];
+pub(crate) const COLORS: [&str; 5] = ["red", "yellow", "green", "blue", "purple"];
 /// Lightroom's catalog timestamps count seconds from 2001-01-01T00:00:00Z.
 const LR_EPOCH_OFFSET: f64 = 978_307_200.0;
 /// How far a fallback match's capture time may differ, in seconds.
@@ -285,7 +285,7 @@ fn offset_seconds(text: &str) -> Option<i64> {
 
 /// `2026-11-19T16:00:00Z` (and a numeric offset) as Unix seconds. Fractional
 /// seconds are ignored: this only ages a package.
-fn epoch_from_iso(text: &str) -> Option<f64> {
+pub(crate) fn epoch_from_iso(text: &str) -> Option<f64> {
     let text = text.trim();
     let (date, clock) = text.split_once('T').or_else(|| text.split_once(' '))?;
     let mut parts = date.split('-');
@@ -314,7 +314,7 @@ fn epoch_from_iso(text: &str) -> Option<f64> {
     )
 }
 
-fn modified_epoch(path: &Path) -> Option<f64> {
+pub(crate) fn modified_epoch(path: &Path) -> Option<f64> {
     fs::metadata(path)
         .ok()?
         .modified()
@@ -328,7 +328,7 @@ fn modified_epoch(path: &Path) -> Option<f64> {
 
 /// Case-insensitive, one separator, no trailing space: the plugin normalises
 /// exactly this way on Windows.
-fn normalize_path(path: &str) -> String {
+pub(crate) fn normalize_path(path: &str) -> String {
     let unified = path.trim().replace('/', "\\");
     let (prefix, rest) = match unified.strip_prefix("\\\\") {
         Some(rest) => ("\\\\", rest),
@@ -357,6 +357,8 @@ struct AlbumFrame {
     path: String,
     name: String,
     taken_at: Option<f64>,
+    /// When Lightroom's flags last landed on this frame, if they did.
+    catalog_at: Option<f64>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -399,7 +401,7 @@ fn match_frame(frames: &[AlbumFrame], path: &str, taken_at: Option<f64>) -> Fram
 fn album_frames(d: &Desktop, job: i64) -> Result<Vec<AlbumFrame>> {
     let rows = rows(
         &lock(&d.reader),
-        "SELECT id,path,taken_at FROM images WHERE job_id=? AND COALESCE(copy_of,0)=0",
+        "SELECT id,path,taken_at,catalog_at FROM images WHERE job_id=? AND COALESCE(copy_of,0)=0",
         [job],
     )?;
     Ok(rows
@@ -413,6 +415,7 @@ fn album_frames(d: &Desktop, job: i64) -> Result<Vec<AlbumFrame>> {
                 path,
                 name,
                 taken_at: row["taken_at"].as_f64(),
+                catalog_at: row["catalog_at"].as_f64(),
             })
         })
         .collect())
@@ -458,7 +461,10 @@ pub fn export(d: &Desktop, job: i64) -> Result<Value> {
         }
         let keeper = photo.verdict == Verdict::Keeper;
         let rejected = photo.verdict == Verdict::Rejected;
-        let stars = Some(photo.stars.unwrap_or(0));
+        // No stars is null, never 0: the plug-in refuses a rating of 0 and
+        // the refusal loses the photo's whole write block. Older packages
+        // that carry 0 are still read (see `valid_rating`).
+        let stars = photo.stars.filter(|stars| *stars > 0);
         let mut keywords = Vec::new();
         if keeper {
             keywords.push(format!("{prefix} keeper"));
@@ -639,7 +645,16 @@ fn apply_flag(
 }
 
 /// Applies one package to the album; returns how many photos it matched.
-fn apply_package(d: &Desktop, job: i64, envelope: &Envelope, counts: &mut Counts) -> Result<i64> {
+/// `fresh_after` is for marks that waited for their album: a frame whose
+/// Lightroom flags landed after the marks were made (a hand import since)
+/// is left alone -- waiting marks never overwrite newer ones.
+fn apply_package(
+    d: &Desktop,
+    job: i64,
+    envelope: &Envelope,
+    counts: &mut Counts,
+    fresh_after: Option<f64>,
+) -> Result<i64> {
     let before = counts.matched;
     let frames = album_frames(d, job)?;
     let db = lock(&d.db);
@@ -663,15 +678,24 @@ fn apply_package(d: &Desktop, job: i64, envelope: &Envelope, counts: &mut Counts
         }
         match match_frame(&frames, &photo.path, None) {
             FrameMatch::One(image) => {
-                apply_flag(
-                    &tx,
-                    image,
-                    photo.rating,
-                    photo.pick,
-                    photo.label.as_deref(),
-                    at,
-                )?;
-                counts.matched += 1;
+                let newer_hand_mark = fresh_after.is_some_and(|since| {
+                    frames
+                        .iter()
+                        .find(|frame| frame.id == image)
+                        .and_then(|frame| frame.catalog_at)
+                        .is_some_and(|landed| landed > since)
+                });
+                if !newer_hand_mark {
+                    apply_flag(
+                        &tx,
+                        image,
+                        photo.rating,
+                        photo.pick,
+                        photo.label.as_deref(),
+                        at,
+                    )?;
+                    counts.matched += 1;
+                }
             }
             // A duplicate path inside the album is as unusable as no match:
             // applying to either copy would be a guess.
@@ -680,6 +704,31 @@ fn apply_package(d: &Desktop, job: i64, envelope: &Envelope, counts: &mut Counts
     }
     tx.commit().map_err(err)?;
     Ok(counts.matched - before)
+}
+
+/// Apply marks that arrived with a Lightroom import request, through the
+/// same code a flag package uses: `catalog_*` second opinions, matched by
+/// path, changing nothing else. `made_at` is when the marks were made in
+/// Lightroom; a frame marked by hand since then keeps its newer mark.
+/// Returns how many photos the marks matched.
+pub fn apply_marks(d: &Desktop, job: i64, photos: &[Value], made_at: Option<f64>) -> Result<i64> {
+    let envelope = Envelope {
+        format: FORMAT.into(),
+        version: VERSION,
+        direction: TO_CONROD.into(),
+        album: Album {
+            job_id: Some(job),
+            label: None,
+            root: None,
+        },
+        created_at: None,
+        producer: None,
+        collection: None,
+        overwrite: None,
+        photos: photos.to_vec(),
+    };
+    let mut counts = Counts::default();
+    apply_package(d, job, &envelope, &mut counts, made_at)
 }
 
 fn import_packages(d: &Desktop, job: i64, counts: &mut Counts) -> Result<()> {
@@ -705,13 +754,24 @@ fn import_packages(d: &Desktop, job: i64, counts: &mut Counts) -> Result<()> {
     // sequence and a test (or a support log) reads the same way.
     packages.sort();
     for path in packages {
+        // A version-2 request (`lightroom_requests` consumes those) is not a
+        // flag package: leave it in `in\` for the window, never failed here.
+        let waiting_request = fs::read_to_string(&path)
+            .ok()
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+            .is_some_and(|value| crate::lightroom_requests::is_request_value(&value));
+        if waiting_request {
+            continue;
+        }
         let stem = path
             .file_stem()
             .and_then(|s| s.to_str())
             .unwrap_or("package")
             .to_string();
         let unmatched_before = counts.unmatched;
-        match read_package(&path).and_then(|envelope| apply_package(d, job, &envelope, counts)) {
+        match read_package(&path)
+            .and_then(|envelope| apply_package(d, job, &envelope, counts, None))
+        {
             // Nothing in it belongs to this album: it is another shoot's
             // package, so it stays in `in\` for that album's import instead
             // of being consumed here.
@@ -1162,12 +1222,12 @@ pub fn install(modules: Option<&Path>, source: Option<&Path>) -> Result<Value> {
     let source = match source.map(Path::to_path_buf).or_else(plugin_source) {
         Some(path) => path,
         None => {
-            return Err("the Conrod Bridge plug-in is not bundled with this build".into());
+            return Err("The Lightroom plug-in is missing from this build".into());
         }
     };
     if !source.is_dir() {
         return Err(format!(
-            "the Conrod Bridge plug-in is missing from this build ({})",
+            "The Lightroom plug-in is missing from this build ({})",
             source.display()
         ));
     }
@@ -1247,6 +1307,7 @@ mod tests {
             path: normalize_path(path),
             name: file_name(path),
             taken_at,
+            catalog_at: None,
         }
     }
 
@@ -1904,7 +1965,37 @@ mod tests {
         );
         let target = modules.join(PLUGIN_FOLDER);
         assert!(target.join("Info.lua").is_file());
-        assert!(target.join("ConrodBridge.lua").is_file());
+        // Every file of the bundled plug-in is installed, byte for byte: the
+        // plug-in is several files loaded by its Loader.lua now, and a file
+        // the copy missed would only fail inside Lightroom.
+        fn files_under(dir: &Path, base: &Path, out: &mut Vec<PathBuf>) {
+            for entry in fs::read_dir(dir).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    files_under(&path, base, out);
+                } else {
+                    out.push(path.strip_prefix(base).unwrap().to_path_buf());
+                }
+            }
+        }
+        let mut want = Vec::new();
+        files_under(&source, &source, &mut want);
+        want.sort();
+        let mut got: Vec<PathBuf> = want
+            .iter()
+            .filter(|rel| rel.to_string_lossy() != VERSION_MARKER && target.join(rel).is_file())
+            .cloned()
+            .collect();
+        got.sort();
+        assert_eq!(got, want, "every bundled file is installed");
+        for rel in &want {
+            assert_eq!(
+                fs::read(target.join(rel)).unwrap(),
+                fs::read(source.join(rel)).unwrap(),
+                "{} installed byte for byte",
+                rel.display()
+            );
+        }
         assert_eq!(
             fs::read_to_string(target.join(VERSION_MARKER))
                 .unwrap()
@@ -1933,6 +2024,29 @@ mod tests {
         assert_eq!(
             status(lib.d(), Some(&modules), Some(&source)).unwrap()["needsUpdate"],
             false
+        );
+
+        // Updating an installed older plug-in removes its left-behind files:
+        // the old one-file plug-in and its menu scripts must not survive
+        // beside the new Loader.lua files, and nothing outside our own
+        // folder is touched.
+        fs::write(target.join("ConrodBridge.lua"), b"-- old").unwrap();
+        fs::write(target.join("MenuSendFlags.lua"), b"-- old").unwrap();
+        fs::write(target.join(VERSION_MARKER), b"0.0.1\n").unwrap();
+        let updated = install(Some(&modules), Some(&source)).unwrap();
+        assert_eq!(updated["updated"], true);
+        assert!(
+            !target.join("ConrodBridge.lua").exists(),
+            "the old plug-in file is gone"
+        );
+        assert!(
+            !target.join("MenuSendFlags.lua").exists(),
+            "the old menu scripts are gone"
+        );
+        assert!(target.join("Loader.lua").is_file(), "the new files are in");
+        assert!(
+            other.join("Info.lua").is_file(),
+            "the update touched only our folder"
         );
 
         let removed = remove(Some(&modules)).unwrap();

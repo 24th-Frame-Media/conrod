@@ -37,6 +37,15 @@ use crate::images::mock::Library;
 /// crate: screen controllers read them from these constants, and
 /// `testing.rs`'s banned-literals test fails the build if one appears in
 /// UI or controller code.
+/// What the `imported` demo of the Presets window brings in: a name that
+/// clashes with one in the library, a photo's own edits, a new preset, and
+/// one that is already there.
+pub const FIXTURE_PRESET_IMPORT: [&str; 4] = [
+    "/mock/in/Pit Lane Punch.xmp",
+    "/mock/in/IMG_4021.xmp",
+    "/mock/in/Fresh Look.gcp",
+    "/mock/in/same/Night Neon.dtstyle",
+];
 pub const FIXTURE_ALBUM_CHALLENGE: &str = "Challenge Bathurst";
 pub const FIXTURE_ALBUM_HILLCLIMB: &str = "Hillclimb Sprint Day";
 pub const FIXTURE_ALBUM_ISLAND: &str = "Island Classic";
@@ -187,6 +196,11 @@ struct Db {
     identify_skipped: bool,
     /// The exports of this run, as the finished tasks they left.
     exports: Vec<Value>,
+    /// The presets this run imported into Conrod's own library, as
+    /// `presets_list` rows (the two it starts with included).
+    library_presets: Vec<Value>,
+    /// The preset an album was last given: its id, name and program.
+    remembered_preset: Option<(String, String, String)>,
 }
 
 /// `mockSizes`'s per-model facts, in whole bytes: the engine sends counts, not
@@ -482,6 +496,12 @@ fn make_db(frames: usize, images: &Library, os: &str) -> Db {
         identify_vram: None,
         identify_skipped: false,
         exports: Vec::new(),
+        library_presets: mock_library_seed(),
+        remembered_preset: Some((
+            "xmp:mock-track-warm".to_string(),
+            "Track Warm".to_string(),
+            "lightroom".to_string(),
+        )),
     }
 }
 
@@ -2413,6 +2433,12 @@ impl EngineApi for Mock {
                     "percent": (matched as f64 / compared.max(1) as f64 * 100.0).round() as i64,
                 })
             }
+            // No requests wait in the mock's invented bridge; a demo run of
+            // "Cull in Conrod" finds the sheet as it stands.
+            "lightroom_requests" => json!({ "requests": [], "ready": [] }),
+            "lightroom_requests_ack" => {
+                json!({ "acked": a["files"].as_array().map(Vec::len).unwrap_or(0) })
+            }
             "programs" => json!({
                 "lightroom": {
                     "found": false,
@@ -2424,71 +2450,89 @@ impl EngineApi for Mock {
                 },
             }),
             "open_in_greycard" => json!({ "ok": true }),
-            "greycard_presets" => {
-                let mut presets = mock_greycard_presets();
-                let remembered_name = inner.db.settings["greycard_preset"]
-                    .as_str()
-                    .unwrap_or("")
-                    .to_string();
-                let remembered_path = inner.db.settings["greycard_preset_path"]
-                    .as_str()
-                    .unwrap_or("")
-                    .to_string();
-                let has_remembered = !remembered_name.is_empty() || !remembered_path.is_empty();
-                if has_remembered {
-                    let mut matched = false;
-                    for preset in &mut presets {
-                        if preset["name"] == json!(remembered_name)
-                            || preset["path"] == json!(remembered_path)
-                        {
-                            preset["remembered"] = json!(true);
-                            matched = true;
-                        }
+            "presets_list" => {
+                let job = a.get("jobId").and_then(Value::as_i64);
+                let mut presets = mock_catalogue(&inner.db.library_presets);
+                let mut remembered = Value::Null;
+                if let (Some(_), Some((id, name, program))) = (job, &inner.db.remembered_preset) {
+                    match presets.iter_mut().find(|p| p["id"] == json!(id)) {
+                        Some(row) => row["remembered"] = json!(true),
+                        None => presets.push(json!({
+                            "id": id, "name": name, "group": "", "format": "xmp",
+                            "origin": "library", "path": "", "detail": "",
+                            "programs": ["lightroom", "greycard"], "removable": false,
+                            "remembered": true, "available": false,
+                        })),
                     }
-                    if !matched {
-                        presets.push(json!({
-                            "name": if remembered_name.is_empty() {
-                                remembered_path.rsplit('/').next().unwrap_or_default()
-                            } else {
-                                remembered_name.as_str()
-                            },
-                            "path": remembered_path,
-                            "sections": null,
-                            "remembered": true,
-                            "available": false,
-                        }));
-                    }
+                    mock_sort_presets(&mut presets);
+                    remembered = json!({ "id": id, "name": name, "program": program });
                 }
-                let picked = inner
-                    .db
-                    .frames
-                    .iter()
-                    .filter(|f| get_i64(f, "picked") == 1 && get_i64(f, "rejected") == 0)
-                    .count();
-                let keepers = mock_keeper_ids(&inner.db.frames, &inner.db.dets).len();
+                let (picked, keepers) = match job {
+                    Some(_) => (
+                        inner
+                            .db
+                            .frames
+                            .iter()
+                            .filter(|f| get_i64(f, "picked") == 1 && get_i64(f, "rejected") == 0)
+                            .count(),
+                        mock_keeper_ids(&inner.db.frames, &inner.db.dets).len(),
+                    ),
+                    None => (0, 0),
+                };
                 json!({
-                    "store": "/mock/greycard/presets",
                     "presets": presets,
-                    "remembered": has_remembered.then(|| json!({
-                        "name": remembered_name,
-                        "path": remembered_path,
-                    })),
+                    "programs": mock_programs(),
+                    "remembered": remembered,
+                    "problems": [],
                     "pickedCount": picked,
                     "keeperCount": keepers,
                 })
             }
-            "greycard_apply_preset" => {
-                let job = get_i64(&a, "jobId").max(1);
-                let wanted = a["preset"].as_str().unwrap_or("").trim();
-                let presets = mock_greycard_presets();
-                let Some(preset) = presets
+            "presets_import" => {
+                let replace = a["replace"] == json!(true);
+                let paths: Vec<String> = a["paths"]
+                    .as_array()
+                    .map(|paths| {
+                        paths
+                            .iter()
+                            .filter_map(|path| path.as_str().map(str::to_string))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                mock_import(&mut inner.db.library_presets, &paths, replace)
+            }
+            "presets_remove" => {
+                let id = a["id"].as_str().unwrap_or("").to_string();
+                match inner
+                    .db
+                    .library_presets
                     .iter()
-                    .find(|p| p["name"] == json!(wanted) || p["path"] == json!(wanted))
-                else {
-                    anyhow::bail!("No preset called {wanted} in /mock/greycard/presets");
-                };
-                let preset_name = preset["name"].as_str().unwrap_or_default().to_string();
-                let preset_path = preset["path"].as_str().unwrap_or_default().to_string();
+                    .position(|p| p["id"] == json!(id))
+                {
+                    Some(at) => {
+                        let row = inner.db.library_presets.remove(at);
+                        json!({ "id": id, "removed": true, "path": row["path"] })
+                    }
+                    None => match mock_catalogue(&[]).iter().find(|p| p["id"] == json!(id)) {
+                        Some(row) => {
+                            let origin = row["origin"].as_str().unwrap_or_default();
+                            let program = mock_programs()
+                                .as_array()
+                                .and_then(|all| all.iter().find(|p| p["id"] == json!(origin)))
+                                .and_then(|p| p["name"].as_str().map(str::to_string))
+                                .unwrap_or_else(|| origin.to_string());
+                            anyhow::bail!(
+                                "This preset is in {program}'s own folder and cannot be removed here"
+                            )
+                        }
+                        None => anyhow::bail!(
+                            "This preset is no longer there. Close this window and open it again"
+                        ),
+                    },
+                }
+            }
+            "preset_apply" => {
+                let job = get_i64(&a, "jobId").max(1);
                 let scope_word = a["scope"]
                     .as_str()
                     .unwrap_or("")
@@ -2508,54 +2552,54 @@ impl EngineApi for Mock {
                         .collect(),
                     "selected" | "selection" => selected.clone(),
                     "single" | "photo" | "image" => {
-                        let id = a["imageId"].as_i64().or_else(|| selected.first().copied());
-                        match id {
+                        match a["imageId"].as_i64().or_else(|| selected.first().copied()) {
                             Some(id) => vec![id],
-                            None => anyhow::bail!("A single-photo preset needs a photo"),
+                            None => anyhow::bail!("Select a photo first"),
                         }
                     }
-                    // "keepers" and every spelling of all suggested keepers;
-                    // no scope follows an id when one is given, else keepers.
-                    "" if a["imageId"].as_i64().is_some() => {
-                        vec![a["imageId"].as_i64().unwrap()]
-                    }
-                    "" if !selected.is_empty() => selected.clone(),
-                    "keepers" | "keeper" | "all" | "all_keepers" | "suggested"
-                    | "suggested_keepers" | "" => mock_keeper_ids(&inner.db.frames, &inner.db.dets),
+                    "keepers" | "keeper" | "" => mock_keeper_ids(&inner.db.frames, &inner.db.dets),
                     other => anyhow::bail!(
                         "Unknown preset scope {other:?}; use keepers, picked or selected"
                     ),
                 };
-                if ids.is_empty() {
-                    anyhow::bail!("No photos are selected to apply a preset to");
-                }
                 let known: std::collections::HashSet<i64> =
                     inner.db.frames.iter().map(|f| get_i64(f, "id")).collect();
                 let total = ids.iter().filter(|id| known.contains(id)).count();
-                if total == 0 {
-                    anyhow::bail!("No photos are selected to apply a preset to");
-                }
-                if a["remember"] == json!(true) {
-                    if let Some(settings) = inner.db.settings.as_object_mut() {
-                        settings.insert("greycard_preset".into(), json!(preset_name.clone()));
-                        settings.insert("greycard_preset_path".into(), json!(preset_path.clone()));
+                let preset_id = a["presetId"].as_str().unwrap_or("").to_string();
+                let program_id = a["program"].as_str().unwrap_or("").to_string();
+                // Like the engine, the command answers at once with a task;
+                // the counts live only in that task's words.
+                let scope_for_words = scope_word.clone();
+                let skipped = if a["includeEdited"] == json!(true) {
+                    0
+                } else {
+                    total / 6
+                };
+                let outcome = mock_apply_words(
+                    &inner.db.library_presets,
+                    &preset_id,
+                    &program_id,
+                    (total, skipped),
+                    &scope_for_words,
+                );
+                let id = 100 + inner.db.exports.len();
+                let label = format!("Applying preset · album {job}");
+                match outcome {
+                    Ok((name, detail)) => {
+                        if a["remember"] == json!(true) {
+                            inner.db.remembered_preset = Some((preset_id, name, program_id));
+                        }
+                        inner.db.exports.push(json!({
+                            "id": id, "label": label, "detail": detail, "state": "done",
+                            "done": total, "total": total, "eta": null, "error": null,
+                        }));
                     }
+                    Err(error) => inner.db.exports.push(json!({
+                        "id": id, "label": label, "detail": "", "state": "failed",
+                        "done": 0, "total": total, "eta": null, "error": error,
+                    })),
                 }
-                // The mock applies at once; the engine finishes in a task
-                // whose detail/error carry these counts.
-                json!({
-                    "operation": format!("Applying preset:{job}"),
-                    "task": 900 + job,
-                    "preset": preset_name,
-                    "presetPath": preset_path,
-                    "scope": if scope_word.is_empty() { "keepers" } else { &scope_word },
-                    "total": total,
-                    "applied": total,
-                    "unchanged": 0,
-                    "skipped": 0,
-                    "failed": 0,
-                    "failures": [],
-                })
+                json!({ "operation": format!("Applying preset:{job}"), "task": id })
             }
             // The mock copies nothing: it reports the picks it was handed.
             // The engine finishes in a task whose detail carries these
@@ -3311,25 +3355,313 @@ fn scan_status(db: &Db, ingest: Option<&Ingest>, a: &Value) -> Value {
     })
 }
 
-/// The mock Greycard store: two presets, one with a name longer than the
-/// CLI's name column, as the real store's rows can be.
-fn mock_greycard_presets() -> Vec<Value> {
+/// What the mock lists for the three photo programs. darktable is not
+/// ready, as it is on a computer that cannot apply with it yet.
+fn mock_programs() -> Value {
+    json!([
+        { "id": "lightroom", "name": "Lightroom Classic", "ready": true, "note": "" },
+        { "id": "greycard", "name": "Greycard", "ready": true, "note": "" },
+        {
+            "id": "darktable", "name": "darktable", "ready": false,
+            "note": "darktable was not found on this computer",
+        },
+    ])
+}
+
+fn mock_slug(name: &str) -> String {
+    let mut slug = String::new();
+    for c in name.chars() {
+        if c.is_ascii_alphanumeric() {
+            slug.push(c.to_ascii_lowercase());
+        } else if !slug.ends_with('-') {
+            slug.push('-');
+        }
+    }
+    slug.trim_matches('-').to_string()
+}
+
+/// The programs that can apply a format, as `presets_list` says.
+fn mock_programs_for(format: &str) -> Value {
+    match format {
+        "gcp" => json!(["greycard"]),
+        "dtstyle" => json!(["darktable"]),
+        _ => json!(["lightroom", "greycard"]),
+    }
+}
+
+fn mock_preset(
+    id: &str,
+    name: &str,
+    group: &str,
+    format: &str,
+    origin: &str,
+    detail: &str,
+    removable: bool,
+) -> Value {
+    json!({
+        "id": id, "name": name, "group": group, "format": format, "origin": origin,
+        "path": format!("/mock/{origin}/{}.{format}", mock_slug(name)),
+        "detail": detail, "programs": mock_programs_for(format),
+        "removable": removable, "remembered": false, "available": true,
+    })
+}
+
+/// The presets in Conrod's own library when the mock starts.
+fn mock_library_seed() -> Vec<Value> {
     vec![
-        json!({
-            "name": "Warm Negative",
-            "path": "/mock/greycard/presets/warm-negative.gcp",
-            "sections": "Light, Color, Curves",
-            "remembered": false,
-            "available": true,
-        }),
-        json!({
-            "name": "Muted Slide Long Name Preset",
-            "path": "/mock/greycard/presets/muted-slide-long-name-preset.gcp",
-            "sections": "Light, Color, Grain",
-            "remembered": false,
-            "available": true,
-        }),
+        mock_preset(
+            "lrtemplate:lib-pit-lane-punch",
+            "Pit Lane Punch",
+            "Racing",
+            "lrtemplate",
+            "library",
+            "Light, Color, Detail",
+            true,
+        ),
+        mock_preset(
+            "dtstyle:lib-night-neon",
+            "Night Neon",
+            "Night",
+            "dtstyle",
+            "library",
+            "Color",
+            true,
+        ),
     ]
+}
+
+fn mock_sort_presets(presets: &mut [Value]) {
+    let key = |p: &Value, field: &str| p[field].as_str().unwrap_or_default().to_lowercase();
+    presets.sort_by(|a, b| {
+        key(a, "group")
+            .cmp(&key(b, "group"))
+            .then_with(|| key(a, "name").cmp(&key(b, "name")))
+            .then_with(|| key(a, "id").cmp(&key(b, "id")))
+    });
+}
+
+/// The whole catalogue the mock lists: each program's own presets in a mix
+/// of formats, 120 more Lightroom ones in six groups (a long list to scroll
+/// and search), and what was imported into the library.
+fn mock_catalogue(library: &[Value]) -> Vec<Value> {
+    const GROUPS: [&str; 6] = [
+        "Racing",
+        "Portraits",
+        "Landscape",
+        "Street",
+        "Night",
+        "Film",
+    ];
+    const ADJECTIVES: [&str; 10] = [
+        "Bold", "Soft", "Warm", "Cool", "Faded", "Crisp", "Moody", "Clean", "Vivid", "Dusty",
+    ];
+    const NOUNS: [&str; 12] = [
+        "Apex", "Chicane", "Podium", "Paddock", "Sunset", "Harbour", "Alley", "Studio", "Meadow",
+        "Neon", "Grain", "Ridge",
+    ];
+    const DETAILS: [&str; 4] = [
+        "Light, Color",
+        "Light, Detail",
+        "Color, Curves",
+        "Light, Grain",
+    ];
+    let mut rows = vec![
+        mock_preset(
+            "xmp:mock-track-warm",
+            "Track Warm",
+            "Racing",
+            "xmp",
+            "lightroom",
+            "Light, Detail",
+            false,
+        ),
+        mock_preset(
+            "gcp:mock-warm-negative",
+            "Warm Negative",
+            "Film",
+            "gcp",
+            "greycard",
+            "Light, Color, Curves",
+            false,
+        ),
+        mock_preset(
+            "gcp:mock-muted-slide",
+            "Muted Slide Long Name Preset",
+            "Film",
+            "gcp",
+            "greycard",
+            "Light, Color, Grain",
+            false,
+        ),
+        mock_preset(
+            "dtstyle:mock-autumn-colours",
+            "Autumn Colours",
+            "Landscape",
+            "dtstyle",
+            "darktable",
+            "Color",
+            false,
+        ),
+    ];
+    for (g, group) in GROUPS.iter().enumerate() {
+        for k in 0..20 {
+            let name = format!(
+                "{} {}",
+                ADJECTIVES[(g * 7 + k) % ADJECTIVES.len()],
+                NOUNS[(g * 5 + k * 3) % NOUNS.len()]
+            );
+            rows.push(mock_preset(
+                &format!("xmp:mock-{g}-{k}"),
+                &name,
+                group,
+                "xmp",
+                "lightroom",
+                DETAILS[k % DETAILS.len()],
+                false,
+            ));
+        }
+    }
+    rows.extend(library.iter().cloned());
+    mock_sort_presets(&mut rows);
+    rows
+}
+
+/// `presets_import` on the mock library. A folder (a name with no dot) brings
+/// in three presets named after it; a file named like a library preset is a
+/// conflict (or unchanged, under a `same` folder; written over when
+/// `replace`); `IMG_` files are photo sidecars; other extensions are refused.
+fn mock_import(library: &mut Vec<Value>, paths: &[String], replace: bool) -> Value {
+    let (mut imported, mut unchanged) = (Vec::new(), Vec::new());
+    let (mut conflicts, mut refused) = (Vec::new(), Vec::new());
+    let brief = |row: &Value| json!({ "id": row["id"], "name": row["name"], "path": row["path"] });
+    for path in paths {
+        let norm = path.replace('\\', "/");
+        let file = norm.rsplit('/').next().unwrap_or("").to_string();
+        let (stem, ext) = match file.rsplit_once('.') {
+            Some((stem, ext)) => (stem.to_string(), ext.to_ascii_lowercase()),
+            None => (file.clone(), String::new()),
+        };
+        let mut names: Vec<(String, String)> = Vec::new();
+        if ext.is_empty() {
+            for n in 1..=3 {
+                names.push((format!("{stem} {n}"), "xmp".to_string()));
+            }
+        } else if !["xmp", "lrtemplate", "gcp", "dtstyle"].contains(&ext.as_str()) {
+            refused
+                .push(json!({ "path": path, "reason": "Conrod does not know this kind of file" }));
+            continue;
+        } else if stem.starts_with("IMG_") {
+            refused.push(json!({
+                "path": path,
+                "reason": "This file holds the edits of one photo. It is not a preset",
+            }));
+            continue;
+        } else {
+            names.push((stem.clone(), ext));
+        }
+        let group = if file.contains('.') {
+            ""
+        } else {
+            stem.as_str()
+        };
+        for (name, format) in names {
+            let existing = library.iter().position(|p| p["name"] == json!(name));
+            match existing {
+                Some(at) if ext_is_folder(&file) || norm.contains("/same/") => {
+                    unchanged.push(brief(&library[at]));
+                }
+                Some(_) if !replace => {
+                    conflicts.push(json!({ "name": name, "path": path }));
+                }
+                Some(at) => imported.push(brief(&library[at])),
+                None => {
+                    let row = mock_preset(
+                        &format!("{format}:lib-{}", mock_slug(&name)),
+                        &name,
+                        group,
+                        &format,
+                        "library",
+                        "Light, Color",
+                        true,
+                    );
+                    imported.push(brief(&row));
+                    library.push(row);
+                }
+            }
+        }
+    }
+    json!({
+        "imported": imported, "unchanged": unchanged,
+        "conflicts": conflicts, "refused": refused,
+    })
+}
+
+fn ext_is_folder(file: &str) -> bool {
+    !file.contains('.')
+}
+
+/// The words the engine's task ends with for one apply, or why it failed.
+/// Lightroom's say the preset is ready for photos there, never that it was
+/// applied. `photos` is how many the scope holds and how many of those were
+/// left alone because they already have an edit.
+fn mock_apply_words(
+    library: &[Value],
+    preset_id: &str,
+    program_id: &str,
+    photos: (usize, usize),
+    scope: &str,
+) -> Result<(String, String), String> {
+    let (total, skipped) = photos;
+    let catalogue = mock_catalogue(library);
+    let Some(preset) = catalogue.iter().find(|p| p["id"] == json!(preset_id)) else {
+        return Err(
+            "This preset is no longer there. Close this window and open it again".to_string(),
+        );
+    };
+    let name = preset["name"].as_str().unwrap_or_default().to_string();
+    let programs = mock_programs();
+    let Some(program) = programs
+        .as_array()
+        .and_then(|all| all.iter().find(|p| p["id"] == json!(program_id)))
+    else {
+        return Err(format!("Unknown photo program {program_id:?}"));
+    };
+    let program_name = program["name"].as_str().unwrap_or_default();
+    if !preset["programs"]
+        .as_array()
+        .is_some_and(|all| all.iter().any(|p| p == &json!(program_id)))
+    {
+        return Err(format!("{program_name} cannot use this preset"));
+    }
+    if program["ready"] != json!(true) {
+        return Err(program["note"].as_str().unwrap_or_default().to_string());
+    }
+    if total == 0 {
+        return Err(match scope {
+            "picked" | "hand_picked" => "No photos are picked in this album yet",
+            "selected" | "selection" => "No photos are selected",
+            _ => "This album has no suggested keepers yet",
+        }
+        .to_string());
+    }
+    let photos_word = |n: usize| if n == 1 { "photo" } else { "photos" };
+    let reached = total - skipped;
+    let mut parts = vec![if program_id == "lightroom" {
+        format!(
+            "“{name}” is ready for {reached} {} in Lightroom Classic",
+            photos_word(reached)
+        )
+    } else {
+        format!("“{name}” was applied to {reached} {}", photos_word(reached))
+    }];
+    if skipped == 1 {
+        parts.push("1 was left alone because it already has an edit".to_string());
+    } else if skipped > 1 {
+        parts.push(format!(
+            "{skipped} were left alone because they already have an edit"
+        ));
+    }
+    Ok((name, format!("{}.", parts.join(". "))))
 }
 
 /// The mock album's effective keepers, by the engine's rule: a hand pick, or
@@ -3538,61 +3870,208 @@ mod tests {
     }
 
     #[test]
-    fn greycard_presets_and_apply_remember_the_choice_on_the_mock() {
-        let listed = call("greycard_presets", json!({ "jobId": 1 }));
-        let names: Vec<&str> = listed["presets"]
+    fn presets_list_is_the_contract_shape_with_a_mix_of_formats() {
+        let listed = call("presets_list", json!({ "jobId": 1 }));
+        let presets = listed["presets"].as_array().unwrap();
+        assert!(presets.len() > 100, "a long list: {}", presets.len());
+        let formats: std::collections::BTreeSet<&str> = presets
+            .iter()
+            .filter_map(|p| p["format"].as_str())
+            .collect();
+        for format in ["xmp", "lrtemplate", "gcp", "dtstyle"] {
+            assert!(formats.contains(format), "{formats:?}");
+        }
+        let programs = listed["programs"].as_array().unwrap();
+        let ready: Vec<(&str, bool)> = programs
+            .iter()
+            .map(|p| (p["id"].as_str().unwrap(), p["ready"].as_bool().unwrap()))
+            .collect();
+        assert_eq!(
+            ready,
+            [
+                ("lightroom", true),
+                ("greycard", true),
+                ("darktable", false)
+            ]
+        );
+        assert!(!programs[2]["note"].as_str().unwrap().is_empty());
+        assert_eq!(listed["remembered"]["name"], json!("Track Warm"));
+        assert_eq!(listed["remembered"]["program"], json!("lightroom"));
+        assert_eq!(
+            presets
+                .iter()
+                .filter(|p| p["remembered"] == json!(true))
+                .count(),
+            1
+        );
+        assert!(listed["keeperCount"].as_i64().is_some_and(|n| n > 0));
+        // No album: no remembered preset and no counts.
+        let none = call("presets_list", json!({}));
+        assert_eq!(none["remembered"], Value::Null);
+        assert_eq!(none["keeperCount"], json!(0));
+        assert_eq!(none["pickedCount"], json!(0));
+        // Grouped: sorted by group.
+        let groups: Vec<String> = presets
+            .iter()
+            .map(|p| p["group"].as_str().unwrap().to_lowercase())
+            .collect();
+        let mut sorted = groups.clone();
+        sorted.sort();
+        assert_eq!(groups, sorted);
+    }
+
+    #[test]
+    fn importing_on_the_mock_reports_a_conflict_a_refusal_and_replaces_only_on_ask() {
+        let mock = Mock::new(Some(8), "review");
+        let paths = vec![
+            "/mock/in/Pit Lane Punch.xmp".to_string(),
+            "/mock/in/IMG_4021.xmp".to_string(),
+            "/mock/in/Fresh Look.gcp".to_string(),
+            "/mock/in/same/Night Neon.dtstyle".to_string(),
+        ];
+        let report = mock
+            .call(
+                "presets_import",
+                json!({ "paths": paths, "replace": false }),
+            )
+            .unwrap();
+        assert_eq!(report["imported"].as_array().unwrap().len(), 1);
+        assert_eq!(report["unchanged"].as_array().unwrap().len(), 1);
+        assert_eq!(report["conflicts"].as_array().unwrap().len(), 1);
+        assert_eq!(report["conflicts"][0]["name"], json!("Pit Lane Punch"));
+        assert_eq!(report["refused"].as_array().unwrap().len(), 1);
+        assert!(report["refused"][0]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("edits of one photo"));
+        let again = mock
+            .call(
+                "presets_import",
+                json!({ "paths": ["/mock/in/Pit Lane Punch.xmp"], "replace": true }),
+            )
+            .unwrap();
+        assert_eq!(again["imported"].as_array().unwrap().len(), 1);
+        assert!(again["conflicts"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn removing_on_the_mock_takes_only_library_presets() {
+        let mock = Mock::new(Some(8), "review");
+        let removed = mock
+            .call("presets_remove", json!({ "id": "dtstyle:lib-night-neon" }))
+            .unwrap();
+        assert_eq!(removed["removed"], json!(true));
+        let refused = mock
+            .call("presets_remove", json!({ "id": "xmp:mock-track-warm" }))
+            .unwrap_err()
+            .to_string();
+        assert!(refused.contains("own folder"), "{refused}");
+        let gone = mock
+            .call("presets_remove", json!({ "id": "xmp:nope" }))
+            .unwrap_err()
+            .to_string();
+        assert_eq!(
+            gone,
+            "This preset is no longer there. Close this window and open it again"
+        );
+    }
+
+    #[test]
+    fn mock_result_words_are_the_engines_final_words() {
+        let words = |program: &str, photos: (usize, usize), scope: &str| {
+            mock_apply_words(
+                &mock_library_seed(),
+                "xmp:mock-track-warm",
+                program,
+                photos,
+                scope,
+            )
+        };
+        assert_eq!(
+            words("lightroom", (14, 2), "keepers").unwrap().1,
+            "“Track Warm” is ready for 12 photos in Lightroom Classic. 2 were left alone because they already have an edit."
+        );
+        assert_eq!(
+            words("greycard", (2, 1), "keepers").unwrap().1,
+            "“Track Warm” was applied to 1 photo. 1 was left alone because it already has an edit."
+        );
+        assert_eq!(
+            words("greycard", (3, 0), "keepers").unwrap().1,
+            "“Track Warm” was applied to 3 photos."
+        );
+        assert_eq!(
+            words("greycard", (0, 0), "keepers").unwrap_err(),
+            "This album has no suggested keepers yet"
+        );
+        assert_eq!(
+            words("greycard", (0, 0), "picked").unwrap_err(),
+            "No photos are picked in this album yet"
+        );
+        assert_eq!(
+            words("greycard", (0, 0), "selected").unwrap_err(),
+            "No photos are selected"
+        );
+        assert_eq!(
+            words("darktable", (3, 0), "keepers").unwrap_err(),
+            "darktable cannot use this preset"
+        );
+    }
+
+    #[test]
+    fn applying_on_the_mock_answers_a_task_and_the_counts_live_in_its_words() {
+        let mock = Mock::new(Some(8), "review");
+        let reply = mock
+            .call(
+                "preset_apply",
+                json!({
+                    "jobId": 1, "presetId": "xmp:mock-track-warm", "program": "lightroom",
+                    "scope": "keepers", "remember": true
+                }),
+            )
+            .unwrap();
+        assert!(reply.get("applied").is_none(), "{reply}");
+        let task = reply["task"].as_i64().unwrap();
+        let status = mock.call("status", json!({})).unwrap();
+        let row = status["tasks"]
             .as_array()
             .unwrap()
             .iter()
-            .filter_map(|p| p["name"].as_str())
-            .collect();
-        assert!(names.contains(&"Warm Negative"), "{names:?}");
-        assert!(
-            listed["keeperCount"].as_i64().is_some_and(|n| n > 0),
-            "{listed}"
-        );
-        assert!(
-            listed["pickedCount"].as_i64().is_some_and(|n| n > 0),
-            "{listed}"
-        );
-
-        let applied = call(
-            "greycard_apply_preset",
-            json!({
-                "jobId": 1, "preset": "Warm Negative", "scope": "picked",
-                "includeEdited": false, "remember": true
-            }),
-        );
-        assert_eq!(applied["preset"], json!("Warm Negative"));
-        assert_eq!(applied["scope"], json!("picked"));
-        assert_eq!(applied["total"], listed["pickedCount"]);
-        assert_eq!(applied["applied"], listed["pickedCount"]);
-        assert_eq!(applied["failed"], json!(0));
-
-        let listed = call("greycard_presets", json!({ "jobId": 1 }));
-        assert_eq!(listed["remembered"]["name"], json!("Warm Negative"));
-        let marked: Vec<&Value> = listed["presets"]
-            .as_array()
+            .find(|t| t["id"] == json!(task))
+            .unwrap();
+        assert_eq!(row["state"], json!("done"));
+        let detail = row["detail"].as_str().unwrap();
+        assert!(detail.contains("is ready for"), "{detail}");
+        assert!(detail.contains("in Lightroom Classic"), "{detail}");
+        assert!(!detail.contains(" applied"), "{detail}");
+        // Greycard's own words say applied; darktable cannot yet.
+        let greycard = mock
+            .call(
+                "preset_apply",
+                json!({ "jobId": 1, "presetId": "gcp:mock-warm-negative", "program": "greycard" }),
+            )
+            .unwrap();
+        let darktable = mock
+            .call(
+                "preset_apply",
+                json!({ "jobId": 1, "presetId": "dtstyle:mock-autumn-colours", "program": "darktable" }),
+            )
+            .unwrap();
+        let status = mock.call("status", json!({})).unwrap();
+        let of = |reply: &Value| {
+            status["tasks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|t| t["id"] == reply["task"])
+                .unwrap()
+                .clone()
+        };
+        assert!(of(&greycard)["detail"]
+            .as_str()
             .unwrap()
-            .iter()
-            .filter(|p| p["remembered"] == json!(true))
-            .collect();
-        assert_eq!(marked.len(), 1, "the remembered preset is marked: {listed}");
-        assert_eq!(marked[0]["name"], json!("Warm Negative"));
-
-        // An unknown preset and an empty selection are errors, not successes.
-        assert!(mock()
-            .call(
-                "greycard_apply_preset",
-                json!({"jobId": 1, "preset": "No Such Preset", "scope": "picked"})
-            )
-            .is_err());
-        assert!(mock()
-            .call(
-                "greycard_apply_preset",
-                json!({"jobId": 1, "preset": "Warm Negative", "scope": "selected", "imageIds": []})
-            )
-            .is_err());
+            .contains(" applied"));
+        assert_eq!(of(&darktable)["state"], json!("failed"));
+        assert!(!of(&darktable)["error"].as_str().unwrap().is_empty());
     }
 
     #[test]

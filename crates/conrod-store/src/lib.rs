@@ -552,12 +552,15 @@ fn clear_leftover_frame_rejects(conn: &Connection) -> Result<usize> {
 /// `read_at IS NULL` on a row with attributes is that signature, and every
 /// hand edit stamps `read_at` itself now (`update_detection_review` here, the
 /// engine's `edit_detection`), so a manual annotation can no longer be caught
-/// by it. It is idempotent -- the condition empties after the first pass -- and
+/// by it. A car whose number is read but which is still to be named looks the
+/// same except for `"ocr_read":true`, a mark younger than the column, so those
+/// are left for the next identify run. It is idempotent -- the condition empties after the first pass -- and
 /// `migrate` runs once per album per process.
 fn backfill_read_at(conn: &Connection) -> Result<usize> {
     let stamped = conn.execute(
         "UPDATE detections SET read_at=unixepoch('now')
              WHERE read_at IS NULL AND attributes IS NOT NULL
+               AND INSTR(attributes,'\"ocr_read\":true')=0
                AND COALESCE(region_type,'vehicle')='vehicle'",
         [],
     )?;

@@ -68,8 +68,9 @@ function Catalog.view(catalog)
   if type(source.getPhotos) == 'function' and type(source.getName) == 'function' then
     local name = call(source, 'getName')
     local smart = call(source, 'isSmartCollection')
+    local okId, id = safe(function() return source.localIdentifier end)
     return { kind = 'collection', name = type(name) == 'string' and name or '',
-      smart = smart == true, source = source }
+      smart = smart == true, source = source, id = okId and type(id) == 'number' and id or nil }
   end
   return { kind = 'other' }
 end
@@ -218,6 +219,67 @@ function Catalog.read(catalog, photos, progress)
     LrTasks.yield()
   end
   return rows
+end
+
+-- Where the photos are, without anything else: each file once (a virtual
+-- copy shares its master's path), counted per folder. missing is how many
+-- photos have no usable path (offline, or Lightroom would not say).
+-- { photos, total, missing, folders = { { path, key, count } } }
+local function footprintOf(paths, count)
+  local footprint = { photos = count, total = 0, missing = 0, folders = {} }
+  local seen, byKey = {}, {}
+  for index = 1, count do
+    local path = paths[index]
+    local parent = type(path) == 'string' and Util.parentOf(path) or nil
+    if not parent then
+      footprint.missing = footprint.missing + 1
+    else
+      local fileKey = Util.pathKey(path)
+      if not seen[fileKey] then
+        seen[fileKey] = true
+        footprint.total = footprint.total + 1
+        local key = Util.pathKey(parent)
+        local folder = byKey[key]
+        if not folder then
+          folder = { path = parent, key = key, count = 0 }
+          byKey[key] = folder
+          footprint.folders[#footprint.folders + 1] = folder
+        end
+        folder.count = folder.count + 1
+      end
+    end
+  end
+  table.sort(footprint.folders, function(a, b) return a.key < b.key end)
+  return footprint
+end
+
+function Catalog.footprintOfRows(rows)
+  local paths = {}
+  for index, row in ipairs(rows) do
+    paths[index] = row.path or false
+  end
+  return footprintOf(paths, #rows)
+end
+
+-- Reads the paths of these photos in one batch call. When Lightroom will not
+-- say, every photo counts as one without a path (unreadable = true).
+function Catalog.footprint(catalog, photos)
+  local count = #photos
+  if count == 0 then
+    return footprintOf({}, 0)
+  end
+  local ok, batch = safe(function() return catalog:batchGetRawMetadata(photos, { 'path' }) end)
+  if not ok or type(batch) ~= 'table' then
+    local footprint = footprintOf({}, count)
+    footprint.unreadable = true
+    return footprint
+  end
+  local paths = {}
+  for index, photo in ipairs(photos) do
+    local values = batch[photo]
+    paths[index] = type(values) == 'table' and values.path or false
+  end
+  return footprintOf(paths, count)
 end
 
 -- The masters by path. A virtual copy shares its master's path, and what is

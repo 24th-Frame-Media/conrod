@@ -597,6 +597,17 @@ impl Api {
         self.call("lightroom_import", args)
     }
 
+    /// Consume the Lightroom requests waiting in `bridge/in` and say which
+    /// albums from Lightroom have their results ready.
+    pub fn lightroom_requests(&self) -> anyhow::Result<Value> {
+        self.call("lightroom_requests", json!({}))
+    }
+
+    /// Confirm the window acted on these taken requests, so they are filed.
+    pub fn lightroom_requests_ack(&self, files: &[String]) -> anyhow::Result<Value> {
+        self.call("lightroom_requests_ack", json!({ "files": files }))
+    }
+
     /// Is the Conrod Bridge plug-in installed, current, and is Lightroom open?
     pub fn lightroom_plugin_status(&self) -> anyhow::Result<Value> {
         self.call("lightroom_plugin_status", json!({}))
@@ -625,35 +636,57 @@ impl Api {
         self.call("open_in_greycard", json!({ "path": path }))
     }
 
-    /// The Greycard presets on offer for this album: `presets` (each `name`,
-    /// `path`, `sections`, `remembered`, `available`), the album's
-    /// `remembered` preset, and `pickedCount`/`keeperCount` for its scopes.
-    pub fn greycard_presets(&self, job_id: i64) -> anyhow::Result<Value> {
-        self.call("greycard_presets", json!({ "jobId": job_id }))
+    /// Every preset on offer: `presets` (each `id`, `name`, `group`, `format`,
+    /// `origin`, `path`, `detail`, `programs`, `removable`, `remembered`,
+    /// `available`), the photo `programs` (`id`, `name`, `ready`, `note`), the
+    /// album's `remembered` preset, `problems`, and `pickedCount` and
+    /// `keeperCount` for its scopes. Without an album they are 0.
+    pub fn presets_list(&self, job_id: Option<i64>) -> anyhow::Result<Value> {
+        match job_id {
+            Some(job_id) => self.call("presets_list", json!({ "jobId": job_id })),
+            None => self.call("presets_list", json!({})),
+        }
     }
 
-    /// Lay one Greycard preset (`preset`: its exact name or `.gcp` path) over
-    /// a scope of this album's photos, in the background: `scope` is
-    /// "keepers" (every suggested keeper), "picked" (the hand picks) or
-    /// "selected" (exactly `image_ids`); "single" takes the one id in
-    /// `image_ids`. Photos that already carry a Greycard edit are skipped
-    /// unless `include_edited`. `remember` stores the preset on the album.
-    /// Runs as an operation task; its detail/error carry the exact counts
-    /// and per-file failures (see API.md).
-    pub fn greycard_apply_preset(
+    /// Bring preset files and folders into Conrod's library: `imported`,
+    /// `unchanged`, `conflicts` and `refused`. A conflict is written over
+    /// only when `replace` is true.
+    pub fn presets_import(&self, paths: &[String], replace: bool) -> anyhow::Result<Value> {
+        self.call(
+            "presets_import",
+            json!({ "paths": paths, "replace": replace }),
+        )
+    }
+
+    /// Take one preset out of Conrod's own library, by its `presets_list` id.
+    pub fn presets_remove(&self, id: &str) -> anyhow::Result<Value> {
+        self.call("presets_remove", json!({ "id": id }))
+    }
+
+    /// Lay one preset (`preset_id`, from `presets_list`) over a scope of this
+    /// album's photos with one photo program (`program`, from the same
+    /// answer), in the background: `scope` is "keepers" (every suggested
+    /// keeper), "picked" (the hand picks) or "selected" (exactly
+    /// `image_ids`); "single" takes the one id in `image_ids`. Photos that
+    /// already carry an edit are skipped unless `include_edited`. `remember`
+    /// stores the preset on the album. Runs as an operation task; its
+    /// detail or error carries the exact counts (see API.md).
+    pub fn preset_apply(
         &self,
         job_id: i64,
-        preset: &str,
+        preset_id: &str,
+        program: &str,
         scope: &str,
         image_ids: &[i64],
         include_edited: bool,
         remember: bool,
     ) -> anyhow::Result<Value> {
         self.call(
-            "greycard_apply_preset",
+            "preset_apply",
             json!({
                 "jobId": job_id,
-                "preset": preset,
+                "presetId": preset_id,
+                "program": program,
                 "scope": scope,
                 "imageIds": image_ids,
                 "includeEdited": include_edited,
@@ -661,6 +694,7 @@ impl Api {
             }),
         )
     }
+
     /// Copy the original files of these picks of one album to a folder,
     /// keeping each file's place from the album root down. Sources are
     /// only read; nothing at the destination is overwritten.
@@ -763,7 +797,7 @@ mod tests {
     use super::*;
 
     /// Every action the React frontend could send, from
-    /// `docs/plans/bridge-inventory.md`: the 90 engine commands
+    /// `docs/plans/bridge-inventory.md`: the engine commands
     /// (`crates/conrod-engine/src/commands.rs`) plus the `choose_folder`
     /// invoke. The Tauri-plugin actions (updater, opener, dialog, version)
     /// are the OS lane and are not the engine's.
@@ -859,13 +893,17 @@ mod tests {
         "lightroom_export",
         "lightroom_pending",
         "lightroom_import",
+        "lightroom_requests",
+        "lightroom_requests_ack",
         "lightroom_plugin_status",
         "install_lightroom_plugin",
         "remove_lightroom_plugin",
         "programs",
         "open_in_greycard",
-        "greycard_presets",
-        "greycard_apply_preset",
+        "presets_list",
+        "presets_import",
+        "presets_remove",
+        "preset_apply",
         "copy_picks",
         "choose_folder",
     ];
@@ -981,14 +1019,20 @@ mod tests {
         ("lightroom_export", |api| api.lightroom_export(1)),
         ("lightroom_pending", |api| api.lightroom_pending(None)),
         ("lightroom_import", |api| api.lightroom_import(1, None)),
+        ("lightroom_requests", Api::lightroom_requests),
+        ("lightroom_requests_ack", |api| {
+            api.lightroom_requests_ack(&[])
+        }),
         ("lightroom_plugin_status", Api::lightroom_plugin_status),
         ("install_lightroom_plugin", Api::install_lightroom_plugin),
         ("remove_lightroom_plugin", Api::remove_lightroom_plugin),
         ("programs", Api::programs),
         ("open_in_greycard", |api| api.open_in_greycard("")),
-        ("greycard_presets", |api| api.greycard_presets(1)),
-        ("greycard_apply_preset", |api| {
-            api.greycard_apply_preset(1, "Warm Negative", "keepers", &[], false, false)
+        ("presets_list", |api| api.presets_list(Some(1))),
+        ("presets_import", |api| api.presets_import(&[], false)),
+        ("presets_remove", |api| api.presets_remove("xmp:abc")),
+        ("preset_apply", |api| {
+            api.preset_apply(1, "xmp:abc", "lightroom", "keepers", &[], false, false)
         }),
         ("copy_picks", |api| api.copy_picks(1, "/picks", &[1])),
         ("choose_folder", |api| {

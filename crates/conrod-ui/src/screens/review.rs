@@ -3643,6 +3643,14 @@ pub(super) fn preset_selection() -> (Vec<i64>, Option<i64>) {
     (model.picked.clone(), model.selected)
 }
 
+/// The album Review shows, for a window that speaks of "this album" while
+/// the shell has not named one (Review then shows the engine's first).
+pub(super) fn shown_album() -> Option<i64> {
+    let ctl = live()?;
+    let album = ctl.model.borrow().album;
+    (album >= 0).then_some(album)
+}
+
 /// One visible frame's file path, for opening that photo in Greycard.
 pub(super) fn preset_path(id: i64) -> Option<String> {
     let ctl = live()?;

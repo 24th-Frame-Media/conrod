@@ -77,11 +77,9 @@ pub fn install(app: &App, exec: Rc<RefCell<Option<Exec>>>) {
             let weak = app.as_weak();
             crate::dialogs::confirm(
                 &app,
-                &words("Remove the plug-in?"),
-                &words(
-                    "Remove the Conrod Bridge from Lightroom Classic? Your photos and catalog are not touched.",
-                ),
-                &words("Remove plug-in"),
+                &words("Remove Conrod from Lightroom?"),
+                &words("Remove Conrod from Lightroom? Your photos are not touched."),
+                &words("Remove from Lightroom"),
                 false,
                 move |go| {
                     if go {
@@ -172,9 +170,9 @@ fn install_plugin(app: &App) {
     carry_out(app, true, |app, reply| {
         let action: LightroomPluginAction = serde_json::from_value(reply).unwrap_or_default();
         let said = if action.updated.unwrap_or(false) {
-            "Plug-in installed in Lightroom Classic."
+            "Installed in Lightroom. Restart Lightroom."
         } else {
-            "The plug-in is already up to date."
+            "Conrod in Lightroom is already up to date."
         };
         crate::toast(app, &words(said), false);
     });
@@ -182,11 +180,7 @@ fn install_plugin(app: &App) {
 
 fn remove_plugin(app: &App) {
     carry_out(app, false, |app, _| {
-        crate::toast(
-            app,
-            &words("Plug-in removed from Lightroom Classic."),
-            false,
-        );
+        crate::toast(app, &words("Removed from Lightroom."), false);
     });
 }
 
@@ -296,7 +290,7 @@ mod tests {
         assert_eq!(app.global::<SettingsState>().get_active(), "lightroom");
         // Lightroom is here: its plug-in's card, with the checking line while
         // the bridge has not answered, and nobody is asked whether they use it.
-        assert!(at_control(&app, "Install plug-in").is_some());
+        assert!(at_control(&app, "Install in Lightroom").is_some());
         assert!(at_control(&app, "I use Lightroom Classic").is_none());
         assert!(at_control(&app, "Keep the Greycard library up to date").is_some());
         assert!(at_control(&app, "Get Greycard").is_none());
@@ -305,7 +299,7 @@ mod tests {
         assert_eq!(state.get_bundle_line(), "");
 
         found(&app, false, false);
-        assert!(at_control(&app, "Install plug-in").is_none());
+        assert!(at_control(&app, "Install in Lightroom").is_none());
         assert!(at_control(&app, "Keep the Greycard library up to date").is_none());
         assert!(at_control(&app, "Get Greycard").is_some());
         // Without Lightroom its name is read only by those who open the fold.
@@ -352,7 +346,7 @@ mod tests {
         let app = page("lightroom", "confirm", 2400.0);
         fill(&app, Some(&status(true)));
         settle(&app);
-        click_on(&app, "Remove plug-in");
+        click_on(&app, "Remove from Lightroom");
         let state = app.global::<LightroomState>();
         assert!(
             app.get_confirm_open(),
@@ -366,7 +360,7 @@ mod tests {
     #[test]
     fn installing_with_no_engine_is_quiet_and_leaves_the_draft_alone() {
         let app = page("lightroom", "noengine", 2400.0);
-        click_on(&app, "Install plug-in");
+        click_on(&app, "Install in Lightroom");
         settle(&app);
         assert!(!app.global::<LightroomState>().get_busy());
         assert!(!app.global::<SettingsState>().get_dirty());

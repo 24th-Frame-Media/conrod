@@ -1,0 +1,29 @@
+{
+  "created_at": "2026-12-29T04:58:08Z",
+  "direction": "to-conrod",
+  "folders": [
+    {
+      "path": "C:\\Users\\photographer\\conrod-lr-test\\photos",
+      "recursive": false
+    }
+  ],
+  "format": "conrod.lightroom.bridge",
+  "kind": "import",
+  "photos": [
+    {
+      "label": null,
+      "path": "C:\\Users\\photographer\\conrod-lr-test\\photos\\jpg5.jpg",
+      "pick": 0,
+      "rating": 2
+    }
+  ],
+  "producer": {
+    "app": "conrod-bridge",
+    "version": "2.0.0"
+  },
+  "source": {
+    "name": "photos",
+    "type": "selection"
+  },
+  "version": 2
+}

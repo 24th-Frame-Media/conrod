@@ -1409,6 +1409,8 @@ impl Desktop {
             auto_apply: None,
             read_only: None,
             leave_out: Vec::new(),
+            lightroom_origin: None,
+            only_photos: Vec::new(),
         })
         .map(|_| ())
     }
@@ -1728,6 +1730,8 @@ impl Desktop {
             Command::LightroomImport(a) => {
                 crate::lightroom::import(self, a.job_id, a.catalog.as_deref())
             }
+            Command::LightroomRequests {} => crate::lightroom_requests::consume(self),
+            Command::LightroomRequestsAck(a) => crate::lightroom_requests::ack(self, &a.files),
             Command::LightroomPluginStatus {} => crate::lightroom::status(self, None, None),
             Command::InstallLightroomPlugin {} => crate::lightroom::install(None, None),
             Command::RemoveLightroomPlugin {} => crate::lightroom::remove(None),
@@ -1840,6 +1844,8 @@ impl Desktop {
             .execute("DELETE FROM jobs WHERE id=?", [job])
             .map_err(err)?;
         task.finish();
+        // The plug-in's albums status loses the album at once.
+        crate::lightroom_requests::maybe_write(self, true);
         Ok(Value::Null)
     }
 
@@ -2053,7 +2059,11 @@ impl Desktop {
         let queue: Vec<i64> = lock(&self.queue).iter().copied().collect();
         // Model updates waiting: the Settings entry's small dot.
         let model_updates = crate::updates::waiting();
-        json!({"revision":self.hub.version(),"tasks":tasks,"log":self.hub.log(),"operations":operations,"activeJob":active_job,"queue":queue,"scan":scan,"modelUpdates":model_updates})
+        let reply = json!({"revision":self.hub.version(),"tasks":tasks,"log":self.hub.log(),"operations":operations,"activeJob":active_job,"queue":queue,"scan":scan,"modelUpdates":model_updates});
+        // The plug-in's albums status follows the scans (throttled inside);
+        // the window's pump reads this often enough to carry it.
+        crate::lightroom_requests::maybe_write(self, false);
+        reply
     }
 
     /// What this album's scan is doing right now, for the worker screen's entry
@@ -2370,6 +2380,8 @@ impl Desktop {
             /// Photos found but refused because their path is not valid
             /// UTF-8: reported to the caller, never stored lossily.
             skipped: Vec<PathBuf>,
+            /// Photos the request named that are not there any more.
+            missing_photos: usize,
         }
         let prepared: Result<PreparedScan> = (|| {
             let mut settings = base_settings;
@@ -2421,12 +2433,35 @@ impl Desktop {
                     suppress_auto_apply,
                     early: None,
                     skipped: Vec::new(),
+                    missing_photos: 0,
                 })
             } else {
                 let root = validated_root.expect("validated above");
-                let discovered = crate::discover_files(&root, a.recursive);
-                let skipped = discovered.skipped;
-                let mut found = discovered.paths;
+                // Exactly the named photos when Lightroom sent a keep list:
+                // only their folders are read, never the ancestor's listing,
+                // so nothing unsent is ever pulled in. The list counts for
+                // this scan only and is NOT kept on the album: a later plain
+                // import of the folder finds everything in it again (resume
+                // needs no list -- it works by job id from the frames
+                // already in the library). Named photos that are gone are
+                // counted, not hidden.
+                let named: Vec<String> = a.only_photos.clone();
+                let (skipped, mut found, missing_photos) = if named.is_empty() {
+                    let discovered = crate::discover_files(&root, a.recursive);
+                    (discovered.skipped, discovered.paths, 0)
+                } else {
+                    let mut there = Vec::new();
+                    let mut gone = 0usize;
+                    for name in &named {
+                        let path = PathBuf::from(name);
+                        if path.is_file() {
+                            there.push(path);
+                        } else {
+                            gone += 1;
+                        }
+                    }
+                    (Vec::new(), there, gone)
+                };
                 if !a.leave_out.is_empty() {
                     let out: std::collections::HashSet<&str> =
                         a.leave_out.iter().map(String::as_str).collect();
@@ -2480,6 +2515,7 @@ impl Desktop {
                                 "scanning": false,
                             })),
                             skipped,
+                            missing_photos,
                         });
                     }
                     // The newest session starts after everything the album
@@ -2528,6 +2564,7 @@ impl Desktop {
                         suppress_auto_apply,
                         early: None,
                         skipped,
+                        missing_photos,
                     })
                 } else if plan.fresh.is_empty() {
                     // Every frame is already in another album. Nothing is created:
@@ -2559,6 +2596,7 @@ impl Desktop {
                             "scanning": false,
                         })),
                         skipped,
+                        missing_photos,
                     })
                 } else {
                     // The sheet's choices belong to the album being created, not to the
@@ -2672,8 +2710,18 @@ impl Desktop {
                             map.insert(READ_ONLY_RUN.into(), json!(true));
                         }
                     }
-                    let job = conrod_store::create_job(&tx, &root, a.label.as_deref(), &stored)
-                        .map_err(err)?;
+                    // An album made for a Lightroom request keeps the exact
+                    // name Lightroom sent: for a collection the plug-in finds
+                    // the album by that label alone. An album that already
+                    // exists keeps its own name (the origin merge below only
+                    // records where it came from).
+                    let label = a
+                        .lightroom_origin
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|origin| !origin.is_empty())
+                        .or(a.label.as_deref());
+                    let job = conrod_store::create_job(&tx, &root, label, &stored).map_err(err)?;
                     conrod_store::add_images(&tx, job, &plan.fresh).map_err(err)?;
                     tx.commit().map_err(err)?;
                     Ok(PreparedScan {
@@ -2688,6 +2736,7 @@ impl Desktop {
                         suppress_auto_apply,
                         early: None,
                         skipped,
+                        missing_photos,
                     })
                 }
             }
@@ -2705,6 +2754,7 @@ impl Desktop {
             suppress_auto_apply,
             early,
             skipped,
+            missing_photos,
         } = match prepared {
             Ok(p) => p,
             Err(e) => {
@@ -2712,6 +2762,19 @@ impl Desktop {
                 return Err(e);
             }
         };
+        // An album that came from Lightroom carries its origin, so the scan's
+        // end writes its results package (see `lightroom_requests`).
+        if job > 0 {
+            if let Some(origin) = a
+                .lightroom_origin
+                .as_deref()
+                .filter(|o| !o.trim().is_empty())
+            {
+                crate::lightroom_requests::set_origin(self, job, origin);
+            }
+            // A new album (or new frames) changes what the plug-in is told.
+            crate::lightroom_requests::maybe_write(self, true);
+        }
         // Refused photos are said out loud -- in the reply, the task's
         // detail and the activity log -- never dropped silently, and
         // never stored under a lossy spelling and marked done.
@@ -2737,6 +2800,11 @@ impl Desktop {
             });
         }
         let with_skipped = |mut reply: Value| -> Value {
+            if missing_photos > 0 {
+                if let Some(object) = reply.as_object_mut() {
+                    object.insert("missingPhotos".into(), json!(missing_photos));
+                }
+            }
             if !skipped.is_empty() {
                 if let Some(object) = reply.as_object_mut() {
                     object.insert(
@@ -2770,6 +2838,8 @@ impl Desktop {
             // any read-only promise from an earlier unfinished run ends.
             self.note_read_only_run(job, false);
             task.finish();
+            // An album was added or indexed: the plug-in's status follows.
+            crate::lightroom_requests::maybe_write(self, true);
             return Ok(with_skipped(
                 json!({"jobId": job, "duplicates": duplicates, "added": added, "existing": existing, "scanning": false}),
             ));
@@ -3236,6 +3306,9 @@ impl Desktop {
                 desktop.note_read_only_run(job, false);
             }
             desktop.recount_found(job);
+            // The plug-in's albums status, always once at a scan's end; an
+            // album from Lightroom also gets its results package here.
+            crate::lightroom_requests::scan_finished(&desktop, job, outcome);
             if let Some(progress) = desktop.run_progress(job) {
                 progress.end_last_pass();
                 if final_status != "error" {

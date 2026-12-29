@@ -25,20 +25,20 @@ export global LightroomState {
     callback remove-asked();
 }
 
-/// The Lightroom Classic plug-in card.
+/// The Conrod card in Lightroom: one install button, then restart Lightroom.
 export component LightroomPluginCard inherits TabCard {
-    title: @tr("Lightroom plug-in");
-    hint: @tr("Optional. Flags and labels show in Lightroom Classic at once, without reading the metadata again. Restart Lightroom after installing it.");
+    title: @tr("Conrod in Lightroom");
+    hint: @tr("Optional. In Lightroom, press Cull in Conrod, then Start here, then Get results from Conrod. Restart Lightroom after installing.");
 
     TabRow {
         first: true;
-        label: @tr("Lightroom Classic plug-in");
+        label: @tr("Conrod in Lightroom");
         hint: LightroomState.bundle-line == "" ? LightroomState.status-line
             : LightroomState.status-line + "\n" + LightroomState.bundle-line;
         Button {
             text: LightroomState.busy ? @tr("Working…")
-                : LightroomState.installed ? @tr("Remove plug-in")
-                : @tr("Install plug-in");
+                : LightroomState.installed ? @tr("Remove from Lightroom")
+                : @tr("Install in Lightroom");
             kind: LightroomState.installed ? ButtonKind.ghost : ButtonKind.secondary;
             enabled: !LightroomState.busy && (LightroomState.installed || LightroomState.bundled);
             clicked => {

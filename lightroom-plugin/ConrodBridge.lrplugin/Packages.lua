@@ -48,6 +48,9 @@ function Packages.parse(path)
     if type(data.album.root) == 'string' and data.album.root ~= '' then
       info.root = data.album.root
     end
+    if type(data.album.job_id) == 'number' then
+      info.albumId = data.album.job_id
+    end
   end
   if type(data.photos) == 'table' then
     info.count = #data.photos
@@ -139,7 +142,7 @@ function Packages.list(folders, cache)
   end
   if cache then
     for path in pairs(cache) do
-      if not seen[path] then
+      if type(cache[path]) == 'table' and cache[path].info and not seen[path] then
         cache[path] = nil
       end
     end
@@ -190,15 +193,57 @@ function Packages.matchesFolder(info, folder)
   return false
 end
 
--- Does this file hold any of these photos (keys are Util.pathKey of the paths)?
-function Packages.matchesPhotos(info, keys)
-  if not info.data then
+-- Is this file the one of this album (an entry of status\albums.json)? By the
+-- album's number when both have one, else by its root, else by where its
+-- photos are.
+function Packages.belongsToAlbum(info, album)
+  if not info.data or not album then
     return false
   end
-  for _, entry in ipairs(info.data.photos or {}) do
-    if type(entry) == 'table' and type(entry.path) == 'string'
-      and keys[Util.pathKey(entry.path)] then
+  if info.albumId ~= nil and type(album.id) == 'number' then
+    return info.albumId == album.id
+  end
+  if info.root then
+    return Util.pathKey(info.root) == Util.pathKey(album.root)
+  end
+  for index, entry in ipairs(info.data.photos or {}) do
+    if index > 200 then
+      break
+    end
+    if type(entry) == 'table' and Util.isInside(entry.path, album.root) then
       return true
+    end
+  end
+  return false
+end
+
+-- Does this file hold photos from any of these folders (Catalog.footprint)?
+-- Used when there is no album to go by.
+function Packages.coversFolders(info, footprint)
+  if not info.data or not footprint or #footprint.folders == 0 then
+    return false
+  end
+  if info.root then
+    for _, folder in ipairs(footprint.folders) do
+      if Util.isInside(folder.path, info.root) then
+        return true
+      end
+    end
+    return false
+  end
+  local known = {}
+  for _, folder in ipairs(footprint.folders) do
+    known[folder.key] = true
+  end
+  for index, entry in ipairs(info.data.photos or {}) do
+    if index > 200 then
+      break
+    end
+    if type(entry) == 'table' and type(entry.path) == 'string' then
+      local parent = Util.parentOf(entry.path)
+      if parent and known[Util.pathKey(parent)] then
+        return true
+      end
     end
   end
   return false

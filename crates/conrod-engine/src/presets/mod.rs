@@ -1745,11 +1745,7 @@ pub(crate) fn apply_with(
         return Err(format!("Unknown photo program {:?}", req.program));
     };
     if !program.accepts_format(entry.format) {
-        return Err(format!(
-            "{} cannot apply a {} preset",
-            program.name(),
-            entry.format
-        ));
+        return Err(format!("{} cannot use this preset", program.name()));
     }
     let (ready, note) = program.readiness(ctx);
     if !ready {
@@ -2731,7 +2727,7 @@ crs:PresetType=\"Look\" crs:UUID=\"LOOK-1\">\
         let req = apply_req(&warm.id, "lightroom", PresetScope::Selected(vec![frame]));
         assert!(apply_with(lib.d(), lib.job, &req, &ctx, &stop, &task)
             .unwrap_err()
-            .contains("cannot apply a gcp"));
+            .contains("cannot use this preset"));
         let style = find_row(&ctx, "My Look");
         assert_eq!(style.programs, vec!["darktable".to_string()]);
         let mut no_dt = test_ctx(lib.d(), bin.clone(), vec![], settings, true);

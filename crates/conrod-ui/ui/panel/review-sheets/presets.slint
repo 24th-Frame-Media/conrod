@@ -1,0 +1,698 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+// The Presets window (`--sheet presets`): look through every preset Conrod
+// knows, bring in the ones you already have, take imported ones out, and lay
+// one over an album's photos with any photo program that can use it.
+//
+// `src/screens/presets.rs` lists through `presets_list`, imports through
+// `presets_import`, removes through `presets_remove` and applies through
+// `preset_apply`; the task's own words are the result. The tree only lays
+// those words out; it decides nothing.
+
+import { ChromeKeys, Keys } from "../../globals.slint";
+import { Theme } from "../../theme.slint";
+import {
+    Button, ButtonKind, Checkbox, Radio, ScrollPane, Segmented, Sheet, TextField,
+} from "../../controls.slint";
+import { TabCard, TabRow } from "../settings/tab-rows.slint";
+
+/// One line of the list: a group's name, or a preset.
+export struct PresetView {
+    /// A group's name over the presets that follow it.
+    header: bool,
+    id: string,
+    title: string,
+    /// What the preset changes, or why it cannot be chosen.
+    sub: string,
+    /// Where it comes from: Lightroom, Greycard, darktable or Imported.
+    origin: string,
+    remembered: bool,
+    available: bool,
+    selected: bool,
+}
+
+/// One photo program to apply with, and whether it can be chosen now.
+export struct ProgramChoice {
+    id: string,
+    name: string,
+    /// Why it cannot be used, in plain words; "" when it can.
+    note: string,
+    usable: bool,
+    chosen: bool,
+}
+
+/// One preset that an import did not take, and why.
+export struct ImportLine {
+    title: string,
+    reason: string,
+}
+
+/// Everything the window draws and every action it raises.
+export global PresetsState {
+    in-out property <string> lede: "";
+
+    /// The presets are being listed.
+    in-out property <bool> loading: false;
+    /// They could not be listed; the engine's words.
+    in-out property <string> load-error: "";
+    /// Nothing to choose from: the sentence that says so.
+    in-out property <string> empty-line: "";
+    /// Sources that could not be read, one line each; the rest are listed.
+    in-out property <string> problems-head: "";
+    in-out property <[string]> problems: [];
+
+    in-out property <string> query: "";
+    /// "120 presets", "3 of 120 presets", "No preset matches ...".
+    in-out property <string> count-line: "";
+    in-out property <[PresetView]> rows: [];
+    in-out property <length> list-y: 0px;
+    /// Bring this line into view when the tick moves.
+    in-out property <int> reveal-at: 0;
+    in-out property <int> reveal-tick: 0;
+    /// Who is chosen, in words, and whether Remove is on offer for it.
+    in-out property <string> chosen-line: "";
+    in-out property <bool> can-remove: false;
+
+    in-out property <[ProgramChoice]> programs: [];
+
+    /// The scope choices, their words with counts, and the one chosen.
+    in-out property <bool> album-open: false;
+    in-out property <string> album-line: "";
+    in-out property <[string]> scope-options: [];
+    in-out property <[string]> scope-labels: [];
+    in-out property <string> scope: "keepers";
+    /// Lay the preset over photos that already carry an edit too. Off until
+    /// the photographer turns it on, and off again every time the window comes up.
+    in-out property <bool> include-edited: false;
+
+    /// An import is being read, and the picker is up.
+    in-out property <bool> importing: false;
+    in-out property <bool> has-import: false;
+    in-out property <string> import-summary: "";
+    in-out property <string> conflict-line: "";
+    /// Replace or Keep mine are still to be pressed.
+    in-out property <bool> conflicts-open: false;
+    in-out property <string> decision-line: "";
+    in-out property <[ImportLine]> import-lines: [];
+
+    /// An apply is running or on its way.
+    in-out property <bool> busy: false;
+    in-out property <string> status-line: "";
+    /// How the last apply ended, in the task's own words.
+    in-out property <string> result-line: "";
+    in-out property <bool> result-bad: false;
+    in-out property <bool> has-result: false;
+    /// What to do next, when the program needs a step of its own.
+    in-out property <string> next-line: "";
+    /// The apply was Greycard's, it finished, and its window is here.
+    in-out property <bool> can-open: false;
+
+    /// The footer: Close; the primary applies.
+    in-out property <string> cancel-label: @tr("Close");
+    in-out property <string> apply-label: @tr("Apply");
+    in-out property <bool> can-apply: false;
+    /// Why Apply cannot be pressed, in the footer's quiet line.
+    in-out property <string> why-not: "";
+
+    /// The last command the sheet sent the engine, for a test and the dev slot.
+    in-out property <string> last-command: "";
+
+    /// The window was raised: list the presets.
+    callback opened();
+    /// The window went down: a reply still in flight is dropped.
+    callback dismissed();
+    /// Somebody in Settings asked for the window.
+    callback raise();
+    callback search-edited(string);
+    /// A preset was pressed, by its id.
+    callback preset-picked(string);
+    /// The arrow keys: by this many presets (negative goes up).
+    callback step-preset(int);
+    callback program-picked(string);
+    callback scope-picked(string);
+    callback include-edited-toggled(bool);
+    callback import-files();
+    callback import-folder();
+    callback replace-conflicts();
+    callback keep-mine();
+    callback hide-import();
+    callback remove-asked();
+    callback refresh();
+    callback apply-preset();
+    callback open-in-greycard();
+    /// The window's focus ring stepped past its tail (1) or before its head (-1).
+    callback stepped(int);
+}
+
+/// A named field: its label over its control.
+component FieldBlock inherits VerticalLayout {
+    in property <string> label;
+    spacing: Theme.space-2;
+    Text {
+        accessible-role: none;
+        text: root.label;
+        color: Theme.text-dim;
+        font-size: Theme.font-xs;
+        font-weight: Theme.weight-medium;
+    }
+}
+
+/// One line of the list: a group's name, or a preset to choose.
+component PresetRowView inherits Rectangle {
+    in property <PresetView> data;
+    in property <bool> ring: false;
+    callback picked();
+    if root.data.header: Text {
+        x: Theme.space-3;
+        y: parent.height - 24px;
+        width: parent.width - 2 * Theme.space-3;
+        height: 18px;
+        text: root.data.title;
+        color: Theme.text-dim;
+        font-size: Theme.font-xs;
+        font-weight: Theme.weight-medium;
+        overflow: elide;
+    }
+    if !root.data.header: Rectangle {
+        accessible-role: list-item;
+        accessible-label: root.data.title;
+        accessible-description: root.data.sub;
+        accessible-enabled: root.data.available && !PresetsState.busy;
+        accessible-item-selectable: true;
+        accessible-item-selected: root.data.selected;
+        accessible-action-default => {
+            if (root.data.available && !PresetsState.busy) { root.picked(); }
+        }
+        opacity: root.data.available ? 1 : 0.55;
+        Rectangle {
+            x: 2px;
+            y: 2px;
+            width: parent.width - 4px;
+            height: parent.height - 4px;
+            border-radius: Theme.radius-sm;
+            background: root.data.selected ? Theme.raised : (area.has-hover && root.data.available ? Theme.hover : transparent);
+            border-width: root.data.selected ? (root.ring ? 2px : 1px) : 0px;
+            border-color: root.ring ? Theme.focus-ring : Theme.accent-text;
+        }
+        Text {
+            accessible-role: none;
+            x: Theme.space-3;
+            y: 6px;
+            width: parent.width - 2 * Theme.space-3 - (root.data.remembered ? 76px : 0px);
+            height: 17px;
+            text: root.data.title;
+            color: Theme.text;
+            font-size: Theme.font-xs;
+            font-weight: Theme.weight-medium;
+            overflow: elide;
+        }
+        if root.data.remembered: Text {
+            accessible-role: none;
+            x: parent.width - Theme.space-3 - 72px;
+            y: 6px;
+            width: 72px;
+            height: 17px;
+            text: @tr("Last used");
+            color: Theme.accent-text;
+            font-size: Theme.font-xs;
+            font-weight: Theme.weight-semibold;
+            horizontal-alignment: right;
+            overflow: elide;
+        }
+        Text {
+            accessible-role: none;
+            x: Theme.space-3;
+            y: 24px;
+            width: parent.width - 2 * Theme.space-3 - 84px;
+            height: 16px;
+            text: root.data.sub;
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            overflow: elide;
+        }
+        Text {
+            accessible-role: none;
+            x: parent.width - Theme.space-3 - 80px;
+            y: 24px;
+            width: 80px;
+            height: 16px;
+            text: root.data.origin;
+            color: Theme.text-dim;
+            font-size: Theme.font-xs;
+            horizontal-alignment: right;
+            overflow: elide;
+        }
+        area := TouchArea {
+            enabled: root.data.available && !PresetsState.busy;
+            mouse-cursor: MouseCursor.pointer;
+            clicked => { root.picked(); }
+        }
+    }
+}
+
+/// The presets, as many as there are: only the lines in view are built, and
+/// the arrow keys move the choice.
+component PresetList inherits Rectangle {
+    property <length> line-h: 44px;
+    background: Theme.base;
+    border-width: 1px;
+    border-color: keys.has-focus && Keys.rings ? Theme.focus-ring : Theme.border;
+    border-radius: Theme.radius-md;
+    clip: true;
+    accessible-role: list;
+    accessible-label: @tr("Presets");
+    accessible-item-count: PresetsState.rows.length;
+
+    property <int> tick: PresetsState.reveal-tick;
+    changed tick => { root.go(PresetsState.reveal-at); }
+    function go(line: int) {
+        if (pane.visible-height <= 0px) { return; }
+        let top = line * root.line-h;
+        if (top < -pane.content-y) {
+            pane.content-y = -top;
+        } else if (top + root.line-h > pane.visible-height - pane.content-y) {
+            pane.content-y = pane.visible-height - top - root.line-h;
+        }
+    }
+
+    keys := FocusScope {
+        focus-on-click: false;
+        key-pressed(e) => {
+            let page = max(1, floor(pane.visible-height / root.line-h) - 1);
+            if (e.text == Key.UpArrow) { PresetsState.step-preset(-1); return accept; }
+            if (e.text == Key.DownArrow) { PresetsState.step-preset(1); return accept; }
+            if (e.text == Key.PageUp) { PresetsState.step-preset(-page); return accept; }
+            if (e.text == Key.PageDown) { PresetsState.step-preset(page); return accept; }
+            if (e.text == Key.Home) { PresetsState.step-preset(-1000000); return accept; }
+            if (e.text == Key.End) { PresetsState.step-preset(1000000); return accept; }
+            return ChromeKeys.pass(e);
+        }
+        pane := ScrollPane {
+            /// Only what is in view is built: a photographer can have
+            /// hundreds of presets.
+            property <int> first: max(0, floor(-self.content-y / root.line-h));
+            property <int> fits: ceil(self.visible-height / root.line-h) + 1;
+            width: 100%;
+            height: 100%;
+            gutter: self.band-width;
+            content-width: self.visible-width;
+            content-height: PresetsState.rows.length * root.line-h;
+            content-y <=> PresetsState.list-y;
+            for i in pane.fits: slot := Rectangle {
+                property <int> at: pane.first + i;
+                x: 0px;
+                y: slot.at * root.line-h;
+                width: pane.content-width;
+                height: root.line-h;
+                if slot.at < PresetsState.rows.length: PresetRowView {
+                    data: PresetsState.rows[slot.at];
+                    ring: keys.has-focus && Keys.rings;
+                    picked => {
+                        keys.focus();
+                        PresetsState.preset-picked(PresetsState.rows[slot.at].id);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// What an import did not take, and why, a few lines at a time.
+component ImportLines inherits Rectangle {
+    property <length> line-h: 38px;
+    background: Theme.base;
+    border-width: 1px;
+    border-color: Theme.border;
+    border-radius: Theme.radius-md;
+    clip: true;
+    height: min(PresetsState.import-lines.length * root.line-h, 3 * root.line-h) + 2px;
+    accessible-role: list;
+    accessible-label: @tr("Presets that were not imported");
+    pane := ScrollPane {
+        property <int> first: max(0, floor(-self.content-y / root.line-h));
+        property <int> fits: ceil(self.visible-height / root.line-h) + 1;
+        x: 1px;
+        y: 1px;
+        width: parent.width - 2px;
+        height: parent.height - 2px;
+        gutter: self.band-width;
+        content-width: self.visible-width;
+        content-height: PresetsState.import-lines.length * root.line-h;
+        for i in pane.fits: slot := Rectangle {
+            property <int> at: pane.first + i;
+            x: 0px;
+            y: slot.at * root.line-h;
+            width: pane.content-width;
+            height: root.line-h;
+            if slot.at < PresetsState.import-lines.length: Rectangle {
+                accessible-role: list-item;
+                accessible-label: PresetsState.import-lines[slot.at].title;
+                accessible-description: PresetsState.import-lines[slot.at].reason;
+                Text {
+                    accessible-role: none;
+                    x: Theme.space-3;
+                    y: 3px;
+                    width: parent.width - 2 * Theme.space-3;
+                    height: 16px;
+                    text: PresetsState.import-lines[slot.at].title;
+                    color: Theme.text;
+                    font-size: Theme.font-xs;
+                    font-weight: Theme.weight-medium;
+                    overflow: elide;
+                }
+                Text {
+                    accessible-role: none;
+                    x: Theme.space-3;
+                    y: 20px;
+                    width: parent.width - 2 * Theme.space-3;
+                    height: 16px;
+                    text: PresetsState.import-lines[slot.at].reason;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-xs;
+                    overflow: elide;
+                }
+            }
+        }
+    }
+}
+
+/// What the last import did, in exact counts, and what is left to decide.
+component ImportBlock inherits Rectangle {
+    background: Theme.surface;
+    border-width: 1px;
+    border-color: Theme.border;
+    border-radius: Theme.radius-md;
+    preferred-height: body.preferred-height;
+    min-height: body.preferred-height;
+    max-height: body.preferred-height;
+    accessible-role: groupbox;
+    accessible-label: @tr("Import result");
+    body := VerticalLayout {
+        padding: Theme.space-3;
+        spacing: Theme.space-2;
+        Text {
+            text: PresetsState.import-summary;
+            color: Theme.text;
+            font-size: Theme.font-xs;
+            wrap: word-wrap;
+            height: self.preferred-height;
+        }
+        if PresetsState.conflict-line != "": Text {
+            text: PresetsState.conflict-line;
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            wrap: word-wrap;
+            height: self.preferred-height;
+        }
+        if PresetsState.conflicts-open: HorizontalLayout {
+            alignment: start;
+            spacing: Theme.space-2;
+            Button {
+                text: @tr("Replace");
+                kind: ButtonKind.secondary;
+                enabled: !PresetsState.importing;
+                clicked => { PresetsState.replace-conflicts(); }
+            }
+            Button {
+                text: @tr("Keep mine");
+                kind: ButtonKind.ghost;
+                enabled: !PresetsState.importing;
+                clicked => { PresetsState.keep-mine(); }
+            }
+        }
+        if PresetsState.decision-line != "": Text {
+            text: PresetsState.decision-line;
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            wrap: word-wrap;
+            height: self.preferred-height;
+        }
+        if PresetsState.import-lines.length > 0: ImportLines { }
+        HorizontalLayout {
+            alignment: end;
+            Button {
+                text: @tr("Hide");
+                kind: ButtonKind.ghost;
+                enabled: !PresetsState.importing;
+                clicked => { PresetsState.hide-import(); }
+            }
+        }
+    }
+}
+
+/// The Presets window: the list, what to apply with, what to apply to, and
+/// the apply's own result.
+export component PresetsSheet inherits Rectangle {
+    in-out property <bool> open: false;
+    callback closed();
+    width: 100%;
+    height: 100%;
+    background: transparent;
+    /// The list is as tall as the window allows, six lines at the most.
+    property <length> list-height: clamp(root.height - 520px - (PresetsState.has-import ? 200px : 0px), 150px, 308px);
+
+    changed open => {
+        if (root.open) { PresetsState.opened(); }
+        else { PresetsState.dismissed(); }
+    }
+
+    sheet := Sheet {
+        open <=> root.open;
+        sheet-width: 640px;
+        title: @tr("Presets");
+        cancel-text: PresetsState.cancel-label;
+        confirm-text: PresetsState.apply-label;
+        can-confirm: PresetsState.can-apply;
+        foot-note: PresetsState.why-not;
+        confirmed => { PresetsState.apply-preset(); }
+        closed => { root.closed(); }
+        stepped(dir) => { PresetsState.stepped(dir); }
+
+        Text {
+            accessible-role: none;
+            text: PresetsState.lede;
+            color: Theme.text-muted;
+            font-size: Theme.font-sm;
+            wrap: word-wrap;
+            height: self.preferred-height;
+        }
+
+        // ── Find a preset, or bring in more ───────────────────────────
+        HorizontalLayout {
+            spacing: Theme.space-2;
+            TextField {
+                horizontal-stretch: 1;
+                min-width: 120px;
+                text <=> PresetsState.query;
+                placeholder-text: @tr("Search by name or group");
+                label: @tr("Search presets");
+                edited(words) => { PresetsState.search-edited(words); }
+            }
+            Button {
+                text: @tr("Import files…");
+                kind: ButtonKind.secondary;
+                enabled: !PresetsState.importing;
+                clicked => { PresetsState.import-files(); }
+            }
+            Button {
+                text: @tr("Import a folder…");
+                kind: ButtonKind.secondary;
+                enabled: !PresetsState.importing;
+                clicked => { PresetsState.import-folder(); }
+            }
+        }
+        if PresetsState.problems.length > 0: VerticalLayout {
+            spacing: 2px;
+            Text {
+                accessible-role: none;
+                text: PresetsState.problems-head;
+                color: Theme.warn-yellow;
+                font-size: Theme.font-xs;
+                wrap: word-wrap;
+                height: self.preferred-height;
+            }
+            for line in PresetsState.problems: Text {
+                text: line;
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                overflow: elide;
+            }
+        }
+        if PresetsState.has-import: ImportBlock { }
+
+        // ── The presets ───────────────────────────────────────────────
+        if PresetsState.loading: Text {
+            accessible-role: none;
+            text: @tr("Looking for presets…");
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+        }
+        if !PresetsState.loading && PresetsState.load-error != "": Text {
+            accessible-role: none;
+            text: PresetsState.load-error;
+            color: Theme.warn-red;
+            font-size: Theme.font-xs;
+            wrap: word-wrap;
+            height: self.preferred-height;
+        }
+        if !PresetsState.loading && PresetsState.load-error == "": Text {
+            text: PresetsState.count-line;
+            color: Theme.text-dim;
+            font-size: Theme.font-xs;
+            wrap: word-wrap;
+            height: self.preferred-height;
+        }
+        if !PresetsState.loading && PresetsState.load-error == "" && PresetsState.empty-line != "": Text {
+            accessible-role: none;
+            text: PresetsState.empty-line;
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            wrap: word-wrap;
+            height: self.preferred-height;
+        }
+        if PresetsState.rows.length > 0: PresetList {
+            height: root.list-height;
+        }
+        HorizontalLayout {
+            spacing: Theme.space-2;
+            Text {
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+                text: PresetsState.chosen-line;
+                color: Theme.text-secondary;
+                font-size: Theme.font-xs;
+                overflow: elide;
+            }
+            if PresetsState.can-remove: Button {
+                text: @tr("Remove");
+                kind: ButtonKind.ghost;
+                enabled: !PresetsState.busy;
+                clicked => { PresetsState.remove-asked(); }
+            }
+        }
+
+        // ── Which program lays it over the photos ─────────────────────
+        FieldBlock {
+            label: @tr("Apply with");
+            for program in PresetsState.programs: VerticalLayout {
+                spacing: 2px;
+                Radio {
+                    label: program.name;
+                    checked: program.chosen;
+                    enabled: program.usable && !PresetsState.busy;
+                    toggled => { PresetsState.program-picked(program.id); }
+                }
+                if program.note != "": HorizontalLayout {
+                    padding-left: 16px + Theme.space-2;
+                    Text {
+                        accessible-role: none;
+                        text: program.note;
+                        color: Theme.text-muted;
+                        font-size: Theme.font-xs;
+                        wrap: word-wrap;
+                        height: self.preferred-height;
+                    }
+                }
+            }
+        }
+
+        // ── What the preset is laid over ──────────────────────────────
+        if PresetsState.album-open: FieldBlock {
+            label: @tr("Apply to");
+            Segmented {
+                label: @tr("Apply to");
+                options: PresetsState.scope-options;
+                labels: PresetsState.scope-labels;
+                current: PresetsState.scope;
+                picks: false;
+                enabled: !PresetsState.busy;
+                selected(scope) => { PresetsState.scope-picked(scope); }
+            }
+            Checkbox {
+                label: @tr("Also apply to photos that already have an edit");
+                checked: PresetsState.include-edited;
+                follows: true;
+                enabled: !PresetsState.busy;
+                toggled => {
+                    PresetsState.include-edited-toggled(!PresetsState.include-edited);
+                }
+            }
+            Text {
+                accessible-role: none;
+                text: @tr("Photos that already have an edit are left alone unless you tick this. Conrod remembers the preset and the program for this album.");
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                wrap: word-wrap;
+                height: self.preferred-height;
+            }
+        }
+        if !PresetsState.album-open: Text {
+            accessible-role: none;
+            text: PresetsState.album-line;
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            wrap: word-wrap;
+            height: self.preferred-height;
+        }
+
+        // ── What the apply is doing, and how it ended ─────────────────
+        if PresetsState.busy && PresetsState.status-line != "": Text {
+            accessible-role: none;
+            text: PresetsState.status-line;
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            wrap: word-wrap;
+            height: self.preferred-height;
+        }
+        if PresetsState.has-result: Rectangle {
+            background: Theme.surface;
+            border-width: 1px;
+            border-color: PresetsState.result-bad ? Theme.warn-red : Theme.border;
+            border-radius: Theme.radius-md;
+            height: result-text.preferred-height + 2 * Theme.space-3;
+            result-text := Text {
+                accessible-role: none;
+                x: Theme.space-3;
+                y: Theme.space-3;
+                width: parent.width - 2 * Theme.space-3;
+                text: PresetsState.result-line;
+                color: PresetsState.result-bad ? Theme.warn-red : Theme.text;
+                font-size: Theme.font-xs;
+                wrap: word-wrap;
+            }
+        }
+        if PresetsState.has-result && PresetsState.next-line != "": Text {
+            accessible-role: none;
+            text: PresetsState.next-line;
+            color: Theme.text;
+            font-size: Theme.font-sm;
+            wrap: word-wrap;
+            height: self.preferred-height;
+        }
+        if PresetsState.has-result && PresetsState.can-open: HorizontalLayout {
+            alignment: start;
+            Button {
+                text: @tr("Open in Greycard");
+                kind: ButtonKind.secondary;
+                clicked => { PresetsState.open-in-greycard(); }
+            }
+        }
+    }
+}
+
+/// Settings, External: the way into the Presets window with no album open.
+export component PresetsCard inherits TabCard {
+    title: @tr("Presets");
+    hint: @tr("Look through your presets, add the ones you already have, and apply one to an album.");
+
+    TabRow {
+        first: true;
+        label: @tr("Photo presets");
+        hint: @tr("Works with any photo program that can use them.");
+        Button {
+            text: @tr("Presets…");
+            kind: ButtonKind.secondary;
+            clicked => { PresetsState.raise(); }
+        }
+    }
+}
