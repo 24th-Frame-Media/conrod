@@ -458,6 +458,162 @@ fn a_library_written_by_the_legacy_app_opens_and_reads() {
     assert_eq!(labels[0].features, Some(serde_json::json!([0.3, 0.4])));
 }
 
+// --- leftover rejects from frame marks before 8193318c -----------------------
+//
+// Up to beta 2, marking a frame rejected wrote rejected=1 on every subject,
+// and taking it back cleared them (and their cull reasons). Now only the
+// frame is marked, so a beta 2 library carries subject rejects that are
+// really the frame's. Opening it must clear exactly those: frames still
+// rejected whose subjects are ALL rejected, leaving cull reasons alone.
+
+fn write_beta2_library(path: &Path) {
+    let raw = Connection::open(path).unwrap();
+    raw.pragma_update(None, "foreign_keys", "OFF").unwrap();
+    raw.execute_batch(include_str!("../../../fixtures/beta2_library.sql"))
+        .unwrap();
+}
+
+fn det_state(conn: &Connection, id: i64) -> (i64, Option<String>, Option<i64>) {
+    conn.query_row(
+        "SELECT COALESCE(rejected,0),cull_reason,stars FROM detections WHERE id=?",
+        [id],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_beta2_librarys_leftover_subject_rejects_are_cleared_once_and_nothing_else_moves() {
+    let db_path = temp_db_path("beta2_library");
+    write_beta2_library(&db_path);
+    let conn = conrod_store::connect(Some(&db_path)).unwrap();
+
+    // Frame 1 (rejected, both subjects rejected): subjects cleared, reasons kept.
+    assert_eq!(det_state(&conn, 1), (0, Some("blurred".into()), None));
+    assert_eq!(det_state(&conn, 2), (0, None, None));
+    // Frame 2 (rejected, mixed subjects): untouched.
+    assert_eq!(det_state(&conn, 3), (1, Some("behind".into()), None));
+    assert_eq!(det_state(&conn, 4), (0, None, None));
+    // Frame 3 (not rejected, one subject rejected by hand): untouched.
+    assert_eq!(det_state(&conn, 5), (1, None, None));
+    // Frame 5 (rejected, only subject rejected and starred): cleared, star kept.
+    assert_eq!(det_state(&conn, 6), (0, None, Some(5)));
+    // Frame 6 (normal, auto-culled subject): untouched.
+    assert_eq!(det_state(&conn, 7), (0, Some("blurred".into()), None));
+    // The frames themselves keep their marks.
+    let frames: Vec<i64> = {
+        let mut stmt = conn
+            .prepare("SELECT COALESCE(rejected,0) FROM images ORDER BY id")
+            .unwrap();
+        stmt.query_map([], |r| r.get::<_, i64>(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    };
+    assert_eq!(frames, vec![1, 1, 0, 1, 1, 0]);
+    // The one-time stamp is in the library, so this never runs again.
+    let stamped: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM library_migrations WHERE name='frame_rejects_leave_subjects_v1'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(stamped, 1);
+}
+
+#[test]
+fn the_leftover_migration_never_runs_twice_and_spares_a_new_library() {
+    // A beta 2 library migrated once: a later all-rejected pattern (a subject
+    // reject covering every subject of a rejected frame, made by this
+    // version) must survive a reopen at a new path, which re-runs migrate().
+    let db_path = temp_db_path("beta2_twice");
+    write_beta2_library(&db_path);
+    {
+        let conn = conrod_store::connect(Some(&db_path)).unwrap();
+        conn.execute(
+            "INSERT INTO images(id,job_id,path,status,rejected) VALUES(7,1,'/shoot/later.CR3','done',1)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO detections(image_id,cls,conf,rejected,region_type) VALUES(7,'car',0.9,1,'vehicle')",
+            [],
+        )
+        .unwrap();
+    }
+    let copy_path = temp_db_path("beta2_twice_copy");
+    std::fs::copy(&db_path, &copy_path).unwrap();
+    let conn = conrod_store::connect(Some(&copy_path)).unwrap();
+    let later: i64 = conn
+        .query_row(
+            "SELECT COALESCE(rejected,0) FROM detections WHERE image_id=7",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(later, 1, "the stamped migration does not run again");
+
+    // A library made by this version is stamped at creation, before any
+    // marks exist, so the same pattern made by hand afterwards is untouched.
+    let fresh_path = temp_db_path("fresh_leftover");
+    {
+        let conn = conrod_store::connect(Some(&fresh_path)).unwrap();
+        conn.execute(
+            "INSERT INTO jobs(id,root,created_at,status,settings_json) VALUES(1,'/shoot',0,'done','{}')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO images(id,job_id,path,status,rejected) VALUES(1,1,'/shoot/a.CR3','done',1)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO detections(image_id,cls,conf,rejected,region_type) VALUES(1,'car',0.9,1,'vehicle')",
+            [],
+        )
+        .unwrap();
+    }
+    let fresh_copy = temp_db_path("fresh_leftover_copy");
+    std::fs::copy(&fresh_path, &fresh_copy).unwrap();
+    let conn = conrod_store::connect(Some(&fresh_copy)).unwrap();
+    let kept: i64 = conn
+        .query_row("SELECT COALESCE(rejected,0) FROM detections", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(kept, 1, "a library made by this version is never migrated");
+}
+
+#[test]
+fn a_failed_leftover_migration_rolls_back_and_runs_again_next_open() {
+    // A crash half way through is the update done and the stamp not yet
+    // written: one transaction means either both land or neither does, and
+    // the next open tries again. Simulated by a trigger that refuses the
+    // stamp insert.
+    let db_path = temp_db_path("beta2_crash");
+    write_beta2_library(&db_path);
+    {
+        let raw = Connection::open(&db_path).unwrap();
+        raw.execute_batch(
+            "CREATE TABLE IF NOT EXISTS library_migrations(name TEXT PRIMARY KEY, applied_at REAL NOT NULL);
+             CREATE TRIGGER fail_leftover_stamp BEFORE INSERT ON library_migrations
+             BEGIN SELECT RAISE(ABORT,'simulated crash'); END;",
+        )
+        .unwrap();
+    }
+    assert!(conrod_store::connect(Some(&db_path)).is_err());
+    {
+        let raw = Connection::open(&db_path).unwrap();
+        assert_eq!(det_state(&raw, 1).0, 1, "the update rolled back with the stamp");
+        raw.execute_batch("DROP TRIGGER fail_leftover_stamp")
+            .unwrap();
+    }
+    let conn = conrod_store::connect(Some(&db_path)).unwrap();
+    assert_eq!(det_state(&conn, 1), (0, Some("blurred".into()), None));
+}
+
 #[test]
 fn the_schema_keeps_every_column_of_the_legacy_schema() {
     let rust_db = temp_db_path("schema_rust");

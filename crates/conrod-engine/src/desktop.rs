@@ -5878,6 +5878,117 @@ mod tests {
         );
     }
 
+    /// Opening a beta 2 library clears the subject rejects a frame mark left
+    /// behind, and nothing a photographer sees changes while the frame stays
+    /// rejected: the summary, the review payload (apart from those subjects'
+    /// own rejected flags) and the write preview are identical before and
+    /// after. Taking the frame's reject back then frees only the subjects
+    /// with no cull reason of their own.
+    #[test]
+    fn opening_a_beta2_library_changes_nothing_visible_while_the_frame_stays_rejected() {
+        fn beta2_root(tag: &str) -> PathBuf {
+            let root = std::env::temp_dir().join(format!(
+                "conrod-{tag}-{}-{}",
+                std::process::id(),
+                now()
+            ));
+            std::fs::create_dir_all(&root).unwrap();
+            let conn = rusqlite::Connection::open(root.join("conrod.db")).unwrap();
+            conn.pragma_update(None, "foreign_keys", "OFF").unwrap();
+            conn.execute_batch(include_str!("../../../fixtures/beta2_library.sql"))
+                .unwrap();
+            drop(conn);
+            root
+        }
+        let job = 1;
+        // Before: the same library with the migration stamp already present,
+        // so opening it runs everything except the leftover-reject clearing.
+        let before_root = beta2_root("beta2-visible-before");
+        {
+            let conn = rusqlite::Connection::open(before_root.join("conrod.db")).unwrap();
+            conn.execute_batch(&format!(
+                "CREATE TABLE IF NOT EXISTS library_migrations(name TEXT PRIMARY KEY, applied_at REAL NOT NULL);
+                 INSERT INTO library_migrations(name,applied_at) VALUES('{}',0);",
+                conrod_store::LEFTOVER_REJECTS_MIGRATION
+            ))
+            .unwrap();
+        }
+        let (summary_before, review_before, preview_before) = {
+            let before = Desktop::open(before_root.clone()).unwrap();
+            (
+                before
+                    .dispatch("summary", json!({"jobId": job}))
+                    .unwrap(),
+                before
+                    .dispatch("review", json!({"jobId": job}))
+                    .unwrap(),
+                before
+                    .dispatch("write_preview", json!({"jobId": job, "compare": true}))
+                    .unwrap(),
+            )
+        };
+        drop(before_root);
+
+        let after_root = beta2_root("beta2-visible-after");
+        let after = Desktop::open(after_root.clone()).unwrap();
+        let summary_after = after
+            .dispatch("summary", json!({"jobId": job}))
+            .unwrap();
+        let review_after = after
+            .dispatch("review", json!({"jobId": job}))
+            .unwrap();
+        let preview_after = after
+            .dispatch("write_preview", json!({"jobId": job, "compare": true}))
+            .unwrap();
+        assert_eq!(summary_before, summary_after, "counts and lists unchanged");
+        assert_eq!(
+            preview_before, preview_after,
+            "what a write would put in the files is unchanged"
+        );
+        // The only review difference is the cleared flags on the subjects of
+        // frame 1 (ids 1, 2) and frame 5 (id 6): masking those in the before
+        // payload makes the two identical.
+        let mut masked = review_before.clone();
+        for det in masked["detections"]
+            .as_array_mut()
+            .expect("review detections")
+            .iter_mut()
+            .filter(|det| [1, 2, 6].contains(&det["id"].as_i64().unwrap_or(0)))
+        {
+            det["rejected"] = json!(0);
+        }
+        assert_eq!(masked, review_after, "only the cleared subject flags differ");
+
+        // Taking frame 1 back frees its subject with no cull reason (id 2)
+        // and leaves the auto-culled one (id 1) set aside.
+        after
+            .dispatch("mark", json!({"imageId": 1, "rejected": false}))
+            .unwrap();
+        let payload = review_payload_typed(&lock(&after.reader), job).unwrap();
+        let frame = payload.frames.iter().find(|f| f.id == 1).unwrap().clone();
+        let dets: Vec<crate::review_types::ReviewDetection> = payload
+            .detections
+            .iter()
+            .filter(|d| d.image_id == 1)
+            .cloned()
+            .collect();
+        assert!(
+            !crate::verdict::frame_rejected(&frame, &dets),
+            "the lifted frame is no longer rejected"
+        );
+        let by_id = |id: i64| dets.iter().find(|d| d.id == id).unwrap();
+        assert!(
+            crate::verdict::subject_excluded(&frame, by_id(1)),
+            "the blurred subject stays set aside by its own cull reason"
+        );
+        assert!(
+            !crate::verdict::subject_excluded(&frame, by_id(2)),
+            "the subject with no reason of its own is free again"
+        );
+        drop(after);
+        std::fs::remove_dir_all(&after_root).unwrap();
+    }
+
     #[test]
     fn a_second_start_while_one_runs_waits_in_line_and_starts_after_it() {
         // Two folders, each with one frame: two albums.
