@@ -184,6 +184,9 @@ pub(crate) struct ApplyOutcome {
     pub failed: Vec<FailedFile>,
     /// Photos in a waiting package (Lightroom), never applied here.
     pub waiting: usize,
+    /// The outcome is a readiness report (Lightroom), not an apply:
+    /// its words say the preset is ready for photos, never applied.
+    pub ready_for: bool,
     /// Lines the task's words must carry (a restart, an import, ...).
     pub notes: Vec<String>,
 }
@@ -251,7 +254,7 @@ pub(crate) fn decode_text(bytes: &[u8]) -> std::result::Result<String, String> {
     }
     if bytes.starts_with(&[0xef, 0xbb, 0xbf]) {
         return String::from_utf8(bytes[3..].to_vec())
-            .map_err(|_| "This file is not valid UTF-8 text".to_string());
+            .map_err(|_| "This file is damaged or is not a preset".to_string());
     }
     // No BOM: UTF-16 XML starts `<` then a NUL byte, in one order or the
     // other. Anything else is read as UTF-8 and refused if it is not.
@@ -261,7 +264,8 @@ pub(crate) fn decode_text(bytes: &[u8]) -> std::result::Result<String, String> {
     if bytes.len() >= 4 && bytes[0] == 0 && bytes[2] == 0 && bytes[1] != 0 {
         return Ok(utf16(bytes, false));
     }
-    String::from_utf8(bytes.to_vec()).map_err(|_| "This file is not valid UTF-8 text".to_string())
+    String::from_utf8(bytes.to_vec())
+        .map_err(|_| "This file is damaged or is not a preset".to_string())
 }
 
 /// Decode the XML entities preset text carries (`&amp;`, a name with an
@@ -350,7 +354,7 @@ fn rdf_alt_text(text: &str, elem: &str) -> Option<String> {
 fn parse_xmp(text: &str) -> std::result::Result<ParsedPreset, String> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let Some(desc_at) = text.find("<rdf:Description") else {
-        return Err("This looks like a photo sidecar, not a preset".to_string());
+        return Err("This file holds the edits of one photo. It is not a preset".to_string());
     };
     let tag_end = text[desc_at..].find('>').map(|at| desc_at + at);
     let tag = tag_end.map_or("", |end| &text[desc_at..end]);
@@ -359,7 +363,7 @@ fn parse_xmp(text: &str) -> std::result::Result<ParsedPreset, String> {
         .as_deref()
         .is_some_and(|kind| kind.eq_ignore_ascii_case("look"))
     {
-        return Err("This is a Look profile, not a preset".to_string());
+        return Err("This is a Lightroom profile, not a preset".to_string());
     }
     let name = rdf_alt_text(text, "crs:Name")
         .filter(|name| !name.trim().is_empty())
@@ -385,7 +389,7 @@ fn parse_xmp(text: &str) -> std::result::Result<ParsedPreset, String> {
         || rdf_alt_text(text, "crs:Name").is_some();
     if !looks_preset {
         return Err(if text.contains("xmpMM:DocumentID") {
-            "This looks like a photo sidecar, not a preset".to_string()
+            "This file holds the edits of one photo. It is not a preset".to_string()
         } else {
             "This is not a preset file".to_string()
         });
@@ -445,7 +449,7 @@ fn parse_lrtemplate(text: &str) -> std::result::Result<ParsedPreset, String> {
     let kind = lua_string_field(text, "type");
     if let Some(kind) = &kind {
         if !kind.eq_ignore_ascii_case("develop") {
-            return Err("This is not a develop preset".to_string());
+            return Err("This Lightroom file is not a preset for editing photos".to_string());
         }
     }
     let uuid = lua_string_field(text, "uuid");
@@ -453,7 +457,7 @@ fn parse_lrtemplate(text: &str) -> std::result::Result<ParsedPreset, String> {
     if (title.is_none() && internal.is_none())
         || (uuid.is_none() && id.is_none() && !text.contains("settings"))
     {
-        return Err("This is not a Lightroom preset template".to_string());
+        return Err("This is not a Lightroom preset".to_string());
     }
     Ok(ParsedPreset {
         name: title.or(internal),
@@ -483,12 +487,12 @@ fn section_title(id: &str) -> String {
 /// Parse a Greycard `.gcp` preset: its JSON name and sections.
 pub(crate) fn parse_gcp(text: &str) -> std::result::Result<ParsedPreset, String> {
     let value: Value =
-        serde_json::from_str(text).map_err(|_| "This is not a Greycard preset file".to_string())?;
+        serde_json::from_str(text).map_err(|_| "This is not a Greycard preset".to_string())?;
     let name = value
         .get("name")
         .and_then(Value::as_str)
         .filter(|name| !name.trim().is_empty())
-        .ok_or_else(|| "This is not a Greycard preset file".to_string())?
+        .ok_or_else(|| "This is not a Greycard preset".to_string())?
         .trim()
         .to_string();
     let detail = value
@@ -519,7 +523,8 @@ pub(crate) fn parse_gcp(text: &str) -> std::result::Result<ParsedPreset, String>
 /// Read one preset file whole (bounded), returning its parse and the
 /// hash of its bytes. Refusals carry their reason.
 pub(crate) fn read_preset(path: &Path) -> std::result::Result<(ParsedPreset, String), String> {
-    let format = format_of_path(path).ok_or_else(|| "Unknown preset format".to_string())?;
+    let format =
+        format_of_path(path).ok_or_else(|| "Conrod does not know this kind of file".to_string())?;
     let len = std::fs::metadata(path)
         .map(|meta| meta.len())
         .map_err(|e| format!("cannot read {} ({e})", path.display()))?;
@@ -834,14 +839,14 @@ pub(crate) fn preset_scope(
         "picked" | "hand_picked" | "hand_picks" => Ok(PresetScope::Picked),
         "selected" | "selection" => {
             if image_ids.is_empty() {
-                return Err("No photos are selected".to_string());
+                return Err("Select a photo first".to_string());
             }
             Ok(PresetScope::Selected(image_ids.to_vec()))
         }
         "single" | "photo" | "image" => {
             let id = image_id
                 .or_else(|| image_ids.first().copied())
-                .ok_or_else(|| "A single-photo preset needs a photo".to_string())?;
+                .ok_or_else(|| "Select a photo first".to_string())?;
             Ok(PresetScope::Selected(vec![id]))
         }
         "" => {
@@ -1218,7 +1223,8 @@ fn import_one(
     index: &mut Vec<PresetFile>,
     replace: bool,
 ) -> std::result::Result<ImportOutcome, String> {
-    let format = format_of_path(candidate).ok_or_else(|| "Unknown preset format".to_string())?;
+    let format = format_of_path(candidate)
+        .ok_or_else(|| "Conrod does not know this kind of file".to_string())?;
     let len = std::fs::metadata(candidate)
         .map(|meta| meta.len())
         .map_err(|e| format!("cannot read {} ({e})", candidate.display()))?;
@@ -1337,7 +1343,7 @@ fn import_one(
         }
         counter += 1;
         if counter > 1000 {
-            return Err("This preset file name is already taken".to_string());
+            return Err("A different preset file with this name is already in Conrod".to_string());
         }
         dest = dest_dir.join(match &ext {
             Some(ext) => format!("{stem}_{counter}.{ext}"),
@@ -1481,7 +1487,7 @@ fn remove_with(d: &Desktop, ctx: &ProgramContext, id: &str) -> Result<Value> {
             program
         ));
     }
-    Err("No preset with that id is in Conrod's library".to_string())
+    Err("This preset is no longer there. Close this window and open it again".to_string())
 }
 
 // --- applying ----------------------------------------------------------------
@@ -1509,26 +1515,77 @@ pub(crate) struct ApplyReport {
     pub unchanged: usize,
     pub skipped: usize,
     pub waiting: usize,
+    pub ready_for: bool,
     pub failed: usize,
     pub failures: Vec<FailedFile>,
     #[serde(skip_serializing)]
     pub notes: Vec<String>,
 }
 
+/// A preset name in curly quotes, as a photographer reads it. Rust's
+/// `{:?}` would escape some names (`\"` and `\u{..}`), so results
+/// never use it for a name.
+pub(crate) fn quoted_name(name: &str) -> String {
+    format!("\u{201c}{name}\u{201d}")
+}
+
+fn photo_word(count: usize) -> &'static str {
+    if count == 1 {
+        "photo"
+    } else {
+        "photos"
+    }
+}
+
+fn skipped_sentence(count: usize) -> String {
+    if count == 1 {
+        "1 was left alone because it already has an edit".to_string()
+    } else {
+        format!("{count} were left alone because they already have an edit")
+    }
+}
+
 impl ApplyReport {
     /// One line with every count, for the task's detail and error.
+    /// The preset is named in curly quotes (a Rust `{:?}` would escape
+    /// some names), and every count that is 0 is left out, except that
+    /// an all-zero result still shows its primary count. `unchanged`
+    /// from Greycard means the CLI reported this preset already on the
+    /// file, so it reads "already had it"; Lightroom counts are
+    /// readiness, never an apply.
     pub fn summary(&self) -> String {
-        if self.waiting > 0 {
-            format!(
-                "Preset {:?} is waiting in {}: {} waiting, {} skipped (already edited), {} failed of {} files",
-                self.preset, self.program_name, self.waiting, self.skipped, self.failed, self.total
-            )
-        } else {
-            format!(
-                "Preset {:?}: {} applied, {} unchanged, {} skipped (already edited), {} failed of {} files",
-                self.preset, self.applied, self.unchanged, self.skipped, self.failed, self.total
-            )
+        let name = quoted_name(&self.preset);
+        let mut parts: Vec<String> = Vec::new();
+        if self.ready_for {
+            parts.push(format!(
+                "{name} is ready for {} {} in Lightroom Classic",
+                self.waiting,
+                photo_word(self.waiting)
+            ));
+        } else if self.applied > 0 {
+            parts.push(format!(
+                "{name} was applied to {} {}",
+                self.applied,
+                photo_word(self.applied)
+            ));
         }
+        if self.unchanged > 0 {
+            parts.push(format!("{} already had it", self.unchanged));
+        }
+        if self.skipped > 0 {
+            parts.push(skipped_sentence(self.skipped));
+        }
+        if self.failed > 0 {
+            parts.push(format!("{} failed", self.failed));
+        }
+        if parts.is_empty() {
+            parts.push(if self.ready_for {
+                format!("{name} is ready for 0 photos in Lightroom Classic")
+            } else {
+                format!("{name} was applied to 0 photos")
+            });
+        }
+        format!("{}.", parts.join(". "))
     }
 
     /// The summary with the notes a program must carry (a restart, an
@@ -1537,7 +1594,7 @@ impl ApplyReport {
         if self.notes.is_empty() {
             self.summary()
         } else {
-            format!("{}. {}", self.summary(), self.notes.join(". "))
+            format!("{} {}", self.summary(), self.notes.join(". "))
         }
     }
 
@@ -1548,12 +1605,17 @@ impl ApplyReport {
         if self.failures.is_empty() {
             return Ok(());
         }
-        let mut message = self.summary();
-        if let Some(first) = self.failures.first() {
-            message.push_str(&format!(". {}: {}", first.path, first.error));
-            if self.failures.len() > 1 {
-                message.push_str(&format!(", and {} more like it", self.failures.len() - 1));
-            }
+        // Name at most three failed photos and their reasons here; the
+        // full list is already in the activity log (one note each).
+        let named: Vec<String> = self
+            .failures
+            .iter()
+            .take(3)
+            .map(|f| format!("{}: {}", f.path, f.error))
+            .collect();
+        let mut message = format!("{} {}", self.summary(), named.join("; "));
+        if self.failures.len() > 3 {
+            message.push_str(&format!("; and {} more", self.failures.len() - 3));
         }
         Err(message)
     }
@@ -1564,7 +1626,10 @@ impl ApplyReport {
 pub(crate) fn apply_command(d: &Arc<Desktop>, a: &PresetApplyArgs) -> Result<Value> {
     crate::library::require_job(d, a.job_id)?;
     if d.status()["activeJob"].as_i64() == Some(a.job_id) {
-        return Err("Finish or stop scanning this album before applying a preset".to_string());
+        return Err(
+            "This album is still being scanned. Wait until it is done, or stop the scan, then try again"
+                .to_string(),
+        );
     }
     let job = a.job_id;
     let req = ApplyPresetRequest {
@@ -1597,7 +1662,9 @@ pub(crate) fn apply_with(
     crate::library::require_job(d, job)?;
     let (rows, _, _) = build_catalogue(ctx);
     let Some(entry) = rows.iter().find(|r| r.id == req.preset_id).cloned() else {
-        return Err("No preset with that id".to_string());
+        return Err(
+            "This preset is no longer there. Close this window and open it again".to_string(),
+        );
     };
     let all = programs();
     let Some(program) = all.iter().find(|p| p.id() == req.program) else {
@@ -1625,11 +1692,9 @@ pub(crate) fn apply_with(
         .collect();
     if scoped.files.is_empty() {
         return Err(match &req.scope {
-            PresetScope::Selected(_) => "No photos are selected to apply a preset to".to_string(),
-            _ => format!(
-                "No photos in the {:?} scope of this album",
-                req.scope.word()
-            ),
+            PresetScope::Keepers => "This album has no suggested keepers yet".to_string(),
+            PresetScope::Picked => "No photos are picked in this album yet".to_string(),
+            PresetScope::Selected(_) => "No photos are selected".to_string(),
         });
     }
     let total = scoped.files.len() + scoped.missing_ids.len();
@@ -1653,7 +1718,10 @@ pub(crate) fn apply_with(
     }
 
     task.progress(0, total as u64);
-    task.detail(format!("Applying preset {:?} in album {job}", entry.name));
+    task.detail(format!(
+        "Applying preset {} in album {job}",
+        quoted_name(&entry.name)
+    ));
 
     let outcome = program.apply(ctx, job, &entry, &existing, req.include_edited, stop, task)?;
     failures.extend(outcome.failed);
@@ -1669,6 +1737,7 @@ pub(crate) fn apply_with(
         unchanged: outcome.unchanged,
         skipped: outcome.skipped,
         waiting: outcome.waiting,
+        ready_for: outcome.ready_for,
         failed,
         failures,
         notes: outcome.notes,
@@ -1946,9 +2015,12 @@ crs:PresetType=\"Look\" crs:UUID=\"LOOK-1\">\
     #[test]
     fn a_sidecar_and_a_look_xmp_are_refused_as_presets() {
         let sidecar = parse_xmp(XMP_SIDECAR).unwrap_err();
-        assert!(sidecar.contains("sidecar"), "{sidecar}");
+        assert!(
+            sidecar.contains("holds the edits of one photo"),
+            "{sidecar}"
+        );
         let look = parse_xmp(XMP_LOOK).unwrap_err();
-        assert!(look.contains("Look profile"), "{look}");
+        assert!(look.contains("Lightroom profile"), "{look}");
     }
 
     #[test]
@@ -2004,7 +2076,7 @@ crs:PresetType=\"Look\" crs:UUID=\"LOOK-1\">\
         let print = LRTEMPLATE.replace("\"Develop\"", "\"Print\"");
         assert!(parse_lrtemplate(&print)
             .unwrap_err()
-            .contains("not a develop preset"));
+            .contains("not a preset for editing photos"));
         assert!(parse_lrtemplate("hello = 1").is_err());
     }
 
@@ -2098,7 +2170,7 @@ crs:PresetType=\"Look\" crs:UUID=\"LOOK-1\">\
         assert!(out["refused"][0]["reason"]
             .as_str()
             .unwrap()
-            .contains("sidecar"));
+            .contains("holds the edits"));
         let stored = PathBuf::from(out["imported"][0]["path"].as_str().unwrap());
         assert!(
             stored.starts_with(root.join("Racing")),
@@ -2236,7 +2308,7 @@ crs:PresetType=\"Look\" crs:UUID=\"LOOK-1\">\
         let err = remove_with(lib.d(), &ctx, &warm_id).unwrap_err();
         assert!(err.contains("own folder"), "{err}");
         let err = remove_with(lib.d(), &ctx, "xmp:nope").unwrap_err();
-        assert!(err.contains("library"), "{err}");
+        assert!(err.contains("no longer there"), "{err}");
         let _ = fs::remove_dir_all(&incoming);
         let _ = fs::remove_dir_all(&stub_dir);
     }
@@ -2441,7 +2513,7 @@ crs:PresetType=\"Look\" crs:UUID=\"LOOK-1\">\
         let bad = apply_req("gcp:nope", "greycard", PresetScope::Keepers);
         assert!(apply_with(lib.d(), lib.job, &bad, &ctx, &stop, &task)
             .unwrap_err()
-            .contains("No preset with that id"));
+            .contains("no longer there"));
         let bad_program = apply_req(&entry.id, "nope", PresetScope::Keepers);
         assert!(
             apply_with(lib.d(), lib.job, &bad_program, &ctx, &stop, &task)
@@ -2554,12 +2626,16 @@ crs:PresetType=\"Look\" crs:UUID=\"LOOK-1\">\
         task.finish();
         assert_eq!(report.waiting, 1);
         assert!(
-            report.summary().contains("waiting in Lightroom Classic"),
+            report
+                .summary()
+                .contains("is ready for 1 photo in Lightroom Classic"),
             "{}",
             report.summary()
         );
         assert!(
-            report.detail_line().contains("must be restarted"),
+            report
+                .detail_line()
+                .contains("Restart Lightroom Classic so that it sees the new preset"),
             "{}",
             report.detail_line()
         );
@@ -2851,6 +2927,186 @@ crs:PresetType=\"Look\" crs:UUID=\"LOOK-1\">\
                 .iter()
                 .all(|p| p["name"] != json!("Gone Preset")),
             "no unavailable row from ignored keys: {listed}"
+        );
+        let _ = fs::remove_dir_all(&stub_dir);
+    }
+
+    fn report(
+        preset: &str,
+        ready_for: bool,
+        waiting: usize,
+        applied: usize,
+        unchanged: usize,
+        skipped: usize,
+        failures: Vec<FailedFile>,
+    ) -> ApplyReport {
+        let failed = failures.len();
+        ApplyReport {
+            preset: preset.to_string(),
+            program: if ready_for { "lightroom" } else { "greycard" }.to_string(),
+            program_name: String::new(),
+            preset_path: String::new(),
+            scope: "keepers".to_string(),
+            total: applied + unchanged + skipped + failed + waiting,
+            applied,
+            unchanged,
+            skipped,
+            waiting,
+            ready_for,
+            failed,
+            failures,
+            notes: Vec::new(),
+        }
+    }
+
+    fn failed_file(name: &str) -> FailedFile {
+        FailedFile {
+            path: format!("/photos/{name}"),
+            error: "corrupt sidecar".to_string(),
+        }
+    }
+
+    #[test]
+    fn result_words_cover_plural_singular_and_zero_counts() {
+        // The brief's examples, word for word. Zero counts are left
+        // out, except that an all-zero result still shows its count.
+        let plural = report(
+            "Warm Negative",
+            false,
+            0,
+            12,
+            3,
+            2,
+            vec![failed_file("x.jpg")],
+        );
+        assert_eq!(
+            plural.summary(),
+            "“Warm Negative” was applied to 12 photos. 3 already had it. \
+             2 were left alone because they already have an edit. 1 failed."
+        );
+        let singular = report("Warm Negative", false, 0, 1, 0, 1, vec![]);
+        assert_eq!(
+            singular.summary(),
+            "“Warm Negative” was applied to 1 photo. \
+             1 was left alone because it already has an edit."
+        );
+        let only_applied = report("Warm Negative", false, 0, 2, 0, 0, vec![]);
+        assert_eq!(
+            only_applied.summary(),
+            "“Warm Negative” was applied to 2 photos."
+        );
+        let all_zero = report("Warm Negative", false, 0, 0, 0, 0, vec![]);
+        assert_eq!(
+            all_zero.summary(),
+            "“Warm Negative” was applied to 0 photos."
+        );
+
+        // Lightroom reads as readiness, never as an apply.
+        let ready = report("Track Warm", true, 12, 0, 0, 2, vec![]);
+        assert_eq!(
+            ready.summary(),
+            "“Track Warm” is ready for 12 photos in Lightroom Classic. \
+             2 were left alone because they already have an edit."
+        );
+        let ready_one = report("Track Warm", true, 1, 0, 0, 1, vec![]);
+        assert_eq!(
+            ready_one.summary(),
+            "“Track Warm” is ready for 1 photo in Lightroom Classic. \
+             1 was left alone because it already has an edit."
+        );
+        let ready_zero = report("Track Warm", true, 0, 0, 0, 0, vec![]);
+        assert_eq!(
+            ready_zero.summary(),
+            "“Track Warm” is ready for 0 photos in Lightroom Classic."
+        );
+    }
+
+    #[test]
+    fn result_words_quote_names_without_escapes() {
+        // A name with quotes reads as written inside curly quotes, with
+        // no backslash escapes; a Japanese name reads as itself.
+        let quoted = report("My \"Quoted\" Preset", false, 0, 1, 0, 0, vec![]);
+        assert_eq!(
+            quoted.summary(),
+            "“My \"Quoted\" Preset” was applied to 1 photo."
+        );
+        assert!(!quoted.summary().contains('\\'), "{}", quoted.summary());
+        let japanese = report("東京のプリセット", false, 0, 1, 0, 0, vec![]);
+        assert_eq!(
+            japanese.summary(),
+            "“東京のプリセット” was applied to 1 photo."
+        );
+    }
+
+    #[test]
+    fn a_failed_result_names_at_most_three_photos() {
+        let five = report(
+            "Warm Negative",
+            false,
+            0,
+            1,
+            0,
+            0,
+            (1..=5).map(|n| failed_file(&format!("p{n}.jpg"))).collect(),
+        );
+        let err = five.outcome().unwrap_err();
+        assert!(err.contains("5 failed"), "{err}");
+        assert!(
+            err.contains("p1.jpg") && err.contains("p2.jpg") && err.contains("p3.jpg"),
+            "{err}"
+        );
+        assert!(!err.contains("p4.jpg") && !err.contains("p5.jpg"), "{err}");
+        assert!(err.contains("and 2 more"), "{err}");
+
+        let two = report(
+            "Warm Negative",
+            false,
+            0,
+            1,
+            0,
+            0,
+            vec![failed_file("a.jpg"), failed_file("b.jpg")],
+        );
+        let err = two.outcome().unwrap_err();
+        assert!(err.contains("a.jpg") && err.contains("b.jpg"), "{err}");
+        assert!(!err.contains("and "), "{err}");
+
+        let clean = report("Warm Negative", false, 0, 1, 0, 0, vec![]);
+        assert!(clean.outcome().is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn empty_scopes_say_so_plainly() {
+        let lib = Lib::new("preset-empty-scope");
+        let (bin, stub_dir) = stub_greycard_cli("empty-scope");
+        let ctx = test_ctx(lib.d(), bin, vec![], lib.root.clone(), false);
+        let entry = find_row(&ctx, "Warm Negative");
+        let stop = AtomicBool::new(false);
+        let task = lib.d().hub.start("test empty scope", 0);
+        for (scope, want) in [
+            (
+                PresetScope::Keepers,
+                "This album has no suggested keepers yet",
+            ),
+            (
+                PresetScope::Picked,
+                "No photos are picked in this album yet",
+            ),
+            (PresetScope::Selected(vec![9999]), "No photos are selected"),
+        ] {
+            let req = apply_req(&entry.id, "greycard", scope);
+            let err = apply_with(lib.d(), lib.job, &req, &ctx, &stop, &task).unwrap_err();
+            assert_eq!(err, want);
+        }
+        task.fail("test");
+        assert_eq!(
+            preset_scope(Some("selected"), &[], None).unwrap_err(),
+            "Select a photo first"
+        );
+        assert_eq!(
+            preset_scope(Some("single"), &[], None).unwrap_err(),
+            "Select a photo first"
         );
         let _ = fs::remove_dir_all(&stub_dir);
     }

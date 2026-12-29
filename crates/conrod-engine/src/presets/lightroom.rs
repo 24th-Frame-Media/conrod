@@ -14,7 +14,7 @@
 //!
 //! Applying then writes the version 2 bridge package (preset packages
 //! only; verdict packages stay version 1). The task words say the preset
-//! is waiting in Lightroom Classic, never that it was applied there.
+//! is ready for photos in Lightroom Classic, never that it was applied there.
 
 use super::{ApplyOutcome, CatalogPreset, PresetFile, PresetProgram, ProgramContext};
 use crate::desktop::Result;
@@ -88,8 +88,7 @@ enum CopyError {
 }
 
 /// The plain refusal for a same name and group already in Lightroom.
-const NAME_CLASH: &str =
-    "Lightroom Classic already has a different preset with that name in that group";
+const NAME_CLASH: &str = "Lightroom Classic already has a different preset with this name in the same group. Rename one of them, then try again";
 
 /// Copy `bytes` to `dest` through a temp name in the same folder and a
 /// rename, so Lightroom never sees half a file. `dest` must be absent.
@@ -379,7 +378,10 @@ impl PresetProgram for LightroomProgram {
         _stop: &AtomicBool,
         task: &Task,
     ) -> Result<ApplyOutcome> {
-        let mut outcome = ApplyOutcome::default();
+        let mut outcome = ApplyOutcome {
+            ready_for: true,
+            ..ApplyOutcome::default()
+        };
         if files.is_empty() {
             return Ok(outcome);
         }
@@ -393,36 +395,40 @@ impl PresetProgram for LightroomProgram {
             if let Some(settings) = settings_dir.filter(|dir| dir.is_dir()) {
                 match copy_into_lightroom(&roots, &settings, preset) {
                     Ok(CopyOutcome::Copied) => outcome.notes.push(format!(
-                        "Preset {:?} was copied into Lightroom Classic's preset folder; \
-                         Lightroom Classic must be restarted to see it",
-                        preset.name
+                        "Preset {} was copied into Lightroom Classic's preset folder; \
+                         Restart Lightroom Classic so that it sees the new preset",
+                        super::quoted_name(&preset.name)
                     )),
                     Ok(CopyOutcome::AlreadyThere) => outcome.notes.push(format!(
-                        "Preset {:?} is already in Lightroom Classic's preset folder",
-                        preset.name
+                        "Preset {} is already in Lightroom Classic's preset folder",
+                        super::quoted_name(&preset.name)
                     )),
                     Err(CopyError::Refused(message)) => return Err(message),
                     Err(CopyError::Failed(e)) => outcome.notes.push(format!(
-                        "Preset {:?} could not be copied into Lightroom Classic's preset folder ({e}); \
+                        "Preset {} could not be copied into Lightroom Classic's preset folder ({e}); \
                          it must be imported in Lightroom Classic: {}",
-                        preset.name, preset.path
+                        super::quoted_name(&preset.name),
+                        preset.path
                     )),
                 }
             }
         }
         if preset.format == "lrtemplate" {
             outcome.notes.push(format!(
-                "Preset {:?} must be imported in Lightroom Classic",
-                preset.name
+                "Preset {} must be imported in Lightroom Classic",
+                super::quoted_name(&preset.name)
             ));
         }
         let package = write_preset_package(ctx, job, preset, files, include_edited)?;
         task.progress(files.len() as u64, files.len() as u64);
         task.detail(format!(
-            "Preset {:?} is waiting in Lightroom Classic",
-            preset.name
+            "{} is ready for {} {} in Lightroom Classic",
+            super::quoted_name(&preset.name),
+            files.len(),
+            if files.len() == 1 { "photo" } else { "photos" }
         ));
         outcome.waiting = files.len();
+        outcome.ready_for = true;
         let _ = package;
         Ok(outcome)
     }
@@ -548,7 +554,7 @@ crs:PresetType=\"Normal\" crs:UUID=\"ABC-123\" crs:HasSettings=\"True\">\
             outcome
                 .notes
                 .iter()
-                .any(|n| n.contains("Lightroom Classic must be restarted to see it")),
+                .any(|n| n.contains("Restart Lightroom Classic so that it sees the new preset")),
             "{:?}",
             outcome.notes
         );
@@ -591,7 +597,7 @@ crs:PresetType=\"Normal\" crs:UUID=\"ABC-123\" crs:HasSettings=\"True\">\
         task.fail("test");
         assert_eq!(
             err,
-            "Lightroom Classic already has a different preset with that name in that group"
+            "Lightroom Classic already has a different preset with this name in the same group. Rename one of them, then try again"
         );
         assert_eq!(fs::read_to_string(&copied).unwrap(), "keep me");
 
@@ -819,7 +825,7 @@ crs:PresetType=\"Normal\" crs:UUID=\"ABC-123\" crs:HasSettings=\"True\">\
         task.fail("test");
         assert_eq!(
             err,
-            "Lightroom Classic already has a different preset with that name in that group"
+            "Lightroom Classic already has a different preset with this name in the same group. Rename one of them, then try again"
         );
         assert_eq!(
             fs::read_to_string(&clash).unwrap(),
@@ -883,7 +889,7 @@ crs:PresetType=\"Normal\" crs:UUID=\"ABC-123\" crs:HasSettings=\"True\">\
         task.fail("test");
         assert_eq!(
             err,
-            "Lightroom Classic already has a different preset with that name in that group"
+            "Lightroom Classic already has a different preset with this name in the same group. Rename one of them, then try again"
         );
         assert!(
             !settings.join("Racing").exists(),
