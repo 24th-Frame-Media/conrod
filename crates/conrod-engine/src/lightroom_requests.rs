@@ -247,6 +247,9 @@ struct AlbumRow {
     done: i64,
     results_at: Option<String>,
     origin: Option<String>,
+    /// How Lightroom spelled this folder when that is not how the album
+    /// stores it (see [`set_spelling`]).
+    spellings: Vec<String>,
 }
 
 fn album_rows(d: &Desktop) -> Result<Vec<AlbumRow>> {
@@ -291,6 +294,7 @@ fn album_rows(d: &Desktop) -> Result<Vec<AlbumRow>> {
                     .get("lightroom_origin")
                     .and_then(Value::as_str)
                     .map(str::to_string),
+                spellings: spellings_in(&settings),
             })
         })
         .collect())
@@ -333,7 +337,7 @@ pub fn albums_payload(d: &Desktop) -> Result<Value> {
         });
         // The other spellings of the folder through the drive letters, for a
         // Lightroom that says `Z:\shoot` of an album kept as `\\server\share\shoot`.
-        let aliases = crate::spelling::aliases_of(&root, &letters);
+        let aliases = crate::spelling::aliases_of(&root, &letters, &album.spellings);
         if !aliases.is_empty() {
             entry["aliases"] = json!(aliases);
         }
@@ -443,6 +447,42 @@ fn job_settings(d: &Desktop, job: i64) -> Map<String, Value> {
             .and_then(|text| serde_json::from_str::<Map<String, Value>>(text).ok())
     })
     .unwrap_or_default()
+}
+
+const SPELLINGS_KEY: &str = "lightroom_roots";
+
+fn spellings_in(settings: &Map<String, Value>) -> Vec<String> {
+    settings
+        .get(SPELLINGS_KEY)
+        .and_then(Value::as_array)
+        .map(|list| {
+            list.iter()
+                .filter_map(|spelling| spelling.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// How Lightroom spelled an album's folder when that is not how the album
+/// stores it.
+pub(crate) fn known_spellings(d: &Desktop, job: i64) -> Vec<String> {
+    spellings_in(&job_settings(d, job))
+}
+
+/// Remember on the album how Lightroom spelled its folder (a junction, a
+/// short name: the album stays under the system's name), so that the plug-in
+/// is told it as one of the folder's spellings. One statement, like the
+/// origin.
+pub fn set_spelling(d: &Desktop, job: i64, spelling: &str) {
+    let mut known = known_spellings(d, job);
+    if known
+        .iter()
+        .any(|have| crate::spelling::same_key(have) == crate::spelling::same_key(spelling))
+    {
+        return;
+    }
+    known.push(spelling.to_string());
+    set_job_setting(d, job, SPELLINGS_KEY, json!(known));
 }
 
 /// Remember on the album that it came from Lightroom (the source's name as
@@ -692,23 +732,34 @@ fn holding(d: &Desktop, path: &str) -> Vec<Holding> {
     let Ok(albums) = album_rows(d) else {
         return Vec::new();
     };
-    let within = |key: &str, album: &AlbumRow| {
-        let root = folder_key(&album.root);
+    let within = |key: &str, root: &str| {
+        let root = folder_key(root);
         (
             key == root,
             key == root || key.starts_with(&format!("{root}\\")),
         )
     };
     let key = folder_key(path);
-    if albums.iter().any(|album| within(&key, album).1) {
+    // The album's own root, or a spelling Lightroom gave it.
+    let direct = |album: &AlbumRow| {
+        let (exact, inside) = within(&key, &album.root);
+        if inside {
+            return Some((exact, None));
+        }
+        album.spellings.iter().find_map(|spelling| {
+            let (exact, inside) = within(&key, spelling);
+            inside.then(|| (exact, Some(spelling.clone())))
+        })
+    };
+    if albums.iter().any(|album| direct(album).is_some()) {
         return albums
             .into_iter()
             .filter_map(|album| {
-                let (exact, inside) = within(&key, &album);
-                inside.then_some(Holding {
+                let (exact, sent_root) = direct(&album)?;
+                Some(Holding {
                     album,
                     exact,
-                    sent_root: None,
+                    sent_root,
                 })
             })
             .collect();
@@ -718,7 +769,7 @@ fn holding(d: &Desktop, path: &str) -> Vec<Holding> {
         .into_iter()
         .filter_map(|album| {
             let (exact, sent_root) = others.iter().find_map(|other| {
-                let (exact, inside) = within(&folder_key(other), &album);
+                let (exact, inside) = within(&folder_key(other), &album.root);
                 inside.then(|| (exact, crate::spelling::sent_root(path, other, &album.root)))
             })?;
             Some(Holding {
@@ -2441,6 +2492,58 @@ mod tests {
             !text.contains(r"\\\\?\\"),
             "nothing of the system's spelling: {text}"
         );
+    }
+
+    #[test]
+    fn an_album_made_for_lightroom_through_a_junction_is_told_in_lightroom_s_spelling() {
+        let lib = Lib::new("lr-junction");
+        lib.sql(
+            "UPDATE jobs SET root=?,status='done',label='Pictures' WHERE id=?",
+            params![r"C:\Data\Pictures", lib.job],
+        );
+        let image = lib.frame("a", None);
+        lib.sql(
+            "UPDATE images SET path=? WHERE id=?",
+            params![r"C:\Data\Pictures\a.CR3", image],
+        );
+        let lightroom = r"C:\Users\me\Pictures";
+        let mark = json!([{"path": format!(r"{lightroom}\a.CR3"), "rating": 4}]);
+
+        // nothing is known of the junction yet: the plug-in's folder is not there
+        let status = albums_payload(lib.d()).unwrap();
+        assert!(status["albums"][0].get("aliases").is_none());
+        let reply = ask(&lib, "req-before", import_request(mark.clone(), lightroom));
+        assert!(reply["album"].is_null(), "{reply}");
+
+        // the album, made for the request, remembers Lightroom's spelling once
+        set_spelling(lib.d(), lib.job, lightroom);
+        set_spelling(lib.d(), lib.job, &lightroom.to_lowercase());
+        let stored: String = lib.one("SELECT settings_json FROM jobs WHERE id=?", [lib.job]);
+        let settings: Map<String, Value> = serde_json::from_str(&stored).unwrap();
+        assert_eq!(settings["lightroom_roots"], json!([lightroom]));
+        assert!(
+            settings.contains_key("scan_profile"),
+            "the rest of the settings stay"
+        );
+        let status = albums_payload(lib.d()).unwrap();
+        assert_eq!(status["albums"][0]["root"], r"C:\Data\Pictures");
+        assert_eq!(status["albums"][0]["aliases"], json!([lightroom]));
+
+        let reply = ask(&lib, "req-after", import_request(mark, lightroom));
+        assert_eq!(reply["album"]["jobId"], lib.job, "{reply}");
+        let rating: i64 = lib.one("SELECT catalog_rating FROM images WHERE id=?", [image]);
+        assert_eq!(rating, 4, "the mark found its photo");
+        let reply = ask(&lib, "req-results", request_of("results", lightroom));
+        assert_eq!(reply["ok"], true, "{reply}");
+        let package = fs::read_dir(lib.root.join("bridge/out"))
+            .unwrap()
+            .flatten()
+            .find(|entry| entry.path().extension().is_some_and(|x| x == "json"))
+            .unwrap();
+        let package: Value = serde_json::from_slice(&fs::read(package.path()).unwrap()).unwrap();
+        assert_eq!(package["album"]["root"], r"C:\Data\Pictures");
+        assert_eq!(package["album"]["aliases"], json!([lightroom]));
+        assert_eq!(package["photos"][0]["path"], r"C:\Data\Pictures\a.CR3");
     }
 
     #[test]

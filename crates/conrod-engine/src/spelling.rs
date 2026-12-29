@@ -319,8 +319,56 @@ pub(crate) fn spellings(path: &str, shares: &[(char, String)]) -> Vec<String> {
 /// The other spellings of an album's folder through the drive letters, for the
 /// plug-in to compare as well: only ever a folder on a share or a `subst`
 /// drive has any.
-pub(crate) fn aliases_of(root: &str, shares: &[(char, String)]) -> Vec<String> {
-    spellings(&plain(root), shares)
+pub(crate) fn aliases_of(root: &str, shares: &[(char, String)], known: &[String]) -> Vec<String> {
+    let root = plain(root);
+    let mut found = spellings(&root, shares);
+    // The spellings Lightroom used for this folder (a junction, a short
+    // name), kept on the album when it was made from a request, and the
+    // letters that stand for those.
+    let mut seen: Vec<String> = found.iter().map(|path| same_key(path)).collect();
+    seen.push(same_key(&root));
+    for spelling in known {
+        let spelling = plain(spelling);
+        for other in std::iter::once(spelling.clone()).chain(spellings(&spelling, shares)) {
+            if !seen.contains(&same_key(&other)) {
+                seen.push(same_key(&other));
+                found.push(other);
+            }
+        }
+    }
+    found
+}
+
+/// A folder's key for telling whether two spellings are one: no case, one
+/// kind of separator, none at the end.
+pub(crate) fn same_key(path: &str) -> String {
+    windows_key(path).trim_end_matches('\\').to_string()
+}
+
+/// `key` under every other spelling in `roots` of the folder that holds it
+/// (all normalised, as `normalize_path` does): own key not included.
+pub(crate) fn respelled(key: &str, roots: &[String]) -> Vec<String> {
+    let base = |root: &str| root.trim_end_matches('\\').to_string();
+    for root in roots {
+        let from = base(root);
+        if from.is_empty() || !(key == from || key.starts_with(&format!("{from}\\"))) {
+            continue;
+        }
+        let rest = &key[from.len()..];
+        return roots
+            .iter()
+            .map(|other| base(other))
+            .filter(|to| *to != from)
+            .map(|to| {
+                if rest.is_empty() && to.ends_with(':') {
+                    format!("{to}\\")
+                } else {
+                    format!("{to}{rest}")
+                }
+            })
+            .collect();
+    }
+    Vec::new()
 }
 
 /// A folder opened: where the system says it is, and the photographer's own
@@ -328,6 +376,10 @@ pub(crate) fn aliases_of(root: &str, shares: &[(char, String)]) -> Vec<String> {
 pub(crate) struct Opened {
     canonical: PathBuf,
     kept: Option<PathBuf>,
+    /// The given path, tidy, when it is not the system's name for the folder
+    /// (a junction, a short name): the root stays the system's, but Lightroom
+    /// and the photographer know the folder by this one.
+    spelled: Option<PathBuf>,
 }
 
 /// The spelling an album is stored and its photos are listed under, and the
@@ -336,6 +388,9 @@ pub(crate) struct Opened {
 pub(crate) struct Folder {
     pub(crate) root: PathBuf,
     pub(crate) aliases: Vec<PathBuf>,
+    /// How the photographer spelled the folder when that is not how it is
+    /// stored: an album made for Lightroom remembers it.
+    pub(crate) given: Option<PathBuf>,
 }
 
 /// Open a folder: the system's name for it, except on Windows when that is on
@@ -344,16 +399,23 @@ pub(crate) struct Folder {
 /// systems come out as `dunce::canonicalize` gives them.
 pub(crate) fn open_folder(given: &Path) -> io::Result<Opened> {
     let canonical = dunce::canonicalize(given)?;
-    let kept = if cfg!(windows) {
+    let spelled = if cfg!(windows) {
         std::path::absolute(given)
             .ok()
             .and_then(|absolute| absolute.to_str().map(tidy))
-            .filter(|kept| keep_given(kept, &canonical.to_string_lossy()))
+            .filter(|spelled| same_key(spelled) != same_key(&canonical.to_string_lossy()))
             .map(PathBuf::from)
     } else {
         None
     };
-    Ok(Opened { canonical, kept })
+    let kept = spelled
+        .clone()
+        .filter(|spelled| keep_given(&spelled.to_string_lossy(), &canonical.to_string_lossy()));
+    Ok(Opened {
+        canonical,
+        kept,
+        spelled,
+    })
 }
 
 impl Opened {
@@ -382,9 +444,23 @@ impl Opened {
             }
         }
         let root = names.remove(first);
+        // The root's rules do not change, but the given spelling is one of
+        // the folder's names whenever it is not the root itself.
+        let given = self.spelled.filter(|spelled| {
+            same_key(&spelled.to_string_lossy()) != same_key(&root.to_string_lossy())
+        });
+        if let Some(given) = &given {
+            if !names
+                .iter()
+                .any(|name| same_key(&name.to_string_lossy()) == same_key(&given.to_string_lossy()))
+            {
+                names.push(given.clone());
+            }
+        }
         Ok(Folder {
             root,
             aliases: names,
+            given,
         })
     }
 }
@@ -395,6 +471,7 @@ impl Folder {
         Folder {
             root,
             aliases: Vec::new(),
+            given: None,
         }
     }
 
@@ -417,6 +494,11 @@ impl Folder {
         if !cfg!(windows) {
             return PathBuf::from(named);
         }
+        self.listed(named)
+    }
+
+    /// [`Folder::as_listed`] with Windows' rules, whatever system this is.
+    fn listed(&self, named: &str) -> PathBuf {
         let root = self.root.to_string_lossy();
         let swapped = swap_root(named, &root, &root).or_else(|| {
             self.aliases
@@ -609,6 +691,7 @@ mod tests {
         Opened {
             canonical: PathBuf::from(canonical),
             kept: Some(PathBuf::from(kept)),
+            spelled: Some(PathBuf::from(kept)),
         }
     }
 
@@ -637,6 +720,7 @@ mod tests {
         let plain = Opened {
             canonical: PathBuf::from("/photos/day"),
             kept: None,
+            spelled: None,
         }
         .settle(&db)
         .unwrap();
@@ -656,6 +740,7 @@ mod tests {
         let folder = Opened {
             canonical: PathBuf::from(r"\\?\UNC\nas\share\shoot"),
             kept: None,
+            spelled: None,
         }
         .settle(&db)
         .unwrap();
@@ -703,7 +788,7 @@ mod tests {
         assert!(spellings("/mnt/photos", &shares).is_empty());
         assert!(spellings(r"Z:\shoot", &[]).is_empty());
         assert_eq!(
-            aliases_of(r"\\?\UNC\nas\share\shoot", &shares[..1]),
+            aliases_of(r"\\?\UNC\nas\share\shoot", &shares[..1], &[]),
             [r"Z:\shoot"]
         );
     }
@@ -713,6 +798,7 @@ mod tests {
         let folder = Folder {
             root: PathBuf::from(r"Z:\shoot"),
             aliases: vec![PathBuf::from(r"\\?\UNC\nas\share\shoot")],
+            given: None,
         };
         assert_eq!(
             folder.other_names(Path::new(r"Z:\shoot\day\a.CR3")),
@@ -731,6 +817,7 @@ mod tests {
         let folder = Folder {
             root: PathBuf::from(r"\\?\UNC\nas\share\shoot"),
             aliases: vec![PathBuf::from(r"Z:\shoot")],
+            given: None,
         };
         let listed = folder.as_listed(r"Z:\shoot\day\a.CR3");
         let want = if cfg!(windows) {
@@ -747,6 +834,135 @@ mod tests {
             r"z:\shoot\a.CR3"
         };
         assert_eq!(listed, PathBuf::from(want));
+    }
+
+    #[test]
+    fn a_junction_or_short_name_on_the_same_drive_is_a_name_of_the_folder_too() {
+        let lib = crate::testkit::Lib::new("spelling-junction");
+        let db = lib.db();
+        // the root stays the system's; the given spelling is one of its names
+        let given = r"C:\Users\me\Pictures";
+        let folder = Opened {
+            canonical: PathBuf::from(r"C:\Data\Pictures"),
+            kept: None,
+            spelled: Some(PathBuf::from(given)),
+        }
+        .settle(&db)
+        .unwrap();
+        assert_eq!(folder.root, PathBuf::from(r"C:\Data\Pictures"));
+        assert_eq!(folder.aliases, [PathBuf::from(given)]);
+        assert_eq!(folder.given, Some(PathBuf::from(given)));
+        assert_eq!(
+            folder.other_names(Path::new(r"C:\Data\Pictures\day\a.CR3")),
+            [PathBuf::from(r"C:\Users\me\Pictures\day\a.CR3")]
+        );
+        assert_eq!(
+            folder.listed(r"c:\users\ME\pictures\day\a.CR3"),
+            PathBuf::from(r"C:\Data\Pictures\day\a.CR3"),
+            "a named photo is spelled as listing gives it"
+        );
+
+        // given as the system's own name: nothing more to know
+        let same = Opened {
+            canonical: PathBuf::from(r"C:\Data\Pictures"),
+            kept: None,
+            spelled: None,
+        }
+        .settle(&db)
+        .unwrap();
+        assert!(same.aliases.is_empty() && same.given.is_none());
+
+        // an album under the system's name is the one that is used
+        album(&db, r"C:\Data\Pictures");
+        let again = Opened {
+            canonical: PathBuf::from(r"C:\Data\Pictures"),
+            kept: None,
+            spelled: Some(PathBuf::from(given)),
+        }
+        .settle(&db)
+        .unwrap();
+        assert_eq!(again.root, PathBuf::from(r"C:\Data\Pictures"));
+    }
+
+    #[test]
+    fn a_collection_and_then_the_folder_through_a_junction_add_nothing_twice() {
+        let lib = crate::testkit::Lib::new("spelling-junction-twice");
+        let image = lib.frame("a", None);
+        // the collection named its photo by the junction
+        lib.sql(
+            "UPDATE images SET path=? WHERE id=?",
+            rusqlite::params![r"C:\Users\me\Pictures\a.CR3", image],
+        );
+        let db = lib.db();
+        let folder = Opened {
+            canonical: PathBuf::from(r"C:\Data\Pictures"),
+            kept: None,
+            spelled: Some(PathBuf::from(r"C:\Users\me\Pictures")),
+        }
+        .settle(&db)
+        .unwrap();
+        let listed = [
+            PathBuf::from(r"C:\Data\Pictures\a.CR3"),
+            PathBuf::from(r"C:\Data\Pictures\b.CR3"),
+        ];
+        let plan = crate::desktop::plan_import(&db, &folder, &listed).unwrap();
+        assert_eq!(plan.fresh, [PathBuf::from(r"C:\Data\Pictures\b.CR3")]);
+    }
+
+    #[test]
+    fn spellings_known_for_a_folder_are_told_to_the_plug_in_once() {
+        let letters: Vec<(char, String)> = vec![('Z', r"\\nas\share".into())];
+        let known = vec![
+            r"C:\Users\me\Pictures".to_string(),
+            r"c:/users/ME/pictures/".to_string(),
+            r"C:\Data\Pictures".to_string(),
+            r"Z:\Pictures".to_string(),
+        ];
+        assert_eq!(
+            aliases_of(r"C:\Data\Pictures", &[], &known),
+            [r"C:\Users\me\Pictures", r"Z:\Pictures"]
+        );
+        // the share's letters ride along with a spelling that is on a share
+        let found = aliases_of(
+            r"\\?\UNC\nas\share\Pictures",
+            &letters,
+            &[r"Z:\Pictures".into()],
+        );
+        assert_eq!(found, [r"Z:\Pictures"]);
+        assert_eq!(
+            aliases_of(r"C:\Data\Pictures", &letters, &[]),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn a_path_is_found_under_the_other_spellings_of_its_folder_and_nowhere_else() {
+        let roots: Vec<String> = [r"\\nas\share\shoot", r"z:\shoot", r"c:\users\me\shoot"]
+            .iter()
+            .map(|root| root.to_string())
+            .collect();
+        assert_eq!(
+            respelled(r"z:\shoot\day\a.cr3", &roots),
+            [
+                r"\\nas\share\shoot\day\a.cr3",
+                r"c:\users\me\shoot\day\a.cr3"
+            ]
+        );
+        assert_eq!(respelled(r"z:\shoot", &roots).len(), 2);
+        assert!(respelled(r"z:\other\a.cr3", &roots).is_empty());
+        assert!(respelled(r"z:\shoot2\a.cr3", &roots).is_empty());
+        assert!(respelled(r"z:\shoot\a.cr3", &[]).is_empty());
+        assert_eq!(
+            respelled(
+                r"\\nas\share\a.cr3",
+                &[r"\\nas\share".into(), r"z:\".into()]
+            ),
+            [r"z:\a.cr3"]
+        );
+        assert_eq!(
+            respelled(r"\\nas\share", &[r"\\nas\share".into(), r"z:\".into()]),
+            [r"z:\"]
+        );
     }
 
     #[test]
@@ -1013,7 +1229,7 @@ mod subst {
             windows_key(&dunce::canonicalize(&shoot).unwrap().to_string_lossy())
         );
         let canonical = dunce::canonicalize(&shoot).unwrap();
-        let other = aliases_of(&canonical.to_string_lossy(), &found);
+        let other = aliases_of(&canonical.to_string_lossy(), &found, &[]);
         assert!(other.contains(&format!(r"{}:\", drive.0)), "{other:?}");
     }
 
@@ -1075,6 +1291,91 @@ mod subst {
             (&results["ok"], &results["jobId"]),
             (&json!(true), &json!(job)),
             "{results}"
+        );
+    }
+
+    /// A junction to a folder on the same drive, removed again when it goes
+    /// out of scope: the junction itself, never what it points to.
+    struct Junction(PathBuf);
+
+    impl Junction {
+        fn to(link: PathBuf, target: &Path) -> Junction {
+            let made = Command::new("cmd")
+                .args(["/c", "mklink", "/J"])
+                .arg(&link)
+                .arg(target)
+                .output()
+                .is_ok_and(|out| out.status.success());
+            assert!(made, "mklink /J {} failed", link.display());
+            Junction(link)
+        }
+    }
+
+    impl Drop for Junction {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir(&self.0);
+        }
+    }
+
+    #[test]
+    fn a_folder_reached_through_a_junction_is_stored_as_today_and_known_by_both_names() {
+        let lib = Lib::new("junction");
+        let real = shoot(&lib);
+        let link = Junction::to(lib.root.join("link"), &real);
+        let canonical = dunce::canonicalize(&real).unwrap();
+        let through = link.0.to_string_lossy().into_owned();
+        let named = |name: &str| format!(r"{through}\{name}");
+
+        // a Lightroom collection, then the whole folder
+        let first = lib
+            .run(
+                "scan",
+                json!({
+                    "root": through, "stage": "index", "lightroomOrigin": "Pictures",
+                    "onlyPhotos": [named("a.CR3")],
+                }),
+            )
+            .unwrap();
+        assert_eq!(first["added"], 1, "{first}");
+        let job = first["jobId"].as_i64().unwrap();
+        let root = canonical.to_string_lossy().into_owned();
+        assert_eq!(
+            lib.one::<String>("SELECT root FROM jobs WHERE id=?", [job]),
+            root
+        );
+        let second = scan(&lib, &through, &[]);
+        assert_eq!(second["jobId"], job);
+        assert_eq!(
+            (&second["added"], &second["duplicates"]),
+            (&json!(1), &json!(1))
+        );
+        let stored = paths(&lib, job);
+        assert_eq!(stored.len(), 2, "{stored:?}");
+        assert!(
+            stored.iter().all(|path| path.starts_with(&root)),
+            "{stored:?}"
+        );
+        assert_eq!(albums(&lib), 1);
+
+        // Lightroom's spelling is told to the plug-in
+        let status = crate::lightroom_requests::albums_payload(lib.d()).unwrap();
+        let album = status["albums"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|album| album["id"] == job)
+            .unwrap();
+        assert_eq!(album["root"], root.as_str());
+        let told: Vec<String> = album["aliases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|alias| alias.as_str().unwrap().to_string())
+            .collect();
+        assert!(
+            told.iter()
+                .any(|alias| same_key(alias) == same_key(&through)),
+            "{told:?}"
         );
     }
 }

@@ -2370,6 +2370,12 @@ impl Desktop {
             None
         };
 
+        // How the photographer spelled the folder, when the album is not stored
+        // under that spelling: an album made for Lightroom remembers it.
+        let given_spelling = validated_root
+            .as_ref()
+            .and_then(|folder| folder.given.as_ref())
+            .map(|given| given.to_string_lossy().into_owned());
         let task = self.hub.start("Indexing album", 0);
         struct PreparedScan {
             job: i64,
@@ -2788,6 +2794,9 @@ impl Desktop {
                 .filter(|o| !o.trim().is_empty())
             {
                 crate::lightroom_requests::set_origin(self, job, origin);
+                if let Some(given) = &given_spelling {
+                    crate::lightroom_requests::set_spelling(self, job, given);
+                }
             }
             // A new album (or new frames) changes what the plug-in is told.
             crate::lightroom_requests::maybe_write(self, true);

@@ -240,7 +240,11 @@ fn write_preset_package(
     let group = preset.file_group.clone();
     let uuid = preset.uuid.clone();
     let root = crate::spelling::plain(&root);
-    let aliases = crate::spelling::aliases_of(&root, &crate::spelling::shares());
+    let aliases = crate::spelling::aliases_of(
+        &root,
+        &crate::spelling::shares(),
+        &crate::lightroom_requests::known_spellings(ctx.desktop, job),
+    );
     let mut album = json!({"job_id": job, "label": label, "root": root});
     if !aliases.is_empty() {
         album["aliases"] = json!(aliases);
