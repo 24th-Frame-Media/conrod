@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! Where the bundled files are: `resources/` beside the executable, as the
-//! installer lays it out (the Tauri resource dir is gone).
+//! Where the bundled files are: beside the executable, as the installer lays
+//! them out (the Tauri resource dir is gone).
 //!
 //! `crates/conrod-app/src/main.rs` resolved the Lightroom bridge plug-in from
 //! Tauri's `app.path().resource_dir()`; the Slint window is one executable with
@@ -19,42 +19,38 @@ pub fn exe_dir() -> PathBuf {
         .unwrap_or_default()
 }
 
-/// The installer's resource folder: `resources/` beside the executable.
-pub fn resource_dir() -> PathBuf {
-    exe_dir().join("resources")
-}
-
 /// The Lightroom bridge plug-in's folder: `CONROD_LIGHTROOM_PLUGIN` when it
-/// names a folder, then the installer's
-/// `resources/lightroom-plugin/ConrodBridge.lrplugin`, then the checkout in a
+/// names a folder, then the installer's `lightroom-plugin/ConrodBridge.lrplugin`
+/// beside the executable (or under `resources/`), then the checkout in a
 /// development build (`conrod_engine::lightroom::default_plugin_source`).
 pub fn lightroom_plugin_dir() -> PathBuf {
     let env = std::env::var_os("CONROD_LIGHTROOM_PLUGIN").map(PathBuf::from);
     let dev = conrod_engine::lightroom::default_plugin_source().join("ConrodBridge.lrplugin");
-    resolve(env, &resource_dir(), &dev)
+    resolve(env, &exe_dir(), &dev)
 }
 
-fn resolve(env: Option<PathBuf>, resource_dir: &Path, dev: &Path) -> PathBuf {
-    resolve_with(env, resource_dir, dev, |path| path.is_dir())
+fn resolve(env: Option<PathBuf>, exe_dir: &Path, dev: &Path) -> PathBuf {
+    resolve_with(env, exe_dir, dev, |path| path.is_dir())
 }
 
 /// The order, with the folder test injected so it is testable off disk.
 fn resolve_with(
     env: Option<PathBuf>,
-    resource_dir: &Path,
+    exe_dir: &Path,
     dev: &Path,
     is_dir: impl Fn(&Path) -> bool,
 ) -> PathBuf {
     if let Some(dir) = env.filter(|dir| is_dir(dir)) {
         return dir;
     }
-    let bundled = resource_dir
-        .join("lightroom-plugin")
-        .join("ConrodBridge.lrplugin");
-    if is_dir(&bundled) {
-        return bundled;
-    }
-    dev.to_path_buf()
+    let plugin = Path::new("lightroom-plugin").join("ConrodBridge.lrplugin");
+    [
+        exe_dir.join(&plugin),
+        exe_dir.join("resources").join(&plugin),
+    ]
+    .into_iter()
+    .find(|dir| is_dir(dir))
+    .unwrap_or_else(|| dev.to_path_buf())
 }
 
 #[cfg(test)]
@@ -66,33 +62,54 @@ mod tests {
         let env = PathBuf::from("/opt/plugin");
         let got = resolve_with(
             Some(env.clone()),
-            Path::new("/app/resources"),
+            Path::new("/app"),
             Path::new("/dev"),
             |path| path == env,
         );
         assert_eq!(got, env);
     }
 
+    /// The folder is the one the installer's own file list names
+    /// (`[package.metadata.packager]`): beta 2 looked under `resources/`,
+    /// where the installer never put it, and could not install the plug-in.
     #[test]
-    fn the_installer_resources_come_before_the_checkout() {
-        let resources = Path::new("/app/resources");
-        let bundled = resources
+    fn the_plugin_is_found_where_the_installer_puts_it() {
+        let manifest = include_str!("../../Cargo.toml");
+        let line = manifest
+            .lines()
+            .find(|line| line.contains("ConrodBridge.lrplugin"))
+            .expect("the installer carries the plug-in");
+        let target = line
+            .split("target = \"")
+            .nth(1)
+            .and_then(|rest| rest.split('"').next())
+            .expect("the line names a target");
+        let installed = Path::new("/app").join(target);
+        let got = resolve_with(None, Path::new("/app"), Path::new("/dev"), |path| {
+            path == installed
+        });
+        assert_eq!(got, installed);
+    }
+
+    #[test]
+    fn the_resources_folder_is_looked_in_before_the_checkout() {
+        let bundled = Path::new("/app/resources")
             .join("lightroom-plugin")
             .join("ConrodBridge.lrplugin");
-        let got = resolve_with(None, resources, Path::new("/dev"), |path| path == bundled);
+        let got = resolve_with(None, Path::new("/app"), Path::new("/dev"), |path| {
+            path == bundled
+        });
         assert_eq!(got, bundled);
     }
 
     #[test]
     fn a_missing_folder_falls_back_to_the_checkout() {
-        let got = resolve_with(None, Path::new("/app/resources"), Path::new("/dev"), |_| {
-            false
-        });
+        let got = resolve_with(None, Path::new("/app"), Path::new("/dev"), |_| false);
         assert_eq!(got, Path::new("/dev"));
         // An environment path that is not a folder is skipped, not used.
         let got = resolve_with(
             Some(PathBuf::from("/gone")),
-            Path::new("/app/resources"),
+            Path::new("/app"),
             Path::new("/dev"),
             |_| false,
         );
