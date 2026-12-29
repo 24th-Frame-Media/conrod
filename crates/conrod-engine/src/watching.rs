@@ -319,3 +319,67 @@ fn add(d: &Desktop, job: i64, found: &[PathBuf]) -> Result<(), String> {
     crate::desktop::set_newest_boundary(&tx, job, prior_max)?;
     tx.commit().map_err(|e| e.to_string())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testkit::Lib;
+    use rusqlite::params;
+    use std::time::Duration;
+
+    /// A JPEG thumbnail the composition pass can decode.
+    fn thumbnail(lib: &Lib, name: &str) -> String {
+        let (w, h) = (64u32, 64u32);
+        let mut data = Vec::with_capacity((w * h * 3) as usize);
+        for y in 0..h {
+            for x in 0..w {
+                let subject = (10..54).contains(&x) && (18..46).contains(&y);
+                data.extend(if subject {
+                    [220u8, 210, 60]
+                } else {
+                    [70, 85, 95]
+                });
+            }
+        }
+        let path = lib.root.join(name);
+        image::RgbImage::from_raw(w, h, data)
+            .unwrap()
+            .save(&path)
+            .unwrap();
+        path.to_string_lossy().into_owned()
+    }
+
+    #[test]
+    fn a_watched_frame_gets_its_composition_when_the_watch_resumes_the_album() {
+        let lib = Lib::new("composition-watched");
+        // The watch finds a new frame and hands it to the album.
+        let found = lib.root.join("new.jpg");
+        add(lib.d(), lib.job, std::slice::from_ref(&found)).unwrap();
+        let image: i64 = lib.one(
+            "SELECT id FROM images WHERE job_id=? AND path=?",
+            params![lib.job, found.to_string_lossy()],
+        );
+        // The resumed scan reads it (persisted here as the scan would leave
+        // it) and finishes through the same tail a watched resume takes.
+        let thumb = thumbnail(&lib, "thumb-new.jpg");
+        lib.sql(
+            "UPDATE images SET status='done',width=6000,height=4000,thumb_path=? WHERE id=?",
+            params![thumb, image],
+        );
+        lib.detection(image, "vehicle", 0.9);
+
+        lib.d().resume_album(lib.job).unwrap();
+        for _ in 0..1200 {
+            if !lib.d().scanning() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+
+        let at: Option<f64> = lib.one("SELECT comp_at FROM images WHERE id=?", [image]);
+        assert!(
+            at.is_some_and(|at| at > 0.0),
+            "a watched/live-added frame is measured when its scan finishes"
+        );
+    }
+}

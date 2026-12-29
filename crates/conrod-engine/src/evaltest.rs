@@ -99,7 +99,7 @@ fn persist(db: &rusqlite::Connection, job: i64, f: &FrameResult) -> Result<(), S
         crate::desktop::insert_subject(&tx, image, s)?;
     }
     tx.execute(
-        "UPDATE images SET status='done',error=NULL,width=?,height=?,camera=?,taken_at=?,sharpness=?,rating=?,exposure_verdict=?,highlight_clip=?,shadow_clip=?,dark_frame=?,detail_edges=?,white_clip=?,black_clip=?,obstructed=?,flaw=?,tilt_deg=?,converge_deg=?,level_verdict=?,buck_score=?,exposure_time=?,exposure_bias=?,f_number=?,focal_length=?,focus_distance=?,lens=?,iso=?,file_size=?,af_x1=?,af_y1=?,af_x2=?,af_y2=?,af_mode=?,af_sharpness=? WHERE id=?",
+        "UPDATE images SET status='done',error=NULL,width=?,height=?,camera=?,taken_at=?,sharpness=?,rating=?,comp_placement=NULL,comp_mode=NULL,comp_balance_x=NULL,comp_balance_y=NULL,comp_symmetry=NULL,comp_clutter=NULL,comp_lines=NULL,comp_subject_share=NULL,comp_at=NULL,exposure_verdict=?,highlight_clip=?,shadow_clip=?,dark_frame=?,detail_edges=?,white_clip=?,black_clip=?,obstructed=?,flaw=?,tilt_deg=?,converge_deg=?,level_verdict=?,buck_score=?,exposure_time=?,exposure_bias=?,f_number=?,focal_length=?,focus_distance=?,lens=?,iso=?,file_size=?,af_x1=?,af_y1=?,af_x2=?,af_y2=?,af_mode=?,af_sharpness=? WHERE id=?",
         rusqlite::params![
             f.size.0 as i64,
             f.size.1 as i64,

@@ -391,9 +391,12 @@ pub fn filling(d: &std::sync::Arc<Desktop>, job: i64) -> Result<Value> {
                             .orient(raw.orientation);
                         let output = d.root.join(format!("cache/native/thumb-{id}.jpg"));
                         crate::desktop::save_jpeg(&crate::thumbnail(&rgb), &output)?;
+                        // A thumbnail (and size) the frame did not have when
+                        // its composition was last attempted: the label is
+                        // due a fresh measure.
                         lock(&d.db)
                             .execute(
-                                "UPDATE images SET thumb_path=?,width=?,height=? WHERE id=?",
+                                "UPDATE images SET thumb_path=?,width=?,height=?,comp_placement=NULL,comp_mode=NULL,comp_balance_x=NULL,comp_balance_y=NULL,comp_symmetry=NULL,comp_clutter=NULL,comp_lines=NULL,comp_subject_share=NULL,comp_at=NULL WHERE id=?",
                                 params![
                                     output.to_string_lossy(),
                                     rgb.width as i64,
