@@ -237,6 +237,15 @@ function Text.culledFolder()
     .. 'Come back here and press ' .. Text.name.results .. ' when it has finished.'
 end
 
+-- Sent, but Conrod has finished an album of this folder before: there is no
+-- Start to press there, unless Conrod finds new photos and asks.
+function Text.culledAgain(number)
+  return string.format('%s sent to Conrod, which already has an album of %s. If there are new photos, '
+    .. 'Conrod asks before it adds them. Come back here and press %s when you are done there.',
+    number and Text.photos(number) or 'The folder was',
+    (number == nil or number == 1) and 'it' or 'them', Text.name.results)
+end
+
 Text.cull = {
   nothingToSend = 'There are no photos to send to Conrod here.',
   needView = 'Open a folder or a collection first, or select some photos.',

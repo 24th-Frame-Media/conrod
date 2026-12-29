@@ -2107,6 +2107,14 @@ test('Cull in Conrod sends the folder with the marks already set, then starts Co
   closeWindow(window)
 end)
 
+test('a folder that Conrod has finished before is not told to press Start', function()
+  setup(racePhotos(2), trackSpecs(), { state = 'done' })
+  runMenu('MenuCull.lua', 'Cull in Conrod, finished album')
+  contains('The folder was sent to Conrod, which already has an album of it. If there are new photos, '
+    .. 'Conrod asks before it adds them. Come back here and press Get results when you are done there.')
+  lacks('press Start')
+end)
+
 test('Include subfolders off sends the folder without them, and is remembered', function()
   local photos = racePhotos(2)
   local sub = racePhotos(5)

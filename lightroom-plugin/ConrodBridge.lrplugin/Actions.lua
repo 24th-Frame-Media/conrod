@@ -431,7 +431,16 @@ function Actions.cull(context, opts)
   if not launch(ctx.app, Text.app.cannotStartSaved) then
     return
   end
-  if mode == 'folder' then
+  local again = false
+  local footprint = Catalog.footprintOfRows(files)
+  for _, album in ipairs(ctx.status.kind == 'ok' and ctx.status.albums or {}) do
+    if album.state == 'done' and App.notInAlbum(ctx.status, footprint, album) == 0 then
+      again = true
+    end
+  end
+  if again then
+    Ui.say(Text.culledAgain(mode ~= 'folder' and #files or nil), 'info')
+  elseif mode == 'folder' then
     Ui.say(Text.culledFolder(), 'info')
   else
     Ui.say(Text.culled(#files), 'info')
