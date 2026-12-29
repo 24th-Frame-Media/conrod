@@ -47,6 +47,15 @@ function Packages.parse(path)
     end
     if type(data.album.root) == 'string' and data.album.root ~= '' then
       info.root = data.album.root
+      -- The root and its other spellings (the drive letters of its share).
+      info.roots = { data.album.root }
+      if type(data.album.aliases) == 'table' then
+        for _, alias in ipairs(data.album.aliases) do
+          if type(alias) == 'string' and alias ~= '' then
+            info.roots[#info.roots + 1] = alias
+          end
+        end
+      end
     end
     if type(data.album.job_id) == 'number' then
       info.albumId = data.album.job_id
@@ -180,7 +189,12 @@ function Packages.matchesFolder(info, folder)
     return false
   end
   if info.root then
-    return Util.isInside(folder, info.root) or Util.isInside(info.root, folder)
+    for _, root in ipairs(info.roots) do
+      if Util.isInside(folder, root) or Util.isInside(root, folder) then
+        return true
+      end
+    end
+    return false
   end
   for index, entry in ipairs(info.data.photos or {}) do
     if index > 200 then
@@ -204,7 +218,12 @@ function Packages.belongsToAlbum(info, album)
     return info.albumId == album.id
   end
   if info.root then
-    return Util.pathKey(info.root) == Util.pathKey(album.root)
+    for _, root in ipairs(info.roots) do
+      if Util.matchRoot(root, album.roots or { album.root }) == 'same' then
+        return true
+      end
+    end
+    return false
   end
   for index, entry in ipairs(info.data.photos or {}) do
     if index > 200 then
@@ -225,7 +244,7 @@ function Packages.coversFolders(info, footprint)
   end
   if info.root then
     for _, folder in ipairs(footprint.folders) do
-      if Util.isInside(folder.path, info.root) then
+      if Util.matchRoot(folder.path, info.roots) then
         return true
       end
     end

@@ -50,6 +50,73 @@ function Util.isInside(child, parent)
   return childKey:sub(1, #prefix) == prefix
 end
 
+-- A folder on a share can have several spellings: its own, and one for every
+-- drive letter that stands for the share. `roots` is the list of them (Conrod
+-- writes it: the album's root, then the album's `aliases`); a path inside any
+-- of them is inside the folder.
+
+-- 'same' when path is one of roots, 'inside' when below one, else nil; with
+-- the length of the matching root's key, so the closest one can be told.
+function Util.matchRoot(path, roots)
+  local best, bestLength
+  for _, root in ipairs(roots or {}) do
+    local length = Util.pathKey(root) and #Util.pathKey(root)
+    if Util.isInside(path, root) then
+      local kind = Util.pathKey(path) == Util.pathKey(root) and 'same' or 'inside'
+      if not best or kind == 'same' or length > bestLength then
+        best, bestLength = kind, length
+      end
+      if kind == 'same' then
+        break
+      end
+    end
+  end
+  return best, bestLength
+end
+
+-- The keys of path under every spelling of its folder: its own key first.
+-- A photo Lightroom knows as Z:\shoot\a.CR3 is found by \\nas\share\shoot\a.CR3.
+function Util.keys(path, roots)
+  local key = Util.pathKey(path)
+  local keys = { key }
+  if not key or type(roots) ~= 'table' then
+    return keys
+  end
+  local function base(root)
+    local rootKey = Util.pathKey(root)
+    return rootKey and (rootKey:gsub('\\+$', ''))
+  end
+  for _, root in ipairs(roots) do
+    local from = base(root)
+    if from and Util.isInside(path, root) then
+      local rest = key:sub(#from + 1)
+      for _, other in ipairs(roots) do
+        local to = base(other)
+        if to and to ~= from then
+          local candidate = to .. rest
+          if candidate:match('^%a:$') then
+            candidate = candidate .. '\\'
+          end
+          keys[#keys + 1] = candidate
+        end
+      end
+      break
+    end
+  end
+  return keys
+end
+
+-- map[...] for the path under any of its spellings: the value and the key
+-- that found it.
+function Util.lookup(map, path, roots)
+  for _, key in ipairs(Util.keys(path, roots)) do
+    if map[key] ~= nil then
+      return map[key], key
+    end
+  end
+  return nil
+end
+
 function Util.filePart(text)
   local name = tostring(text or ''):gsub('[^%w%-%._ ]', '-')
   name = name:gsub('%s+', '-')

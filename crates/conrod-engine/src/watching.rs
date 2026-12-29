@@ -14,7 +14,7 @@ use rusqlite::OptionalExtension;
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -95,12 +95,14 @@ pub fn set(d: &Arc<Desktop>, a: &WatchArgs) -> Result<Value, String> {
         .clone()
         .or(root)
         .ok_or("That album no longer exists")?;
-    // Canonical, as a scan stores it: `D:\Work` and `d:/work` must compare equal
+    // Spelled as a scan stores it: `D:\Work` and `d:/work` must compare equal
     // against what the album holds.
-    let folder = dunce::canonicalize(&folder).map_err(|_| "Not a folder".to_string())?;
-    if !folder.is_dir() {
+    let opened =
+        crate::spelling::open_folder(Path::new(&folder)).map_err(|_| "Not a folder".to_string())?;
+    if !opened.is_dir() {
         return Err("Not a folder".into());
     }
+    let folder = opened.settle(&lock(&d.reader))?.root;
     if a.interval
         .is_some_and(|n| !n.is_finite() || !(0.0..=86400.0).contains(&n))
     {

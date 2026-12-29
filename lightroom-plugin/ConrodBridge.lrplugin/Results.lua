@@ -104,7 +104,7 @@ function Results.plan(info, byPath, options)
       plan.bad = plan.bad + 1
       plan.problems[#plan.problems + 1] = problem
     else
-      local row = byPath[Util.pathKey(entry.path)]
+      local row = Util.lookup(byPath, entry.path, info.roots)
       if not row then
         plan.others = plan.others + 1
       else

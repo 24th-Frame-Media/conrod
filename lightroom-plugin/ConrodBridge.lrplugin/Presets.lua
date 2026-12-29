@@ -165,8 +165,7 @@ function Presets.plan(info, byPath, edited, includeEdited)
       or type(entry.path) ~= 'string' or entry.path == '' then
       plan.skipped[#plan.skipped + 1] = { path = nil, reason = 'entry has no path' }
     else
-      local key = Util.pathKey(entry.path)
-      local row = byPath[key]
+      local row, key = Util.lookup(byPath, entry.path, info.roots)
       if not row then
         plan.others[#plan.others + 1] = { path = entry.path }
       elseif row.video then

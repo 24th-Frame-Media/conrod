@@ -239,12 +239,18 @@ fn write_preset_package(
     // null when the file writes none), never a folder or library group.
     let group = preset.file_group.clone();
     let uuid = preset.uuid.clone();
+    let root = crate::spelling::plain(&root);
+    let aliases = crate::spelling::aliases_of(&root, &crate::spelling::shares());
+    let mut album = json!({"job_id": job, "label": label, "root": root});
+    if !aliases.is_empty() {
+        album["aliases"] = json!(aliases);
+    }
     let envelope = json!({
         "format": crate::lightroom::FORMAT,
         "version": 2,
         "kind": "preset",
         "direction": "to-lightroom",
-        "album": {"job_id": job, "label": label, "root": root},
+        "album": album,
         "created_at": iso_from_epoch(now()),
         "producer": {"app": "conrod", "version": env!("CARGO_PKG_VERSION")},
         "preset": {
@@ -256,7 +262,7 @@ fn write_preset_package(
         "include_edited": include_edited,
         "photos": files
             .iter()
-            .map(|path| json!({"path": path.to_string_lossy()}))
+            .map(|path| json!({"path": crate::spelling::plain(&path.to_string_lossy())}))
             .collect::<Vec<_>>(),
     });
     let directory = bridge_root(ctx.desktop).join("out");

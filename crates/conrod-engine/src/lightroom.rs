@@ -45,6 +45,10 @@ pub struct Album {
     pub label: Option<String>,
     #[serde(default)]
     pub root: Option<String>,
+    /// The other spellings of `root` through the drive letters, for the
+    /// plug-in to compare as well.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub aliases: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -331,7 +335,7 @@ pub(crate) fn modified_epoch(path: &Path) -> Option<f64> {
 /// Case-insensitive, one separator, no trailing space: the plugin normalises
 /// exactly this way on Windows.
 pub(crate) fn normalize_path(path: &str) -> String {
-    let unified = path.trim().replace('/', "\\");
+    let unified = crate::spelling::plain(path).replace('/', "\\");
     let (prefix, rest) = match unified.strip_prefix("\\\\") {
         Some(rest) => ("\\\\", rest),
         None => ("", unified.as_str()),
@@ -437,7 +441,11 @@ pub fn export(d: &Desktop, job: i64) -> Result<Value> {
     )?
     .pop()
     .unwrap_or(Value::Null);
-    let root = album["root"].as_str().unwrap_or_default().to_string();
+    // What goes to the plug-in is the photographer's spelling of a path: never
+    // the `\\?\` of the system's own. The folder's other spellings through
+    // the drive letters ride along, for a Lightroom that uses another one.
+    let root = crate::spelling::plain(album["root"].as_str().unwrap_or_default());
+    let aliases = crate::spelling::aliases_of(&root, &crate::spelling::shares());
     let label = album["label"]
         .as_str()
         .map(str::trim)
@@ -478,7 +486,7 @@ pub fn export(d: &Desktop, job: i64) -> Result<Value> {
             keywords.push(format!("{prefix} burst {burst}"));
         }
         let photo = Photo {
-            path: photo.frame.path.clone(),
+            path: crate::spelling::plain(&photo.frame.path),
             rating: stars,
             pick: Some(i64::from(keeper) - i64::from(rejected)),
             label: photo.label.map(str::to_ascii_lowercase),
@@ -498,6 +506,7 @@ pub fn export(d: &Desktop, job: i64) -> Result<Value> {
             job_id: Some(job),
             label: label.clone(),
             root: Some(root),
+            aliases,
         },
         created_at: Some(iso_from_epoch(now())),
         producer: Some(Producer {
@@ -724,6 +733,7 @@ pub fn apply_marks(d: &Desktop, job: i64, photos: &[Value], made_at: Option<f64>
             job_id: Some(job),
             label: None,
             root: None,
+            aliases: Vec::new(),
         },
         created_at: None,
         producer: None,
@@ -1351,6 +1361,7 @@ mod tests {
                 job_id: Some(9),
                 label: Some("Bathurst 1000".into()),
                 root: Some("C:\\Photos".into()),
+                aliases: Vec::new(),
             },
             created_at: Some("2026-11-19T16:00:00Z".into()),
             producer: Some(Producer {

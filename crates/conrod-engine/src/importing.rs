@@ -30,10 +30,13 @@ pub(crate) fn within(root: &Path, path: &Path) -> String {
 /// each with whether the library has it already; how many there are and how many
 /// of them are new; and the album the folder already is.
 pub fn folder_photos(d: &Desktop, a: &FolderArgs) -> Result<Value> {
-    let root = dunce::canonicalize(&a.root).map_err(|e| format!("Could not open folder: {e}"))?;
-    if !root.is_dir() {
+    let opened = crate::spelling::open_folder(Path::new(&a.root))
+        .map_err(|e| format!("Could not open folder: {e}"))?;
+    if !opened.is_dir() {
         return Err("Choose a photo folder".into());
     }
+    let folder = opened.settle(&lock(&d.reader))?;
+    let root = folder.root.clone();
     // Only the named photos are looked at (a Lightroom collection or
     // selection): their folders are read, never the whole listing under
     // `root`, and the wall shows only them. Named photos that are gone are
@@ -45,7 +48,7 @@ pub fn folder_photos(d: &Desktop, a: &FolderArgs) -> Result<Value> {
         let mut there = Vec::new();
         let mut gone = 0usize;
         for name in &a.only {
-            let path = PathBuf::from(name);
+            let path = folder.as_listed(name);
             if path.is_file() {
                 there.push(path);
             } else {
@@ -69,7 +72,7 @@ pub fn folder_photos(d: &Desktop, a: &FolderArgs) -> Result<Value> {
         ));
     }
     let db = lock(&d.reader);
-    let plan = plan_import(&db, &root, &found)?;
+    let plan = plan_import(&db, &folder, &found)?;
     let album: Option<String> = plan
         .album
         .map(|job| db.query_row("SELECT label FROM jobs WHERE id=?", [job], |r| r.get(0)))
