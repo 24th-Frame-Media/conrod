@@ -97,6 +97,9 @@ winresource.workspace = true
 
 [dev-dependencies]
 i-slint-backend-testing.workspace = true
+# The measured-while-open test drives a real engine library.
+conrod-store = { path = "../conrod-store" }
+rusqlite = { version = "0.32", features = ["bundled", "functions"] }
 
 [lints]
 workspace = true

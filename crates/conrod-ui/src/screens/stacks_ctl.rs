@@ -2163,6 +2163,52 @@ mod tests {
         (app, ctl)
     }
 
+    fn note(ctl: &StacksCtl, at: usize) -> String {
+        ctl.notes
+            .row_data(at)
+            .map(|s| s.to_string())
+            .unwrap_or_default()
+    }
+
+    /// A measured frame carries its composition labels under its strip
+    /// picture; a frame measured while its burst is open gains them on the
+    /// next reload of the same album, without reopening the drawer.
+    #[test]
+    fn a_measured_frame_gives_the_burst_strip_its_composition_notes() {
+        let app = window();
+        app.global::<crate::AppState>()
+            .set_page("stacks-demo".into());
+        let mut measured = frame(1, 1, 0.9);
+        measured.comp_placement = Some(0.82);
+        measured.comp_mode = Some("thirds".into());
+        measured.comp_balance_x = Some(0.05);
+        measured.comp_balance_y = Some(-0.02);
+        measured.comp_clutter = Some(0.2);
+        measured.comp_symmetry = Some(0.8);
+        measured.comp_lines = Some(2);
+
+        let unmeasured = Review {
+            frames: vec![frame(1, 1, 0.9), frame(2, 1, 0.8)],
+            ..Review::default()
+        };
+        let ctl = install_review(&app, unmeasured, None, None);
+        ctl.toggle(0);
+        assert_eq!(note(&ctl, 0), "", "no measurement, no note yet");
+
+        let measured_payload = Review {
+            frames: vec![measured, frame(2, 1, 0.8)],
+            ..Review::default()
+        };
+        reload(&ctl, measured_payload, Some(1));
+
+        // The strip takes the first three labels past the clutter one.
+        let first = note(&ctl, 0);
+        assert!(first.contains("Thirds"), "placement in the note: {first}");
+        assert!(first.contains("Balanced"), "balance in the note: {first}");
+        assert!(first.contains("Symmetric"), "symmetry in the note: {first}");
+        assert_eq!(note(&ctl, 1), "", "the unmeasured burstmate stays quiet");
+    }
+
     #[test]
     fn a_picture_that_never_came_is_not_asked_for_at_every_mark() {
         let (_app, ctl) = grid();
