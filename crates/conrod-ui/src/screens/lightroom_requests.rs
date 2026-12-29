@@ -89,7 +89,7 @@ fn fetch(app: &App) {
             exec.call(app, "lightroom_requests", json!({}), |app, reply| {
                 with_ctl(|ctl| ctl.fetching.set(false));
                 if let Ok(value) = reply {
-                    handle(&app, &value);
+                    handle(app, &value);
                 }
             });
         } else {
