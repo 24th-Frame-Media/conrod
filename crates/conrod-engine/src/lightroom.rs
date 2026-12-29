@@ -1958,7 +1958,7 @@ mod tests {
         let mut got: Vec<PathBuf> = want
             .iter()
             .filter(|rel| {
-                rel.as_os_str() != VERSION_MARKER && target.join(rel).is_file()
+                rel.to_string_lossy() != VERSION_MARKER && target.join(rel).is_file()
             })
             .cloned()
             .collect();

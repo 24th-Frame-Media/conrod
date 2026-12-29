@@ -372,14 +372,13 @@ mod tests {
             }],
             "ready": [],
         });
-        let mut opened = -1i32;
-        let weak = app.as_weak();
-        app.global::<crate::Shell>().on_open_job(move |id| {
-            opened = id;
-            let _ = &weak;
+        let opened = Rc::new(Cell::new(-1i32));
+        app.global::<crate::Shell>().on_open_job({
+            let opened = opened.clone();
+            move |id| opened.set(id)
         });
         handle(&app, &value);
-        assert_eq!(opened, 7, "the album opens");
+        assert_eq!(opened.get(), 7, "the album opens");
         assert!(
             !app.global::<crate::ImportState>().get_open(),
             "the import sheet stays down"
