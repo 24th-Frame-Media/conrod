@@ -231,6 +231,15 @@ impl ImportWall {
         self.list();
     }
 
+    /// Take the ticks away from the named photos (from the chosen folder
+    /// down): how a folder sent from Lightroom is narrowed to a collection's
+    /// or a selection's own photos.
+    pub fn untick_relative(&self, paths: &[String]) {
+        self.wall.borrow_mut().untick_paths(paths);
+        self.other_photos();
+        crate::screens::import::ticks_changed();
+    }
+
     /// The sheet came up or went down. Down, it holds no pictures and reads none.
     pub fn set_shown(&self, on: bool) {
         if self.shown.replace(on) == on {

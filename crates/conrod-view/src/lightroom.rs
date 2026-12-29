@@ -44,21 +44,14 @@ pub fn percent_label(percent: Option<f64>) -> Option<String> {
     Some(format!("{}%", whole.clamp(0.0, 100.0).round() as i64))
 }
 
-/// "58 photos for Lightroom · package bathurst-1000-1763600000, waiting for the plugin".
+/// "{frames} photos ready for Lightroom. In Lightroom, press Get results from Conrod."
 pub fn lightroom_export_line(result: Option<&LightroomExport>) -> String {
     let photos_ = result.map(|r| r.photos as f64);
-    match text(result.map(|r| r.package.as_str())) {
-        None => t(
-            "{frames} photos for Lightroom, waiting for the plugin",
-            Some(&[("frames", count(photos_))]),
-            None,
-        ),
-        Some(package) => t(
-            "{frames} photos for Lightroom · package {package}, waiting for the plugin",
-            Some(&[("frames", count(photos_)), ("package", package)]),
-            None,
-        ),
-    }
+    t(
+        "{frames} photos ready for Lightroom. In Lightroom, press Get results from Conrod.",
+        Some(&[("frames", count(photos_))]),
+        None,
+    )
 }
 
 /// The import's counts: "58 matched · 6 unmatched · 11 photos with no catalog entry".
@@ -330,18 +323,18 @@ mod tests {
     }
 
     #[test]
-    fn the_export_result_says_how_many_frames_went_and_which_package_waits() {
+    fn the_export_result_says_how_many_photos_are_ready_and_what_to_press_next() {
         assert_eq!(
             lightroom_export_line(Some(&export("bathurst-1000-1763600000", 64))),
-            "64 photos for Lightroom · package bathurst-1000-1763600000, waiting for the plugin"
+            "64 photos ready for Lightroom. In Lightroom, press Get results from Conrod."
         );
         assert_eq!(
             lightroom_export_line(Some(&export("", 1))),
-            "1 photos for Lightroom, waiting for the plugin"
+            "1 photos ready for Lightroom. In Lightroom, press Get results from Conrod."
         );
         assert_eq!(
             lightroom_export_line(None),
-            "0 photos for Lightroom, waiting for the plugin"
+            "0 photos ready for Lightroom. In Lightroom, press Get results from Conrod."
         );
     }
 

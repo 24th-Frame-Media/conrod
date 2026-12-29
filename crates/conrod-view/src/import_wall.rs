@@ -296,6 +296,22 @@ impl Wall {
         }
     }
 
+    /// Take the tick away from the named photos (from the chosen folder
+    /// down), leaving the rest as they stand. How a Lightroom collection or
+    /// selection narrows a folder to its own photos.
+    pub fn untick_paths(&mut self, paths: &[String]) {
+        if paths.is_empty() {
+            return;
+        }
+        let named: std::collections::HashSet<&str> =
+            paths.iter().map(String::as_str).collect();
+        for at in 0..self.photos.len() {
+            if self.path(at).is_some_and(|path| named.contains(path.as_str())) {
+                self.set(at, false);
+            }
+        }
+    }
+
     /// Tick the photo in `row`, or take its tick away. With `run`, the rows from
     /// the last one touched to this one all come to what that one was given.
     pub fn toggle(&mut self, row: usize, run: bool) {

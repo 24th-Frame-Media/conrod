@@ -22,6 +22,16 @@ type Pool = Rc<RefCell<Option<Exec>>>;
 thread_local! {
     static KNOWN: RefCell<Found> = RefCell::default();
     static POOL: RefCell<Option<Pool>> = const { RefCell::new(None) };
+    /// The Lightroom setting (`lightroom_bridge`) as last saved: the plug-in
+    /// is in Lightroom and Conrod listens for its requests.
+    static BRIDGE_ON: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether Conrod should listen for Lightroom's requests: the plug-in is
+/// installed (`lightroom_bridge`), or the photographer said Lightroom is
+/// used here (`use_lightroom`).
+pub fn lightroom_on() -> bool {
+    BRIDGE_ON.with(std::cell::Cell::get) || known().lightroom.asked
 }
 
 pub fn install(app: &App, exec: Pool) {
@@ -83,6 +93,9 @@ pub fn set(app: &App, found: Found) {
 /// The settings were saved, and one of them says that Lightroom is used on
 /// another computer.
 pub(super) fn settings_saved(app: &App, settings: &Value) {
+    if let Some(on) = settings.get("lightroom_bridge").and_then(Value::as_bool) {
+        BRIDGE_ON.with(|slot| slot.set(on));
+    }
     let Some(asked) = settings.get("use_lightroom").and_then(Value::as_bool) else {
         return;
     };

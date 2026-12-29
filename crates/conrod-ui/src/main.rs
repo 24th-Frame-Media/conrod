@@ -338,6 +338,9 @@ fn run_inner() -> Result<(), String> {
         std::rc::Rc::new(std::cell::RefCell::new(prefs::Prefs::in_root(&root))),
     );
     screens::programs::install(&app, exec.clone());
+    // Lightroom's requests: fetched at start, on a second launch's focus,
+    // and every 2 s while the Lightroom setting is on.
+    screens::lightroom_requests::install(&app, exec.clone());
     // The wizard is a sheet: `--sheet wizard` (or `--page wizard`) opens it over
     // the page the shell routes to, on the mock's settings and card. Install
     // it now, before the window shows, so the sheet is whole on the first
@@ -468,6 +471,9 @@ fn run_inner() -> Result<(), String> {
         let root = root.clone();
         // `--mock` opens the invented album instead of the database (L26).
         let mock = cli.mock;
+        // A `--dev` run announces itself to its own bridge root only, never
+        // the real home's (both share the value below; the root differs).
+        let announce = !dev;
         let mock_frames = cli.frames;
         let mock_page = cli.page.clone();
         std::thread::Builder::new()
@@ -500,6 +506,20 @@ fn run_inner() -> Result<(), String> {
                             resources::lightroom_plugin_dir(),
                         );
                         conrod_engine::lightroom::sync_on_start(&desktop);
+                        // Where this build is, for the plug-in in Lightroom,
+                        // and the albums as they stand. A real start only:
+                        // the mock returned above, and `--dev` runs under
+                        // its own home, so neither touches the real bridge.
+                        if announce {
+                            if let Ok(exe) = std::env::current_exe() {
+                                let _ = conrod_engine::lightroom_requests::write_app_json(
+                                    &desktop,
+                                    &exe.to_string_lossy(),
+                                    env!("CARGO_PKG_VERSION"),
+                                );
+                            }
+                            conrod_engine::lightroom_requests::maybe_write(&desktop, true);
+                        }
                         conrod_engine::metadata::enable_auto_apply();
                         // Once a day, off the start-up path: newer builds of
                         // Conrod's own models.

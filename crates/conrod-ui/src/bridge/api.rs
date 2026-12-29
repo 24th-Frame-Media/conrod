@@ -597,6 +597,12 @@ impl Api {
         self.call("lightroom_import", args)
     }
 
+    /// Consume the Lightroom requests waiting in `bridge/in` and say which
+    /// albums from Lightroom have their results ready.
+    pub fn lightroom_requests(&self) -> anyhow::Result<Value> {
+        self.call("lightroom_requests", json!({}))
+    }
+
     /// Is the Conrod Bridge plug-in installed, current, and is Lightroom open?
     pub fn lightroom_plugin_status(&self) -> anyhow::Result<Value> {
         self.call("lightroom_plugin_status", json!({}))
@@ -859,6 +865,7 @@ mod tests {
         "lightroom_export",
         "lightroom_pending",
         "lightroom_import",
+        "lightroom_requests",
         "lightroom_plugin_status",
         "install_lightroom_plugin",
         "remove_lightroom_plugin",
@@ -981,6 +988,7 @@ mod tests {
         ("lightroom_export", |api| api.lightroom_export(1)),
         ("lightroom_pending", |api| api.lightroom_pending(None)),
         ("lightroom_import", |api| api.lightroom_import(1, None)),
+        ("lightroom_requests", Api::lightroom_requests),
         ("lightroom_plugin_status", Api::lightroom_plugin_status),
         ("install_lightroom_plugin", Api::install_lightroom_plugin),
         ("remove_lightroom_plugin", Api::remove_lightroom_plugin),

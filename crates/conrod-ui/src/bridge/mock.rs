@@ -2413,6 +2413,9 @@ impl EngineApi for Mock {
                     "percent": (matched as f64 / compared.max(1) as f64 * 100.0).round() as i64,
                 })
             }
+            // No requests wait in the mock's invented bridge; a demo run of
+            // "Cull in Conrod" finds the sheet as it stands.
+            "lightroom_requests" => json!({ "requests": [], "ready": [] }),
             "programs" => json!({
                 "lightroom": {
                     "found": false,
