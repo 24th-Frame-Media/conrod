@@ -2873,8 +2873,14 @@ mod tests {
             }"#);
         let ignored = Settings::default().apply(&legacy);
         assert!(ignored.preset.is_empty());
-        assert!(ignored.preset_name.is_empty(), "the old name key is ignored");
-        assert!(ignored.preset_program.is_empty(), "the old path key is ignored");
+        assert!(
+            ignored.preset_name.is_empty(),
+            "the old name key is ignored"
+        );
+        assert!(
+            ignored.preset_program.is_empty(),
+            "the old path key is ignored"
+        );
         let text = serde_json::to_string(&ignored).unwrap();
         assert!(!text.contains("greycard_preset"), "{text}");
     }

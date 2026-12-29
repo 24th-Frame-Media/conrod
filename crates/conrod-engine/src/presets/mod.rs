@@ -124,6 +124,11 @@ pub(crate) struct PresetFile {
     pub detail: String,
     /// Hex SHA-256 of the file's bytes.
     pub sha: String,
+    /// The name written inside the file, when it writes one (a folder
+    /// or file name is not one). Lightroom finds presets by this.
+    pub internal_name: Option<String>,
+    /// The group written inside the file, when it writes one.
+    pub internal_group: Option<String>,
 }
 
 impl PresetFile {
@@ -155,6 +160,14 @@ pub(crate) struct CatalogPreset {
     pub sha: String,
     /// Programs that can apply this format.
     pub programs: Vec<String>,
+    /// Programs that already hold this preset on this computer.
+    pub holders: Vec<&'static str>,
+    /// The name written inside the preset file (Lightroom finds a
+    /// preset by exact name and group; see the bridge package).
+    pub file_name: String,
+    /// The group written inside the preset file, or `None` when it
+    /// writes none (Lightroom then lists it under "User Presets").
+    pub file_group: Option<String>,
     /// True only when Conrod's library holds the preset.
     pub removable: bool,
     /// False only for a remembered preset no source lists any more.
@@ -662,6 +675,8 @@ fn scan_library(root: &Path) -> (Vec<PresetFile>, Vec<String>) {
                     path,
                     detail: parsed.detail,
                     sha,
+                    internal_name: parsed.name.clone(),
+                    internal_group: (!parsed.group.trim().is_empty()).then(|| parsed.group.clone()),
                 });
             }
             Err(reason) => problems.push(format!(
@@ -703,8 +718,27 @@ fn build_catalogue(
                 if row.detail.trim().is_empty() && !file.detail.trim().is_empty() {
                     row.detail = file.detail.clone();
                 }
+                // The in-file name and group win over any folder or
+                // library spelling: Lightroom looks presets up by the
+                // name and group written inside the file.
+                if row.file_group.is_none() {
+                    row.file_group = file.internal_group.clone();
+                }
+                if let Some(internal) = &file.internal_name {
+                    if row.file_name == row.name {
+                        row.file_name = internal.clone();
+                    }
+                }
+                if file.origin != "library" && !row.holders.contains(&file.origin) {
+                    row.holders.push(file.origin);
+                }
             }
             None => {
+                let holders = if file.origin == "library" {
+                    Vec::new()
+                } else {
+                    vec![file.origin]
+                };
                 by_id.insert(
                     id.clone(),
                     CatalogPreset {
@@ -722,6 +756,12 @@ fn build_catalogue(
                             .filter(|p| p.accepts_format(file.format))
                             .map(|p| p.id().to_string())
                             .collect(),
+                        holders,
+                        file_name: file
+                            .internal_name
+                            .clone()
+                            .unwrap_or_else(|| file.name.clone()),
+                        file_group: file.internal_group.clone(),
                         removable: file.origin == "library",
                         available: true,
                         remembered: false,
@@ -938,14 +978,11 @@ struct Remembered {
     id: String,
     name: String,
     program: String,
-    /// The legacy path, kept only so an old album's preset can still be
-    /// matched by where it lived.
-    path: String,
 }
 
 impl Remembered {
     fn any(&self) -> bool {
-        !self.id.is_empty() || !self.name.is_empty() || !self.path.is_empty()
+        !self.id.is_empty() || !self.name.is_empty()
     }
 }
 
@@ -964,29 +1001,10 @@ fn remembered_preset(d: &Desktop, job: i64) -> Remembered {
             .unwrap_or("")
             .to_string()
     };
-    let legacy_name = get("greycard_preset");
-    let legacy_path = get("greycard_preset_path");
-    let name = {
-        let current = get("preset_name");
-        if current.is_empty() {
-            legacy_name
-        } else {
-            current
-        }
-    };
-    let program = {
-        let current = get("preset_program");
-        if current.is_empty() && (!name.is_empty() || !legacy_path.is_empty()) {
-            "greycard".to_string()
-        } else {
-            current
-        }
-    };
     Remembered {
         id: get("preset"),
-        name,
-        program,
-        path: legacy_path,
+        name: get("preset_name"),
+        program: get("preset_program"),
     }
 }
 
@@ -1006,8 +1024,6 @@ fn remember_preset(d: &Desktop, job: i64, id: &str, name: &str, program: &str) -
         "preset_program".to_string(),
         Value::String(program.to_string()),
     );
-    map.remove("greycard_preset");
-    map.remove("greycard_preset_path");
     let text = serde_json::to_string(&map).map_err(err)?;
     db.execute(
         "UPDATE jobs SET settings_json=? WHERE id=?",
@@ -1015,10 +1031,6 @@ fn remember_preset(d: &Desktop, job: i64, id: &str, name: &str, program: &str) -
     )
     .map_err(err)?;
     Ok(())
-}
-
-fn same_path_ref(a: &str, b: &str) -> bool {
-    a.replace('\\', "/") == b.replace('\\', "/")
 }
 
 /// One catalogue row as the wire carries it.
@@ -1060,17 +1072,13 @@ fn list_with(d: &Desktop, job: Option<i64>, ctx: &ProgramContext) -> Result<Valu
     if remembered.any() {
         let mut matched_id: Option<String> = None;
         let mut matched_name: Option<String> = None;
+        // An id remembers exactly one preset. Matching by name as well
+        // could mark (and preselect) a different preset that happens to
+        // share the name, so a remembered id matches by id only; when
+        // the id is gone the unavailable row below stands for it.
         for entry in &mut entries {
             let by_id = !remembered.id.is_empty() && entry.id == remembered.id;
-            let by_path = !remembered.path.is_empty()
-                && !entry.path.is_empty()
-                && same_path_ref(&entry.path, &remembered.path);
-            let by_name = !remembered.name.is_empty()
-                && entry.name == remembered.name
-                && (remembered.program.is_empty()
-                    || entry.programs.iter().any(|p| p == &remembered.program)
-                    || entry.origin == remembered.program);
-            if by_id || by_path || by_name {
+            if by_id {
                 entry.remembered = true;
                 matched_id = Some(entry.id.clone());
                 matched_name = Some(entry.name.clone());
@@ -1080,8 +1088,6 @@ fn list_with(d: &Desktop, job: Option<i64>, ctx: &ProgramContext) -> Result<Valu
             let format_word = remembered.id.split(':').next().unwrap_or("");
             let format = if ALL_FORMATS.contains(&format_word) {
                 format_static(format_word)
-            } else if remembered.path.to_ascii_lowercase().ends_with(".gcp") {
-                "gcp"
             } else {
                 "xmp"
             };
@@ -1094,10 +1100,7 @@ fn list_with(d: &Desktop, job: Option<i64>, ctx: &ProgramContext) -> Result<Valu
             let name = if !remembered.name.trim().is_empty() {
                 remembered.name.clone()
             } else {
-                Path::new(&remembered.path)
-                    .file_stem()
-                    .map(|s| s.to_string_lossy().into_owned())
-                    .unwrap_or_default()
+                remembered.id.clone()
             };
             let programs = programs();
             entries.push(CatalogPreset {
@@ -1106,7 +1109,7 @@ fn list_with(d: &Desktop, job: Option<i64>, ctx: &ProgramContext) -> Result<Valu
                 group: String::new(),
                 format,
                 origin,
-                path: remembered.path.clone(),
+                path: String::new(),
                 detail: String::new(),
                 uuid: None,
                 sha: String::new(),
@@ -1115,6 +1118,9 @@ fn list_with(d: &Desktop, job: Option<i64>, ctx: &ProgramContext) -> Result<Valu
                     .filter(|p| p.accepts_format(format))
                     .map(|p| p.id().to_string())
                     .collect(),
+                holders: Vec::new(),
+                file_name: name.clone(),
+                file_group: None,
                 removable: false,
                 available: false,
                 remembered: true,
@@ -1157,8 +1163,11 @@ fn list_with(d: &Desktop, job: Option<i64>, ctx: &ProgramContext) -> Result<Valu
 // --- import and remove -------------------------------------------------------
 
 /// Write `bytes` to `dest` by temp file then rename, so a reader never
-/// sees a partial preset.
+/// sees a partial preset. The temp file is synced before the rename;
+/// on any failure the temp is removed, the error is returned, and
+/// whatever was at `dest` is still there untouched.
 fn write_atomic_bytes(dest: &Path, bytes: &[u8]) -> std::result::Result<(), String> {
+    use std::io::Write;
     use std::sync::atomic::AtomicUsize;
     static N: AtomicUsize = AtomicUsize::new(0);
     let parent = dest.parent().unwrap_or(Path::new(""));
@@ -1172,14 +1181,25 @@ fn write_atomic_bytes(dest: &Path, bytes: &[u8]) -> std::result::Result<(), Stri
         std::process::id(),
         N.fetch_add(1, Ordering::Relaxed)
     ));
-    std::fs::write(&temp, bytes).map_err(|e| format!("cannot write {} ({e})", temp.display()))?;
+    let write_result = (|| -> std::io::Result<()> {
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp)?;
+        file.write_all(bytes)?;
+        file.sync_all()
+    })();
+    if let Err(e) = write_result {
+        let _ = std::fs::remove_file(&temp);
+        return Err(format!("cannot write {} ({e})", temp.display()));
+    }
+    // `rename` replaces the destination on Windows too, so there is no
+    // fallback to try: a failure here keeps the original in place.
     match std::fs::rename(&temp, dest) {
         Ok(()) => Ok(()),
-        Err(_) => {
-            // Windows will not rename over an existing file.
-            let _ = std::fs::remove_file(dest);
-            std::fs::rename(&temp, dest)
-                .map_err(|e| format!("cannot write {} ({e})", dest.display()))
+        Err(e) => {
+            let _ = std::fs::remove_file(&temp);
+            Err(format!("cannot write {} ({e})", dest.display()))
         }
     }
 }
@@ -1237,11 +1257,22 @@ fn import_one(
     } else {
         group_hint.to_string()
     };
-    let name_key = name.to_lowercase();
-    if let Some(at) = index
+    // Library identity: the same UUID in the same format, else the
+    // same format + group + name. Two packs can both hold a preset
+    // called "01" in different formats or groups; only the match is
+    // ever a conflict, an unchanged copy, or a replace target.
+    let same_uuid = |a: &Option<String>, b: &Option<String>| matches!((a, b), (Some(a), Some(b)) if !a.trim().is_empty() && a.trim().eq_ignore_ascii_case(b.trim()));
+    let at = index
         .iter()
-        .position(|file| file.name.to_lowercase() == name_key)
-    {
+        .position(|file| file.format == parsed.format && same_uuid(&file.uuid, &parsed.uuid))
+        .or_else(|| {
+            index.iter().position(|file| {
+                file.format == parsed.format
+                    && file.group.trim().eq_ignore_ascii_case(group.trim())
+                    && file.name.trim().eq_ignore_ascii_case(name.trim())
+            })
+        });
+    if let Some(at) = at {
         let existing = index[at].clone();
         if existing.sha == sha {
             return Ok(ImportOutcome::Unchanged(existing));
@@ -1263,6 +1294,10 @@ fn import_one(
             path: existing.path.clone(),
             detail: parsed.detail.clone(),
             sha: sha.clone(),
+            internal_name: parsed.name.clone(),
+            internal_group: (!parsed.group.trim().is_empty())
+                .then(|| parsed.group.clone())
+                .or_else(|| existing.internal_group.clone()),
         };
         index[at] = updated.clone();
         return Ok(ImportOutcome::Imported(updated));
@@ -1294,6 +1329,8 @@ fn import_one(
                     path: dest,
                     detail: parsed.detail.clone(),
                     sha,
+                    internal_name: parsed.name.clone(),
+                    internal_group: (!parsed.group.trim().is_empty()).then(|| parsed.group.clone()),
                 }));
             }
             _ => {}
@@ -1315,8 +1352,10 @@ fn import_one(
         format: parsed.format,
         origin: "library",
         path: dest,
-        detail: parsed.detail,
+        detail: parsed.detail.clone(),
         sha,
+        internal_name: parsed.name.clone(),
+        internal_group: (!parsed.group.trim().is_empty()).then(|| parsed.group.clone()),
     };
     index.push(file.clone());
     Ok(ImportOutcome::Imported(file))
@@ -1328,8 +1367,7 @@ fn import_one(
 /// does not stop the others.
 pub(crate) fn import_command(d: &Desktop, a: &PresetsImportArgs) -> Result<Value> {
     let root = library_root(d);
-    let text = import_into(&root, &a.paths, a.replace);
-    Ok(text)
+    Ok(import_into(&root, &a.paths, a.replace))
 }
 
 fn import_into(root: &Path, paths: &[String], replace: bool) -> Value {
@@ -2153,6 +2191,9 @@ crs:PresetType=\"Look\" crs:UUID=\"LOOK-1\">\
         assert!(row.removable);
         assert_eq!(row.group, "Racing");
         assert!(row.programs.iter().any(|p| p == "lightroom"));
+        assert!(row.holders.contains(&"lightroom"), "Lightroom holds it too");
+        assert_eq!(row.file_name, "Track Warm");
+        assert_eq!(row.file_group.as_deref(), Some("Racing"));
         assert!(row.programs.iter().any(|p| p == "greycard"));
         let warm = rows.iter().find(|r| r.name == "Warm Negative").unwrap();
         assert_eq!(warm.origin, "greycard");
@@ -2446,15 +2487,15 @@ crs:PresetType=\"Look\" crs:UUID=\"LOOK-1\">\
         assert_eq!(marked.len(), 1, "{listed}");
         assert_eq!(marked[0]["available"], json!(true));
 
-        // An album stored before the rename carries only the
-        // Greycard-only keys: they are still read, and the gone preset
-        // is listed unavailable.
+        // A remembered id no source lists any more is shown as an
+        // unavailable row standing for that id.
         lib.sql(
             "UPDATE jobs SET settings_json=? WHERE id=?",
             rusqlite::params![
                 json!({
-                    "greycard_preset": "Gone Preset",
-                    "greycard_preset_path": "/gone.gcp"
+                    "preset": "gcp:gone",
+                    "preset_name": "Gone Preset",
+                    "preset_program": "greycard"
                 })
                 .to_string(),
                 lib.job
@@ -2467,8 +2508,11 @@ crs:PresetType=\"Look\" crs:UUID=\"LOOK-1\">\
             .iter()
             .find(|p| p["name"] == json!("Gone Preset"))
             .expect("the remembered preset is listed even when gone");
+        assert_eq!(gone["id"], json!("gcp:gone"));
+        assert_eq!(gone["format"], json!("gcp"));
         assert_eq!(gone["available"], json!(false));
         assert_eq!(gone["remembered"], json!(true));
+        assert_eq!(listed["remembered"]["id"], json!("gcp:gone"));
         assert_eq!(listed["remembered"]["program"], json!("greycard"));
         let _ = fs::remove_dir_all(&dir);
     }
@@ -2617,5 +2661,197 @@ crs:PresetType=\"Look\" crs:UUID=\"LOOK-1\">\
         assert_eq!(report.applied, 1, "{}", report.summary());
         assert!(lib.root.join("b.jpg.gcd").is_file());
         let _ = fs::remove_dir_all(&incoming);
+    }
+
+    #[test]
+    fn import_identity_is_uuid_else_format_group_and_name() {
+        // Two packs can both hold a preset called "01": different
+        // formats and different groups are different presets, and
+        // replacing one never writes over another's path.
+        let lib = Lib::new("preset-identity");
+        let root = lib.root.join("presets");
+        let incoming = tempdir("identity-in");
+        let pack_a = incoming.join("PackA");
+        let pack_b = incoming.join("PackB");
+        let pack_c = incoming.join("PackC");
+        for pack in [&pack_a, &pack_b, &pack_c] {
+            fs::create_dir_all(pack).unwrap();
+        }
+        let xmp_a = XMP_NO_GROUP
+            .replace("Track Warm", "01")
+            .replace("DEF-456", "AAA-111");
+        let xmp_c = XMP_NO_GROUP
+            .replace("Track Warm", "01")
+            .replace("DEF-456", "CCC-333");
+        let gcp_b = r#"{"version":3,"name":"01","sections":["light"]}"#;
+        fs::write(pack_a.join("01.xmp"), &xmp_a).unwrap();
+        fs::write(pack_b.join("01.gcp"), gcp_b).unwrap();
+        fs::write(pack_c.join("01.xmp"), &xmp_c).unwrap();
+        let paths: Vec<String> = [&pack_a, &pack_b, &pack_c]
+            .iter()
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect();
+        let out = import_into(&root, &paths, false);
+        assert_eq!(out["imported"].as_array().unwrap().len(), 3, "{out}");
+        assert!(out["conflicts"].as_array().unwrap().is_empty(), "{out}");
+        let stored: Vec<PathBuf> = out["imported"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| PathBuf::from(v["path"].as_str().unwrap()))
+            .collect();
+        assert_eq!(fs::read_to_string(&stored[0]).unwrap(), xmp_a);
+        assert_eq!(fs::read_to_string(&stored[1]).unwrap(), gcp_b);
+        assert_eq!(fs::read_to_string(&stored[2]).unwrap(), xmp_c);
+
+        // Changed PackB content conflicts with PackB only, and replace
+        // overwrites only PackB's .gcp path.
+        let gcp_b2 = r#"{"version":3,"name":"01","sections":["light","grain"]}"#;
+        fs::write(pack_b.join("01.gcp"), gcp_b2).unwrap();
+        let out = import_into(&root, &[pack_b.to_string_lossy().into_owned()], false);
+        assert_eq!(out["conflicts"].as_array().unwrap().len(), 1, "{out}");
+        assert_eq!(
+            fs::read_to_string(&stored[1]).unwrap(),
+            gcp_b,
+            "not overwritten yet"
+        );
+        let out = import_into(&root, &[pack_b.to_string_lossy().into_owned()], true);
+        assert_eq!(out["imported"].as_array().unwrap().len(), 1, "{out}");
+        assert_eq!(fs::read_to_string(&stored[1]).unwrap(), gcp_b2);
+        assert_eq!(
+            fs::read_to_string(&stored[0]).unwrap(),
+            xmp_a,
+            "PackA untouched"
+        );
+        assert_eq!(
+            fs::read_to_string(&stored[2]).unwrap(),
+            xmp_c,
+            "PackC untouched"
+        );
+        let _ = fs::remove_dir_all(&incoming);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_atomic_write_keeps_the_original_and_removes_the_temp() {
+        let dir = tempdir("atomic-fail");
+        let dest = dir.join("preset.xmp");
+        fs::create_dir_all(&dest).unwrap();
+        fs::write(dest.join("keep.txt"), "keep me").unwrap();
+        // Renaming a file over a non-empty directory fails; the write
+        // must report it, keep what was there, and leave no temp behind.
+        assert!(write_atomic_bytes(&dest, b"replacement").is_err());
+        assert_eq!(
+            fs::read_to_string(dest.join("keep.txt")).unwrap(),
+            "keep me"
+        );
+        let leftovers: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.starts_with(".preset.xmp.tmp-"))
+            .collect();
+        assert!(
+            leftovers.is_empty(),
+            "temp files left behind: {leftovers:?}"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_gone_remembered_id_does_not_mark_a_same_named_preset() {
+        let lib = Lib::new("preset-remembered-id");
+        let (bin, stub_dir) = stub_greycard_cli("remembered-id");
+        let incoming = tempdir("remembered-id-in");
+        let pack_b = incoming.join("PackB");
+        fs::create_dir_all(&pack_b).unwrap();
+        fs::write(incoming.join("a.xmp"), XMP_PRESET).unwrap();
+        fs::write(pack_b.join("b.xmp"), XMP_NO_GROUP).unwrap();
+        let out = import_into(
+            &lib.root.join("presets"),
+            &[
+                incoming.join("a.xmp").to_string_lossy().into_owned(),
+                pack_b.to_string_lossy().into_owned(),
+            ],
+            false,
+        );
+        assert_eq!(out["imported"].as_array().unwrap().len(), 2, "{out}");
+        let gone_id = out["imported"][0]["id"].as_str().unwrap().to_string();
+        let gone_path = PathBuf::from(out["imported"][0]["path"].as_str().unwrap());
+        lib.sql(
+            "UPDATE jobs SET settings_json=? WHERE id=?",
+            rusqlite::params![
+                json!({
+                    "preset": gone_id,
+                    "preset_name": "Track Warm",
+                    "preset_program": "greycard"
+                })
+                .to_string(),
+                lib.job
+            ],
+        );
+        fs::remove_file(&gone_path).unwrap();
+
+        let ctx = test_ctx(lib.d(), bin, vec![], incoming.clone(), false);
+        let listed = list_with(lib.d(), Some(lib.job), &ctx).unwrap();
+        let marked: Vec<&Value> = listed["presets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|p| p["remembered"] == json!(true))
+            .collect();
+        assert_eq!(
+            marked.len(),
+            1,
+            "only the unavailable row is marked: {listed}"
+        );
+        assert_eq!(marked[0]["id"], json!(gone_id));
+        assert_eq!(marked[0]["available"], json!(false));
+        let survivor = listed["presets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["available"] == json!(true) && p["name"] == json!("Track Warm"))
+            .expect("the other Track Warm is still listed");
+        assert_eq!(
+            survivor["remembered"],
+            json!(false),
+            "not preselected by name"
+        );
+        assert_eq!(listed["remembered"]["id"], json!(gone_id));
+        let _ = fs::remove_dir_all(&incoming);
+        let _ = fs::remove_dir_all(&stub_dir);
+    }
+
+    #[test]
+    fn legacy_greycard_preset_keys_are_ignored() {
+        // Those settings were never released: a file or album carrying
+        // the old keys loads with them simply ignored.
+        let lib = Lib::new("preset-legacy-keys");
+        let (bin, stub_dir) = stub_greycard_cli("legacy-keys");
+        lib.sql(
+            "UPDATE jobs SET settings_json=? WHERE id=?",
+            rusqlite::params![
+                json!({
+                    "greycard_preset": "Gone Preset",
+                    "greycard_preset_path": "/gone.gcp"
+                })
+                .to_string(),
+                lib.job
+            ],
+        );
+        let ctx = test_ctx(lib.d(), bin, vec![], lib.root.clone(), false);
+        let listed = list_with(lib.d(), Some(lib.job), &ctx).unwrap();
+        assert_eq!(listed["remembered"], json!(null), "{listed}");
+        assert!(
+            listed["presets"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|p| p["name"] != json!("Gone Preset")),
+            "no unavailable row from ignored keys: {listed}"
+        );
+        let _ = fs::remove_dir_all(&stub_dir);
     }
 }
