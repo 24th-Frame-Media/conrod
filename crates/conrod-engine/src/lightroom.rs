@@ -502,6 +502,9 @@ pub fn export(d: &Desktop, job: i64) -> Result<Value> {
         prefix => prefix,
     };
     let judged = metadata::photos(d, job, &settings)?;
+    // The entry list and the numbers are read once for the whole album. If
+    // they cannot be, the photos still go with their stars and flags.
+    let words = metadata::Words::of(d, &settings).ok();
     let mut photos = Vec::with_capacity(judged.len());
     for photo in &judged {
         // Marked in Review while the package is built: the photo is left out
@@ -525,6 +528,13 @@ pub fn export(d: &Desktop, job: i64) -> Result<Value> {
         if let Some(burst) = photo.frame.burst_key {
             keywords.push(format!("{prefix} burst {burst}"));
         }
+        // What the photo's file is told (BMW, the number, the driver, ...),
+        // not the bare "Pick" that "keeper" already says here.
+        if let Some(words) = &words {
+            keywords.extend(words.subject_keywords(photo));
+        }
+        let mut seen = HashSet::new();
+        keywords.retain(|keyword| seen.insert(keyword.to_lowercase()));
         let photo = Photo {
             path: crate::spelling::plain(&photo.frame.path),
             rating: stars,
@@ -574,11 +584,44 @@ pub fn export(d: &Desktop, job: i64) -> Result<Value> {
     }
     let bytes = serde_json::to_vec_pretty(&envelope).map_err(err)?;
     let path = write_package(&directory, &name, &bytes)?;
+    remove_older_results(&directory, job, &path);
     Ok(json!({
         "package": name,
         "photos": envelope.photos.len(),
         "path": path.to_string_lossy(),
     }))
+}
+
+/// The results of this album that an earlier export left in `out\`. Only the
+/// newest is ever wanted, and a Get results that was cancelled must not pile
+/// them up. A preset package, another album's package, anything that is not a
+/// `*.json` straight in the folder, and anything that cannot be read or
+/// removed stays.
+fn remove_older_results(directory: &Path, job: i64, newest: &Path) {
+    let Ok(entries) = fs::read_dir(directory) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let is_json = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("json"));
+        if !is_json || path == newest || !path.is_file() {
+            continue;
+        }
+        let Some(older) = fs::read(&path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        else {
+            continue;
+        };
+        let results = older["direction"] == TO_LIGHTROOM
+            && older["kind"].as_str().is_none_or(|kind| kind == "results");
+        if results && older["album"]["job_id"].as_i64() == Some(job) {
+            let _ = fs::remove_file(&path);
+        }
+    }
 }
 
 // --- pending -----------------------------------------------------------------
@@ -1609,6 +1652,73 @@ mod tests {
             apply_marks(junction.d(), junction.job, &marks, None).unwrap(),
             1
         );
+    }
+
+    #[test]
+    fn a_new_export_removes_the_older_results_of_its_album_and_nothing_else() {
+        let lib = Lib::new("lightroom-older");
+        lib.frame("a.CR3", None);
+        let out = lib.root.join("bridge/out");
+        fs::create_dir_all(out.join("sub")).unwrap();
+        let results = |job: i64| {
+            json!({
+                "format": FORMAT, "version": VERSION, "direction": TO_LIGHTROOM,
+                "album": {"job_id": job, "label": "Test"}, "photos": [],
+            })
+        };
+        let put = |name: &str, value: &Value| {
+            fs::write(out.join(name), serde_json::to_vec(value).unwrap()).unwrap();
+        };
+        put("older.json", &results(lib.job));
+        put("older-too.JSON", &results(lib.job));
+        put("other-album.json", &results(lib.job + 100));
+        let mut preset = results(lib.job);
+        preset["kind"] = json!("preset");
+        put("preset.json", &preset);
+        let mut without = results(lib.job);
+        without["album"] = json!({"label": "Test"});
+        put("no-id.json", &without);
+        let mut to_conrod = results(lib.job);
+        to_conrod["direction"] = json!(TO_CONROD);
+        put("wrong-way.json", &to_conrod);
+        fs::write(out.join("broken.json"), "{ not json").unwrap();
+        fs::write(out.join("notes.txt"), "keep").unwrap();
+        fs::write(out.join("pending.json.tmp"), "keep").unwrap();
+        put("sub/inside.json", &results(lib.job));
+
+        let made = lib
+            .run("lightroom_export", json!({"jobId": lib.job}))
+            .unwrap();
+        let newest = PathBuf::from(made["path"].as_str().unwrap());
+        assert!(newest.is_file());
+        let mut left: Vec<String> = fs::read_dir(&out)
+            .unwrap()
+            .flatten()
+            .filter(|entry| entry.path().is_file())
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
+        left.sort();
+        let mut expected = vec![
+            "broken.json".to_string(),
+            "no-id.json".into(),
+            "notes.txt".into(),
+            "other-album.json".into(),
+            "pending.json.tmp".into(),
+            "preset.json".into(),
+            "wrong-way.json".into(),
+            newest.file_name().unwrap().to_string_lossy().into_owned(),
+        ];
+        expected.sort();
+        assert_eq!(left, expected);
+        assert!(out.join("sub/inside.json").is_file());
+
+        // And again: only the newest of the album is ever there.
+        let again = lib
+            .run("lightroom_export", json!({"jobId": lib.job}))
+            .unwrap();
+        let newer = PathBuf::from(again["path"].as_str().unwrap());
+        assert!(newer.is_file());
+        assert!(!newest.is_file() || newest == newer);
     }
 
     #[test]

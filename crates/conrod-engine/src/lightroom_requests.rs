@@ -1429,13 +1429,16 @@ pub fn ack(d: &Desktop, files: &[String]) -> Result<Value> {
     Ok(json!({ "acked": acked }))
 }
 
+/// Whether the album was made for a request of Lightroom's plug-in.
+pub(crate) fn came_from_lightroom(d: &Desktop, job: i64) -> bool {
+    job_settings(d, job).contains_key("lightroom_origin")
+}
+
 /// A scan just ended for `job`. The albums status is always written once;
 /// an album that came from Lightroom gets its waiting marks applied and its
 /// results package written, when it finished.
 pub fn scan_finished(d: &Desktop, job: i64, outcome: &str) {
-    if (outcome == "done" || outcome == "done_errors")
-        && job_settings(d, job).contains_key("lightroom_origin")
-    {
+    if (outcome == "done" || outcome == "done_errors") && came_from_lightroom(d, job) {
         apply_pending_marks(d, job);
         if let Ok(written) = crate::lightroom::export(d, job) {
             let _ = written;
