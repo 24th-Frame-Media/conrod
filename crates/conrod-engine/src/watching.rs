@@ -391,8 +391,11 @@ fn skipped_message(fresh: &[PathBuf]) -> String {
 mod tests {
     use super::*;
     use crate::desktop::Desktop;
+    use crate::testkit::Lib;
+    use rusqlite::params;
     use serde_json::{Map, Value};
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
 
     fn scratch_library() -> (PathBuf, Arc<Desktop>, i64) {
         static N: AtomicUsize = AtomicUsize::new(0);
@@ -658,14 +661,6 @@ mod tests {
         drop(desktop);
         std::fs::remove_dir_all(&root).unwrap();
     }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::testkit::Lib;
-    use rusqlite::params;
-    use std::time::Duration;
 
     /// A JPEG thumbnail the composition pass can decode.
     fn thumbnail(lib: &Lib, name: &str) -> String {
