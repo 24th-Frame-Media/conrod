@@ -3038,7 +3038,9 @@ impl ReviewCtl {
     }
 
     /// Open picks: the same picks, in the desktop's own program for each
-    /// file. Opening reads a file; it never writes to it.
+    /// file. Opening reads a file; it never writes to it. More than twenty
+    /// photos ask first, because that many programs can take a while to
+    /// open; Cancel opens nothing.
     fn open_newest_picks(&self) {
         let Some(app) = self.app() else { return };
         let model = self.model.borrow();
@@ -3053,6 +3055,38 @@ impl ReviewCtl {
             crate::toast(&app, &t("No newest picks to open", None, None), true);
             return;
         }
+        if paths.len() > 20 {
+            let count = paths.len();
+            crate::dialogs::confirm(
+                &app,
+                &t(
+                    "Open {count} photos in your photo program?",
+                    Some(&[("count", count.to_string())]),
+                    None,
+                ),
+                &t(
+                    "Opening many photos can take a while and may slow your computer down. Nothing opens if you choose Cancel.",
+                    None,
+                    None,
+                ),
+                &t("Open photos", None, None),
+                false,
+                move |go| {
+                    if go {
+                        if let Some(ctl) = live() {
+                            ctl.open_paths(paths);
+                        }
+                    }
+                },
+            );
+            return;
+        }
+        self.open_paths(paths);
+    }
+
+    /// Open these pick files, and say how many landed.
+    fn open_paths(&self, paths: Vec<String>) {
+        let Some(app) = self.app() else { return };
         let opener = self.open_path.borrow().clone();
         let mut failed = 0usize;
         let mut first_error = String::new();
@@ -6251,6 +6285,54 @@ mod tests {
             ],
             "exactly the shown picks are opened"
         );
+    }
+
+    #[test]
+    fn opening_more_than_twenty_picks_asks_first_and_cancel_opens_nothing() {
+        let payload = Review {
+            frames: (1..=25).map(|id| frame(id, id, 0.9)).collect(),
+            detections: (1..=25).map(|id| detection(100 + id, id, None)).collect(),
+            taste_head: false,
+            newest_after_id: 0,
+        };
+        let (app, ctl) = page(Recorder::new(payload));
+        crate::dialogs::install(&app);
+        // The newest view, whose shown picks the Open action acts on.
+        app.global::<ReviewBodyState>()
+            .invoke_filter_picked("show".into(), "newest".into());
+        settle(&app);
+        assert_eq!(
+            app.global::<ReviewBodyState>().get_newest_picks_count(),
+            25,
+            "every burst contributes its pick"
+        );
+        let opened = Rc::new(RefCell::new(Vec::<String>::new()));
+        let seen = opened.clone();
+        *ctl.open_path.borrow_mut() = Rc::new(move |path: &str| {
+            seen.borrow_mut().push(path.to_string());
+            Ok(())
+        });
+
+        ctl.open_newest_picks();
+        settle(&app);
+        assert!(app.get_confirm_open(), "more than twenty picks asks first");
+        assert_eq!(
+            app.get_confirm_title().as_str(),
+            "Open 25 photos in your photo program?"
+        );
+        assert!(opened.borrow().is_empty(), "nothing opens before the answer");
+
+        app.invoke_confirm_answered(false);
+        settle(&app);
+        assert!(!app.get_confirm_open());
+        assert!(opened.borrow().is_empty(), "Cancel opens nothing");
+
+        ctl.open_newest_picks();
+        settle(&app);
+        assert!(app.get_confirm_open(), "asking again shows the confirm again");
+        app.invoke_confirm_answered(true);
+        settle(&app);
+        assert_eq!(opened.borrow().len(), 25, "confirm opens every pick");
     }
 
     #[test]
