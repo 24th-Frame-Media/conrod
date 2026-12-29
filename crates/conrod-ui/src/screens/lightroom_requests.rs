@@ -83,7 +83,7 @@ fn fetch(app: &App) {
         if ctl.fetching.replace(true) {
             return;
         }
-        let pool = ctl.exec.borrow().clone();
+        let pool = ctl.exec.clone();
         let pool = pool.borrow();
         if let Some(exec) = pool.as_ref() {
             exec.call(app, "lightroom_requests", json!({}), |app, reply| {
@@ -106,7 +106,7 @@ fn ack(app: &App, file: &str) {
     }
     with_ctl(|ctl| {
         ctl.presented.borrow_mut().remove(file);
-        let pool = ctl.exec.borrow().clone();
+        let pool = ctl.exec.clone();
         let pool = pool.borrow();
         if let Some(exec) = pool.as_ref() {
             exec.call(
@@ -201,7 +201,7 @@ fn on_import(app: &App, request: &Value) {
         } else {
             t(
                 "This folder is on drive {drive}, which Conrod cannot reach. Connect it, then ask Lightroom again.",
-                Some(&[("drive", drive)]),
+                Some(&[("drive", drive.to_string())]),
                 None,
             )
         };
@@ -269,7 +269,7 @@ fn on_import(app: &App, request: &Value) {
                 move |go| {
                     if let Some(app) = weak.upgrade() {
                         if go {
-                            scan_with(app, &root, recursive, &origin, &only);
+                            scan_with(&app, &root, recursive, &origin, &only);
                         }
                     }
                     if let Some(app) = weak_ack.upgrade() {
@@ -319,7 +319,7 @@ fn on_import(app: &App, request: &Value) {
 /// collection or selection only the sent photos are added (`only_photos`).
 fn scan_with(app: &App, root: &str, recursive: bool, origin: &str, only_photos: &[String]) {
     with_ctl(|ctl| {
-        let pool = ctl.exec.borrow().clone();
+        let pool = ctl.exec.clone();
         let pool = pool.borrow();
         if let Some(exec) = pool.as_ref() {
             let mut args = json!({
@@ -371,7 +371,7 @@ fn on_open(app: &App, request: &Value) {
         move |go| {
             if go {
                 if let Some(app) = weak.upgrade() {
-                    import::fill_from_lightroom(app, &folder, true, "", "", &[], "", || {});
+                    import::fill_from_lightroom(&app, &folder, true, "", "", &[], "", || {});
                 }
             }
             if let Some(app) = weak_ack.upgrade() {

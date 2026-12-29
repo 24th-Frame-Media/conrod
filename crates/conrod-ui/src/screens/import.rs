@@ -318,7 +318,7 @@ pub fn fill_from_lightroom(
     origin: &str,
     only_photos: &[String],
     line: &str,
-    done: impl FnOnce() + Send + 'static,
+    done: impl FnOnce() + 'static,
 ) {
     let done = std::rc::Rc::new(std::cell::RefCell::new(Some(done)));
     let (folder, album_name, origin, line) = (
@@ -382,9 +382,10 @@ pub fn fill_from_lightroom(
         return;
     }
     fill(app);
-    if let Some(run) = done.borrow_mut().take() {
+    let run = done.borrow_mut().take();
+    if let Some(run) = run {
         run();
-    }
+    };
 }
 
 /// Raise the sheet on both switches that describe it: the sheet's own
