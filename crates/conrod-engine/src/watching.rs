@@ -236,6 +236,7 @@ fn run(
 ) {
     let started = Instant::now();
     let mut owed = false;
+    let mut reported_skipped: HashSet<PathBuf> = HashSet::new();
     loop {
         if stop.load(Ordering::Acquire) {
             return;
@@ -278,14 +279,29 @@ fn run(
         }
         let found = watcher.poll(&known(&d, job), started.elapsed());
         update(&d, &stop, |s| s.checked = Some(now()));
-        let n = found.len();
-        if n > 0 {
-            if let Err(e) = add(&d, job, &found) {
-                d.hub.note(format!("watch: {e}"));
-                update(&d, &stop, |s| s.message = e);
-                continue; // not in the album, so offered again next pass
+        let mut n = 0usize;
+        if !found.is_empty() {
+            match add(&d, job, &found) {
+                Err(e) => {
+                    d.hub.note(format!("watch: {e}"));
+                    update(&d, &stop, |s| s.message = e);
+                    continue; // not in the album, so offered again next pass
+                }
+                Ok(outcome) => {
+                    n = outcome.added;
+                    if outcome.added > 0 {
+                        owed = true;
+                    }
+                    // Left-out names are said once, however often the
+                    // folder offers them again.
+                    let fresh = newly_skipped(&mut reported_skipped, &outcome.skipped);
+                    if !fresh.is_empty() {
+                        let message = skipped_message(&fresh);
+                        d.hub.note(format!("watch: {message}"));
+                        update(&d, &stop, move |s| s.message = message);
+                    }
+                }
             }
-            owed = true;
         }
         // Frames that are in the album but not yet scanned stay owed a resume until
         // one starts: the album may have been busy when they arrived.
@@ -309,16 +325,70 @@ fn run(
     }
 }
 
-fn add(d: &Desktop, job: i64, found: &[PathBuf]) -> Result<(), String> {
+/// What one watched batch did: how many photos joined the album, and
+/// which found photos were left out because their names are not valid
+/// UTF-8 (paths are stored as UTF-8 text, so those can never be stored
+/// exactly; the rest of the batch goes on without them).
+struct AddOutcome {
+    added: usize,
+    skipped: Vec<PathBuf>,
+}
+
+fn add(d: &Desktop, job: i64, found: &[PathBuf]) -> Result<AddOutcome, String> {
+    let (storable, skipped): (Vec<&PathBuf>, Vec<&PathBuf>) = found
+        .iter()
+        .partition(|path| path.to_str().is_some());
+    let mut skipped: Vec<&PathBuf> = skipped;
+    skipped.dedup();
+    let skipped: Vec<PathBuf> = skipped.into_iter().cloned().collect();
+    if storable.is_empty() {
+        return Ok(AddOutcome {
+            added: 0,
+            skipped,
+        });
+    }
+    let storable: Vec<PathBuf> = storable.into_iter().cloned().collect();
+    let added = storable.len();
     let db = lock(&d.db);
     let tx = db.unchecked_transaction().map_err(|e| e.to_string())?;
     // Frames a watch finds join the newest session, unless four hours or
     // more passed since photos last arrived: the boundary only moves then,
     // in the same transaction that adds the frames.
     let prior_max = crate::desktop::max_image_id(&tx, job)?;
-    conrod_store::add_images(&tx, job, found).map_err(|e| e.to_string())?;
+    conrod_store::add_images(&tx, job, &storable).map_err(|e| e.to_string())?;
     crate::desktop::set_watcher_newest_boundary(&tx, job, prior_max, crate::now())?;
-    tx.commit().map_err(|e| e.to_string())
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(AddOutcome { added, skipped })
+}
+
+/// The skipped photos not yet said out loud: each bad name is said once,
+/// however many passes offer it again.
+fn newly_skipped(reported: &mut HashSet<PathBuf>, skipped: &[PathBuf]) -> Vec<PathBuf> {
+    skipped
+        .iter()
+        .filter(|path| reported.insert((*path).clone()))
+        .cloned()
+        .collect()
+}
+
+/// The one message for a batch's fresh left-out photos.
+fn skipped_message(fresh: &[PathBuf]) -> String {
+    let names: Vec<String> = fresh
+        .iter()
+        .map(|path| path.to_string_lossy().into_owned())
+        .collect();
+    if fresh.len() == 1 {
+        format!(
+            "Left out {}: its name is not valid UTF-8. Rename it to a UTF-8 name and it will be picked up",
+            names[0]
+        )
+    } else {
+        format!(
+            "Left out {} photos: their names are not valid UTF-8 ({}). Rename them to UTF-8 names and they will be picked up",
+            fresh.len(),
+            names.join(", ")
+        )
+    }
 }
 
 #[cfg(test)]
@@ -520,6 +590,68 @@ mod tests {
             9,
             "four hours since the stored arrival, across a reopen, starts a session"
         );
+        drop(desktop);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// One file whose name is not valid UTF-8 must not stop the others in
+    /// its batch from joining the album.
+    #[cfg(unix)]
+    #[test]
+    fn a_non_utf8_name_does_not_stop_the_rest_of_the_batch() {
+        use std::os::unix::ffi::OsStringExt;
+        let (root, desktop, job) = scratch_library();
+        let photos = root.join("photos");
+        let mut bad_bytes = photos.as_os_str().as_encoded_bytes().to_vec();
+        bad_bytes.extend_from_slice(b"/bad\xff.CR3");
+        let bad = PathBuf::from(std::ffi::OsString::from_vec(bad_bytes));
+        let found = vec![
+            photos.join("good1.CR3"),
+            bad.clone(),
+            photos.join("good2.CR3"),
+        ];
+        let outcome = add(&desktop, job, &found).unwrap();
+        assert_eq!(outcome.added, 2, "both good photos joined");
+        assert_eq!(outcome.skipped, vec![bad.clone()], "only the bad name was left out");
+        // Said once, however often the folder offers it again.
+        let mut reported = HashSet::new();
+        let first = newly_skipped(&mut reported, &outcome.skipped);
+        assert_eq!(first.len(), 1);
+        assert!(
+            newly_skipped(&mut reported, &outcome.skipped).is_empty(),
+            "the same file is not said twice"
+        );
+        let message = skipped_message(&first);
+        assert!(message.contains("bad"), "{message}");
+        assert!(message.contains("not valid UTF-8"), "{message}");
+        // A batch of only the bad name adds nothing and stamps nothing.
+        let before = boundary_and_arrival(&desktop, job);
+        let only_bad = add(&desktop, job, std::slice::from_ref(&bad)).unwrap();
+        assert_eq!(only_bad.added, 0);
+        assert_eq!(
+            boundary_and_arrival(&desktop, job),
+            before,
+            "no arrival is stamped for a batch that added nothing"
+        );
+        let stored: Vec<String> = {
+            let db = lock(&desktop.db);
+            let mut stmt = db
+                .prepare("SELECT path FROM images WHERE job_id=? ORDER BY path")
+                .unwrap();
+            stmt.query_map([job], |r| r.get::<_, String>(0))
+                .unwrap()
+                .map(Result::unwrap)
+                .collect()
+        };
+        assert!(
+            stored.iter().any(|path| path.ends_with("good1.CR3")),
+            "the first good photo joined: {stored:?}"
+        );
+        assert!(
+            stored.iter().any(|path| path.ends_with("good2.CR3")),
+            "the photo after the bad name joined too: {stored:?}"
+        );
+        assert_eq!(stored.len(), 5, "three already held, two added: {stored:?}");
         drop(desktop);
         std::fs::remove_dir_all(&root).unwrap();
     }
