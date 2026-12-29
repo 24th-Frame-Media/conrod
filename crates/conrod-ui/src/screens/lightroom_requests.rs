@@ -74,10 +74,9 @@ pub fn install(app: &App, exec: Rc<RefCell<Option<Exec>>>) {
             }
         }
     });
-    // At start, when the setting is on.
-    if programs::lightroom_on() {
-        fetch(app);
-    }
+    // At start: a request may have been waiting since before this run. With
+    // no engine pool yet this is a no-op and the timer's first tick catches it.
+    fetch(app);
 }
 
 /// Fetch now: a second launch asked for the window.
