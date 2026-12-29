@@ -1338,8 +1338,9 @@ fn settings_match_snapshot() {
             "mid_star_label",
             "low_star_label",
             "greycard_sync",
-            "greycard_preset",
-            "greycard_preset_path",
+            "preset",
+            "preset_name",
+            "preset_program",
             "auto_pick_min_stars",
         ] {
             m.remove(key);

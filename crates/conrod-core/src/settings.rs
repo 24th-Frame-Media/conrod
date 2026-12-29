@@ -344,6 +344,33 @@ pub fn migrate_service_reasoning(map: &mut Map<String, Value>) -> bool {
     true
 }
 
+/// One-time move in a stored settings map (the global file or an album's
+/// `settings_json`): the remembered preset used to be Greycard's alone, as
+/// `greycard_preset` (its name) and `greycard_preset_path`. The remembered
+/// preset now names any program: `preset_name` keeps the old name and
+/// `preset_program` becomes `greycard`, so an old file still opens on the
+/// preset it remembered. Returns whether anything was rewritten.
+pub fn migrate_preset_settings(map: &mut Map<String, Value>) -> bool {
+    let name = map.remove("greycard_preset");
+    let path = map.remove("greycard_preset_path");
+    if name.is_none() && path.is_none() {
+        return false;
+    }
+    let named = name
+        .as_ref()
+        .and_then(Value::as_str)
+        .is_some_and(|word| !word.trim().is_empty());
+    if named && !map.contains_key("preset_name") {
+        map.insert("preset_name".into(), name.unwrap());
+    }
+    if (named || path.as_ref().is_some_and(Value::is_string))
+        && !map.contains_key("preset_program")
+    {
+        map.insert("preset_program".into(), Value::String("greycard".into()));
+    }
+    true
+}
+
 /// Can this provider answer a vision ask? A vision provider is somewhere a
 /// crop can be POSTed to, so every cloud name and `ollama` qualify.
 /// `in_process` (and its old spelling `local`) is the moments lane's own seat:
@@ -760,17 +787,20 @@ pub struct Settings {
     /// Run `greycard library index <folder>` in the background after writing XMP sidecars.
     #[serde(default)]
     pub greycard_sync: bool,
-    /// The Greycard preset this album remembers (its exact name), so the
-    /// preset picker can open on it. Empty means the album remembers none.
-    /// An album stores its own choice in its `settings_json`; the global
+    /// The preset this album remembers (its catalogue id), so the preset
+    /// picker can open on it. Empty means the album remembers none. An
+    /// album stores its own choice in its `settings_json`; the global
     /// settings only carry it as the copy a new album would start from.
     #[serde(default)]
-    pub greycard_preset: String,
-    /// Where the remembered Greycard preset lives (its `.gcp` path), so it
-    /// can be applied by path even if the store has moved. Empty with
-    /// [`Settings::greycard_preset`] when neither is known.
+    pub preset: String,
+    /// The remembered preset's name, as shown in the picker. Empty with
+    /// [`Settings::preset`] when neither is known.
     #[serde(default)]
-    pub greycard_preset_path: String,
+    pub preset_name: String,
+    /// The program the remembered preset was applied with (`greycard`,
+    /// `lightroom` or `darktable`). Empty with [`Settings::preset`].
+    #[serde(default)]
+    pub preset_program: String,
     /// When an album finishes, write its stars and suggested picks (the pick
     /// colour label, because Lightroom keeps pick flags catalog-only). Off,
     /// only an export does it.
@@ -1011,8 +1041,9 @@ impl Default for Settings {
             lightroom_bridge: false,
             use_lightroom: false,
             greycard_sync: false,
-            greycard_preset: String::new(),
-            greycard_preset_path: String::new(),
+            preset: String::new(),
+            preset_name: String::new(),
+            preset_program: String::new(),
             auto_apply: true,
             newest_session_after_id: 0,
             analysis_workers: 3,
@@ -1278,6 +1309,7 @@ impl Settings {
             migrated |= migrate_moments_services(&mut stored);
             migrated |= migrate_service_reasoning(&mut stored);
             migrated |= migrate_profile_blur(&mut stored);
+            migrated |= migrate_preset_settings(&mut stored);
             // A vision list holding the moments lane's own seat would fail
             // every car read ("unknown vision provider 'in_process'"): drop it
             // once and rewrite the file.
@@ -1505,6 +1537,20 @@ impl Settings {
         // Corruption is a fact about the file, not a setting: neither a stored
         // file nor a patch may set or clear it.
         let corrupt = self.corrupt.clone();
+        // A stored album or file written before the remembered preset grew
+        // a program still carries the Greycard-only keys: read them as the
+        // name and program they meant, never as settings of their own.
+        let migrated;
+        let updates = if updates.contains_key("greycard_preset")
+            || updates.contains_key("greycard_preset_path")
+        {
+            let mut copy = updates.clone();
+            migrate_preset_settings(&mut copy);
+            migrated = copy;
+            &migrated
+        } else {
+            updates
+        };
         let Value::Object(mut current) = serde_json::to_value(&self).unwrap() else {
             unreachable!("Settings serialises to an object")
         };
@@ -2824,8 +2870,10 @@ mod tests {
         assert_eq!(older.low_star_label, "Red");
         assert!(!older.greycard_sync);
         // The remembered preset defaults cleanly too: an older file has none.
-        assert!(fresh.greycard_preset.is_empty() && fresh.greycard_preset_path.is_empty());
-        assert!(older.greycard_preset.is_empty() && older.greycard_preset_path.is_empty());
+        assert!(fresh.preset.is_empty() && fresh.preset_name.is_empty());
+        assert!(fresh.preset_program.is_empty());
+        assert!(older.preset.is_empty() && older.preset_name.is_empty());
+        assert!(older.preset_program.is_empty());
 
         // Round-trip apply overlays valid types and ignores mismatched types.
         let patch = map(r#"{
@@ -2834,8 +2882,9 @@ mod tests {
                 "mid_star_label": "None",
                 "low_star_label": "Yellow",
                 "greycard_sync": true,
-                "greycard_preset": "Warm Negative",
-                "greycard_preset_path": "/presets/warm-negative.gcp"
+                "preset": "gcp:abc123",
+                "preset_name": "Warm Negative",
+                "preset_program": "greycard"
             }"#);
         let applied = fresh.apply(&patch);
         assert_eq!(applied.pick_label, "Purple");
@@ -2843,8 +2892,9 @@ mod tests {
         assert_eq!(applied.mid_star_label, "None");
         assert_eq!(applied.low_star_label, "Yellow");
         assert!(applied.greycard_sync);
-        assert_eq!(applied.greycard_preset, "Warm Negative");
-        assert_eq!(applied.greycard_preset_path, "/presets/warm-negative.gcp");
+        assert_eq!(applied.preset, "gcp:abc123");
+        assert_eq!(applied.preset_name, "Warm Negative");
+        assert_eq!(applied.preset_program, "greycard");
 
         let text = serde_json::to_string(&applied).unwrap();
         let reloaded: Settings = serde_json::from_str(&text).unwrap();
@@ -2853,7 +2903,28 @@ mod tests {
         assert_eq!(reloaded.mid_star_label, "None");
         assert_eq!(reloaded.low_star_label, "Yellow");
         assert!(reloaded.greycard_sync);
-        assert_eq!(reloaded.greycard_preset, "Warm Negative");
-        assert_eq!(reloaded.greycard_preset_path, "/presets/warm-negative.gcp");
+        assert_eq!(reloaded.preset, "gcp:abc123");
+        assert_eq!(reloaded.preset_name, "Warm Negative");
+        assert_eq!(reloaded.preset_program, "greycard");
+
+        // A file written before the preset grew a program still loads: its
+        // Greycard-only name and path become the name it remembers, applied
+        // with Greycard, and the old keys are gone from what is written.
+        let legacy = map(r#"{
+                "greycard_preset": "Warm Negative",
+                "greycard_preset_path": "/presets/warm-negative.gcp"
+            }"#);
+        let migrated = Settings::default().apply(&legacy);
+        assert_eq!(migrated.preset_name, "Warm Negative");
+        assert_eq!(migrated.preset_program, "greycard");
+        assert!(migrated.preset.is_empty(), "the old path is not an id");
+        let text = serde_json::to_string(&migrated).unwrap();
+        assert!(!text.contains("greycard_preset"), "{text}");
+
+        let mut stored = legacy.clone();
+        assert!(migrate_preset_settings(&mut stored));
+        assert!(!migrate_preset_settings(&mut stored), "a second pass is free");
+        assert_eq!(stored["preset_name"], Value::String("Warm Negative".into()));
+        assert_eq!(stored["preset_program"], Value::String("greycard".into()));
     }
 }
