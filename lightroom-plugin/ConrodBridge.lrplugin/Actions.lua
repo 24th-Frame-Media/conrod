@@ -527,7 +527,7 @@ function Actions.getResults(context, opts)
     return
   end
 
-  local lines = { Text.resultsDone(result.done, options) }
+  local lines = { Text.resultsDone(result.done, options, result.blocks) }
   if #result.failed > 0 then
     lines[#lines + 1] = Text.refused(#result.failed)
   end
@@ -646,7 +646,7 @@ function Actions.applyPreset(context, opts)
     Ui.say(Text.stoppedByUser(changed, notChanged, Text.name.preset), 'info')
     return
   end
-  local lines = { Text.presetDone(changed, presetName) }
+  local lines = { Text.presetDone(changed, presetName, result.blocks) }
   if #result.failed > 0 then
     lines[#lines + 1] = Text.refused(#result.failed)
     Ui.problem(table.concat(lines, ' '), details)

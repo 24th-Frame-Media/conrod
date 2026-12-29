@@ -175,7 +175,7 @@ function Text.nextStep(kind)
   elseif kind == 'oldNews' then
     return 'Open Conrod so it can say how things are now.'
   elseif kind == 'noView' then
-    return 'Choose a folder or a collection in the Library.'
+    return ''
   elseif kind == 'notIn' then
     return 'Next: press ' .. Text.name.cull .. '.'
   elseif kind == 'indexed' then
@@ -336,11 +336,18 @@ function Text.resultsPreview(plan, options)
   return table.concat(lines, '\n')
 end
 
--- Said after a change only once undo has been seen to work in Lightroom.
-Text.UNDO_HINT_ENABLED = false
-Text.undoHint = 'To undo, press Ctrl+Z (Cmd+Z on a Mac).'
+-- Said after a change. One Edit > Undo takes back one write block, so the
+-- hint says how many presses undo everything.
+Text.UNDO_HINT_ENABLED = true
 
-function Text.resultsDone(done, options)
+function Text.undoHint(blocks)
+  if blocks and blocks > 1 then
+    return string.format('To undo, press Ctrl+Z (Cmd+Z on a Mac) %d times.', blocks)
+  end
+  return 'To undo, press Ctrl+Z (Cmd+Z on a Mac).'
+end
+
+function Text.resultsDone(done, options, blocks)
   local parts = {}
   if options.flags and done.picks > 0 then
     parts[#parts + 1] = count(done.picks, 'pick')
@@ -364,8 +371,8 @@ function Text.resultsDone(done, options)
   if #parts > 0 then
     text = 'Done. ' .. table.concat(parts, ', ') .. '.'
   end
-  if Text.UNDO_HINT_ENABLED then
-    text = text .. ' ' .. Text.undoHint
+  if Text.UNDO_HINT_ENABLED and blocks and blocks > 0 then
+    text = text .. ' ' .. Text.undoHint(blocks)
   end
   return text
 end
@@ -466,10 +473,10 @@ function Text.presetPreview(plan)
   return table.concat(lines, '\n')
 end
 
-function Text.presetDone(applied, name)
+function Text.presetDone(applied, name, blocks)
   local text = string.format('Done. %s got the preset "%s".', Text.photos(applied), name)
-  if Text.UNDO_HINT_ENABLED then
-    text = text .. ' ' .. Text.undoHint
+  if Text.UNDO_HINT_ENABLED and blocks and blocks > 0 then
+    text = text .. ' ' .. Text.undoHint(blocks)
   end
   return text
 end
