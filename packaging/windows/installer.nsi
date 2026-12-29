@@ -8,7 +8,9 @@
 ;   - the uninstaller keeps shortcuts and data when it runs as half of an update;
 ;   - /ARGS is handed to the relaunched app;
 ;   - the uninstaller also removes lightroom-plugin\, the parent of a resource
-;     dir, which the template's dir list does not name.
+;     dir, which the template's dir list does not name;
+;   - an install clears lightroom-plugin\ first, so no file of an older plug-in
+;     stays when the previous version's uninstaller did not run.
 ; docs/dev/installer-compat.md records the full diff and why each line is here.
 
 ; Set the compression algorithm.
@@ -536,6 +538,10 @@ Section Install
 
   ; Copy main executable
   File "${MAINBINARYSRCPATH}"
+
+  ; A silent install (/S) does not run the previous version's uninstaller: the
+  ; files of an older plug-in would stay, and "Install plug-in" would copy them.
+  RMDir /r "$INSTDIR\lightroom-plugin"
 
   ; Create resources directory structure
   {{#each resources_dirs}}
