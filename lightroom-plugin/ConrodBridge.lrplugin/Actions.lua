@@ -647,6 +647,23 @@ function Actions.getResults(context, opts)
       end
       return
     end
+    -- An album one folder up is asked too, because it could hold these photos.
+    -- When it holds none of them it has no part in this: nothing is said of
+    -- its photos, and its results stay for the folder they belong to.
+    local byPath = Catalog.byPath(rows)
+    local function touching(list)
+      local kept = {}
+      for _, entry in ipairs(list) do
+        if entry.kind ~= 'results' or Results.touches(entry.info, byPath) then
+          kept[#kept + 1] = entry
+        end
+      end
+      return kept
+    end
+    local kept = touching(used)
+    if #kept > 0 then
+      used, older = kept, touching(older)
+    end
     if #older > 0 then
       local oldest, names = nil, {}
       for _, entry in ipairs(older) do

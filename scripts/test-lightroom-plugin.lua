@@ -2644,6 +2644,7 @@ end)
 --- Tests: a collection finds its album by where its photos are ----------------------------
 
 local OTHER = 'D:\\Photos\\Other'
+local PARENT = 'D:\\Photos'
 
 local function otherPhotos(count, from)
   local photos = {}
@@ -3671,6 +3672,27 @@ test('photos of an album that is still being scanned are left out, in one senten
   local text = confirmTextOf()
   check(text:find('Conrod has not finished "Other shoot" yet, so its photos are left out.', 1, true), text)
   check(text:find('2 photos in this collection have no results from Conrod and are left alone.', 1, true), text)
+end)
+
+test('an album one folder up that holds none of the photos has no part in the summary', function()
+  local photos = racePhotos(2)
+  setup(photos, trackSpecs(), {})
+  writeStatus({
+    album('done', { id = 1, label = 'Race' }),
+    album('done', { id = 2, label = 'Event', root = PARENT }),
+  })
+  silentAlbums[1], silentAlbums[2] = true, true
+  writeOut('race.json', resultsPackage({ jobId = 1, created = iso(-60),
+    photos = { { path = racePath(1), pick = 1 }, { path = racePath(2), pick = -1 } } }))
+  writeOut('event.json', resultsPackage({ jobId = 2, created = iso(-7200), root = PARENT, label = 'Event',
+    photos = { { path = PARENT .. '\\elsewhere\\x.CR3', pick = 1 } } }))
+  runMenu('MenuGetResults.lua', 'Get results, album above')
+  local text = confirmTextOf()
+  check(not text:find('not in this folder', 1, true), text)
+  check(text:find('Conrod did not answer. These are the results from', 1, true), text)
+  eq(photos[1]._pick, 1, 'applied')
+  check(inDone('race'), 'the used one is put away')
+  check(inOut('event.json'), 'the other one stays for its own folder')
 end)
 
 test('the window says what the album with the name or the one being scanned does, and the button never says no', function()

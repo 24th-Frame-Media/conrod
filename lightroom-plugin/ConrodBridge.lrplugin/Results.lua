@@ -203,6 +203,18 @@ local function addFile(plan, info, byPath, options, claimed, strangers)
   end
 end
 
+-- Does this file speak for any photo in view? One with an entry that cannot
+-- be read counts, so that the fault is still told.
+function Results.touches(info, byPath)
+  for _, raw in ipairs(info.data.photos) do
+    local entry = readEntry(raw)
+    if not entry or Util.lookup(byPath, entry.path, info.roots) then
+      return true
+    end
+  end
+  return false
+end
+
 -- options = { stars, flags, colours, keywords, collection, replace }
 -- byPath = Catalog.byPath(rows) for the photos in view.
 -- infos = the results files to use, newest album first.
