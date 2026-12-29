@@ -1575,6 +1575,7 @@ mod tests {
     /// If the taken folder cannot be written, the request stays where it
     /// is, unacted-on, for the next look -- never acted on from `in\` and
     /// never leaving a reply file beside it there.
+    #[cfg(unix)]
     #[test]
     fn a_request_whose_take_fails_is_left_for_the_next_look() {
         let lib = Lib::new("lr-take-fails");
