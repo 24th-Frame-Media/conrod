@@ -358,9 +358,16 @@ impl PresetProgram for LightroomProgram {
                                 .then(|| parsed.group.clone()),
                         });
                     }
-                    Err(reason) => problems.push(format!(
-                        "Lightroom preset {} could not be read: {reason}",
-                        path.display()
+                    Err(refusal) if refusal.is_not_preset() => {
+                        // Readable, simply not a preset (a profile, a
+                        // defaults file, one photo's sidecar): those
+                        // live beside presets in the same folders, so
+                        // they leave the catalogue silently.
+                    }
+                    Err(refusal) => problems.push(format!(
+                        "Lightroom preset {} could not be read: {}",
+                        path.display(),
+                        refusal.reason()
                     )),
                 }
             }
@@ -395,28 +402,34 @@ impl PresetProgram for LightroomProgram {
             if let Some(settings) = settings_dir.filter(|dir| dir.is_dir()) {
                 match copy_into_lightroom(&roots, &settings, preset) {
                     Ok(CopyOutcome::Copied) => outcome.notes.push(format!(
-                        "Preset {} was copied into Lightroom Classic's preset folder; \
-                         Restart Lightroom Classic so that it sees the new preset",
+                        "Preset {} was copied into Lightroom Classic's preset folder. \
+                         Restart Lightroom Classic so that it sees the new preset.",
                         super::quoted_name(&preset.name)
                     )),
-                    Ok(CopyOutcome::AlreadyThere) => outcome.notes.push(format!(
-                        "Preset {} is already in Lightroom Classic's preset folder",
-                        super::quoted_name(&preset.name)
-                    )),
+                    // Already there: nothing to ask of the photographer,
+                    // so no note.
+                    Ok(CopyOutcome::AlreadyThere) => {}
                     Err(CopyError::Refused(message)) => return Err(message),
-                    Err(CopyError::Failed(e)) => outcome.notes.push(format!(
-                        "Preset {} could not be copied into Lightroom Classic's preset folder ({e}); \
-                         it must be imported in Lightroom Classic: {}",
-                        super::quoted_name(&preset.name),
-                        preset.path
-                    )),
+                    Err(CopyError::Failed(e)) => {
+                        ctx.desktop.hub.note(format!(
+                            "Could not copy preset {} into Lightroom Classic's preset folder: {e}",
+                            super::quoted_name(&preset.name)
+                        ));
+                        outcome.notes.push(format!(
+                            "Preset {} could not be copied into Lightroom Classic's preset folder. \
+                             Import it in Lightroom Classic first: {}.",
+                            super::quoted_name(&preset.name),
+                            preset.path
+                        ));
+                    }
                 }
             }
         }
         if preset.format == "lrtemplate" {
             outcome.notes.push(format!(
-                "Preset {} must be imported in Lightroom Classic",
-                super::quoted_name(&preset.name)
+                "Import {} in Lightroom Classic first: {}.",
+                super::quoted_name(&preset.name),
+                preset.path
             ));
         }
         let package = write_preset_package(ctx, job, preset, files, include_edited)?;
@@ -577,7 +590,11 @@ crs:PresetType=\"Normal\" crs:UUID=\"ABC-123\" crs:HasSettings=\"True\">\
             .unwrap();
         task.finish();
         assert_eq!(fs::read_to_string(&copied).unwrap(), XMP);
-        assert!(outcome.notes.iter().any(|n| n.contains("already in")));
+        assert!(
+            outcome.notes.is_empty(),
+            "already there asks nothing: {:?}",
+            outcome.notes
+        );
 
         // What sits at the destination is no longer ours: the apply
         // refuses instead of overwriting or sitting beside it.
@@ -675,10 +692,9 @@ crs:PresetType=\"Normal\" crs:UUID=\"ABC-123\" crs:HasSettings=\"True\">\
         task.finish();
         assert_eq!(outcome.waiting, 1);
         assert!(
-            outcome
-                .notes
-                .iter()
-                .any(|n| n.contains("must be imported in Lightroom Classic")),
+            outcome.notes.iter().any(|n| {
+                n.contains("Import “Track Warm” in Lightroom Classic first:") && n.ends_with('.')
+            }),
             "{:?}",
             outcome.notes
         );
@@ -1036,12 +1052,58 @@ crs:PresetType=\"Normal\" crs:UUID=\"ABC-123\" crs:HasSettings=\"True\">\
         assert_eq!(outcome.waiting, 1, "the bridge package is still written");
         assert!(
             outcome.notes.iter().any(|n| {
-                n.contains("must be imported in Lightroom Classic")
+                n.contains("Import it in Lightroom Classic first:")
                     && n.contains(&source.to_string_lossy() as &str)
+                    && n.ends_with('.')
             }),
             "plain import words with the path: {:?}",
             outcome.notes
         );
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn own_presets_leave_profiles_and_defaults_out_silently() {
+        // CameraRaw's Settings folder also holds the photographer's
+        // profiles and defaults beside presets. Those read fine but
+        // are not presets: they leave the catalogue silently. Only a
+        // damaged file is a problem.
+        let base = temp("own-silent");
+        let settings = base.join("Settings");
+        fs::create_dir_all(&settings).unwrap();
+        fs::write(settings.join("good.xmp"), XMP).unwrap();
+        let look = "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF \
+xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\
+<rdf:Description rdf:about=\"\" xmlns:crs=\"http://ns.adobe.com/camera-raw-settings/1.0/\" \
+crs:PresetType=\"Look\" crs:UUID=\"LOOK-1\" crs:Name=\"Classic Chrome\">\
+</rdf:Description></rdf:RDF></x:xmpmeta>";
+        fs::write(settings.join("Classic Chrome.xmp"), look).unwrap();
+        let defaults = "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF \
+xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\
+<rdf:Description rdf:about=\"\" xmlns:crs=\"http://ns.adobe.com/camera-raw-settings/1.0/\" \
+crs:Version=\"15.4\" crs:Exposure2012=\"0\" crs:HasSettings=\"True\">\
+</rdf:Description></rdf:RDF></x:xmpmeta>";
+        fs::write(settings.join("defaults.xmp"), defaults).unwrap();
+        let mut truncated = XMP.as_bytes()[..200].to_vec();
+        truncated.extend_from_slice(&[0xff, 0xff]);
+        fs::write(settings.join("truncated.xmp"), &truncated).unwrap();
+        let lib = crate::testkit::Lib::new("preset-lr-own-silent");
+        let ctx = ProgramContext {
+            desktop: lib.d(),
+            greycard_binary: None,
+            lightroom_roots: Some(vec![settings.clone()]),
+            lightroom_settings_dir: Some(settings.clone()),
+            lightroom_ready: Some(true),
+        };
+        let (files, problems) = LightroomProgram.own_presets(&ctx);
+        assert_eq!(files.len(), 1, "only the good preset: {files:?}");
+        assert_eq!(files[0].name, "Track Warm");
+        assert_eq!(
+            problems.len(),
+            1,
+            "only the damaged file is a problem: {problems:?}"
+        );
+        assert!(problems[0].contains("truncated.xmp"), "{problems:?}");
         let _ = fs::remove_dir_all(&base);
     }
 }

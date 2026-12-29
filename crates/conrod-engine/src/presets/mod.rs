@@ -226,9 +226,60 @@ pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
         .collect()
 }
 
+/// Why a preset file was refused, and which kind of refusal it was.
+/// A file that reads fine but simply is not a preset (a profile, a
+/// defaults file, one photo's sidecar) is `NotPreset`: program folders
+/// are full of those beside real presets, so listing one is silent.
+/// A file that cannot be opened, is too large, or is damaged is
+/// `Damaged`, and a listing reports it as a problem. A file imported
+/// by hand is refused either way, with its reason.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum RefusalKind {
+    NotPreset,
+    Damaged,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Refusal {
+    kind: RefusalKind,
+    message: String,
+}
+
+impl Refusal {
+    pub(crate) fn not_preset(message: &str) -> Refusal {
+        Refusal {
+            kind: RefusalKind::NotPreset,
+            message: message.to_string(),
+        }
+    }
+
+    pub(crate) fn damaged(message: String) -> Refusal {
+        Refusal {
+            kind: RefusalKind::Damaged,
+            message,
+        }
+    }
+
+    pub(crate) fn reason(&self) -> &str {
+        &self.message
+    }
+
+    pub(crate) fn is_not_preset(&self) -> bool {
+        self.kind == RefusalKind::NotPreset
+    }
+}
+
+impl std::fmt::Display for Refusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for Refusal {}
+
 /// Decode preset bytes to text: UTF-16 (with or without a BOM, as some
 /// Lightroom exports write it), a UTF-8 BOM, or plain UTF-8.
-pub(crate) fn decode_text(bytes: &[u8]) -> std::result::Result<String, String> {
+pub(crate) fn decode_text(bytes: &[u8]) -> std::result::Result<String, Refusal> {
     fn utf16(bytes: &[u8], little: bool) -> String {
         let units: Vec<u16> = bytes
             .as_chunks::<2>()
@@ -254,7 +305,7 @@ pub(crate) fn decode_text(bytes: &[u8]) -> std::result::Result<String, String> {
     }
     if bytes.starts_with(&[0xef, 0xbb, 0xbf]) {
         return String::from_utf8(bytes[3..].to_vec())
-            .map_err(|_| "This file is damaged or is not a preset".to_string());
+            .map_err(|_| Refusal::damaged("This file is damaged or is not a preset".to_string()));
     }
     // No BOM: UTF-16 XML starts `<` then a NUL byte, in one order or the
     // other. Anything else is read as UTF-8 and refused if it is not.
@@ -265,7 +316,7 @@ pub(crate) fn decode_text(bytes: &[u8]) -> std::result::Result<String, String> {
         return Ok(utf16(bytes, false));
     }
     String::from_utf8(bytes.to_vec())
-        .map_err(|_| "This file is damaged or is not a preset".to_string())
+        .map_err(|_| Refusal::damaged("This file is damaged or is not a preset".to_string()))
 }
 
 /// Decode the XML entities preset text carries (`&amp;`, a name with an
@@ -351,10 +402,12 @@ fn rdf_alt_text(text: &str, elem: &str) -> Option<String> {
 /// Parse a Lightroom `.xmp` preset: the main description's UUID, name
 /// and group. A photo sidecar and a Look profile are refused with a
 /// reason; a real preset's nested Look reference is not itself a Look.
-fn parse_xmp(text: &str) -> std::result::Result<ParsedPreset, String> {
+fn parse_xmp(text: &str) -> std::result::Result<ParsedPreset, Refusal> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let Some(desc_at) = text.find("<rdf:Description") else {
-        return Err("This file holds the edits of one photo. It is not a preset".to_string());
+        return Err(Refusal::not_preset(
+            "This file holds the edits of one photo. It is not a preset",
+        ));
     };
     let tag_end = text[desc_at..].find('>').map(|at| desc_at + at);
     let tag = tag_end.map_or("", |end| &text[desc_at..end]);
@@ -363,7 +416,9 @@ fn parse_xmp(text: &str) -> std::result::Result<ParsedPreset, String> {
         .as_deref()
         .is_some_and(|kind| kind.eq_ignore_ascii_case("look"))
     {
-        return Err("This is a Lightroom profile, not a preset".to_string());
+        return Err(Refusal::not_preset(
+            "This is a Lightroom profile, not a preset",
+        ));
     }
     let name = rdf_alt_text(text, "crs:Name")
         .filter(|name| !name.trim().is_empty())
@@ -388,11 +443,11 @@ fn parse_xmp(text: &str) -> std::result::Result<ParsedPreset, String> {
         || uuid.is_some()
         || rdf_alt_text(text, "crs:Name").is_some();
     if !looks_preset {
-        return Err(if text.contains("xmpMM:DocumentID") {
-            "This file holds the edits of one photo. It is not a preset".to_string()
+        return Err(Refusal::not_preset(if text.contains("xmpMM:DocumentID") {
+            "This file holds the edits of one photo. It is not a preset"
         } else {
-            "This is not a preset file".to_string()
-        });
+            "This is not a preset file"
+        }));
     }
     Ok(ParsedPreset {
         name: name.map(|name| name.trim().to_string()),
@@ -443,13 +498,15 @@ fn lua_string_field(text: &str, key: &str) -> Option<String> {
 }
 
 /// Parse a Lightroom `.lrtemplate` develop preset template.
-fn parse_lrtemplate(text: &str) -> std::result::Result<ParsedPreset, String> {
+fn parse_lrtemplate(text: &str) -> std::result::Result<ParsedPreset, Refusal> {
     let title = lua_string_field(text, "title");
     let internal = lua_string_field(text, "internalName");
     let kind = lua_string_field(text, "type");
     if let Some(kind) = &kind {
         if !kind.eq_ignore_ascii_case("develop") {
-            return Err("This Lightroom file is not a preset for editing photos".to_string());
+            return Err(Refusal::not_preset(
+                "This Lightroom file is not a preset for editing photos",
+            ));
         }
     }
     let uuid = lua_string_field(text, "uuid");
@@ -457,7 +514,7 @@ fn parse_lrtemplate(text: &str) -> std::result::Result<ParsedPreset, String> {
     if (title.is_none() && internal.is_none())
         || (uuid.is_none() && id.is_none() && !text.contains("settings"))
     {
-        return Err("This is not a Lightroom preset".to_string());
+        return Err(Refusal::not_preset("This is not a Lightroom preset"));
     }
     Ok(ParsedPreset {
         name: title.or(internal),
@@ -485,14 +542,14 @@ fn section_title(id: &str) -> String {
 }
 
 /// Parse a Greycard `.gcp` preset: its JSON name and sections.
-pub(crate) fn parse_gcp(text: &str) -> std::result::Result<ParsedPreset, String> {
-    let value: Value =
-        serde_json::from_str(text).map_err(|_| "This is not a Greycard preset".to_string())?;
+pub(crate) fn parse_gcp(text: &str) -> std::result::Result<ParsedPreset, Refusal> {
+    let value: Value = serde_json::from_str(text)
+        .map_err(|_| Refusal::damaged("This file is damaged or is not a preset".to_string()))?;
     let name = value
         .get("name")
         .and_then(Value::as_str)
         .filter(|name| !name.trim().is_empty())
-        .ok_or_else(|| "This is not a Greycard preset".to_string())?
+        .ok_or_else(|| Refusal::not_preset("This is not a Greycard preset"))?
         .trim()
         .to_string();
     let detail = value
@@ -522,18 +579,23 @@ pub(crate) fn parse_gcp(text: &str) -> std::result::Result<ParsedPreset, String>
 
 /// Read one preset file whole (bounded), returning its parse and the
 /// hash of its bytes. Refusals carry their reason.
-pub(crate) fn read_preset(path: &Path) -> std::result::Result<(ParsedPreset, String), String> {
-    let format =
-        format_of_path(path).ok_or_else(|| "Conrod does not know this kind of file".to_string())?;
+pub(crate) fn read_preset(path: &Path) -> std::result::Result<(ParsedPreset, String), Refusal> {
+    let format = format_of_path(path)
+        .ok_or_else(|| Refusal::not_preset("Conrod does not know this kind of file"))?;
     let len = std::fs::metadata(path)
         .map(|meta| meta.len())
-        .map_err(|e| format!("cannot read {} ({e})", path.display()))?;
+        .map_err(|e| Refusal::damaged(format!("cannot read {} ({e})", path.display())))?;
     if len > MAX_PRESET_BYTES {
-        return Err("This preset file is too large".to_string());
+        return Err(Refusal::damaged(
+            "This preset file is too large".to_string(),
+        ));
     }
-    let bytes = std::fs::read(path).map_err(|e| format!("cannot read {} ({e})", path.display()))?;
+    let bytes = std::fs::read(path)
+        .map_err(|e| Refusal::damaged(format!("cannot read {} ({e})", path.display())))?;
     if bytes.len() as u64 > MAX_PRESET_BYTES {
-        return Err("This preset file is too large".to_string());
+        return Err(Refusal::damaged(
+            "This preset file is too large".to_string(),
+        ));
     }
     let sha = sha256_hex(&bytes);
     let text = decode_text(&bytes)?;
@@ -684,9 +746,13 @@ fn scan_library(root: &Path) -> (Vec<PresetFile>, Vec<String>) {
                     internal_group: (!parsed.group.trim().is_empty()).then(|| parsed.group.clone()),
                 });
             }
-            Err(reason) => problems.push(format!(
-                "Library preset {} could not be read: {reason}",
-                path.display()
+            Err(refusal) if refusal.is_not_preset() => {
+                // Readable, simply not a preset: leave it out silently.
+            }
+            Err(refusal) => problems.push(format!(
+                "Library preset {} could not be read: {}",
+                path.display(),
+                refusal.reason()
             )),
         }
     }
@@ -1237,13 +1303,16 @@ fn import_one(
         return Err("This preset file is too large".to_string());
     }
     let sha = sha256_hex(&bytes);
-    let text = decode_text(&bytes)?;
+    let text = decode_text(&bytes).map_err(|r| r.reason().to_string())?;
+    // Imported by hand, every refusal is reported with its reason,
+    // whatever its kind.
     let parsed = match format {
-        "xmp" => parse_xmp(&text)?,
-        "lrtemplate" => parse_lrtemplate(&text)?,
-        "gcp" => parse_gcp(&text)?,
-        _ => darktable::parse_dtstyle(&text)?,
-    };
+        "xmp" => parse_xmp(&text),
+        "lrtemplate" => parse_lrtemplate(&text),
+        "gcp" => parse_gcp(&text),
+        _ => darktable::parse_dtstyle(&text),
+    }
+    .map_err(|r| r.reason().to_string())?;
     let name = parsed
         .name
         .clone()
@@ -1594,7 +1663,7 @@ impl ApplyReport {
         if self.notes.is_empty() {
             self.summary()
         } else {
-            format!("{} {}", self.summary(), self.notes.join(". "))
+            format!("{} {}", self.summary(), self.notes.join(" "))
         }
     }
 
@@ -1712,7 +1781,7 @@ pub(crate) fn apply_with(
         } else {
             failures.push(FailedFile {
                 path: file.display().to_string(),
-                error: "file does not exist".to_string(),
+                error: "the photo is not there any more".to_string(),
             });
         }
     }
@@ -2016,11 +2085,11 @@ crs:PresetType=\"Look\" crs:UUID=\"LOOK-1\">\
     fn a_sidecar_and_a_look_xmp_are_refused_as_presets() {
         let sidecar = parse_xmp(XMP_SIDECAR).unwrap_err();
         assert!(
-            sidecar.contains("holds the edits of one photo"),
+            sidecar.reason().contains("holds the edits of one photo"),
             "{sidecar}"
         );
         let look = parse_xmp(XMP_LOOK).unwrap_err();
-        assert!(look.contains("Lightroom profile"), "{look}");
+        assert!(look.reason().contains("Lightroom profile"), "{look}");
     }
 
     #[test]
@@ -2076,6 +2145,7 @@ crs:PresetType=\"Look\" crs:UUID=\"LOOK-1\">\
         let print = LRTEMPLATE.replace("\"Develop\"", "\"Print\"");
         assert!(parse_lrtemplate(&print)
             .unwrap_err()
+            .reason()
             .contains("not a preset for editing photos"));
         assert!(parse_lrtemplate("hello = 1").is_err());
     }
@@ -2113,7 +2183,10 @@ crs:PresetType=\"Look\" crs:UUID=\"LOOK-1\">\
         let file = fs::File::create(&big).unwrap();
         file.set_len(MAX_PRESET_BYTES + 1).unwrap();
         drop(file);
-        assert!(read_preset(&big).unwrap_err().contains("too large"));
+        assert!(read_preset(&big)
+            .unwrap_err()
+            .reason()
+            .contains("too large"));
         let txt = dir.join("notes.txt");
         fs::write(&txt, XMP_PRESET).unwrap();
         assert!(read_preset(&txt).is_err());
@@ -2499,7 +2572,7 @@ crs:PresetType=\"Look\" crs:UUID=\"LOOK-1\">\
             "{:?}",
             report.failures
         );
-        assert!(report.failures[0].error.contains("does not exist"));
+        assert!(report.failures[0].error.contains("not there any more"));
         let log = fs::read_to_string(dir.join("cli.log")).unwrap_or_default();
         assert!(
             !log.contains("ghost.jpg"),
@@ -3109,5 +3182,25 @@ crs:PresetType=\"Look\" crs:UUID=\"LOOK-1\">\
             "Select a photo first"
         );
         let _ = fs::remove_dir_all(&stub_dir);
+    }
+
+    #[test]
+    fn scan_library_leaves_non_presets_out_silently_but_reports_damage() {
+        let dir = tempdir("scan-silent");
+        let lib = dir.join("presets");
+        fs::create_dir_all(&lib).unwrap();
+        fs::write(lib.join("good.xmp"), XMP_PRESET).unwrap();
+        let look = XMP_PRESET.replace("Normal", "Look");
+        fs::write(lib.join("look.xmp"), look).unwrap();
+        fs::write(lib.join("broken.gcp"), "{not json").unwrap();
+        let (files, problems) = scan_library(&lib);
+        assert_eq!(files.len(), 1, "{files:?}");
+        assert_eq!(
+            problems.len(),
+            1,
+            "only the damaged file is a problem: {problems:?}"
+        );
+        assert!(problems[0].contains("broken.gcp"), "{problems:?}");
+        let _ = fs::remove_dir_all(&dir);
     }
 }

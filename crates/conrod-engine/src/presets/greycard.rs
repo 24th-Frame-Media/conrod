@@ -600,7 +600,32 @@ impl PresetProgram for GreycardProgram {
                 ));
                 continue;
             };
-            let parsed = super::parse_gcp(&super::decode_text(&bytes).unwrap_or_default());
+            let parsed = match super::decode_text(&bytes) {
+                Ok(text) => match super::parse_gcp(&text) {
+                    Ok(parsed) => Some(parsed),
+                    Err(refusal) if refusal.is_not_preset() => {
+                        // Readable, simply not a preset: leave it out
+                        // silently, as in the other program folders.
+                        continue;
+                    }
+                    Err(refusal) => {
+                        problems.push(format!(
+                            "Greycard preset {} could not be read: {}",
+                            path.display(),
+                            refusal.reason()
+                        ));
+                        continue;
+                    }
+                },
+                Err(refusal) => {
+                    problems.push(format!(
+                        "Greycard preset {} could not be read: {}",
+                        path.display(),
+                        refusal.reason()
+                    ));
+                    continue;
+                }
+            };
             let group = match store {
                 Some(store) => path
                     .strip_prefix(store)
@@ -617,10 +642,9 @@ impl PresetProgram for GreycardProgram {
                 None => String::new(),
             };
             let detail = match &parsed {
-                Ok(parsed) if !parsed.detail.is_empty() => parsed.detail.clone(),
+                Some(parsed) if !parsed.detail.is_empty() => parsed.detail.clone(),
                 _ => listed.sections.clone().unwrap_or_default(),
             };
-            let parsed = parsed.ok();
             files.push(PresetFile {
                 name: listed.name,
                 group,
@@ -929,5 +953,30 @@ unchanged     /photos/meta.jpg has Warm Negative already
         let left = priv_root.exists() && std::fs::read_dir(&priv_root).unwrap().next().is_some();
         assert!(!left, "the private store was left behind");
         let _ = std::fs::remove_dir_all(&incoming);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_damaged_store_preset_is_a_problem_not_a_row() {
+        let (bin, dir) = stub_greycard_cli("damaged-store");
+        std::fs::write(dir.join("store/broken.gcp"), "{not json").unwrap();
+        let lib = crate::testkit::Lib::new("preset-greycard-damaged");
+        let ctx = crate::presets::ProgramContext {
+            desktop: lib.d(),
+            greycard_binary: Some(bin),
+            lightroom_roots: None,
+            lightroom_settings_dir: None,
+            lightroom_ready: None,
+        };
+        let (files, problems) = GreycardProgram.own_presets(&ctx);
+        assert!(
+            files.iter().all(|f| f.name != "broken"),
+            "the damaged preset is not listed: {files:?}"
+        );
+        assert!(
+            problems.iter().any(|p| p.contains("broken.gcp")),
+            "the damaged preset is a problem: {problems:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

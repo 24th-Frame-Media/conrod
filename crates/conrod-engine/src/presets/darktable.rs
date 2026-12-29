@@ -20,6 +20,7 @@
 //!   reloads the sidecar in darktable.
 //! - `readiness` then turns true.
 
+use super::Refusal;
 use super::{
     decode_xml_entities, ApplyOutcome, ParsedPreset, PresetFile, PresetProgram, ProgramContext,
 };
@@ -99,12 +100,12 @@ fn clean_l10n(text: &str) -> String {
 /// only a listing parse (the integrator replaces it with the io module's
 /// `parse_style`); anything that is not a darktable style is refused with
 /// a reason, never guessed at.
-pub(crate) fn parse_dtstyle(text: &str) -> std::result::Result<ParsedPreset, String> {
+pub(crate) fn parse_dtstyle(text: &str) -> std::result::Result<ParsedPreset, Refusal> {
     if !text.contains("<darktable_style") {
-        return Err("This is not a darktable style".to_string());
+        return Err(Refusal::not_preset("This is not a darktable style"));
     }
     if !text.contains("<info>") || !text.contains("<style>") {
-        return Err("This is not a darktable style".to_string());
+        return Err(Refusal::not_preset("This is not a darktable style"));
     }
     let name = element_text(text, "name")
         .map(|name| clean_l10n(&name))
@@ -155,6 +156,7 @@ mod tests {
     fn anything_else_is_refused_with_a_reason() {
         assert!(parse_dtstyle("<x:xmpmeta></x:xmpmeta>")
             .unwrap_err()
+            .reason()
             .contains("not a darktable style"));
         assert!(parse_dtstyle("").is_err());
     }
