@@ -179,6 +179,14 @@ pub fn common_ancestor(paths: &[String]) -> Option<String> {
 pub fn write_app_json(d: &Desktop, exe: &str, app_version: &str) -> Result<PathBuf> {
     let directory = bridge_root(d);
     ensure_directory(&directory)?;
+    // The plain path, as the photographer sees it: no `\\?\` verbatim prefix
+    // (Windows hands `current_exe` out with one) and no quotes -- the plug-in
+    // quotes it itself, spaces, `&`, brackets and non-ASCII letters included.
+    let exe = exe
+        .strip_prefix(r"\\?\UNC\")
+        .map(|rest| format!(r"\\{rest}"))
+        .or_else(|| exe.strip_prefix(r"\\?\").map(str::to_string))
+        .unwrap_or_else(|| exe.to_string());
     let bytes = serde_json::to_vec(&json!({
         "format": "conrod.app",
         "version": 1,
@@ -991,7 +999,7 @@ mod tests {
             "version": 2,
             "direction": "to-conrod",
             "kind": "import",
-            "created_at": "2026-11-19T16:00:00Z",
+            "created_at": iso_from_epoch(now()),
             "producer": {"app": "conrod-bridge", "version": "1.0.0"},
             "source": {"type": "folder", "name": "Bathurst Friday"},
             "folders": [{"path": folder, "recursive": true}],
@@ -1204,7 +1212,7 @@ mod tests {
                 json!({
                     "format": "conrod.lightroom.bridge", "version": 2,
                     "direction": "to-conrod", "kind": "results",
-                    "created_at": "2026-11-19T16:00:00Z",
+                    "created_at": iso_from_epoch(now()),
                     "path": shoot.to_string_lossy(),
                 }),
             );
@@ -1384,7 +1392,7 @@ mod tests {
                 "version": 2,
                 "direction": "to-conrod",
                 "kind": "import",
-                "created_at": "2026-11-19T16:00:00Z",
+                "created_at": iso_from_epoch(now()),
                 "producer": {"app": "conrod-bridge", "version": "2.0.0"},
                 "source": {"type": "folder", "name": "Bathurst Friday"},
                 "folders": [{"path": folder, "recursive": true}],
@@ -1433,6 +1441,80 @@ mod tests {
             )
             .unwrap();
         }
+    }
+
+    #[test]
+    fn app_json_carries_the_plain_exe_path() {
+        let lib = Lib::new("lr-app-exe");
+        // Spaces, &, brackets and non-ASCII letters survive untouched; the
+        // verbatim prefix does not.
+        let path = write_app_json(
+            lib.d(),
+            r"\\?\C:\Users\Jürgen Müller\Conrod & Co [beta]\Conrod.exe",
+            "2.0.0",
+        )
+        .unwrap();
+        let value: Value =
+            serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(
+            value["exe"],
+            r"C:\Users\Jürgen Müller\Conrod & Co [beta]\Conrod.exe"
+        );
+        let path = write_app_json(lib.d(), r"\\?\UNC\server\share\Conrod.exe", "2.0.0").unwrap();
+        let value: Value =
+            serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(value["exe"], r"\\server\share\Conrod.exe");
+    }
+
+    /// Requests the real plug-in wrote in real Lightroom Classic 16 on
+    /// Windows (fixtures/lightroom-requests/, user name replaced by
+    /// "photographer", everything else byte for byte), read back here with
+    /// only their timestamps refreshed.
+    #[test]
+    fn the_real_plugin_requests_are_read() {
+        let lib = Lib::new("lr-real-requests");
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/lightroom-requests");
+        let mut names: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.path())
+            .collect();
+        names.sort();
+        assert_eq!(names.len(), 3, "folder, selection and open");
+        for path in &names {
+            let mut value: Value =
+                serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
+            value["created_at"] = json!(iso_from_epoch(now()));
+            let stem = path.file_stem().unwrap().to_string_lossy().into_owned();
+            put_request(&lib, &stem, value);
+        }
+        let out = lib.run("lightroom_requests", json!({})).unwrap();
+        let requests = out["requests"].as_array().unwrap();
+        assert_eq!(requests.len(), 3, "all three consumed: {out}");
+        let kinds: Vec<&str> = requests
+            .iter()
+            .map(|request| request["kind"].as_str().unwrap())
+            .collect();
+        assert_eq!(kinds, ["import", "import", "open"]);
+        for request in &requests[..2] {
+            assert_eq!(
+                request["folders"][0]["path"],
+                "C:\\Users\\photographer\\conrod-lr-test\\photos"
+            );
+            // The folder is not on this computer: the request is still read,
+            // and the missing drive is named for the window to say.
+            assert_eq!(request["missing"][0]["drive"], "C:");
+            assert_eq!(request["photoCount"], 1);
+        }
+        assert_eq!(requests[0]["source"]["type"], "folder");
+        assert_eq!(requests[0]["recursive"], true);
+        assert_eq!(requests[1]["source"]["type"], "selection");
+        assert_eq!(requests[1]["recursive"], true);
+        assert_eq!(requests[2]["known"], false);
+        assert_eq!(
+            requests[2]["folder"],
+            "C:\\Users\\photographer\\conrod-lr-test\\photos"
+        );
     }
 
     #[test]
