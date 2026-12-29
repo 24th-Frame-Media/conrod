@@ -302,31 +302,29 @@ pub(crate) struct ImportPlan {
     pub(crate) fresh: Vec<PathBuf>,
 }
 
-/// Canonical key for comparing file paths across imports: case-insensitive and
-/// slash-normalised on Windows, exact on case-sensitive filesystems.
+/// Canonical key for comparing file paths across imports: case-insensitive,
+/// slash-normalised and without the system's `\\?\` on Windows, exact on
+/// case-sensitive filesystems.
 fn path_key(path: &str) -> String {
     if cfg!(windows) {
-        path.replace('/', "\\").to_lowercase()
+        crate::spelling::windows_key(path)
     } else {
         path.to_string()
     }
 }
 
-pub(crate) fn plan_import(db: &Connection, root: &Path, paths: &[PathBuf]) -> Result<ImportPlan> {
+pub(crate) fn plan_import(
+    db: &Connection,
+    folder: &crate::spelling::Folder,
+    paths: &[PathBuf],
+) -> Result<ImportPlan> {
     // Defence in depth behind the discovery partition: a non-UTF-8 path
     // keys and stores lossily, so refuse it here too rather than plan an
     // import of a spelling that names no file.
     if let Some(bad) = paths.iter().find(|path| !crate::storable_path(path)) {
         return Err(crate::non_utf8_path_message(bad));
     }
-    let album: Option<i64> = db
-        .query_row(
-            "SELECT id FROM jobs WHERE root=?1 COLLATE NOCASE ORDER BY id LIMIT 1",
-            [root.to_string_lossy().as_ref()],
-            |r| r.get(0),
-        )
-        .optional()
-        .map_err(err)?;
+    let album = crate::spelling::album_of_root(db, &folder.root)?;
     // A photograph already in an album is not imported again, even under
     // another root: two rows would mean two scans of the same file. Load known
     // paths in one query so importing thousands of frames never does N+1 probes
@@ -343,10 +341,18 @@ pub(crate) fn plan_import(db: &Connection, root: &Path, paths: &[PathBuf]) -> Re
     let mut fresh = Vec::with_capacity(paths.len());
     for path in paths {
         let key = path_key(&path.to_string_lossy());
-        if existing.contains(&key) {
+        // The same file under the folder's other names (`Z:\shoot` and the
+        // system's `\\?\UNC\server\share\shoot`) is the same photo.
+        let others: Vec<String> = folder
+            .other_names(path)
+            .iter()
+            .map(|other| path_key(&other.to_string_lossy()))
+            .collect();
+        if existing.contains(&key) || others.iter().any(|key| existing.contains(key)) {
             duplicates += 1;
         } else {
             existing.insert(key);
+            existing.extend(others);
             fresh.push(path.clone());
         }
     }
@@ -2342,9 +2348,11 @@ impl Desktop {
         // activity log as "stopped without finishing".
         let base_settings = lock(&self.settings).clone();
         let validated_root = if a.job_id.is_none() {
-            let root = dunce::canonicalize(a.root.as_deref().ok_or("Choose a photo folder")?)
-                .map_err(|e| format!("Could not open folder: {e}"))?;
-            if !root.is_dir() {
+            let opened = crate::spelling::open_folder(Path::new(
+                a.root.as_deref().ok_or("Choose a photo folder")?,
+            ))
+            .map_err(|e| format!("Could not open folder: {e}"))?;
+            if !opened.is_dir() {
                 return Err("Choose a photo folder".into());
             }
             if let Some(strictness) = a.blur_strictness.as_deref() {
@@ -2357,11 +2365,17 @@ impl Desktop {
                     return Err("Burst gap must be a positive number of seconds".into());
                 }
             }
-            Some(root)
+            Some(opened.settle(&lock(&self.reader))?)
         } else {
             None
         };
 
+        // How the photographer spelled the folder, when the album is not stored
+        // under that spelling: an album made for Lightroom remembers it.
+        let given_spelling = validated_root
+            .as_ref()
+            .and_then(|folder| folder.given.as_ref())
+            .map(|given| given.to_string_lossy().into_owned());
         let task = self.hub.start("Indexing album", 0);
         struct PreparedScan {
             job: i64,
@@ -2436,7 +2450,8 @@ impl Desktop {
                     missing_photos: 0,
                 })
             } else {
-                let root = validated_root.expect("validated above");
+                let folder = validated_root.expect("validated above");
+                let root = folder.root.clone();
                 // Exactly the named photos when Lightroom sent a keep list:
                 // only their folders are read, never the ancestor's listing,
                 // so nothing unsent is ever pulled in. The list counts for
@@ -2453,7 +2468,7 @@ impl Desktop {
                     let mut there = Vec::new();
                     let mut gone = 0usize;
                     for name in &named {
-                        let path = PathBuf::from(name);
+                        let path = folder.as_listed(name);
                         if path.is_file() {
                             there.push(path);
                         } else {
@@ -2491,7 +2506,7 @@ impl Desktop {
                 let tx = db
                     .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
                     .map_err(err)?;
-                let plan = plan_import(&tx, &root, &found)?;
+                let plan = plan_import(&tx, &folder, &found)?;
                 if let Some(job) = plan.album {
                     // The folder already is an album: it gains only the frames it
                     // has not seen, and keeps the settings it was created with.
@@ -2574,10 +2589,18 @@ impl Desktop {
                     } else {
                         "SELECT job_id FROM images WHERE path=? LIMIT 1"
                     };
-                    let holder: Option<i64> = tx
-                        .query_row(sql, [found[0].to_string_lossy().as_ref()], |r| r.get(0))
-                        .optional()
-                        .map_err(err)?;
+                    let holds = |path: &Path| -> Result<Option<i64>> {
+                        tx.query_row(sql, [path.to_string_lossy().as_ref()], |r| r.get(0))
+                            .optional()
+                            .map_err(err)
+                    };
+                    let mut holder = holds(&found[0])?;
+                    for other in folder.other_names(&found[0]) {
+                        if holder.is_some() {
+                            break;
+                        }
+                        holder = holds(&other)?;
+                    }
                     Ok(PreparedScan {
                         job: holder.unwrap_or(0),
                         paths: Vec::new(),
@@ -2771,6 +2794,9 @@ impl Desktop {
                 .filter(|o| !o.trim().is_empty())
             {
                 crate::lightroom_requests::set_origin(self, job, origin);
+                if let Some(given) = &given_spelling {
+                    crate::lightroom_requests::set_spelling(self, job, given);
+                }
             }
             // A new album (or new frames) changes what the plug-in is told.
             crate::lightroom_requests::maybe_write(self, true);
@@ -6219,7 +6245,15 @@ mod tests {
         // The only review difference is the cleared flags on the subjects of
         // frame 1 (ids 1, 2) and frame 5 (id 6): masking those in the before
         // payload makes the two identical.
+        // Both opens stamp `read_at` with their own clock; the second may tick
+        // over in between.
         let mut masked = review_before.clone();
+        let mut review_after = review_after;
+        for payload in [&mut masked, &mut review_after] {
+            for det in payload["detections"].as_array_mut().expect("detections") {
+                det["read_at"] = json!(det["read_at"].is_number());
+            }
+        }
         for det in masked["detections"]
             .as_array_mut()
             .expect("review detections")

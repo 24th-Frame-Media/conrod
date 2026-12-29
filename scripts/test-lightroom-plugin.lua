@@ -1499,6 +1499,9 @@ local function resultsPackage(opts)
   if opts.jobId then
     package.album.job_id = opts.jobId
   end
+  if opts.aliases then
+    package.album.aliases = opts.aliases
+  end
   if opts.version then
     package.version = opts.version
   end
@@ -1522,7 +1525,7 @@ local function presetPackage(opts)
     format = 'conrod.lightroom.bridge', version = opts.version or 2,
     kind = opts.kind == nil and 'preset' or opts.kind,
     direction = 'to-lightroom',
-    album = { label = 'Race', root = opts.root or FOLDER },
+    album = { label = 'Race', root = opts.root or FOLDER, aliases = opts.aliases },
     created_at = opts.created or iso(-60),
     producer = { app = 'conrod', version = 'test' },
     preset = {
@@ -3305,6 +3308,129 @@ test('Get results with no folder open asks for the folder that was culled', func
   setup(racePhotos(2), trackSpecs(), { view = 'none', state = 'done' })
   runMenu('MenuGetResults.lua', 'Get results, nothing open')
   contains('Open the folder or the collection you culled, then press Get results.')
+end)
+
+--- Tests: an album Conrod keeps under the name of its share --------------------------------
+
+-- Lightroom says Z:\\Race (or the share itself); Conrod's album was made with
+-- the share's own name. Conrod writes the other spellings as `aliases`.
+local SHARE = '\\\\nas\\share\\Race'
+local LETTER = 'Z:\\Race'
+
+local function sharePhotos(count, root)
+  local photos, entries, stored = {}, {}, {}
+  for index = 1, count do
+    local leaf = string.format('\\IMG_%04d.CR3', index)
+    photos[index] = makePhoto(root .. leaf)
+    entries[index] = { path = root .. leaf }
+    stored[index] = { path = SHARE .. leaf, pick = index == 1 and 1 or 0 }
+  end
+  return photos, entries, stored
+end
+
+local function shareScenario(root, aliases, state)
+  local photos, entries, stored = sharePhotos(3, root)
+  setup(photos, trackSpecs(), { state = state or 'done' })
+  currentCatalog._activeSources = { folderSource(root, photos) }
+  writeStatus({ album(state or 'done', { root = SHARE, aliases = aliases }) })
+  return photos, entries, stored
+end
+
+test('the window finds an album stored under the share by the letter, and by the share', function()
+  for _, case in ipairs({
+    { root = LETTER, aliases = { LETTER } },
+    { root = LETTER, aliases = { 'Y:\\Race', LETTER } },
+    { root = SHARE .. '\\Day 1', aliases = { LETTER } },
+    { root = SHARE, aliases = { LETTER } },
+  }) do
+    shareScenario(case.root, case.aliases)
+    local window = openWindow()
+    eq(window.props.stateLine, 'Conrod has finished. The results are ready.', case.root)
+    closeWindow(window)
+  end
+  shareScenario(LETTER, nil)
+  local window = openWindow()
+  check(window.props.stateLine ~= 'Conrod has finished. The results are ready.',
+    'without aliases the letter is not the share')
+  closeWindow(window)
+end)
+
+test('a collection of an album stored under the share finds it by the letters of its photos', function()
+  local photos = sharePhotos(2, LETTER)
+  setup(photos, trackSpecs(), { view = 'collection' })
+  writeStatus({ album('done', { label = 'Race picks', root = SHARE, aliases = { LETTER } }) })
+  local window = openWindow()
+  eq(window.props.stateLine, 'Conrod has finished. The results are ready.', 'state')
+  closeWindow(window)
+end)
+
+test('Get results matches photos Lightroom knows by the letter to the paths of the share', function()
+  local photos, _, stored = shareScenario(LETTER, { LETTER })
+  writeOut('race.json', resultsPackage({ root = SHARE, aliases = { LETTER }, photos = stored }))
+  runMenu('MenuGetResults.lua', 'Get results, share album')
+  eq(photos[1]._pick, 1, 'applied by the letter')
+  contains('Done. 1 pick.')
+end)
+
+test('Get results matches photos Lightroom knows by a second letter of the share', function()
+  local photos, _, stored = shareScenario('Y:\\Race', { LETTER, 'Y:\\Race' })
+  writeOut('race.json', resultsPackage({ root = SHARE, aliases = { LETTER, 'Y:\\Race' }, photos = stored }))
+  runMenu('MenuGetResults.lua', 'Get results, second letter')
+  eq(photos[1]._pick, 1, 'applied')
+end)
+
+test('Get results matches photos Lightroom knows by the share to an album stored under a letter', function()
+  local root = LETTER
+  local photos = {}
+  local stored = {}
+  for index = 1, 3 do
+    local leaf = string.format('\\IMG_%04d.CR3', index)
+    photos[index] = makePhoto(SHARE .. leaf)
+    stored[index] = { path = root .. leaf, pick = index == 1 and 1 or 0 }
+  end
+  setup(photos, trackSpecs(), { state = 'done' })
+  currentCatalog._activeSources = { folderSource(SHARE, photos) }
+  writeStatus({ album('done', { root = root, aliases = { SHARE } }) })
+  writeOut('race.json', resultsPackage({ root = root, aliases = { SHARE }, photos = stored }))
+  runMenu('MenuGetResults.lua', 'Get results, album under a letter')
+  eq(photos[1]._pick, 1, 'applied')
+end)
+
+test('a package of the share is not used for a folder of another share', function()
+  local photos, _, stored = shareScenario('Y:\\Elsewhere', { LETTER })
+  writeOut('race.json', resultsPackage({ root = SHARE, aliases = { LETTER }, photos = stored }))
+  runMenu('MenuGetResults.lua', 'Get results, other folder')
+  eq(photos[1]._pick, nil, 'nothing applied')
+end)
+
+test('Apply a preset matches photos Lightroom knows by the letter to the paths of the share', function()
+  local photos, entries = shareScenario(LETTER, { LETTER })
+  for index, entry in ipairs(entries) do
+    entries[index] = { path = SHARE .. entry.path:sub(#LETTER + 1) }
+  end
+  writeOut('preset.json', presetPackage({ root = SHARE, aliases = { LETTER }, photos = entries }))
+  runMenu('MenuApplyPreset.lua', 'Apply a preset, share album')
+  eq(#photos[1]._presetCalls, 1, 'applied by the letter')
+  eq(#photos[3]._presetCalls, 1, 'all of them')
+end)
+
+test('paths are compared under every spelling of their folder', function()
+  local Util = useModule('Util')
+  local roots = { SHARE, LETTER, 'Y:\\Race' }
+  eq(Util.matchRoot('z:/race/day 1', roots), 'inside', 'below the letter')
+  eq(Util.matchRoot('\\\\NAS\\Share\\race', roots), 'same', 'the share itself')
+  eq(Util.matchRoot('Z:\\Other', roots), nil, 'another folder')
+  eq(Util.matchRoot('Z:\\Race', nil), nil, 'no roots')
+  local keys = Util.keys('Z:\\Race\\IMG_1.CR3', roots)
+  eq(keys[1], 'z:\\race\\img_1.cr3', 'its own key first')
+  eq(#keys, 3, 'one more per other spelling')
+  local row = Util.lookup({ ['\\\\nas\\share\\race\\img_1.cr3'] = 'found' }, 'Z:\\Race\\IMG_1.CR3', roots)
+  eq(row, 'found', 'found under the share')
+  eq(Util.lookup({}, 'Z:\\Race\\IMG_1.CR3', roots), nil, 'nothing')
+  eq(#Util.keys('Z:\\Race\\IMG_1.CR3', nil), 1, 'no roots, no more keys')
+  local drive = Util.keys('\\\\nas\\share\\a.CR3', { '\\\\nas\\share', 'Z:\\' })
+  eq(drive[2], 'z:\\a.cr3', 'a drive root')
+  eq(Util.keys('\\\\nas\\share', { '\\\\nas\\share', 'Z:\\' })[2], 'z:\\', 'the drive itself')
 end)
 
 --- Tests: Apply a preset ----------------------------------------------------------------

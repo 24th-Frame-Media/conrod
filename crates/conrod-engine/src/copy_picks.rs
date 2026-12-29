@@ -1395,7 +1395,9 @@ mod tests {
         let source = lib.root.join("IMG_1.CR3");
         std::fs::write(&source, b"one").unwrap();
         let taken = std::time::UNIX_EPOCH + std::time::Duration::from_secs(123456789);
-        std::fs::File::open(&source)
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&source)
             .unwrap()
             .set_times(std::fs::FileTimes::new().set_modified(taken))
             .unwrap();

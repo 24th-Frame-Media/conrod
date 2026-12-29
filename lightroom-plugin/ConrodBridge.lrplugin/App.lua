@@ -162,10 +162,20 @@ function App.status()
   local albums = {}
   for _, album in ipairs(data.albums) do
     if type(album) == 'table' and type(album.root) == 'string' then
+      -- The other spellings of the folder (the drive letters of its share).
+      local roots = { album.root }
+      if type(album.aliases) == 'table' then
+        for _, alias in ipairs(album.aliases) do
+          if type(alias) == 'string' and alias ~= '' then
+            roots[#roots + 1] = alias
+          end
+        end
+      end
       albums[#albums + 1] = {
         id = album.id,
         label = type(album.label) == 'string' and album.label or nil,
         root = album.root,
+        roots = roots,
         state = type(album.state) == 'string' and album.state or nil,
         photos = type(album.photos) == 'number' and album.photos or 0,
         done = type(album.done) == 'number' and album.done or 0,
@@ -188,16 +198,14 @@ function App.albumForFolder(status, folderPath)
   if not folderPath then
     return nil
   end
-  local key = Util.pathKey(folderPath)
-  local best
+  local best, bestLength
   for _, album in ipairs(status.albums) do
-    local rootKey = Util.pathKey(album.root)
-    if rootKey == key then
+    local kind, length = Util.matchRoot(folderPath, album.roots or { album.root })
+    if kind == 'same' then
       return album
     end
-    if Util.isInside(folderPath, album.root)
-      and (not best or #Util.pathKey(album.root) > #Util.pathKey(best.root)) then
-      best = album
+    if kind and (not best or length > bestLength) then
+      best, bestLength = album, length
     end
   end
   return best

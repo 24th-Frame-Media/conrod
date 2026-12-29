@@ -136,6 +136,7 @@ pub mod seed;
 pub mod selftest;
 pub mod setup;
 pub mod sizes;
+mod spelling;
 #[cfg(test)]
 mod sporttest;
 pub mod stage_control;

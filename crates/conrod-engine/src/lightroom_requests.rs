@@ -91,7 +91,7 @@ pub fn folder_key(path: &str) -> String {
 /// The head of a path as the photographer would name it: `D:` for a drive,
 /// `\\server\share` for a network folder, `/` for a POSIX root.
 pub fn drive_of(path: &str) -> String {
-    let path = path.trim().replace('/', "\\");
+    let path = crate::spelling::plain(path).replace('/', "\\");
     let bytes = path.as_bytes();
     if bytes.len() >= 2 && bytes[1] == b':' && bytes[0].is_ascii_alphabetic() {
         return path[..2].to_string();
@@ -247,6 +247,9 @@ struct AlbumRow {
     done: i64,
     results_at: Option<String>,
     origin: Option<String>,
+    /// How Lightroom spelled this folder when that is not how the album
+    /// stores it (see [`set_spelling`]).
+    spellings: Vec<String>,
 }
 
 fn album_rows(d: &Desktop) -> Result<Vec<AlbumRow>> {
@@ -291,6 +294,7 @@ fn album_rows(d: &Desktop) -> Result<Vec<AlbumRow>> {
                     .get("lightroom_origin")
                     .and_then(Value::as_str)
                     .map(str::to_string),
+                spellings: spellings_in(&settings),
             })
         })
         .collect())
@@ -317,16 +321,27 @@ fn contract_state(d: &Desktop, album: &AlbumRow) -> String {
 /// The `status\albums.json` payload the plug-in reads.
 pub fn albums_payload(d: &Desktop) -> Result<Value> {
     let mut albums = Vec::new();
+    // Asked once for all albums, and only of Windows' own list of connections:
+    // nothing here touches a drive that sleeps.
+    let letters = crate::spelling::shares();
     for album in album_rows(d)? {
-        albums.push(json!({
+        let root = crate::spelling::plain(&album.root);
+        let mut entry = json!({
             "id": album.id,
             "label": album.label,
-            "root": album.root,
+            "root": root,
             "state": contract_state(d, &album),
             "photos": album.total,
             "done": album.done,
             "results_at": album.results_at,
-        }));
+        });
+        // The other spellings of the folder through the drive letters, for a
+        // Lightroom that says `Z:\shoot` of an album kept as `\\server\share\shoot`.
+        let aliases = crate::spelling::aliases_of(&root, &letters, &album.spellings);
+        if !aliases.is_empty() {
+            entry["aliases"] = json!(aliases);
+        }
+        albums.push(entry);
     }
     Ok(json!({
         "format": "conrod.lightroom.status",
@@ -432,6 +447,42 @@ fn job_settings(d: &Desktop, job: i64) -> Map<String, Value> {
             .and_then(|text| serde_json::from_str::<Map<String, Value>>(text).ok())
     })
     .unwrap_or_default()
+}
+
+const SPELLINGS_KEY: &str = "lightroom_roots";
+
+fn spellings_in(settings: &Map<String, Value>) -> Vec<String> {
+    settings
+        .get(SPELLINGS_KEY)
+        .and_then(Value::as_array)
+        .map(|list| {
+            list.iter()
+                .filter_map(|spelling| spelling.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// How Lightroom spelled an album's folder when that is not how the album
+/// stores it.
+pub(crate) fn known_spellings(d: &Desktop, job: i64) -> Vec<String> {
+    spellings_in(&job_settings(d, job))
+}
+
+/// Remember on the album how Lightroom spelled its folder (a junction, a
+/// short name: the album stays under the system's name), so that the plug-in
+/// is told it as one of the folder's spellings. One statement, like the
+/// origin.
+pub fn set_spelling(d: &Desktop, job: i64, spelling: &str) {
+    let mut known = known_spellings(d, job);
+    if known
+        .iter()
+        .any(|have| crate::spelling::same_key(have) == crate::spelling::same_key(spelling))
+    {
+        return;
+    }
+    known.push(spelling.to_string());
+    set_job_setting(d, job, SPELLINGS_KEY, json!(known));
 }
 
 /// Remember on the album that it came from Lightroom (the source's name as
@@ -663,13 +714,93 @@ fn parse_request(value: &Value) -> std::result::Result<Request, String> {
     }
 }
 
-/// The album (if any) whose root is `root`, by normalised folder equality.
-fn album_for_root(d: &Desktop, root: &str) -> Option<AlbumRow> {
-    let key = folder_key(root);
-    album_rows(d)
-        .ok()?
+/// An album a request's folder or photo belongs to.
+struct Holding {
+    album: AlbumRow,
+    /// The folder is the album's root itself, not somewhere below it.
+    exact: bool,
+    /// How Lightroom spells the album's root when the album keeps it another
+    /// way (`Z:\shoot` for `\\server\share\shoot`).
+    sent_root: Option<String>,
+}
+
+/// The albums whose root `path` is, or lies below: as the request writes it
+/// first, and only when none holds it, by the other spellings the drive
+/// letters allow. The letters are Windows' own list of connections, asked
+/// once: no drive is touched.
+fn holding(d: &Desktop, path: &str) -> Vec<Holding> {
+    let Ok(albums) = album_rows(d) else {
+        return Vec::new();
+    };
+    let within = |key: &str, root: &str| {
+        let root = folder_key(root);
+        (
+            key == root,
+            key == root || key.starts_with(&format!("{root}\\")),
+        )
+    };
+    let key = folder_key(path);
+    // The album's own root, or a spelling Lightroom gave it.
+    let direct = |album: &AlbumRow| {
+        let (exact, inside) = within(&key, &album.root);
+        if inside {
+            return Some((exact, None));
+        }
+        album.spellings.iter().find_map(|spelling| {
+            let (exact, inside) = within(&key, spelling);
+            inside.then(|| (exact, Some(spelling.clone())))
+        })
+    };
+    if albums.iter().any(|album| direct(album).is_some()) {
+        return albums
+            .into_iter()
+            .filter_map(|album| {
+                let (exact, sent_root) = direct(&album)?;
+                Some(Holding {
+                    album,
+                    exact,
+                    sent_root,
+                })
+            })
+            .collect();
+    }
+    let others = crate::spelling::spellings(path, &crate::spelling::shares());
+    albums
         .into_iter()
-        .find(|album| folder_key(&album.root) == key)
+        .filter_map(|album| {
+            let (exact, sent_root) = others.iter().find_map(|other| {
+                let (exact, inside) = within(&folder_key(other), &album.root);
+                inside.then(|| (exact, crate::spelling::sent_root(path, other, &album.root)))
+            })?;
+            Some(Holding {
+                album,
+                exact,
+                sent_root,
+            })
+        })
+        .collect()
+}
+
+/// The album (if any) whose root is `root`, by normalised folder equality.
+fn album_for_root(d: &Desktop, root: &str) -> Option<Holding> {
+    holding(d, root).into_iter().find(|hit| hit.exact)
+}
+
+/// `path` as the album stores it, given a request that spelled the album's
+/// root `sent_root`.
+fn as_stored(path: &str, hit: &Holding) -> String {
+    hit.sent_root
+        .as_deref()
+        .and_then(|sent| crate::spelling::swap_root(path, sent, &hit.album.root))
+        .unwrap_or_else(|| path.to_string())
+}
+
+/// A stored path as the request spells it.
+fn as_sent(path: &str, hit: &Holding) -> String {
+    hit.sent_root
+        .as_deref()
+        .and_then(|sent| crate::spelling::swap_root(path, &hit.album.root, sent))
+        .unwrap_or_else(|| path.to_string())
 }
 
 /// The request's named photos, as absolute paths (the keep list).
@@ -693,7 +824,7 @@ fn drives_of(folders: &[(String, bool)]) -> Vec<String> {
     drives
 }
 
-fn import_reply(d: &Desktop, request: &Request) -> Value {
+fn import_reply(d: &Desktop, request: &Request) -> (Value, Option<Holding>) {
     let folder_paths: Vec<String> = request
         .folders
         .iter()
@@ -705,22 +836,25 @@ fn import_reply(d: &Desktop, request: &Request) -> Value {
     let drives = drives_of(&request.folders);
     let root = common_ancestor(&folder_paths);
     if root.is_none() && drives.len() > 1 {
-        return json!({
-            "kind": "import",
-            "error": "drives",
-            "drives": drives,
-            "source": { "type": request.source_type, "name": request.source_name },
-            "folders": request.folders.iter().map(|(path, recursive)| json!({
-                "path": path, "recursive": recursive,
-                "exists": Path::new(path).is_dir(), "photos": 0,
-            })).collect::<Vec<_>>(),
-            "photoCount": named_paths(request).len(),
-            "onlyPhotos": [],
-            "missingPhotos": 0,
-            "marks": 0,
-            "missing": [],
-            "album": null,
-        });
+        return (
+            json!({
+                "kind": "import",
+                "error": "drives",
+                "drives": drives,
+                "source": { "type": request.source_type, "name": request.source_name },
+                "folders": request.folders.iter().map(|(path, recursive)| json!({
+                    "path": path, "recursive": recursive,
+                    "exists": Path::new(path).is_dir(), "photos": 0,
+                })).collect::<Vec<_>>(),
+                "photoCount": named_paths(request).len(),
+                "onlyPhotos": [],
+                "missingPhotos": 0,
+                "marks": 0,
+                "missing": [],
+                "album": null,
+            }),
+            None,
+        );
     }
     let root = root.unwrap_or_else(|| folder_paths[0].clone());
     let named = named_paths(request);
@@ -790,7 +924,11 @@ fn import_reply(d: &Desktop, request: &Request) -> Value {
     };
     // An album the folder already is, with how many of ITS photos are new:
     // for a collection or selection only the sent photos can be new.
-    let album = album_for_root(d, &root).map(|album| {
+    let hit = album_for_root(d, &root);
+    let album = hit.as_ref().map(|hit| {
+        let album = &hit.album;
+        // What the album holds, spelled as Lightroom spells it: a photo that
+        // is in the album under its other spelling is not new.
         let known: HashSet<String> = rows(
             &lock(&d.reader),
             "SELECT path FROM images WHERE job_id=? AND COALESCE(copy_of,0)=0",
@@ -798,7 +936,11 @@ fn import_reply(d: &Desktop, request: &Request) -> Value {
         )
         .unwrap_or_default()
         .iter()
-        .filter_map(|row| row["path"].as_str().map(normalize_path))
+        .filter_map(|row| {
+            row["path"]
+                .as_str()
+                .map(|path| normalize_path(&as_sent(path, hit)))
+        })
         .collect();
         let fresh = if is_folder {
             discovered
@@ -820,7 +962,7 @@ fn import_reply(d: &Desktop, request: &Request) -> Value {
             "jobId": album.id,
             "label": album.label,
             "fresh": fresh,
-            "state": contract_state(d, &album),
+            "state": contract_state(d, album),
         })
     });
     let marks = request
@@ -832,7 +974,7 @@ fn import_reply(d: &Desktop, request: &Request) -> Value {
                 .any(|key| photo.get(*key).is_some_and(|value| !value.is_null()))
         })
         .count();
-    json!({
+    let reply = json!({
         "kind": "import",
         "source": { "type": request.source_type, "name": request.source_name },
         "folders": folders,
@@ -844,7 +986,8 @@ fn import_reply(d: &Desktop, request: &Request) -> Value {
         "marks": marks,
         "missing": missing,
         "album": album,
-    })
+    });
+    (reply, hit)
 }
 
 /// Marks waiting for the album of `root` to exist: `<root>\lightroom-pending-marks.json`
@@ -886,12 +1029,29 @@ fn save_pending_marks(d: &Desktop, entries: &[Value]) {
 /// Put one import request's marks aside, or into the album when its frames
 /// are already there. `made_at` is when Lightroom made them: a mark the
 /// photographer landed by hand since then wins.
-fn stash_or_apply_marks(d: &Desktop, root: &str, photos: &[Value], made_at: Option<f64>) {
+fn stash_or_apply_marks(
+    d: &Desktop,
+    root: &str,
+    photos: &[Value],
+    made_at: Option<f64>,
+    hit: Option<&Holding>,
+) {
     if photos.is_empty() {
         return;
     }
-    if let Some(album) = album_for_root(d, root) {
-        let _ = crate::lightroom::apply_marks(d, album.id, photos, made_at);
+    if let Some(hit) = hit {
+        // The photos as the album stores them.
+        let stored: Vec<Value> = photos
+            .iter()
+            .map(|photo| {
+                let mut photo = photo.clone();
+                if let Some(path) = photo["path"].as_str().map(|path| as_stored(path, hit)) {
+                    photo["path"] = json!(path);
+                }
+                photo
+            })
+            .collect();
+        let _ = crate::lightroom::apply_marks(d, hit.album.id, &stored, made_at);
         return;
     }
     let mut entries = pending_marks(d);
@@ -929,30 +1089,43 @@ fn apply_pending_marks(d: &Desktop, job: i64) {
 /// Resolve an `open` request: the album holding the photo (or the folder),
 /// and the photo's frame when it is known.
 fn open_reply(d: &Desktop, path: &str) -> Value {
-    let key = normalize_path(path);
-    let found: Option<(i64, i64)> = rows(
+    let images = rows(
         &lock(&d.reader),
-        "SELECT id,job_id FROM images WHERE COALESCE(copy_of,0)=0",
+        "SELECT id,job_id,path FROM images WHERE COALESCE(copy_of,0)=0",
         [],
     )
-    .ok()
-    .and_then(|images| {
+    .unwrap_or_default();
+    let find = |key: &str, job: Option<i64>| -> Option<(i64, i64)> {
         images.iter().find_map(|image| {
             let image_path = image["path"].as_str().unwrap_or_default();
-            (normalize_path(image_path) == key)
-                .then(|| (image["job_id"].as_i64(), image["id"].as_i64()))
-                .and_then(|(job, id)| Some((job?, id?)))
+            (normalize_path(image_path) == key
+                && job.is_none_or(|job| image["job_id"].as_i64() == Some(job)))
+            .then(|| (image["job_id"].as_i64(), image["id"].as_i64()))
+            .and_then(|(job, id)| Some((job?, id?)))
         })
-    });
+    };
+    let mut found = find(&normalize_path(path), None);
+    // Asked of the albums once: the folder as an album's root, or the photo
+    // below an album that keeps its root under another spelling.
+    let hits = if found.is_some() {
+        Vec::new()
+    } else {
+        holding(d, path)
+    };
+    if found.is_none() {
+        found = hits.iter().find_map(|hit| {
+            let stored = normalize_path(&as_stored(path, hit));
+            find(&stored, Some(hit.album.id))
+        });
+    }
     if let Some((job, image)) = found {
         return json!({
             "kind": "open", "path": path, "jobId": job, "imageId": image, "known": true,
         });
     }
-    let album = album_for_root(d, path);
-    match album {
-        Some(album) => json!({
-            "kind": "open", "path": path, "jobId": album.id, "imageId": null, "known": true,
+    match hits.iter().find(|hit| hit.exact) {
+        Some(hit) => json!({
+            "kind": "open", "path": path, "jobId": hit.album.id, "imageId": null, "known": true,
         }),
         None => {
             // The folder holding it, for the window's offer to import it.
@@ -967,40 +1140,26 @@ fn open_reply(d: &Desktop, path: &str) -> Value {
     }
 }
 
-/// The finished album holding `path`, longest root first. `None` when no
-/// album holds it or its scan has not finished -- the albums status already
-/// says which, so the plug-in needs no second answer.
-fn finished_album_for(d: &Desktop, path: &str) -> Option<AlbumRow> {
-    let key = folder_key(path);
-    let mut candidates: Vec<AlbumRow> = album_rows(d)
-        .ok()?
-        .into_iter()
-        .filter(|album| {
-            let root = folder_key(&album.root);
-            key == root || key.starts_with(&format!("{root}\\"))
-        })
-        .collect();
-    candidates.sort_by_key(|album| std::cmp::Reverse(album.root.len()));
-    candidates
-        .into_iter()
-        .find(|album| contract_state(d, album) == "done")
+/// The finished album among the hits, longest root first. `None` when no
+/// album holds the path or its scan has not finished -- the albums status
+/// already says which, so the plug-in needs no second answer.
+fn finished_among(d: &Desktop, mut hits: Vec<Holding>) -> Option<Holding> {
+    hits.sort_by_key(|hit| std::cmp::Reverse(hit.album.root.len()));
+    hits.into_iter()
+        .find(|hit| contract_state(d, &hit.album) == "done")
 }
 
 fn results_reply(d: &Desktop, path: &str) -> Value {
-    let Some(album) = finished_album_for(d, path) else {
-        // Known but not finished still owes the plug-in a state; unknown
-        // owes it nothing but the name it asked for.
-        let known = album_rows(d).ok().is_some_and(|albums| {
-            albums.iter().any(|other| {
-                let root = folder_key(&other.root);
-                let key = folder_key(path);
-                key == root || key.starts_with(&format!("{root}\\"))
-            })
-        });
+    let hits = holding(d, path);
+    // Known but not finished still owes the plug-in a state; unknown owes it
+    // nothing but the name it asked for.
+    let known = !hits.is_empty();
+    let Some(hit) = finished_among(d, hits) else {
         return json!({
             "kind": "results", "path": path, "ok": false, "known": known,
         });
     };
+    let album = hit.album;
     match crate::lightroom::export(d, album.id) {
         Ok(written) => {
             set_job_setting(
@@ -1208,9 +1367,9 @@ pub fn consume(d: &Desktop) -> Result<Value> {
         };
         let mut reply = match request.kind.as_str() {
             "import" => {
-                let reply = import_reply(d, &request);
+                let (reply, hit) = import_reply(d, &request);
                 if let Some(root) = reply["root"].as_str() {
-                    stash_or_apply_marks(d, root, &request.photos, request.created);
+                    stash_or_apply_marks(d, root, &request.photos, request.created, hit.as_ref());
                 }
                 reply
             }
@@ -1461,11 +1620,11 @@ mod tests {
         for rel in ["a/1.CR3", "b/2.CR3", "c/3.CR3", "top.CR3"] {
             fs::write(root.join(rel), b"").unwrap();
         }
-        let sent = vec![
-            format!("{}/a/1.CR3", root.to_string_lossy()),
-            format!("{}/c/3.CR3", root.to_string_lossy()),
-            format!("{}/c/gone.CR3", root.to_string_lossy()),
-        ];
+        // As the plug-in writes them: the system's own separators.
+        let sent: Vec<String> = [["a", "1.CR3"], ["c", "3.CR3"], ["c", "gone.CR3"]]
+            .iter()
+            .map(|[dir, name]| root.join(dir).join(name).to_string_lossy().into_owned())
+            .collect();
         let scan = |only: Vec<String>| {
             lib.run(
                 "scan",
@@ -2126,6 +2285,7 @@ mod tests {
             &other.to_string_lossy(),
             &[json!({"path": format!("{}/a.CR3", other.to_string_lossy()), "rating": 1})],
             Some(now() - 31.0 * 86_400.0),
+            None,
         );
         let kept = pending_marks(lib.d());
         assert!(
@@ -2198,5 +2358,201 @@ mod tests {
             .unwrap();
         assert!(path.exists(), "the request is still waiting");
         assert_eq!(out["failed"], 0);
+    }
+    /// An album beta 2 made of a folder on a mapped drive: the system's own
+    /// spelling of the share, with its photos, and `Z:` for the same share.
+    fn album_made_by_beta_2(lib: &Lib) -> (i64, i64) {
+        let root = r"\\?\UNC\nas\share\shoot";
+        lib.sql(
+            "UPDATE jobs SET root=?,status='done',label='Shoot' WHERE id=?",
+            params![root, lib.job],
+        );
+        let a = lib.frame("a", None);
+        let b = lib.frame("b", None);
+        for (image, name) in [(a, "a.CR3"), (b, "b.CR3")] {
+            lib.sql(
+                "UPDATE images SET path=? WHERE id=?",
+                params![format!(r"{root}\{name}"), image],
+            );
+        }
+        (a, b)
+    }
+
+    fn ask(lib: &Lib, name: &str, value: Value) -> Value {
+        put_request(lib, name, value);
+        let out = lib.run("lightroom_requests", json!({})).unwrap();
+        let file = format!("{name}.json");
+        out["requests"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|request| request["file"] == file.as_str())
+            .unwrap()
+            .clone()
+    }
+
+    fn request_of(kind: &str, path: &str) -> Value {
+        json!({
+            "format": "conrod.lightroom.bridge", "version": 2,
+            "direction": "to-conrod", "kind": kind,
+            "created_at": iso_from_epoch(now()),
+            "path": path,
+        })
+    }
+
+    #[test]
+    fn the_status_gives_the_plug_in_every_spelling_of_a_share_folder() {
+        let lib = Lib::new("lr-status-aliases");
+        album_made_by_beta_2(&lib);
+        let letters =
+            crate::spelling::fixed_shares(&[('Z', r"\\nas\share"), ('Y', r"\\NAS\Share")]);
+        let status = albums_payload(lib.d()).unwrap();
+        let album = &status["albums"][0];
+        assert_eq!(
+            album["root"], r"\\nas\share\shoot",
+            "no \\\\?\\ for the plug-in"
+        );
+        let mut aliases: Vec<String> = album["aliases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|alias| alias.as_str().unwrap().to_string())
+            .collect();
+        aliases.sort();
+        assert_eq!(aliases, [r"Y:\shoot", r"Z:\shoot"]);
+        drop(letters);
+        // a computer with no such drive says nothing more than before
+        let status = albums_payload(lib.d()).unwrap();
+        assert!(status["albums"][0].get("aliases").is_none());
+    }
+
+    #[test]
+    fn an_old_album_on_a_share_is_found_by_the_drive_letter_lightroom_uses() {
+        let lib = Lib::new("lr-letters");
+        let (a, _) = album_made_by_beta_2(&lib);
+        let _letters = crate::spelling::fixed_shares(&[('Z', r"\\nas\share")]);
+
+        // "Cull in Conrod" for the folder: the album, with the marks in it
+        let mark = json!([{"path": r"Z:\shoot\a.CR3", "rating": 4, "pick": 1, "label": "green"}]);
+        let reply = ask(&lib, "req-import", import_request(mark, r"Z:\shoot"));
+        assert_eq!(reply["album"]["jobId"], lib.job, "{reply}");
+        let rating: i64 = lib.one("SELECT catalog_rating FROM images WHERE id=?", [a]);
+        assert_eq!(
+            rating, 4,
+            "the mark found its photo under the stored spelling"
+        );
+
+        // the plug-in's window asks to show a photo and the folder
+        let reply = ask(&lib, "req-open", request_of("open", r"Z:\shoot\a.CR3"));
+        assert_eq!(
+            (&reply["known"], &reply["imageId"]),
+            (&json!(true), &json!(a))
+        );
+        let reply = ask(&lib, "req-open-folder", request_of("open", r"z:/shoot"));
+        assert_eq!(
+            (&reply["known"], &reply["jobId"]),
+            (&json!(true), &json!(lib.job))
+        );
+        let reply = ask(
+            &lib,
+            "req-open-other",
+            request_of("open", r"Z:\other\a.CR3"),
+        );
+        assert_eq!(reply["known"], false);
+
+        // "Get results": the package carries the album's own, plain spelling
+        // and the letter as a second one
+        let reply = ask(&lib, "req-results", request_of("results", r"Z:\shoot"));
+        assert_eq!(
+            (&reply["ok"], &reply["known"]),
+            (&json!(true), &json!(true)),
+            "{reply}"
+        );
+        let out = lib.root.join("bridge/out");
+        let package = fs::read_dir(&out)
+            .unwrap()
+            .flatten()
+            .find(|entry| entry.path().extension().is_some_and(|x| x == "json"))
+            .unwrap();
+        let text = fs::read_to_string(package.path()).unwrap();
+        let package: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(package["album"]["root"], r"\\nas\share\shoot");
+        assert_eq!(package["album"]["aliases"], json!([r"Z:\shoot"]));
+        let paths: Vec<&str> = package["photos"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|photo| photo["path"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            paths,
+            [r"\\nas\share\shoot\a.CR3", r"\\nas\share\shoot\b.CR3"]
+        );
+        assert!(
+            !text.contains(r"\\\\?\\"),
+            "nothing of the system's spelling: {text}"
+        );
+    }
+
+    #[test]
+    fn an_album_made_for_lightroom_through_a_junction_is_told_in_lightroom_s_spelling() {
+        let lib = Lib::new("lr-junction");
+        lib.sql(
+            "UPDATE jobs SET root=?,status='done',label='Pictures' WHERE id=?",
+            params![r"C:\Data\Pictures", lib.job],
+        );
+        let image = lib.frame("a", None);
+        lib.sql(
+            "UPDATE images SET path=? WHERE id=?",
+            params![r"C:\Data\Pictures\a.CR3", image],
+        );
+        let lightroom = r"C:\Users\me\Pictures";
+        let mark = json!([{"path": format!(r"{lightroom}\a.CR3"), "rating": 4}]);
+
+        // nothing is known of the junction yet: the plug-in's folder is not there
+        let status = albums_payload(lib.d()).unwrap();
+        assert!(status["albums"][0].get("aliases").is_none());
+        let reply = ask(&lib, "req-before", import_request(mark.clone(), lightroom));
+        assert!(reply["album"].is_null(), "{reply}");
+
+        // the album, made for the request, remembers Lightroom's spelling once
+        set_spelling(lib.d(), lib.job, lightroom);
+        set_spelling(lib.d(), lib.job, &lightroom.to_lowercase());
+        let stored: String = lib.one("SELECT settings_json FROM jobs WHERE id=?", [lib.job]);
+        let settings: Map<String, Value> = serde_json::from_str(&stored).unwrap();
+        assert_eq!(settings["lightroom_roots"], json!([lightroom]));
+        assert!(
+            settings.contains_key("scan_profile"),
+            "the rest of the settings stay"
+        );
+        let status = albums_payload(lib.d()).unwrap();
+        assert_eq!(status["albums"][0]["root"], r"C:\Data\Pictures");
+        assert_eq!(status["albums"][0]["aliases"], json!([lightroom]));
+
+        let reply = ask(&lib, "req-after", import_request(mark, lightroom));
+        assert_eq!(reply["album"]["jobId"], lib.job, "{reply}");
+        let rating: i64 = lib.one("SELECT catalog_rating FROM images WHERE id=?", [image]);
+        assert_eq!(rating, 4, "the mark found its photo");
+        let reply = ask(&lib, "req-results", request_of("results", lightroom));
+        assert_eq!(reply["ok"], true, "{reply}");
+        let package = fs::read_dir(lib.root.join("bridge/out"))
+            .unwrap()
+            .flatten()
+            .find(|entry| entry.path().extension().is_some_and(|x| x == "json"))
+            .unwrap();
+        let package: Value = serde_json::from_slice(&fs::read(package.path()).unwrap()).unwrap();
+        assert_eq!(package["album"]["root"], r"C:\Data\Pictures");
+        assert_eq!(package["album"]["aliases"], json!([lightroom]));
+        assert_eq!(package["photos"][0]["path"], r"C:\Data\Pictures\a.CR3");
+    }
+
+    #[test]
+    fn what_lightroom_sends_is_compared_without_the_systems_own_spelling() {
+        assert_eq!(
+            normalize_path(r"\\?\UNC\NAS\Share\shoot\A.CR3"),
+            normalize_path(r"\\nas\share\SHOOT\a.cr3")
+        );
+        assert_eq!(folder_key(r"\\?\C:\Photos\"), folder_key("c:/photos"));
+        assert_eq!(drive_of(r"\\?\UNC\nas\share\x"), r"\\nas\share");
     }
 }

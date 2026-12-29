@@ -45,6 +45,10 @@ pub struct Album {
     pub label: Option<String>,
     #[serde(default)]
     pub root: Option<String>,
+    /// The other spellings of `root` through the drive letters, for the
+    /// plug-in to compare as well.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub aliases: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -331,7 +335,7 @@ pub(crate) fn modified_epoch(path: &Path) -> Option<f64> {
 /// Case-insensitive, one separator, no trailing space: the plugin normalises
 /// exactly this way on Windows.
 pub(crate) fn normalize_path(path: &str) -> String {
-    let unified = path.trim().replace('/', "\\");
+    let unified = crate::spelling::plain(path).replace('/', "\\");
     let (prefix, rest) = match unified.strip_prefix("\\\\") {
         Some(rest) => ("\\\\", rest),
         None => ("", unified.as_str()),
@@ -373,9 +377,22 @@ enum FrameMatch {
 /// The plan's two rules: exact normalised path first, then file name plus a
 /// capture time within two seconds. A copy makes a path ambiguous, and only a
 /// unique answer is applied -- nothing is guessed silently.
-fn match_frame(frames: &[AlbumFrame], path: &str, taken_at: Option<f64>) -> FrameMatch {
+///
+/// `roots` are the spellings of the album's folder (see [`album_roots`]): a
+/// path Lightroom spells another way (`Z:\shoot` for the share the album was
+/// made under) is looked for under the album's own spelling too. Only the
+/// folder's spellings are exchanged, never the folder: a photo of another
+/// folder with the same file name is not this one.
+fn match_frame(
+    frames: &[AlbumFrame],
+    path: &str,
+    taken_at: Option<f64>,
+    roots: &[String],
+) -> FrameMatch {
     let key = normalize_path(path);
-    let exact: Vec<&AlbumFrame> = frames.iter().filter(|f| f.path == key).collect();
+    let mut wanted = vec![key.clone()];
+    wanted.extend(crate::spelling::respelled(&key, roots));
+    let exact: Vec<&AlbumFrame> = frames.iter().filter(|f| wanted.contains(&f.path)).collect();
     match exact.len() {
         1 => return FrameMatch::One(exact[0].id),
         0 => {}
@@ -398,6 +415,29 @@ fn match_frame(frames: &[AlbumFrame], path: &str, taken_at: Option<f64>) -> Fram
         0 => FrameMatch::None,
         _ => FrameMatch::Ambiguous,
     }
+}
+
+/// The album's folder under every spelling known for it, normalised: its own
+/// root, the drive letters that stand for it, and how Lightroom spelled it.
+fn album_roots(d: &Desktop, job: i64) -> Vec<String> {
+    let root = rows(&lock(&d.reader), "SELECT root FROM jobs WHERE id=?", [job])
+        .ok()
+        .and_then(|rows| {
+            rows.first()
+                .and_then(|row| row["root"].as_str().map(str::to_string))
+        })
+        .unwrap_or_default();
+    if root.is_empty() {
+        return Vec::new();
+    }
+    let known = crate::lightroom_requests::known_spellings(d, job);
+    let mut roots = vec![crate::spelling::plain(&root)];
+    roots.extend(crate::spelling::aliases_of(
+        &roots[0],
+        &crate::spelling::shares(),
+        &known,
+    ));
+    roots.iter().map(|root| normalize_path(root)).collect()
 }
 
 fn album_frames(d: &Desktop, job: i64) -> Result<Vec<AlbumFrame>> {
@@ -437,7 +477,15 @@ pub fn export(d: &Desktop, job: i64) -> Result<Value> {
     )?
     .pop()
     .unwrap_or(Value::Null);
-    let root = album["root"].as_str().unwrap_or_default().to_string();
+    // What goes to the plug-in is the photographer's spelling of a path: never
+    // the `\\?\` of the system's own. The folder's other spellings through
+    // the drive letters ride along, for a Lightroom that uses another one.
+    let root = crate::spelling::plain(album["root"].as_str().unwrap_or_default());
+    let aliases = crate::spelling::aliases_of(
+        &root,
+        &crate::spelling::shares(),
+        &crate::lightroom_requests::known_spellings(d, job),
+    );
     let label = album["label"]
         .as_str()
         .map(str::trim)
@@ -478,7 +526,7 @@ pub fn export(d: &Desktop, job: i64) -> Result<Value> {
             keywords.push(format!("{prefix} burst {burst}"));
         }
         let photo = Photo {
-            path: photo.frame.path.clone(),
+            path: crate::spelling::plain(&photo.frame.path),
             rating: stars,
             pick: Some(i64::from(keeper) - i64::from(rejected)),
             label: photo.label.map(str::to_ascii_lowercase),
@@ -498,6 +546,7 @@ pub fn export(d: &Desktop, job: i64) -> Result<Value> {
             job_id: Some(job),
             label: label.clone(),
             root: Some(root),
+            aliases,
         },
         created_at: Some(iso_from_epoch(now())),
         producer: Some(Producer {
@@ -661,6 +710,7 @@ fn apply_package(
 ) -> Result<i64> {
     let before = counts.matched;
     let frames = album_frames(d, job)?;
+    let roots = album_roots(d, job);
     let db = lock(&d.db);
     let tx = db.unchecked_transaction().map_err(err)?;
     let at = now();
@@ -680,7 +730,7 @@ fn apply_package(
             counts.skipped += 1;
             continue;
         }
-        match match_frame(&frames, &photo.path, None) {
+        match match_frame(&frames, &photo.path, None, &roots) {
             FrameMatch::One(image) => {
                 let newer_hand_mark = fresh_after.is_some_and(|since| {
                     frames
@@ -724,6 +774,7 @@ pub fn apply_marks(d: &Desktop, job: i64, photos: &[Value], made_at: Option<f64>
             job_id: Some(job),
             label: None,
             root: None,
+            aliases: Vec::new(),
         },
         created_at: None,
         producer: None,
@@ -982,13 +1033,14 @@ fn import_catalog(d: &Desktop, job: i64, path: &Path, counts: &mut Counts) -> Re
     }
     let catalog = open_catalog(path)?;
     let frames = album_frames(d, job)?;
+    let roots = album_roots(d, job);
     let names: HashSet<String> = frames.iter().map(|frame| frame.name.clone()).collect();
     let entries = catalog_entries(&catalog, &names)?;
     let db = lock(&d.db);
     let tx = db.unchecked_transaction().map_err(err)?;
     let at = now();
     for entry in entries {
-        match match_frame(&frames, &entry.path, entry.taken_at) {
+        match match_frame(&frames, &entry.path, entry.taken_at, &roots) {
             FrameMatch::One(image) => {
                 apply_flag(
                     &tx,
@@ -1351,6 +1403,7 @@ mod tests {
                 job_id: Some(9),
                 label: Some("Bathurst 1000".into()),
                 root: Some("C:\\Photos".into()),
+                aliases: Vec::new(),
             },
             created_at: Some("2026-11-19T16:00:00Z".into()),
             producer: Some(Producer {
@@ -1424,34 +1477,34 @@ mod tests {
         ];
         // A different case and the other separator still find the frame.
         assert_eq!(
-            match_frame(&frames, "c:/photos/a.cr3 ", None),
+            match_frame(&frames, "c:/photos/a.cr3 ", None, &[]),
             FrameMatch::One(1)
         );
         // Two frames share a file name; only the capture time tells them apart.
         assert_eq!(
-            match_frame(&frames, "E:\\Other\\B.CR3", Some(2001.5)),
+            match_frame(&frames, "E:\\Other\\B.CR3", Some(2001.5), &[]),
             FrameMatch::One(2)
         );
         assert_eq!(
-            match_frame(&frames, "E:\\Other\\B.CR3", Some(2005.0)),
+            match_frame(&frames, "E:\\Other\\B.CR3", Some(2005.0), &[]),
             FrameMatch::None
         );
         // A copy of A.CR3 matches by name too, so the path rule applies first.
         assert_eq!(
-            match_frame(&frames, "C:\\Photos\\A.CR3", None),
+            match_frame(&frames, "C:\\Photos\\A.CR3", None, &[]),
             FrameMatch::One(1)
         );
         assert_eq!(
-            match_frame(&frames, "C:\\Photos\\A.CR3", Some(1000.0)),
+            match_frame(&frames, "C:\\Photos\\A.CR3", Some(1000.0), &[]),
             FrameMatch::One(1)
         );
         // An ambiguous path is never guessed; neither is a name-only fallback.
         assert_eq!(
-            match_frame(&frames, "C:\\Photos\\B.CR3", Some(2000.0)),
+            match_frame(&frames, "C:\\Photos\\B.CR3", Some(2000.0), &[]),
             FrameMatch::One(2)
         );
         assert_eq!(
-            match_frame(&frames, "C:\\Photos\\Missing.CR3", Some(1000.0)),
+            match_frame(&frames, "C:\\Photos\\Missing.CR3", Some(1000.0), &[]),
             FrameMatch::None
         );
         let duplicates = vec![
@@ -1459,8 +1512,102 @@ mod tests {
             frame(2, "c:\\photos\\a.cr3", None),
         ];
         assert_eq!(
-            match_frame(&duplicates, "C:\\Photos\\A.CR3", None),
+            match_frame(&duplicates, "C:\\Photos\\A.CR3", None, &[]),
             FrameMatch::Ambiguous
+        );
+    }
+
+    #[test]
+    fn a_path_is_matched_through_the_spellings_of_the_albums_folder_and_not_beyond() {
+        let roots: Vec<String> = [r"\\nas\share\shoot", r"z:\shoot"]
+            .iter()
+            .map(|root| root.to_string())
+            .collect();
+        let frames = vec![
+            frame(1, r"\\?\UNC\nas\share\shoot\a.CR3", Some(1000.0)),
+            frame(2, r"\\?\UNC\nas\share\shoot\day\b.CR3", Some(2000.0)),
+            frame(3, r"\\?\UNC\nas\share\other\a.CR3", Some(1000.0)),
+        ];
+        assert_eq!(
+            match_frame(&frames, r"Z:\shoot\A.CR3", None, &roots),
+            FrameMatch::One(1)
+        );
+        assert_eq!(
+            match_frame(&frames, "z:/shoot/day/b.cr3", None, &roots),
+            FrameMatch::One(2)
+        );
+        // the same file name in another folder is another photo
+        assert_eq!(
+            match_frame(&frames, r"Z:\elsewhere\a.CR3", None, &roots),
+            FrameMatch::None
+        );
+        assert_eq!(
+            match_frame(&frames, r"Z:\shoot\day\a.CR3", None, &roots),
+            FrameMatch::None
+        );
+        // nothing known of the folder: as before
+        assert_eq!(
+            match_frame(&frames, r"Z:\shoot\A.CR3", None, &[]),
+            FrameMatch::None
+        );
+        // the catalog reader's fallback by name and time still needs both
+        assert_eq!(
+            match_frame(&frames, r"Y:\x\b.CR3", Some(2000.5), &roots),
+            FrameMatch::One(2)
+        );
+    }
+
+    #[test]
+    fn marks_for_an_album_under_another_spelling_land_on_its_photos_only() {
+        let lib = Lib::new("lightroom-marks-spelling");
+        let letters = crate::spelling::fixed_shares(&[('Z', r"\\nas\share")]);
+        let old = r"\\?\UNC\nas\share\shoot";
+        lib.sql("UPDATE jobs SET root=? WHERE id=?", params![old, lib.job]);
+        let one = lib.frame("a", None);
+        let two = lib.frame("b", None);
+        for (image, name) in [(one, "a.CR3"), (two, "b.CR3")] {
+            lib.sql(
+                "UPDATE images SET path=? WHERE id=?",
+                params![format!(r"{old}\{name}"), image],
+            );
+        }
+        let marks = [
+            json!({"path": r"Z:\shoot\a.CR3", "rating": 3}),
+            json!({"path": r"Z:\elsewhere\b.CR3", "rating": 5}),
+            json!({"path": r"\\nas\share\shoot\b.CR3", "rating": 2}),
+        ];
+        assert_eq!(apply_marks(lib.d(), lib.job, &marks, None).unwrap(), 2);
+        let rating = |image| -> Option<i64> {
+            lib.one("SELECT catalog_rating FROM images WHERE id=?", [image])
+        };
+        assert_eq!((rating(one), rating(two)), (Some(3), Some(2)));
+        drop(letters);
+
+        // an album under the system's name, for which Lightroom's spelling is
+        // a junction on the same drive that the album remembers
+        let junction = Lib::new("lightroom-marks-junction");
+        junction.sql(
+            "UPDATE jobs SET root=? WHERE id=?",
+            params![r"C:\Data\Pictures", junction.job],
+        );
+        let image = junction.frame("a", None);
+        junction.sql(
+            "UPDATE images SET path=? WHERE id=?",
+            params![r"C:\Data\Pictures\a.CR3", image],
+        );
+        let marks = [json!({"path": r"C:\Users\me\Pictures\a.CR3", "rating": 4})];
+        assert_eq!(
+            apply_marks(junction.d(), junction.job, &marks, None).unwrap(),
+            0
+        );
+        crate::lightroom_requests::set_spelling(
+            junction.d(),
+            junction.job,
+            r"C:\Users\me\Pictures",
+        );
+        assert_eq!(
+            apply_marks(junction.d(), junction.job, &marks, None).unwrap(),
+            1
         );
     }
 
