@@ -35,6 +35,8 @@ Such a photo gets one star at most and is never the pick. Review says why. Stars
 
 Composition measures subject placement, edge cuts, balance and background clutter. These values only help order frames within a burst. They never lower a sharp frame's rating and never cull it.
 
+Composition labels are measured at the end of an import. An album made before labels were measured gets them when you open it in Review. The labels show beside the photo in Review.
+
 ## Bursts and stacks
 
 A burst contains frames from one camera taken close together in time. The **burst gap** defaults to 1.5 seconds per album.
@@ -72,4 +74,8 @@ A missing key, a timeout or a broken reply leaves the frame unjudged. Nothing is
 
 ## Your decisions win
 
-A hand star, pick or reject is yours. Running a step again and regrouping never lower a hand star, and a hand pick always beats the suggestion. A rejected frame stays rejected until you clear it.
+A hand star, pick or reject is yours. Running a step again and regrouping never lower a hand star, and a hand pick always beats the suggestion. A rejected frame stays rejected until you clear it. Taking a photo reject back also takes the reject off its cars, except a car Conrod set aside for its own reason, such as blur, which stays set aside.
+
+## Look through the rejects
+
+Culling is unchanged from beta 2. It can still reject a good large close-up, and sideways motion blur can still get 3 stars or more. Look through the rejects before you delete anything. A rejected photo is only marked. Conrod never deletes your photos for you.

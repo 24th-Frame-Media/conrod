@@ -11,11 +11,11 @@ There are two roads. The files road needs nothing installed. The plug-in road is
 1. In Review, make sure your picks and stars are as you want them. Press **Space** on a photo to check it large before it goes.
 2. Press **Export**. The sheet lists the photos and what will be written: stars, colour labels and keywords.
 3. Press **Export** again. If the sheet says every file is up to date, nothing needed writing.
-4. Open the album folder in Greycard or Lightroom. Both read the sidecar files beside your RAW photos, and the details inside JPEGs. If the photos are already in Lightroom, select them and choose **Metadata > Read Metadata from Files**.
+4. Open the album folder in Greycard or Lightroom. Both read the files beside your RAW photos, and the details inside JPEGs. If the photos are already in Lightroom, select them and choose **Metadata > Read Metadata from Files**.
 
 Writing happens by default after each scan as well, unless **Write the files after each scan** is off in **Settings > Files and metadata**. Export still works with it off. See [Settings reference](../wiki/Settings-reference.md).
 
-![Conrod Export sheet listing photos, stars, colour labels and keywords before writing](../../website/assets/img/export.webp)
+![Conrod Export sheet listing photos, stars, colour labels and keywords before writing. Demo screen with sample photos.](../../website/assets/img/export.webp)
 
 Keep photo paths stable between the Conrod scan and the other program. Renaming or moving files afterwards breaks the match in Lightroom's catalog. Move files before you scan, or re-import them after a move.
 
@@ -25,19 +25,31 @@ Where Greycard's window is on this computer, **Open in Greycard** appears in thr
 
 Greycard reads the same files, so stars, picks, labels and keywords are already there. One switch helps it keep up: in **Settings > External**, **Keep the Greycard library up to date** makes Greycard read an album's folders again as soon as Conrod has written to them. It is off unless you turn it on.
 
-To lay a Greycard preset over your picks, open the **Shoot** menu in Review and choose **Apply a Greycard preset…** (or use the same action beside a photo in the Inspector). Pick a preset from your Greycard store and choose **Suggested keepers**, **Hand picks**, the **Current selection**, or **This photo**. Photos that already have an edit are skipped unless you tick **Also apply to photos that already have an edit**. Conrod adds the preset as one step in that photo's Greycard history, so it can be undone there. The album remembers the preset for next time. **Open in Greycard** then opens the album or photo. Conrod never applies a preset during an import or scan.
+## Presets
+
+Presets are Conrod's own library, plus the presets each photo program keeps on this computer. Open **Presets…** in **Settings > External**, or in Review from the **Shoot** menu or beside a photo. Searching, bringing presets in and taking imported ones out work with no album open. Applying needs an album open.
+
+**Bring presets in.** Press **Import files…** or **Import a folder…** and choose your files. Conrod takes Lightroom presets (`.xmp` and `.lrtemplate`), Greycard presets (`.gcp`) and darktable styles (`.dtstyle`), and keeps the originals in its own library. A Lightroom profile is not a preset, and Conrod does not take profiles in.
+
+**Apply a preset.** Choose a preset, choose the photo program to apply it with, choose what to lay it over (**Suggested keepers**, **Hand picks**, **Current selection**, or **This photo**), then press **Apply**. Each program uses only its own presets. Conrod does not turn a preset from one program into another program's preset. Photos that already have an edit are skipped, unless you tick **Also apply to photos that already have an edit**. Nothing changes until you press **Apply**, and Conrod never applies a preset during an import or scan.
+
+- **Greycard.** The preset is added as one step in that photo's Greycard history, so it can be undone there. **Open in Greycard** then opens the album or photo.
+- **Lightroom.** The preset is applied in Lightroom by the plug-in, not by Conrod. After you press **Apply** in Conrod, open Lightroom and choose **Library > Plug-in Extras > Apply a preset from Conrod**. A `.xmp` preset that is only in Conrod's library is copied into Lightroom's preset folder when that folder is there, never overwriting. Restart Lightroom so it can see it. A `.lrtemplate` preset is not copied. Bring it into Lightroom with Lightroom's own import first. If Lightroom does not know the preset yet, the plug-in says so and nothing was changed. Restart Lightroom, or import the preset in Lightroom, then try again.
+- **darktable.** Conrod writes the style into each photo's darktable sidecar file. If the photo is already in darktable's library, that library keeps its own edit until you select the photo in darktable and choose **load sidecar file...**. That is the step that brings Conrod's writing into the photo you see in darktable.
+
+The album remembers the preset, the program and whether edited photos were included, for next time.
 
 ## Lightroom Classic: the optional plug-in
 
-The plug-in applies stars, picks and colour labels inside the Lightroom Classic catalog, so they show at once without reading metadata again. The files carry the same values either way.
+The plug-in applies stars, picks and colour labels inside the Lightroom Classic catalog, so they show at once without reading the files again. The files carry the same values either way.
 
 Conrod only shows Lightroom items where Lightroom Classic is on this computer. If yours is on another computer, tick **I use Lightroom Classic** in **Settings > External**, under **Other photo programs**, and the items show here too.
 
-1. On the computer with Lightroom Classic, open **Settings > External**. The **Lightroom plug-in** card shows the installed version and this build's version.
-2. Press **Install plug-in**, or **Remove plug-in** to take only Conrod's folder away.
-3. Restart Lightroom Classic after installing it.
-4. Back in Conrod, finish your cull and press **Export**. The Export sheet gives you the last step in Lightroom.
-5. In Lightroom Classic, choose **Library > Plug-in Extras > Apply verdicts from Conrod**.
+1. On the computer with Lightroom Classic, open **Settings > External**. Press **Install plug-in** on the **Lightroom plug-in** card. Press **Remove plug-in** to take only Conrod's folder away.
+2. Restart Lightroom Classic after installing it. There is nothing else to set up.
+3. The everyday path is three presses. In Lightroom, open the folder or collection and choose **Library > Plug-in Extras > Cull in Conrod**. In Conrod, open that album and press **Start**. Back in Lightroom, choose **Library > Plug-in Extras > Get results from Conrod**, read what will happen, then press **Apply**.
+
+The plug-in brings stars, flags, colours and keywords. Marks you set by hand by yourself stay as they are, unless you tick **Replace what I set by hand**. A rejected photo is only flagged. No photo is deleted. It works in blocks of 500 photos. Afterwards it says how many times to press **Ctrl+Z** (Cmd+Z on a Mac) to undo it all.
 
 Your RAW and JPEG files are not moved or deleted by this.
 
@@ -45,8 +57,8 @@ Your RAW and JPEG files are not moved or deleted by this.
 
 If you starred or flagged photos in Lightroom first, bring those back before you cull:
 
-1. In Review, open the **Shoot** menu and choose **Import from Lightroom…**. It appears where Lightroom is used.
-2. The sheet lists packages waiting from the plug-in. Import against the album those photos belong to.
+1. In Lightroom, select the photos, or open the folder or collection, and choose **Library > Plug-in Extras > Send my stars and flags to Conrod**.
+2. In Conrod's Review, open the **Shoot** menu and choose **Import from Lightroom…**. It appears where Lightroom is used. Import against the album those photos belong to.
 3. Or press **Read my Lightroom catalog (.lrcat)**, choose the catalog file, then **Read catalog**. The catalog is opened read-only.
 
 Full detail is in [Lightroom integration](../wiki/Lightroom-integration.md).

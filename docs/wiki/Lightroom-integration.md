@@ -10,20 +10,49 @@ Conrod only speaks of Lightroom where Lightroom Classic is on this computer. If 
 
 ## The optional plug-in
 
-The Conrod Bridge plug-in applies stars, picks and colour labels inside the Lightroom Classic catalog, so they show there at once without reading the metadata again. It is optional. Your files already carry the same stars and labels.
+The plug-in puts Conrod's stars, flags, colours and keywords into your Lightroom Classic catalog, so they show there at once without reading the metadata again. It is optional. Your files already carry the same stars and labels.
 
-Where Lightroom Classic is found, **Settings > External** shows a **Lightroom plug-in** card. **Install plug-in** copies it to Lightroom. **Remove plug-in** removes only Conrod's folder. The card shows the installed version and the version this build carries. Restart Lightroom Classic after installing it.
+Where Lightroom Classic is found, **Settings > External** shows a **Lightroom plug-in** card. **Install plug-in** copies it to Lightroom. **Remove plug-in** removes only Conrod's folder. The card shows the installed version and the version this build carries. Restart Lightroom Classic after installing it. There is nothing else to set up. The plug-in finds Conrod by itself. If it cannot, it says: "Open Conrod once, then try again."
 
-After an export, the Export sheet tells you the last step in Lightroom Classic: **Library > Plug-in Extras > Apply verdicts from Conrod**.
+## Cull in Lightroom, in three presses
+
+1. In Lightroom, open the folder or collection and choose **Library > Plug-in Extras > Cull in Conrod**. You can also select some photos first and cull only those.
+2. In Conrod, open that album and press **Start**.
+3. Back in Lightroom, choose **Library > Plug-in Extras > Get results from Conrod**. The window first says what will happen, in photo terms. For example, how many photos will be flagged as picks or rejected, and how many photos you already marked stay as they are. Then press **Apply**.
+
+Stars, flags, colours and keywords you set by hand stay as they are, unless you tick **Replace what I set by hand**. That choice says what it does before you press anything. A rejected photo is only flagged. No photo is deleted.
+
+Afterwards the plug-in says what changed and how to undo it. It works in blocks of 500 photos, and one **Ctrl+Z** (Cmd+Z on a Mac) takes back one block, so the message says how many times to press it.
+
+Useful plug-in menu items, all under **Library > Plug-in Extras**:
+
+- **Open the Conrod window**: shows what Conrod says about the folder in view, and the next step.
+- **Cull in Conrod**: sends the folder, collection or selected photos to Conrod.
+- **Get results from Conrod**: brings Conrod's stars, flags, colours and keywords into Lightroom.
+- **Apply a preset from Conrod**: see Presets below.
+- **Show this photo in Conrod**: opens the selected photo in Conrod.
+- **Send my stars and flags to Conrod**: sends the marks you set in Lightroom back to Conrod. Then, in Conrod's Review, open the **Shoot** menu and choose **Import from Lightroom…**.
+
+If Lightroom is busy, the plug-in says so and says whether any photo changed. Nothing is changed while it waits. Wait for Lightroom to finish, then press the same button again.
+
+## Presets in Lightroom
+
+Lightroom presets are applied in Lightroom, by the plug-in. The steps are in [hand-over](../guide/hand-over.md#presets).
+
+A `.xmp` preset that is only in Conrod's library is copied into Lightroom's preset folder when that folder is there, and never overwrites a file that is already there. Restart Lightroom so it can see it. A `.lrtemplate` preset is not copied. Bring it into Lightroom with Lightroom's own import first, then apply it from Conrod. A Lightroom profile is not a preset. Conrod does not take profiles in as presets.
+
+Photos that already have edits are left alone, unless you tick the box that asks for them too. If Lightroom does not know the preset yet, restart Lightroom, or import the preset in Lightroom, then try again. Nothing was changed.
 
 ## Bringing Lightroom flags into Conrod
 
-In Review, the **Shoot** menu holds **Import from Lightroom…**, where Lightroom is used. The sheet lists packages waiting from the plug-in. It can also read a Lightroom Classic catalog directly: press **Read my Lightroom catalog (.lrcat)**, choose the `.lrcat` file, then **Read catalog**. The catalog is opened read-only.
+In Review, the **Shoot** menu holds **Import from Lightroom…**, where Lightroom is used. It brings in the stars, flags and colours you sent from Lightroom with **Send my stars and flags to Conrod**. It can also read a Lightroom Classic catalog directly: press **Read my Lightroom catalog (.lrcat)**, choose the `.lrcat` file, then **Read catalog**. The catalog is opened read-only.
 
-Keep photo paths stable between the Conrod scan and the Lightroom step. If a package will not apply, re-export the album and try again. Old packages are not updated.
+Keep photo paths stable between the Conrod scan and the Lightroom step. If a set of marks will not apply, send them again from Lightroom, or export the album again and try again.
 
 ## Greycard
 
 Greycard is a RAW editor that reads Conrod's stars, colour labels, keywords and picks from the same files. Where its window is on this computer, **Open in Greycard** appears on an album's card menu in the Library, in Review's **Shoot** menu, and beside a photo in Review.
 
 In **Settings > External**, **Keep the Greycard library up to date** makes Greycard read an album's folders again as soon as Conrod has written to them. It is off unless you turn it on.
+
+Presets for Greycard, Lightroom and darktable are covered in [hand-over](../guide/hand-over.md#presets).

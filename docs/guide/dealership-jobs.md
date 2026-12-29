@@ -46,4 +46,4 @@ Press **Export** in Review. Stars, colour labels and keywords go into the car's 
 
 > **Not in Conrod yet.** Conrod cannot tell a front view from a rear view. A shot list that ticks off angles as you shoot, and warns you a driver-side rear view is still missing, is live-helper work ([issue 25](https://github.com/24th-Frame-Media/conrod/issues/25)). Keep your own list beside the camera for now, and work angle by angle so nothing is missed.
 
-> **Presets.** In Review, open the **Shoot** menu and choose **Apply a Greycard preset…** to lay one Greycard preset over all suggested keepers, your hand picks, or the photos you have selected. Photos that already have an edit are skipped unless you tick the box. See [hand-over](hand-over.md#greycard).
+> **Presets.** Open **Presets…** in Review's **Shoot** menu (or in **Settings > External**) and lay a preset over all suggested keepers, your hand picks, or the photos you have selected, with Greycard, Lightroom or darktable. Photos that already have an edit are skipped unless you tick the box. See [hand-over](hand-over.md#presets).

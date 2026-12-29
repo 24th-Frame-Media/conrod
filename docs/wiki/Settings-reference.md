@@ -97,6 +97,8 @@ Scores and fractions for rare cases: **Sharp at**, **Blurred below**, **Detectio
 
 **Other photo programs** (folded) holds **I use Lightroom Classic**, for a Lightroom on another computer. On a computer with Lightroom Classic, this tab also shows its plug-in card. See [Lightroom integration](Lightroom-integration.md).
 
+**Presets** holds **Photo presets** and a **Presets…** button. It opens the Presets window, where you look through presets, bring your own in, take imported ones out, and apply one to an album's photos with Greycard, Lightroom or darktable. See [hand-over](../guide/hand-over.md#presets).
+
 ## Advanced
 
 - **Reading order**: which of OCR, Spotting moments and Vision goes first. The usual order is OCR, then Spotting moments, then Vision. Untick a step to leave it out. **Usual order** puts the steps back in the order they start with. **Run the steps at the same time** is off by default.
@@ -106,6 +108,8 @@ Scores and fractions for rare cases: **Sharp at**, **Blurred below**, **Detectio
 ## About Conrod
 
 The version, **Check for updates**, **What's new**, release notes, what the library holds and where it is stored, albums with their own settings, and **Set up Conrod again**, which asks what you shoot and tunes the defaults to it.
+
+**Get updates from** offers **Stable releases** and **Beta releases**. Beta versions come sooner and may have faults. Choose Stable releases if you want only finished versions. A Flatpak install does not show this choice. Flatpak updates it instead.
 
 ## Per-album settings
 

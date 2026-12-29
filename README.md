@@ -70,7 +70,7 @@ Download from [Releases](https://github.com/24th-Frame-Media/conrod/releases):
 - **Graphics card (optional)**: detection can run on a graphics card, through Vulkan on Linux and DirectML on Windows. Without one, detection runs on the processor.
 - **Optional AI**: make/model/colour needs a vision model. Use a local [Ollama](https://ollama.com/) server (`ollama pull qwen3-vl:8b-instruct-q4_K_M`), or add an OpenRouter or OpenCode credits key in **Settings > AI models**. Conrod's built-in Spotter reads vehicles, and its built-in Conrod Decider (or JEV through OpenCode credits) judges moments.
 - **Other photo programs (optional)**: Conrod writes stars, picks and colour labels straight into your files by default, so [Greycard](https://greycard.org), Lightroom and others see them without anything else installed. Conrod opens albums in Greycard. An optional Conrod Bridge plug-in can apply them in a Lightroom Classic catalog.
-- **Existing Users**: libraries in `~/.conrod`, on Windows `%USERPROFILE%\.conrod` (settings, models, Lightroom bridge packages) open automatically. If you try a 2.0 beta, copy that folder first and keep the copy somewhere safe.
+- **Existing Users**: libraries in `~/.conrod`, on Windows `%USERPROFILE%\.conrod` (settings, models and your albums) open automatically. If you try a 2.0 beta, copy that folder first and keep the copy somewhere safe. On Windows, beta 2 cannot update itself to beta 3. Install beta 3 once by hand from the setup file on the releases page. Your library, settings and entry list stay.
 - See [`docs/user/ai-models.md`](docs/user/ai-models.md) for model choices, prices, and setup, and [`docs/wiki/`](docs/wiki/Home.md) for photographer-facing guides.
 
 ---
@@ -96,10 +96,10 @@ Start several albums; one scans at a time and the rest wait their turn. **Remove
 - **Formats**: Canon RAW (`.cr3`, `.cr2`) and JPEG (`.jpg`, `.jpeg`). Other RAW types are not read yet.
 
 ### [Identify](docs/wiki/Identify.md)
-Race numbers, plates, make/model/colour/team, sponsor livery, and names. Works with local Ollama, OpenRouter, or OpenCode Go, and still reads plates and numbers with the vision model off. Beta 2 adds Roundel (race numbers) as the race-number reader. PP-OCR (older) stays as a choice in Settings. **Entry List Matching**: drop in an event entry CSV (`number,driver,team,...`) so keywords carry the right driver and team (see [`samples/entries-example.csv`](samples/entries-example.csv)). With an entry list, a confident listed number can fill car, team and drivers from the list without asking the vision model.
+Race numbers, plates, make/model/colour/team, sponsor livery, and names. Works with local Ollama, OpenRouter, or OpenCode Go, and still reads plates and numbers with the vision model off. Roundel (race numbers) is the race-number reader in the 2.0 beta. PP-OCR (older) stays as a choice in Settings. **Entry List Matching**: drop in an event entry CSV (`number,driver,team,...`) so keywords carry the right driver and team (see [`samples/entries-example.csv`](samples/entries-example.csv)). With an entry list, a confident listed number can fill car, team and drivers from the list without asking the vision model.
 
 ### [Lightroom integration](docs/wiki/Lightroom-integration.md)
-Stars, picks, and colour labels written to your files; an optional plug-in applies them in Lightroom. Conrod can read flags from the plug-in or a `.lrcat` catalog.
+Stars, picks, and colour labels written to your files; an optional plug-in applies them in Lightroom. The everyday path is three presses: **Cull in Conrod** in Lightroom, **Start** in Conrod, then **Get results** in Lightroom. Conrod can read flags from the plug-in or a `.lrcat` catalog. Presets from Lightroom, Greycard and darktable can be brought into Conrod's own library and applied to your picks with the matching program. See [hand-over](docs/guide/hand-over.md#presets).
 
 ### [Settings reference](docs/wiki/Settings-reference.md) · [Recommended setups](docs/wiki/Recommended-setups.md) · [Troubleshooting](docs/wiki/Troubleshooting.md) · [Roadmap](docs/wiki/Roadmap.md)
 Shoot defaults, AI models, identification, Lightroom, storage, and the vehicle registry all live in **Settings**.
@@ -107,7 +107,7 @@ Shoot defaults, AI models, identification, Lightroom, storage, and the vehicle r
 ### Screens
 - **Library**: every album, its progress, its place in the line, and **Import photos**.
 - **Scan**: the photos as they are read, with what each step finds in them, how far it is and how long it still takes.
-- **Review**: the cull with stacks, keepers, sharpness verdicts, detections, moments, identification, and the export into your files.
+- **Review**: the cull with stacks, keepers, sharpness results, detections, moments, identification, and the export into your files.
 - **Settings**: shoot defaults, AI models, identification, Lightroom, storage, and the vehicle registry.
 
 ---
