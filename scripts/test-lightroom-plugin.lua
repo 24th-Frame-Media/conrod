@@ -1644,7 +1644,7 @@ test('each menu file starts its own action', function()
 end)
 
 test('a file that cannot load is named, with the real cause, behind Details', function()
-  local copy = '/tmp/opencode/t/broken-plugin'
+  local copy = (os.getenv('TMPDIR') or '/tmp') .. '/conrod-broken-plugin'
   os.execute('rm -rf ' .. copy .. ' && cp -r "' .. pluginDir .. '" ' .. copy)
   local handle = io.open(copy .. '/Paths.lua', 'ab')
   handle:write('\nthis is not lua (\n')
@@ -3800,7 +3800,7 @@ test('the Plug-in Manager says plainly when the home folder is not known', funct
 end)
 
 test('a Plug-in Manager page whose files cannot load still shows a plain message and the cause', function()
-  local copy = '/tmp/opencode/t/broken-plugin-2'
+  local copy = (os.getenv('TMPDIR') or '/tmp') .. '/conrod-broken-plugin-2'
   os.execute('rm -rf ' .. copy .. ' && cp -r "' .. pluginDir .. '" ' .. copy)
   local handle = io.open(copy .. '/Manager.lua', 'ab')
   handle:write('\nthis is not lua (\n')

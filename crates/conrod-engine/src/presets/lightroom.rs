@@ -47,7 +47,7 @@ fn system_folders() -> (Vec<PathBuf>, Option<PathBuf>) {
         };
         let settings = roaming.join("Adobe/CameraRaw/Settings");
         let develop = roaming.join("Adobe/Lightroom/Develop Presets");
-        return (vec![settings.clone(), develop], Some(settings));
+        (vec![settings.clone(), develop], Some(settings))
     }
     #[cfg(target_os = "macos")]
     {
@@ -57,7 +57,7 @@ fn system_folders() -> (Vec<PathBuf>, Option<PathBuf>) {
         let base = PathBuf::from(home).join("Library/Application Support/Adobe");
         let settings = base.join("CameraRaw/Settings");
         let develop = base.join("Lightroom/Develop Presets");
-        return (vec![settings.clone(), develop], Some(settings));
+        (vec![settings.clone(), develop], Some(settings))
     }
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     (Vec::new(), None)

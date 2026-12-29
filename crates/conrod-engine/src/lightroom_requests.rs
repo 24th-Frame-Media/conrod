@@ -1528,18 +1528,19 @@ mod tests {
         assert_eq!(again["added"], 1, "the new file comes in: {again}");
     }
 
-    /// Resume keeps to the sent photos without any stored list: it works by
-    /// job id from the frames already in the library, never by listing the
-    /// folder again -- across a stop and an app restart.
+    /// Resume keeps to the sent photos without any stored list: it reads the
+    /// album's own unfinished frames and never lists the folder again, after
+    /// a stop and after waiting in the queue. No scan is started here: the
+    /// detector is one per card, and tests run side by side.
     #[test]
-    fn a_resumed_collection_scan_never_lists_the_folder_again() {
+    fn a_resumed_collection_scan_takes_only_the_sent_photos() {
         let lib = Lib::new("lr-resume-keeps-list");
         let shoot = lib.root.join("shoot");
         fs::create_dir_all(&shoot).unwrap();
         for name in ["a.jpg", "b.jpg"] {
             fs::write(shoot.join(name), b"").unwrap();
         }
-        let sent = vec![format!("{}/a.jpg", shoot.to_string_lossy())];
+        let sent = vec![shoot.join("a.jpg").to_string_lossy().into_owned()];
         let first = lib
             .run(
                 "scan",
@@ -1548,28 +1549,14 @@ mod tests {
             .unwrap();
         let job = first["jobId"].as_i64().unwrap();
         assert_eq!(first["added"], 1);
-        // A new file appears, then the app restarts and the album resumes.
         fs::write(shoot.join("c.jpg"), b"").unwrap();
-        let reopened = crate::desktop::Desktop::open(lib.root.clone()).unwrap();
-        reopened
-            .dispatch("scan", json!({ "jobId": job, "stage": "index" }))
-            .unwrap();
-        let count: i64 = lib.one(
-            "SELECT count(*) FROM images WHERE job_id=? AND COALESCE(copy_of,0)=0",
-            [job],
-        );
-        assert_eq!(count, 1, "resume added nothing from the folder");
-        // Queued the same way: waiting its turn at the restart, then resumed.
-        lib.sql("UPDATE jobs SET status='queued' WHERE id=?", [job]);
-        let reopened2 = crate::desktop::Desktop::open(lib.root.clone()).unwrap();
-        reopened2
-            .dispatch("scan", json!({ "jobId": job, "stage": "index" }))
-            .unwrap();
-        let count: i64 = lib.one(
-            "SELECT count(*) FROM images WHERE job_id=? AND COALESCE(copy_of,0)=0",
-            [job],
-        );
-        assert_eq!(count, 1, "the queued resume added nothing either");
+        for status in ["stopped", "queued"] {
+            lib.sql("UPDATE jobs SET status=? WHERE id=?", params![status, job]);
+            let reopened = crate::desktop::Desktop::open(lib.root.clone()).unwrap();
+            let left = crate::desktop::unfinished_paths(&reopened.db.lock().unwrap(), job).unwrap();
+            let names: Vec<_> = left.iter().filter_map(|path| path.file_name()).collect();
+            assert_eq!(names, ["a.jpg"], "resumed after {status}");
+        }
     }
 
     /// If the taken folder cannot be written, the request stays where it
@@ -1923,8 +1910,7 @@ mod tests {
     /// bridge files exactly as a run would, then -- when
     /// `CONROD_LR_ROUNDTRIP_DIR` names a folder -- copies app.json,
     /// status/albums.json and the results package there for the plug-in's
-    /// own Lua validation (`/tmp/opencode/lrcull-roundtrip/validate.lua`
-    /// beside this note in the run report).
+    /// own Lua files to read.
     #[test]
     fn a_request_as_the_plugin_writes_it_round_trips() {
         let lib = Lib::new("lr-roundtrip");

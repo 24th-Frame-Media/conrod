@@ -1889,7 +1889,7 @@ fn stub_greycard_cli_inner(tag: &str) -> (PathBuf, PathBuf) {
 /// splitting relies on. `--dir <dir>` selects the store for listing and
 /// import; `--import <file>` converts an `.xmp`/`.lrtemplate`/`.gcp`
 /// into a `.gcp` there, named from the file like the real CLI.
-#[cfg(test)]
+#[cfg(all(test, unix))]
 const STUB_CLI: &str = r##"#!/bin/sh
 D=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 name_of() { sed -n 's/.*"name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$1" | head -n 1; }

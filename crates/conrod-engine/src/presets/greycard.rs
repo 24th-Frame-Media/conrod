@@ -734,6 +734,7 @@ impl PresetProgram for GreycardProgram {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use crate::presets::stub_greycard_cli;
 
     #[test]

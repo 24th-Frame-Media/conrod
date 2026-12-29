@@ -67,6 +67,7 @@ fn config_dirs(ctx: &ProgramContext) -> Vec<PathBuf> {
     dirs
 }
 
+#[cfg(not(target_os = "windows"))]
 fn after_home(var: &str) -> Option<PathBuf> {
     std::env::var_os(var)
         .filter(|value| !value.is_empty())

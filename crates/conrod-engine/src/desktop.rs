@@ -224,7 +224,7 @@ fn stored_stage(settings: &Map<String, Value>) -> crate::commands::ScanStage {
 
 /// The frames a resume still has to read: not done, not rejected by hand, not
 /// a hidden copy. Frames already done are never read again.
-fn unfinished_paths(db: &Connection, job: i64) -> Result<Vec<PathBuf>> {
+pub(crate) fn unfinished_paths(db: &Connection, job: i64) -> Result<Vec<PathBuf>> {
     Ok(rows(
         db,
         "SELECT path FROM images WHERE job_id=? AND status!='done' AND COALESCE(rejected,0)=0 AND COALESCE(copy_of,0)=0",
