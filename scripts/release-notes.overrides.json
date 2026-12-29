@@ -31,6 +31,10 @@
         },
         {
           "section": "Fixed",
+          "text": "On Windows, Install in Lightroom was greyed out in beta 2. It works now."
+        },
+        {
+          "section": "Fixed",
           "text": "Opening more than 20 picks now asks first. Cancel opens nothing."
         },
         {
@@ -51,7 +55,7 @@
         },
         {
           "section": "Known limits",
-          "text": "Still not in beta 3 are Lightroom edits both ways with Greycard and darktable, car details in Lightroom, more camera brands, and the live helper."
+          "text": "Still not in beta 3 are Lightroom edits both ways with Greycard and darktable, separate car fields in Lightroom (the names come as keywords), more camera brands, and the live helper."
         },
         {
           "section": "Known limits",

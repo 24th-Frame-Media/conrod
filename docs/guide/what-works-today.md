@@ -31,7 +31,7 @@ Most testing has been on circuit racing. Other motorsport has had less, and car 
 | Choosing beta or stable updates | Works with a limit | In **Settings > About Conrod**, **Get updates from** offers **Stable releases** and **Beta releases**. Beta versions come sooner and may have faults. Flatpak installs take their updates from Flatpak instead. |
 | Judging large close-ups and sideways motion blur | Works with a limit | Culling is unchanged from beta 2. See the warning below. |
 | Lightroom edits both ways with Greycard and darktable | Not yet | Lightroom and Greycard presets are applied by their own program. There is no path that edits in one program and applies in another for you. |
-| Car details in Lightroom | Not yet | The plug-in brings stars, flags, colours and keywords. Make, model and team details stay in Conrod and in your files. |
+| Car details in Lightroom | Works with a limit | Make, model, colour, race number, team and driver arrive as keywords. There are no separate fields for them in Lightroom yet. |
 | More camera brands | Not yet | Only Canon RAW and JPEG are read. Other RAW types are not read yet. |
 | The live helper while you shoot | Not yet | Not in the 2.0 beta ([issue 14](https://github.com/24th-Frame-Media/conrod/issues/14)). |
 | Mac app | Not yet | Windows and Linux only today. Mac support is coming soon. |

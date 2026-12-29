@@ -5,7 +5,7 @@ What changed in Conrod, release by release, in plain language. Generated from th
 
 Installers and checksums are on the [releases page](https://github.com/24th-Frame-Media/conrod/releases).
 
-## 2.0.0-beta.3 - 2026-12-29
+## 2.0.0-beta.3 - 2026-12-30
 
 On Windows, beta 2 has to be updated by hand once. Then: Lightroom culling in three presses, presets for Lightroom, Greycard and darktable, and composition labels are back.
 
@@ -26,6 +26,7 @@ On Windows, beta 2 has to be updated by hand once. Then: Lightroom culling in th
 
 ### Fixed
 
+- On Windows, Install in Lightroom was greyed out in beta 2. It works now.
 - Opening more than 20 picks now asks first. Cancel opens nothing.
 - Taking a photo reject back also takes the reject off its cars, except a car Conrod set aside for its own reason, such as blur, which stays set aside.
 - Cars whose race number was read before Conrod closed are now offered to identify again, so they can be named.
@@ -34,7 +35,7 @@ On Windows, beta 2 has to be updated by hand once. Then: Lightroom culling in th
 ### Known limits
 
 - Culling is unchanged from beta 2. It can still reject a good large close-up, and sideways motion blur can still get 3 stars or more. Look through the rejects before deleting anything.
-- Still not in beta 3 are Lightroom edits both ways with Greycard and darktable, car details in Lightroom, more camera brands, and the live helper.
+- Still not in beta 3 are Lightroom edits both ways with Greycard and darktable, separate car fields in Lightroom (the names come as keywords), more camera brands, and the live helper.
 - A full race day on Windows, a real event, tablet and phone have not been tested yet.
 
 ## 2.0.0-beta.2 - 2026-12-28
