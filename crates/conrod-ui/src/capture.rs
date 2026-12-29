@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Adapted from greycard crates/greycard-ui/src/capture.rs @0f3e037
 
 //! `--snapshot`: the window as drawn, written as a PNG once it is idle.

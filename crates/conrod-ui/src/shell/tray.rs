@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! The notification-area icon: its menu (open the window, quit), its tooltip
 //! while a scan runs, and a left click that brings the window back.

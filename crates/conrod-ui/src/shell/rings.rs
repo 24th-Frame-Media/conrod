@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! A focus ring says which control the keys go to. It is drawn while the keys
 //! drive the window and goes with the first press of the mouse, so a button

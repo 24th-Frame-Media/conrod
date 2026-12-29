@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Adapted from greycard crates/greycard-ui/src/cells.rs @0f3e037
 
 //! The browser's rows, and the cells the grid draws of them.

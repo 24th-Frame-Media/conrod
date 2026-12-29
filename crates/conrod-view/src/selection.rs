@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Adapted from greycard crates/greycard-ui/src/selection.rs @0f3e037
 //
 //! Selection, in the two shapes the UI asks for it.

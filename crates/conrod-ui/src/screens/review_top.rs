@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! Review's top bar: the album's name and how far it is, the status menu, the
 //! search, the group and the order, the main button and the Shoot menu.
