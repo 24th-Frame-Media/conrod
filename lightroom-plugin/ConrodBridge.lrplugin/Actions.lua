@@ -21,9 +21,12 @@ local Util = use 'Util'
 
 local Actions = {}
 
--- How long Get results waits for Conrod to write the results, in seconds.
+-- How long Get results waits for Conrod to write the results, in seconds,
+-- and how much of that it waits before it starts Conrod: a Conrod that is
+-- running looks at the requests every 2 seconds by itself.
 Actions.WAIT_SECONDS = 60
 Actions.WAIT_STEP = 1
+Actions.QUICK_SECONDS = 6
 
 local safe = Util.pcall
 
@@ -408,9 +411,13 @@ local function findResults(ctx)
   return Packages.newest(ctx.packages, 'results', ctx.matches)
 end
 
--- Asks Conrod for fresh results and waits for them, up to a minute. Returns
--- the new file's info, or nil plus 'timeout' or 'cancelled'.
-local function waitForResults(context, ctx)
+-- Waits for fresh results that Conrod was asked for (the request sits at
+-- requestPath). A running Conrod answers by itself, so Conrod is not started
+-- before QUICK_SECONDS have passed; then it is started once, and the wait goes
+-- on up to WAIT_SECONDS in all. Returns the new file's info, or nil plus
+-- 'timeout', 'cancelled' or 'cannotStart' (and the cause). A request nobody
+-- took is taken back, so that it cannot be answered later, unasked.
+local function waitForResults(context, ctx, requestPath)
   local before = {}
   for _, info in ipairs(ctx.packages) do
     before[info.path] = true
@@ -419,11 +426,12 @@ local function waitForResults(context, ctx)
   progress:setCaption(Text.results.waitingCaption)
   progress:setIndeterminate()
   local waited = 0
-  local found
+  local launched = false
+  local found, reason, cause
   while waited < Actions.WAIT_SECONDS do
     if progress:isCanceled() then
-      progress:done()
-      return nil, 'cancelled'
+      reason = 'cancelled'
+      break
     end
     Util.sleep(Actions.WAIT_STEP)
     waited = waited + Actions.WAIT_STEP
@@ -439,12 +447,21 @@ local function waitForResults(context, ctx)
     if found then
       break
     end
+    if not launched and waited >= Actions.QUICK_SECONDS then
+      launched = true
+      local ok, launchProblem = App.launch(ctx.app)
+      if not ok then
+        reason, cause = 'cannotStart', launchProblem
+        break
+      end
+    end
   end
   progress:done()
   if found then
     return found
   end
-  return nil, 'timeout'
+  Paths.removeFile(requestPath)
+  return nil, reason or 'timeout', cause
 end
 
 local function changedCounts(plan, result)
@@ -490,8 +507,35 @@ function Actions.getResults(context, opts)
   end
 
   local info, kind = findResults(ctx)
-  if not info then
-    local album = ctx.album
+  local album = ctx.album
+  -- What the photographer decided in Conrod since the scan ended is only in
+  -- Conrod: when it can be asked, it is asked first, even if results are
+  -- already waiting.
+  local askFirst = album and album.state == 'done' and App.canRequest(ctx.app)
+  local olderNote
+  if askFirst then
+    local path, writeProblem = Requests.results(album.root)
+    if not path then
+      Ui.problem(Text.app.cannotSend, writeProblem)
+      return
+    end
+    local fresh, reason, cause = waitForResults(context, ctx, path)
+    if fresh then
+      info = fresh
+      kind = Packages.kindOf(fresh)
+    elseif reason == 'cancelled' then
+      Ui.say(Text.results.stoppedWaiting, 'info')
+      return
+    elseif info then
+      olderNote = Text.results.older(info.created)
+    elseif reason == 'cannotStart' then
+      Ui.problem(Text.app.cannotStart, cause)
+      return
+    else
+      Ui.say(Text.results.timedOut, 'warning')
+      return
+    end
+  elseif not info then
     if not album then
       if ctx.status.kind ~= 'ok' then
         Ui.say(Text.stateLine(stateOf(ctx)) .. ' ' .. Text.nextStep(stateOf(ctx).kind), 'info')
@@ -510,25 +554,6 @@ function Actions.getResults(context, opts)
     if not needConrod(ctx.app) then
       return
     end
-    local path, writeProblem = Requests.results(album.root)
-    if not path then
-      Ui.problem(Text.app.cannotSend, writeProblem)
-      return
-    end
-    if not launch(ctx.app, Text.app.cannotStartSaved) then
-      return
-    end
-    local reason
-    info, reason = waitForResults(context, ctx)
-    if not info then
-      if reason == 'cancelled' then
-        Ui.say(Text.results.stoppedWaiting, 'info')
-      else
-        Ui.say(Text.results.timedOut, 'warning')
-      end
-      return
-    end
-    kind = Packages.kindOf(info)
   end
 
   if kind == 'tooNew' then
@@ -544,11 +569,15 @@ function Actions.getResults(context, opts)
     return
   end
   local headline = string.format('%s: %s', Text.results.title, view.name or '')
+  local preview = Text.resultsPreview(plan, options)
+  if olderNote then
+    preview = olderNote .. '\n' .. preview
+  end
   if #plan.items == 0 then
-    Ui.say(Text.resultsPreview(plan, options), 'info')
+    Ui.say(preview, 'info')
     return
   end
-  if not Ui.confirm(headline, Text.resultsPreview(plan, options), Text.results.apply) then
+  if not Ui.confirm(headline, preview, Text.results.apply) then
     return
   end
   if options.flags and plan.rejects > 0 then
@@ -586,6 +615,14 @@ function Actions.getResults(context, opts)
   local complete = #result.failed == 0
   if complete then
     Paths.moveAside(ctx.folders, 'done', info.path, '.done')
+    -- Older results of this album are never offered later.
+    for _, other in ipairs(ctx.packages) do
+      if other.path ~= info.path and Packages.kindOf(other) == 'results'
+        and (other.created or 0) <= (info.created or 0)
+        and (album and Packages.belongsToAlbum(other, album) or (not album and ctx.matches(other))) then
+        Paths.moveAside(ctx.folders, 'done', other.path, '.done')
+      end
+    end
   end
   if #result.failed > 0 then
     Ui.problem(table.concat(lines, ' '), details)

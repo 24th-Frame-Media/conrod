@@ -89,7 +89,7 @@ end
 local currentCatalog, currentFolders
 local presetFoldersCalls, homePathValue, yieldCalls = 0, nil, 0
 local tasks, taskErrors, currentTask, clockNow, sleepCount
-local sleepHook
+local sleepHook, answerRequests, answeredCount
 local modalAnswers, confirmAnswers, openPanelResult
 local dialogs, shown, windows, executed, executeCode, bezels, revealed
 local prefsStore, cancelAtCheck, cancelTitle, cancelScopeIndex, progressScopes
@@ -114,6 +114,7 @@ local function resetScenario()
   yieldCalls = 0
   tasks, taskErrors, currentTask = {}, {}, nil
   clockNow, sleepCount, sleepHook = 1000000, 0, nil
+  answerRequests, answeredCount = true, 0
   modalAnswers, confirmAnswers = {}, {}
   openPanelResult = nil
   dialogs, shown, windows, executed, bezels, revealed = {}, {}, {}, {}, {}, {}
@@ -1127,6 +1128,42 @@ local function settle(limitSeconds)
   end
 end
 
+-- A running Conrod, as the tests see it: it takes a results request that
+-- waits in in\ (as the real one does, into in\.taken) and writes fresh results
+-- into out\, the same as the newest it already holds, made just now. A test
+-- that wants Conrod silent sets answerRequests = false.
+local function conrodAnswers()
+  local inbox = bridgeDir('in') .. '/'
+  local asked = false
+  for path in pairs(files) do
+    local leaf = path:sub(#inbox + 1)
+    if path:sub(1, #inbox) == inbox and not leaf:find('/') and leaf:match('^results%-') then
+      files[inbox .. '.taken/' .. leaf] = files[path]
+      files[path] = nil
+      asked = true
+    end
+  end
+  if not asked then
+    return
+  end
+  local newest, newestAt
+  local outbox = bridgeDir('out') .. '/'
+  for path, text in pairs(files) do
+    if path:sub(1, #outbox) == outbox and path:match('%.json$') then
+      local data = TestJson.decode(text)
+      if type(data) == 'table' and data.direction == 'to-lightroom' and data.kind == nil
+        and type(data.created_at) == 'string' and (not newestAt or data.created_at > newestAt) then
+        newest, newestAt = data, data.created_at
+      end
+    end
+  end
+  if newest then
+    answeredCount = answeredCount + 1
+    newest.created_at = os.date('!%Y-%m-%dT%H:%M:%SZ', os.time())
+    files[outbox .. 'fresh-' .. answeredCount .. '.json'] = TestJson.encode(newest)
+  end
+end
+
 local LrTasksStub = {
   startAsyncTask = function(func, name)
     newTask(func, name)
@@ -1139,6 +1176,9 @@ local LrTasksStub = {
   sleep = function(seconds)
     sleepCount = sleepCount + 1
     sleptTotal = sleptTotal + seconds
+    if answerRequests then
+      conrodAnswers()
+    end
     if sleepHook then
       sleepHook(sleepCount, sleptTotal)
     end
@@ -1473,6 +1513,10 @@ local function requestsWritten(prefix)
   local directory = bridgeDir('in') .. '/'
   for path, text in pairs(files) do
     local leaf = path:sub(#directory + 1)
+    local taken = leaf:sub(1, 7) == '.taken/'
+    if taken then
+      leaf = leaf:sub(8)
+    end
     if path:sub(1, #directory) == directory and not leaf:find('/')
       and leaf:sub(1, #prefix) == prefix then
       found[#found + 1] = { path = path, data = TestJson.decode(text), text = text }
@@ -2539,7 +2583,7 @@ test('results for another folder are not used', function()
   eq(window.props.stateLine, 'Conrod has finished. The results are ready.', 'no keepers count')
   closeWindow(window)
   sleepHook = function() end
-  cancelTitle, cancelAtCheck = 'Waiting for Conrod to send the results.', 1
+  cancelTitle, cancelAtCheck = 'Waiting for Conrod to send the results.', 2
   runMenu('MenuGetResults.lua', 'Get results, other folder')
   eq(photos[1]._pick, nil, 'nothing applied')
   check(inOut('other.json'), 'the other results stay')
@@ -2554,7 +2598,7 @@ test('only the newest results for the folder are used', function()
   runMenu('MenuGetResults.lua', 'Get results, two files')
   eq(photos[1]._pick, 1, 'the newest')
   check(inDone('new'), 'newest used')
-  check(inOut('old.json'), 'older left')
+  check(not inOut('old.json') and inDone('old'), 'older ones are moved aside with the one used')
   lacks('old.json', 'no file names')
 end)
 
@@ -3067,7 +3111,7 @@ test('cancelling between blocks says how many were changed and keeps the results
   end
   setup(photos, trackSpecs(), { state = 'done' })
   writeOut('race.json', resultsPackage({ photos = entries }))
-  cancelScopeIndex, cancelAtCheck = 3, 2
+  cancelScopeIndex, cancelAtCheck = 4, 2
   runMenu('MenuGetResults.lua', 'Get results, cancelled half way')
   contains('Stopped. 500 photos were changed and 700 photos were left as they were. Press Get results again to carry on.')
   eq(photos[500]._pick, 1, 'first block kept')
@@ -3203,11 +3247,18 @@ local function waitScenario(state)
   return catalog, photos
 end
 
+local WAITING = 'Waiting for Conrod to send the results.'
+
+local function freshPackage(pick)
+  return resultsPackage({ created = iso(0), photos = { { path = racePath(1), pick = pick } } })
+end
+
 test('with no results waiting, Get results asks Conrod for them and waits for the file', function()
   local catalog, photos = waitScenario()
+  answerRequests = false
   sleepHook = function(count)
     if count == 3 then
-      writeOut('race.json', resultsPackage({ photos = { { path = racePath(1), pick = 1 } } }))
+      writeOut('race.json', freshPackage(1))
     end
   end
   local window = openWindow()
@@ -3217,11 +3268,11 @@ test('with no results waiting, Get results asks Conrod for them and waits for th
   eq(request.version, 2, 'version')
   eq(request.direction, 'to-conrod', 'direction')
   eq(request.path, FOLDER, 'the album')
-  eq(executed[1], COMMAND, 'Conrod is started or brought forward')
+  eq(#executed, 0, 'a Conrod that answers quickly is not started')
   eq(sleepCount >= 3 and photos[1]._pick, 1, 'the results were applied once they came')
   local waiting = false
   for _, scope in ipairs(progressScopes) do
-    if scope._title == 'Waiting for Conrod to send the results.' then
+    if scope._title == WAITING then
       waiting = true
       eq(scope._done, true, 'progress ended')
     end
@@ -3229,6 +3280,130 @@ test('with no results waiting, Get results asks Conrod for them and waits for th
   check(waiting, 'a cancellable progress bar was shown')
   contains('Done. 1 pick.')
   closeWindow(window)
+end)
+
+test('results from the end of the scan are not used while Conrod can send what was decided since', function()
+  local catalog, photos = waitScenario()
+  writeOut('race.json', resultsPackage({ created = iso(-3600), photos = { { path = racePath(1), pick = 1 } } }))
+  answerRequests = false
+  sleepHook = function(count)
+    if count == 2 then
+      writeOut('later.json', freshPackage(-1))
+    end
+  end
+  runMenu('MenuGetResults.lua', 'Get results, decided since')
+  eq(#executed, 0, 'Conrod is not started')
+  eq(sleepCount, 2, 'no more waiting than needed')
+  eq(photos[1]._pick, -1, 'what was decided since')
+  lacks('Conrod did not answer')
+  check(inDone('later') and inDone('race') and not inOut('race.json'), 'both put away')
+  eq(#requestsWritten('results-'), 1, 'one request')
+end)
+
+test('a Conrod that answers after the quick wait is started once, and the wait goes on', function()
+  local catalog, photos = waitScenario()
+  writeOut('race.json', resultsPackage({ created = iso(-3600), photos = { { path = racePath(1), pick = 1 } } }))
+  answerRequests = false
+  sleepHook = function(count)
+    if count == 12 then
+      writeOut('later.json', freshPackage(-1))
+    end
+  end
+  runMenu('MenuGetResults.lua', 'Get results, late answer')
+  eq(#executed, 1, 'started once')
+  eq(executed[1], COMMAND, 'Conrod is started')
+  check(sleepCount >= 12, 'waited on')
+  eq(photos[1]._pick, -1, 'what was decided since')
+  local bars = 0
+  for _, scope in ipairs(progressScopes) do
+    if scope._title == WAITING then
+      bars = bars + 1
+    end
+  end
+  eq(bars, 1, 'one progress bar throughout')
+end)
+
+test('when Conrod does not answer the older results are used, and the summary says so', function()
+  local catalog, photos = waitScenario()
+  local created = os.time() - 3600
+  writeOut('race.json', resultsPackage({ created = os.date('!%Y-%m-%dT%H:%M:%SZ', created),
+    photos = { { path = racePath(1), pick = 1 } } }))
+  answerRequests = false
+  local window = openWindow()
+  check(click(window, 'Get results'), 'the button works')
+  check(sleptTotal >= 60, 'waited about a minute, waited ' .. sleptTotal)
+  eq(#executed, 1, 'Conrod was started once')
+  local confirm
+  for _, dialog in ipairs(dialogs) do
+    if dialog.kind == 'confirm' then
+      confirm = dialog
+    end
+  end
+  check(confirm, 'a summary was shown')
+  local moment = os.date('*t', created)
+  local months = { 'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec' }
+  local said = string.format('Conrod did not answer. These are the results from %d %s, %02d:%02d.',
+    moment.day, months[moment.month], moment.hour, moment.min)
+  eq(confirm.text:sub(1, #said), said, 'says so before Apply')
+  contains('1 photo will be flagged as a pick.')
+  check(not confirm.text:find('[\226][\128][\148]'), 'no em dash')
+  eq(#requestsWritten('results-'), 0, 'the request nobody took does not stay behind')
+  eq(photos[1]._pick, 1, 'applied after the summary')
+  closeWindow(window)
+end)
+
+test('Conrod that cannot be started with older results waiting: they are offered with the sentence', function()
+  local catalog, photos = waitScenario()
+  writeOut('race.json', resultsPackage({ created = iso(-3600), photos = { { path = racePath(1), pick = 1 } } }))
+  answerRequests = false
+  executeCode = 1
+  runMenu('MenuGetResults.lua', 'Get results, cannot start')
+  contains('Conrod did not answer. These are the results from ')
+  eq(photos[1]._pick, 1, 'applied')
+  eq(#requestsWritten('results-'), 0, 'no request left')
+end)
+
+test('Conrod that cannot be started and no results waiting says so', function()
+  local catalog, photos = waitScenario()
+  answerRequests = false
+  executeCode = 1
+  runMenu('MenuGetResults.lua', 'Get results, cannot start, nothing waiting')
+  contains('Conrod could not be started. Open it yourself, then try again.')
+  eq(catalog._writeCalls, 0, 'nothing written')
+  eq(#requestsWritten('results-'), 0, 'no request left')
+end)
+
+test('cancelling the wait with results already waiting changes nothing and leaves no request', function()
+  local catalog, photos = waitScenario()
+  writeOut('race.json', resultsPackage({ created = iso(-3600), photos = { { path = racePath(1), pick = 1 } } }))
+  answerRequests = false
+  cancelTitle, cancelAtCheck = WAITING, 3
+  runMenu('MenuGetResults.lua', 'Get results, cancelled with results waiting')
+  contains('Stopped waiting. Nothing was changed.')
+  eq(catalog._writeCalls, 0, 'nothing written')
+  eq(photos[1]._pick, nil, 'not applied')
+  check(inOut('race.json'), 'the results stay')
+  eq(#requestsWritten('results-'), 0, 'no request left')
+  eq(#executed, 0, 'Conrod was not started')
+end)
+
+test('a request Conrod already took is not touched when the wait ends', function()
+  local catalog, photos = waitScenario()
+  answerRequests = false
+  sleepHook = function(count)
+    if count == 1 then
+      local inbox = bridgeDir('in') .. '/'
+      for path, text in pairs(files) do
+        local leaf = path:sub(#inbox + 1)
+        if path:sub(1, #inbox) == inbox and leaf:match('^results%-') then
+          files[inbox .. '.taken/' .. leaf] = text
+          files[path] = nil
+        end
+      end
+    end
+  end
+  runMenu('MenuGetResults.lua', 'Get results, taken but not answered')
+  eq(#requestsWritten('results-'), 1, 'the taken request stays where Conrod put it')
 end)
 
 test('waiting for results can be cancelled and changes nothing', function()

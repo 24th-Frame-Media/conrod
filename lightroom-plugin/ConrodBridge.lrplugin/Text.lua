@@ -266,9 +266,23 @@ Text.results = {
   unreadable = 'Conrod\'s results could not be read. Nothing was changed. '
     .. 'Press ' .. Text.name.results .. ' again. If it keeps happening, '
     .. 'send the details to the Conrod team.',
+  older = function(created)
+    return string.format('Conrod did not answer. These are the results from %s.',
+      Text.when(created))
+  end,
   rejectedNote = 'Rejected is only a flag in Lightroom. No photo is deleted.',
   handMarks = 'Marks you set by hand will be replaced.',
 }
+
+local MONTHS = { 'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct',
+  'Nov', 'Dec' }
+
+-- A moment as a photographer says it: "29 Dec, 17:18".
+function Text.when(seconds)
+  local moment = os.date('*t', seconds)
+  return string.format('%d %s, %02d:%02d', moment.day, MONTHS[moment.month], moment.hour,
+    moment.min)
+end
 
 function Text.scanning(done, photos)
   return string.format('Conrod is still working on this folder: %d of %s. '

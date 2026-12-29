@@ -88,6 +88,15 @@ function Paths.ensureDirectory(path)
   return Paths.isDirectory(path)
 end
 
+-- Deletes a file that is still there. Returns true when it was.
+function Paths.removeFile(path)
+  if type(path) ~= 'string' or not Paths.isFile(path) then
+    return false
+  end
+  local ok, removed = safe(function() return LrFileUtils.delete(path) end)
+  return ok and removed ~= false and not Paths.exists(path)
+end
+
 function Paths.readText(path)
   local ok, contents = safe(function() return LrFileUtils.readFile(path) end)
   if ok and type(contents) == 'string' then
