@@ -629,7 +629,8 @@ impl ImportCtl {
         let photos = ticked
             .map(|photos| photos as f64)
             .or(draft.found.fresh().map(|photos| photos as f64));
-        state.set_action_label(import_action_label(photos, draft.scanning).into());
+        let sent = !draft.from_lightroom.is_empty();
+        state.set_action_label(import_action_label(photos, draft.scanning, sent).into());
         state.set_busy(draft.busy);
     }
 

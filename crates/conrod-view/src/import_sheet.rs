@@ -16,14 +16,25 @@ use crate::preset_policy::{is_on, Row, Summary};
 
 /// "Import 1 photo", "Import 1,284 photos", or plain "Import photos" before the
 /// count is known.
-pub fn import_action_label(count: Option<f64>, scanning: bool) -> String {
+///
+/// For photos that Lightroom sent the button says "Start", the word the plug-in
+/// and the guide tell the photographer to press.
+pub fn import_action_label(count: Option<f64>, scanning: bool, from_lightroom: bool) -> String {
     if scanning {
         return t("Add to queue", None, None);
     }
     match count {
         Some(count) if count.is_finite() && count > 0.0 => {
             let n = count.round();
-            if n == 1.0 {
+            if from_lightroom && n == 1.0 {
+                t("Start with 1 photo", None, None)
+            } else if from_lightroom {
+                t(
+                    "Start with {count} photos",
+                    Some(&[("count", fmt_number(n))]),
+                    None,
+                )
+            } else if n == 1.0 {
                 t("Import 1 photo", None, None)
             } else {
                 t(
@@ -33,6 +44,7 @@ pub fn import_action_label(count: Option<f64>, scanning: bool) -> String {
                 )
             }
         }
+        _ if from_lightroom => t("Start", None, None),
         _ => t("Import photos", None, None),
     }
 }
@@ -304,14 +316,28 @@ mod tests {
 
     #[test]
     fn the_import_button_counts_the_photos_it_was_given_and_says_the_plain_verb_otherwise() {
-        assert_eq!(import_action_label(None, false), "Import photos");
-        assert_eq!(import_action_label(Some(0.0), false), "Import photos");
-        assert_eq!(import_action_label(Some(1.0), false), "Import 1 photo");
+        assert_eq!(import_action_label(None, false, false), "Import photos");
         assert_eq!(
-            import_action_label(Some(1284.0), false),
+            import_action_label(Some(0.0), false, false),
+            "Import photos"
+        );
+        assert_eq!(
+            import_action_label(Some(1.0), false, false),
+            "Import 1 photo"
+        );
+        assert_eq!(
+            import_action_label(Some(1284.0), false, false),
             "Import 1,284 photos"
         );
-        assert_eq!(import_action_label(Some(1284.0), true), "Add to queue");
+        assert_eq!(
+            import_action_label(Some(1284.0), true, false),
+            "Add to queue"
+        );
+        let sent = |count| import_action_label(count, false, true);
+        assert_eq!(sent(None), "Start");
+        assert_eq!(sent(Some(1.0)), "Start with 1 photo");
+        assert_eq!(sent(Some(1284.0)), "Start with 1,284 photos");
+        assert_eq!(import_action_label(Some(3.0), true, true), "Add to queue");
     }
 
     #[test]

@@ -424,6 +424,11 @@ mod tests {
         );
         assert!(state.get_open(), "the sheet is up");
         assert_eq!(
+            state.get_action_label(),
+            "Start",
+            "the word the plug-in tells the photographer to press"
+        );
+        assert_eq!(
             state.get_last_command(),
             "",
             "nothing was sent to the engine: no scan starts by itself"
