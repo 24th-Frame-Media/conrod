@@ -92,7 +92,7 @@ local tasks, taskErrors, currentTask, clockNow, sleepCount
 local sleepHook
 local modalAnswers, confirmAnswers, openPanelResult
 local dialogs, shown, windows, executed, executeCode, bezels, revealed
-local prefsStore, cancelAtCheck, cancelTitle, progressScopes
+local prefsStore, cancelAtCheck, cancelTitle, cancelScopeIndex, progressScopes
 local confirmHook, ioFailWrites, sleptTotal, directReads, batchSizes
 local presetByIdCalls
 local currentScreen = 'Unsorted'
@@ -119,7 +119,7 @@ local function resetScenario()
   dialogs, shown, windows, executed, bezels, revealed = {}, {}, {}, {}, {}, {}
   executeCode = 0
   prefsStore = {}
-  cancelAtCheck, cancelTitle = nil, nil
+  cancelAtCheck, cancelTitle, cancelScopeIndex = nil, nil, nil
   progressScopes = {}
   confirmHook, ioFailWrites = nil, false
   sleptTotal, directReads, batchSizes = 0, 0, {}
@@ -1015,11 +1015,13 @@ local LrProgressScope = function(spec)
   local scope = { _title = spec and spec.title or '', _checks = 0, _captions = {},
     _portions = {}, _done = false }
   progressScopes[#progressScopes + 1] = scope
+  scope._index = #progressScopes
   record('normal', scope._title)
   function scope:isCanceled()
     self._checks = self._checks + 1
     if cancelAtCheck and self._checks >= cancelAtCheck
-      and (cancelTitle == nil or self._title == cancelTitle) then
+      and (cancelTitle == nil or self._title == cancelTitle)
+      and (cancelScopeIndex == nil or self._index == cancelScopeIndex) then
       return true
     end
     return false
@@ -1714,19 +1716,19 @@ local CULL_ONLY = { ['Cull in Conrod'] = true }
 windowCase('no folder or collection is open', { setup = { view = 'none', state = 'done' } }, {
   folder = 'No folder or collection is open.',
   state = 'Open a folder or a collection to start.',
-  next = 'Choose a folder or a collection in the Library.',
+  next = '',
   can = ALL_OFF, hint = '',
   tip = { tipCull = 'Open a folder or a collection to use Conrod.', tipShow = 'Select a photo first.' } })
 
 windowCase('the whole library is open', { setup = { view = 'library', state = 'done' } }, {
   folder = 'The whole library is open.',
   state = 'Open a folder or a collection to start.',
-  next = 'Choose a folder or a collection in the Library.', can = ALL_OFF })
+  next = '', can = ALL_OFF })
 
 windowCase('more than one folder is open', { setup = { view = 'several', state = 'done' } }, {
   folder = 'More than one folder or collection is open.',
   state = 'Open a folder or a collection to start.',
-  next = 'Choose a folder or a collection in the Library.', can = ALL_OFF })
+  next = '', can = ALL_OFF })
 
 windowCase('Conrod is not on this computer', { setup = { conrod = false } }, {
   folder = 'Folder: Race',
@@ -1981,6 +1983,21 @@ test('a button is off while another is working, and the window reads again after
   eq(offDuring[1], false, 'cull is off meanwhile')
   eq(offDuring[2], false, 'results is off meanwhile')
   check(#catalog._sourceTimes > reads, 'read again afterwards')
+  closeWindow(window)
+end)
+
+test('with no folder open the window says it once', function()
+  setup(racePhotos(2), trackSpecs(), { view = 'none', state = 'done' })
+  local window = openWindow()
+  local texts = snapshot(window)
+  local said = 0
+  for _, text in ipairs(texts) do
+    if text == 'Open a folder or a collection to start.' or text == 'Choose a folder or a collection in the Library.' then
+      said = said + 1
+    end
+  end
+  eq(said, 1, 'one of the two sentences')
+  eq(window.props.stateLine, 'Open a folder or a collection to start.', 'the sentence that stays')
   closeWindow(window)
 end)
 
@@ -2390,20 +2407,25 @@ test('Get results shows what will change, then writes exactly that and keeps wha
     eq(#photo._presetCalls, 0, 'develop settings are never touched')
   end
   contains('Done. 1 pick, 1 rejected, 2 photos with stars, 1 photo with a colour, 1 photo with keywords, 1 in the collection.')
-  lacks('Ctrl+Z', 'undo is not promised')
+  contains('Done. 1 pick, 1 rejected, 2 photos with stars, 1 photo with a colour, 1 photo with keywords, 1 in the collection. To undo, press Ctrl+Z (Cmd+Z on a Mac).', 'one block, one press')
   check(inDone('race'), 'results moved to done')
   check(not inOut('race.json'), 'results left out')
   closeWindow(window)
 end)
 
-test('the undo hint is off until undo was seen to work, and works when it is turned on', function()
+test('the undo hint says how many times to press undo, and is on', function()
   local Text = useModule('Text')
-  eq(Text.UNDO_HINT_ENABLED, false, 'off')
-  Text.UNDO_HINT_ENABLED = true
-  check(Text.resultsDone({ picks = 1, rejects = 0, stars = 0, colours = 0, keywordPhotos = 0,
-    collectionAdds = 0 }, { flags = true }):find('To undo, press Ctrl+Z (Cmd+Z on a Mac).', 1, true),
-    'hint says how')
-  check(Text.presetDone(1, 'X'):find('Ctrl+Z', 1, true), 'preset hint')
+  eq(Text.UNDO_HINT_ENABLED, true, 'on')
+  eq(Text.undoHint(1), 'To undo, press Ctrl+Z (Cmd+Z on a Mac).', 'one block')
+  eq(Text.undoHint(2), 'To undo, press Ctrl+Z (Cmd+Z on a Mac) 2 times.', 'two blocks')
+  eq(Text.undoHint(17), 'To undo, press Ctrl+Z (Cmd+Z on a Mac) 17 times.', 'many blocks')
+  local done = { picks = 1, rejects = 0, stars = 0, colours = 0, keywordPhotos = 0, collectionAdds = 0 }
+  eq(Text.resultsDone(done, { flags = true }, 3),
+    'Done. 1 pick. To undo, press Ctrl+Z (Cmd+Z on a Mac) 3 times.', 'results')
+  eq(Text.presetDone(1, 'X', 1), 'Done. 1 photo got the preset "X". To undo, press Ctrl+Z (Cmd+Z on a Mac).', 'preset')
+  eq(Text.presetDone(0, 'X', 0), 'Done. 0 photos got the preset "X".', 'nothing kept, no hint')
+  Text.UNDO_HINT_ENABLED = false
+  eq(Text.presetDone(1, 'X', 1), 'Done. 1 photo got the preset "X".', 'can be turned off')
 end)
 
 test('the rejected note is said the first time only', function()
@@ -2681,19 +2703,20 @@ test('a photo Lightroom refuses: its block is undone, the others are written one
     { path = racePath(3), rating = 3 } } }))
   modalAnswers = { 'other' }
   runMenu('MenuGetResults.lua', 'Get results, one refused')
-  eq(catalog._writeCalls, 4, 'one block, then three single photos')
+  eq(catalog._writeCalls, 5, 'the block, then halves until the refused photo is alone')
   eq(catalog._writeLog[1].failed, true, 'the block was ended')
   eq(first._rating, 5, 'first')
   eq(third._rating, 3, 'third')
   eq(bad._rating, nil, 'refused photo unchanged')
   contains('Done. 2 photos with stars.')
+  contains('Ctrl+Z (Cmd+Z on a Mac) 2 times.', 'two blocks were kept')
   contains('Lightroom did not accept 1 photo, so it was left as it was.')
   detailsContain('setRawMetadata failed', 'the cause is behind Details')
   check(inOut('race.json'), 'results stay so the rest can be tried again')
 end)
 
-test('120 photos are written in blocks of 50, keywords and the collection included, and none fail', function()
-  local photos, entries = racePhotos(120)
+test('1,200 photos are written in blocks of 500, keywords and the collection included, and none fail', function()
+  local photos, entries = racePhotos(1200)
   for index, entry in ipairs(entries) do
     entry.rating = 3
     entry.pick = index % 2 == 0 and 1 or -1
@@ -2702,18 +2725,19 @@ test('120 photos are written in blocks of 50, keywords and the collection includ
   end
   local catalog = setup(photos, trackSpecs(), { state = 'done' })
   writeOut('race.json', resultsPackage({ collection = 'Keepers', photos = entries }))
-  runMenu('MenuGetResults.lua', 'Get results, 120 photos')
-  eq(catalog._writeCalls, 3, 'three blocks, no retry')
-  for _, index in ipairs({ 1, 60, 120 }) do
+  runMenu('MenuGetResults.lua', 'Get results, 1,200 photos')
+  eq(catalog._writeCalls, 3, 'three blocks of 500, 500 and 200, no retry')
+  for _, index in ipairs({ 1, 600, 1200 }) do
     eq(photos[index]._rating, 3, 'stars')
     eq(photos[index]._label, 'green', 'colour')
     eq(#photos[index]._keywordsAdded, 2, 'both keywords')
   end
   eq(#catalog._collectionSets, 1, 'one set')
   eq(#catalog._collectionSets[1]._children, 1, 'one collection')
-  eq(#catalog._collectionSets[1]._children[1]._added, 60, 'picked photos in it')
+  eq(#catalog._collectionSets[1]._children[1]._added, 600, 'picked photos in it')
   eq(catalog._keywords['Keeper']._name, 'Keeper', 'keyword made once')
   lacks('did not accept', 'none failed')
+  contains('Ctrl+Z (Cmd+Z on a Mac) 3 times.', 'three blocks kept')
   check(inDone('race'), 'results moved to done')
 end)
 
@@ -2756,7 +2780,7 @@ test('Lightroom busy: nothing is changed and it says how to go on', function()
 end)
 
 test('Lightroom busy half way: says how many were changed and how many were not', function()
-  local photos, entries = racePhotos(120)
+  local photos, entries = racePhotos(1200)
   for _, entry in ipairs(entries) do
     entry.pick = 1
   end
@@ -2764,24 +2788,24 @@ test('Lightroom busy half way: says how many were changed and how many were not'
   catalog._abortWriteOnCall = 2
   writeOut('race.json', resultsPackage({ photos = entries }))
   runMenu('MenuGetResults.lua', 'Get results, busy half way')
-  contains('Lightroom got busy with something else. 50 photos were changed and 70 photos were left as they were. Wait for it to finish, then press Get results again.')
-  eq(photos[50]._pick, 1, 'first block kept')
-  eq(photos[51]._pick, nil, 'second block not run')
+  contains('Lightroom got busy with something else. 500 photos were changed and 700 photos were left as they were. Wait for it to finish, then press Get results again.')
+  eq(photos[500]._pick, 1, 'first block kept')
+  eq(photos[501]._pick, nil, 'second block not run')
   check(inOut('race.json'), 'results stay')
 end)
 
-test('cancelling in the middle says how many were changed and keeps the results', function()
-  local photos, entries = racePhotos(120)
+test('cancelling between blocks says how many were changed and keeps the results', function()
+  local photos, entries = racePhotos(1200)
   for _, entry in ipairs(entries) do
     entry.pick = 1
   end
   setup(photos, trackSpecs(), { state = 'done' })
   writeOut('race.json', resultsPackage({ photos = entries }))
-  cancelTitle, cancelAtCheck = 'Get results', 2
+  cancelScopeIndex, cancelAtCheck = 3, 2
   runMenu('MenuGetResults.lua', 'Get results, cancelled half way')
-  contains('Stopped. 50 photos were changed and 70 photos were left as they were. Press Get results again to carry on.')
-  eq(photos[50]._pick, 1, 'first block kept')
-  eq(photos[51]._pick, nil, 'rest not written')
+  contains('Stopped. 500 photos were changed and 700 photos were left as they were. Press Get results again to carry on.')
+  eq(photos[500]._pick, 1, 'first block kept')
+  eq(photos[501]._pick, nil, 'rest not written')
   check(inOut('race.json'), 'results stay')
 end)
 
@@ -2798,9 +2822,9 @@ test('5,000 photos are read in batches and written in blocks, yielding all along
     check(size <= 500, 'a read of ' .. size .. ' photos at once')
   end
   check(#batchSizes >= 20, 'read in slices, got ' .. #batchSizes)
-  eq(catalog._writeCalls, 100, 'blocks of 50')
+  eq(catalog._writeCalls, 10, 'blocks of 500')
   eq(photos[5000]._pick, 1, 'last photo')
-  check(yieldCalls >= 100 + 20, 'yielded between slices and blocks, got ' .. yieldCalls)
+  check(yieldCalls >= 10 + 20, 'yielded between slices and blocks, got ' .. yieldCalls)
   contains('Done. 5000 picks.')
 end)
 
@@ -2836,6 +2860,50 @@ test('a write block that ran and returned nothing (older Lightroom) is counted',
   runMenu('MenuGetResults.lua', 'Get results, older Lightroom')
   eq(photos[1]._pick, 1, 'applied')
   contains('Done. 1 pick.')
+end)
+
+test('one photo Lightroom refuses among 500 costs a few blocks, not 500', function()
+  local photos, entries = racePhotos(500)
+  for _, entry in ipairs(entries) do
+    entry.pick = 1
+  end
+  photos[300]._failSets = true
+  local catalog = setup(photos, trackSpecs(), { state = 'done' })
+  writeOut('race.json', resultsPackage({ photos = entries }))
+  runMenu('MenuGetResults.lua', 'Get results, one refused of 500')
+  local kept = 0
+  for _, entry in ipairs(catalog._writeLog) do
+    if not entry.failed then
+      kept = kept + 1
+    end
+  end
+  check(catalog._writeCalls <= 20, 'blocks used: ' .. catalog._writeCalls)
+  eq(photos[300]._pick, nil, 'the refused photo is left alone')
+  for index = 1, 500 do
+    if index ~= 300 then
+      eq(photos[index]._pick, 1, 'photo ' .. index)
+    end
+  end
+  contains('Done. 499 picks.')
+  contains(string.format('Ctrl+Z (Cmd+Z on a Mac) %d times.', kept), 'the real number of kept blocks')
+  contains('Lightroom did not accept 1 photo, so it was left as it was.')
+  check(inOut('race.json'), 'results stay')
+end)
+
+test('two refused photos among 1,000 still use few blocks', function()
+  local photos, entries = racePhotos(1000)
+  for _, entry in ipairs(entries) do
+    entry.pick = 1
+  end
+  photos[10]._failSets, photos[900]._failSets = true, true
+  local catalog = setup(photos, trackSpecs(), { state = 'done' })
+  writeOut('race.json', resultsPackage({ photos = entries }))
+  runMenu('MenuGetResults.lua', 'Get results, two refused of 1,000')
+  check(catalog._writeCalls <= 45, 'blocks used: ' .. catalog._writeCalls)
+  eq(photos[10]._pick, nil, 'first refused')
+  eq(photos[900]._pick, nil, 'second refused')
+  eq(photos[11]._pick, 1, 'neighbour')
+  contains('Lightroom did not accept 2 photos, so they were left as they were.')
 end)
 
 test('a results file that is too new for the plug-in is said plainly and changes nothing', function()
@@ -3168,22 +3236,22 @@ test('cancelling at the summary changes nothing and keeps the preset', function(
   check(inOut('preset.json'), 'the file stays')
 end)
 
-test('cancelling in the middle says how many were changed', function()
-  local catalog, photos = presetScenario(120)
-  cancelTitle, cancelAtCheck = 'Apply a preset', 2
+test('cancelling between blocks says how many were changed', function()
+  local catalog, photos = presetScenario(1200)
+  cancelScopeIndex, cancelAtCheck = 2, 2
   runMenu('MenuApplyPreset.lua', 'Apply a preset, cancelled half way')
-  contains('Stopped. 50 photos were changed and 70 photos were left as they were. Press Apply a preset again to carry on.')
-  eq(#photos[50]._presetCalls, 1, 'first block kept')
-  eq(#photos[51]._presetCalls, 0, 'rest not applied')
+  contains('Stopped. 500 photos were changed and 700 photos were left as they were. Press Apply a preset again to carry on.')
+  eq(#photos[500]._presetCalls, 1, 'first block kept')
+  eq(#photos[501]._presetCalls, 0, 'rest not applied')
   check(inOut('preset.json'), 'the file stays')
 end)
 
 test('Lightroom busy: a block that never ran is not counted', function()
-  local catalog, photos = presetScenario(120)
+  local catalog, photos = presetScenario(1200)
   catalog._abortWriteOnCall = 2
   runMenu('MenuApplyPreset.lua', 'Apply a preset, busy')
-  contains('Lightroom got busy with something else. 50 photos were changed and 70 photos were left as they were. Wait for it to finish, then press Apply a preset again.')
-  eq(#photos[51]._presetCalls, 0, 'second block not applied')
+  contains('Lightroom got busy with something else. 500 photos were changed and 700 photos were left as they were. Wait for it to finish, then press Apply a preset again.')
+  eq(#photos[501]._presetCalls, 0, 'second block not applied')
   check(inOut('preset.json'), 'the file stays')
 end)
 
@@ -3192,14 +3260,31 @@ test('a block that ran and was ended by Lightroom is undone, then tried photo by
   photos[2]._failPreset = true
   modalAnswers = { 'other' }
   runMenu('MenuApplyPreset.lua', 'Apply a preset, one refused')
-  eq(catalog._writeCalls, 4, 'one block, then three single photos')
+  eq(catalog._writeCalls, 5, 'the block, then halves until the refused photo is alone')
   eq(#photos[1]._presetCalls, 1, 'first applied')
   eq(#photos[2]._presetCalls, 0, 'refused photo unchanged')
   eq(#photos[3]._presetCalls, 1, 'third applied')
-  contains('Done. 2 photos got the preset "Track Warm".')
+  contains('Done. 2 photos got the preset "Track Warm". To undo, press Ctrl+Z (Cmd+Z on a Mac) 2 times.')
   contains('Lightroom did not accept 1 photo, so it was left as it was.')
   detailsContain('applyDevelopPreset failed', 'cause behind Details')
   check(inOut('preset.json'), 'the file stays')
+end)
+
+test('a preset on 1,200 photos is three blocks and says to undo three times', function()
+  local catalog, photos = presetScenario(1200)
+  runMenu('MenuApplyPreset.lua', 'Apply a preset, 1,200 photos')
+  eq(catalog._writeCalls, 3, 'blocks of 500, 500 and 200')
+  contains('Done. 1200 photos got the preset "Track Warm". To undo, press Ctrl+Z (Cmd+Z on a Mac) 3 times.')
+end)
+
+test('one refused photo among 500 in a preset costs a few blocks', function()
+  local catalog, photos = presetScenario(500)
+  photos[123]._failPreset = true
+  runMenu('MenuApplyPreset.lua', 'Apply a preset, one refused of 500')
+  check(catalog._writeCalls <= 20, 'blocks used: ' .. catalog._writeCalls)
+  eq(#photos[123]._presetCalls, 0, 'refused photo left alone')
+  eq(#photos[124]._presetCalls, 1, 'neighbour done')
+  contains('Done. 499 photos got the preset')
 end)
 
 test('presets that are too new, or results sent as a preset, are never applied', function()

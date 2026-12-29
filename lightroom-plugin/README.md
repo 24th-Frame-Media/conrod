@@ -42,7 +42,7 @@ Ticks: Stars, Flags, Colours, Keywords, Collection. They are remembered.
 **Replace what I set by hand** is off every time the window opens: with it off,
 stars, flags and colours you set yourself stay as they are. "Rejected" is only a
 flag in Lightroom; no photo is deleted. Nothing is written until you press
-**Apply**, and each batch of 50 photos is one step in Lightroom's history.
+**Apply**, and each write block (up to 500 photos) is one step in Lightroom's history, so Ctrl+Z (Cmd+Z) once undoes one block. The message after a change says how many times to press it.
 
 Nothing outside the folder in view is changed. Develop settings are never
 touched, except by **Apply a preset**.
@@ -122,7 +122,7 @@ folder in view by `album.root` (equal, above or below) or by their photo paths.
 - A plain `pcall` inside a write block breaks creating keywords and
   collections; everything uses `LrTasks.pcall`.
 - A write block that never ran (Lightroom busy) changes nothing and is never
-  counted. One press is one write block per 50 photos.
+  counted. Up to 500 photos go into one write block, which is one step of Edit > Undo. A block Lightroom refuses is split in halves until the refused photo is alone.
 - `getTargetPhotos()` returns the whole filmstrip when nothing is selected, so
   the selection is counted only when `getTargetPhoto()` is not nil.
 - Presets are found by exact name and group (no group means "User Presets");
@@ -156,4 +156,4 @@ To run the JSON tests inside Lightroom, temporarily add
   preset Lightroom returns, only to the photos Conrod listed, and photos that
   already have edits are skipped unless Conrod says to include them. A preset
   file never writes stars, flags, colours, keywords or a collection.
-- Write blocks hold the catalog for 50 photos at a time.
+- Write blocks hold the catalog for up to 500 photos at a time.

@@ -20,7 +20,7 @@ local Util = use 'Util'
 
 local Write = {}
 
-Write.BATCH = 50
+Write.BATCH = 500
 Write.TIMEOUT = 60
 -- How many write blocks Lightroom has kept since the last reset; the runner
 -- uses it to say whether anything changed when something unexpected happens.
@@ -84,51 +84,64 @@ function Write.valueProblem(rating, pick, label)
   return nil
 end
 
--- Applies items in batches of Write.BATCH. block(items) runs one write block
--- and returns its status and cause. Returns
+-- Applies items in blocks of up to Write.BATCH. block(items) runs one write
+-- block and returns its status and cause. A block Lightroom refuses is undone
+-- as a whole, so it is split in halves until the refused photo is alone: few
+-- blocks are used, the photos Lightroom accepts are kept, the refused one is
+-- counted as failed. Each block that is kept is one step of Edit > Undo.
+-- Returns
 --   { applied = { items }, failed = { { item, cause } }, retried = bool,
+--     blocks = number of blocks Lightroom kept,
 --     stopped = nil | 'cancelled' | 'busy', cause = text }
 -- Items after a stop are neither applied nor failed: they were not tried.
+-- Cancel is looked at before every block.
 function Write.run(items, block, progress, onRefused)
-  local result = { applied = {}, failed = {}, retried = false }
+  local result = { applied = {}, failed = {}, retried = false, blocks = 0 }
   local total = #items
-  local index = 1
-  while index <= total do
+
+  local function slice(list, first, last)
+    local part = {}
+    for position = first, last do
+      part[#part + 1] = list[position]
+    end
+    return part
+  end
+
+  -- Returns false when the run has to stop.
+  local function settle(chunk)
     if progress and progress:isCanceled() then
       result.stopped = 'cancelled'
-      return result
-    end
-    local last = math.min(index + Write.BATCH - 1, total)
-    local chunk = {}
-    for position = index, last do
-      chunk[#chunk + 1] = items[position]
+      return false
     end
     local status, cause = block(chunk)
     if status == 'executed' then
+      result.blocks = result.blocks + 1
       for _, item in ipairs(chunk) do
         result.applied[#result.applied + 1] = item
       end
+      return true
     elseif status == 'busy' then
       result.stopped = 'busy'
       result.cause = cause
+      return false
+    end
+    result.retried = true
+    if onRefused then
+      onRefused()
+    end
+    if #chunk == 1 then
+      result.failed[#result.failed + 1] = { item = chunk[1], cause = cause }
+      return true
+    end
+    local middle = math.floor(#chunk / 2)
+    return settle(slice(chunk, 1, middle)) and settle(slice(chunk, middle + 1, #chunk))
+  end
+
+  local index = 1
+  while index <= total do
+    local last = math.min(index + Write.BATCH - 1, total)
+    if not settle(slice(items, index, last)) then
       return result
-    else
-      result.retried = true
-      if onRefused then
-        onRefused()
-      end
-      for _, item in ipairs(chunk) do
-        local single, singleCause = block({ item })
-        if single == 'executed' then
-          result.applied[#result.applied + 1] = item
-        elseif single == 'busy' then
-          result.stopped = 'busy'
-          result.cause = singleCause
-          return result
-        else
-          result.failed[#result.failed + 1] = { item = item, cause = singleCause }
-        end
-      end
     end
     if progress then
       progress:setPortionComplete(last, total)
