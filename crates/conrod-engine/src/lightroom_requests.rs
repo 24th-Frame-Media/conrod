@@ -1645,8 +1645,16 @@ mod tests {
             .iter()
             .map(|frame| frame["path"].as_str().unwrap().to_string())
             .collect();
+        // By file, not by text: a temporary folder given by its short name is
+        // stored under its long one.
+        let files: Vec<_> = sent
+            .iter()
+            .filter_map(|path| dunce::canonicalize(path).ok())
+            .collect();
         assert!(
-            paths.iter().all(|path| sent.contains(path)),
+            paths
+                .iter()
+                .all(|path| files.contains(&dunce::canonicalize(path).unwrap())),
             "nothing unsent was imported: {paths:?}"
         );
         // The keep list counts for THAT request only: a plain import of the

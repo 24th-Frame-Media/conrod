@@ -1041,7 +1041,13 @@ mod subst {
     struct Drive(char);
 
     impl Drive {
+        /// One at a time: two `subst` at once can both take the same letter,
+        /// and then the later folder answers for both. The folder goes by its
+        /// long name (the temporary folder may be given by its short one).
         fn of(folder: &Path) -> Drive {
+            static TAKING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+            let _one = crate::lock(&TAKING);
+            let folder = dunce::canonicalize(folder).unwrap();
             for letter in ('D'..='Z').rev() {
                 let name = format!("{letter}:");
                 if Path::new(&format!(r"{name}\")).exists() {
@@ -1049,7 +1055,7 @@ mod subst {
                 }
                 let made = Command::new("subst")
                     .arg(&name)
-                    .arg(folder)
+                    .arg(&folder)
                     .status()
                     .is_ok_and(|status| status.success());
                 if made {
@@ -1122,7 +1128,12 @@ mod subst {
         );
         // the same folder asked for in another way is the same album
         let again = scan(&lib, &root.to_lowercase(), &[]);
-        assert_eq!((&again["jobId"], &again["added"]), (&json!(job), &json!(0)));
+        assert_eq!(
+            (&again["jobId"], &again["added"]),
+            (&json!(job), &json!(0)),
+            "{:?}",
+            paths(&lib, job)
+        );
         assert_eq!(albums(&lib), 1);
     }
 
