@@ -22,8 +22,8 @@ export struct PendingPackageView {
 export global LightroomImportState {
     in-out property <string> lede: "";
 
-    /// "Waiting in the bridge": the section's name.
-    in-out property <string> bridge-title: @tr("Waiting in the bridge");
+    /// "Sent from Lightroom": the section's name.
+    in-out property <string> bridge-title: @tr("Sent from Lightroom");
     /// The packages are being read.
     in-out property <bool> packages-loading: false;
     /// No packages: the sentence that says so and where to send them from.
@@ -31,17 +31,12 @@ export global LightroomImportState {
     in-out property <[PendingPackageView]> packages: [];
     /// With packages: what Conrod does with each one.
     in-out property <string> pending-note: "";
-    /// The note in three pieces, the middle (<b>done</b>) bold: Slint Text
-    /// has no inline styles, so the sheet lays the pieces in a flex row.
-    in-out property <string> pending-pre: "";
-    in-out property <string> pending-bold: "";
-    in-out property <string> pending-post: "";
-    /// The empty bridge's sentence in three pieces, the menu path bold
+    /// The empty sentence in three pieces, the menu path bold
     /// (`LightroomImport.tsx:99`).
     in-out property <string> empty-pre: "";
     in-out property <string> empty-bold: "";
     in-out property <string> empty-post: "";
-    /// The bridge could not be read; the engine's words.
+    /// What Lightroom sent could not be read.
     in-out property <string> pending-error: "";
 
     /// The catalog block.
@@ -130,12 +125,12 @@ export component LightroomImportSheet inherits Rectangle {
             height: self.preferred-height;
         }
 
-        // ── Waiting in the bridge ─────────────────────────────────────
+        // ── Sent from Lightroom ───────────────────────────────────────
         FieldBlock {
             label: LightroomImportState.bridge-title;
             if LightroomImportState.packages-loading: Text {
                 accessible-role: none;
-                text: @tr("Looking for packages…");
+                text: @tr("Looking for what Lightroom sent…");
                 color: Theme.text-muted;
                 font-size: Theme.font-xs;
             }
@@ -200,28 +195,13 @@ export component LightroomImportSheet inherits Rectangle {
                     }
                 }
             }
-            if !LightroomImportState.packages-loading && LightroomImportState.pending-note != "": FlexboxLayout {
-                spacing: Theme.space-1;
-                flex-wrap: wrap;
-                Text {
-                    accessible-role: none;
-                    text: LightroomImportState.pending-pre;
-                    color: Theme.text-muted;
-                    font-size: Theme.font-xs;
-                }
-                Text {
-                    accessible-role: none;
-                    text: LightroomImportState.pending-bold;
-                    color: Theme.text-muted;
-                    font-size: Theme.font-xs;
-                    font-weight: Theme.weight-semibold;
-                }
-                Text {
-                    accessible-role: none;
-                    text: LightroomImportState.pending-post;
-                    color: Theme.text-muted;
-                    font-size: Theme.font-xs;
-                }
+            if !LightroomImportState.packages-loading && LightroomImportState.pending-note != "": Text {
+                accessible-role: none;
+                text: LightroomImportState.pending-note;
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                wrap: word-wrap;
+                height: self.preferred-height;
             }
             if LightroomImportState.pending-error != "": Text {
                 accessible-role: none;

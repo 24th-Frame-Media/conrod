@@ -836,7 +836,7 @@ impl PresetsCtl {
         state.set_empty_line(
             if !self.loading.get() && self.load_error.borrow().is_empty() && presets.is_empty() {
                 t(
-                    "No presets yet. Use Import files or Import a folder to add the ones you have.",
+                    "No presets yet. Use “Import files…” or “Import a folder…” to add the ones you have.",
                     None,
                     None,
                 )
@@ -2829,7 +2829,11 @@ mod tests {
         // The names of programs appear only where the brief allows them.
         for text in &texts {
             if text.contains("Greycard") {
-                assert_eq!(text, "Open in Greycard");
+                assert!(
+                    text == "Open in Greycard"
+                        || text == "For Lightroom Classic, Greycard and darktable.",
+                    "{text:?}"
+                );
             }
         }
     }

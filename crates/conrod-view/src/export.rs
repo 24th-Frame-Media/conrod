@@ -358,7 +358,7 @@ pub fn readers(programs: &Programs, follows: bool, bridge: bool) -> Vec<(String,
     if programs.lightroom.used() {
         let line = if bridge && programs.lightroom.plugin {
             t(
-                "Choose Library → Plug-in Extras → Apply verdicts from Conrod there.",
+                "In Lightroom, choose Library > Plug-in Extras > Get results from Conrod.",
                 None,
                 None,
             )
@@ -543,6 +543,6 @@ mod tests {
         programs.lightroom.plugin = true;
         assert!(readers(&programs, true, true)[1]
             .1
-            .contains("Apply verdicts from Conrod"));
+            .contains("Get results from Conrod"));
     }
 }

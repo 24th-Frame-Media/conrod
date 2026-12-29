@@ -107,7 +107,7 @@ pub fn age_label(seconds: Option<f64>) -> Option<String> {
     ))
 }
 
-/// One package waiting in the bridge.
+/// What Lightroom sent and Conrod has not read yet.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct PendingPackage {
     pub name: String,
@@ -136,7 +136,7 @@ fn number_field(item: &Value, keys: &[&str]) -> Option<f64> {
     })
 }
 
-/// One row per waiting package. Accepts an array or `{ packages: [...] }` and
+/// One row per thing waiting. Accepts an array or `{ packages: [...] }` and
 /// the field names both a cool and a hurried writer could pick.
 pub fn pending_packages(payload: Option<&Value>) -> Vec<PendingPackage> {
     let list = match payload {
@@ -151,7 +151,7 @@ pub fn pending_packages(payload: Option<&Value>) -> Vec<PendingPackage> {
         .filter(|item| item.is_object())
         .map(|item| PendingPackage {
             name: string_field(item, &["name", "package", "file"])
-                .unwrap_or_else(|| "package".to_string()),
+                .unwrap_or_else(|| "Stars and flags".to_string()),
             album: string_field(item, &["album", "label"]),
             photos: number_field(item, &["photos", "count"]),
             age: number_field(item, &["age_s", "age_seconds", "age"]),
@@ -159,12 +159,11 @@ pub fn pending_packages(payload: Option<&Value>) -> Vec<PendingPackage> {
         .collect()
 }
 
-/// "Bathurst 1000 · 64 photos · 7 min ago"; the album and age drop out when unknown.
+/// The detail line under a row's title: "64 photos · 7 min ago". The title
+/// is the album name, or "Stars and flags" when there is none; it is not
+/// repeated here.
 pub fn package_line(package: &PendingPackage) -> String {
     let mut parts: Vec<String> = Vec::new();
-    if let Some(album) = text(package.album.as_deref()) {
-        parts.push(album);
-    }
     if num(package.photos).is_some() {
         parts.push(photos(package.photos));
     }
@@ -174,18 +173,21 @@ pub fn package_line(package: &PendingPackage) -> String {
     parts.join(" · ")
 }
 
-/// "2 packages waiting" / "1 package waiting" / "No packages waiting".
+/// "Nothing from Lightroom yet." / "Sent once from Lightroom." /
+/// "Sent 2 times from Lightroom."
 pub fn pending_line(list: &[PendingPackage]) -> String {
     let n = list.len();
     if n == 0 {
-        return t("No packages waiting", None, None);
+        return t("Nothing from Lightroom yet.", None, None);
     }
-    t(
-        "{n} {packages} waiting",
-        Some(&[
-            ("n", n.to_string()),
-            ("packages", tn("package", "packages", n as f64, None, None)),
-        ]),
+    if n == 1 {
+        return t("Sent once from Lightroom.", None, None);
+    }
+    tn(
+        "Sent once from Lightroom.",
+        "Sent {n} times from Lightroom.",
+        n as f64,
+        Some(&[("n", n.to_string())]),
         None,
     )
 }
@@ -277,13 +279,13 @@ fn mask_keyed(line: &str) -> String {
     out
 }
 
-/// An error line safe for the screen. The bridge commands carry no credentials,
-/// but an engine error can echo whatever it was given, so a key never reaches
-/// the UI.
+/// An error line safe for the screen. The Lightroom commands carry no
+/// credentials, but an engine error can echo whatever it was given, so a key
+/// never reaches the UI.
 pub fn lightroom_error(message: &str) -> String {
     let line = message.trim();
     let line = if line.is_empty() {
-        "The Lightroom bridge could not be read."
+        "Conrod could not read what Lightroom sent."
     } else {
         line
     };
@@ -403,7 +405,7 @@ mod tests {
         assert_eq!(
             pending_packages(Some(&json!([{}]))),
             [PendingPackage {
-                name: "package".into(),
+                name: "Stars and flags".into(),
                 album: None,
                 photos: None,
                 age: None,
@@ -420,7 +422,7 @@ mod tests {
                 photos: Some(64.0),
                 age: Some(420.0),
             }),
-            "Bathurst 1000 · 64 photos · 7 min ago"
+            "64 photos · 7 min ago"
         );
         assert_eq!(
             package_line(&PendingPackage {
@@ -432,14 +434,14 @@ mod tests {
             "1 photo"
         );
         assert_eq!(package_line(&PendingPackage::default()), "");
-        assert_eq!(pending_line(&[]), "No packages waiting");
+        assert_eq!(pending_line(&[]), "Nothing from Lightroom yet.");
         assert_eq!(
             pending_line(&[PendingPackage::default()]),
-            "1 package waiting"
+            "Sent once from Lightroom."
         );
         assert_eq!(
             pending_line(&[PendingPackage::default(), PendingPackage::default()]),
-            "2 packages waiting"
+            "Sent 2 times from Lightroom."
         );
     }
 
@@ -455,11 +457,11 @@ mod tests {
         );
         assert_eq!(
             lightroom_error(""),
-            "The Lightroom bridge could not be read."
+            "Conrod could not read what Lightroom sent."
         );
         assert_eq!(
-            lightroom_error("package.json.tmp is not readable"),
-            "package.json.tmp is not readable"
+            lightroom_error("sent.json.tmp is not readable"),
+            "sent.json.tmp is not readable"
         );
     }
 }
