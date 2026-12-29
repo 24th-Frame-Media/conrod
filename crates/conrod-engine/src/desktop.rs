@@ -1280,6 +1280,7 @@ impl Desktop {
             auto_apply: None,
             read_only: None,
             leave_out: Vec::new(),
+            lightroom_origin: None,
         })
         .map(|_| ())
     }

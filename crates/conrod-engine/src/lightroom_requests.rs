@@ -779,7 +779,8 @@ fn open_reply(d: &Desktop, path: &str) -> Value {
         images.iter().find_map(|image| {
             let image_path = image["path"].as_str().unwrap_or_default();
             (normalize_path(image_path) == key)
-                .then(|| (image["job_id"].as_i64()?, image["id"].as_i64()?))
+                .then(|| (image["job_id"].as_i64(), image["id"].as_i64()))
+                .and_then(|(job, id)| Some((job?, id?)))
         })
     });
     if let Some((job, image)) = found {
