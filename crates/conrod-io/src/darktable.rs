@@ -37,6 +37,11 @@
 //! tag writes the words out). Writing the sidecar therefore never changes
 //! what darktable shows for a photo it already holds, and wording that
 //! says a style was applied must say it is waiting in the sidecar.
+//! For the same reason marks are carried only into a sidecar darktable has
+//! not taken over yet ([`carry_marks`]): once darktable has written the
+//! sidecar (its timestamps and hashes are the sign), Conrod leaves it
+//! byte for byte alone, and the photographer is told to select the photo
+//! in darktable and choose "load sidecar file..." there.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
@@ -1550,21 +1555,41 @@ fn fresh_sidecar(style: &Style, carry: &Carry) -> String {
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 fn temp_beside(path: &Path) -> PathBuf {
+    beside_named(path, "conrod-tmp")
+}
+
+/// The name a replaced file is moved aside to, beside itself.
+fn aside_beside(path: &Path) -> PathBuf {
+    beside_named(path, "conrod-bak")
+}
+
+fn beside_named(path: &Path, kind: &str) -> PathBuf {
     let at = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
     let mut name = path
         .file_name()
         .map(|name| name.to_os_string())
         .unwrap_or_default();
-    name.push(format!(".conrod-tmp-{}-{at}", std::process::id()));
+    name.push(format!(".{kind}-{}-{at}", std::process::id()));
     path.with_file_name(name)
 }
 
 /// Put `bytes` in the place of `path` in one step — a temp file in the same
 /// folder, then a rename — so nobody ever finds half a file and a failure
-/// leaves the original intact. The original's permissions go with it.
+/// leaves the original intact. The original's permissions go with it. A
+/// filesystem that will not rename onto an existing file (some network
+/// drives) gets the old file moved aside first and put back if the new one
+/// cannot follow.
 fn swap_in(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    swap_in_impl(path, bytes, &|from, to| std::fs::rename(from, to))
+}
+
+fn swap_in_impl(
+    path: &Path,
+    bytes: &[u8],
+    rename: &dyn Fn(&Path, &Path) -> io::Result<()>,
+) -> Result<(), String> {
     let temporary = temp_beside(path);
-    let put = || -> io::Result<()> {
+    let written = (|| -> io::Result<()> {
         let mut file = std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -1575,13 +1600,40 @@ fn swap_in(path: &Path, bytes: &[u8]) -> Result<(), String> {
         if let Ok(meta) = std::fs::metadata(path) {
             let _ = std::fs::set_permissions(&temporary, meta.permissions());
         }
-        std::fs::rename(&temporary, path)
+        Ok(())
+    })();
+    if let Err(e) = written {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(format!("{} cannot be written: {e}", path.display()));
+    }
+    let cleanup = |result: io::Result<()>| -> Result<(), String> {
+        let _ = std::fs::remove_file(&temporary);
+        result.map_err(|e| format!("{} cannot be written: {e}", path.display()))
     };
-    put()
-        .inspect_err(|_| {
-            let _ = std::fs::remove_file(&temporary);
-        })
-        .map_err(|e| format!("{} cannot be written: {e}", path.display()))
+    match rename(&temporary, path) {
+        Ok(()) => Ok(()),
+        Err(first) => {
+            if !path.exists() {
+                let _ = std::fs::remove_file(&temporary);
+                return Err(format!("{} cannot be written: {first}", path.display()));
+            }
+            let aside = aside_beside(path);
+            if let Err(e) = rename(path, &aside) {
+                let _ = std::fs::remove_file(&temporary);
+                return Err(format!("{} cannot be written: {e}", path.display()));
+            }
+            match rename(&temporary, path) {
+                Ok(()) => {
+                    let _ = std::fs::remove_file(&aside);
+                    Ok(())
+                }
+                Err(e) => {
+                    let _ = rename(&aside, path);
+                    cleanup(Err(e))
+                }
+            }
+        }
+    }
 }
 
 /// Apply `style` to `image` by writing darktable's sidecar beside it.
@@ -1628,29 +1680,63 @@ pub fn apply_style(image: &Path, style: &Style) -> Result<Applied, String> {
 
 /// Write `bytes` as a new file at `path`, in one step that never overwrites:
 /// a temp file in the same folder is written, synced and closed, then hard
-/// linked into place. `Ok(true)` when the file was made; `Ok(false)` when
-/// one appeared meanwhile and stands untouched. A failure leaves nothing
-/// behind — least of all a half-written file at `path`, which removing an
-/// open file (as a direct create-and-clean-up would) cannot guarantee on
-/// Windows.
+/// linked into place — or, on a filesystem without hard links (exFAT
+/// cards, many network drives), created in place with `create_new` and
+/// removed closed-first if that write fails. `Ok(true)` when the file was
+/// made; `Ok(false)` when one appeared meanwhile and stands untouched. A
+/// failure leaves nothing behind — least of all a half-written file at
+/// `path`, which removing an open file (as a direct create-and-clean-up
+/// would) cannot guarantee on Windows.
 fn put_new(path: &Path, bytes: &[u8]) -> Result<bool, String> {
+    put_new_impl(path, bytes, &|from, to| std::fs::hard_link(from, to))
+}
+
+fn put_new_impl(
+    path: &Path,
+    bytes: &[u8],
+    link: &dyn Fn(&Path, &Path) -> io::Result<()>,
+) -> Result<bool, String> {
     let temporary = temp_beside(path);
-    let put = || -> io::Result<bool> {
+    let written = (|| -> io::Result<()> {
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        Ok(())
+    })();
+    if let Err(e) = written {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(format!("{} cannot be written: {e}", path.display()));
+    }
+    let made = match link(&temporary, path) {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(false),
+        // No hard links on this filesystem (exFAT cards, many network
+        // drives): create the file itself instead, still never
+        // overwriting, and on failure close it first and only then
+        // remove what was just made.
+        Err(_) => match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)
         {
-            let mut file = std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&temporary)?;
-            file.write_all(bytes)?;
-            file.sync_all()?;
-        }
-        match std::fs::hard_link(&temporary, path) {
-            Ok(()) => Ok(true),
+            Ok(mut file) => {
+                let put = file.write_all(bytes).and_then(|()| file.sync_all());
+                drop(file);
+                match put {
+                    Ok(()) => Ok(true),
+                    Err(e) => {
+                        let _ = std::fs::remove_file(path);
+                        Err(e)
+                    }
+                }
+            }
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(false),
             Err(e) => Err(e),
-        }
+        },
     };
-    let made = put();
     let _ = std::fs::remove_file(&temporary);
     made.map_err(|e| format!("{} cannot be written: {e}", path.display()))
 }
@@ -1658,8 +1744,7 @@ fn put_new(path: &Path, bytes: &[u8]) -> Result<bool, String> {
 /// A photo's marks as [`carry_marks`] carries them: the rating, the colour
 /// label as its word, and the keywords with their hierarchical paths.
 /// `None` rating or label is no value.
-#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Marks {
     pub rating: Option<String>,
     pub label: Option<String>,
@@ -1668,15 +1753,12 @@ pub struct Marks {
 }
 
 /// What carrying marks into a darktable sidecar came to.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Carried {
-    /// The sidecar now says these marks (the snapshot the caller keeps as
-    /// what it last carried; fields the photographer changed in darktable
-    /// keep their old snapshot, so they are never overwritten later).
-    Written(Marks),
-    /// A darktable sidecar is there, but nothing changed — its marks
-    /// already say what was to be carried, or the photographer's word in
-    /// darktable stands where Conrod's would have gone.
+    /// The sidecar now says these marks.
+    Written,
+    /// A Conrod-made sidecar is there and already says them, or the
+    /// sidecar is darktable's own and was left alone.
     Kept,
     /// No darktable sidecar of darktable's own is there to carry into.
     Absent,
@@ -1732,22 +1814,6 @@ fn marks_of(text: &str) -> Result<Marks, String> {
         keywords: packet.keywords.unwrap_or_default(),
         paths: packet.paths.unwrap_or_default(),
     })
-}
-
-/// `existing` with what Conrod carried last (`was`) taken out and `desired`
-/// put after what stands: keywords darktable or another program wrote stay.
-fn settle_words(existing: &[String], was: &[String], desired: &[String]) -> Vec<String> {
-    let mut out: Vec<String> = existing
-        .iter()
-        .filter(|word| !was.contains(word))
-        .cloned()
-        .collect();
-    for word in desired {
-        if !out.contains(word) {
-            out.push(word.clone());
-        }
-    }
-    out
 }
 
 /// The tag of the element beginning `source`, prefix and name.
@@ -1923,18 +1989,44 @@ fn carried_text(text: &str, marks: &Marks) -> Result<String, String> {
     splice(text, cuts)
 }
 
-/// Carry a photo's marks into its darktable sidecar, when it has one of
-/// darktable's own: the rating, colour label and keywords Conrod wrote to
-/// `IMG_1.xmp`, stated the way darktable writes them, so that darktable
-/// still sees them now that its sidecar — not `IMG_1.xmp` — is the file it
-/// reads (see the module docs). Nothing else in the sidecar changes.
+/// Whether darktable itself has written this sidecar: it writes the
+/// timestamps and history hashes (`_set_xmp_timestamps` and the hash
+/// writing in `_exif_xmp_read_data`, `exif.cc`), and Conrod never does —
+/// a sidecar Conrod made, even with a style appended since, has neither.
+/// Anything else that is not plainly Conrod's (an older schema version)
+/// counts as darktable's too: doubt leaves the file alone.
+fn darktable_owned(doc: &Document) -> bool {
+    match darktable_attr(doc, "xmp_version").as_deref() {
+        Some("5") => {}
+        _ => return true,
+    }
+    [
+        "import_timestamp",
+        "change_timestamp",
+        "export_timestamp",
+        "print_timestamp",
+        "history_basic_hash",
+        "history_auto_hash",
+        "history_current_hash",
+    ]
+    .iter()
+    .any(|name| darktable_attr(doc, name).is_some())
+}
+
+/// Carry a photo's marks into its darktable sidecar, when the sidecar is
+/// Conrod's own and darktable has not written it since: the sidecar then
+/// simply says what `IMG_1.xmp` (or the JPEG) says — rating, colour label,
+/// keywords and paths exactly as given, stated the way darktable writes
+/// them. Nothing else in the sidecar changes.
 ///
-/// `was` is what the caller last carried (its snapshot, in `Written` for
-/// the metadata writer): a field still saying what was carried takes the
-/// new value, a field the photographer changed in darktable since stands,
-/// and keywords Conrod did not write stay where they are. The returned
-/// snapshot is what the caller keeps as `was` next time.
-pub fn carry_marks(image: &Path, marks: &Marks, was: Option<&Marks>) -> Result<Carried, String> {
+/// A sidecar darktable itself wrote is left byte for byte alone: once
+/// darktable has the photo in its library it keeps its library version
+/// until the photographer loads the sidecar there ("load sidecar file...",
+/// see the module docs), so marks carried into its file would not be seen
+/// and must not be written as if they would. A style appended onto a
+/// sidecar darktable had written counts as darktable's: the timestamps
+/// stay.
+pub fn carry_marks(image: &Path, marks: &Marks) -> Result<Carried, String> {
     let sidecar = sidecar_for(image);
     match std::fs::symlink_metadata(&sidecar) {
         Ok(meta) if meta.file_type().is_symlink() => {
@@ -1960,6 +2052,9 @@ pub fn carry_marks(image: &Path, marks: &Marks, was: Option<&Marks>) -> Result<C
     if !is_darktable {
         return Ok(Carried::Absent);
     }
+    if darktable_owned(&doc) {
+        return Ok(Carried::Kept);
+    }
     let current = marks_of(&text)?;
     let desired = Marks {
         rating: match &marks.rating {
@@ -1984,33 +2079,15 @@ pub fn carry_marks(image: &Path, marks: &Marks, was: Option<&Marks>) -> Result<C
         keywords: marks.keywords.clone(),
         paths: marks.paths.clone(),
     };
-    let was_marks = was.cloned().unwrap_or_default();
-    let mut result = current.clone();
-    let mut snapshot = was_marks.clone();
-    if current.rating == was_marks.rating {
-        snapshot.rating = desired.rating.clone();
-        result.rating = desired.rating.clone();
-    }
-    if current.label == was_marks.label {
-        snapshot.label = desired.label.clone();
-        result.label = desired.label.clone();
-    }
-    result.keywords = settle_words(&current.keywords, &was_marks.keywords, &desired.keywords);
-    snapshot.keywords = desired.keywords.clone();
-    result.paths = settle_words(&current.paths, &was_marks.paths, &desired.paths);
-    snapshot.paths = desired.paths.clone();
-
-    if result == current && snapshot == was_marks {
+    if current == desired {
         return Ok(Carried::Kept);
     }
-    if result != current {
-        let out = carried_text(&text, &result)?;
-        if marks_of(&out)? != result {
-            return Err("The sidecar would not say what it should".to_string());
-        }
-        swap_in(&sidecar, &encoding.encode(&out))?;
+    let out = carried_text(&text, &desired)?;
+    if marks_of(&out)? != desired {
+        return Err("The sidecar would not say what it should".to_string());
     }
-    Ok(Carried::Written(snapshot))
+    swap_in(&sidecar, &encoding.encode(&out))?;
+    Ok(Carried::Written)
 }
 
 fn apply_to_existing(style: &Style, sidecar: &Path) -> Result<Applied, String> {
@@ -2959,10 +3036,10 @@ mod tests {
     }
 
     #[test]
-    fn carry_marks_only_touches_a_darktable_sidecar() {
+    fn carry_marks_only_touches_our_own_darktable_sidecar() {
         let shot = Shot::new("carry-absent");
         assert_eq!(
-            carry_marks(&shot.image, &marks(Some("4"), None, &[]), None),
+            carry_marks(&shot.image, &marks(Some("4"), None, &[])),
             Ok(Carried::Absent)
         );
         assert!(!shot.sidecar().exists());
@@ -2971,21 +3048,31 @@ mod tests {
         let foreign = "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"/>";
         shot.put_sidecar(foreign);
         assert_eq!(
-            carry_marks(&shot.image, &marks(Some("4"), None, &[]), None),
+            carry_marks(&shot.image, &marks(Some("4"), None, &[])),
             Ok(Carried::Absent)
         );
         assert_eq!(shot.sidecar_text(), foreign);
+        // Ours, but darktable has written it since (timestamps and hashes
+        // that only darktable writes): left byte for byte alone.
+        let owned = marks_sidecar(Some("1"), None, &["cr3"]).replace(
+            "darktable:history_end=\"1\"",
+            "darktable:history_end=\"1\" darktable:import_timestamp=\"63934127913640498\" \
+             darktable:change_timestamp=\"-1\" darktable:history_current_hash=\"aabb\"",
+        );
+        shot.put_sidecar(&owned);
+        assert_eq!(
+            carry_marks(&shot.image, &marks(Some("5"), Some("Blue"), &["Ford"])),
+            Ok(Carried::Kept)
+        );
+        assert_eq!(shot.sidecar_text(), owned);
     }
 
     #[test]
-    fn carry_marks_writes_then_recognises_its_own() {
+    fn carry_marks_says_exactly_what_the_photo_says() {
         let shot = Shot::new("carry-write");
         shot.put_sidecar(&marks_sidecar(None, None, &[]));
         let want = marks(Some("4"), Some("Green"), &["Ford"]);
-        assert_eq!(
-            carry_marks(&shot.image, &want, None),
-            Ok(Carried::Written(want.clone()))
-        );
+        assert_eq!(carry_marks(&shot.image, &want), Ok(Carried::Written));
         let text = shot.sidecar_text();
         assert!(text.contains("xmp:Rating=\"4\""), "{text}");
         assert!(text.contains("<rdf:li>2</rdf:li>"), "Green is 2: {text}");
@@ -2994,74 +3081,22 @@ mod tests {
             text.contains("darktable:operation=\"exposure\""),
             "history stands: {text}"
         );
-        // The same again, told what was carried last time: nothing to do.
-        assert_eq!(
-            carry_marks(&shot.image, &want, Some(&want)),
-            Ok(Carried::Kept)
-        );
-        // Conrod's stars move on, and the sidecar follows its own.
-        let moved = marks(Some("5"), Some("Green"), &["Ford"]);
-        assert_eq!(
-            carry_marks(&shot.image, &moved, Some(&want)),
-            Ok(Carried::Written(moved.clone()))
-        );
-        assert!(shot.sidecar_text().contains("xmp:Rating=\"5\""));
-        // And back off again: a cleared rating is removed, not emptied.
-        let cleared = marks(None, Some("Green"), &["Ford"]);
-        assert_eq!(
-            carry_marks(&shot.image, &cleared, Some(&moved)),
-            Ok(Carried::Written(cleared.clone()))
-        );
-        assert!(
-            !shot.sidecar_text().contains("xmp:Rating"),
-            "{}",
-            shot.sidecar_text()
-        );
-    }
-
-    #[test]
-    fn carry_marks_keeps_the_photographers_word_in_darktable() {
-        let shot = Shot::new("carry-keep");
-        // Three stars in darktable, set by hand there after Conrod carried
-        // its four: Conrod's five do not overwrite them, but its new
-        // keyword still lands.
-        shot.put_sidecar(&marks_sidecar(Some("3"), None, &["Ford"]));
-        let was = marks(Some("4"), None, &["Ford"]);
-        let want = marks(Some("5"), None, &["Ford", "Bathurst"]);
-        let snapshot = marks(Some("4"), None, &["Ford", "Bathurst"]);
-        assert_eq!(
-            carry_marks(&shot.image, &want, Some(&was)),
-            Ok(Carried::Written(snapshot))
-        );
+        // Again: already saying it.
+        assert_eq!(carry_marks(&shot.image, &want), Ok(Carried::Kept));
+        // Stars move on (the usual order: Conrod first, style applied in
+        // between, then re-rated): the sidecar follows exactly.
+        let moved = marks(Some("5"), Some("Green"), &["Ford", "Bathurst"]);
+        assert_eq!(carry_marks(&shot.image, &moved), Ok(Carried::Written));
         let text = shot.sidecar_text();
-        assert!(text.contains("xmp:Rating=\"3\""), "{text}");
+        assert!(text.contains("xmp:Rating=\"5\""), "{text}");
         assert!(text.contains("<rdf:li>Bathurst</rdf:li>"), "{text}");
-        // Never carried before, and darktable already has a rating: it
-        // stands, and nothing is written.
-        let shot = Shot::new("carry-keep-first");
-        shot.put_sidecar(&marks_sidecar(Some("3"), None, &[]));
-        assert_eq!(
-            carry_marks(&shot.image, &marks(Some("5"), None, &[]), None),
-            Ok(Carried::Kept)
-        );
-        assert!(shot.sidecar_text().contains("xmp:Rating=\"3\""));
-    }
-
-    #[test]
-    fn carry_marks_keeps_keywords_conrod_did_not_write() {
-        let shot = Shot::new("carry-keywords");
-        shot.put_sidecar(&marks_sidecar(None, None, &["foreign", "old"]));
-        let was = marks(None, None, &["old"]);
-        let want = marks(None, None, &["new"]);
-        assert_eq!(
-            carry_marks(&shot.image, &want, Some(&was)),
-            Ok(Carried::Written(want.clone()))
-        );
-        let packet = crate::xmp::read(&shot.sidecar_text()).unwrap();
-        assert_eq!(
-            packet.keywords,
-            Some(vec!["foreign".to_string(), "new".to_string()])
-        );
+        // Cleared means removed.
+        let cleared = marks(None, None, &[]);
+        assert_eq!(carry_marks(&shot.image, &cleared), Ok(Carried::Written));
+        let text = shot.sidecar_text();
+        assert!(!text.contains("xmp:Rating"), "{text}");
+        assert!(!text.contains("colorlabels"), "{text}");
+        assert!(!text.contains("Ford"), "{text}");
     }
 
     #[test]
@@ -3069,18 +3104,12 @@ mod tests {
         let shot = Shot::new("carry-labels");
         shot.put_sidecar(&marks_sidecar(None, None, &[]));
         let word = marks(None, Some("Our Club Colour"), &[]);
-        assert_eq!(
-            carry_marks(&shot.image, &word, None),
-            Ok(Carried::Written(word.clone()))
-        );
+        assert_eq!(carry_marks(&shot.image, &word), Ok(Carried::Written));
         let text = shot.sidecar_text();
         assert!(text.contains("xmp:Label=\"Our Club Colour\""), "{text}");
         assert!(!text.contains("colorlabels"), "{text}");
         let blue = marks(None, Some("Blue"), &[]);
-        assert_eq!(
-            carry_marks(&shot.image, &blue, Some(&word)),
-            Ok(Carried::Written(blue))
-        );
+        assert_eq!(carry_marks(&shot.image, &blue), Ok(Carried::Written));
         let text = shot.sidecar_text();
         assert!(text.contains("<darktable:colorlabels>"), "{text}");
         assert!(text.contains("<rdf:li>3</rdf:li>"), "Blue is 3: {text}");
@@ -3093,7 +3122,7 @@ mod tests {
         let broken = marks_sidecar(Some("1"), None, &[]);
         let broken = format!("{broken}<oops");
         shot.put_sidecar(&broken);
-        assert!(carry_marks(&shot.image, &marks(Some("4"), None, &[]), None).is_err());
+        assert!(carry_marks(&shot.image, &marks(Some("4"), None, &[])).is_err());
         assert_eq!(shot.sidecar_text(), broken);
     }
 
@@ -3105,13 +3134,78 @@ mod tests {
         bytes.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
         fs::write(shot.sidecar(), &bytes).unwrap();
         assert_eq!(
-            carry_marks(&shot.image, &marks(Some("4"), None, &[]), None),
-            Ok(Carried::Written(marks(Some("4"), None, &[])))
+            carry_marks(&shot.image, &marks(Some("4"), None, &[])),
+            Ok(Carried::Written)
         );
         let raw = fs::read(shot.sidecar()).unwrap();
         assert_eq!(&raw[..2], &[0xFF, 0xFE]);
         let (back, _) = Encoding::decode(&raw).unwrap();
         assert!(back.contains("xmp:Rating=\"4\""), "{back}");
+    }
+
+    #[test]
+    fn put_new_falls_back_when_hard_links_are_refused() {
+        let shot = Shot::new("put-new-fallback");
+        let path = shot.folder.join("IMG_1.CR3.xmp");
+        let refuse = |_: &Path, _: &Path| -> io::Result<()> {
+            Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "no hard links here",
+            ))
+        };
+        assert_eq!(put_new_impl(&path, b"made", &refuse), Ok(true));
+        assert_eq!(fs::read(&path).unwrap(), b"made");
+        // And it still never overwrites what appeared.
+        assert_eq!(put_new_impl(&path, b"other", &refuse), Ok(false));
+        assert_eq!(fs::read(&path).unwrap(), b"made");
+        let leftovers: Vec<String> = fs::read_dir(&shot.folder)
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.contains("conrod-tmp") || name.contains("conrod-bak"))
+            .collect();
+        assert!(leftovers.is_empty(), "{leftovers:?}");
+    }
+
+    #[test]
+    fn swap_in_moves_the_old_aside_when_rename_wont_replace() {
+        use std::cell::Cell;
+        let shot = Shot::new("swap-fallback");
+        let path = shot.folder.join("IMG_1.CR3.xmp");
+        fs::write(&path, b"old").unwrap();
+        // Rename refuses twice (onto the existing file, then restore
+        // would be the third call): succeed on the aside-and-in moves.
+        let calls = Cell::new(0);
+        let rename = |from: &Path, to: &Path| -> io::Result<()> {
+            let n = calls.get() + 1;
+            calls.set(n);
+            if n == 1 {
+                Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "won't replace",
+                ))
+            } else {
+                fs::rename(from, to)
+            }
+        };
+        assert_eq!(swap_in_impl(&path, b"new", &rename), Ok(()));
+        assert_eq!(fs::read(&path).unwrap(), b"new");
+        // When putting the new file in fails, the old one is restored.
+        let refused = |from: &Path, to: &Path| -> io::Result<()> {
+            if from
+                .file_name()
+                .is_some_and(|name| name.to_string_lossy().contains("conrod-tmp"))
+            {
+                Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "won't replace",
+                ))
+            } else {
+                fs::rename(from, to)
+            }
+        };
+        assert!(swap_in_impl(&path, b"newer", &refused).is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"new");
     }
 
     #[test]
