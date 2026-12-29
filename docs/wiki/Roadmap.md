@@ -20,7 +20,7 @@ Version 2.0 beta is out as a public test version, for Windows and Linux. Version
 - [Fill a car in from the entry list without asking the reading model](https://github.com/24th-Frame-Media/conrod/issues/10) is in the 2.0 beta.
 - [Stop Conrod vanishing on Windows when memory runs low](https://github.com/24th-Frame-Media/conrod/issues/29) and [cut the memory a scan uses on Windows](https://github.com/24th-Frame-Media/conrod/issues/30): scans use fewer workers when memory is low. Windows with DirectML and Linux both level off with album size.
 - [Fix the percentage shown when a scan resumes](https://github.com/24th-Frame-Media/conrod/issues/7): a resumed scan counts the work already done.
-- [Presets for any photo program](https://github.com/24th-Frame-Media/conrod/issues/12): bring Lightroom, Greycard and darktable presets into Conrod's own library and apply one to your picks with the matching program. The album remembers the preset.
+- [Presets for Lightroom, Greycard and darktable](https://github.com/24th-Frame-Media/conrod/issues/12): bring presets from those three programs into Conrod's own library and apply one to your picks with the matching program. The album remembers the preset.
 - [Best photos of the newest session](https://github.com/24th-Frame-Media/conrod/issues/13): show each burst's pick from the latest import, then copy or open the picks without writing to the card. Photos arriving within four hours in a watched folder belong to the same session.
 - Lightroom in three presses: **Cull in Conrod**, **Start**, then **Get results**. Stars, flags, colours and keywords come back into Lightroom.
 - Composition labels are measured at the end of an import. An older album gets them when you open it in Review.

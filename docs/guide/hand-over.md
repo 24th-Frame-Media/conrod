@@ -27,7 +27,7 @@ Greycard reads the same files, so stars, picks, labels and keywords are already 
 
 ## Presets
 
-Presets are Conrod's own library, plus the presets each photo program keeps on this computer. Open **Presets…** in **Settings > External**, or in Review from the **Shoot** menu or beside a photo. Searching, bringing presets in and taking imported ones out work with no album open. Applying needs an album open.
+Presets are Conrod's own library, plus the presets Lightroom, Greycard and darktable keep on this computer. Open **Presets…** in **Settings > External**, or in Review from the **Shoot** menu or beside a photo. Searching, bringing presets in and taking imported ones out work with no album open. Applying needs an album open.
 
 **Bring presets in.** Press **Import files…** or **Import a folder…** and choose your files. Conrod takes Lightroom presets (`.xmp` and `.lrtemplate`), Greycard presets (`.gcp`) and darktable styles (`.dtstyle`), and keeps the originals in its own library. A Lightroom profile is not a preset, and Conrod does not take profiles in.
 
@@ -49,7 +49,7 @@ Conrod only shows Lightroom items where Lightroom Classic is on this computer. I
 2. Restart Lightroom Classic after installing it. There is nothing else to set up.
 3. The everyday path is three presses. In Lightroom, open the folder or collection and choose **Library > Plug-in Extras > Cull in Conrod**. In Conrod, open that album and press **Start**. Back in Lightroom, choose **Library > Plug-in Extras > Get results from Conrod**, read what will happen, then press **Apply**.
 
-The plug-in brings stars, flags, colours and keywords. Marks you set by hand by yourself stay as they are, unless you tick **Replace what I set by hand**. A rejected photo is only flagged. No photo is deleted. It works in blocks of 500 photos. Afterwards it says how many times to press **Ctrl+Z** (Cmd+Z on a Mac) to undo it all.
+The plug-in brings stars, flags, colours and keywords. Marks you set by hand stay as they are, unless you tick **Replace what I set by hand**. A rejected photo is only flagged. No photo is deleted. It works in blocks of 500 photos. Afterwards it says how many times to press **Ctrl+Z** (Cmd+Z on a Mac) to undo it all.
 
 Your RAW and JPEG files are not moved or deleted by this.
 

@@ -13,7 +13,7 @@ Get the file for the version you want from the releases page, then install it or
 
 Builds are not code-signed. When Windows asks, choose **More info**, then **Run anyway**.
 
-**Coming from beta 2 on Windows?** Beta 2 cannot update itself. Download the beta 3 setup file (`Conrod-2.0.0-beta.3-win64-setup.exe`) from the releases page and double-click it to install beta 3 once by hand. Close Conrod first and save your work. If Conrod is still open, setup asks to close it so it can go on. Your library, settings and entry list stay as they are. Copy your `.conrod` folder first if you want a backup. After uninstalling Conrod on Windows, some empty folders may remain in `%LOCALAPPDATA%\Conrod`. They hold nothing. You can delete them.
+**Coming from beta 2 on Windows?** Beta 2 cannot update itself. Download the beta 3 setup file (`Conrod-2.0.0-beta.3-win64-setup.exe`) from the releases page and double-click it to install beta 3 once by hand. Close Conrod first. If it is still open, setup closes it without asking. Your library, settings and entry list stay as they are. Copy your `.conrod` folder first if you want a backup. After uninstalling Conrod on Windows, some empty folders may remain in `%LOCALAPPDATA%\Conrod`. They hold nothing. You can delete them.
 
 Your library, settings and downloaded models live in `%USERPROFILE%\.conrod` on Windows and `~/.conrod` on Linux. Both installs use the same folder.
 

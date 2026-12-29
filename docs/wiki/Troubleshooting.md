@@ -61,7 +61,7 @@
 | **Import from Lightroom** finds nothing | No marks were sent from Lightroom, or the photos are in another catalog | In Lightroom choose **Library > Plug-in Extras > Send my stars and flags to Conrod**, then import again. Or read your catalog with the button on that sheet. |
 | A preset will not apply in Lightroom | Lightroom does not know the preset yet, or there is more than one preset with the same name in the same group | Restart Lightroom, or import the preset in Lightroom, then press **Apply** again. If there are two with the same name, rename one of them. Nothing was changed. |
 | A preset does not show in darktable | The photo is already in darktable's library, so darktable keeps its own edit | Select the photo in darktable and choose **load sidecar file...**. That brings Conrod's writing into the photo. |
-| **Open in Greycard** is missing | Greycard's window is not on this computer | The files still carry the same stars and labels for any photo program. |
+| **Open in Greycard** is missing | Greycard's window is not on this computer | The files still carry the same stars and labels for Lightroom, Greycard and darktable. |
 
 ## Settings and files
 
