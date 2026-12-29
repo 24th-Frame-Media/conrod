@@ -428,8 +428,11 @@ pub fn set_only_photos(d: &Desktop, job: i64, paths: &[String]) {
 /// the scan makes in between is never lost to a read-modify-write.
 fn set_job_setting(d: &Desktop, job: i64, key: &str, value: Value) {
     let path = format!("$.{key}");
+    // `json(?2)`: the serialized value parses as JSON, so a string stays a
+    // string and an array stays an array (a bare text argument would be
+    // stored as a quoted string).
     let _ = lock(&d.db).execute(
-        "UPDATE jobs SET settings_json=json_set(COALESCE(settings_json,'{}'),?1,?2) WHERE id=?3",
+        "UPDATE jobs SET settings_json=json_set(COALESCE(settings_json,'{}'),?1,json(?2)) WHERE id=?3",
         params![path, value.to_string(), job],
     );
 }
