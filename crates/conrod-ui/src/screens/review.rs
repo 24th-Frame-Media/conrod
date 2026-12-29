@@ -6320,7 +6320,10 @@ mod tests {
             app.get_confirm_title().as_str(),
             "Open 25 photos in your photo program?"
         );
-        assert!(opened.borrow().is_empty(), "nothing opens before the answer");
+        assert!(
+            opened.borrow().is_empty(),
+            "nothing opens before the answer"
+        );
 
         app.invoke_confirm_answered(false);
         settle(&app);
@@ -6329,7 +6332,10 @@ mod tests {
 
         ctl.open_newest_picks();
         settle(&app);
-        assert!(app.get_confirm_open(), "asking again shows the confirm again");
+        assert!(
+            app.get_confirm_open(),
+            "asking again shows the confirm again"
+        );
         app.invoke_confirm_answered(true);
         settle(&app);
         assert_eq!(opened.borrow().len(), 25, "confirm opens every pick");

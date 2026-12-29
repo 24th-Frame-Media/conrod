@@ -335,17 +335,13 @@ struct AddOutcome {
 }
 
 fn add(d: &Desktop, job: i64, found: &[PathBuf]) -> Result<AddOutcome, String> {
-    let (storable, skipped): (Vec<&PathBuf>, Vec<&PathBuf>) = found
-        .iter()
-        .partition(|path| path.to_str().is_some());
+    let (storable, skipped): (Vec<&PathBuf>, Vec<&PathBuf>) =
+        found.iter().partition(|path| path.to_str().is_some());
     let mut skipped: Vec<&PathBuf> = skipped;
     skipped.dedup();
     let skipped: Vec<PathBuf> = skipped.into_iter().cloned().collect();
     if storable.is_empty() {
-        return Ok(AddOutcome {
-            added: 0,
-            skipped,
-        });
+        return Ok(AddOutcome { added: 0, skipped });
     }
     let storable: Vec<PathBuf> = storable.into_iter().cloned().collect();
     let added = storable.len();
@@ -495,7 +491,10 @@ mod tests {
         );
         batch(&desktop, job, &["d.CR3", "e.CR3"]);
         let (boundary, arrival) = boundary_and_arrival(&desktop, job);
-        assert_eq!(boundary, 1, "an hour since the last arrival joins the session");
+        assert_eq!(
+            boundary, 1,
+            "an hour since the last arrival joins the session"
+        );
         assert!(
             arrival.is_some_and(|at| at > now - 3600.0 && at <= crate::now()),
             "the arrival moved to this batch: {arrival:?}"
@@ -612,7 +611,11 @@ mod tests {
         ];
         let outcome = add(&desktop, job, &found).unwrap();
         assert_eq!(outcome.added, 2, "both good photos joined");
-        assert_eq!(outcome.skipped, vec![bad.clone()], "only the bad name was left out");
+        assert_eq!(
+            outcome.skipped,
+            vec![bad.clone()],
+            "only the bad name was left out"
+        );
         // Said once, however often the folder offers it again.
         let mut reported = HashSet::new();
         let first = newly_skipped(&mut reported, &outcome.skipped);

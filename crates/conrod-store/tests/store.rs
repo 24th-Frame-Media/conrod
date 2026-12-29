@@ -606,7 +606,11 @@ fn a_failed_leftover_migration_rolls_back_and_runs_again_next_open() {
     assert!(conrod_store::connect(Some(&db_path)).is_err());
     {
         let raw = Connection::open(&db_path).unwrap();
-        assert_eq!(det_state(&raw, 1).0, 1, "the update rolled back with the stamp");
+        assert_eq!(
+            det_state(&raw, 1).0,
+            1,
+            "the update rolled back with the stamp"
+        );
         raw.execute_batch("DROP TRIGGER fail_leftover_stamp")
             .unwrap();
     }

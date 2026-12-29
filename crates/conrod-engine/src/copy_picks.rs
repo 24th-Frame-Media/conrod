@@ -185,8 +185,7 @@ fn space_refusal(dest_root: &Path, needed: u64, free: u64) -> String {
 /// Whether an IO error is the destination filling up, in plain terms the
 /// OS words for it (ENOSPC and friends).
 fn is_storage_full(e: &std::io::Error) -> bool {
-    e.kind() == std::io::ErrorKind::StorageFull
-        || matches!(e.raw_os_error(), Some(28 | 112 | 122))
+    e.kind() == std::io::ErrorKind::StorageFull || matches!(e.raw_os_error(), Some(28 | 112 | 122))
 }
 
 /// Why a file could not be read or copied, in words a photographer can
@@ -200,7 +199,9 @@ fn missing_reason(source: &Path, e: &std::io::Error) -> String {
         .unwrap_or_else(|| source.display().to_string());
     match e.kind() {
         ErrorKind::NotFound => {
-            format!("{name} is not there. The card may be unplugged or the file may have been moved")
+            format!(
+                "{name} is not there. The card may be unplugged or the file may have been moved"
+            )
         }
         ErrorKind::PermissionDenied => {
             format!("{name} could not be read: no permission ({e}). Check the file and try again")
@@ -440,8 +441,7 @@ fn copy_one(
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| source.display().to_string());
-    let mut reader =
-        std::fs::File::open(source).map_err(|e| fail(missing_reason(source, &e)))?;
+    let mut reader = std::fs::File::open(source).map_err(|e| fail(missing_reason(source, &e)))?;
     let source_modified = reader.metadata().and_then(|meta| meta.modified()).ok();
     // The temporary is ours alone: create it new, in the destination
     // folder itself, so finishing it is a link or rename on one filesystem.
@@ -642,8 +642,7 @@ fn run_copy(
                         break;
                     }
                     let same_size = candidate.is_file()
-                        && std::fs::metadata(&candidate)
-                            .is_ok_and(|meta| meta.len() == item.size);
+                        && std::fs::metadata(&candidate).is_ok_and(|meta| meta.len() == item.size);
                     if same_size {
                         let mut report = |read: u64| {
                             task.progress(compared_files, total);
@@ -791,14 +790,7 @@ fn run_copy(
             .filter(|state| matches!(state, WorkState::AlreadyThere))
             .count();
     }
-    let sentence = result_sentence(
-        copied,
-        already,
-        failed_count,
-        &reasons,
-        cancelled,
-        hopeless,
-    );
+    let sentence = result_sentence(copied, already, failed_count, &reasons, cancelled, hopeless);
     task.detail(sentence.clone());
     if failed_count > 0 && !cancelled {
         return Err(sentence);
@@ -853,8 +845,7 @@ fn has_same_size_candidate(exact: &Path, size: u64) -> bool {
         if !candidate.exists() {
             return false;
         }
-        if candidate.is_file()
-            && std::fs::metadata(&candidate).is_ok_and(|meta| meta.len() == size)
+        if candidate.is_file() && std::fs::metadata(&candidate).is_ok_and(|meta| meta.len() == size)
         {
             return true;
         }
@@ -999,9 +990,10 @@ pub(crate) fn copy_picks_with_free_space(
     }
     let total = items.len();
     let destination_text = dest_root.to_string_lossy().into_owned();
-    let launched = crate::operations::launch(d, a.job_id, "Copying picks", move |desktop, stop, task| {
-        run_copy(desktop, &dest_root, &items, stop, task, free_override)
-    })?;
+    let launched =
+        crate::operations::launch(d, a.job_id, "Copying picks", move |desktop, stop, task| {
+            run_copy(desktop, &dest_root, &items, stop, task, free_override)
+        })?;
     Ok(json!({
         "operation": launched["operation"],
         "task": launched["task"],
@@ -1124,7 +1116,10 @@ mod tests {
             "the copy runs in the background: {out}"
         );
         let task = wait_copy(&lib);
-        assert_eq!(task["state"], "failed", "any failure fails the task: {task}");
+        assert_eq!(
+            task["state"], "failed",
+            "any failure fails the task: {task}"
+        );
         let detail = task["detail"].as_str().unwrap();
         assert!(detail.contains("1 photo copied"), "{task}");
         assert!(detail.contains("2 could not be copied:"), "{task}");
@@ -1227,9 +1222,7 @@ mod tests {
         assert!(detail.contains("2 were already there"), "{second}");
         let names: Vec<String> = files_under(&dest)
             .iter()
-            .map(|path| {
-                path.file_name().unwrap().to_string_lossy().into_owned()
-            })
+            .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
             .collect();
         assert_eq!(
             names,
@@ -1288,14 +1281,10 @@ mod tests {
     }
 
     fn age_a_file(path: &Path, seconds_ago: u64) {
-        let file = std::fs::OpenOptions::new()
-            .write(true)
-            .open(path)
-            .unwrap();
-        file.set_times(
-            std::fs::FileTimes::new()
-                .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(seconds_ago)),
-        )
+        let file = std::fs::OpenOptions::new().write(true).open(path).unwrap();
+        file.set_times(std::fs::FileTimes::new().set_modified(
+            std::time::SystemTime::now() - std::time::Duration::from_secs(seconds_ago),
+        ))
         .unwrap();
     }
 
@@ -1341,15 +1330,23 @@ mod tests {
         copy(&lib, &dest, &[a, b]);
         let task = wait_copy(&lib);
         assert_eq!(task["state"], "done", "{task}");
-        assert!(!dest.join(".conrod-copy-ancient.part").exists(), "old temp in a written folder is cleaned");
+        assert!(
+            !dest.join(".conrod-copy-ancient.part").exists(),
+            "old temp in a written folder is cleaned"
+        );
         assert!(!dest.join("sub/.conrod-copy-ancient2.part").exists());
         assert!(fresh.exists(), "a fresh temporary is left alone");
         assert!(in_use.exists(), "a temporary in use is left alone");
-        assert!(elsewhere.exists(), "folders this copy does not write to are not walked");
+        assert!(
+            elsewhere.exists(),
+            "folders this copy does not write to are not walked"
+        );
         #[cfg(unix)]
         {
             assert!(
-                dest.join("sub/.conrod-copy-link.part").symlink_metadata().is_ok(),
+                dest.join("sub/.conrod-copy-link.part")
+                    .symlink_metadata()
+                    .is_ok(),
                 "a symlink is never deleted through"
             );
             assert_eq!(std::fs::read(dest.join("victim.txt")).unwrap(), b"keep me");
@@ -1373,10 +1370,16 @@ mod tests {
         let task = wait_copy(&lib);
         assert_eq!(task["state"], "done", "{task}");
         assert!(
-            task["detail"].as_str().unwrap().contains("1 was already there"),
+            task["detail"]
+                .as_str()
+                .unwrap()
+                .contains("1 was already there"),
             "{task}"
         );
-        assert!(!dest.join("IMG_1_2.CR3").exists(), "no further copy was added");
+        assert!(
+            !dest.join("IMG_1_2.CR3").exists(),
+            "no further copy was added"
+        );
         assert_eq!(
             std::fs::read(dest.join("IMG_1.CR3")).unwrap(),
             b"someone else's photo"
@@ -1443,7 +1446,10 @@ mod tests {
             ids: vec![a, b],
         };
         let out = copy_picks_with_free_space(lib.d(), &args, Some(Some(0))).unwrap();
-        assert_eq!(out["neededBytes"], 0, "sizes only: both may already be there: {out}");
+        assert_eq!(
+            out["neededBytes"], 0,
+            "sizes only: both may already be there: {out}"
+        );
         let task = wait_copy(&lib);
         let detail = task["detail"].as_str().unwrap();
         assert_eq!(task["state"], "done", "{task}");
@@ -1472,10 +1478,7 @@ mod tests {
         assert!(words.contains("Not enough space"), "{task}");
         assert!(words.contains("needs 8 bytes free"), "{task}");
         assert!(words.contains("only 4 bytes is left"), "{task}");
-        assert_eq!(
-            std::fs::read(dest.join("IMG_1.CR3")).unwrap(),
-            b"87654321"
-        );
+        assert_eq!(std::fs::read(dest.join("IMG_1.CR3")).unwrap(), b"87654321");
         assert!(!dest.join("IMG_1_1.CR3").exists(), "nothing was copied");
         std::fs::remove_dir_all(&dest).ok();
     }
@@ -1515,7 +1518,8 @@ mod tests {
             progress_line(12, 80, 644245094, 4187594630),
             "12 of 80 photos, 0.6 of 3.9 GB"
         );
-        let reason = "IMG_1.CR3 is not there. The card may be unplugged or the file may have been moved";
+        let reason =
+            "IMG_1.CR3 is not there. The card may be unplugged or the file may have been moved";
         assert_eq!(
             result_sentence(74, 5, 1, &[reason.to_string()], false, false),
             "74 photos copied. 5 were already there. 1 could not be copied: IMG_1.CR3 is not there. The card may be unplugged or the file may have been moved."

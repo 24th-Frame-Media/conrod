@@ -2357,8 +2357,8 @@ impl Desktop {
             // watcher) inherits the read-only promise stored with the
             // unfinished run; only an explicit writable answer lifts it.
             let suppress_requested = a.read_only == Some(true) || a.auto_apply == Some(false);
-            let writable_requested = !suppress_requested
-                && (a.read_only == Some(false) || a.auto_apply == Some(true));
+            let writable_requested =
+                !suppress_requested && (a.read_only == Some(false) || a.auto_apply == Some(true));
             let suppress_auto_apply = suppress_requested;
             // How far this run's tail goes, which stage it reads at, and what the
             // import found. A resume keeps the album's own stage; a folder that is
@@ -2374,8 +2374,8 @@ impl Desktop {
                     .ok_or("No such album")?;
                 let map = serde_json::from_str::<Map<String, Value>>(&stored).unwrap_or_default();
                 settings = settings.apply(&map);
-                let suppress_auto_apply = suppress_requested
-                    || (!writable_requested && stored_read_only_run(&map));
+                let suppress_auto_apply =
+                    suppress_requested || (!writable_requested && stored_read_only_run(&map));
                 let paths = unfinished_paths(&db, job)?;
                 // Frames left to read start the pipeline at the scan again; with
                 // none, continue at the stage the album stopped in.
@@ -2462,8 +2462,8 @@ impl Desktop {
                     // cross it, in the same transaction. The read-only
                     // promise rides in that transaction too: this run's
                     // answer, or the unfinished run's stored one.
-                    let prior_stored: String =
-                        tx.query_row("SELECT settings_json FROM jobs WHERE id=?", [job], |r| {
+                    let prior_stored: String = tx
+                        .query_row("SELECT settings_json FROM jobs WHERE id=?", [job], |r| {
                             r.get(0)
                         })
                         .map_err(err)?;
@@ -6037,11 +6037,8 @@ mod tests {
     #[test]
     fn opening_a_beta2_library_changes_nothing_visible_while_the_frame_stays_rejected() {
         fn beta2_root(tag: &str) -> PathBuf {
-            let root = std::env::temp_dir().join(format!(
-                "conrod-{tag}-{}-{}",
-                std::process::id(),
-                now()
-            ));
+            let root =
+                std::env::temp_dir().join(format!("conrod-{tag}-{}-{}", std::process::id(), now()));
             std::fs::create_dir_all(&root).unwrap();
             let conn = rusqlite::Connection::open(root.join("conrod.db")).unwrap();
             conn.pragma_update(None, "foreign_keys", "OFF").unwrap();
@@ -6066,12 +6063,8 @@ mod tests {
         let (summary_before, review_before, preview_before) = {
             let before = Desktop::open(before_root.clone()).unwrap();
             (
-                before
-                    .dispatch("summary", json!({"jobId": job}))
-                    .unwrap(),
-                before
-                    .dispatch("review", json!({"jobId": job}))
-                    .unwrap(),
+                before.dispatch("summary", json!({"jobId": job})).unwrap(),
+                before.dispatch("review", json!({"jobId": job})).unwrap(),
                 before
                     .dispatch("write_preview", json!({"jobId": job, "compare": true}))
                     .unwrap(),
@@ -6081,12 +6074,8 @@ mod tests {
 
         let after_root = beta2_root("beta2-visible-after");
         let after = Desktop::open(after_root.clone()).unwrap();
-        let summary_after = after
-            .dispatch("summary", json!({"jobId": job}))
-            .unwrap();
-        let review_after = after
-            .dispatch("review", json!({"jobId": job}))
-            .unwrap();
+        let summary_after = after.dispatch("summary", json!({"jobId": job})).unwrap();
+        let review_after = after.dispatch("review", json!({"jobId": job})).unwrap();
         let preview_after = after
             .dispatch("write_preview", json!({"jobId": job, "compare": true}))
             .unwrap();
@@ -6107,7 +6096,10 @@ mod tests {
         {
             det["rejected"] = json!(0);
         }
-        assert_eq!(masked, review_after, "only the cleared subject flags differ");
+        assert_eq!(
+            masked, review_after,
+            "only the cleared subject flags differ"
+        );
 
         // Taking frame 1 back frees its subject with no cull reason (id 2)
         // and leaves the auto-culled one (id 1) set aside.
@@ -6208,7 +6200,10 @@ mod tests {
             let reply = desktop
                 .dispatch("scan", json!({"jobId": job, "readOnly": true}))
                 .unwrap();
-            assert_eq!(reply["queued"], true, "the read-only scan is queued: {reply}");
+            assert_eq!(
+                reply["queued"], true,
+                "the read-only scan is queued: {reply}"
+            );
             assert_eq!(
                 read_only_flag(&desktop, job),
                 Some(true),
@@ -6223,20 +6218,16 @@ mod tests {
         let desktop = Desktop::open(root.clone()).unwrap();
         let status: String = {
             let db = lock(&desktop.db);
-            db.query_row("SELECT status FROM jobs WHERE id=?", [job], |r| {
-                r.get(0)
-            })
-            .unwrap()
+            db.query_row("SELECT status FROM jobs WHERE id=?", [job], |r| r.get(0))
+                .unwrap()
         };
         assert_eq!(status, "stopped", "the queued album reconciles to stopped");
         desktop.resume_album(job).unwrap();
         for _ in 0..1200 {
             let status: String = {
                 let db = lock(&desktop.db);
-                db.query_row("SELECT status FROM jobs WHERE id=?", [job], |r| {
-                    r.get(0)
-                })
-                .unwrap()
+                db.query_row("SELECT status FROM jobs WHERE id=?", [job], |r| r.get(0))
+                    .unwrap()
             };
             if !desktop.scanning() && status != "scanning" && status != "queued" {
                 break;
