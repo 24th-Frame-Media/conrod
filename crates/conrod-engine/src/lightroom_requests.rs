@@ -114,29 +114,62 @@ pub fn drive_of(path: &str) -> String {
 
 /// Split a path into its head (drive, UNC server+share, or root) and the
 /// folder names below it, keeping the original spelling for rebuilding.
-fn split_head(path: &str) -> (String, Vec<String>) {
+/// A path split into its head (drive, UNC server+share, or root separator),
+/// the folder names below it, and the separator the path itself uses -- a
+/// POSIX path keeps `/` (rebuilding it with `\` would name a folder that
+/// does not exist there).
+fn split_head(path: &str) -> (String, Vec<String>, &'static str) {
     let trimmed = path.trim();
-    let drive = drive_of(trimmed);
-    let rest = if drive.is_empty() {
-        trimmed.to_string()
+    let bytes = trimmed.as_bytes();
+    let sep = if trimmed.contains('\\') && !trimmed.contains('/') {
+        "\\"
+    } else if bytes.len() >= 2 && bytes[1] == b':' {
+        "\\"
     } else {
-        trimmed[drive.len()..].to_string()
+        "/"
+    };
+    let (head, rest): (String, String) = if bytes.len() >= 2
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+    {
+        (trimmed[..2].to_string(), trimmed[2..].to_string())
+    } else if trimmed.starts_with("\\\\") || trimmed.starts_with("//") {
+        let sep = &trimmed[2..3];
+        let all: Vec<&str> = trimmed[2..]
+            .split(['\\', '/'])
+            .filter(|part| !part.is_empty())
+            .collect();
+        let server = all.first().copied().unwrap_or("");
+        let share = all.get(1).copied().unwrap_or("");
+        let head = if share.is_empty() {
+            format!("{sep}{sep}{server}")
+        } else {
+            format!("{sep}{sep}{server}{sep}{share}")
+        };
+        let rest = all.iter().skip(2).copied().collect::<Vec<_>>().join(sep);
+        (head, rest)
+    } else if let Some(rest) = trimmed.strip_prefix('/') {
+        ("/".to_string(), rest.to_string())
+    } else if let Some(rest) = trimmed.strip_prefix('\\') {
+        ("\\".to_string(), rest.to_string())
+    } else {
+        (String::new(), trimmed.to_string())
     };
     let parts: Vec<String> = rest
         .split(['\\', '/'])
         .filter(|part| !part.is_empty())
         .map(str::to_string)
         .collect();
-    (drive, parts)
+    (head, parts, sep)
 }
 
 /// The deepest folder holding every one of `paths`, in the first path's own
 /// spelling, or `None` when they share no folder (different drives).
 pub fn common_ancestor(paths: &[String]) -> Option<String> {
-    let (first, first_rest) = paths.first().map(|path| split_head(path))?;
+    let (first, first_rest, sep) = paths.first().map(|path| split_head(path))?;
     let mut common: Vec<String> = first_rest;
     for other in &paths[1..] {
-        let (head, rest) = split_head(other);
+        let (head, rest, _) = split_head(other);
         if !head.eq_ignore_ascii_case(&first) {
             return None;
         }
@@ -152,11 +185,6 @@ pub fn common_ancestor(paths: &[String]) -> Option<String> {
             break;
         }
     }
-    let sep = if first.contains('\\') || first.len() >= 2 && first.as_bytes()[1] == b':' {
-        "\\"
-    } else {
-        "/"
-    };
     let mut out = first.clone();
     if !common.is_empty() {
         if !out.is_empty() && !out.ends_with(sep) {
@@ -1301,6 +1329,19 @@ mod tests {
             ])
             .as_deref(),
             Some("C:\\Photos\\Übersee")
+        );
+        // A POSIX path keeps its `/`: rebuilt with `\` it names nothing.
+        assert_eq!(
+            common_ancestor(&[
+                "/tmp/shots/2026/a".into(),
+                "/tmp/shots/2026/b".into(),
+            ])
+            .as_deref(),
+            Some("/tmp/shots/2026")
+        );
+        assert_eq!(
+            common_ancestor(&["/tmp/shots/many".into()]).as_deref(),
+            Some("/tmp/shots/many")
         );
     }
 
