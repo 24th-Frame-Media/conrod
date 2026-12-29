@@ -118,6 +118,7 @@ local function makePhoto(path, opts)
     _presetCalls = {},
     _edited = opts.edited or false,
     _failPreset = opts.failPreset or false,
+    _failSets = opts.failSets or false,
   }
   function photo:getRawMetadata(key)
     if key == 'path' then
@@ -138,6 +139,9 @@ local function makePhoto(path, opts)
     return nil
   end
   function photo:setRawMetadata(key, value)
+    if self._failSets then
+      error('setRawMetadata failed (injected)')
+    end
     self._sets[key] = value
     if key == 'rating' then
       self._rating = value
@@ -171,6 +175,9 @@ local function makeFolder(name)
     return self._name
   end
   function folder:getDevelopPresets()
+    if self._failPresets then
+      error('getDevelopPresets failed (injected)')
+    end
     return self._presets
   end
   return folder
@@ -187,6 +194,9 @@ local function buildPresetFolders(specs)
       folder = makeFolder(spec.group or 'User Presets')
       byGroup[groupKey] = folder
       folders[#folders + 1] = folder
+    end
+    if spec.failPresets then
+      folder._failPresets = true
     end
     local preset = {
       _name = spec.name,
@@ -222,6 +232,9 @@ local function makeCatalog(photos)
     _findPhotosArgs = nil,
     _findPhotosError = false,
     _failWriteOnCall = nil,
+    _abortWriteOnCall = nil,
+    _throwWriteOnCall = nil,
+    _writeReturnNil = false,
     _writeCalls = 0,
     _writeNames = {},
   }
@@ -260,10 +273,19 @@ local function makeCatalog(photos)
   function catalog:withWriteAccessDo(actionName, func, timeoutParams)
     self._writeCalls = self._writeCalls + 1
     self._writeNames[#self._writeNames + 1] = actionName
+    if self._abortWriteOnCall == self._writeCalls then
+      return 'aborted'
+    end
     if self._failWriteOnCall == self._writeCalls then
       error('write access failed (injected)')
     end
     func()
+    if self._throwWriteOnCall == self._writeCalls then
+      error('write block failed after running (injected)')
+    end
+    if self._writeReturnNil then
+      return nil
+    end
     return 'executed'
   end
   function catalog:getPath()
@@ -1171,6 +1193,110 @@ test('preset packages are labelled in the chooser and in Show pending', function
   checkNoCritical()
   contains('preset Track Warm', 'pending list')
   contains('1 pending package', 'pending count')
+end)
+
+test('preset chunk aborted by a busy Lightroom is not applied and the package stays', function()
+  local photos, entries = manyPhotos(120, 'IMG')
+  local catalog = setup(photos, trackSpecs())
+  catalog._abortWriteOnCall = 2
+  writePackage('preset.json', presetPackageText({ photos = entries }))
+  runApply()
+  eq(#photos[50]._presetCalls, 1, 'first chunk applied')
+  eq(#photos[51]._presetCalls, 0, 'aborted chunk not applied')
+  eq(#photos[120]._presetCalls, 0, 'later chunk never attempted')
+  contains('Applied 50 photos, 50 failed.', 'exact counts')
+  contains('Not attempted: 20 photos.', 'not attempted count')
+  contains('Lightroom was busy', 'busy message')
+  check(inOut('preset.json'), 'package should stay in out')
+  check(not inDone('preset'), 'package must not move to done')
+end)
+
+test('preset write block returning nil after running still counts as applied', function()
+  local first = makePhoto('D:\\Photos\\IMG_0001.CR3')
+  local second = makePhoto('D:\\Photos\\IMG_0002.CR3')
+  local catalog = setup({ first, second }, trackSpecs())
+  catalog._writeReturnNil = true
+  writePackage('preset.json', presetPackageText({
+    photos = {
+      { path = 'D:\\Photos\\IMG_0001.CR3' },
+      { path = 'D:\\Photos\\IMG_0002.CR3' },
+    },
+  }))
+  runApply()
+  eq(#first._presetCalls, 1, 'first applied')
+  eq(#second._presetCalls, 1, 'second applied')
+  contains('Applied 2 photos.', 'result')
+  check(inDone('preset'), 'package should move to done')
+end)
+
+test('verdict write access aborted keeps the package and says Lightroom was busy', function()
+  local photo = makePhoto('D:\\Photos\\IMG_0001.CR3')
+  local catalog = setup({ photo }, trackSpecs())
+  catalog._abortWriteOnCall = 1
+  writePackage('verdicts.json', verdictPackageText({
+    photos = { { path = 'D:\\Photos\\IMG_0001.CR3', rating = 5 } },
+  }))
+  runApply()
+  contains('Lightroom was busy', 'busy message')
+  contains('Applied 0 photos.', 'nothing applied')
+  eq(next(photo._sets), nil, 'no verdict written')
+  check(inOut('verdicts.json'), 'package should stay in out')
+  check(not inDone('verdicts'), 'package must not move to done')
+end)
+
+test('verdict chunk that throws after running is not counted as applied', function()
+  local first = makePhoto('D:\\Photos\\IMG_0001.CR3')
+  local second = makePhoto('D:\\Photos\\IMG_0002.CR3')
+  local catalog = setup({ first, second }, trackSpecs())
+  catalog._throwWriteOnCall = 1
+  writePackage('verdicts.json', verdictPackageText({
+    photos = {
+      { path = 'D:\\Photos\\IMG_0001.CR3', rating = 5 },
+      { path = 'D:\\Photos\\IMG_0002.CR3', rating = 4 },
+    },
+  }))
+  runApply()
+  contains('Applied 0 photos.', 'rolled-back chunk must not count as applied')
+  contains('Stopped: write access failed', 'stopped message')
+  check(inOut('verdicts.json'), 'package should stay in out')
+  check(not inDone('verdicts'), 'package must not move to done')
+end)
+
+test('an unreadable preset folder is reported and changes nothing', function()
+  local photo = makePhoto('D:\\Photos\\IMG_0001.CR3')
+  setup({ photo }, {
+    TRACK,
+    { name = 'Broken Preset', group = 'Broken', uuid = 'uuid-broken',
+      failPresets = true },
+  })
+  writePackage('preset.json', presetPackageText({
+    preset = { name = 'Track Warm', group = 'Racing', file = TRACK.file },
+    photos = { { path = 'D:\\Photos\\IMG_0001.CR3' } },
+  }))
+  runApply()
+  contains("Lightroom's presets could not be read", 'unreadable message')
+  contains('getDevelopPresets failed', 'error detail shown')
+  eq(#photo._presetCalls, 0, 'preset calls')
+  check(inOut('preset.json'), 'package should stay in out')
+  check(not inDone('preset'), 'package must not move to done')
+  check(not inFailed('preset'), 'package must not move to failed')
+end)
+
+test('verdict package with a failed photo is not moved to done', function()
+  local first = makePhoto('D:\\Photos\\IMG_0001.CR3')
+  local bad = makePhoto('D:\\Photos\\IMG_0002.CR3', { failSets = true })
+  setup({ first, bad }, trackSpecs())
+  writePackage('verdicts.json', verdictPackageText({
+    photos = {
+      { path = 'D:\\Photos\\IMG_0001.CR3', rating = 5 },
+      { path = 'D:\\Photos\\IMG_0002.CR3', rating = 4 },
+    },
+  }))
+  runApply()
+  contains('Applied 1 photos, 1 failed.', 'exact counts')
+  contains('was not moved to done', 'safety net message')
+  check(inOut('verdicts.json'), 'package should stay in out')
+  check(not inDone('verdicts'), 'package must not move to done')
 end)
 
 print(string.format('%d tests, %d failed', total, failures))

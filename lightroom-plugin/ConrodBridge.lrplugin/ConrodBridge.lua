@@ -65,6 +65,24 @@ local function taskPcall(func, ...)
   return pcall(func, ...)
 end
 
+-- Checks the result of a catalog:withWriteAccessDo call. Since SDK 4.0 the
+-- call returns "executed", "queued" or "aborted" and does not throw when
+-- write access is not obtained within the timeout: an aborted block never
+-- ran its function. Anything other than "executed" means the chunk counts
+-- as not applied. A nil status is the pre-4.0 result and is accepted only
+-- when ran says the function body really ran.
+local function checkWriteStatus(status, ran)
+  if not ran then
+    error('Lightroom was busy: write access was not obtained, so nothing '
+      .. 'was changed in this chunk', 0)
+  end
+  if status ~= nil and status ~= 'executed' then
+    error(string.format('Lightroom was busy: the write block did not run '
+      .. 'to completion (withWriteAccessDo returned %s), so nothing in '
+      .. 'this chunk counts as applied', tostring(status)), 0)
+  end
+end
+
 -- Absolute paths from Windows, compared case-insensitively with one
 -- separator. Package paths come from conrod on Windows, so '\' is canonical.
 local function normalizePath(path)
@@ -392,12 +410,12 @@ local function metadataReader(catalog, photos, keys)
   local supported = {}
   local probe = photos[1]
   for _, key in ipairs(keys) do
-    local ok = pcall(function() return probe:getRawMetadata(key) end)
+    local ok = taskPcall(function() return probe:getRawMetadata(key) end)
     supported[key] = ok
   end
 
   local metadata = nil
-  local okBatch = pcall(function()
+  local okBatch = taskPcall(function()
     metadata = catalog:batchGetRawMetadata(photos, keys)
   end)
   if not okBatch or type(metadata) ~= 'table' then
@@ -409,7 +427,7 @@ local function metadataReader(catalog, photos, keys)
       end
     end
     if #accepted > 0 then
-      pcall(function()
+      taskPcall(function()
         metadata = catalog:batchGetRawMetadata(photos, accepted)
       end)
     end
@@ -422,7 +440,7 @@ local function metadataReader(catalog, photos, keys)
         return row[key]
       end
     end
-    local ok, value = pcall(function() return photo:getRawMetadata(key) end)
+    local ok, value = taskPcall(function() return photo:getRawMetadata(key) end)
     if ok then
       return value
     end
@@ -886,7 +904,8 @@ local function buildPhotoMap(catalog, progress, withVideo)
   end
   local read = metadataReader(catalog, photos, keys)
   for index, photo in ipairs(photos) do
-    local ok, isCopy = pcall(function() return read(photo, 'isVirtualCopy') end)
+    local ok, isCopy =
+      taskPcall(function() return read(photo, 'isVirtualCopy') end)
     if not ok or not isCopy then
       local path = read(photo, 'path')
       if type(path) == 'string' and path ~= '' then
@@ -1103,7 +1122,15 @@ local function applyChunk(catalog, chunk, collectionName, keywordCache, result, 
     end
     return nil
   end
-  catalog:withWriteAccessDo('Conrod verdicts', function()
+  -- Buffer this chunk's counts and merge them only after the write block
+  -- succeeds. If the block throws, Lightroom rolls the chunk back, so
+  -- photos counted inside it must not stay counted as applied. A block
+  -- that returns "aborted" never ran at all (see checkWriteStatus).
+  local chunkApplied, chunkFailed, chunkProblems = 0, 0, {}
+  local chunkAddedToCollection, chunkCollectionError = 0, nil
+  local ran = false
+  local status = catalog:withWriteAccessDo('Conrod verdicts', function()
+    ran = true
     for _, item in ipairs(chunk) do
       local okPhoto, problem = pcall(function()
         local photo = item.photo
@@ -1133,10 +1160,10 @@ local function applyChunk(catalog, chunk, collectionName, keywordCache, result, 
         end
       end)
       if okPhoto then
-        result.applied = result.applied + 1
+        chunkApplied = chunkApplied + 1
       else
-        result.failed = result.failed + 1
-        result.problems[#result.problems + 1] =
+        chunkFailed = chunkFailed + 1
+        chunkProblems[#chunkProblems + 1] =
           string.format('%s: %s', LrPathUtils.leafName(item.path), tostring(problem))
       end
     end
@@ -1152,14 +1179,25 @@ local function applyChunk(catalog, chunk, collectionName, keywordCache, result, 
         local collection = findOrCreateCollection(catalog, collectionName)
         if collection then
           collection:addPhotos(picked)
-          result.addedToCollection = result.addedToCollection + #picked
+          chunkAddedToCollection = chunkAddedToCollection + #picked
         else
-          result.collectionError =
+          chunkCollectionError =
             string.format('could not create the collection %q', collectionName)
         end
       end
     end
   end, { timeout = WRITE_TIMEOUT })
+  checkWriteStatus(status, ran)
+
+  result.applied = result.applied + chunkApplied
+  result.failed = result.failed + chunkFailed
+  for _, problem in ipairs(chunkProblems) do
+    result.problems[#result.problems + 1] = problem
+  end
+  result.addedToCollection = result.addedToCollection + chunkAddedToCollection
+  if chunkCollectionError then
+    result.collectionError = chunkCollectionError
+  end
 end
 
 local function applyMatched(catalog, matched, collectionName, progress, overwrite)
@@ -1248,7 +1286,10 @@ end
 -- Finds the preset Lightroom already has: by uuid when the package carries
 -- one, otherwise by exact name and group (the folder name). With no group,
 -- the name alone must match exactly one preset. Returns the preset, or nil
--- plus 'notfound' or 'ambiguous' when there is not exactly one match.
+-- plus 'notfound' or 'ambiguous' when there is not exactly one match, or
+-- plus 'unreadable' and a detail when a folder's presets cannot be read: a
+-- folder that fails must never be quietly skipped, or a preset could look
+-- unique, or missing, when it is neither.
 local function findDevelopPreset(presetInfo)
   if type(presetInfo.uuid) == 'string' and presetInfo.uuid ~= '' then
     local ok, preset = taskPcall(function()
@@ -1262,43 +1303,56 @@ local function findDevelopPreset(presetInfo)
   local okFolders, folders = taskPcall(function()
     return LrApplication.developPresetFolders()
   end)
-  if not okFolders or type(folders) ~= 'table' then
-    return nil, 'notfound'
+  if not okFolders then
+    return nil, 'unreadable', tostring(folders)
+  end
+  if type(folders) ~= 'table' then
+    return nil, 'unreadable', 'Lightroom returned no preset folder list'
   end
 
   local candidates = {}
   local seen = {}
+  local unreadableProblem = nil
   local function visit(folder, depth)
-    if folder == nil or seen[folder] then
+    if folder == nil or seen[folder] or unreadableProblem then
       return
     end
     seen[folder] = true
     local folderName = nil
-    local okName, name = pcall(function() return folder:getName() end)
+    local okName, name = taskPcall(function() return folder:getName() end)
     if okName and type(name) == 'string' then
       folderName = name
     end
-    local okPresets, presets = pcall(function() return folder:getDevelopPresets() end)
-    if okPresets and type(presets) == 'table' then
-      for _, preset in ipairs(presets) do
-        local okPresetName, presetName =
-          pcall(function() return preset:getName() end)
-        if okPresetName and presetName == presetInfo.name then
-          local groupName = folderName
-          if groupName == nil then
-            local okParent, parent =
-              pcall(function() return preset:getParent() end)
-            if okParent and parent ~= nil then
-              local okParentName, parentName =
-                pcall(function() return parent:getName() end)
-              if okParentName and type(parentName) == 'string' then
-                groupName = parentName
-              end
+    local okPresets, presets =
+      taskPcall(function() return folder:getDevelopPresets() end)
+    if not okPresets then
+      unreadableProblem = string.format('folder %s: %s',
+        folderName or '(unnamed folder)', tostring(presets))
+      return
+    end
+    if type(presets) ~= 'table' then
+      unreadableProblem = string.format('folder %s returned no preset list',
+        folderName or '(unnamed folder)')
+      return
+    end
+    for _, preset in ipairs(presets) do
+      local okPresetName, presetName =
+        taskPcall(function() return preset:getName() end)
+      if okPresetName and presetName == presetInfo.name then
+        local groupName = folderName
+        if groupName == nil then
+          local okParent, parent =
+            taskPcall(function() return preset:getParent() end)
+          if okParent and parent ~= nil then
+            local okParentName, parentName =
+              taskPcall(function() return parent:getName() end)
+            if okParentName and type(parentName) == 'string' then
+              groupName = parentName
             end
           end
-          if presetInfo.group == nil or groupName == presetInfo.group then
-            candidates[#candidates + 1] = preset
-          end
+        end
+        if presetInfo.group == nil or groupName == presetInfo.group then
+          candidates[#candidates + 1] = preset
         end
       end
     end
@@ -1306,10 +1360,10 @@ local function findDevelopPreset(presetInfo)
     -- exposes child folders, walk them too; this is guarded and optional.
     if depth < 8 then
       local okChildFn, childFn =
-        pcall(function() return folder.getChildFolders end)
+        taskPcall(function() return folder.getChildFolders end)
       if okChildFn and type(childFn) == 'function' then
         local okChildren, children =
-          pcall(function() return folder:getChildFolders() end)
+          taskPcall(function() return folder:getChildFolders() end)
         if okChildren and type(children) == 'table' then
           for _, child in ipairs(children) do
             visit(child, depth + 1)
@@ -1322,6 +1376,9 @@ local function findDevelopPreset(presetInfo)
     visit(folder, 0)
   end
 
+  if unreadableProblem then
+    return nil, 'unreadable', unreadableProblem
+  end
   if #candidates == 1 then
     return candidates[1]
   end
@@ -1364,7 +1421,7 @@ local function editedPhotos(catalog)
     for _, photo in ipairs(found) do
       byPhoto[photo] = true
       local okCopy, isCopy =
-        pcall(function() return read(photo, 'isVirtualCopy') end)
+        taskPcall(function() return read(photo, 'isVirtualCopy') end)
       if not okCopy or not isCopy then
         local path = read(photo, 'path')
         if type(path) == 'string' and path ~= '' then
@@ -1413,9 +1470,12 @@ end
 -- the chunk back, so none of its photos may be counted as applied.
 local function applyPresetChunk(catalog, chunk, preset, presetName, result)
   local chunkApplied, chunkFailed, chunkProblems = 0, 0, {}
-  catalog:withWriteAccessDo('Apply Conrod preset: ' .. presetName, function()
+  local ran = false
+  local status =
+    catalog:withWriteAccessDo('Apply Conrod preset: ' .. presetName, function()
+    ran = true
     for _, item in ipairs(chunk) do
-      local okPhoto, problem = pcall(function()
+      local okPhoto, problem = taskPcall(function()
         item.photo:applyDevelopPreset(preset, nil)
       end)
       if okPhoto then
@@ -1427,6 +1487,8 @@ local function applyPresetChunk(catalog, chunk, preset, presetName, result)
       end
     end
   end, { timeout = WRITE_TIMEOUT })
+  checkWriteStatus(status, ran)
+
   result.applied = result.applied + chunkApplied
   result.failed = result.failed + chunkFailed
   for _, problem in ipairs(chunkProblems) do
@@ -1547,7 +1609,19 @@ local function applyPresetPackage(context, catalog, folders, package, checkOnly)
   end
   local includeEdited = second == true
 
-  local preset, notFoundReason = findDevelopPreset(presetInfo)
+  local preset, notFoundReason, notFoundDetail = findDevelopPreset(presetInfo)
+  if not preset and notFoundReason == 'unreadable' then
+    LrDialogs.message('Conrod Bridge', table.concat({
+      'Lightroom\'s presets could not be read, so nothing was changed.',
+      '',
+      string.format('Reading the presets failed: %s',
+        tostring(notFoundDetail)),
+      '',
+      'The package is still in:',
+      folders['out'],
+    }, '\n'), 'warning')
+    return
+  end
   if not preset then
     local label = string.format('%q', presetInfo.name)
     if presetInfo.group ~= nil then
@@ -1650,7 +1724,7 @@ local function applyPresetPackage(context, catalog, folders, package, checkOnly)
 
   local presetName = presetInfo.name
   local okPresetName, presetObjectName =
-    pcall(function() return preset:getName() end)
+    taskPcall(function() return preset:getName() end)
   if okPresetName and type(presetObjectName) == 'string'
     and presetObjectName ~= '' then
     presetName = presetObjectName
@@ -1699,7 +1773,8 @@ local function applyPresetPackage(context, catalog, folders, package, checkOnly)
     end
   end
 
-  if result.stopped or result.failed > 0 then
+  if result.stopped or result.failed > 0
+    or result.applied ~= #toApply then
     lines[#lines + 1] = ''
     if result.stopped then
       lines[#lines + 1] = 'Stopped: ' .. result.stopped
@@ -1974,6 +2049,18 @@ local function applyPackages(context)
   if result.stopped then
     lines[#lines + 1] = ''
     lines[#lines + 1] = 'Stopped: ' .. result.stopped
+    lines[#lines + 1] = 'The package is still in:'
+    lines[#lines + 1] = folders['out']
+    lines[#lines + 1] = 'Re-running it is safe: already-applied photos are idempotent.'
+    LrDialogs.message('Conrod Bridge', table.concat(lines, '\n'), 'warning')
+    return
+  end
+
+  if result.applied ~= #matched then
+    lines[#lines + 1] = ''
+    lines[#lines + 1] = string.format(
+      'Applied %d of %d matched photos, so the package was not moved to done.',
+      result.applied, #matched)
     lines[#lines + 1] = 'The package is still in:'
     lines[#lines + 1] = folders['out']
     lines[#lines + 1] = 'Re-running it is safe: already-applied photos are idempotent.'

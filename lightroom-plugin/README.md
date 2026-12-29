@@ -115,8 +115,10 @@ On **Apply** the plug-in:
    When the group is null, the name alone must match exactly one preset. With
    no match, or more than one, nothing is changed and the package stays in
    `out\`. The message says to restart Lightroom Classic or import the preset
-   file, and shows `preset.file`. Settings are never built from the file; only
-   the preset object Lightroom returns is applied.
+   file, and shows `preset.file`. If a preset folder cannot be read, the
+   message says Lightroom's presets could not be read and nothing is changed.
+   Settings are never built from the file; only the preset object Lightroom
+   returns is applied.
 2. Skips every listed photo that already has adjustments, unless
    `include_edited` is exactly `true`. Edited photos are found with a catalog
    search on `hasAdjustments`. If that search fails or errors, the plug-in
@@ -132,7 +134,9 @@ On **Apply** the plug-in:
    entries are counted and skipped.
 5. Moves the package to `done\` only when every photo that should get the
    preset got it. The dialog reports exact applied and failed counts: a chunk
-   that fails and is rolled back counts none of its photos as applied. On a
+   that fails and is rolled back counts none of its photos as applied, and a
+   chunk Lightroom leaves queued or aborted because it was busy counts as not
+   applied, stops the run, and says Lightroom was busy. On a
    partial failure or Cancel the package stays in `out\`. Running it again
    then skips the photos already done, because they now have adjustments, and
    tries the rest again. That is not true when edited photos are included:
