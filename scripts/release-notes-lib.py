@@ -1,6 +1,6 @@
 """The pure half of release-notes.py: turns parsed commits into release notes,
 with no git and no files. Output shape (one entry per release):
-  {version, date?, highlights?, sections: [{title: 'New' | 'Improved' | 'Fixed', items: [str]}]}
+  {version, date?, highlights?, sections: [{title: 'Before you update' | 'New' | 'Improved' | 'Fixed' | 'Known limits', items: [str]}]}
 
 Port of the former release-notes-lib.mjs (and `compareVersions` from the old
 frontend whatsNew.mjs); the release tooling is Python-only now, so no build
@@ -40,11 +40,12 @@ def compare_versions(a, b):
     return 0
 
 
-SECTION_TITLES = ["New", "Improved", "Fixed"]
+SECTION_TITLES = ["Before you update", "New", "Improved", "Fixed", "Known limits"]
 
 # feat adds something, perf and security make what is there better, fix repairs
 # it. Every other type (chore, ci, test, docs, refactor, style, build, merge,
-# ...) is dropped.
+# ...) is dropped. "Before you update" and "Known limits" come only from
+# hand-written version notes in overrides.json: no commit type maps to them.
 TYPE_SECTION = {"feat": "New", "perf": "Improved", "security": "Improved", "fix": "Fixed"}
 
 # Scopes that only matter to people working on the code, even under feat/fix.
