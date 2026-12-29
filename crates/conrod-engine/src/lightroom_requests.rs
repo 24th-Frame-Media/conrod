@@ -128,33 +128,31 @@ fn split_head(path: &str) -> (String, Vec<String>, &'static str) {
     } else {
         "/"
     };
-    let (head, rest): (String, String) = if bytes.len() >= 2
-        && bytes[0].is_ascii_alphabetic()
-        && bytes[1] == b':'
-    {
-        (trimmed[..2].to_string(), trimmed[2..].to_string())
-    } else if trimmed.starts_with("\\\\") || trimmed.starts_with("//") {
-        let sep = &trimmed[0..1];
-        let all: Vec<&str> = trimmed[2..]
-            .split(['\\', '/'])
-            .filter(|part| !part.is_empty())
-            .collect();
-        let server = all.first().copied().unwrap_or("");
-        let share = all.get(1).copied().unwrap_or("");
-        let head = if share.is_empty() {
-            format!("{sep}{sep}{server}")
+    let (head, rest): (String, String) =
+        if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+            (trimmed[..2].to_string(), trimmed[2..].to_string())
+        } else if trimmed.starts_with("\\\\") || trimmed.starts_with("//") {
+            let sep = &trimmed[0..1];
+            let all: Vec<&str> = trimmed[2..]
+                .split(['\\', '/'])
+                .filter(|part| !part.is_empty())
+                .collect();
+            let server = all.first().copied().unwrap_or("");
+            let share = all.get(1).copied().unwrap_or("");
+            let head = if share.is_empty() {
+                format!("{sep}{sep}{server}")
+            } else {
+                format!("{sep}{sep}{server}{sep}{share}")
+            };
+            let rest = all.iter().skip(2).copied().collect::<Vec<_>>().join(sep);
+            (head, rest)
+        } else if let Some(rest) = trimmed.strip_prefix('/') {
+            ("/".to_string(), rest.to_string())
+        } else if let Some(rest) = trimmed.strip_prefix('\\') {
+            ("\\".to_string(), rest.to_string())
         } else {
-            format!("{sep}{sep}{server}{sep}{share}")
+            (String::new(), trimmed.to_string())
         };
-        let rest = all.iter().skip(2).copied().collect::<Vec<_>>().join(sep);
-        (head, rest)
-    } else if let Some(rest) = trimmed.strip_prefix('/') {
-        ("/".to_string(), rest.to_string())
-    } else if let Some(rest) = trimmed.strip_prefix('\\') {
-        ("\\".to_string(), rest.to_string())
-    } else {
-        (String::new(), trimmed.to_string())
-    };
     let parts: Vec<String> = rest
         .split(['\\', '/'])
         .filter(|part| !part.is_empty())
@@ -1332,11 +1330,7 @@ mod tests {
         );
         // A POSIX path keeps its `/`: rebuilt with `\` it names nothing.
         assert_eq!(
-            common_ancestor(&[
-                "/tmp/shots/2026/a".into(),
-                "/tmp/shots/2026/b".into(),
-            ])
-            .as_deref(),
+            common_ancestor(&["/tmp/shots/2026/a".into(), "/tmp/shots/2026/b".into(),]).as_deref(),
             Some("/tmp/shots/2026")
         );
         assert_eq!(
