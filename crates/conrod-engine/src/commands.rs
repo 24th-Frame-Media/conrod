@@ -220,8 +220,10 @@ pub struct ScanArgs {
     pub auto_apply: Option<bool>,
     /// This run writes nothing into the source files, whatever the album's
     /// own `auto_apply` says: the card workflow, where the files stay as the
-    /// camera left them and only an explicit Export writes later. Run-local:
-    /// it is never stored on the album.
+    /// camera left them and only an explicit Export writes later. Stored
+    /// with the unfinished run (`native_read_only_run`) so a stop, a
+    /// restart, the queue and a watched-folder batch keep the promise;
+    /// cleared when that run finishes.
     #[serde(default)]
     pub read_only: Option<bool>,
     /// Detector and reader switches for the *new* album (`profile::Feature`

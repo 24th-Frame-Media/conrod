@@ -236,6 +236,7 @@ fn run(
 ) {
     let started = Instant::now();
     let mut owed = false;
+    let mut reported_skipped: HashSet<PathBuf> = HashSet::new();
     loop {
         if stop.load(Ordering::Acquire) {
             return;
@@ -278,14 +279,29 @@ fn run(
         }
         let found = watcher.poll(&known(&d, job), started.elapsed());
         update(&d, &stop, |s| s.checked = Some(now()));
-        let n = found.len();
-        if n > 0 {
-            if let Err(e) = add(&d, job, &found) {
-                d.hub.note(format!("watch: {e}"));
-                update(&d, &stop, |s| s.message = e);
-                continue; // not in the album, so offered again next pass
+        let mut n = 0usize;
+        if !found.is_empty() {
+            match add(&d, job, &found) {
+                Err(e) => {
+                    d.hub.note(format!("watch: {e}"));
+                    update(&d, &stop, |s| s.message = e);
+                    continue; // not in the album, so offered again next pass
+                }
+                Ok(outcome) => {
+                    n = outcome.added;
+                    if outcome.added > 0 {
+                        owed = true;
+                    }
+                    // Left-out names are said once, however often the
+                    // folder offers them again.
+                    let fresh = newly_skipped(&mut reported_skipped, &outcome.skipped);
+                    if !fresh.is_empty() {
+                        let message = skipped_message(&fresh);
+                        d.hub.note(format!("watch: {message}"));
+                        update(&d, &stop, move |s| s.message = message);
+                    }
+                }
             }
-            owed = true;
         }
         // Frames that are in the album but not yet scanned stay owed a resume until
         // one starts: the album may have been busy when they arrived.
@@ -309,15 +325,339 @@ fn run(
     }
 }
 
-fn add(d: &Desktop, job: i64, found: &[PathBuf]) -> Result<(), String> {
+/// What one watched batch did: how many photos joined the album, and
+/// which found photos were left out because their names are not valid
+/// UTF-8 (paths are stored as UTF-8 text, so those can never be stored
+/// exactly; the rest of the batch goes on without them).
+struct AddOutcome {
+    added: usize,
+    skipped: Vec<PathBuf>,
+}
+
+fn add(d: &Desktop, job: i64, found: &[PathBuf]) -> Result<AddOutcome, String> {
+    let (storable, skipped): (Vec<&PathBuf>, Vec<&PathBuf>) =
+        found.iter().partition(|path| path.to_str().is_some());
+    let mut skipped: Vec<&PathBuf> = skipped;
+    skipped.dedup();
+    let skipped: Vec<PathBuf> = skipped.into_iter().cloned().collect();
+    if storable.is_empty() {
+        return Ok(AddOutcome { added: 0, skipped });
+    }
+    let storable: Vec<PathBuf> = storable.into_iter().cloned().collect();
+    let added = storable.len();
     let db = lock(&d.db);
     let tx = db.unchecked_transaction().map_err(|e| e.to_string())?;
-    // Frames a watch finds are a new session too: the boundary moves to
-    // what the album held before them, in the same transaction.
+    // Frames a watch finds join the newest session, unless four hours or
+    // more passed since photos last arrived: the boundary only moves then,
+    // in the same transaction that adds the frames.
     let prior_max = crate::desktop::max_image_id(&tx, job)?;
-    conrod_store::add_images(&tx, job, found).map_err(|e| e.to_string())?;
-    crate::desktop::set_newest_boundary(&tx, job, prior_max)?;
-    tx.commit().map_err(|e| e.to_string())
+    conrod_store::add_images(&tx, job, &storable).map_err(|e| e.to_string())?;
+    crate::desktop::set_watcher_newest_boundary(&tx, job, prior_max, crate::now())?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(AddOutcome { added, skipped })
+}
+
+/// The skipped photos not yet said out loud: each bad name is said once,
+/// however many passes offer it again.
+fn newly_skipped(reported: &mut HashSet<PathBuf>, skipped: &[PathBuf]) -> Vec<PathBuf> {
+    skipped
+        .iter()
+        .filter(|path| reported.insert((*path).clone()))
+        .cloned()
+        .collect()
+}
+
+/// The one message for a batch's fresh left-out photos.
+fn skipped_message(fresh: &[PathBuf]) -> String {
+    let names: Vec<String> = fresh
+        .iter()
+        .map(|path| path.to_string_lossy().into_owned())
+        .collect();
+    if fresh.len() == 1 {
+        format!(
+            "Left out {}: its name is not valid UTF-8. Rename it to a UTF-8 name and it will be picked up",
+            names[0]
+        )
+    } else {
+        format!(
+            "Left out {} photos: their names are not valid UTF-8 ({}). Rename them to UTF-8 names and they will be picked up",
+            fresh.len(),
+            names.join(", ")
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::desktop::Desktop;
+    use serde_json::{Map, Value};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    fn scratch_library() -> (PathBuf, Arc<Desktop>, i64) {
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let root = std::env::temp_dir().join(format!(
+            "conrod-watcher-session-{}-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::Relaxed),
+            crate::now() as i64
+        ));
+        let photos = root.join("photos");
+        std::fs::create_dir_all(&photos).unwrap();
+        let desktop = Desktop::open(root.clone()).unwrap();
+        let job = {
+            let db = lock(&desktop.db);
+            let job = conrod_store::create_job(
+                &db,
+                &photos,
+                Some("Watch"),
+                &json!({ "newest_session_after_id": 1 }),
+            )
+            .unwrap();
+            let paths: Vec<PathBuf> = ["a.CR3", "b.CR3", "c.CR3"]
+                .iter()
+                .map(|name| photos.join(name))
+                .collect();
+            conrod_store::add_images(&db, job, &paths).unwrap();
+            job
+        };
+        (root, desktop, job)
+    }
+
+    fn album_map(desktop: &Desktop, job: i64) -> Map<String, Value> {
+        let db = lock(&desktop.db);
+        let stored: String = db
+            .query_row("SELECT settings_json FROM jobs WHERE id=?", [job], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        serde_json::from_str(&stored).unwrap()
+    }
+
+    fn set_album_key(desktop: &Desktop, job: i64, key: &str, value: Value) {
+        let db = lock(&desktop.db);
+        let stored: String = db
+            .query_row("SELECT settings_json FROM jobs WHERE id=?", [job], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        let mut map: Map<String, Value> = serde_json::from_str(&stored).unwrap();
+        map.insert(key.into(), value);
+        db.execute(
+            "UPDATE jobs SET settings_json=? WHERE id=?",
+            (serde_json::to_string(&map).unwrap(), job),
+        )
+        .unwrap();
+    }
+
+    fn boundary_and_arrival(desktop: &Desktop, job: i64) -> (i64, Option<f64>) {
+        let map = album_map(desktop, job);
+        (
+            map.get("newest_session_after_id")
+                .and_then(Value::as_i64)
+                .unwrap_or(0),
+            map.get("newest_session_last_arrival_at")
+                .and_then(Value::as_f64),
+        )
+    }
+
+    fn batch(desktop: &Desktop, job: i64, names: &[&str]) {
+        let photos = {
+            let db = lock(&desktop.db);
+            let root: String = db
+                .query_row("SELECT root FROM jobs WHERE id=?", [job], |r| r.get(0))
+                .unwrap();
+            PathBuf::from(root)
+        };
+        let found: Vec<PathBuf> = names.iter().map(|name| photos.join(name)).collect();
+        add(desktop, job, &found).unwrap();
+    }
+
+    /// A watcher batch joins the newest session unless four hours or more
+    /// passed since photos last arrived. The arrival time is stored on the
+    /// album, so it survives a reopen; a clock that went backwards joins
+    /// this batch, stamps now, and leaves the next batch to be judged
+    /// normally. A manual import (through `set_newest_boundary`) always
+    /// starts a new session and stamps now.
+    #[test]
+    fn watcher_batches_join_unless_four_hours_passed_since_the_last_arrival() {
+        let (root, desktop, job) = scratch_library();
+        let now = crate::now();
+        set_album_key(
+            &desktop,
+            job,
+            "newest_session_last_arrival_at",
+            json!(now - 3600.0),
+        );
+        batch(&desktop, job, &["d.CR3", "e.CR3"]);
+        let (boundary, arrival) = boundary_and_arrival(&desktop, job);
+        assert_eq!(
+            boundary, 1,
+            "an hour since the last arrival joins the session"
+        );
+        assert!(
+            arrival.is_some_and(|at| at > now - 3600.0 && at <= crate::now()),
+            "the arrival moved to this batch: {arrival:?}"
+        );
+        batch(&desktop, job, &["f.CR3"]);
+        assert_eq!(
+            boundary_and_arrival(&desktop, job).0,
+            1,
+            "a batch right after the last one still joins"
+        );
+
+        // Four hours or more since the last arrival starts a new session.
+        set_album_key(
+            &desktop,
+            job,
+            "newest_session_last_arrival_at",
+            json!(crate::now() - 14400.0),
+        );
+        batch(&desktop, job, &["g.CR3"]);
+        assert_eq!(
+            boundary_and_arrival(&desktop, job).0,
+            6,
+            "the boundary moved to everything before this batch"
+        );
+
+        // The clock going backwards (a stamp a year ahead, corrected)
+        // still joins this batch, but the stamp becomes now, so the next
+        // batch is judged normally instead of joining for a year.
+        let future = crate::now() + 7200.0;
+        set_album_key(
+            &desktop,
+            job,
+            "newest_session_last_arrival_at",
+            json!(future),
+        );
+        let before = crate::now();
+        batch(&desktop, job, &["h.CR3"]);
+        let (boundary, arrival) = boundary_and_arrival(&desktop, job);
+        assert_eq!(boundary, 6, "a backwards clock starts no session");
+        assert!(
+            arrival.is_some_and(|at| at >= before && at <= crate::now()),
+            "the stamp becomes now, not the corrected-from future: {arrival:?}"
+        );
+        // Judged normally from that stamp: four hours later starts a session.
+        let stamped = arrival.unwrap();
+        set_album_key(
+            &desktop,
+            job,
+            "newest_session_last_arrival_at",
+            json!(stamped - 14400.0),
+        );
+        batch(&desktop, job, &["i.CR3"]);
+        assert_eq!(
+            boundary_and_arrival(&desktop, job).0,
+            8,
+            "a batch four hours after the corrected stamp starts a session"
+        );
+
+        // A manual import always starts a new session, even inside the
+        // break, and its stamp is now even if a future stamp stood there.
+        set_album_key(
+            &desktop,
+            job,
+            "newest_session_last_arrival_at",
+            json!(future),
+        );
+        let before = crate::now();
+        {
+            let db = lock(&desktop.db);
+            crate::desktop::set_newest_boundary(&db, job, 9).unwrap();
+        }
+        let (boundary, arrival) = boundary_and_arrival(&desktop, job);
+        assert_eq!(boundary, 9, "a manual import always starts a new session");
+        assert!(
+            arrival.is_some_and(|at| at >= before && at <= crate::now()),
+            "the manual stamp is now, not the future one: {arrival:?}"
+        );
+
+        // The stored arrival drives the decision after a reopen too.
+        set_album_key(&desktop, job, "newest_session_after_id", json!(8));
+        set_album_key(
+            &desktop,
+            job,
+            "newest_session_last_arrival_at",
+            json!(crate::now() - 14400.0),
+        );
+        drop(desktop);
+        let desktop = Desktop::open(root.clone()).unwrap();
+        batch(&desktop, job, &["j.CR3"]);
+        assert_eq!(
+            boundary_and_arrival(&desktop, job).0,
+            9,
+            "four hours since the stored arrival, across a reopen, starts a session"
+        );
+        drop(desktop);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// One file whose name is not valid UTF-8 must not stop the others in
+    /// its batch from joining the album.
+    #[cfg(unix)]
+    #[test]
+    fn a_non_utf8_name_does_not_stop_the_rest_of_the_batch() {
+        use std::os::unix::ffi::OsStringExt;
+        let (root, desktop, job) = scratch_library();
+        let photos = root.join("photos");
+        let mut bad_bytes = photos.as_os_str().as_encoded_bytes().to_vec();
+        bad_bytes.extend_from_slice(b"/bad\xff.CR3");
+        let bad = PathBuf::from(std::ffi::OsString::from_vec(bad_bytes));
+        let found = vec![
+            photos.join("good1.CR3"),
+            bad.clone(),
+            photos.join("good2.CR3"),
+        ];
+        let outcome = add(&desktop, job, &found).unwrap();
+        assert_eq!(outcome.added, 2, "both good photos joined");
+        assert_eq!(
+            outcome.skipped,
+            vec![bad.clone()],
+            "only the bad name was left out"
+        );
+        // Said once, however often the folder offers it again.
+        let mut reported = HashSet::new();
+        let first = newly_skipped(&mut reported, &outcome.skipped);
+        assert_eq!(first.len(), 1);
+        assert!(
+            newly_skipped(&mut reported, &outcome.skipped).is_empty(),
+            "the same file is not said twice"
+        );
+        let message = skipped_message(&first);
+        assert!(message.contains("bad"), "{message}");
+        assert!(message.contains("not valid UTF-8"), "{message}");
+        // A batch of only the bad name adds nothing and stamps nothing.
+        let before = boundary_and_arrival(&desktop, job);
+        let only_bad = add(&desktop, job, std::slice::from_ref(&bad)).unwrap();
+        assert_eq!(only_bad.added, 0);
+        assert_eq!(
+            boundary_and_arrival(&desktop, job),
+            before,
+            "no arrival is stamped for a batch that added nothing"
+        );
+        let stored: Vec<String> = {
+            let db = lock(&desktop.db);
+            let mut stmt = db
+                .prepare("SELECT path FROM images WHERE job_id=? ORDER BY path")
+                .unwrap();
+            stmt.query_map([job], |r| r.get::<_, String>(0))
+                .unwrap()
+                .map(Result::unwrap)
+                .collect()
+        };
+        assert!(
+            stored.iter().any(|path| path.ends_with("good1.CR3")),
+            "the first good photo joined: {stored:?}"
+        );
+        assert!(
+            stored.iter().any(|path| path.ends_with("good2.CR3")),
+            "the photo after the bad name joined too: {stored:?}"
+        );
+        assert_eq!(stored.len(), 5, "three already held, two added: {stored:?}");
+        drop(desktop);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 }
 
 #[cfg(test)]

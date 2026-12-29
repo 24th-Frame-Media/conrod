@@ -485,7 +485,64 @@ fn migrate(conn: &Connection) -> Result<()> {
              END;",
     )?;
     backfill_read_at(conn)?;
+    clear_leftover_frame_rejects(conn)?;
     Ok(())
+}
+
+/// The stamp `clear_leftover_frame_rejects` writes into `library_migrations`
+/// once it has run, so it never runs twice on one library.
+pub const LEFTOVER_REJECTS_MIGRATION: &str = "frame_rejects_leave_subjects_v1";
+
+/// One-time repair for libraries written before frame marks stopped touching
+/// subjects (8193318c): up to beta 2, rejecting a frame wrote rejected=1 on
+/// every subject and taking it back cleared them, so a frame rejected then
+/// and taken back now kept its subjects rejected. For every frame still
+/// rejected whose subjects are ALL rejected, clear the subjects' rejected
+/// and leave each cull reason standing, so an auto-cull stays set aside on
+/// its own reason and only the frame's mark is lost. Frames with a mix of
+/// subjects, frames not rejected, and frames with no subjects are untouched.
+///
+/// The update and the stamp land in one transaction: a crash between them
+/// rolls both back and the next open runs it again, and once stamped it
+/// never runs again. A library made by this version is stamped at creation,
+/// before any mark exists, so it is never touched either. While such a
+/// frame stays rejected nothing visible changes: the frame itself still
+/// sets its subjects aside everywhere they are read.
+fn clear_leftover_frame_rejects(conn: &Connection) -> Result<usize> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS library_migrations (
+             name TEXT PRIMARY KEY,
+             applied_at REAL NOT NULL
+         );",
+    )?;
+    let stamped: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM library_migrations WHERE name=?1)",
+        [LEFTOVER_REJECTS_MIGRATION],
+        |row| row.get(0),
+    )?;
+    if stamped {
+        return Ok(0);
+    }
+    in_transaction(conn, |conn| {
+        let cleared = conn.execute(
+            "UPDATE detections SET rejected=0
+              WHERE COALESCE(rejected,0)=1
+                AND image_id IN (
+                    SELECT i.id FROM images i
+                     WHERE COALESCE(i.rejected,0)=1
+                       AND EXISTS (SELECT 1 FROM detections d WHERE d.image_id=i.id)
+                       AND NOT EXISTS (SELECT 1 FROM detections d2
+                                        WHERE d2.image_id=i.id
+                                          AND COALESCE(d2.rejected,0)=0)
+                )",
+            [],
+        )?;
+        conn.execute(
+            "INSERT INTO library_migrations(name,applied_at) VALUES(?,?)",
+            (LEFTOVER_REJECTS_MIGRATION, now_unix()),
+        )?;
+        Ok(cleared)
+    })
 }
 
 /// Albums identified before `read_at` existed already carry the reading in
