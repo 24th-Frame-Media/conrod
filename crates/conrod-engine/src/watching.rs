@@ -312,10 +312,215 @@ fn run(
 fn add(d: &Desktop, job: i64, found: &[PathBuf]) -> Result<(), String> {
     let db = lock(&d.db);
     let tx = db.unchecked_transaction().map_err(|e| e.to_string())?;
-    // Frames a watch finds are a new session too: the boundary moves to
-    // what the album held before them, in the same transaction.
+    // Frames a watch finds join the newest session, unless four hours or
+    // more passed since photos last arrived: the boundary only moves then,
+    // in the same transaction that adds the frames.
     let prior_max = crate::desktop::max_image_id(&tx, job)?;
     conrod_store::add_images(&tx, job, found).map_err(|e| e.to_string())?;
-    crate::desktop::set_newest_boundary(&tx, job, prior_max)?;
+    crate::desktop::set_watcher_newest_boundary(&tx, job, prior_max, crate::now())?;
     tx.commit().map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::desktop::Desktop;
+    use serde_json::{Map, Value};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    fn scratch_library() -> (PathBuf, Arc<Desktop>, i64) {
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let root = std::env::temp_dir().join(format!(
+            "conrod-watcher-session-{}-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::Relaxed),
+            crate::now() as i64
+        ));
+        let photos = root.join("photos");
+        std::fs::create_dir_all(&photos).unwrap();
+        let desktop = Desktop::open(root.clone()).unwrap();
+        let job = {
+            let db = lock(&desktop.db);
+            let job = conrod_store::create_job(
+                &db,
+                &photos,
+                Some("Watch"),
+                &json!({ "newest_session_after_id": 1 }),
+            )
+            .unwrap();
+            let paths: Vec<PathBuf> = ["a.CR3", "b.CR3", "c.CR3"]
+                .iter()
+                .map(|name| photos.join(name))
+                .collect();
+            conrod_store::add_images(&db, job, &paths).unwrap();
+            job
+        };
+        (root, desktop, job)
+    }
+
+    fn album_map(desktop: &Desktop, job: i64) -> Map<String, Value> {
+        let db = lock(&desktop.db);
+        let stored: String = db
+            .query_row("SELECT settings_json FROM jobs WHERE id=?", [job], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        serde_json::from_str(&stored).unwrap()
+    }
+
+    fn set_album_key(desktop: &Desktop, job: i64, key: &str, value: Value) {
+        let db = lock(&desktop.db);
+        let stored: String = db
+            .query_row("SELECT settings_json FROM jobs WHERE id=?", [job], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        let mut map: Map<String, Value> = serde_json::from_str(&stored).unwrap();
+        map.insert(key.into(), value);
+        db.execute(
+            "UPDATE jobs SET settings_json=? WHERE id=?",
+            (serde_json::to_string(&map).unwrap(), job),
+        )
+        .unwrap();
+    }
+
+    fn boundary_and_arrival(desktop: &Desktop, job: i64) -> (i64, Option<f64>) {
+        let map = album_map(desktop, job);
+        (
+            map.get("newest_session_after_id")
+                .and_then(Value::as_i64)
+                .unwrap_or(0),
+            map.get("newest_session_last_arrival_at")
+                .and_then(Value::as_f64),
+        )
+    }
+
+    fn batch(desktop: &Desktop, job: i64, names: &[&str]) {
+        let photos = {
+            let db = lock(&desktop.db);
+            let root: String = db
+                .query_row("SELECT root FROM jobs WHERE id=?", [job], |r| r.get(0))
+                .unwrap();
+            PathBuf::from(root)
+        };
+        let found: Vec<PathBuf> = names.iter().map(|name| photos.join(name)).collect();
+        add(desktop, job, &found).unwrap();
+    }
+
+    /// A watcher batch joins the newest session unless four hours or more
+    /// passed since photos last arrived. The arrival time is stored on the
+    /// album, so it survives a reopen; a clock that went backwards joins
+    /// this batch, stamps now, and leaves the next batch to be judged
+    /// normally. A manual import (through `set_newest_boundary`) always
+    /// starts a new session and stamps now.
+    #[test]
+    fn watcher_batches_join_unless_four_hours_passed_since_the_last_arrival() {
+        let (root, desktop, job) = scratch_library();
+        let now = crate::now();
+        set_album_key(
+            &desktop,
+            job,
+            "newest_session_last_arrival_at",
+            json!(now - 3600.0),
+        );
+        batch(&desktop, job, &["d.CR3", "e.CR3"]);
+        let (boundary, arrival) = boundary_and_arrival(&desktop, job);
+        assert_eq!(boundary, 1, "an hour since the last arrival joins the session");
+        assert!(
+            arrival.is_some_and(|at| at > now - 3600.0 && at <= crate::now()),
+            "the arrival moved to this batch: {arrival:?}"
+        );
+        batch(&desktop, job, &["f.CR3"]);
+        assert_eq!(
+            boundary_and_arrival(&desktop, job).0,
+            1,
+            "a batch right after the last one still joins"
+        );
+
+        // Four hours or more since the last arrival starts a new session.
+        set_album_key(
+            &desktop,
+            job,
+            "newest_session_last_arrival_at",
+            json!(crate::now() - 14400.0),
+        );
+        batch(&desktop, job, &["g.CR3"]);
+        assert_eq!(
+            boundary_and_arrival(&desktop, job).0,
+            6,
+            "the boundary moved to everything before this batch"
+        );
+
+        // The clock going backwards (a stamp a year ahead, corrected)
+        // still joins this batch, but the stamp becomes now, so the next
+        // batch is judged normally instead of joining for a year.
+        let future = crate::now() + 7200.0;
+        set_album_key(
+            &desktop,
+            job,
+            "newest_session_last_arrival_at",
+            json!(future),
+        );
+        let before = crate::now();
+        batch(&desktop, job, &["h.CR3"]);
+        let (boundary, arrival) = boundary_and_arrival(&desktop, job);
+        assert_eq!(boundary, 6, "a backwards clock starts no session");
+        assert!(
+            arrival.is_some_and(|at| at >= before && at <= crate::now()),
+            "the stamp becomes now, not the corrected-from future: {arrival:?}"
+        );
+        // Judged normally from that stamp: four hours later starts a session.
+        let stamped = arrival.unwrap();
+        set_album_key(
+            &desktop,
+            job,
+            "newest_session_last_arrival_at",
+            json!(stamped - 14400.0),
+        );
+        batch(&desktop, job, &["i.CR3"]);
+        assert_eq!(
+            boundary_and_arrival(&desktop, job).0,
+            8,
+            "a batch four hours after the corrected stamp starts a session"
+        );
+
+        // A manual import always starts a new session, even inside the
+        // break, and its stamp is now even if a future stamp stood there.
+        set_album_key(
+            &desktop,
+            job,
+            "newest_session_last_arrival_at",
+            json!(future),
+        );
+        let before = crate::now();
+        {
+            let db = lock(&desktop.db);
+            crate::desktop::set_newest_boundary(&db, job, 9).unwrap();
+        }
+        let (boundary, arrival) = boundary_and_arrival(&desktop, job);
+        assert_eq!(boundary, 9, "a manual import always starts a new session");
+        assert!(
+            arrival.is_some_and(|at| at >= before && at <= crate::now()),
+            "the manual stamp is now, not the future one: {arrival:?}"
+        );
+
+        // The stored arrival drives the decision after a reopen too.
+        set_album_key(&desktop, job, "newest_session_after_id", json!(8));
+        set_album_key(
+            &desktop,
+            job,
+            "newest_session_last_arrival_at",
+            json!(crate::now() - 14400.0),
+        );
+        drop(desktop);
+        let desktop = Desktop::open(root.clone()).unwrap();
+        batch(&desktop, job, &["j.CR3"]);
+        assert_eq!(
+            boundary_and_arrival(&desktop, job).0,
+            9,
+            "four hours since the stored arrival, across a reopen, starts a session"
+        );
+        drop(desktop);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 }

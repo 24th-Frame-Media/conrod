@@ -26,12 +26,18 @@ pub type Result<T> = std::result::Result<T, String>;
 fn scalar(db: &Connection, sql: &str, args: impl rusqlite::Params) -> Result<i64> {
     db.query_row(sql, args, |row| row.get(0)).map_err(err)
 }
+/// The break that ends a session: four hours. `shooting_times` does not
+/// count a gap of this long as time at the track, and a watched-folder
+/// batch arriving this long after the last photos arrived starts a new
+/// newest session instead of joining the current one.
+pub(crate) const SESSION_BREAK_SECONDS: f64 = 14400.0;
+
 /// The seconds spent shooting, for each album with two timed photos or more:
 /// from its first photo to its last without the breaks of four hours and longer.
 /// A night between two days is not time at the track.
 fn shooting_times(db: &Connection, visible: &str, args: impl rusqlite::Params) -> Result<Vec<f64>> {
     let sql = format!(
-        "SELECT SUM(CASE WHEN gap<14400 THEN gap ELSE 0 END) AS seconds FROM (
+        "SELECT SUM(CASE WHEN gap<{SESSION_BREAK_SECONDS} THEN gap ELSE 0 END) AS seconds FROM (
              SELECT i.job_id AS job, i.taken_at - LAG(i.taken_at)
                     OVER (PARTITION BY i.job_id ORDER BY i.taken_at) AS gap
                FROM images i WHERE {visible} AND i.taken_at IS NOT NULL
@@ -361,32 +367,84 @@ pub(crate) fn max_image_id(db: &Connection, job: i64) -> Result<i64> {
     )
 }
 
-/// Record `boundary` in the album's `settings_json` as its newest-session
-/// edge (see `Settings::newest_session_after_id`), next to whatever else the
-/// album carries. Called in the same transaction that adds the new frames:
-/// a scan that adds nothing never calls it, so the previous newest session
-/// stands.
-pub(crate) fn set_newest_boundary(db: &Connection, job: i64, boundary: i64) -> Result<()> {
+/// When photos last arrived in this album (Unix seconds, the wall clock
+/// when a batch was added), next to its newest-session edge in
+/// `settings_json`. A watched-folder batch is measured against it.
+pub(crate) const NEWEST_ARRIVAL_KEY: &str = "newest_session_last_arrival_at";
+
+/// Record an arrival at `now_secs`. The stamp always becomes now: if the
+/// clock went backwards (it was once set a year ahead and has been
+/// corrected, so `now < last` holds for a year), keeping the old stamp
+/// would join every batch to the same session for that year. The batch
+/// that finds the backwards clock still joins (see
+/// `set_watcher_newest_boundary`); stamping now leaves the next batch to
+/// be judged normally.
+fn stamp_newest_arrival(map: &mut Map<String, Value>, now_secs: f64) {
+    map.insert(NEWEST_ARRIVAL_KEY.into(), json!(now_secs));
+}
+
+fn newest_album_map(db: &Connection, job: i64) -> Result<Map<String, Value>> {
     let stored: Option<String> = db
         .query_row("SELECT settings_json FROM jobs WHERE id=?", [job], |r| {
             r.get(0)
         })
         .optional()
         .map_err(err)?;
-    let mut map: Map<String, Value> = stored
+    Ok(stored
         .and_then(|text| serde_json::from_str::<Map<String, Value>>(&text).ok())
-        .unwrap_or_default();
-    map.insert(
-        "newest_session_after_id".into(),
-        Value::Number(boundary.into()),
-    );
-    let text = serde_json::to_string(&map).map_err(err)?;
+        .unwrap_or_default())
+}
+
+fn write_newest_album_map(db: &Connection, job: i64, map: &Map<String, Value>) -> Result<()> {
+    let text = serde_json::to_string(map).map_err(err)?;
     db.execute(
         "UPDATE jobs SET settings_json=? WHERE id=?",
         params![text, job],
     )
     .map_err(err)?;
     Ok(())
+}
+
+/// Record `boundary` in the album's `settings_json` as its newest-session
+/// edge (see `Settings::newest_session_after_id`), next to whatever else the
+/// album carries, and stamp the arrival. This is the manual-import edge: a
+/// manual import that adds photos always starts a new session. Called in
+/// the same transaction that adds the new frames: a scan that adds nothing
+/// never calls it, so the previous newest session stands.
+pub(crate) fn set_newest_boundary(db: &Connection, job: i64, boundary: i64) -> Result<()> {
+    let mut map = newest_album_map(db, job)?;
+    map.insert(
+        "newest_session_after_id".into(),
+        Value::Number(boundary.into()),
+    );
+    stamp_newest_arrival(&mut map, now());
+    write_newest_album_map(db, job, &map)
+}
+
+/// The watched-folder edge: a batch joins the current newest session
+/// unless [`SESSION_BREAK_SECONDS`] or more passed since photos last
+/// arrived (the stored arrival, so this survives a restart and a backwards
+/// clock). The boundary only moves to `prior_max` then; either way the
+/// arrival is stamped. Called in the same transaction that adds the batch.
+pub(crate) fn set_watcher_newest_boundary(
+    db: &Connection,
+    job: i64,
+    prior_max: i64,
+    now_secs: f64,
+) -> Result<()> {
+    let mut map = newest_album_map(db, job)?;
+    let break_reached = map
+        .get(NEWEST_ARRIVAL_KEY)
+        .and_then(Value::as_f64)
+        .is_some_and(|last| now_secs >= last && now_secs - last >= SESSION_BREAK_SECONDS);
+    if break_reached {
+        map.insert(
+            "newest_session_after_id".into(),
+            Value::Number(prior_max.into()),
+        );
+    }
+    stamp_newest_arrival(&mut map, now_secs);
+    write_newest_album_map(db, job, &map)
 }
 
 /// Burst keys stay small and positive; a keep-set's key is offset past them so
@@ -2584,6 +2642,7 @@ impl Desktop {
                     if let Some(map) = stored.as_object_mut() {
                         conrod_core::settings::follow_global_vlm(map);
                         map.insert("native_scan_stage".into(), json!(stage_word));
+                        map.insert(NEWEST_ARRIVAL_KEY.into(), json!(now()));
                         if suppress_auto_apply {
                             map.insert(READ_ONLY_RUN.into(), json!(true));
                         }
