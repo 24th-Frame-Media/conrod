@@ -27,8 +27,12 @@ const POLL: Duration = Duration::from_secs(2);
 struct Requests {
     exec: Rc<RefCell<Option<Exec>>>,
     fetching: Cell<bool>,
-    /// (album, results time) already announced as ready.
+    /// (album, results time) already announced as ready. Seeded silently
+    /// from the first fetch: only scans finishing in THIS run are announced.
     announced: RefCell<HashSet<(i64, String)>>,
+    baselined: Cell<bool>,
+    /// Taken request files already presented (until the engine files them).
+    presented: RefCell<HashSet<String>>,
     timer: slint::Timer,
 }
 
@@ -44,18 +48,6 @@ fn words(text: &str) -> String {
     t(text, None, None)
 }
 
-fn photos(count: i64) -> String {
-    if count == 1 {
-        t("1 photo", None, None)
-    } else {
-        t(
-            "{count} photos",
-            Some(&[("count", count.to_string())]),
-            None,
-        )
-    }
-}
-
 /// Wire the poll. The engine's command pool may not be open yet; fetches
 /// wait for it inside the call.
 pub fn install(app: &App, exec: Rc<RefCell<Option<Exec>>>) {
@@ -63,6 +55,8 @@ pub fn install(app: &App, exec: Rc<RefCell<Option<Exec>>>) {
         exec,
         fetching: Cell::new(false),
         announced: RefCell::new(HashSet::new()),
+        baselined: Cell::new(false),
+        presented: RefCell::new(HashSet::new()),
         timer: slint::Timer::default(),
     });
     CTL.with(|slot| *slot.borrow_mut() = Some(ctl.clone()));
@@ -104,37 +98,117 @@ fn fetch(app: &App) {
     });
 }
 
+/// Confirm to the engine that the window acted on this taken request: only
+/// now is it filed away, so an unanswered request survives a restart.
+fn ack(app: &App, file: &str) {
+    if file.is_empty() {
+        return;
+    }
+    with_ctl(|ctl| {
+        ctl.presented.borrow_mut().remove(file);
+        let pool = ctl.exec.borrow().clone();
+        let pool = pool.borrow();
+        if let Some(exec) = pool.as_ref() {
+            exec.call(
+                app,
+                "lightroom_requests_ack",
+                json!({ "files": [file] }),
+                |_, _| {},
+            );
+        }
+    });
+}
+
 fn handle(app: &App, value: &Value) {
     if let Some(requests) = value["requests"].as_array() {
         for request in requests {
+            // A taken request is presented until it is filed away; never
+            // present the same one twice in a run.
+            let file = request["file"].as_str().unwrap_or_default().to_string();
+            let fresh = with_ctl(|ctl| ctl.presented.borrow_mut().insert(file.clone()))
+                .unwrap_or(true);
+            if !fresh {
+                continue;
+            }
             match request["kind"].as_str() {
                 Some("import") => on_import(app, request),
                 Some("open") => on_open(app, request),
-                _ => {} // results: the package is written; albums.json says so
+                // results: the package is written; albums.json says so.
+                _ => ack(app, &file),
             }
         }
     }
     if let Some(ready) = value["ready"].as_array() {
         with_ctl(|ctl| {
             let mut announced = ctl.announced.borrow_mut();
+            let mut new_ready = false;
             for album in ready {
                 let key = (
                     album["jobId"].as_i64().unwrap_or(-1),
                     album["resultsAt"].as_str().unwrap_or_default().to_string(),
                 );
-                if announced.insert(key) {
-                    crate::toast(
-                        app,
-                        &words("Ready for Lightroom. In Lightroom, press Get results."),
-                        false,
-                    );
+                if announced.insert(key) && ctl.baselined.get() {
+                    new_ready = true;
                 }
+            }
+            // The first fetch only remembers what was already ready: albums
+            // from earlier runs are not announced again at every start.
+            ctl.baselined.set(true);
+            if new_ready {
+                crate::toast(
+                    app,
+                    &words("Ready for Lightroom. In Lightroom, press Get results."),
+                    false,
+                );
             }
         });
     }
 }
 
 fn on_import(app: &App, request: &Value) {
+    let file = request["file"].as_str().unwrap_or_default().to_string();
+    // Photos on several drives: say so and stop. Nothing half-started, no
+    // sheet filled in, no album opened.
+    if request["error"].as_str() == Some("drives") {
+        let drives: Vec<String> = request["drives"]
+            .as_array()
+            .map(|list| {
+                list.iter()
+                    .filter_map(|drive| drive.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default();
+        crate::toast(
+            app,
+            &t(
+                "These photos are on {count} drives ({drives}). Conrod can cull one drive at a time. Select the photos of one drive in Lightroom and try again.",
+                Some(&[
+                    ("count", drives.len().to_string()),
+                    ("drives", drives.join(" and ")),
+                ]),
+                None,
+            ),
+            true,
+        );
+        ack(app, &file);
+        return;
+    }
+    // A folder that cannot be reached: say which drive is missing and stop.
+    if let Some(missing) = request["missing"].as_array().filter(|m| !m.is_empty()) {
+        let drive = missing[0]["drive"].as_str().unwrap_or_default();
+        let said = if drive.is_empty() {
+            words("Conrod cannot reach this folder. Check that it is connected, then ask Lightroom again.")
+        } else {
+            t(
+                "This folder is on drive {drive}, which Conrod cannot reach. Connect it, then ask Lightroom again.",
+                Some(&[("drive", drive)]),
+                None,
+            )
+        };
+        crate::toast(app, &said, true);
+        ack(app, &file);
+        return;
+    }
     tray::focus(app);
     let source_name = request["source"]["name"].as_str().unwrap_or_default();
     let count = request["photoCount"].as_i64().unwrap_or(0);
@@ -150,19 +224,14 @@ fn on_import(app: &App, request: &Value) {
     } else {
         source_name
     };
-    if let Some(missing) = request["missing"].as_array().filter(|m| !m.is_empty()) {
-        let drive = missing[0]["drive"].as_str().unwrap_or_default();
-        let said = if drive.is_empty() {
-            words("Conrod cannot reach this folder. Check that it is connected, then ask Lightroom again.")
-        } else {
-            t(
-                "This folder is on drive {drive}, which Conrod cannot reach. Connect it, then ask Lightroom again.",
-                Some(&[("drive", drive)]),
-                None,
-            )
-        };
-        crate::toast(app, &said, true);
-    }
+    let only_photos: Vec<String> = request["onlyPhotos"]
+        .as_array()
+        .map(|list| {
+            list.iter()
+                .filter_map(|item| item.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
     // Already an album: open it instead of the import sheet.
     if let Some(album) = request["album"].as_object() {
         let job =
@@ -176,66 +245,80 @@ fn on_import(app: &App, request: &Value) {
             let root = request["root"].as_str().unwrap_or_default().to_string();
             let origin = source_name.to_string();
             let recursive = request["recursive"].as_bool().unwrap_or(true);
+            let only = only_photos.clone();
             let weak = app.as_weak();
+            let weak_ack = app.as_weak();
+            let file_ack = file.clone();
             crate::dialogs::confirm(
                 app,
                 &words("Already in Conrod"),
-                &format!(
-                    "{} {}",
+                &if fresh == 1 {
                     t(
-                        "{label} is already in Conrod, with {fresh} new {photos}.",
-                        Some(&[
-                            ("label", label),
-                            ("fresh", fresh.to_string()),
-                            (
-                                "photos",
-                                if fresh == 1 { "photo" } else { "photos" }.to_string(),
-                            ),
-                        ]),
+                        "{label} is already in Conrod, with 1 new photo. Add it?",
+                        Some(&[("label", label)]),
                         None,
-                    ),
-                    words("Add them?")
-                ),
+                    )
+                } else {
+                    t(
+                        "{label} is already in Conrod, with {fresh} new photos. Add them?",
+                        Some(&[("label", label), ("fresh", fresh.to_string())]),
+                        None,
+                    )
+                },
                 &words("Add photos"),
                 false,
                 move |go| {
-                    if go {
-                        if let Some(app) = weak.upgrade() {
-                            scan_with(app, &root, recursive, &origin);
+                    if let Some(app) = weak.upgrade() {
+                        if go {
+                            scan_with(app, &root, recursive, &origin, &only);
                         }
                     }
+                    if let Some(app) = weak_ack.upgrade() {
+                        ack(&app, &file_ack);
+                    }
+                    let _ = &weak;
                 },
             );
+        } else {
+            ack(app, &file);
         }
         return;
     }
-    let leave_out: Vec<String> = request["leaveOut"]
-        .as_array()
-        .map(|list| {
-            list.iter()
-                .filter_map(|item| item.as_str().map(str::to_string))
-                .collect()
-        })
-        .unwrap_or_default();
-    let line = t(
-        "From Lightroom: {photos} in {name}",
-        Some(&[("photos", photos(count)), ("name", named.to_string())]),
-        None,
-    );
+    let line = if count == 1 {
+        t(
+            "From Lightroom: 1 photo in {name}",
+            Some(&[("name", named.to_string())]),
+            None,
+        )
+    } else {
+        t(
+            "From Lightroom: {count} photos in {name}",
+            Some(&[("count", count.to_string()), ("name", named.to_string())]),
+            None,
+        )
+    };
+    let weak = app.as_weak();
+    let file_ack = file.clone();
     import::fill_from_lightroom(
         app,
         request["root"].as_str().unwrap_or_default(),
         request["recursive"].as_bool().unwrap_or(true),
         source_name,
         source_name,
-        &leave_out,
+        &only_photos,
         &line,
+        move || {
+            if let Some(app) = weak.upgrade() {
+                ack(&app, &file_ack);
+            }
+        },
     );
 }
 
 /// Start the scan of a folder that is already an album, for the new photos:
-/// the photographer's Start press, asked for by the confirm above.
-fn scan_with(app: &App, root: &str, recursive: bool, origin: &str) {
+/// the photographer's Start press, asked for by the confirm above. For a
+/// collection or selection only the sent photos are added (`only_photos`).
+fn scan_with(app: &App, root: &str, recursive: bool, origin: &str, only_photos: &[String]) {
     with_ctl(|ctl| {
         let pool = ctl.exec.borrow().clone();
         let pool = pool.borrow();
@@ -247,6 +330,9 @@ fn scan_with(app: &App, root: &str, recursive: bool, origin: &str) {
             });
             if !origin.trim().is_empty() {
                 args["lightroomOrigin"] = json!(origin);
+            }
+            if !only_photos.is_empty() {
+                args["onlyPhotos"] = json!(only_photos);
             }
             exec.call(app, "scan", args, |app, reply| {
                 if let Ok(value) = reply {
@@ -261,6 +347,7 @@ fn scan_with(app: &App, root: &str, recursive: bool, origin: &str) {
 }
 
 fn on_open(app: &App, request: &Value) {
+    let file = request["file"].as_str().unwrap_or_default().to_string();
     tray::focus(app);
     let job = request["jobId"].as_i64();
     if let Some(job) = job.filter(|job| *job >= 0) {
@@ -269,10 +356,13 @@ fn on_open(app: &App, request: &Value) {
         if let Some(image) = request["imageId"].as_i64() {
             crate::screens::review::open_in_loupe(app, image);
         }
+        ack(app, &file);
         return;
     }
     let folder = request["folder"].as_str().unwrap_or_default().to_string();
     let weak = app.as_weak();
+    let weak_ack = app.as_weak();
+    let file_ack = file.clone();
     crate::dialogs::confirm(
         app,
         &words("Not in Conrod yet"),
@@ -282,8 +372,11 @@ fn on_open(app: &App, request: &Value) {
         move |go| {
             if go {
                 if let Some(app) = weak.upgrade() {
-                    import::fill_from_lightroom(app, &folder, true, "", "", &[], "");
+                    import::fill_from_lightroom(app, &folder, true, "", "", &[], "", || {});
                 }
+            }
+            if let Some(app) = weak_ack.upgrade() {
+                ack(&app, &file_ack);
             }
         },
     );
@@ -310,11 +403,13 @@ mod tests {
         let value = json!({
             "requests": [{
                 "kind": "import",
+                "file": "import-bathurst-friday-1.json",
                 "source": {"type": "collection", "name": "Bathurst Friday"},
                 "root": "/photos/bathurst",
                 "recursive": true,
                 "photoCount": 812,
-                "leaveOut": ["raw/skip.CR3"],
+                "onlyPhotos": ["/photos/bathurst/keep.CR3"],
+                "missingPhotos": 0,
                 "missing": [],
                 "album": null,
             }],
@@ -343,15 +438,33 @@ mod tests {
         let state = app.global::<crate::ImportState>();
         state.invoke_folder_edited("/my/typed/folder".into());
         assert!(import::draft_is_typed(&app));
-        import::fill_from_lightroom(&app, "/photos/bathurst", true, "Bathurst", "", &[], "");
+        let answered = Rc::new(Cell::new(false));
+        import::fill_from_lightroom(
+            &app,
+            "/photos/bathurst",
+            true,
+            "Bathurst",
+            "",
+            &[],
+            "",
+            {
+                let answered = answered.clone();
+                move || answered.set(true)
+            },
+        );
         assert!(app.get_confirm_open(), "the fill asks first");
         assert_eq!(state.get_folder(), "/my/typed/folder", "the draft stands");
+        assert!(
+            !answered.get(),
+            "the request is not confirmed away before the answer"
+        );
         app.invoke_confirm_answered(false);
         assert_eq!(
             state.get_folder(),
             "/my/typed/folder",
             "cancel keeps what was typed"
         );
+        assert!(answered.get(), "the answer confirms the request away");
     }
 
     #[test]
@@ -394,40 +507,57 @@ mod tests {
                 exec: Rc::new(RefCell::new(None)),
                 fetching: Cell::new(false),
                 announced: RefCell::new(HashSet::new()),
+                baselined: Cell::new(false),
+                presented: RefCell::new(HashSet::new()),
                 timer: slint::Timer::default(),
             }))
         });
-        let value = json!({
+        let texts = |app: &App| {
+            let toasts = app.global::<crate::Shell>().get_toasts();
+            (0..toasts.row_count())
+                .filter_map(|at| toasts.row_data(at))
+                .map(|note| note.text.to_string())
+                .collect::<Vec<_>>()
+        };
+        // Ready since before this run: remembered, not announced.
+        let before = json!({
             "requests": [],
             "ready": [{"jobId": 4, "label": "Day one", "resultsAt": "2026-11-19T16:00:00Z"}],
         });
-        handle(&app, &value);
-        handle(&app, &value);
-        let toasts = app.global::<crate::Shell>().get_toasts();
-        let texts: Vec<String> = (0..toasts.row_count())
-            .filter_map(|at| toasts.row_data(at))
-            .map(|note| note.text.to_string())
-            .collect();
+        handle(&app, &before);
+        assert!(texts(&app).is_empty(), "earlier runs stay quiet");
+        // A scan finishes in this run (two at once: still one message).
+        let during = json!({
+            "requests": [],
+            "ready": [
+                {"jobId": 4, "label": "Day one", "resultsAt": "2026-11-20T16:00:00Z"},
+                {"jobId": 5, "label": "Day two", "resultsAt": "2026-11-20T16:01:00Z"},
+            ],
+        });
+        handle(&app, &during);
+        handle(&app, &during);
         assert_eq!(
-            texts,
+            texts(&app),
             ["Ready for Lightroom. In Lightroom, press Get results."],
-            "said once, in exactly these words"
+            "said once for this run's finished scans, in exactly these words"
         );
         CTL.with(|slot| *slot.borrow_mut() = None);
     }
 
     #[test]
-    fn a_missing_drive_is_named() {
+    fn a_missing_drive_is_named_and_nothing_opens() {
         let app = window();
         crate::screens::import::install(&app, None, false, None);
         let value = json!({
             "requests": [{
                 "kind": "import",
+                "file": "import-shoot-1.json",
                 "source": {"type": "folder", "name": "Shoot"},
                 "root": "D:\\Photos\\Shoot",
                 "recursive": true,
                 "photoCount": 0,
-                "leaveOut": [],
+                "onlyPhotos": [],
+                "missingPhotos": 0,
                 "missing": [{"path": "D:\\Photos\\Shoot", "drive": "D:"}],
                 "album": null,
             }],
@@ -444,8 +574,48 @@ mod tests {
             "the drive is named: {toast:?}"
         );
         assert!(
-            app.global::<crate::ImportState>().get_open(),
-            "the sheet is still filled in for the photographer to fix"
+            !app.global::<crate::ImportState>().get_open(),
+            "the message is shown and nothing else opens"
+        );
+        assert_eq!(
+            app.global::<crate::ImportState>().get_folder(),
+            "",
+            "the sheet is not filled in either"
+        );
+    }
+
+    #[test]
+    fn photos_on_two_drives_are_refused_with_the_exact_sentence() {
+        let app = window();
+        crate::screens::import::install(&app, None, false, None);
+        let value = json!({
+            "requests": [{
+                "kind": "import",
+                "file": "import-two-drives.json",
+                "error": "drives",
+                "drives": ["D:", "E:"],
+                "source": {"type": "selection", "name": "Picks"},
+                "photoCount": 2,
+                "onlyPhotos": [],
+                "missingPhotos": 0,
+                "missing": [],
+                "album": null,
+            }],
+            "ready": [],
+        });
+        handle(&app, &value);
+        let toasts = app.global::<crate::Shell>().get_toasts();
+        let toast: Vec<String> = (0..toasts.row_count())
+            .filter_map(|at| toasts.row_data(at))
+            .map(|note| note.text.to_string())
+            .collect();
+        assert_eq!(
+            toast,
+            ["These photos are on 2 drives (D: and E:). Conrod can cull one drive at a time. Select the photos of one drive in Lightroom and try again."]
+        );
+        assert!(
+            !app.global::<crate::ImportState>().get_open(),
+            "nothing is half-started"
         );
     }
 }

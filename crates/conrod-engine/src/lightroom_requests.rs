@@ -1,7 +1,7 @@
 //! Lightroom's requests to Conrod (issue #64): the app announcement, the
 //! albums status the plug-in reads, and the version-2 requests in `bridge\in`.
 //!
-//! The wire contract is `/tmp/opencode/lr-contract.md` (the same text the
+//! The wire contract is the Lightroom rows of `API.md` (the same text the
 //! plug-in half is built against): `app.json` rewritten at every real app
 //! start, `status\albums.json` whenever the albums change (at most every 2 s,
 //! always once at a scan's end), and requests of kind `import`, `open` and
@@ -202,7 +202,15 @@ pub fn write_app_json(d: &Desktop, exe: &str, app_version: &str) -> Result<PathB
 
 /// Where the last status write per bridge folder landed, and what it said
 /// (the albums array): unchanged albums are not rewritten.
-static LAST_STATUS: Mutex<Option<(PathBuf, Instant, String)>> = Mutex::new(None);
+/// Per bridge folder: when the albums were last LOOKED at (the throttle --
+/// looking is the expensive part, a query over every album), when they were
+/// last WRITTEN (the hourly keep-alive), and what the last write said.
+static LAST_STATUS: Mutex<Option<(PathBuf, Instant, Instant, String)>> = Mutex::new(None);
+/// How often the albums were actually read, per bridge folder (tests prove
+/// the throttle with it: polls that change nothing must not recount).
+#[cfg(test)]
+static STATUS_LOOKS: Mutex<std::collections::HashMap<PathBuf, usize>> =
+    Mutex::new(std::collections::HashMap::new());
 /// A failed status write is said once, never on every scan tick.
 static STATUS_LOGGED: AtomicBool = AtomicBool::new(false);
 
@@ -310,14 +318,26 @@ pub fn albums_payload(d: &Desktop) -> Result<Value> {
 pub fn maybe_write(d: &Desktop, force: bool) {
     let directory = status_dir(d);
     {
-        let last = lock(&LAST_STATUS);
-        if !force {
-            if let Some((path, at, _)) = last.as_ref() {
-                if *path == directory && at.elapsed() < THROTTLE {
-                    return;
-                }
-            }
+        let mut last = lock(&LAST_STATUS);
+        let throttled = !force
+            && last
+                .as_ref()
+                .is_some_and(|(path, looked, _, _)| {
+                    *path == directory && looked.elapsed() < THROTTLE
+                });
+        if throttled {
+            return;
         }
+        // Looking counts from now, whether or not anything is written: a
+        // status poll that finds no change must not recount every album.
+        match last.as_mut() {
+            Some((path, looked, _, _)) if *path == directory => *looked = Instant::now(),
+            slot => *slot = Some((directory.clone(), Instant::now(), Instant::now(), String::new())),
+        }
+    }
+    #[cfg(test)]
+    {
+        *lock(&STATUS_LOOKS).entry(directory.clone()).or_default() += 1;
     }
     let payload = match albums_payload(d) {
         Ok(payload) => payload,
@@ -329,14 +349,20 @@ pub fn maybe_write(d: &Desktop, force: bool) {
     let albums_text = payload["albums"].to_string();
     {
         let mut last = lock(&LAST_STATUS);
-        if let Some((path, at, said)) = last.as_ref() {
+        if let Some((path, _, written, said)) = last.as_ref() {
             // Unchanged albums are rewritten at most once an hour (the
             // keep-alive above), sooner only when something changed.
-            if *path == directory && *said == albums_text && !force && at.elapsed() < KEEPALIVE {
+            if *path == directory && *said == albums_text && !force && written.elapsed() < KEEPALIVE
+            {
                 return;
             }
         }
-        *last = Some((directory.clone(), Instant::now(), albums_text));
+        if let Some((path, _, written, said)) = last.as_mut() {
+            if *path == directory {
+                *written = Instant::now();
+                *said = albums_text.clone();
+            }
+        }
     }
     let bytes = match serde_json::to_vec_pretty(&payload) {
         Ok(bytes) => bytes,
@@ -381,12 +407,19 @@ pub fn set_origin(d: &Desktop, job: i64, origin: &str) {
     set_job_setting(d, job, "lightroom_origin", json!(origin.to_string()));
 }
 
+/// Keep the exact list of photos Lightroom sent, on the album: a later
+/// import of this folder honours it instead of pulling in the rest.
+pub fn set_only_photos(d: &Desktop, job: i64, paths: &[String]) {
+    set_job_setting(d, job, "lightroom_only", json!(paths));
+}
+
+/// One SQL statement (json_set, under the writer lock): a settings change
+/// the scan makes in between is never lost to a read-modify-write.
 fn set_job_setting(d: &Desktop, job: i64, key: &str, value: Value) {
-    let mut settings = job_settings(d, job);
-    settings.insert(key.to_string(), value);
+    let path = format!("$.{key}");
     let _ = lock(&d.db).execute(
-        "UPDATE jobs SET settings_json=? WHERE id=?",
-        params![Value::Object(settings).to_string(), job],
+        "UPDATE jobs SET settings_json=json_set(COALESCE(settings_json,'{}'),?1,?2) WHERE id=?3",
+        params![path, value, job],
     );
 }
 
@@ -419,6 +452,8 @@ struct Request {
     folders: Vec<(String, bool)>,
     photos: Vec<Value>,
     path: String,
+    /// When Lightroom made the request (its marks' made-at), if it said.
+    created: Option<f64>,
 }
 
 /// Whether a parsed file is a version-2 request this command consumes, as
@@ -461,38 +496,51 @@ fn file_away(from: &Path, dir: &Path, suffix: &str, reason: Option<&str>) -> Res
     Ok(())
 }
 
-fn valid_marks(photos: &[Value]) -> std::result::Result<(), String> {
+/// Check the photo list and clean its marks: the list itself must be sane
+/// (at most the cap, every path absolute), but one bad mark -- an unknown
+/// colour, a rating of 9 -- loses only that mark, never the whole request
+/// and never the photo.
+fn sanitize_marks(photos: &[Value]) -> std::result::Result<Vec<Value>, String> {
     if photos.len() > MAX_PHOTOS {
         return Err(format!(
             "too many photos: {} (at most {MAX_PHOTOS})",
             photos.len()
         ));
     }
+    let mut clean = Vec::with_capacity(photos.len());
     for photo in photos {
         let path = photo["path"].as_str().unwrap_or_default();
         if !is_absolute(path) {
             return Err(format!("a photo path is not absolute: {path:?}"));
         }
-        if let Some(rating) = photo.get("rating").filter(|value| !value.is_null()) {
-            match rating.as_i64() {
-                Some(rating) if (0..=5).contains(&rating) => {}
-                _ => return Err("a photo rating is not 0 to 5".into()),
+        let bad = |key: &str, ok: fn(&Value) -> bool, photo: &Value| {
+            photo
+                .get(key)
+                .filter(|value| !value.is_null())
+                .is_some_and(|value| !ok(value))
+        };
+        let mut entry = photo.clone();
+        if let Some(object) = entry.as_object_mut() {
+            if bad("rating", |v| v.as_i64().is_some_and(|n| (0..=5).contains(&n)), photo) {
+                object.insert("rating".into(), Value::Null);
+            }
+            if bad("pick", |v| v.as_i64().is_some_and(|n| (-1..=1).contains(&n)), photo) {
+                object.insert("pick".into(), Value::Null);
+            }
+            if bad(
+                "label",
+                |v| {
+                    v.as_str()
+                        .is_some_and(|s| COLORS.contains(&s.to_ascii_lowercase().as_str()))
+                },
+                photo,
+            ) {
+                object.insert("label".into(), Value::Null);
             }
         }
-        if let Some(pick) = photo.get("pick").filter(|value| !value.is_null()) {
-            match pick.as_i64() {
-                Some(pick) if (-1..=1).contains(&pick) => {}
-                _ => return Err("a photo pick is not -1, 0 or 1".into()),
-            }
-        }
-        if let Some(label) = photo.get("label").filter(|value| !value.is_null()) {
-            match label.as_str() {
-                Some(label) if COLORS.contains(&label.to_ascii_lowercase().as_str()) => {}
-                _ => return Err("a photo label is not a known colour".into()),
-            }
-        }
+        clean.push(entry);
     }
-    Ok(())
+    Ok(clean)
 }
 
 fn parse_request(value: &Value) -> std::result::Result<Request, String> {
@@ -552,7 +600,7 @@ fn parse_request(value: &Value) -> std::result::Result<Request, String> {
             if source_type != "folder" && photos.is_empty() {
                 return Err("the request names no photos to cull".into());
             }
-            valid_marks(&photos)?;
+            let photos = sanitize_marks(&photos)?;
             Ok(Request {
                 kind,
                 source_type,
@@ -560,6 +608,7 @@ fn parse_request(value: &Value) -> std::result::Result<Request, String> {
                 folders: parsed_folders,
                 photos,
                 path: String::new(),
+                created: value["created_at"].as_str().and_then(epoch_from_iso),
             })
         }
         "open" | "results" => {
@@ -574,6 +623,7 @@ fn parse_request(value: &Value) -> std::result::Result<Request, String> {
                 folders: Vec::new(),
                 photos: Vec::new(),
                 path: path.to_string(),
+                created: value["created_at"].as_str().and_then(epoch_from_iso),
             })
         }
         other => Err(format!("unknown request kind {other:?}")),
@@ -589,22 +639,36 @@ fn album_for_root(d: &Desktop, root: &str) -> Option<AlbumRow> {
         .find(|album| folder_key(&album.root) == key)
 }
 
-/// The photos of `root` on this computer, when it can be reached: how many
-/// there are, and (for a collection or selection) those the request leaves
-/// out, named from `from` down as the import screen's `leaveOut` names them.
-fn folder_plan(root: &str, from: &Path, keep: Option<&HashSet<String>>) -> (usize, Vec<String>) {
-    let root_path = Path::new(root);
-    let discovered = crate::discover_files(root_path, true);
-    let mut leave_out = Vec::new();
-    if let Some(keep) = keep {
-        for path in &discovered.paths {
-            let text = path.to_string_lossy();
-            if !keep.contains(&normalize_path(&text)) {
-                leave_out.push(crate::importing::within(from, path));
-            }
+/// How many photos an import of `folder` would find on this computer: the
+/// folder's own discovery, subfolders only when the request asked for them.
+fn folder_count(folder: &str, recursive: bool) -> usize {
+    if !Path::new(folder).is_dir() {
+        return 0;
+    }
+    crate::discover_files(Path::new(folder), recursive)
+        .paths
+        .len()
+}
+
+/// The request's named photos, as absolute paths (the keep list).
+fn named_paths(request: &Request) -> Vec<String> {
+    request
+        .photos
+        .iter()
+        .filter_map(|photo| photo["path"].as_str().map(str::to_string))
+        .collect()
+}
+
+/// The distinct drives (or shares) the named folders sit on, in order.
+fn drives_of(folders: &[(String, bool)]) -> Vec<String> {
+    let mut drives: Vec<String> = Vec::new();
+    for (path, _) in folders {
+        let drive = drive_of(path);
+        if !drives.contains(&drive) {
+            drives.push(drive);
         }
     }
-    (discovered.paths.len(), leave_out)
+    drives
 }
 
 fn import_reply(d: &Desktop, request: &Request) -> Value {
@@ -613,31 +677,62 @@ fn import_reply(d: &Desktop, request: &Request) -> Value {
         .iter()
         .map(|(path, _)| path.clone())
         .collect();
-    let root = common_ancestor(&folder_paths)
-        .unwrap_or_else(|| folder_paths[0].clone());
-    let from = Path::new(&root);
     let is_folder = request.source_type == "folder";
-    let keep: Option<HashSet<String>> = (!is_folder).then(|| {
-        request
-            .photos
-            .iter()
-            .filter_map(|photo| photo["path"].as_str())
-            .map(normalize_path)
-            .collect()
-    });
+    // Photos on more than one drive cannot be one album: say so and do not
+    // start half of it (the window shows the sentence and stops).
+    let drives = drives_of(&request.folders);
+    let root = common_ancestor(&folder_paths);
+    if root.is_none() && drives.len() > 1 {
+        return json!({
+            "kind": "import",
+            "error": "drives",
+            "drives": drives,
+            "source": { "type": request.source_type, "name": request.source_name },
+            "folders": request.folders.iter().map(|(path, recursive)| json!({
+                "path": path, "recursive": recursive,
+                "exists": Path::new(path).is_dir(), "photos": 0,
+            })).collect::<Vec<_>>(),
+            "photoCount": named_paths(request).len(),
+            "onlyPhotos": [],
+            "missingPhotos": 0,
+            "marks": 0,
+            "missing": [],
+            "album": null,
+        });
+    }
+    let root = root.unwrap_or_else(|| folder_paths[0].clone());
+    let named = named_paths(request);
+    // Which named photos are not there: said as a count, never silently
+    // imported around (they simply are not in the keep list's reach).
+    let missing_photos = if is_folder {
+        0
+    } else {
+        named.iter().filter(|path| !Path::new(path).is_file()).count()
+    };
     let mut folders = Vec::new();
     let mut missing = Vec::new();
-    let mut leave_out: Vec<String> = Vec::new();
     let mut folder_photo_count = 0usize;
     for (path, recursive) in &request.folders {
         let exists = Path::new(path).is_dir();
-        let (count, out) = if exists {
-            folder_plan(path, from, keep.as_ref())
+        let count = if !exists {
+            0
+        } else if is_folder {
+            folder_count(path, *recursive)
         } else {
-            (0, Vec::new())
+            // Named photos under this folder that are there.
+            let key = folder_key(path);
+            named
+                .iter()
+                .filter(|named_path| {
+                    let parent = named_path
+                        .rsplit_once(['\\', '/'])
+                        .map_or(named_path.as_str(), |(head, _)| head);
+                    (folder_key(parent) == key || folder_key(parent).starts_with(&format!("{key}\\")))
+                        && Path::new(named_path).is_file()
+                })
+                .count()
         };
         folder_photo_count += count;
-        leave_out.extend(out);
         if !exists {
             missing.push(json!({ "path": path, "drive": drive_of(path) }));
         }
@@ -656,32 +751,43 @@ fn import_reply(d: &Desktop, request: &Request) -> Value {
     let photo_count = if is_folder {
         folder_photo_count
     } else {
-        request.photos.len()
+        named.len()
     };
-    // An album the folder already is, with how many of its photos are new.
+    // An album the folder already is, with how many of ITS photos are new:
+    // for a collection or selection only the sent photos can be new.
     let album = album_for_root(d, &root).map(|album| {
-        let mut fresh = 0i64;
-        if Path::new(&root).is_dir() {
-            let known: HashSet<String> = rows(
-                &lock(&d.reader),
-                "SELECT path FROM images WHERE job_id=? AND COALESCE(copy_of,0)=0",
-                [album.id],
-            )
-            .unwrap_or_default()
-            .iter()
-            .filter_map(|row| row["path"].as_str().map(normalize_path))
-            .collect();
-            for (path, rec) in &request.folders {
-                if !Path::new(path).is_dir() {
-                    continue;
-                }
-                for found in crate::discover_files(Path::new(path), *rec).paths {
-                    if !known.contains(&normalize_path(&found.to_string_lossy())) {
-                        fresh += 1;
-                    }
-                }
-            }
-        }
+        let known: HashSet<String> = rows(
+            &lock(&d.reader),
+            "SELECT path FROM images WHERE job_id=? AND COALESCE(copy_of,0)=0",
+            [album.id],
+        )
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|row| row["path"].as_str().map(normalize_path))
+        .collect();
+        let fresh = if is_folder {
+            request
+                .folders
+                .iter()
+                .filter(|(path, _)| Path::new(path).is_dir())
+                .map(|(path, rec)| {
+                    crate::discover_files(Path::new(path), *rec)
+                        .paths
+                        .iter()
+                        .filter(|found| {
+                            !known.contains(&normalize_path(&found.to_string_lossy()))
+                        })
+                        .count()
+                })
+                .sum::<usize>() as i64
+        } else {
+            named
+                .iter()
+                .filter(|path| {
+                    Path::new(path).is_file() && !known.contains(&normalize_path(path))
+                })
+                .count() as i64
+        };
         json!({
             "jobId": album.id,
             "label": album.label,
@@ -704,8 +810,9 @@ fn import_reply(d: &Desktop, request: &Request) -> Value {
         "folders": folders,
         "root": root,
         "recursive": recursive,
-        "leaveOut": leave_out,
+        "onlyPhotos": if is_folder { Vec::new() } else { named },
         "photoCount": photo_count,
+        "missingPhotos": missing_photos,
         "marks": marks,
         "missing": missing,
         "album": album,
@@ -718,33 +825,50 @@ fn pending_path(d: &Desktop) -> PathBuf {
     d.root.join("lightroom-pending-marks.json")
 }
 
+/// How long waiting marks are kept before they are dropped.
+const PENDING_MAX_AGE_S: f64 = 30.0 * 86_400.0;
+
 fn pending_marks(d: &Desktop) -> Vec<Value> {
+    let cutoff = now() - PENDING_MAX_AGE_S;
     fs::read_to_string(pending_path(d))
         .ok()
         .and_then(|text| serde_json::from_str::<Value>(&text).ok())
         .and_then(|value| value.as_array().cloned())
         .unwrap_or_default()
+        .into_iter()
+        .filter(|entry| {
+            // Entries without a stamp (written before stamps) count as fresh.
+            entry["at"].as_f64().is_none_or(|at| at >= cutoff)
+        })
+        .collect()
 }
 
+/// Temp then rename, like the bridge packages: a crash never leaves half a
+/// file for the next start to forget silently.
 fn save_pending_marks(d: &Desktop, entries: &[Value]) {
+    let target = pending_path(d);
+    let temporary = target.with_extension("json.tmp");
     if let Ok(bytes) = serde_json::to_vec(entries) {
-        let _ = fs::write(pending_path(d), bytes);
+        if fs::write(&temporary, bytes).is_ok() {
+            let _ = fs::rename(&temporary, &target);
+        }
     }
 }
 
 /// Put one import request's marks aside, or into the album when its frames
-/// are already there.
-fn stash_or_apply_marks(d: &Desktop, root: &str, photos: &[Value]) {
+/// are already there. `made_at` is when Lightroom made them: a mark the
+/// photographer landed by hand since then wins.
+fn stash_or_apply_marks(d: &Desktop, root: &str, photos: &[Value], made_at: Option<f64>) {
     if photos.is_empty() {
         return;
     }
     if let Some(album) = album_for_root(d, root) {
-        let _ = crate::lightroom::apply_marks(d, album.id, photos);
+        let _ = crate::lightroom::apply_marks(d, album.id, photos, made_at);
         return;
     }
     let mut entries = pending_marks(d);
     entries.retain(|entry| folder_key(entry["root"].as_str().unwrap_or_default()) != folder_key(root));
-    entries.push(json!({ "root": root, "photos": photos }));
+    entries.push(json!({ "root": root, "photos": photos, "at": made_at.unwrap_or_else(now) }));
     save_pending_marks(d, &entries);
 }
 
@@ -762,7 +886,7 @@ fn apply_pending_marks(d: &Desktop, job: i64) {
     for entry in &entries {
         if folder_key(entry["root"].as_str().unwrap_or_default()) == key {
             if let Some(photos) = entry["photos"].as_array() {
-                let _ = crate::lightroom::apply_marks(d, job, photos);
+                let _ = crate::lightroom::apply_marks(d, job, photos, entry["at"].as_f64());
             }
         } else {
             kept.push(entry.clone());
@@ -868,37 +992,100 @@ fn results_reply(d: &Desktop, path: &str) -> Value {
     }
 }
 
+/// Where a taken request waits for the window's answer, inside `in\` where
+/// the plug-in never looks (it lists `*.json` file names at the top level).
+const TAKEN: &str = ".taken";
+
+fn taken_dir(d: &Desktop) -> PathBuf {
+    folder(d, "in").join(TAKEN)
+}
+
+fn reply_cache(path: &Path) -> PathBuf {
+    let stem = path
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or("request");
+    path.with_file_name(format!("{stem}.reply.json"))
+}
+
+fn json_files(dir: &Path) -> Vec<(PathBuf, f64)> {
+    let mut files: Vec<(PathBuf, f64)> = fs::read_dir(dir)
+        .map(|entries| {
+            entries
+                .flatten()
+                .filter_map(|entry| {
+                    let path = entry.path();
+                    let name = path.file_name()?.to_string_lossy().into_owned();
+                    let is_json = path
+                        .extension()
+                        .and_then(|ext| ext.to_str())
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
+                        && !name.to_ascii_lowercase().ends_with(".reply.json");
+                    (is_json && path.is_file()).then(|| {
+                        let at = modified_epoch(&path).unwrap_or(f64::MAX);
+                        (path, at)
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    files.sort_by(|a, b| {
+        a.1.partial_cmp(&b.1)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| a.0.cmp(&b.0))
+    });
+    files
+}
+
 /// Consume the waiting requests, oldest first, and say what each asks for,
-/// plus the albums from Lightroom whose results are ready. Requests are
-/// validated and moved out of `in\` (to `done\`, or `failed\` with a reason);
+/// plus the albums from Lightroom whose results are ready.
+///
+/// A valid request is taken into `in\.taken\` and stays there until the
+/// window confirms it has acted (`lightroom_requests_ack` then files it in
+/// `done\`): closing Conrod in between -- or leaving its question open --
+/// loses nothing, the next start presents it again. The reply is cached
+/// beside the taken file, so its side effects (marks, a results package)
+/// happen once, when it is first taken. Requests are validated (bad ones go
+/// to `failed\` with a reason, stale ones are filed away unopened);
 /// version-1 packages and anything else in `in\` are left alone.
 pub fn consume(d: &Desktop) -> Result<Value> {
     let source = folder(d, "in");
+    let taken = taken_dir(d);
     let done = folder(d, "done");
     let failed = folder(d, "failed");
-    for directory in [&source, &done, &failed, &status_dir(d)] {
+    for directory in [&source, &taken, &done, &failed, &status_dir(d)] {
         ensure_directory(directory)?;
     }
     let canonical_in = fs::canonicalize(&source).map_err(err)?;
-    let mut files: Vec<(PathBuf, f64)> = fs::read_dir(&source)
-        .map_err(err)?
-        .flatten()
-        .filter_map(|entry| {
-            let path = entry.path();
-            let is_json = path
-                .extension()
-                .and_then(|ext| ext.to_str())
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("json"));
-            (is_json && path.is_file()).then(|| {
-                let at = modified_epoch(&path).unwrap_or(f64::MAX);
-                (path, at)
-            })
-        })
+    // Taken (unconfirmed) requests first, then the freshly arrived ones.
+    let mut pending: Vec<(PathBuf, bool)> = json_files(&taken)
+        .into_iter()
+        .map(|(path, _)| (path, true))
         .collect();
-    files.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal).then_with(|| a.0.cmp(&b.0)));
+    pending.extend(
+        json_files(&source)
+            .into_iter()
+            .map(|(path, _)| (path, false)),
+    );
 
     let mut requests = Vec::new();
-    for (path, _) in files {
+    for (path, was_taken) in pending {
+        let name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        // A reply cached at take time: present it again, side effects done.
+        if was_taken {
+            if let Ok(cached) = fs::read_to_string(reply_cache(&path)) {
+                if let Ok(mut reply) = serde_json::from_str::<Value>(&cached) {
+                    if let Some(object) = reply.as_object_mut() {
+                        object.insert("file".into(), json!(name));
+                    }
+                    requests.push(reply);
+                    continue;
+                }
+            }
+        }
         // No symlink escape from `in\`: a linked file outside it is refused
         // sight unseen, whatever it contains.
         if path.is_symlink() {
@@ -935,6 +1122,7 @@ pub fn consume(d: &Desktop) -> Result<Value> {
             .or_else(|| modified_epoch(&path));
         if created.is_some_and(|at| now() - at > MAX_AGE_S) {
             let _ = file_away(&path, &done, "done", None);
+            let _ = fs::remove_file(reply_cache(&path));
             continue;
         }
         let request = match parse_request(&value) {
@@ -944,23 +1132,64 @@ pub fn consume(d: &Desktop) -> Result<Value> {
                 continue;
             }
         };
-        let _ = file_away(&path, &done, "done", None);
-        let reply = match request.kind.as_str() {
+        // Take it before acting on it, and cache the answer beside it.
+        let taken_path = if was_taken {
+            path.clone()
+        } else {
+            let target = taken.join(&name);
+            match fs::rename(&path, &target) {
+                Ok(()) => target,
+                Err(_) => path.clone(),
+            }
+        };
+        let mut reply = match request.kind.as_str() {
             "import" => {
                 let reply = import_reply(d, &request);
-                let root = reply["root"].as_str().unwrap_or_default().to_string();
-                stash_or_apply_marks(d, &root, &request.photos);
+                if let Some(root) = reply["root"].as_str() {
+                    stash_or_apply_marks(d, root, &request.photos, request.created);
+                }
                 reply
             }
             "open" => open_reply(d, &request.path),
             _ => results_reply(d, &request.path),
         };
+        if let Some(object) = reply.as_object_mut() {
+            object.insert("file".into(), json!(name));
+        }
+        if let Ok(bytes) = serde_json::to_vec(&reply) {
+            let _ = fs::write(reply_cache(&taken_path), bytes);
+        }
         requests.push(reply);
     }
     Ok(json!({
         "requests": requests,
         "ready": lightroom_ready(d),
     }))
+}
+
+/// The window confirms it acted on these taken requests: file them in
+/// `done\` (and drop their cached replies). Names are plain file names.
+pub fn ack(d: &Desktop, files: &[String]) -> Result<Value> {
+    let taken = taken_dir(d);
+    let done = folder(d, "done");
+    ensure_directory(&taken)?;
+    ensure_directory(&done)?;
+    let mut acked = 0;
+    for name in files {
+        if name.is_empty()
+            || name.contains(['/', '\\'])
+            || name.to_ascii_lowercase().ends_with(".reply.json")
+            || !name.to_ascii_lowercase().ends_with(".json")
+        {
+            continue;
+        }
+        let path = taken.join(name);
+        if path.is_file() && file_away(&path, &done, "done", None).is_ok() {
+            acked += 1;
+            let _ = fs::remove_file(reply_cache(&path));
+        }
+    }
+    Ok(json!({ "acked": acked }))
 }
 
 /// A scan just ended for `job`. The albums status is always written once;
@@ -1085,24 +1314,34 @@ mod tests {
         assert_eq!(requests.len(), 1);
         let request = &requests[0];
         assert_eq!(request["kind"], "import");
+        assert_eq!(request["file"], "req-import.json");
         assert_eq!(request["source"]["name"], "Bathurst Friday");
         assert_eq!(request["photoCount"], 3);
         assert_eq!(request["marks"], 1);
         assert_eq!(request["missing"], json!([]));
+        assert_eq!(request["onlyPhotos"], json!([]), "a folder keeps no keep list");
+        // Taken, not yet filed: the window has not confirmed it acted. The
+        // next poll presents it again, byte-identical in effect.
         assert!(!lib.root.join("bridge/in/req-import.json").exists());
-        assert_eq!(
-            fs::read_dir(lib.root.join("bridge/done"))
-                .unwrap()
-                .count(),
-            1
-        );
-        // Consumed once: the next poll finds nothing.
+        assert!(lib.root.join("bridge/in/.taken/req-import.json").exists());
+        assert_eq!(fs::read_dir(lib.root.join("bridge/done")).unwrap().count(), 0);
         let again = lib.run("lightroom_requests", json!({})).unwrap();
-        assert_eq!(again["requests"], json!([]));
+        assert_eq!(again["requests"][0]["file"], "req-import.json");
+        // The window confirms it acted: filed away, and never presented again.
+        let acked = lib
+            .run(
+                "lightroom_requests_ack",
+                json!({ "files": ["req-import.json"] }),
+            )
+            .unwrap();
+        assert_eq!(acked["acked"], 1);
+        assert_eq!(fs::read_dir(lib.root.join("bridge/done")).unwrap().count(), 1);
+        let gone = lib.run("lightroom_requests", json!({})).unwrap();
+        assert_eq!(gone["requests"], json!([]));
     }
 
     #[test]
-    fn a_collection_request_leaves_the_other_photos_out() {
+    fn a_collection_request_carries_exactly_its_photos() {
         let lib = Lib::new("lr-collection");
         let shoot = lib.root.join("shoot");
         fs::create_dir_all(shoot.join("raw")).unwrap();
@@ -1120,14 +1359,107 @@ mod tests {
         let out = lib.run("lightroom_requests", json!({})).unwrap();
         let request = &out["requests"][0];
         assert_eq!(request["photoCount"], 1);
-        let mut leave_out: Vec<&str> = request["leaveOut"]
+        assert_eq!(
+            request["onlyPhotos"],
+            json!([format!("{folder}/raw/keep.CR3")]),
+            "the keep list is exactly the sent photos, never a complement"
+        );
+    }
+
+    /// The review's serious fault, as a test: a collection from A and C must
+    /// never import B (or the ancestor's own photos), however the scan is
+    /// started again later.
+    #[test]
+    fn a_collection_from_two_folders_imports_nothing_unsent() {
+        let lib = Lib::new("lr-collection-keep-list");
+        let root = lib.root.join("2026");
+        for rel in ["a/1.CR3", "b/2.CR3", "c/3.CR3", "top.CR3", "c/gone.CR3"] {
+            let path = root.join(rel);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+        }
+        for rel in ["a/1.CR3", "b/2.CR3", "c/3.CR3", "top.CR3"] {
+            fs::write(root.join(rel), b"").unwrap();
+        }
+        let sent = vec![
+            format!("{}/a/1.CR3", root.to_string_lossy()),
+            format!("{}/c/3.CR3", root.to_string_lossy()),
+            format!("{}/c/gone.CR3", root.to_string_lossy()),
+        ];
+        let scan = |only: Vec<String>| {
+            lib.run(
+                "scan",
+                json!({
+                    "root": root, "stage": "index",
+                    "onlyPhotos": only, "lightroomOrigin": "2026 picks",
+                }),
+            )
+            .unwrap()
+        };
+        let first = scan(sent.clone());
+        let job = first["jobId"].as_i64().unwrap();
+        assert_eq!(first["added"], 2, "only the sent, present photos");
+        assert_eq!(first["missingPhotos"], 1, "the gone one is counted");
+        let paths: Vec<String> = lib
+            .d()
+            .run("review", json!({ "jobId": job }))
+            .unwrap()["frames"]
             .as_array()
             .unwrap()
             .iter()
-            .map(|item| item.as_str().unwrap())
+            .map(|frame| frame["path"].as_str().unwrap().to_string())
             .collect();
-        leave_out.sort();
-        assert_eq!(leave_out, ["exports/skip2.CR3", "raw/skip.CR3"]);
+        assert!(
+            paths.iter().all(|path| sent.contains(path)),
+            "nothing unsent was imported: {paths:?}"
+        );
+        // A later import of the same folder (no list sent by the window)
+        // still honours the kept list: B and top.CR3 stay out.
+        let again = scan(Vec::new());
+        assert_eq!(again["jobId"], job);
+        assert_eq!(again["added"], 0);
+    }
+
+    #[test]
+    fn photos_on_two_drives_are_refused_wholly() {
+        let lib = Lib::new("lr-two-drives");
+        let mut value = import_request(
+            json!([
+                {"path": "C:\\Photos\\a\\1.CR3", "rating": 3},
+                {"path": "D:\\Photos\\b\\2.CR3", "rating": 3},
+            ]),
+            "C:\\Photos\\a",
+        );
+        value["source"] = json!({"type": "selection", "name": "Picks"});
+        value["folders"] = json!([
+            {"path": "C:\\Photos\\a", "recursive": false},
+            {"path": "D:\\Photos\\b", "recursive": false},
+        ]);
+        put_request(&lib, "req-drives", value);
+        let out = lib.run("lightroom_requests", json!({})).unwrap();
+        let request = &out["requests"][0];
+        assert_eq!(request["error"], "drives");
+        assert_eq!(request["drives"], json!(["C:", "D:"]));
+        assert_eq!(request["album"], Value::Null);
+    }
+
+    #[test]
+    fn one_bad_mark_loses_only_that_mark() {
+        let lib = Lib::new("lr-bad-marks");
+        let shoot = lib.root.join("shoot");
+        fs::create_dir_all(&shoot).unwrap();
+        fs::write(shoot.join("a.CR3"), b"").unwrap();
+        let folder = shoot.to_string_lossy().into_owned();
+        put_request(
+            &lib,
+            "req-bad-marks",
+            import_request(
+                json!([{"path": format!("{folder}/a.CR3"), "rating": 9, "pick": 1, "label": "orange"}]),
+                &folder,
+            ),
+        );
+        let out = lib.run("lightroom_requests", json!({})).unwrap();
+        assert_eq!(out["requests"].as_array().unwrap().len(), 1, "kept: {out}");
+        assert_eq!(out["requests"][0]["marks"], 1, "pick survived");
     }
 
     #[test]
@@ -1233,7 +1565,13 @@ mod tests {
             1,
             "the package is written"
         );
-        // The same folder, now unfinished: no package.
+        // The window confirms the first request, then the same folder, now
+        // unfinished: no package.
+        lib.run(
+            "lightroom_requests_ack",
+            json!({ "files": ["req-results.json"] }),
+        )
+        .unwrap();
         lib.sql("UPDATE jobs SET status='stopped' WHERE id=?", [lib.job]);
         let out = ask("req-results-2");
         assert_eq!(out["requests"][0]["ok"], false);
@@ -1504,8 +1842,17 @@ mod tests {
             // The folder is not on this computer: the request is still read,
             // and the missing drive is named for the window to say.
             assert_eq!(request["missing"][0]["drive"], "C:");
-            assert_eq!(request["photoCount"], 1);
         }
+        // A folder import counts what is there (nothing, here); a selection
+        // counts what was sent (one photo, also not there).
+        assert_eq!(requests[0]["photoCount"], 0);
+        assert_eq!(requests[0]["missingPhotos"], 0);
+        assert_eq!(requests[1]["photoCount"], 1);
+        assert_eq!(requests[1]["missingPhotos"], 1);
+        assert_eq!(
+            requests[1]["onlyPhotos"],
+            json!(["C:\\Users\\photographer\\conrod-lr-test\\photos\\jpg5.jpg"])
+        );
         assert_eq!(requests[0]["source"]["type"], "folder");
         assert_eq!(requests[0]["recursive"], true);
         assert_eq!(requests[1]["source"]["type"], "selection");
@@ -1514,6 +1861,121 @@ mod tests {
         assert_eq!(
             requests[2]["folder"],
             "C:\\Users\\photographer\\conrod-lr-test\\photos"
+        );
+    }
+
+    #[test]
+    fn status_polls_that_change_nothing_do_not_recount_the_albums() {
+        let lib = Lib::new("lr-status-throttle");
+        let directory = status_dir(lib.d());
+        let looks = |lib: &Lib| {
+            lock(&STATUS_LOOKS)
+                .get(&status_dir(lib.d()))
+                .copied()
+                .unwrap_or(0)
+        };
+        maybe_write(lib.d(), true);
+        let after_first = looks(&lib);
+        for _ in 0..5 {
+            maybe_write(lib.d(), false);
+        }
+        assert_eq!(
+            looks(&lib),
+            after_first,
+            "unchanged polls within the throttle do not recount (dir {directory:?})"
+        );
+    }
+
+    #[test]
+    fn waiting_marks_expire_and_never_overwrite_newer_hand_marks() {
+        let lib = Lib::new("lr-marks-expiry");
+        let shoot = lib.root.join("shoot");
+        fs::create_dir_all(&shoot).unwrap();
+        fs::write(shoot.join("a.CR3"), b"").unwrap();
+        let folder = shoot.to_string_lossy().into_owned();
+        let image = lib.frame("a", None);
+        lib.sql(
+            "UPDATE jobs SET root=? WHERE id=?",
+            params![folder.clone(), lib.job],
+        );
+        lib.sql(
+            "UPDATE images SET path=? WHERE id=?",
+            params![shoot.join("a.CR3").to_string_lossy(), image],
+        );
+        // A hand import landed at t=1000 on this frame.
+        lib.sql(
+            "UPDATE images SET catalog_rating=5,catalog_at=1000 WHERE id=?",
+            [image],
+        );
+        // Marks made long ago, waiting for an album that never came: dropped.
+        let other = lib.root.join("other");
+        fs::create_dir_all(&other).unwrap();
+        stash_or_apply_marks(
+            lib.d(),
+            &other.to_string_lossy(),
+            &[json!({"path": format!("{}/a.CR3", other.to_string_lossy()), "rating": 1})],
+            Some(now() - 31.0 * 86_400.0),
+        );
+        let kept = pending_marks(lib.d());
+        assert!(
+            kept.iter().all(|entry| folder_key(entry["root"].as_str().unwrap()) != folder_key(&other.to_string_lossy())),
+            "entries older than 30 days are dropped: {kept:?}"
+        );
+        // The guard itself, through apply_marks with an older made-at.
+        crate::lightroom::apply_marks(
+            lib.d(),
+            lib.job,
+            &[json!({"path": format!("{folder}/a.CR3"), "rating": 2, "pick": 1, "label": "red"})],
+            Some(999.0),
+        )
+        .unwrap();
+        let rating: i64 = lib.one("SELECT catalog_rating FROM images WHERE id=?", [image]);
+        assert_eq!(rating, 5, "the newer hand mark is kept");
+    }
+
+    /// The synthetic-library timing for the status throttle (run by hand:
+    /// `cargo test -- --ignored albums_status_timing`): 100 albums, 200,000
+    /// photos. A forced write recounts everything; the poll right after it
+    /// must not.
+    #[test]
+    #[ignore]
+    fn albums_status_timing_on_a_big_library() {
+        let lib = Lib::new("lr-status-timing");
+        {
+            let db = lib.db();
+            let tx = db.unchecked_transaction().unwrap();
+            for album in 0..100 {
+                let job = conrod_store::create_job(
+                    &tx,
+                    &lib.root.join(format!("album-{album}")),
+                    Some(&format!("Album {album}")),
+                    &json!(conrod_core::settings::Settings::default()),
+                )
+                .unwrap();
+                for photo in 0..2000 {
+                    tx.execute(
+                        "INSERT INTO images(job_id,path,status) VALUES(?,?,?)",
+                        params![
+                            job,
+                            format!("/photos/album-{album}/{photo}.CR3"),
+                            "done"
+                        ],
+                    )
+                    .unwrap();
+                }
+            }
+            tx.commit().unwrap();
+        }
+        let start = std::time::Instant::now();
+        maybe_write(lib.d(), true);
+        let forced = start.elapsed();
+        let start = std::time::Instant::now();
+        maybe_write(lib.d(), false);
+        let polled = start.elapsed();
+        eprintln!("albums status: forced {forced:?}, throttled poll {polled:?}");
+        assert!(
+            polled < forced / 10,
+            "a poll inside the throttle does not recount: forced {forced:?}, poll {polled:?}"
         );
     }
 

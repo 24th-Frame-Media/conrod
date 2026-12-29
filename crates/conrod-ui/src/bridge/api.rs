@@ -603,6 +603,11 @@ impl Api {
         self.call("lightroom_requests", json!({}))
     }
 
+    /// Confirm the window acted on these taken requests, so they are filed.
+    pub fn lightroom_requests_ack(&self, files: &[String]) -> anyhow::Result<Value> {
+        self.call("lightroom_requests_ack", json!({ "files": files }))
+    }
+
     /// Is the Conrod Bridge plug-in installed, current, and is Lightroom open?
     pub fn lightroom_plugin_status(&self) -> anyhow::Result<Value> {
         self.call("lightroom_plugin_status", json!({}))
@@ -866,6 +871,7 @@ mod tests {
         "lightroom_pending",
         "lightroom_import",
         "lightroom_requests",
+        "lightroom_requests_ack",
         "lightroom_plugin_status",
         "install_lightroom_plugin",
         "remove_lightroom_plugin",
@@ -989,6 +995,9 @@ mod tests {
         ("lightroom_pending", |api| api.lightroom_pending(None)),
         ("lightroom_import", |api| api.lightroom_import(1, None)),
         ("lightroom_requests", Api::lightroom_requests),
+        ("lightroom_requests_ack", |api| {
+            api.lightroom_requests_ack(&[])
+        }),
         ("lightroom_plugin_status", Api::lightroom_plugin_status),
         ("install_lightroom_plugin", Api::install_lightroom_plugin),
         ("remove_lightroom_plugin", Api::remove_lightroom_plugin),

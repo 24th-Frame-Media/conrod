@@ -2416,6 +2416,9 @@ impl EngineApi for Mock {
             // No requests wait in the mock's invented bridge; a demo run of
             // "Cull in Conrod" finds the sheet as it stands.
             "lightroom_requests" => json!({ "requests": [], "ready": [] }),
+            "lightroom_requests_ack" => {
+                json!({ "acked": a["files"].as_array().map(Vec::len).unwrap_or(0) })
+            }
             "programs" => json!({
                 "lightroom": {
                     "found": false,

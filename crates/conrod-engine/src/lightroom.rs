@@ -357,6 +357,8 @@ struct AlbumFrame {
     path: String,
     name: String,
     taken_at: Option<f64>,
+    /// When Lightroom's flags last landed on this frame, if they did.
+    catalog_at: Option<f64>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -399,7 +401,7 @@ fn match_frame(frames: &[AlbumFrame], path: &str, taken_at: Option<f64>) -> Fram
 fn album_frames(d: &Desktop, job: i64) -> Result<Vec<AlbumFrame>> {
     let rows = rows(
         &lock(&d.reader),
-        "SELECT id,path,taken_at FROM images WHERE job_id=? AND COALESCE(copy_of,0)=0",
+        "SELECT id,path,taken_at,catalog_at FROM images WHERE job_id=? AND COALESCE(copy_of,0)=0",
         [job],
     )?;
     Ok(rows
@@ -413,6 +415,7 @@ fn album_frames(d: &Desktop, job: i64) -> Result<Vec<AlbumFrame>> {
                 path,
                 name,
                 taken_at: row["taken_at"].as_f64(),
+                catalog_at: row["catalog_at"].as_f64(),
             })
         })
         .collect())
@@ -642,7 +645,16 @@ fn apply_flag(
 }
 
 /// Applies one package to the album; returns how many photos it matched.
-fn apply_package(d: &Desktop, job: i64, envelope: &Envelope, counts: &mut Counts) -> Result<i64> {
+/// `fresh_after` is for marks that waited for their album: a frame whose
+/// Lightroom flags landed after the marks were made (a hand import since)
+/// is left alone -- waiting marks never overwrite newer ones.
+fn apply_package(
+    d: &Desktop,
+    job: i64,
+    envelope: &Envelope,
+    counts: &mut Counts,
+    fresh_after: Option<f64>,
+) -> Result<i64> {
     let before = counts.matched;
     let frames = album_frames(d, job)?;
     let db = lock(&d.db);
@@ -666,15 +678,24 @@ fn apply_package(d: &Desktop, job: i64, envelope: &Envelope, counts: &mut Counts
         }
         match match_frame(&frames, &photo.path, None) {
             FrameMatch::One(image) => {
-                apply_flag(
-                    &tx,
-                    image,
-                    photo.rating,
-                    photo.pick,
-                    photo.label.as_deref(),
-                    at,
-                )?;
-                counts.matched += 1;
+                let newer_hand_mark = fresh_after.is_some_and(|since| {
+                    frames
+                        .iter()
+                        .find(|frame| frame.id == image)
+                        .and_then(|frame| frame.catalog_at)
+                        .is_some_and(|landed| landed > since)
+                });
+                if !newer_hand_mark {
+                    apply_flag(
+                        &tx,
+                        image,
+                        photo.rating,
+                        photo.pick,
+                        photo.label.as_deref(),
+                        at,
+                    )?;
+                    counts.matched += 1;
+                }
             }
             // A duplicate path inside the album is as unusable as no match:
             // applying to either copy would be a guess.
@@ -687,8 +708,10 @@ fn apply_package(d: &Desktop, job: i64, envelope: &Envelope, counts: &mut Counts
 
 /// Apply marks that arrived with a Lightroom import request, through the
 /// same code a flag package uses: `catalog_*` second opinions, matched by
-/// path, changing nothing else. Returns how many photos they matched.
-pub fn apply_marks(d: &Desktop, job: i64, photos: &[Value]) -> Result<i64> {
+/// path, changing nothing else. `made_at` is when the marks were made in
+/// Lightroom; a frame marked by hand since then keeps its newer mark.
+/// Returns how many photos the marks matched.
+pub fn apply_marks(d: &Desktop, job: i64, photos: &[Value], made_at: Option<f64>) -> Result<i64> {
     let envelope = Envelope {
         format: FORMAT.into(),
         version: VERSION,
@@ -705,7 +728,7 @@ pub fn apply_marks(d: &Desktop, job: i64, photos: &[Value]) -> Result<i64> {
         photos: photos.to_vec(),
     };
     let mut counts = Counts::default();
-    apply_package(d, job, &envelope, &mut counts)
+    apply_package(d, job, &envelope, &mut counts, made_at)
 }
 
 fn import_packages(d: &Desktop, job: i64, counts: &mut Counts) -> Result<()> {
@@ -746,7 +769,7 @@ fn import_packages(d: &Desktop, job: i64, counts: &mut Counts) -> Result<()> {
             .unwrap_or("package")
             .to_string();
         let unmatched_before = counts.unmatched;
-        match read_package(&path).and_then(|envelope| apply_package(d, job, &envelope, counts)) {
+        match read_package(&path).and_then(|envelope| apply_package(d, job, &envelope, counts, None)) {
             // Nothing in it belongs to this album: it is another shoot's
             // package, so it stays in `in\` for that album's import instead
             // of being consumed here.
@@ -1282,6 +1305,7 @@ mod tests {
             path: normalize_path(path),
             name: file_name(path),
             taken_at,
+            catalog_at: None,
         }
     }
 

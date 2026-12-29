@@ -1281,6 +1281,7 @@ impl Desktop {
             read_only: None,
             leave_out: Vec::new(),
             lightroom_origin: None,
+            only_photos: Vec::new(),
         })
         .map(|_| ())
     }
@@ -1601,6 +1602,7 @@ impl Desktop {
                 crate::lightroom::import(self, a.job_id, a.catalog.as_deref())
             }
             Command::LightroomRequests {} => crate::lightroom_requests::consume(self),
+            Command::LightroomRequestsAck(a) => crate::lightroom_requests::ack(self, &a.files),
             Command::LightroomPluginStatus {} => crate::lightroom::status(self, None, None),
             Command::InstallLightroomPlugin {} => crate::lightroom::install(None, None),
             Command::RemoveLightroomPlugin {} => crate::lightroom::remove(None),
@@ -2242,6 +2244,8 @@ impl Desktop {
             /// Photos found but refused because their path is not valid
             /// UTF-8: reported to the caller, never stored lossily.
             skipped: Vec<PathBuf>,
+            /// Photos the request named that are not there any more.
+            missing_photos: usize,
         }
         let prepared: Result<PreparedScan> = (|| {
             let mut settings = base_settings;
@@ -2285,12 +2289,54 @@ impl Desktop {
                     suppress_auto_apply,
                     early: None,
                     skipped: Vec::new(),
+                    missing_photos: 0,
                 })
             } else {
                 let root = validated_root.expect("validated above");
-                let discovered = crate::discover_files(&root, a.recursive);
-                let skipped = discovered.skipped;
-                let mut found = discovered.paths;
+                // Exactly the named photos when Lightroom sent a keep list:
+                // only their folders are read, never the ancestor's listing,
+                // so nothing unsent is ever pulled in. An album made that way
+                // keeps its list: a later import of the same folder honours
+                // it too. Named photos that are gone are counted, not hidden.
+                let named: Vec<String> = if !a.only_photos.is_empty() {
+                    a.only_photos.clone()
+                } else {
+                    let stored: Option<String> = lock(&self.reader)
+                        .query_row(
+                            "SELECT settings_json FROM jobs WHERE root=?",
+                            [root.to_string_lossy().as_ref()],
+                            |r| r.get(0),
+                        )
+                        .optional()
+                        .map_err(err)?;
+                    stored
+                        .and_then(|text| {
+                            serde_json::from_str::<Map<String, Value>>(&text).ok()
+                        })
+                        .and_then(|map| map.get("lightroom_only")?.as_array().cloned())
+                        .map(|list| {
+                            list.iter()
+                                .filter_map(|item| item.as_str().map(str::to_string))
+                                .collect()
+                        })
+                        .unwrap_or_default()
+                };
+                let (skipped, mut found, missing_photos) = if named.is_empty() {
+                    let discovered = crate::discover_files(&root, a.recursive);
+                    (discovered.skipped, discovered.paths, 0)
+                } else {
+                    let mut there = Vec::new();
+                    let mut gone = 0usize;
+                    for name in &named {
+                        let path = PathBuf::from(name);
+                        if path.is_file() {
+                            there.push(path);
+                        } else {
+                            gone += 1;
+                        }
+                    }
+                    (Vec::new(), there, gone)
+                };
                 if !a.leave_out.is_empty() {
                     let out: std::collections::HashSet<&str> =
                         a.leave_out.iter().map(String::as_str).collect();
@@ -2344,6 +2390,7 @@ impl Desktop {
                                 "scanning": false,
                             })),
                             skipped,
+                            missing_photos,
                         });
                     }
                     // The newest session starts after everything the album
@@ -2380,6 +2427,7 @@ impl Desktop {
                         suppress_auto_apply,
                         early: None,
                         skipped,
+                        missing_photos,
                     })
                 } else if plan.fresh.is_empty() {
                     // Every frame is already in another album. Nothing is created:
@@ -2411,6 +2459,7 @@ impl Desktop {
                             "scanning": false,
                         })),
                         skipped,
+                        missing_photos,
                     })
                 } else {
                     // The sheet's choices belong to the album being created, not to the
@@ -2547,6 +2596,7 @@ impl Desktop {
                         suppress_auto_apply,
                         early: None,
                         skipped,
+                        missing_photos,
                     })
                 }
             }
@@ -2564,6 +2614,7 @@ impl Desktop {
             suppress_auto_apply,
             early,
             skipped,
+            missing_photos,
         } = match prepared {
             Ok(p) => p,
             Err(e) => {
@@ -2576,6 +2627,9 @@ impl Desktop {
         if job > 0 {
             if let Some(origin) = a.lightroom_origin.as_deref().filter(|o| !o.trim().is_empty()) {
                 crate::lightroom_requests::set_origin(self, job, origin);
+            }
+            if !a.only_photos.is_empty() {
+                crate::lightroom_requests::set_only_photos(self, job, &a.only_photos);
             }
             // A new album (or new frames) changes what the plug-in is told.
             crate::lightroom_requests::maybe_write(self, true);
@@ -2605,6 +2659,11 @@ impl Desktop {
             });
         }
         let with_skipped = |mut reply: Value| -> Value {
+            if missing_photos > 0 {
+                if let Some(object) = reply.as_object_mut() {
+                    object.insert("missingPhotos".into(), json!(missing_photos));
+                }
+            }
             if !skipped.is_empty() {
                 if let Some(object) = reply.as_object_mut() {
                     object.insert(

@@ -110,6 +110,9 @@ struct Draft {
     /// The name Lightroom sent with this folder, carried into the scan so
     /// the album keeps it exactly. Cleared when the folder is edited by hand.
     lightroom_origin: String,
+    /// Only these photos (Lightroom's collection or selection) are imported,
+    /// never the rest of the folder. Cleared with the origin above.
+    only_photos: Vec<String>,
 }
 
 impl Draft {
@@ -228,9 +231,6 @@ struct ImportCtl {
     look_timer: slint::Timer,
     /// Which change of the folder an answer has to belong to.
     looks: Cell<u64>,
-    /// Photos a Lightroom request leaves out, applied to the wall the next
-    /// time the folder is looked into.
-    pending_leave: RefCell<Vec<String>>,
 }
 
 #[cfg(test)]
@@ -306,31 +306,36 @@ pub fn draft_is_typed(app: &App) -> bool {
 /// scanned: the photographer picks the shoot type and presses Start. When
 /// the sheet already holds typed words, the photographer is asked first and
 /// the fill waits for their answer -- their draft is never lost silently.
-/// `leave_out` names, from `folder` down, the photos of a collection or
-/// selection that are not part of it.
+/// `only_photos` is the exact keep list of a collection or selection (empty
+/// for a whole folder): only those photos are looked at, shown and scanned.
+/// `done` runs once the question is answered (or at once, when there is no
+/// question): the caller confirms the request to the engine with it, so a
+/// request is filed away only after the window has acted on it.
 pub fn fill_from_lightroom(
     app: &App,
     folder: &str,
     recursive: bool,
     album_name: &str,
     origin: &str,
-    leave_out: &[String],
+    only_photos: &[String],
     line: &str,
+    done: impl FnOnce() + Send + 'static,
 ) {
+    let done = std::rc::Rc::new(std::cell::RefCell::new(Some(done)));
     let (folder, album_name, origin, line) = (
         folder.to_string(),
         album_name.to_string(),
         origin.to_string(),
         line.to_string(),
     );
-    let leave_out: Vec<String> = leave_out.to_vec();
+    let only_photos: Vec<String> = only_photos.to_vec();
     let fill = {
-        let (folder, album_name, origin, line, leave_out) = (
+        let (folder, album_name, origin, line, only_photos) = (
             folder.clone(),
             album_name.clone(),
             origin.clone(),
             line.clone(),
-            leave_out.clone(),
+            only_photos.clone(),
         );
         move |app: &App| {
             if let Some(ctl) = installed() {
@@ -339,7 +344,7 @@ pub fn fill_from_lightroom(
                     recursive,
                     &album_name,
                     &origin,
-                    &leave_out,
+                    &only_photos,
                     &line,
                 );
             } else {
@@ -353,6 +358,7 @@ pub fn fill_from_lightroom(
     };
     if draft_is_typed(app) {
         let weak = app.as_weak();
+        let done = done.clone();
         crate::dialogs::confirm(
             app,
             &t("Replace this import?", None, None),
@@ -364,9 +370,12 @@ pub fn fill_from_lightroom(
             &t("Replace", None, None),
             false,
             move |go| {
-                if go {
-                    if let Some(app) = weak.upgrade() {
+                if let Some(app) = weak.upgrade() {
+                    if go {
                         fill(&app);
+                    }
+                    if let Some(run) = done.borrow_mut().take() {
+                        run();
                     }
                 }
             },
@@ -374,6 +383,9 @@ pub fn fill_from_lightroom(
         return;
     }
     fill(app);
+    if let Some(run) = done.borrow_mut().take() {
+        run();
+    }
 }
 
 /// Raise the sheet on both switches that describe it: the sheet's own
@@ -466,6 +478,7 @@ impl ImportCtl {
             busy: false,
             from_lightroom: String::new(),
             lightroom_origin: String::new(),
+            only_photos: Vec::new(),
         };
         draft.recompute();
         Rc::new(ImportCtl {
@@ -480,7 +493,6 @@ impl ImportCtl {
             pick_timer: RefCell::new(slint::Timer::default()),
             look_timer: slint::Timer::default(),
             looks: Cell::new(0),
-            pending_leave: RefCell::new(Vec::new()),
         })
     }
 
@@ -850,6 +862,7 @@ impl ImportCtl {
         // filled in with; the fill below sets both again when it means to.
         draft.lightroom_origin.clear();
         draft.from_lightroom.clear();
+        draft.only_photos.clear();
         let following = draft.album_follows
             && (draft.album.is_empty() || draft.album == folder_name(&draft.folder));
         draft.folder = words.to_string();
@@ -866,8 +879,8 @@ impl ImportCtl {
     }
 
     /// Fill the draft in for a folder Lightroom sent: the folder, whether its
-    /// subfolders count, the album name Lightroom named, and the photos a
-    /// collection or selection leaves out. The sheet then looks into the
+    /// subfolders count, the album name Lightroom named, and the exact keep
+    /// list of a collection or selection. The sheet then looks into the
     /// folder as if it had been typed; nothing is started.
     fn fill_lightroom(
         &self,
@@ -875,16 +888,16 @@ impl ImportCtl {
         recursive: bool,
         album_name: &str,
         origin: &str,
-        leave_out: &[String],
+        only_photos: &[String],
         line: &str,
     ) {
-        self.pending_leave.replace(leave_out.to_vec());
         self.edit_folder(folder);
         let mut draft = self.draft.borrow_mut();
         draft.recursive = recursive;
         draft.album = album_name.to_string();
         draft.album_follows = false;
         draft.lightroom_origin = origin.to_string();
+        draft.only_photos = only_photos.to_vec();
         draft.from_lightroom = line.to_string();
         drop(draft);
         self.look_into_folder();
@@ -913,9 +926,13 @@ impl ImportCtl {
         let (Some(exec), Some(app)) = (&self.exec, self.app.upgrade()) else {
             return;
         };
-        let (folder, recursive) = {
+        let (folder, recursive, only) = {
             let draft = self.draft.borrow();
-            (draft.folder.trim().to_string(), draft.recursive)
+            (
+                draft.folder.trim().to_string(),
+                draft.recursive,
+                draft.only_photos.clone(),
+            )
         };
         let landed = move |found: Folder, slow: bool| {
             if let Some(ctl) = installed().filter(|ctl| ctl.looks.get() == look) {
@@ -926,7 +943,10 @@ impl ImportCtl {
         exec.run_or(
             &app,
             move |engine| {
-                let args = json!({ "root": folder, "recursive": recursive });
+                let mut args = json!({ "root": folder, "recursive": recursive });
+                if !only.is_empty() {
+                    args["only"] = json!(only);
+                }
                 let found = folder_of(engine.call("folder_photos", args));
                 (found, drive::classify(Path::new(&folder)).gentle())
             },
@@ -952,11 +972,6 @@ impl ImportCtl {
         }
         self.draft.borrow_mut().found = found;
         self.wall.show(photos, root, slow);
-        // A Lightroom collection or selection: only its photos stay ticked.
-        let leave = std::mem::take(&mut *self.pending_leave.borrow_mut());
-        if !leave.is_empty() {
-            self.wall.untick_relative(&leave);
-        }
     }
 
     /// Ask for the folders beside the library's albums: where the rest of a
@@ -1123,6 +1138,9 @@ impl ImportCtl {
         }
         if !draft.lightroom_origin.trim().is_empty() {
             args["lightroomOrigin"] = json!(draft.lightroom_origin.trim());
+        }
+        if !draft.only_photos.is_empty() {
+            args["onlyPhotos"] = json!(draft.only_photos);
         }
         let left_out = self.wall.left_out();
         if !left_out.is_empty() {

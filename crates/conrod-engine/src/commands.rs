@@ -155,6 +155,11 @@ pub struct FolderArgs {
     pub root: String,
     #[serde(default = "yes")]
     pub recursive: bool,
+    /// Only these photos (absolute paths) are looked at, not the folder's
+    /// whole listing: how a Lightroom collection or selection is filled in.
+    /// Empty means the folder as usual.
+    #[serde(default)]
+    pub only: Vec<String>,
 }
 
 /// Start a new album (`root`) or resume an unfinished one (`jobId`).
@@ -236,6 +241,12 @@ pub struct ScanArgs {
     /// so its finished scan writes a results package for the plug-in.
     #[serde(default)]
     pub lightroom_origin: Option<String>,
+    /// Only these photos (absolute paths) are imported, never the rest of
+    /// the folder: how a Lightroom collection or selection is scanned.
+    /// The list is kept on the album so a later import of the same folder
+    /// does not pull in the photos Lightroom never sent.
+    #[serde(default)]
+    pub only_photos: Vec<String>,
 }
 
 /// `copy_picks`: copy the original files of these frames of one album to a
@@ -689,6 +700,14 @@ pub struct PresetApplyArgs {
     pub remember: bool,
 }
 
+/// `lightroom_requests_ack`: the taken request files the window acted on.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LightroomAckArgs {
+    #[serde(default)]
+    pub files: Vec<String>,
+}
+
 /// `lightroom_import`: the plugin's packages, or an `.lrcat` path instead.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -862,8 +881,12 @@ pub enum Command {
     LightroomImport(LightroomImportArgs),
     /// Consume the version-2 Lightroom requests waiting in `bridge\in`
     /// (import, open, results), oldest first, and say which albums from
-    /// Lightroom have results ready.
+    /// Lightroom have results ready. Taken requests wait in `in\.taken\`
+    /// until `lightroom_requests_ack` confirms the window acted on them.
     LightroomRequests {},
+    /// The window confirms it acted on these taken requests (the `file`
+    /// names `lightroom_requests` returned): file them away in `done\`.
+    LightroomRequestsAck(LightroomAckArgs),
     /// Is the Conrod Bridge plug-in installed, current, and is Lightroom open?
     LightroomPluginStatus {},
     /// Copy the bundled plug-in into Lightroom Classic's Modules folder.
