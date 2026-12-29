@@ -1197,12 +1197,12 @@ pub fn install(modules: Option<&Path>, source: Option<&Path>) -> Result<Value> {
     let source = match source.map(Path::to_path_buf).or_else(plugin_source) {
         Some(path) => path,
         None => {
-            return Err("the Conrod Bridge plug-in is not bundled with this build".into());
+            return Err("Conrod is not bundled with this build".into());
         }
     };
     if !source.is_dir() {
         return Err(format!(
-            "the Conrod Bridge plug-in is missing from this build ({})",
+            "Conrod is missing from this build ({})",
             source.display()
         ));
     }
@@ -1939,7 +1939,39 @@ mod tests {
         );
         let target = modules.join(PLUGIN_FOLDER);
         assert!(target.join("Info.lua").is_file());
-        assert!(target.join("ConrodBridge.lua").is_file());
+        // Every file of the bundled plug-in is installed, byte for byte: the
+        // plug-in is several files loaded by its Loader.lua now, and a file
+        // the copy missed would only fail inside Lightroom.
+        fn files_under(dir: &Path, base: &Path, out: &mut Vec<PathBuf>) {
+            for entry in fs::read_dir(dir).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    files_under(&path, base, out);
+                } else {
+                    out.push(path.strip_prefix(base).unwrap().to_path_buf());
+                }
+            }
+        }
+        let mut want = Vec::new();
+        files_under(&source, &source, &mut want);
+        want.sort();
+        let mut got: Vec<PathBuf> = want
+            .iter()
+            .filter(|rel| {
+                rel.as_os_str() != VERSION_MARKER && target.join(rel).is_file()
+            })
+            .cloned()
+            .collect();
+        got.sort();
+        assert_eq!(got, want, "every bundled file is installed");
+        for rel in &want {
+            assert_eq!(
+                fs::read(target.join(rel)).unwrap(),
+                fs::read(source.join(rel)).unwrap(),
+                "{} installed byte for byte",
+                rel.display()
+            );
+        }
         assert_eq!(
             fs::read_to_string(target.join(VERSION_MARKER))
                 .unwrap()
@@ -1968,6 +2000,29 @@ mod tests {
         assert_eq!(
             status(lib.d(), Some(&modules), Some(&source)).unwrap()["needsUpdate"],
             false
+        );
+
+        // Updating an installed older plug-in removes its left-behind files:
+        // the old one-file plug-in and its menu scripts must not survive
+        // beside the new Loader.lua files, and nothing outside our own
+        // folder is touched.
+        fs::write(target.join("ConrodBridge.lua"), b"-- old").unwrap();
+        fs::write(target.join("MenuSendFlags.lua"), b"-- old").unwrap();
+        fs::write(target.join(VERSION_MARKER), b"0.0.1\n").unwrap();
+        let updated = install(Some(&modules), Some(&source)).unwrap();
+        assert_eq!(updated["updated"], true);
+        assert!(
+            !target.join("ConrodBridge.lua").exists(),
+            "the old plug-in file is gone"
+        );
+        assert!(
+            !target.join("MenuSendFlags.lua").exists(),
+            "the old menu scripts are gone"
+        );
+        assert!(target.join("Loader.lua").is_file(), "the new files are in");
+        assert!(
+            other.join("Info.lua").is_file(),
+            "the update touched only our folder"
         );
 
         let removed = remove(Some(&modules)).unwrap();

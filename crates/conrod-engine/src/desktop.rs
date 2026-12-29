@@ -2519,7 +2519,18 @@ impl Desktop {
                         conrod_core::settings::follow_global_vlm(map);
                         map.insert("native_scan_stage".into(), json!(stage_word));
                     }
-                    let job = conrod_store::create_job(&tx, &root, a.label.as_deref(), &stored)
+                    // An album made for a Lightroom request keeps the exact
+                    // name Lightroom sent: for a collection the plug-in finds
+                    // the album by that label alone. An album that already
+                    // exists keeps its own name (the origin merge below only
+                    // records where it came from).
+                    let label = a
+                        .lightroom_origin
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|origin| !origin.is_empty())
+                        .or(a.label.as_deref());
+                    let job = conrod_store::create_job(&tx, &root, label, &stored)
                         .map_err(err)?;
                     conrod_store::add_images(&tx, job, &plan.fresh).map_err(err)?;
                     tx.commit().map_err(err)?;

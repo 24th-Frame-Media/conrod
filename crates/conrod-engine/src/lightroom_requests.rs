@@ -41,6 +41,10 @@ pub const MAX_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_AGE_S: f64 = 86_400.0;
 /// The albums status is written at most this often per bridge folder.
 const THROTTLE: std::time::Duration = std::time::Duration::from_secs(2);
+/// ...and at least this often while Conrod runs, changed or not: the plug-in
+/// treats a status file older than a day as old news, so an idle Conrod must
+/// still say it is there.
+const KEEPALIVE: std::time::Duration = std::time::Duration::from_secs(3600);
 
 fn folder(d: &Desktop, name: &str) -> PathBuf {
     bridge_root(d).join(name)
@@ -317,8 +321,10 @@ pub fn maybe_write(d: &Desktop, force: bool) {
     let albums_text = payload["albums"].to_string();
     {
         let mut last = lock(&LAST_STATUS);
-        if let Some((path, _, said)) = last.as_ref() {
-            if *path == directory && *said == albums_text && !force {
+        if let Some((path, at, said)) = last.as_ref() {
+            // Unchanged albums are rewritten at most once an hour (the
+            // keep-alive above), sooner only when something changed.
+            if *path == directory && *said == albums_text && !force && at.elapsed() < KEEPALIVE {
                 return;
             }
         }
@@ -786,9 +792,16 @@ fn open_reply(d: &Desktop, path: &str) -> Value {
         Some(album) => json!({
             "kind": "open", "path": path, "jobId": album.id, "imageId": null, "known": true,
         }),
-        None => json!({
-            "kind": "open", "path": path, "known": false,
-        }),
+        None => {
+            // The folder holding it, for the window's offer to import it.
+            let folder = path
+                .trim_end_matches(['\\', '/'])
+                .rsplit_once(['\\', '/'])
+                .map_or(path, |(head, _)| head);
+            json!({
+                "kind": "open", "path": path, "known": false, "folder": folder,
+            })
+        }
     }
 }
 
@@ -1274,6 +1287,95 @@ mod tests {
         assert_eq!(album["state"], "indexed");
         assert_eq!(album["results_at"], Value::Null);
         assert!(!lib.root.join("bridge/status/albums.json.tmp").exists());
+    }
+
+    /// The round trip with the real plug-in (see the report): writes the
+    /// bridge files exactly as a run would, then -- when
+    /// `CONROD_LR_ROUNDTRIP_DIR` names a folder -- copies app.json,
+    /// status/albums.json and the results package there for the plug-in's
+    /// own Lua validation (`/tmp/opencode/lrcull-roundtrip/validate.lua`
+    /// beside this note in the run report).
+    #[test]
+    fn a_request_as_the_plugin_writes_it_round_trips() {
+        let lib = Lib::new("lr-roundtrip");
+        let shoot = lib.root.join("shoot");
+        fs::create_dir_all(&shoot).unwrap();
+        fs::write(shoot.join("keep.CR3"), b"").unwrap();
+        fs::write(shoot.join("plain.CR3"), b"").unwrap();
+        let folder = shoot.to_string_lossy().into_owned();
+        let keep = lib.frame("keep", None);
+        let plain = lib.frame("plain", None);
+        lib.sql(
+            "UPDATE jobs SET root=?,label='Bathurst Friday',status='done' WHERE id=?",
+            params![folder.clone(), lib.job],
+        );
+        lib.sql(
+            "UPDATE images SET path=?,picked=1,stars=4 WHERE id=?",
+            params![shoot.join("keep.CR3").to_string_lossy(), keep],
+        );
+        lib.sql(
+            "UPDATE images SET path=?,stars=0 WHERE id=?",
+            params![shoot.join("plain.CR3").to_string_lossy(), plain],
+        );
+        // Exactly as Requests.import writes it (producer version 2.0.0,
+        // Json.null marks as nulls), for the folder "Bathurst Friday".
+        put_request(
+            &lib,
+            "import-bathurst-friday-1",
+            json!({
+                "format": "conrod.lightroom.bridge",
+                "version": 2,
+                "direction": "to-conrod",
+                "kind": "import",
+                "created_at": "2026-11-19T16:00:00Z",
+                "producer": {"app": "conrod-bridge", "version": "2.0.0"},
+                "source": {"type": "folder", "name": "Bathurst Friday"},
+                "folders": [{"path": folder, "recursive": true}],
+                "photos": [
+                    {"path": format!("{folder}/keep.CR3"), "rating": 4, "pick": 1, "label": "green"},
+                    {"path": format!("{folder}/plain.CR3"), "rating": null, "pick": null, "label": null},
+                ],
+            }),
+        );
+        let out = lib.run("lightroom_requests", json!({})).unwrap();
+        let request = &out["requests"][0];
+        assert_eq!(request["kind"], "import");
+        assert_eq!(request["album"]["label"], "Bathurst Friday");
+        // The photographer pressed Start (the window does): the album came
+        // from Lightroom, and its finished scan writes the results package.
+        set_origin(lib.d(), lib.job, "Bathurst Friday");
+        scan_finished(lib.d(), lib.job, "done");
+        let packages: Vec<PathBuf> = fs::read_dir(lib.root.join("bridge/out"))
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
+            .collect();
+        assert_eq!(packages.len(), 1, "one results package: {packages:?}");
+        let package: Value =
+            serde_json::from_str(&fs::read_to_string(&packages[0]).unwrap()).unwrap();
+        assert_eq!(package["format"], "conrod.lightroom.bridge");
+        assert_eq!(package["direction"], "to-lightroom");
+        for photo in package["photos"].as_array().unwrap() {
+            assert_ne!(photo["rating"], 0, "rating is never 0: {photo}");
+        }
+        // Ready for the plug-in's own validation, when asked.
+        if let Ok(dir) = std::env::var("CONROD_LR_ROUNDTRIP_DIR") {
+            let dir = PathBuf::from(dir);
+            let bridge = dir.join("home/.conrod/bridge");
+            fs::create_dir_all(bridge.join("status")).unwrap();
+            fs::copy(&packages[0], dir.join("package.json")).unwrap();
+            let exe = dir.join("conrod");
+            fs::write(&exe, b"stub").unwrap();
+            write_app_json(lib.d(), &exe.to_string_lossy(), "2.0.0").unwrap();
+            fs::copy(lib.root.join("bridge/app.json"), bridge.join("app.json")).unwrap();
+            maybe_write(lib.d(), true);
+            fs::copy(
+                lib.root.join("bridge/status/albums.json"),
+                bridge.join("status/albums.json"),
+            )
+            .unwrap();
+        }
     }
 
     #[test]
