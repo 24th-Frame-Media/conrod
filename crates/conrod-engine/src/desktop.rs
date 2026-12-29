@@ -6219,7 +6219,15 @@ mod tests {
         // The only review difference is the cleared flags on the subjects of
         // frame 1 (ids 1, 2) and frame 5 (id 6): masking those in the before
         // payload makes the two identical.
+        // Both opens stamp `read_at` with their own clock; the second may tick
+        // over in between.
         let mut masked = review_before.clone();
+        let mut review_after = review_after;
+        for payload in [&mut masked, &mut review_after] {
+            for det in payload["detections"].as_array_mut().expect("detections") {
+                det["read_at"] = json!(det["read_at"].is_number());
+            }
+        }
         for det in masked["detections"]
             .as_array_mut()
             .expect("review detections")

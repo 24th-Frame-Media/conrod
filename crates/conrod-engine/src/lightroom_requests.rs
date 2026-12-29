@@ -1461,11 +1461,11 @@ mod tests {
         for rel in ["a/1.CR3", "b/2.CR3", "c/3.CR3", "top.CR3"] {
             fs::write(root.join(rel), b"").unwrap();
         }
-        let sent = vec![
-            format!("{}/a/1.CR3", root.to_string_lossy()),
-            format!("{}/c/3.CR3", root.to_string_lossy()),
-            format!("{}/c/gone.CR3", root.to_string_lossy()),
-        ];
+        // As the plug-in writes them: the system's own separators.
+        let sent: Vec<String> = [["a", "1.CR3"], ["c", "3.CR3"], ["c", "gone.CR3"]]
+            .iter()
+            .map(|[dir, name]| root.join(dir).join(name).to_string_lossy().into_owned())
+            .collect();
         let scan = |only: Vec<String>| {
             lib.run(
                 "scan",

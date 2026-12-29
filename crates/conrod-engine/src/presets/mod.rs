@@ -2173,8 +2173,8 @@ crs:PresetType=\"Look\" crs:UUID=\"LOOK-1\">\
         assert_eq!(sanitize_file_name("name. "), "name");
         assert_eq!(sanitize_file_name(""), "preset");
         assert_eq!(
-            sanitize_group_path("Racing/../Evil").to_string_lossy(),
-            "Racing/Evil"
+            sanitize_group_path("Racing/../Evil"),
+            Path::new("Racing").join("Evil")
         );
     }
 
@@ -2310,6 +2310,7 @@ crs:PresetType=\"Look\" crs:UUID=\"LOOK-1\">\
         let _ = fs::remove_dir_all(&incoming);
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_catalogue_merges_the_library_and_program_rows() {
         let lib = Lib::new("preset-catalogue");
@@ -2360,6 +2361,7 @@ crs:PresetType=\"Look\" crs:UUID=\"LOOK-1\">\
         let _ = fs::remove_dir_all(&stub_dir);
     }
 
+    #[cfg(unix)]
     #[test]
     fn removing_a_library_preset_works_and_a_program_preset_is_refused() {
         let lib = Lib::new("preset-remove");

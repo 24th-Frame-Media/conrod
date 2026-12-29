@@ -2651,8 +2651,7 @@ mod tests {
         assert_eq!(edited(&shot.image, Some(&db)), Edited::Yes);
         // The same folder under another drive letter cannot be told apart
         // from this photo there.
-        let alien = format!("Z:{}\\", mine.replace('\\', "#"));
-        let alias = alien.replace('#', "/");
+        let alias = format!("Z:{}/", strip_drive(&normalize_folder(&mine)));
         let db = library_with(&shot, "f.db", &[(&alias, None, &["rawprepare"])]);
         assert_eq!(edited(&shot.image, Some(&db)), Edited::Unknown);
     }
