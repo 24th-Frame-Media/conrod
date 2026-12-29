@@ -731,22 +731,15 @@ fn measure_frame(
             // opinion: `rate_detected` is the scan's own function. The tile
             // score is only the fallback and the pan flag's and features' source.
             if crate::rate_detected(&mut focus, &grey, bbox, af_opinion, &strictness) {
-                // As `cull_frame` decides it: the subject not a blur miss, a
-                // streaked background, and a preset that expects pans.
-                focus.panning = pan_ok
-                    && sharpness::verdict_for(focus.score, cfg.sharp_at, cfg.blurred_below)
-                        != "blurred"
-                    && conrod_vision::streaks::background_streaks(&grey, bbox)
-                        .is_some_and(|s| s >= conrod_vision::streaks::PAN_COHERENCE);
-                // As the scan caps it: a foreground edge crossed over the body
-                // is obstruction, not a sharp car. A held pan or a person box
-                // (bokeh corners, handheld gear) is not.
-                if region != "person"
-                    && !focus.panning
-                    && sharpness::obstructed(&grey, Some(bbox)) == Some(true)
-                {
-                    focus.score = focus.score.min(crate::flaw::OBSTRUCTION_CAP);
-                }
+                crate::finalize_detected_focus(
+                    &mut focus,
+                    &grey,
+                    bbox,
+                    region,
+                    pan_ok,
+                    cfg,
+                    &strictness,
+                );
                 Some(focus)
             } else {
                 None

@@ -503,6 +503,8 @@ fn edge_blur_experiment() {
             sigma: f64::NAN,
             sigma_best: f64::NAN,
             sigma_worst: f64::NAN,
+            sigma_p50: f64::NAN,
+            sigma_worst_p50: f64::NAN,
             worst_dir: 0,
             dirs: [f64::NAN; 4],
             edges: 0,

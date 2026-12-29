@@ -48,6 +48,12 @@ pub struct EdgeBlur {
     pub sigma_best: f64,
     /// Highest per-direction value.
     pub sigma_worst: f64,
+    /// Median (50th-percentile) edge width across all directions (px); NaN if
+    /// unmeasured. Complements the 20th-percentile `sigma` by exposing heavy
+    /// blur whose tail was fooled by 20% noisy or sharpened ridges.
+    pub sigma_p50: f64,
+    /// Highest per-direction median edge width (px); NaN if unmeasured.
+    pub sigma_worst_p50: f64,
     /// Index of that direction bin (edge-normal angle: 0=0deg, 1=45, 2=90, 3=135).
     pub worst_dir: u8,
     /// Per-bin value, NaN where the bin had too few edges.
@@ -78,6 +84,10 @@ const MIN_EDGES: usize = 80;
 const MAX_EDGES: usize = 200_000;
 /// Share of the region's 98th-percentile gradient magnitude that still counts.
 const FLOOR_SHARE: f32 = 0.2;
+/// Cap on `p98` when computing the relative edge floor: blazing headlights,
+/// chrome glints, or clipped highlights (`p98 > 120`) must not push the floor
+/// so high that crisp painted body and decal edges are discarded.
+const MAX_FLOOR_CONTRAST: f32 = 120.0;
 /// `p20(|Laplacian|)` of white noise, divided by its sigma.
 const LAP_P20_OVER_SIGMA: f32 = 0.2533;
 /// Noise floor in gradient sigmas, times the gradient/Laplacian sigma ratio.
@@ -105,6 +115,8 @@ impl EdgeBlur {
             sigma: f64::NAN,
             sigma_best: f64::NAN,
             sigma_worst: f64::NAN,
+            sigma_p50: f64::NAN,
+            sigma_worst_p50: f64::NAN,
             worst_dir: 0,
             dirs: [f64::NAN; 4],
             edges,
@@ -116,6 +128,11 @@ impl EdgeBlur {
     /// `sigma_worst` in native pixels, expressed at [`REFERENCE_EDGE`].
     pub fn sigma_worst_at_reference(&self, long_edge: usize) -> f64 {
         at_reference(self.sigma_worst, long_edge)
+    }
+
+    /// `sigma_worst_p50` in native pixels, expressed at [`REFERENCE_EDGE`].
+    pub fn sigma_worst_p50_at_reference(&self, long_edge: usize) -> f64 {
+        at_reference(self.sigma_worst_p50, long_edge)
     }
 
     /// The region has no edges strong enough to judge: its census found only
@@ -298,6 +315,215 @@ pub fn measure_outside(image: &Gray, region: [usize; 4]) -> EdgeBlur {
     estimate(image, Some(region), true, ANALYSIS_MAX_PIXELS)
 }
 
+/// Measure a large interior region (`w * h > max_pixels`) at native `k = 1`
+/// resolution across a deterministic 3x3 grid of evenly-spaced tiles whose
+/// combined pixel count fits inside `max_pixels`.
+///
+/// Downscaling a large close-up car by `k = 2` or `k = 3` adds area-averaging
+/// blur (`extra_var = (k^2 - 1)/12`) and inflates the minimum resolvable sigma,
+/// locking razor-sharp close-ups out of 5 stars on Critical strictness. Sampling
+/// native-resolution tiles across the box preserves full 1:1 edge precision
+/// within the same compute budget.
+fn estimate_native_tiled(image: &Gray, region: Rect, max_pixels: usize) -> Option<EdgeBlur> {
+    let (iw, ih) = (image.width, image.height);
+    let rw = region.x1 - region.x0;
+    let rh = region.y1 - region.y0;
+    const GRID: usize = 3;
+    let cell_w = rw / GRID;
+    let cell_h = rh / GRID;
+    if cell_w < MIN_ANALYSIS_EDGE || cell_h < MIN_ANALYSIS_EDGE {
+        return None;
+    }
+    let per_tile_budget = max_pixels / (GRID * GRID);
+    if per_tile_budget < MIN_ANALYSIS_EDGE * MIN_ANALYSIS_EDGE {
+        return None;
+    }
+    let scale = (per_tile_budget as f64 / (cell_w * cell_h) as f64)
+        .sqrt()
+        .min(1.0);
+    let tw = ((cell_w as f64 * scale).floor() as usize).clamp(MIN_ANALYSIS_EDGE, cell_w);
+    let th = ((cell_h as f64 * scale).floor() as usize).clamp(MIN_ANALYSIS_EDGE, cell_h);
+
+    let k_pre = gauss(PRE_SMOOTH);
+    let k_sig0 = gauss(SIGMA0);
+    let mut laps = Vec::new();
+    let mut mags = Vec::new();
+    // Candidate NMS ridge peaks above ABS_FLOOR: (reblurred_mag, sigma, dir_bin).
+    let mut peaks: Vec<(f32, f32, u8)> = Vec::new();
+
+    for gy_idx in 0..GRID {
+        for gx_idx in 0..GRID {
+            let cx0 = region.x0 + (rw - tw) * gx_idx / (GRID - 1);
+            let cy0 = region.y0 + (rh - th) * gy_idx / (GRID - 1);
+            let cx1 = (cx0 + tw).min(region.x1);
+            let cy1 = (cy0 + th).min(region.y1);
+            let px0 = cx0.saturating_sub(PAD);
+            let py0 = cy0.saturating_sub(PAD);
+            let px1 = (cx1 + PAD).min(iw);
+            let py1 = (cy1 + PAD).min(ih);
+            let (w, h) = (px1 - px0, py1 - py0);
+            if w < 8 || h < 8 {
+                continue;
+            }
+            let local = Rect {
+                x0: cx0 - px0,
+                y0: cy0 - py0,
+                x1: cx1 - px0,
+                y1: cy1 - py0,
+            };
+            let mut src = Vec::with_capacity(w * h);
+            for y in 0..h {
+                let row = &image.data[(y + py0) * iw + px0..(y + py0) * iw + px1];
+                src.extend(row.iter().map(|&b| f32::from(b)));
+            }
+            for y in (2..h.saturating_sub(2)).step_by(4) {
+                for x in (2..w.saturating_sub(2)).step_by(4) {
+                    if !local.contains(x, y) {
+                        continue;
+                    }
+                    let i = y * w + x;
+                    laps.push(
+                        (src[i - w] + src[i + w] + src[i - 1] + src[i + 1] - 4.0 * src[i]).abs(),
+                    );
+                }
+            }
+            let mut pre = vec![0f32; w * h];
+            let mut tmp = vec![0f32; w * h];
+            blur_into(&src, &mut pre, &mut tmp, w, h, &k_pre);
+            drop(src);
+            let (gx, gy) = gradients(&pre, w, h);
+            let mut reblurred = vec![0f32; w * h];
+            blur_into(&pre, &mut reblurred, &mut tmp, w, h, &k_sig0);
+            drop(pre);
+            drop(tmp);
+            let (rx, ry) = gradients(&reblurred, w, h);
+            drop(reblurred);
+            let mut rm = vec![0f32; w * h];
+            let mut bins = vec![0u8; w * h];
+            for i in 0..w * h {
+                rm[i] = (rx[i] * rx[i] + ry[i] * ry[i]).sqrt();
+                bins[i] = dir_bin(rx[i], ry[i]);
+            }
+            drop(rx);
+            drop(ry);
+            for y in (2..h.saturating_sub(2)).step_by(4) {
+                for x in (2..w.saturating_sub(2)).step_by(4) {
+                    if local.contains(x, y) {
+                        mags.push(rm[y * w + x]);
+                    }
+                }
+            }
+            for y in 2..h.saturating_sub(2) {
+                for x in 2..w.saturating_sub(2) {
+                    let i = y * w + x;
+                    let m = rm[i];
+                    if m < ABS_FLOOR || !local.contains(x, y) {
+                        continue;
+                    }
+                    let bin = bins[i] as usize;
+                    let (dx, dy) = NORMALS[bin];
+                    let (ax, ay) = ((x as isize + dx) as usize, (y as isize + dy) as usize);
+                    let (bx, by) = ((x as isize - dx) as usize, (y as isize - dy) as usize);
+                    if m <= rm[ay * w + ax] || m <= rm[by * w + bx] {
+                        continue;
+                    }
+                    let before = (gx[i] * gx[i] + gy[i] * gy[i]).sqrt();
+                    let r = (before / m).clamp(R_MIN, R_MAX);
+                    let sp = SIGMA0 / (r * r - 1.0).sqrt();
+                    let st = (sp * sp - PRE_SMOOTH * PRE_SMOOTH)
+                        .max(MIN_SIGMA * MIN_SIGMA)
+                        .sqrt();
+                    peaks.push((m, st, bin as u8));
+                }
+            }
+        }
+    }
+
+    let p98 = pick(&mut mags, 0.98);
+    if p98.is_nan() {
+        return Some(EdgeBlur::unmeasured(0));
+    }
+    let noise = NOISE_MULT * GRAD_OVER_LAP * pick(&mut laps, 0.20) / LAP_P20_OVER_SIGMA;
+    let floor = ABS_FLOOR
+        .max(noise)
+        .max(FLOOR_SHARE * p98.min(MAX_FLOOR_CONTRAST));
+    let edges: Vec<(f32, u8)> = peaks
+        .into_iter()
+        .filter_map(|(m, st, bin)| (m >= floor).then_some((st, bin)))
+        .collect();
+    Some(summarize_edges(
+        edges,
+        1.0,
+        f64::from(p98),
+        f64::from(noise),
+    ))
+}
+
+/// Pool per-edge blur estimates into an [`EdgeBlur`] summary.
+fn summarize_edges(mut edges: Vec<(f32, u8)>, kf: f64, contrast: f64, noise: f64) -> EdgeBlur {
+    if edges.len() > MAX_EDGES {
+        let stride = edges.len().div_ceil(MAX_EDGES);
+        edges = edges.into_iter().step_by(stride).collect();
+    }
+    let n = edges.len();
+    if n < MIN_EDGES {
+        let mut out = EdgeBlur::unmeasured(n);
+        out.contrast = contrast;
+        out.noise = noise;
+        return out;
+    }
+
+    let mut all: Vec<f32> = edges.iter().map(|&(s, _)| s).collect();
+    let sigma = f64::from(pick(&mut all, 0.2)) * kf;
+    let sigma_p50 = f64::from(pick(&mut all, 0.5)) * kf;
+
+    // Per direction bin: 20th and 50th percentiles, for bins with enough edges.
+    let need = 40.max((n as f32 * 0.04).round() as usize);
+    let mut dirs = [f64::NAN; 4];
+    let mut dirs_p50 = [f64::NAN; 4];
+    for bin in 0..4 {
+        let mut v: Vec<f32> = edges
+            .iter()
+            .filter(|&&(_, b)| b as usize == bin)
+            .map(|&(s, _)| s)
+            .collect();
+        if v.len() >= need {
+            dirs[bin] = f64::from(pick(&mut v, 0.2)) * kf;
+            dirs_p50[bin] = f64::from(pick(&mut v, 0.5)) * kf;
+        }
+    }
+    let valid: Vec<(usize, f64)> = dirs
+        .iter()
+        .enumerate()
+        .filter_map(|(i, &v)| (!v.is_nan()).then_some((i, v)))
+        .collect();
+    let (worst_dir, sigma_worst) = valid
+        .iter()
+        .copied()
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+        .unwrap_or((0, f64::NAN));
+    let sigma_best = valid.iter().map(|&(_, v)| v).fold(f64::NAN, f64::min);
+    let sigma_worst_p50 = dirs_p50
+        .iter()
+        .copied()
+        .filter(|v| !v.is_nan())
+        .reduce(f64::max)
+        .unwrap_or(f64::NAN);
+
+    EdgeBlur {
+        sigma,
+        sigma_best,
+        sigma_worst,
+        sigma_p50,
+        sigma_worst_p50,
+        worst_dir: worst_dir as u8,
+        dirs,
+        edges: n,
+        contrast,
+        noise,
+    }
+}
+
 /// Blur of the edges inside `region`, analysed under a `max_pixels` budget.
 fn estimate(
     image: &Gray,
@@ -315,6 +541,16 @@ fn estimate(
     // Measuring "outside" the whole frame has nothing to measure.
     if region.x1 <= region.x0 || region.y1 <= region.y0 {
         return EdgeBlur::unmeasured(0);
+    }
+    // For large interior boxes exceeding the pixel budget, sample native 1:1
+    // tiles across the box instead of downscaling with k >= 2.
+    if !outside && max_pixels > 0 {
+        let box_px = (region.x1 - region.x0).saturating_mul(region.y1 - region.y0);
+        if box_px > max_pixels {
+            if let Some(tiled) = estimate_native_tiled(image, region, max_pixels) {
+                return tiled;
+            }
+        }
     }
     // The window carries the region plus enough reach for the blur and for the
     // area average's footprint. Outside, the window is the whole image.
@@ -445,8 +681,13 @@ fn estimate(
     let floor = if p98.is_nan() {
         return EdgeBlur::unmeasured(0);
     } else {
-        ABS_FLOOR.max(noise).max(FLOOR_SHARE * p98)
+        ABS_FLOOR
+            .max(noise)
+            .max(FLOOR_SHARE * p98.min(MAX_FLOOR_CONTRAST))
     };
+
+    // Keep the native sharpness floor at MIN_SIGMA regardless of downscale `k`.
+    let min_sigma_plane = MIN_SIGMA / k as f32;
 
     // Non-maximum suppression along the (quantised) gradient normal, then the
     // ratio of the gradient before and after the extra blur.
@@ -469,62 +710,18 @@ fn estimate(
             let r = (before / m).clamp(R_MIN, R_MAX);
             let sp = SIGMA0 / (r * r - 1.0).sqrt();
             let st = (sp * sp - PRE_SMOOTH * PRE_SMOOTH)
-                .max(MIN_SIGMA * MIN_SIGMA)
+                .max(min_sigma_plane * min_sigma_plane)
                 .sqrt();
             // Below the analysis resolution's own floor the answer is "sharper
             // than this plane can say", never zero.
-            let st = (st * st - extra_var).max(MIN_SIGMA * MIN_SIGMA).sqrt();
+            let st = (st * st - extra_var)
+                .max(min_sigma_plane * min_sigma_plane)
+                .sqrt();
             edges.push((st, bin as u8));
         }
     }
 
-    if edges.len() > MAX_EDGES {
-        let stride = edges.len().div_ceil(MAX_EDGES);
-        edges = edges.into_iter().step_by(stride).collect();
-    }
-    let n = edges.len();
-    if n < MIN_EDGES {
-        return EdgeBlur::unmeasured(n);
-    }
-
-    let mut all: Vec<f32> = edges.iter().map(|&(s, _)| s).collect();
-    let sigma = f64::from(pick(&mut all, 0.2)) * kf;
-
-    // Per direction bin: the same 20th percentile, for bins with enough edges.
-    let need = 40.max((n as f32 * 0.04).round() as usize);
-    let mut dirs = [f64::NAN; 4];
-    for (bin, slot) in dirs.iter_mut().enumerate() {
-        let mut v: Vec<f32> = edges
-            .iter()
-            .filter(|&&(_, b)| b as usize == bin)
-            .map(|&(s, _)| s)
-            .collect();
-        if v.len() >= need {
-            *slot = f64::from(pick(&mut v, 0.2)) * kf;
-        }
-    }
-    let valid: Vec<(usize, f64)> = dirs
-        .iter()
-        .enumerate()
-        .filter_map(|(i, &v)| (!v.is_nan()).then_some((i, v)))
-        .collect();
-    let (worst_dir, sigma_worst) = valid
-        .iter()
-        .copied()
-        .max_by(|a, b| a.1.total_cmp(&b.1))
-        .unwrap_or((0, f64::NAN));
-    let sigma_best = valid.iter().map(|&(_, v)| v).fold(f64::NAN, f64::min);
-
-    EdgeBlur {
-        sigma,
-        sigma_best,
-        sigma_worst,
-        worst_dir: worst_dir as u8,
-        dirs,
-        edges: n,
-        contrast: f64::from(p98),
-        noise: f64::from(noise),
-    }
+    summarize_edges(edges, kf, f64::from(p98), f64::from(noise))
 }
 
 /// What the whole frame holds in absolute terms: how many *sharp* edge pixels
@@ -932,5 +1129,62 @@ mod tests {
         assert!((at_reference(1.0, 3000) - 2.0).abs() < 1e-12);
         assert!(at_reference(f64::NAN, 6000).is_nan());
         assert!(at_reference(1.0, 0).is_nan());
+    }
+
+    #[test]
+    fn large_sharp_box_over_budget_keeps_native_sharpness_floor() {
+        // A sharp box larger than the pixel budget must not have its minimum
+        // resolvable sigma inflated to `k * MIN_SIGMA` (which previously locked
+        // close-up cars on 33 MP bodies out of 5 stars on Critical strictness).
+        let sharp_blocks = blocks(512, 512, 140.0, 0.0, 7);
+        let full_b = estimate(&sharp_blocks, None, false, usize::MAX);
+        let budgeted_b = estimate(&sharp_blocks, None, false, 40_000);
+        assert!(
+            (budgeted_b.sigma_worst - full_b.sigma_worst).abs() <= 0.05,
+            "sharp step edges over budget must match full measurement: budgeted {:.3} vs full {:.3}",
+            budgeted_b.sigma_worst,
+            full_b.sigma_worst
+        );
+
+        let sharp = texture(512);
+        let full = estimate(&sharp, None, false, usize::MAX);
+        let budgeted = estimate(&sharp, None, false, 40_000);
+        assert!(
+            full.sigma_worst.is_finite() && budgeted.sigma_worst.is_finite(),
+            "full {full:?}, budgeted {budgeted:?}"
+        );
+        // At 40k px on 512x512 (262k px), the old k=3 downscale clamped every
+        // sharp edge to >= 0.90 px; native tiled sampling stays well under 0.65
+        // and tracks the full native measurement closely.
+        assert!(
+            budgeted.sigma_worst < 0.65 && (budgeted.sigma_worst - full.sigma_worst).abs() <= 0.15,
+            "budgeted sharp box should stay near native full measurement: budgeted {:.3} vs full {:.3}",
+            budgeted.sigma_worst,
+            full.sigma_worst
+        );
+        assert!(
+            budgeted.sigma_p50.is_finite() && budgeted.sigma_worst_p50.is_finite(),
+            "median edge blur must be reported: {budgeted:?}"
+        );
+    }
+
+    #[test]
+    fn bright_specular_highlights_do_not_hide_crisp_body_edges() {
+        // Sharp moderate-contrast body texture plus a small blazing-bright
+        // blurred specular glare spot: capping the relative floor at
+        // MAX_FLOOR_CONTRAST keeps the crisp body edges in the census.
+        let mut img = blocks(384, 384, 50.0, 1.0, 19);
+        // Add a high-contrast slightly soft patch in one corner.
+        let glare = blurred(&blocks(96, 96, 240.0, 0.0, 23), 2.5);
+        for y in 0..96 {
+            for x in 0..96 {
+                img.data[y * 384 + x] = glare.data[y * 96 + x];
+            }
+        }
+        let m = measure(&img, None);
+        assert!(
+            m.sigma_worst < 1.2,
+            "crisp body edges should keep sigma low despite glare: {m:?}"
+        );
     }
 }
