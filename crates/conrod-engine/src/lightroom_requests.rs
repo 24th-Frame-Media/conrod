@@ -1612,11 +1612,18 @@ mod tests {
             !lib.root.join("bridge/in/req-stuck.reply.json").exists(),
             "no reply file lands in `in\\`"
         );
-        let rating: Option<i64> = lib.d().db.lock().unwrap().query_row(
-            "SELECT catalog_rating FROM images WHERE id=?",
-            [image],
-            |row| row.get(0),
-        ).ok().flatten();
+        let rating: Option<i64> = lib
+            .d()
+            .db
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT catalog_rating FROM images WHERE id=?",
+                [image],
+                |row| row.get(0),
+            )
+            .ok()
+            .flatten();
         assert_eq!(rating, None, "marks were not applied from `in\\`");
         // Next look, writable again: taken and acted on normally.
         let out = lib.run("lightroom_requests", json!({})).unwrap();
