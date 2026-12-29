@@ -125,8 +125,8 @@ fn handle(app: &App, value: &Value) {
             // A taken request is presented until it is filed away; never
             // present the same one twice in a run.
             let file = request["file"].as_str().unwrap_or_default().to_string();
-            let fresh = with_ctl(|ctl| ctl.presented.borrow_mut().insert(file.clone()))
-                .unwrap_or(true);
+            let fresh =
+                with_ctl(|ctl| ctl.presented.borrow_mut().insert(file.clone())).unwrap_or(true);
             if !fresh {
                 continue;
             }
@@ -234,8 +234,7 @@ fn on_import(app: &App, request: &Value) {
         .unwrap_or_default();
     // Already an album: open it instead of the import sheet.
     if let Some(album) = request["album"].as_object() {
-        let job =
-            i32::try_from(album["jobId"].as_i64().unwrap_or(-1)).unwrap_or(-1);
+        let job = i32::try_from(album["jobId"].as_i64().unwrap_or(-1)).unwrap_or(-1);
         let label = album["label"].as_str().unwrap_or_default().to_string();
         let fresh = album["fresh"].as_i64().unwrap_or(0);
         if job >= 0 {
@@ -439,19 +438,10 @@ mod tests {
         state.invoke_folder_edited("/my/typed/folder".into());
         assert!(import::draft_is_typed(&app));
         let answered = Rc::new(Cell::new(false));
-        import::fill_from_lightroom(
-            &app,
-            "/photos/bathurst",
-            true,
-            "Bathurst",
-            "",
-            &[],
-            "",
-            {
-                let answered = answered.clone();
-                move || answered.set(true)
-            },
-        );
+        import::fill_from_lightroom(&app, "/photos/bathurst", true, "Bathurst", "", &[], "", {
+            let answered = answered.clone();
+            move || answered.set(true)
+        });
         assert!(app.get_confirm_open(), "the fill asks first");
         assert_eq!(state.get_folder(), "/my/typed/folder", "the draft stands");
         assert!(

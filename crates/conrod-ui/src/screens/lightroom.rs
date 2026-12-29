@@ -78,9 +78,7 @@ pub fn install(app: &App, exec: Rc<RefCell<Option<Exec>>>) {
             crate::dialogs::confirm(
                 &app,
                 &words("Remove Conrod from Lightroom?"),
-                &words(
-                    "Remove Conrod from Lightroom? Your photos are not touched.",
-                ),
+                &words("Remove Conrod from Lightroom? Your photos are not touched."),
                 &words("Remove from Lightroom"),
                 false,
                 move |go| {

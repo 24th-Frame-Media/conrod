@@ -298,8 +298,7 @@ pub fn draft_is_typed(app: &App) -> bool {
         return !app.global::<ImportState>().get_folder().is_empty();
     };
     let draft = ctl.draft.borrow();
-    !draft.folder.trim().is_empty()
-        || (!draft.album_follows && !draft.album.trim().is_empty())
+    !draft.folder.trim().is_empty() || (!draft.album_follows && !draft.album.trim().is_empty())
 }
 
 /// Fill the sheet in for a folder Lightroom sent, and raise it. Nothing is

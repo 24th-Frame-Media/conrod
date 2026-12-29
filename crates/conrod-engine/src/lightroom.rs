@@ -769,7 +769,9 @@ fn import_packages(d: &Desktop, job: i64, counts: &mut Counts) -> Result<()> {
             .unwrap_or("package")
             .to_string();
         let unmatched_before = counts.unmatched;
-        match read_package(&path).and_then(|envelope| apply_package(d, job, &envelope, counts, None)) {
+        match read_package(&path)
+            .and_then(|envelope| apply_package(d, job, &envelope, counts, None))
+        {
             // Nothing in it belongs to this album: it is another shoot's
             // package, so it stays in `in\` for that album's import instead
             // of being consumed here.
@@ -1981,9 +1983,7 @@ mod tests {
         want.sort();
         let mut got: Vec<PathBuf> = want
             .iter()
-            .filter(|rel| {
-                rel.to_string_lossy() != VERSION_MARKER && target.join(rel).is_file()
-            })
+            .filter(|rel| rel.to_string_lossy() != VERSION_MARKER && target.join(rel).is_file())
             .cloned()
             .collect();
         got.sort();

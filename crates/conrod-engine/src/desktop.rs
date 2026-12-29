@@ -2310,9 +2310,7 @@ impl Desktop {
                         .optional()
                         .map_err(err)?;
                     stored
-                        .and_then(|text| {
-                            serde_json::from_str::<Map<String, Value>>(&text).ok()
-                        })
+                        .and_then(|text| serde_json::from_str::<Map<String, Value>>(&text).ok())
                         .and_then(|map| map.get("lightroom_only")?.as_array().cloned())
                         .map(|list| {
                             list.iter()
@@ -2580,8 +2578,7 @@ impl Desktop {
                         .map(str::trim)
                         .filter(|origin| !origin.is_empty())
                         .or(a.label.as_deref());
-                    let job = conrod_store::create_job(&tx, &root, label, &stored)
-                        .map_err(err)?;
+                    let job = conrod_store::create_job(&tx, &root, label, &stored).map_err(err)?;
                     conrod_store::add_images(&tx, job, &plan.fresh).map_err(err)?;
                     tx.commit().map_err(err)?;
                     Ok(PreparedScan {
@@ -2625,7 +2622,11 @@ impl Desktop {
         // An album that came from Lightroom carries its origin, so the scan's
         // end writes its results package (see `lightroom_requests`).
         if job > 0 {
-            if let Some(origin) = a.lightroom_origin.as_deref().filter(|o| !o.trim().is_empty()) {
+            if let Some(origin) = a
+                .lightroom_origin
+                .as_deref()
+                .filter(|o| !o.trim().is_empty())
+            {
                 crate::lightroom_requests::set_origin(self, job, origin);
             }
             if !a.only_photos.is_empty() {

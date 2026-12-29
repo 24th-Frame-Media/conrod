@@ -25,8 +25,8 @@ use serde_json::{json, Map, Value};
 
 use crate::desktop::{rows, Desktop, Result};
 use crate::lightroom::{
-    bridge_root, ensure_directory, epoch_from_iso, iso_from_epoch, modified_epoch,
-    normalize_path, write_package, COLORS,
+    bridge_root, ensure_directory, epoch_from_iso, iso_from_epoch, modified_epoch, normalize_path,
+    write_package, COLORS,
 };
 use crate::{err, lock, now};
 use rusqlite::params;
@@ -320,11 +320,9 @@ pub fn maybe_write(d: &Desktop, force: bool) {
     {
         let mut last = lock(&LAST_STATUS);
         let throttled = !force
-            && last
-                .as_ref()
-                .is_some_and(|(path, looked, _, _)| {
-                    *path == directory && looked.elapsed() < THROTTLE
-                });
+            && last.as_ref().is_some_and(|(path, looked, _, _)| {
+                *path == directory && looked.elapsed() < THROTTLE
+            });
         if throttled {
             return;
         }
@@ -382,9 +380,9 @@ pub fn maybe_write(d: &Desktop, force: bool) {
             return;
         }
     };
-    if let Err(e) = ensure_directory(&directory).and_then(|()| {
-        write_package(&directory, "albums", &bytes).map(|_| ())
-    }) {
+    if let Err(e) = ensure_directory(&directory)
+        .and_then(|()| write_package(&directory, "albums", &bytes).map(|_| ()))
+    {
         log_status_failure(e);
     }
 }
@@ -473,8 +471,7 @@ struct Request {
 /// Whether a parsed file is a version-2 request this command consumes, as
 /// against a version-1 flag package [`crate::lightroom::import`] owns.
 pub(crate) fn is_request_value(value: &Value) -> bool {
-    value["direction"].as_str() == Some("to-conrod")
-        && value["kind"].is_string()
+    value["direction"].as_str() == Some("to-conrod") && value["kind"].is_string()
 }
 
 /// File `from` away into `dir` as `<stem>.<stamp>.<suffix>`, with the reason
@@ -493,8 +490,7 @@ fn file_away(from: &Path, dir: &Path, suffix: &str, reason: Option<&str>) -> Res
         counter += 1;
         target = dir.join(format!("{base}-{counter}"));
     }
-    fs::rename(from, &target)
-        .map_err(|e| format!("cannot move {} ({e})", from.display()))?;
+    fs::rename(from, &target).map_err(|e| format!("cannot move {} ({e})", from.display()))?;
     if let Some(reason) = reason {
         let _ = fs::write(
             dir.join(format!(
@@ -535,10 +531,18 @@ fn sanitize_marks(photos: &[Value]) -> std::result::Result<Vec<Value>, String> {
         };
         let mut entry = photo.clone();
         if let Some(object) = entry.as_object_mut() {
-            if bad("rating", |v| v.as_i64().is_some_and(|n| (0..=5).contains(&n)), photo) {
+            if bad(
+                "rating",
+                |v| v.as_i64().is_some_and(|n| (0..=5).contains(&n)),
+                photo,
+            ) {
                 object.insert("rating".into(), Value::Null);
             }
-            if bad("pick", |v| v.as_i64().is_some_and(|n| (-1..=1).contains(&n)), photo) {
+            if bad(
+                "pick",
+                |v| v.as_i64().is_some_and(|n| (-1..=1).contains(&n)),
+                photo,
+            ) {
                 object.insert("pick".into(), Value::Null);
             }
             if bad(
@@ -607,10 +611,7 @@ fn parse_request(value: &Value) -> std::result::Result<Request, String> {
                 let recursive = folder["recursive"].as_bool().unwrap_or(true);
                 parsed_folders.push((path.to_string(), recursive));
             }
-            let photos = value["photos"]
-                .as_array()
-                .cloned()
-                .unwrap_or_default();
+            let photos = value["photos"].as_array().cloned().unwrap_or_default();
             if source_type != "folder" && photos.is_empty() {
                 return Err("the request names no photos to cull".into());
             }
@@ -721,7 +722,10 @@ fn import_reply(d: &Desktop, request: &Request) -> Value {
     let missing_photos = if is_folder {
         0
     } else {
-        named.iter().filter(|path| !Path::new(path).is_file()).count()
+        named
+            .iter()
+            .filter(|path| !Path::new(path).is_file())
+            .count()
     };
     let mut folders = Vec::new();
     let mut missing = Vec::new();
@@ -741,7 +745,8 @@ fn import_reply(d: &Desktop, request: &Request) -> Value {
                     let parent = named_path
                         .rsplit_once(['\\', '/'])
                         .map_or(named_path.as_str(), |(head, _)| head);
-                    (folder_key(parent) == key || folder_key(parent).starts_with(&format!("{key}\\")))
+                    (folder_key(parent) == key
+                        || folder_key(parent).starts_with(&format!("{key}\\")))
                         && Path::new(named_path).is_file()
                 })
                 .count()
@@ -788,18 +793,14 @@ fn import_reply(d: &Desktop, request: &Request) -> Value {
                     crate::discover_files(Path::new(path), *rec)
                         .paths
                         .iter()
-                        .filter(|found| {
-                            !known.contains(&normalize_path(&found.to_string_lossy()))
-                        })
+                        .filter(|found| !known.contains(&normalize_path(&found.to_string_lossy())))
                         .count()
                 })
                 .sum::<usize>() as i64
         } else {
             named
                 .iter()
-                .filter(|path| {
-                    Path::new(path).is_file() && !known.contains(&normalize_path(path))
-                })
+                .filter(|path| Path::new(path).is_file() && !known.contains(&normalize_path(path)))
                 .count() as i64
         };
         json!({
@@ -813,9 +814,9 @@ fn import_reply(d: &Desktop, request: &Request) -> Value {
         .photos
         .iter()
         .filter(|photo| {
-            ["rating", "pick", "label"].iter().any(|key| {
-                photo.get(*key).is_some_and(|value| !value.is_null())
-            })
+            ["rating", "pick", "label"]
+                .iter()
+                .any(|key| photo.get(*key).is_some_and(|value| !value.is_null()))
         })
         .count();
     json!({
@@ -881,7 +882,8 @@ fn stash_or_apply_marks(d: &Desktop, root: &str, photos: &[Value], made_at: Opti
         return;
     }
     let mut entries = pending_marks(d);
-    entries.retain(|entry| folder_key(entry["root"].as_str().unwrap_or_default()) != folder_key(root));
+    entries
+        .retain(|entry| folder_key(entry["root"].as_str().unwrap_or_default()) != folder_key(root));
     entries.push(json!({ "root": root, "photos": photos, "at": made_at.unwrap_or_else(now) }));
     save_pending_marks(d, &entries);
 }
@@ -988,7 +990,12 @@ fn results_reply(d: &Desktop, path: &str) -> Value {
     };
     match crate::lightroom::export(d, album.id) {
         Ok(written) => {
-            set_job_setting(d, album.id, "lightroom_results_at", json!(iso_from_epoch(now())));
+            set_job_setting(
+                d,
+                album.id,
+                "lightroom_results_at",
+                json!(iso_from_epoch(now())),
+            );
             maybe_write(d, true);
             json!({
                 "kind": "results",
@@ -1107,11 +1114,18 @@ pub fn consume(d: &Desktop) -> Result<Value> {
                 .map(|target| !target.starts_with(&canonical_in))
                 .unwrap_or(true);
             if outside {
-                let _ = file_away(&path, &failed, "failed", Some("the request file points outside the bridge folder"));
+                let _ = file_away(
+                    &path,
+                    &failed,
+                    "failed",
+                    Some("the request file points outside the bridge folder"),
+                );
                 continue;
             }
         }
-        let size = fs::metadata(&path).map(|meta| meta.len()).unwrap_or(u64::MAX);
+        let size = fs::metadata(&path)
+            .map(|meta| meta.len())
+            .unwrap_or(u64::MAX);
         if size > MAX_BYTES {
             let _ = file_away(&path, &failed, "failed", Some("the request is too large"));
             continue;
@@ -1210,7 +1224,9 @@ pub fn ack(d: &Desktop, files: &[String]) -> Result<Value> {
 /// an album that came from Lightroom gets its waiting marks applied and its
 /// results package written, when it finished.
 pub fn scan_finished(d: &Desktop, job: i64, outcome: &str) {
-    if (outcome == "done" || outcome == "done_errors") && job_settings(d, job).contains_key("lightroom_origin") {
+    if (outcome == "done" || outcome == "done_errors")
+        && job_settings(d, job).contains_key("lightroom_origin")
+    {
         apply_pending_marks(d, job);
         if let Ok(written) = crate::lightroom::export(d, job) {
             let _ = written;
@@ -1271,10 +1287,7 @@ mod tests {
             .as_deref(),
             Some("C:\\Photos\\Bathurst")
         );
-        assert_eq!(
-            common_ancestor(&["C:\\A".into(), "D:\\B".into()]),
-            None
-        );
+        assert_eq!(common_ancestor(&["C:\\A".into(), "D:\\B".into()]), None);
         assert_eq!(
             common_ancestor(&["\\\\srv\\share\\A\\B".into(), "\\\\srv\\share\\A\\C".into()])
                 .as_deref(),
@@ -1296,8 +1309,7 @@ mod tests {
         let lib = Lib::new("lr-app-json");
         let path = write_app_json(lib.d(), "C:\\Conrod\\conrod.exe", "2.0.0-beta.4").unwrap();
         assert_eq!(path, lib.root.join("bridge/app.json"));
-        let value: Value =
-            serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        let value: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(value["format"], "conrod.app");
         assert_eq!(value["version"], 1);
         assert_eq!(value["exe"], "C:\\Conrod\\conrod.exe");
@@ -1333,12 +1345,19 @@ mod tests {
         assert_eq!(request["photoCount"], 3);
         assert_eq!(request["marks"], 1);
         assert_eq!(request["missing"], json!([]));
-        assert_eq!(request["onlyPhotos"], json!([]), "a folder keeps no keep list");
+        assert_eq!(
+            request["onlyPhotos"],
+            json!([]),
+            "a folder keeps no keep list"
+        );
         // Taken, not yet filed: the window has not confirmed it acted. The
         // next poll presents it again, byte-identical in effect.
         assert!(!lib.root.join("bridge/in/req-import.json").exists());
         assert!(lib.root.join("bridge/in/.taken/req-import.json").exists());
-        assert_eq!(fs::read_dir(lib.root.join("bridge/done")).unwrap().count(), 0);
+        assert_eq!(
+            fs::read_dir(lib.root.join("bridge/done")).unwrap().count(),
+            0
+        );
         let again = lib.run("lightroom_requests", json!({})).unwrap();
         assert_eq!(again["requests"][0]["file"], "req-import.json");
         // The window confirms it acted: filed away, and never presented again.
@@ -1349,7 +1368,10 @@ mod tests {
             )
             .unwrap();
         assert_eq!(acked["acked"], 1);
-        assert_eq!(fs::read_dir(lib.root.join("bridge/done")).unwrap().count(), 1);
+        assert_eq!(
+            fs::read_dir(lib.root.join("bridge/done")).unwrap().count(),
+            1
+        );
         let gone = lib.run("lightroom_requests", json!({})).unwrap();
         assert_eq!(gone["requests"], json!([]));
     }
@@ -1413,9 +1435,7 @@ mod tests {
         let job = first["jobId"].as_i64().unwrap();
         assert_eq!(first["added"], 2, "only the sent, present photos");
         assert_eq!(first["missingPhotos"], 1, "the gone one is counted");
-        let paths: Vec<String> = lib
-            .run("review", json!({ "jobId": job }))
-            .unwrap()["frames"]
+        let paths: Vec<String> = lib.run("review", json!({ "jobId": job })).unwrap()["frames"]
             .as_array()
             .unwrap()
             .iter()
@@ -1503,7 +1523,10 @@ mod tests {
         put_request(&lib, "req-many", import_request(json!(many), &folder));
         let out = lib.run("lightroom_requests", json!({})).unwrap();
         assert_eq!(out["requests"], json!([]));
-        assert!(lib.root.join("bridge/in/flags-v1.json").exists(), "v1 stays");
+        assert!(
+            lib.root.join("bridge/in/flags-v1.json").exists(),
+            "v1 stays"
+        );
         assert!(!lib.root.join("bridge/in/req-relative.json").exists());
         assert!(!lib.root.join("bridge/in/req-many.json").exists());
         let failed: Vec<String> = fs::read_dir(lib.root.join("bridge/failed"))
@@ -1528,9 +1551,7 @@ mod tests {
         assert_eq!(out["requests"], json!([]));
         assert!(!lib.root.join("bridge/in/req-old.json").exists());
         assert_eq!(
-            fs::read_dir(lib.root.join("bridge/done"))
-                .unwrap()
-                .count(),
+            fs::read_dir(lib.root.join("bridge/done")).unwrap().count(),
             1
         );
     }
@@ -1616,15 +1637,9 @@ mod tests {
             ),
         );
         lib.run("lightroom_requests", json!({})).unwrap();
-        let rating: i64 = lib.one(
-            "SELECT catalog_rating FROM images WHERE id=?",
-            [image],
-        );
+        let rating: i64 = lib.one("SELECT catalog_rating FROM images WHERE id=?", [image]);
         assert_eq!(rating, 4);
-        let label: String = lib.one(
-            "SELECT catalog_label FROM images WHERE id=?",
-            [image],
-        );
+        let label: String = lib.one("SELECT catalog_label FROM images WHERE id=?", [image]);
         assert_eq!(label, "green");
     }
 
@@ -1678,8 +1693,7 @@ mod tests {
                 }),
             )
             .unwrap();
-        let job =
-            i64::try_from(out["jobId"].as_i64().unwrap()).unwrap_or(0);
+        let job = out["jobId"].as_i64().unwrap();
         let label: String = lib.one("SELECT label FROM jobs WHERE id=?", [job]);
         assert_eq!(label, "Bathurst Friday");
     }
@@ -1805,15 +1819,13 @@ mod tests {
             "2.0.0",
         )
         .unwrap();
-        let value: Value =
-            serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        let value: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(
             value["exe"],
             r"C:\Users\Jürgen Müller\Conrod & Co [beta]\Conrod.exe"
         );
         let path = write_app_json(lib.d(), r"\\?\UNC\server\share\Conrod.exe", "2.0.0").unwrap();
-        let value: Value =
-            serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        let value: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(value["exe"], r"\\server\share\Conrod.exe");
     }
 
@@ -1931,7 +1943,9 @@ mod tests {
         );
         let kept = pending_marks(lib.d());
         assert!(
-            kept.iter().all(|entry| folder_key(entry["root"].as_str().unwrap()) != folder_key(&other.to_string_lossy())),
+            kept.iter()
+                .all(|entry| folder_key(entry["root"].as_str().unwrap())
+                    != folder_key(&other.to_string_lossy())),
             "entries older than 30 days are dropped: {kept:?}"
         );
         // The guard itself, through apply_marks with an older made-at.
@@ -1968,11 +1982,7 @@ mod tests {
                 for photo in 0..2000 {
                     tx.execute(
                         "INSERT INTO images(job_id,path,status) VALUES(?,?,?)",
-                        params![
-                            job,
-                            format!("/photos/album-{album}/{photo}.CR3"),
-                            "done"
-                        ],
+                        params![job, format!("/photos/album-{album}/{photo}.CR3"), "done"],
                     )
                     .unwrap();
                 }
@@ -1997,7 +2007,9 @@ mod tests {
         let lib = Lib::new("lr-import-leaves-requests");
         let folder = lib.root.to_string_lossy().into_owned();
         let path = put_request(&lib, "req-keep", import_request(json!([]), &folder));
-        let out = lib.run("lightroom_import", json!({"jobId": lib.job})).unwrap();
+        let out = lib
+            .run("lightroom_import", json!({"jobId": lib.job}))
+            .unwrap();
         assert!(path.exists(), "the request is still waiting");
         assert_eq!(out["failed"], 0);
     }
