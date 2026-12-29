@@ -224,12 +224,23 @@ pub fn write_app_json(d: &Desktop, exe: &str, app_version: &str) -> Result<PathB
 
 // --- albums.json -------------------------------------------------------------
 
-/// Where the last status write per bridge folder landed, and what it said
-/// (the albums array): unchanged albums are not rewritten.
-/// Per bridge folder: when the albums were last LOOKED at (the throttle --
-/// looking is the expensive part, a query over every album), when they were
-/// last WRITTEN (the hourly keep-alive), and what the last write said.
-static LAST_STATUS: Mutex<Option<(PathBuf, Instant, Instant, String)>> = Mutex::new(None);
+/// What is known of the status file, per bridge folder.
+struct LastStatus {
+    /// When the albums were last LOOKED at (the throttle -- looking is the
+    /// expensive part, a query over every album).
+    looked: Instant,
+    /// When they were last WRITTEN (the hourly keep-alive).
+    written: Instant,
+    /// What the last write said (the albums array): unchanged albums are not
+    /// rewritten.
+    said: String,
+    /// A look was asked for within the throttle and left out: [`catch_up`]
+    /// makes it once the throttle is over, or the last change before a quiet
+    /// spell would never reach the plug-in.
+    owed: bool,
+}
+static LAST_STATUS: Mutex<std::collections::BTreeMap<PathBuf, LastStatus>> =
+    Mutex::new(std::collections::BTreeMap::new());
 /// How often the albums were actually read, per bridge folder (tests prove
 /// the throttle with it: polls that change nothing must not recount).
 #[cfg(test)]
@@ -358,29 +369,25 @@ pub fn maybe_write(d: &Desktop, force: bool) {
     let directory = status_dir(d);
     {
         let mut last = lock(&LAST_STATUS);
-        let throttled = !force
-            && last.as_ref().is_some_and(|(path, looked, _, _)| {
-                *path == directory && looked.elapsed() < THROTTLE
-            });
-        if throttled {
-            return;
-        }
-        // Looking counts from now, whether or not anything is written: a
-        // status poll that finds no change must not recount every album.
-        let same = last
-            .as_ref()
-            .is_some_and(|(path, _, _, _)| *path == directory);
-        if same {
-            if let Some((_, looked, _, _)) = last.as_mut() {
-                *looked = Instant::now();
+        if let Some(last) = last.get_mut(&directory) {
+            if !force && last.looked.elapsed() < THROTTLE {
+                last.owed = true;
+                return;
             }
+            // Looking counts from now, whether or not anything is written: a
+            // status poll that finds no change must not recount every album.
+            last.looked = Instant::now();
+            last.owed = false;
         } else {
-            *last = Some((
+            last.insert(
                 directory.clone(),
-                Instant::now(),
-                Instant::now(),
-                String::new(),
-            ));
+                LastStatus {
+                    looked: Instant::now(),
+                    written: Instant::now(),
+                    said: String::new(),
+                    owed: false,
+                },
+            );
         }
     }
     #[cfg(test)]
@@ -397,19 +404,14 @@ pub fn maybe_write(d: &Desktop, force: bool) {
     let albums_text = payload["albums"].to_string();
     {
         let mut last = lock(&LAST_STATUS);
-        if let Some((path, _, written, said)) = last.as_ref() {
+        if let Some(last) = last.get_mut(&directory) {
             // Unchanged albums are rewritten at most once an hour (the
             // keep-alive above), sooner only when something changed.
-            if *path == directory && *said == albums_text && !force && written.elapsed() < KEEPALIVE
-            {
+            if last.said == albums_text && !force && last.written.elapsed() < KEEPALIVE {
                 return;
             }
-        }
-        if let Some((path, _, written, said)) = last.as_mut() {
-            if *path == directory {
-                *written = Instant::now();
-                *said = albums_text.clone();
-            }
+            last.written = Instant::now();
+            last.said = albums_text;
         }
     }
     let bytes = match serde_json::to_vec_pretty(&payload) {
@@ -423,6 +425,18 @@ pub fn maybe_write(d: &Desktop, force: bool) {
         .and_then(|()| write_package(&directory, "albums", &bytes).map(|_| ()))
     {
         log_status_failure(e);
+    }
+}
+
+/// The window's steady beat: make the look that the throttle left out, and the
+/// hourly keep-alive of a Conrod that has nothing to do. Costs one lock when
+/// neither is due.
+pub fn catch_up(d: &Desktop) {
+    let due = lock(&LAST_STATUS).get(&status_dir(d)).is_some_and(|last| {
+        (last.owed && last.looked.elapsed() >= THROTTLE) || last.written.elapsed() >= KEEPALIVE
+    });
+    if due {
+        maybe_write(d, false);
     }
 }
 
@@ -2262,6 +2276,28 @@ mod tests {
             after_first,
             "unchanged polls within the throttle do not recount (dir {directory:?})"
         );
+    }
+
+    /// A scan's last write says "scanning" (the slot is still held), and the
+    /// change to "done" comes within the throttle: the beat brings it, without
+    /// anything else happening in Conrod.
+    #[test]
+    fn a_change_within_the_throttle_reaches_the_plug_in_soon_after() {
+        let lib = Lib::new("lr-status-owed");
+        let state = || {
+            let text = fs::read_to_string(status_dir(lib.d()).join("albums.json")).unwrap();
+            let value: Value = serde_json::from_str(&text).unwrap();
+            value["albums"][0]["state"].as_str().unwrap().to_string()
+        };
+        lib.sql("UPDATE jobs SET status='indexed' WHERE id=?", [lib.job]);
+        maybe_write(lib.d(), true);
+        lib.sql("UPDATE jobs SET status='done' WHERE id=?", [lib.job]);
+        maybe_write(lib.d(), false);
+        catch_up(lib.d());
+        assert_eq!(state(), "indexed", "not before the throttle is over");
+        std::thread::sleep(THROTTLE + std::time::Duration::from_millis(100));
+        catch_up(lib.d());
+        assert_eq!(state(), "done");
     }
 
     #[test]

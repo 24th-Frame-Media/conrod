@@ -3344,6 +3344,8 @@ impl Desktop {
             }
             desktop.stage_control(job).hold(false);
             drop(_finishing_guard);
+            // Only now is the album no longer "scanning": the plug-in is told.
+            crate::lightroom_requests::maybe_write(&desktop, true);
             // The photographer's folders get their verdicts without a second
             // command.
             if !stopped && outcome == "done" && auto_apply && crate::metadata::auto_apply_enabled()
