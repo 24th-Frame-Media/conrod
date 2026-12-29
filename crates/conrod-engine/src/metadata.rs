@@ -460,7 +460,7 @@ impl Tally {
         let mut detail = format!("{} of {total} files written", self.written);
         if self.dt_warnings > 0 {
             detail.push_str(&format!(
-                " darktable may still show the old stars for {} {}.",
+                ". darktable may still show the old stars for {} {}.",
                 self.dt_warnings,
                 if self.dt_warnings == 1 {
                     "photo"
@@ -730,9 +730,9 @@ mod tests {
         let task = write_out(&lib);
         assert_eq!(task["state"], "done", "{task}");
         let detail = task["detail"].as_str().unwrap_or_default();
-        assert!(
-            detail.contains("darktable may still show the old stars for 1 photo"),
-            "{detail}"
+        assert_eq!(
+            detail,
+            "1 of 1 files written. darktable may still show the old stars for 1 photo."
         );
         let stars = said(&lib, "keep.CR3").rating.clone();
         assert!(stars.is_some(), "the stars landed in IMG_1.xmp's name");

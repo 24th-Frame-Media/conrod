@@ -1185,6 +1185,48 @@ fn merged_iop_order(
     Ok(Some(list))
 }
 
+/// Whether the tail of the history in force (`kept`) is this very style.
+fn tail_is_style(kept: &[&Entry], items: &[StyleItem]) -> bool {
+    let tail = kept.len().saturating_sub(items.len());
+    kept.len() >= items.len()
+        && kept[tail..]
+            .iter()
+            .zip(items)
+            .all(|(entry, item)| entry.says(item))
+}
+
+/// Whether `style` is already the last thing applied to `image`: its
+/// sidecar's history in force ends with this style. Read only; anything
+/// unreadable or unclear is `false`.
+pub fn already_applied(image: &Path, style: &Style) -> bool {
+    let Ok(bytes) = std::fs::read(sidecar_for(image)) else {
+        return false;
+    };
+    let Some((text, _)) = Encoding::decode(&bytes) else {
+        return false;
+    };
+    let Ok(doc) = Document::parse(&text) else {
+        return false;
+    };
+    let valid = darktable_attr(&doc, "xmp_version")
+        .and_then(|version| version.trim().parse::<i64>().ok())
+        .is_some_and(|version| (2..=5).contains(&version));
+    if !valid {
+        return false;
+    }
+    let Some((_, seq)) = history_seq(&doc) else {
+        return false;
+    };
+    let Ok(entries) = entries_of(seq) else {
+        return false;
+    };
+    let end = darktable_attr(&doc, "history_end")
+        .and_then(|end| end.trim().parse::<i64>().ok())
+        .unwrap_or(entries.len() as i64);
+    let kept: Vec<&Entry> = entries.iter().filter(|entry| entry.num < end).collect();
+    tail_is_style(&kept, &style.items)
+}
+
 /// `text` — a darktable sidecar — with `style` appended on top of the
 /// history in force, and nothing else changed. `None` when the style is
 /// already the last thing in the history.
@@ -1210,13 +1252,7 @@ fn appended(text: &str, style: &Style) -> Result<Option<String>, String> {
 
     // Already the last thing applied: the tail of the history in force is
     // this very style, so there is nothing to add.
-    let tail = kept.len().saturating_sub(style.items.len());
-    if kept.len() >= style.items.len()
-        && kept[tail..]
-            .iter()
-            .zip(&style.items)
-            .all(|(entry, item)| entry.says(item))
-    {
+    if tail_is_style(&kept, &style.items) {
         return Ok(None);
     }
 
@@ -1604,7 +1640,8 @@ fn beside_named(path: &Path, kind: &str) -> PathBuf {
 
 /// Put `bytes` in the place of `path` in one step — a temp file in the same
 /// folder, then a rename — so nobody ever finds half a file and a failure
-/// leaves the original intact. The original's permissions go with it. A
+/// leaves the original intact. The original's permissions go with it, and
+/// a read-only original is refused before anything is written. Only a
 /// filesystem that will not rename onto an existing file (some network
 /// drives) gets the old file moved aside first and put back if the new one
 /// cannot follow.
@@ -1617,6 +1654,16 @@ fn swap_in_impl(
     bytes: &[u8],
     rename: &dyn Fn(&Path, &Path) -> io::Result<()>,
 ) -> Result<(), String> {
+    // A write-protected file is never replaced, not even by moving it
+    // aside (which would succeed where writing it would not, on Windows).
+    if let Ok(meta) = std::fs::metadata(path) {
+        if meta.permissions().readonly() {
+            return Err(format!(
+                "{} cannot be written: permission denied",
+                path.display()
+            ));
+        }
+    }
     let temporary = temp_beside(path);
     let written = (|| -> io::Result<()> {
         let mut file = std::fs::OpenOptions::new()
@@ -1641,7 +1688,9 @@ fn swap_in_impl(
     };
     match rename(&temporary, path) {
         Ok(()) => Ok(()),
-        Err(first) => {
+        // Only a drive that will not replace an existing file goes the
+        // way round; any other failure is reported as it is.
+        Err(first) if first.kind() == io::ErrorKind::AlreadyExists => {
             if !path.exists() {
                 let _ = std::fs::remove_file(&temporary);
                 return Err(format!("{} cannot be written: {first}", path.display()));
@@ -1657,11 +1706,19 @@ fn swap_in_impl(
                     Ok(())
                 }
                 Err(e) => {
-                    let _ = rename(&aside, path);
-                    cleanup(Err(e))
+                    let _ = std::fs::remove_file(&temporary);
+                    match rename(&aside, path) {
+                        Ok(()) => Err(format!("{} cannot be written: {e}", path.display())),
+                        Err(_) => Err(format!(
+                            "{} cannot be written: {e} (the old file is at {})",
+                            path.display(),
+                            aside.display()
+                        )),
+                    }
                 }
             }
         }
+        Err(e) => cleanup(Err(e)),
     }
 }
 
@@ -3202,15 +3259,15 @@ mod tests {
         let shot = Shot::new("swap-fallback");
         let path = shot.folder.join("IMG_1.CR3.xmp");
         fs::write(&path, b"old").unwrap();
-        // Rename refuses twice (onto the existing file, then restore
-        // would be the third call): succeed on the aside-and-in moves.
+        // The drive will not replace: first rename says AlreadyExists,
+        // the aside-and-in moves then succeed.
         let calls = Cell::new(0);
         let rename = |from: &Path, to: &Path| -> io::Result<()> {
             let n = calls.get() + 1;
             calls.set(n);
             if n == 1 {
                 Err(io::Error::new(
-                    io::ErrorKind::PermissionDenied,
+                    io::ErrorKind::AlreadyExists,
                     "won't replace",
                 ))
             } else {
@@ -3225,16 +3282,103 @@ mod tests {
                 .file_name()
                 .is_some_and(|name| name.to_string_lossy().contains("conrod-tmp"))
             {
-                Err(io::Error::new(
-                    io::ErrorKind::PermissionDenied,
-                    "won't replace",
-                ))
+                if to == path {
+                    Err(io::Error::new(
+                        io::ErrorKind::AlreadyExists,
+                        "won't replace",
+                    ))
+                } else {
+                    Err(io::Error::new(
+                        io::ErrorKind::PermissionDenied,
+                        "won't replace",
+                    ))
+                }
             } else {
                 fs::rename(from, to)
             }
         };
         assert!(swap_in_impl(&path, b"newer", &refused).is_err());
         assert_eq!(fs::read(&path).unwrap(), b"new");
+    }
+
+    #[test]
+    fn swap_in_does_not_move_aside_for_other_failures() {
+        let shot = Shot::new("swap-refused");
+        let path = shot.folder.join("IMG_1.CR3.xmp");
+        fs::write(&path, b"old").unwrap();
+        let refused = |_: &Path, _: &Path| -> io::Result<()> {
+            Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "not a replace refusal",
+            ))
+        };
+        assert!(swap_in_impl(&path, b"new", &refused).is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"old");
+        let leftovers: Vec<String> = fs::read_dir(&shot.folder)
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.contains("conrod-tmp") || name.contains("conrod-bak"))
+            .collect();
+        assert!(leftovers.is_empty(), "{leftovers:?}");
+    }
+
+    #[test]
+    fn swap_in_restore_failure_names_where_the_old_file_is() {
+        use std::cell::Cell;
+        let shot = Shot::new("swap-restore-fails");
+        let path = shot.folder.join("IMG_1.CR3.xmp");
+        fs::write(&path, b"old").unwrap();
+        let calls = Cell::new(0);
+        let rename = |from: &Path, to: &Path| -> io::Result<()> {
+            let n = calls.get() + 1;
+            calls.set(n);
+            match n {
+                1 => Err(io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    "won't replace",
+                )),
+                2 => fs::rename(from, to),
+                _ => Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "still won't",
+                )),
+            }
+        };
+        let err = swap_in_impl(&path, b"new", &rename).unwrap_err();
+        assert!(err.contains("conrod-bak"), "{err}");
+        let aside: Vec<PathBuf> = fs::read_dir(&shot.folder)
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.path())
+            .filter(|path| {
+                path.file_name()
+                    .is_some_and(|name| name.to_string_lossy().contains("conrod-bak"))
+            })
+            .collect();
+        assert_eq!(aside.len(), 1, "{aside:?}");
+        assert_eq!(fs::read(&aside[0]).unwrap(), b"old");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn swap_in_refuses_a_read_only_file_before_writing_anything() {
+        use std::os::unix::fs::PermissionsExt;
+        let shot = Shot::new("swap-readonly");
+        let path = shot.folder.join("IMG_1.CR3.xmp");
+        fs::write(&path, b"old").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o444)).unwrap();
+        let err = swap_in(&path, b"new").unwrap_err();
+        assert!(err.contains("IMG_1.CR3.xmp cannot be written"), "{err}");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"old");
+        let leftovers: Vec<String> = fs::read_dir(&shot.folder)
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.contains("conrod-tmp") || name.contains("conrod-bak"))
+            .collect();
+        assert!(leftovers.is_empty(), "{leftovers:?}");
     }
 
     #[test]

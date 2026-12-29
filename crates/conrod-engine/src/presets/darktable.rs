@@ -154,10 +154,16 @@ impl PresetProgram for DarktableProgram {
             }
             task.progress((at + 1) as u64, files.len() as u64);
             task.detail(file.file_name().unwrap_or_default().to_string_lossy());
-            if let Some(db) = &library {
-                if conrod_io::darktable::in_library(file, db) {
-                    known += 1;
-                }
+            let in_library = match &library {
+                Some(db) => conrod_io::darktable::in_library(file, db),
+                None => false,
+            };
+            // Already this style, last applied: unchanged, whatever an
+            // edit check says about our own sidecar — asked first, and
+            // nothing is written.
+            if !include_edited && conrod_io::darktable::already_applied(file, &style) {
+                outcome.unchanged += 1;
+                continue;
             }
             match conrod_io::darktable::edited(file, library.as_deref()) {
                 conrod_io::darktable::Edited::Yes | conrod_io::darktable::Edited::Unknown
@@ -166,7 +172,12 @@ impl PresetProgram for DarktableProgram {
                     outcome.skipped += 1;
                 }
                 _ => match conrod_io::darktable::apply_style(file, &style) {
-                    Ok(conrod_io::darktable::Applied::Written) => outcome.applied += 1,
+                    Ok(conrod_io::darktable::Applied::Written) => {
+                        outcome.applied += 1;
+                        if in_library {
+                            known += 1;
+                        }
+                    }
                     Ok(conrod_io::darktable::Applied::Unchanged) => outcome.unchanged += 1,
                     Err(e) => outcome.failed.push(FailedFile {
                         path: file.display().to_string(),
@@ -236,8 +247,9 @@ fn resolve_style(
         if !path.is_file() {
             return Err("That preset file does not exist".to_string());
         }
-        let text = std::fs::read_to_string(&path)
-            .map_err(|e| format!("That preset file could not be read: {e}"))?;
+        let bytes =
+            std::fs::read(&path).map_err(|e| format!("That preset file could not be read: {e}"))?;
+        let text = super::decode_text(&bytes).map_err(|r| r.reason().to_string())?;
         return conrod_io::darktable::parse_style(&text);
     }
     let db = if path
@@ -564,6 +576,193 @@ mod tests {
             "darktable already knows 1 of these photos. Select them there and \
              choose \u{201c}load sidecar file...\u{201d} to see the preset."
         );
+    }
+
+    #[test]
+    fn the_library_note_counts_only_photos_that_got_the_preset() {
+        let lib = crate::testkit::Lib::new("dt-known");
+        let cfg = temp("known");
+        // darktable's library knows both photos already (full schema).
+        let conn = rusqlite::Connection::open(cfg.join("library.db")).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE film_rolls (id INTEGER PRIMARY KEY, folder TEXT);
+             CREATE TABLE images (id INTEGER PRIMARY KEY, film_id INTEGER, filename TEXT, history_end INTEGER);
+             CREATE TABLE history (imgid INTEGER, num INTEGER, operation TEXT, enabled INTEGER);
+             CREATE TABLE history_hash (imgid INTEGER, basic_hash BLOB, auto_hash BLOB, current_hash BLOB);",
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO film_rolls VALUES (1, ?1)",
+            [lib.root.to_string_lossy().as_ref()],
+        )
+        .unwrap();
+        conn.execute("INSERT INTO images VALUES (1, 1, 'plain.CR3', 0)", [])
+            .unwrap();
+        conn.execute("INSERT INTO images VALUES (2, 1, 'edited.CR3', 1)", [])
+            .unwrap();
+        conn.execute("INSERT INTO history VALUES (2, 0, 'exposure', 1)", [])
+            .unwrap();
+        drop(conn);
+        let db = data_db_with_user_style(&cfg);
+        let plain = lib.root.join("plain.CR3");
+        let edited = lib.root.join("edited.CR3");
+        fs::write(&plain, b"raw").unwrap();
+        fs::write(&edited, b"raw").unwrap();
+        let entry =
+            "<rdf:li darktable:num=\"0\" darktable:operation=\"exposure\" darktable:enabled=\"1\" \
+             darktable:modversion=\"7\" darktable:params=\"00\" darktable:multi_name=\"\" \
+             darktable:multi_name_hand_edited=\"0\" darktable:multi_priority=\"0\" \
+             darktable:blendop_version=\"13\" darktable:blendop_params=\"\"/>";
+        fs::write(
+            conrod_io::darktable::sidecar_for(&edited),
+            format!(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?><x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\
+                 <rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\
+                 <rdf:Description rdf:about=\"\" xmlns:darktable=\"http://darktable.sf.net/\" \
+                 darktable:xmp_version=\"5\" darktable:history_end=\"1\">\
+                 <darktable:history><rdf:Seq>{entry}</rdf:Seq></darktable:history>\
+                 </rdf:Description></rdf:RDF></x:xmpmeta>"
+            ),
+        )
+        .unwrap();
+        let ctx = ctx_for(lib.d(), cfg);
+        let preset = catalogue_preset(&db, "Track Warm", "Racing");
+        let stop = AtomicBool::new(false);
+        let task = lib.d().hub.start("test dt known", 0);
+        let outcome = DarktableProgram
+            .apply(
+                &ctx,
+                lib.job,
+                &preset,
+                &[plain, edited],
+                false,
+                &stop,
+                &task,
+            )
+            .unwrap();
+        task.finish();
+        assert_eq!((outcome.applied, outcome.skipped), (1, 1), "{outcome:?}");
+        assert_eq!(
+            outcome.notes,
+            vec![
+                "darktable already knows 1 of these photos. Select them there and \
+                 choose \u{201c}load sidecar file...\u{201d} to see the preset."
+                    .to_string()
+            ]
+        );
+    }
+
+    #[test]
+    fn applying_twice_counts_the_second_as_unchanged_not_skipped() {
+        let lib = crate::testkit::Lib::new("dt-twice");
+        let cfg = temp("twice");
+        let db = data_db_with_user_style(&cfg);
+        let photo = lib.root.join("IMG_1.CR3");
+        fs::write(&photo, b"raw").unwrap();
+        let ctx = ctx_for(lib.d(), cfg);
+        let preset = catalogue_preset(&db, "Track Warm", "Racing");
+        let stop = AtomicBool::new(false);
+        let task = lib.d().hub.start("test dt twice", 0);
+        let files = std::slice::from_ref(&photo);
+        let first = DarktableProgram
+            .apply(&ctx, lib.job, &preset, files, false, &stop, &task)
+            .unwrap();
+        assert_eq!((first.applied, first.unchanged, first.skipped), (1, 0, 0));
+        let before = fs::read(conrod_io::darktable::sidecar_for(&photo)).unwrap();
+        let second = DarktableProgram
+            .apply(&ctx, lib.job, &preset, files, false, &stop, &task)
+            .unwrap();
+        task.finish();
+        assert_eq!(
+            (second.applied, second.unchanged, second.skipped),
+            (0, 1, 0),
+            "{second:?}"
+        );
+        assert_eq!(
+            fs::read(conrod_io::darktable::sidecar_for(&photo)).unwrap(),
+            before,
+            "nothing was written the second time"
+        );
+        // A different style on the same photo is still an edit of ours:
+        // skipped unless asked, and the sidecar stands.
+        let other_file = lib.root.join("Other.dtstyle");
+        fs::write(
+            &other_file,
+            "<darktable_style version=\"1.0\"><info><name>Other</name></info><style><plugin>\
+             <num>0</num><module>7</module><operation>exposure</operation>\
+             <op_params>000000000000000000000000000000000000000000000000</op_params><enabled>1</enabled>\
+             <blendop_params></blendop_params><blendop_version>13</blendop_version>\
+             <multi_priority>0</multi_priority><multi_name></multi_name>\
+             <multi_name_hand_edited>0</multi_name_hand_edited></plugin></style></darktable_style>",
+        )
+        .unwrap();
+        let other = catalogue_preset(&other_file, "Other", "");
+        let task = lib.d().hub.start("test dt twice other", 0);
+        let third = DarktableProgram
+            .apply(&ctx, lib.job, &other, files, false, &stop, &task)
+            .unwrap();
+        task.finish();
+        assert_eq!(
+            (third.applied, third.unchanged, third.skipped),
+            (0, 0, 1),
+            "{third:?}"
+        );
+        assert_eq!(
+            fs::read(conrod_io::darktable::sidecar_for(&photo)).unwrap(),
+            before
+        );
+    }
+
+    #[test]
+    fn a_utf16_dtstyle_imports_and_applies() {
+        let lib = crate::testkit::Lib::new("dt-utf16");
+        let cfg = temp("utf16");
+        let photo = lib.root.join("IMG_1.CR3");
+        fs::write(&photo, b"raw").unwrap();
+        let text = "<darktable_style version=\"1.0\"><info><name>Warm</name></info><style><plugin>\
+             <num>0</num><module>7</module><operation>exposure</operation>\
+             <op_params>000000000000f03f00000000000000000000000000000000</op_params><enabled>1</enabled>\
+             <blendop_params></blendop_params><blendop_version>13</blendop_version>\
+             <multi_priority>0</multi_priority><multi_name></multi_name>\
+             <multi_name_hand_edited>0</multi_name_hand_edited></plugin></style></darktable_style>";
+        let mut bytes = vec![0xFF, 0xFE];
+        bytes.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
+        let style_file = cfg.join("Warm.dtstyle");
+        fs::write(&style_file, &bytes).unwrap();
+        // It imports through the catalogue's decoding…
+        let imported = crate::presets::import_into(
+            &lib.root.join("presets"),
+            &[style_file.to_string_lossy().into_owned()],
+            false,
+        );
+        assert_eq!(
+            imported["imported"].as_array().unwrap().len(),
+            1,
+            "{imported}"
+        );
+        // …and applies through the same decoding.
+        let ctx = ctx_for(lib.d(), cfg);
+        let preset = catalogue_preset(&style_file, "Warm", "");
+        let stop = AtomicBool::new(false);
+        let task = lib.d().hub.start("test dt utf16", 0);
+        let outcome = DarktableProgram
+            .apply(
+                &ctx,
+                lib.job,
+                &preset,
+                std::slice::from_ref(&photo),
+                false,
+                &stop,
+                &task,
+            )
+            .unwrap();
+        task.finish();
+        assert_eq!(
+            (outcome.applied, outcome.failed.len()),
+            (1, 0),
+            "{outcome:?}"
+        );
+        assert!(sidecar_text(&photo).contains("darktable:operation=\"exposure\""));
     }
 
     #[test]
