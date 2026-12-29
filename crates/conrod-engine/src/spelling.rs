@@ -467,6 +467,7 @@ impl Opened {
 
 impl Folder {
     /// The folder as the system names it, without anything else known about it.
+    #[cfg(test)]
     pub(crate) fn only(root: PathBuf) -> Folder {
         Folder {
             root,
