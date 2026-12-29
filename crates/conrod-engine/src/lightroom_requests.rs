@@ -1114,7 +1114,7 @@ pub fn consume(d: &Desktop) -> Result<Value> {
             let stale = fs::read_to_string(&path)
                 .ok()
                 .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-                .filter(|value| is_request_value(value))
+                .filter(is_request_value)
                 .and_then(|value| {
                     value["created_at"]
                         .as_str()
