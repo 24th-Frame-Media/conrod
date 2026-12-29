@@ -134,7 +134,7 @@ fn split_head(path: &str) -> (String, Vec<String>, &'static str) {
     {
         (trimmed[..2].to_string(), trimmed[2..].to_string())
     } else if trimmed.starts_with("\\\\") || trimmed.starts_with("//") {
-        let sep = &trimmed[2..3];
+        let sep = &trimmed[0..1];
         let all: Vec<&str> = trimmed[2..]
             .split(['\\', '/'])
             .filter(|part| !part.is_empty())
