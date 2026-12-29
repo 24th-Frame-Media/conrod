@@ -429,11 +429,16 @@ impl PresetsCtl {
     /// The album the shell has open, or the one Review shows while the shell
     /// names none; -1 on any other page: Settings and the library have none.
     fn job_now(app: &App) -> i64 {
+        let page = app.global::<crate::AppState>().get_page();
+        // On the library and in Settings no album is the one being worked on,
+        // whichever the shell opened last.
+        if matches!(page.as_str(), "library" | "settings") {
+            return -1;
+        }
         let job = app.global::<Shell>().get_job();
         if job >= 0 {
             return i64::from(job);
         }
-        let page = app.global::<crate::AppState>().get_page();
         if matches!(page.as_str(), "review" | "loupe") {
             super::review::shown_album().unwrap_or(-1)
         } else {
@@ -1846,10 +1851,20 @@ mod tests {
     fn land(app: &App, ctl: &PresetsCtl, reply: Value) {
         ctl.loaded(
             app,
-            i64::from(app.global::<Shell>().get_job()),
+            PresetsCtl::job_now(app),
             ctl.generation.get(),
             Ok(reply),
         );
+    }
+
+    /// The window goes down, and the layout pass sees it go.
+    fn put_down(app: &App, ctl: &PresetsCtl) {
+        app.global::<Shell>().set_sheet_presets(false);
+        app.window()
+            .dispatch_event(slint::platform::WindowEvent::PointerMoved {
+                position: slint::LogicalPosition::new(0.0, 0.0),
+            });
+        ctl.dismiss();
     }
 
     fn raise(app: &App, ctl: &PresetsCtl, engine: &Arc<dyn EngineApi>) {
@@ -1860,12 +1875,8 @@ mod tests {
             .dispatch_event(slint::platform::WindowEvent::PointerMoved {
                 position: slint::LogicalPosition::new(0.0, 0.0),
             });
-        let job = app.global::<Shell>().get_job();
-        land(
-            app,
-            ctl,
-            listed(engine, (job >= 0).then_some(i64::from(job))),
-        );
+        let job = PresetsCtl::job_now(app);
+        land(app, ctl, listed(engine, (job >= 0).then_some(job)));
     }
 
     fn names(app: &App) -> Vec<String> {
@@ -2071,6 +2082,24 @@ mod tests {
                 .all(|(name, _)| name != "preset_apply"),
             "nothing is sent for a program that is not ready"
         );
+    }
+
+    #[test]
+    fn the_library_and_settings_pages_have_no_album_whatever_the_shell_opened_last() {
+        let (app, ctl, engine) = sheet();
+        for page in ["library", "settings"] {
+            app.global::<crate::AppState>().set_page(page.into());
+            put_down(&app, &ctl);
+            raise(&app, &ctl, &engine);
+            let state = app.global::<PresetsState>();
+            assert!(!state.get_album_open(), "{page}");
+            assert!(!state.get_can_apply(), "{page}");
+            assert_eq!(state.get_why_not(), "Open an album to apply a preset.");
+        }
+        app.global::<crate::AppState>().set_page("review".into());
+        put_down(&app, &ctl);
+        raise(&app, &ctl, &engine);
+        assert!(app.global::<PresetsState>().get_album_open());
     }
 
     #[test]
