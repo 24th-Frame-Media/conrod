@@ -45,7 +45,7 @@ The plug-in applies stars, picks and colour labels inside the Lightroom Classic 
 
 Conrod only shows Lightroom items where Lightroom Classic is on this computer. If yours is on another computer, tick **I use Lightroom Classic** in **Settings > External**, under **Other photo programs**, and the items show here too.
 
-1. On the computer with Lightroom Classic, open **Settings > External**. The **Conrod in Lightroom** card shows whether the plug-in is installed. Press **Install in Lightroom** to put it there. Press **Remove from Lightroom** to take it out again. Your photos are not touched either way.
+1. On the computer with Lightroom Classic, open **Settings > External**. The **Conrod in Lightroom** card shows whether the plug-in is installed. Press **Install in Lightroom** to copy it into Lightroom's Modules folder. On Windows, use the installer or unzip the whole portable folder (beta 4 or later) first. Press **Remove from Lightroom** to take the plug-in out again. Your photos are not touched either way.
 2. Restart Lightroom Classic after installing it. There is nothing else to set up.
 3. The everyday path is three presses. In Lightroom, open a folder or a collection, or select photos, and choose **Library > Plug-in Extras > Cull in Conrod**. A folder sends the whole folder. A collection or a selection sends only the photos you sent. In Conrod, the import sheet opens ready for a new album. Press **Start** there. If the folder is already an album, Conrod opens it. If the sent photos include new ones, Conrod asks and you press **Add photos**. The scan then starts. Back in Lightroom, choose **Library > Plug-in Extras > Get results from Conrod**, read what will happen, then press **Apply**.
 

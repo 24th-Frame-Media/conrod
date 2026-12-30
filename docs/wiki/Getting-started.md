@@ -9,7 +9,7 @@ These pages describe Conrod 2.0. Version 2.0 beta is a public test version. Vers
 Get the file for the version you want from the releases page, then install it or unzip it and run the app. On Windows, files for both the current version and the beta are there:
 
 - **Windows installer** (`Conrod-<v>-win64-setup.exe`): per-user install, no admin rights.
-- **Windows portable** (`Conrod-<v>-win64.zip`): unzip and run `Conrod.exe`.
+- **Windows portable** (`Conrod-<v>-win64.zip`): unzip the whole folder and run `Conrod.exe`. From beta 4, the zip includes the Lightroom Classic plug-in. For beta 2 or beta 3, use the installer if you need the plug-in.
 
 Builds are not code-signed. When Windows asks, choose **More info**, then **Run anyway**.
 

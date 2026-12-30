@@ -161,6 +161,11 @@ class Stub {
     if (-not $built) { Fail $step "cargo packager produced no installer for $Version" }
     $copy = Join-Path $work "setup-$Version.exe"
     Copy-Item $built.FullName $copy -Force
+    $stage = Join-Path $work "$Version\Conrod"
+    New-Item -ItemType Directory -Path $stage | Out-Null
+    Copy-Item (Join-Path $root 'target\release\Conrod.exe') $stage
+    & python (Join-Path $PSScriptRoot 'package-windows.py') $copy (Join-Path $work "$Version\portable.zip") | Out-Host
+    if ($LASTEXITCODE -ne 0) { Fail $step 'Windows package check failed' }
     return $copy
   }
   $setup1 = Build-Installer $v1

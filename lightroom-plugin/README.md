@@ -6,7 +6,8 @@ next, and the same steps as menu items.
 
 ## Install
 
-Conrod installs the plug-in for you: **Settings > Lightroom > Install plug-in**
+On Windows, use the installer or unzip the whole portable folder (beta 4 or later).
+In Conrod, **Settings > External > Install in Lightroom**
 copies this folder into `%APPDATA%\Adobe\Lightroom\Modules\` (macOS:
 `~/Library/Application Support/Adobe/Lightroom/Modules/`) and keeps it current
 when the app updates. Restart Lightroom Classic after an install or update.

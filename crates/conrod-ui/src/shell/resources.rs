@@ -92,6 +92,30 @@ mod tests {
     }
 
     #[test]
+    fn installing_from_the_portable_folder_leaves_an_independent_copy() {
+        use std::fs;
+
+        let root = std::env::temp_dir().join(format!("conrod-portable-{}", std::process::id()));
+        let app = root.join("Conrod");
+        let modules = root.join("Modules");
+        let plugin = app.join("lightroom-plugin/ConrodBridge.lrplugin");
+        fs::create_dir_all(&plugin).unwrap();
+        fs::write(app.join("Conrod.exe"), []).unwrap();
+        fs::write(app.join("portable"), []).unwrap();
+        fs::write(plugin.join("Info.lua"), "portable copy").unwrap();
+
+        let source = resolve(None, &app, &root.join("no-checkout"));
+        assert_eq!(source, plugin);
+        conrod_engine::lightroom::install(Some(&modules), Some(&source)).unwrap();
+        fs::remove_dir_all(app).unwrap();
+        assert_eq!(
+            fs::read_to_string(modules.join("ConrodBridge.lrplugin/Info.lua")).unwrap(),
+            "portable copy"
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn the_resources_folder_is_looked_in_before_the_checkout() {
         let bundled = Path::new("/app/resources")
             .join("lightroom-plugin")
