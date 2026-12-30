@@ -17,6 +17,7 @@ use crate::types::{
     Job, LaneFrame, PipelineStage, PipelineWorker, ScanProgress, ScanStatus, WorkerLimit,
     WorkerLimits,
 };
+use crate::waiting::waiting_words;
 
 /// The steps in the order a scan does them.
 pub const STEPS: [&str; 8] = [
@@ -329,6 +330,9 @@ pub struct Header {
     /// `None` until there is a share to show.
     pub percent: Option<i64>,
     pub left: String,
+    /// "Waiting for OpenCode: ... Trying again at 14:32.", "" when no service
+    /// holds the run back. It stands in the place of the time left.
+    pub waiting: String,
     /// Nothing goes on until somebody says so: the main button is Resume.
     pub held: bool,
     /// The step that alone holds the run up; its own control lets it go on.
@@ -387,6 +391,12 @@ pub fn header(progress: &ScanProgress, album: Option<&Job>) -> Header {
         vec![step, count]
     };
     let held = progress.paused || held_step.is_some();
+    let waiting = progress
+        .waiting
+        .as_ref()
+        .filter(|_| !held)
+        .map(waiting_words)
+        .unwrap_or_default();
     Header {
         line: parts
             .into_iter()
@@ -394,11 +404,12 @@ pub fn header(progress: &ScanProgress, album: Option<&Job>) -> Header {
             .collect::<Vec<_>>()
             .join(" · "),
         percent: Some(share_percent(progress.overall.fraction)),
-        left: if held {
+        left: if held || !waiting.is_empty() {
             String::new()
         } else {
             time_left(progress.overall.eta_s, progress.overall.eta_confident)
         },
+        waiting,
         held,
         held_step: held_step.map(str::to_string),
     }
@@ -443,6 +454,7 @@ pub fn again_header(state: &JobState) -> Header {
         line,
         percent: state.percent,
         left: state.eta.clone(),
+        waiting: state.waiting.clone(),
         held: state.status == JobStatus::Paused,
         held_step: None,
     }
@@ -1194,6 +1206,37 @@ mod tests {
     }
 
     #[test]
+    fn a_run_that_waits_says_so_in_place_of_the_time_left() {
+        let mut progress = cull();
+        progress.stage = "identify:vision".into();
+        progress.done = 35;
+        progress.total = 63;
+        progress.overall = ScanOverall {
+            fraction: 0.5,
+            eta_s: Some(360.0),
+            eta_confident: false,
+            ..ScanOverall::default()
+        };
+        assert_eq!(header(&progress, None).left, "roughly 6 min left");
+        progress.waiting = Some(crate::types::ScanWaiting {
+            service: "OpenCode".into(),
+            reason: "slow_down".into(),
+            until: 1_760_000_000.0,
+        });
+        let head = header(&progress, None);
+        assert_eq!(head.line, "Naming subjects · 35 of 63 subjects");
+        assert_eq!(head.left, "", "a time left is false while it waits");
+        assert_eq!(
+            head.waiting,
+            "Waiting for OpenCode: it asked Conrod to slow down. Trying again at 08:54."
+        );
+        // Held by the photographer: the hold says so, not the service.
+        progress.paused = true;
+        let head = header(&progress, None);
+        assert_eq!((head.waiting.as_str(), head.left.as_str()), ("", ""));
+    }
+
+    #[test]
     fn the_header_is_one_sentence_with_the_whole_runs_share() {
         let mut progress = cull();
         progress.overall = ScanOverall {
@@ -1393,6 +1436,7 @@ mod tests {
             percent: None,
             stage: String::new(),
             eta: String::new(),
+            waiting: String::new(),
             queue_position: None,
             locked: false,
             errors: 0,

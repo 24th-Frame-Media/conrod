@@ -88,6 +88,7 @@ pub mod updates;
 pub mod viewer;
 pub mod vision;
 pub mod vlm;
+pub mod waiting;
 pub mod whats_new;
 pub mod wizard;
 pub mod workflow;

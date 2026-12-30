@@ -30,6 +30,7 @@ mod hotkeys;
 mod idle;
 mod images;
 mod job_board;
+mod local_clock;
 mod logfile;
 mod models;
 mod navigation;
@@ -213,6 +214,7 @@ fn run_inner() -> Result<(), String> {
     }
     let root = conrod_core::settings::data_root();
     logfile::install(&root);
+    local_clock::install();
     // One window per data folder: a second launch asks the first to focus and
     // leaves (Tauri's single-instance plugin, kept by hand). A snapshot run
     // says so instead of exiting with no PNG.

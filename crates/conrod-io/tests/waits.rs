@@ -5,7 +5,8 @@
 use conrod_core::settings::VlmService;
 use conrod_io::settings::Settings;
 use conrod_io::vlm::{
-    describe_with_reply, Clock, RealClock, VlmClient, VlmError, VlmHints, GIVE_UP_AFTER,
+    describe_with_reply, Clock, RealClock, VlmClient, VlmError, VlmHints, Wait, WaitReason,
+    GIVE_UP_AFTER,
 };
 use conrod_vision::imageops::Rgb;
 use serde_json::{json, Value};
@@ -13,7 +14,7 @@ use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const KEY: &str = "sk-test-secret-key-1234";
 const OPENAI_OK: &str = r#"{"choices":[{"message":{"content":"{\"ok\":true}"}}]}"#;
@@ -187,7 +188,7 @@ impl Clock for Virtual {
     }
 }
 
-type Notes = Arc<Mutex<Vec<(String, Option<String>)>>>;
+type Notes = Arc<Mutex<Vec<(String, Option<Wait>)>>>;
 
 /// A client tied to a run whose Stop is the returned flag; `notes` collects
 /// what the run is told.
@@ -197,13 +198,26 @@ fn run_client(clock: Arc<dyn Clock>) -> (Arc<VlmClient>, Arc<AtomicBool>, Notes)
     let (watch, told) = (stop.clone(), notes.clone());
     let client = VlmClient::new(clock).for_run(
         Arc::new(move || watch.load(Ordering::Relaxed)),
-        Arc::new(move |service, line| {
-            told.lock()
-                .unwrap()
-                .push((service.to_string(), line.map(str::to_string)));
+        Arc::new(move |service, wait| {
+            told.lock().unwrap().push((service.to_string(), wait));
         }),
     );
     (Arc::new(client), stop, notes)
+}
+
+fn epoch() -> f64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs_f64()
+}
+
+/// A rate limit that ends in `seconds`, as the run is told.
+fn slow_down(wait: &Option<Wait>, seconds: f64) {
+    let wait = wait.expect("a wait");
+    assert_eq!(wait.reason, WaitReason::RateLimited);
+    let in_s = wait.until - epoch();
+    assert!((seconds - 5.0..=seconds + 1.0).contains(&in_s), "{in_s}");
 }
 
 fn ask(client: &VlmClient, settings: &Settings) -> Result<Value, VlmError> {
@@ -254,13 +268,14 @@ fn stop_ends_a_one_hour_wait_for_a_rate_limit_within_seconds() {
     assert_eq!(server.seen(), 1, "nothing was asked again");
 
     let notes = notes.lock().unwrap();
-    assert_eq!(notes.len(), 1, "one line, and none for the stop: {notes:?}");
-    let (service, line) = &notes[0];
-    assert_eq!(service, "OpenCode");
     assert_eq!(
-        line.as_deref(),
-        Some("Waiting for OpenCode: it asked Conrod to slow down. Trying again in 1 hour.")
+        notes.len(),
+        2,
+        "said once, and gone with the stop: {notes:?}"
     );
+    assert_eq!(notes[0].0, "OpenCode");
+    slow_down(&notes[0].1, 3600.0);
+    assert_eq!(notes[1], ("OpenCode".to_string(), None));
     assert!(!format!("{notes:?}").contains(KEY));
 }
 
@@ -302,11 +317,15 @@ fn several_workers_refused_together_give_one_line() {
         let result = worker.recv_timeout(Duration::from_secs(3)).unwrap();
         assert!(matches!(result, Err(VlmError::Stopped)));
     }
-    assert_eq!(notes.lock().unwrap().len(), 1);
+    assert_eq!(
+        notes.lock().unwrap().len(),
+        2,
+        "the stop clears it once, not once per worker"
+    );
 }
 
 #[test]
-fn the_line_goes_when_work_carries_on() {
+fn the_wait_goes_when_work_carries_on() {
     let server = Fake::start(Duration::ZERO, |n| {
         if n == 0 {
             (429, vec![("Retry-After", "120")], "{}")
@@ -316,19 +335,11 @@ fn the_line_goes_when_work_carries_on() {
     });
     let (client, _stop, notes) = run_client(Arc::new(Virtual::default()));
     ask(&client, &opencode(&server.base)).expect("answered after the wait");
-    assert_eq!(
-        *notes.lock().unwrap(),
-        [
-            (
-                "OpenCode".to_string(),
-                Some(
-                    "Waiting for OpenCode: it asked Conrod to slow down. Trying again in 2 min."
-                        .to_string()
-                )
-            ),
-            ("OpenCode".to_string(), None),
-        ]
-    );
+    let notes = notes.lock().unwrap();
+    assert_eq!(notes.len(), 2, "{notes:?}");
+    assert_eq!(notes[0].0, "OpenCode");
+    slow_down(&notes[0].1, 120.0);
+    assert_eq!(notes[1], ("OpenCode".to_string(), None));
 }
 
 #[test]

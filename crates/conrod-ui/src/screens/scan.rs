@@ -331,6 +331,7 @@ impl Page {
     fn put_header(&self, scan: &ScanState, head: Header) {
         scan.set_line(head.line.into());
         scan.set_left(head.left.into());
+        scan.set_waiting(head.waiting.into());
         scan.set_percent(
             head.percent
                 .map(|percent| format!("{percent}%"))
@@ -369,6 +370,7 @@ impl Page {
         if stopping {
             head.line = t("Stopping…", None, None);
             head.left.clear();
+            head.waiting.clear();
         }
         let scan = app.global::<ScanState>();
         scan.set_mode("live".into());
@@ -1034,6 +1036,84 @@ mod tests {
         assert_eq!(app.global::<ScanRailState>().get_steps().row_count(), 8);
         let last = app.global::<ScanRailState>().get_steps().row_data(7);
         assert_eq!(last.unwrap().name, "Naming subjects");
+    }
+
+    const WAITS: &str =
+        "Waiting for OpenCode: it asked Conrod to slow down. Trying again at 08:54.";
+
+    fn waits() -> ScanProgress {
+        ScanProgress {
+            waiting: Some(conrod_view::types::ScanWaiting {
+                service: "OpenCode".into(),
+                reason: "slow_down".into(),
+                until: 1_760_000_000.0,
+            }),
+            ..run()
+        }
+    }
+
+    #[test]
+    fn a_run_that_waits_says_for_whom_and_until_when_instead_of_a_time_left() {
+        for width in [1440.0, 1040.0, 760.0] {
+            let (app, _) = page(None, width);
+            follow(&app, run());
+            let scan = app.global::<ScanState>();
+            assert_eq!(scan.get_left(), "about 4 min left");
+            assert_eq!(scan.get_waiting(), "");
+            assert!(at(&app, WAITS).is_none());
+            let before = at(&app, "Scan").unwrap().0.y;
+
+            follow(&app, waits());
+            assert_eq!(
+                scan.get_line(),
+                "Finding subjects · 35 of 60 photos",
+                "the step and the count stay"
+            );
+            assert_eq!(scan.get_left(), "", "a time left is false while it waits");
+            assert_eq!(scan.get_waiting(), WAITS);
+            assert_eq!(scan.get_percent(), "42%");
+            // The sentence is drawn whole, inside the window, under the
+            // controls and over the page's own bar.
+            let (place, size) = at(&app, WAITS).expect("the sentence is on the page");
+            assert!(
+                place.x >= 0.0 && place.x + size.width <= width,
+                "{width}: {place:?} {size:?}"
+            );
+            let (stop, stop_size) = at(&app, "Stop").unwrap();
+            assert!(
+                place.y >= stop.y + stop_size.height,
+                "under the controls: {place:?}"
+            );
+            let bar = at(&app, "Scan").unwrap().0.y;
+            assert!(
+                place.y + size.height <= bar,
+                "over the bar: {place:?} {size:?} {bar}"
+            );
+            assert!(bar > before, "the page makes room for it");
+
+            // Back to normal once the wait is over.
+            follow(&app, run());
+            assert_eq!(scan.get_left(), "about 4 min left");
+            assert_eq!(scan.get_waiting(), "");
+            assert!(at(&app, WAITS).is_none());
+            assert_eq!(at(&app, "Scan").unwrap().0.y, before);
+        }
+    }
+
+    #[test]
+    fn a_run_that_is_stopped_or_held_does_not_go_on_saying_it_waits() {
+        let (app, _) = page(None, 1440.0);
+        follow(&app, waits());
+        let scan = app.global::<ScanState>();
+        assert_eq!(scan.get_waiting(), WAITS);
+        let mut held = waits();
+        held.paused = true;
+        follow(&app, held);
+        assert_eq!(scan.get_waiting(), "");
+        follow(&app, waits());
+        click(&app, "Stop");
+        assert_eq!(scan.get_line(), "Stopping…");
+        assert_eq!(scan.get_waiting(), "");
     }
 
     #[test]

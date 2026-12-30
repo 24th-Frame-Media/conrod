@@ -21,7 +21,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use conrod_core::profile::{Feature, Lanes, Overrides, ShootPreset};
 use conrod_core::progress::{
-    AfKind, Found, LiveBox, LiveFrame, Overall, Pipeline, ScanProgress, StageNode, WorkerLane,
+    AfKind, Found, LiveBox, LiveFrame, Overall, Pipeline, ScanProgress, StageNode, Waiting,
+    WorkerLane,
 };
 use conrod_core::settings::Settings;
 use conrod_core::user_profile::UserProfile;
@@ -1257,6 +1258,11 @@ impl Ingest {
                 eta_confident: self.finished >= 8,
             },
             drive: Some("fast".into()),
+            waiting: if state == "running" {
+                mock_waiting()
+            } else {
+                None
+            },
         }
     }
 
@@ -3810,6 +3816,18 @@ fn global_stats(jobs: &[Value]) -> Value {
         "average_shoot_seconds": if albums > 0 { round(shooting as f64 / albums as f64) } else { 0 },
         "longest_shoot_seconds": round(shooting as f64 / 5.0),
         "timed_albums": albums,
+    })
+}
+
+/// `CONROD_MOCK_WAITING_S=3600` has the run wait for a service that asked it to
+/// slow down, for that many seconds from now: a look at what the screen says
+/// then.
+fn mock_waiting() -> Option<Waiting> {
+    let seconds: f64 = std::env::var("CONROD_MOCK_WAITING_S").ok()?.parse().ok()?;
+    Some(Waiting {
+        service: "OpenCode".into(),
+        reason: "slow_down".into(),
+        until: unix_now() as f64 + seconds,
     })
 }
 

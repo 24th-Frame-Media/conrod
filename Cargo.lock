@@ -1158,6 +1158,7 @@ version = "2.0.0-beta.3"
 dependencies = [
  "anyhow",
  "cargo-packager-updater",
+ "chrono",
  "conrod-core",
  "conrod-engine",
  "conrod-io",

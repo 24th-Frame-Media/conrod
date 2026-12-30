@@ -237,27 +237,19 @@ impl Drop for RateLimited {
     }
 }
 
-pub const WAITING: &str =
-    "Waiting for OpenCode: it asked Conrod to slow down. Trying again in 1 hour.";
-
 impl Lib {
-    /// How many times the activity log holds exactly `line`.
-    pub fn said(&self, line: &str) -> usize {
-        self.d()
-            .hub
-            .log()
-            .iter()
-            .filter(|logged| logged.as_str() == line)
-            .count()
-    }
-
-    pub fn until_said(&self, line: &str) {
+    /// The run's progress, once it says a service holds it back.
+    pub fn until_waiting(&self) -> Arc<crate::progress::Progress> {
         let start = std::time::Instant::now();
-        while self.said(line) == 0 {
+        loop {
+            if let Some(progress) = self.d().run_progress(self.job) {
+                if progress.snapshot().waiting.is_some() {
+                    return progress;
+                }
+            }
             assert!(
                 start.elapsed() < std::time::Duration::from_secs(30),
-                "the run never said {line:?}: {:?} {:?}",
-                self.d().hub.log(),
+                "the run never said it waits: {:?}",
                 self.d().status()["tasks"]
             );
             std::thread::sleep(std::time::Duration::from_millis(10));

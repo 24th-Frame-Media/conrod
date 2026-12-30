@@ -19,7 +19,8 @@ use crate::health::{EXPORT, WRITE_AFTER_SCAN};
 use crate::i18n::{fmt_number, t};
 use crate::progress_words::{step_name, StepMode};
 use crate::scan_page::{share_percent, time_left};
-use crate::types::{Job, Task};
+use crate::types::{Job, ScanWaiting, Task};
+use crate::waiting::waiting_words;
 
 /// The snapshot states that mean the run is still going.
 const LIVE_STATES: [&str; 3] = ["starting", "running", "paused"];
@@ -146,6 +147,8 @@ pub struct LiveJob {
     pub share: f64,
     pub eta_s: Option<f64>,
     pub eta_confident: bool,
+    /// A service holds the run back for now.
+    pub waiting: Option<ScanWaiting>,
 }
 
 impl LiveJob {
@@ -298,6 +301,10 @@ pub struct JobState {
     pub stage: String,
     /// "about 4 min left", "" when unknown.
     pub eta: String,
+    /// "Waiting for OpenCode: ... Trying again at 14:32.", "" when nothing
+    /// holds the run back. It stands where the time left would, which is false
+    /// while the run waits.
+    pub waiting: String,
     /// Place in line counting from 1.
     pub queue_position: Option<i64>,
     /// Review is closed and the Scan view is the album's page: a scan or a
@@ -361,7 +368,10 @@ impl JobState {
             step_name(Some(&live.stage), StepMode::Import)
         };
         if self.status != JobStatus::Paused && !live.terminal() {
-            self.eta = time_left(live.eta_s, live.eta_confident);
+            match &live.waiting {
+                Some(waiting) => self.waiting = waiting_words(waiting),
+                None => self.eta = time_left(live.eta_s, live.eta_confident),
+            }
         }
     }
 
@@ -416,11 +426,16 @@ impl JobState {
         } else {
             self.stage.clone()
         };
-        [step, self.progress_text(), self.eta.clone()]
-            .into_iter()
-            .filter(|part| !part.is_empty())
-            .collect::<Vec<_>>()
-            .join(" · ")
+        [
+            step,
+            self.progress_text(),
+            self.eta.clone(),
+            self.waiting.clone(),
+        ]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" · ")
     }
 }
 
@@ -476,6 +491,7 @@ pub fn derive(job: &Job, ctx: &JobContext) -> JobState {
         percent: percent(job.done, job.total),
         stage: String::new(),
         eta: String::new(),
+        waiting: String::new(),
         queue_position,
         locked: false,
         errors: job.errors.unwrap_or(0),
@@ -1065,6 +1081,24 @@ mod tests {
         assert_eq!(
             state.step_line(),
             "Reading photos · 158 of 2,141 · about 4 min left"
+        );
+        // A service holds the run back: its time left would be false.
+        let waits = JobContext {
+            live: Some(LiveJob {
+                waiting: Some(ScanWaiting {
+                    service: "OpenCode".into(),
+                    reason: "slow_down".into(),
+                    until: 1_760_000_000.0,
+                }),
+                ..live(3, "running", 158, 2141)
+            }),
+            ..ctx.clone()
+        };
+        let state = derive(&job(3, "scanning", 2141, 0), &waits);
+        assert_eq!(state.eta, "");
+        assert_eq!(
+            state.step_line(),
+            "Reading photos · 158 of 2,141 · Waiting for OpenCode: it asked Conrod to slow down. Trying again at 08:54."
         );
         // The last pass has no photos to count.
         let ctx = JobContext {

@@ -339,6 +339,23 @@ pub struct ScanProgress {
     /// time. `None` until the scan has looked.
     #[serde(default)]
     pub drive: Option<String>,
+    /// A service the run is held back by, with the time of its next try. With
+    /// several, the one tried first. `None` when nothing waits.
+    #[serde(default)]
+    pub waiting: Option<Waiting>,
+}
+
+/// A reading service that asked Conrod to wait. The run goes on with what it
+/// can and says so, instead of a time left that no longer holds.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Waiting {
+    /// The service's short name, "OpenCode".
+    pub service: String,
+    /// `slow_down` (it asked Conrod to slow down), `trouble` (it is having
+    /// trouble answering) or `no_answer`.
+    pub reason: String,
+    /// When the next try is, in seconds since the epoch.
+    pub until: f64,
 }
 
 impl ScanProgress {
@@ -427,6 +444,11 @@ mod tests {
                 eta_confident: false,
             },
             drive: Some("slow".into()),
+            waiting: Some(Waiting {
+                service: "OpenCode".into(),
+                reason: "slow_down".into(),
+                until: 1_700_003_600.0,
+            }),
         };
         let value = serde_json::to_value(&progress).unwrap();
         for key in [
@@ -445,9 +467,20 @@ mod tests {
             "pipeline",
             "overall",
             "drive",
+            "waiting",
         ] {
             assert!(value.get(key).is_some(), "missing {key}: {value}");
         }
+        assert_eq!(value["waiting"]["service"], "OpenCode");
+        assert_eq!(value["waiting"]["reason"], "slow_down");
+        assert_eq!(value["waiting"]["until"], 1_700_003_600.0);
+        let mut old = value.clone();
+        old.as_object_mut().unwrap().remove("waiting");
+        let old: ScanProgress = serde_json::from_value(old).unwrap();
+        assert_eq!(
+            old.waiting, None,
+            "a snapshot from before has nothing waiting"
+        );
         let overall = &value["overall"];
         for key in ["done", "total", "fraction", "eta_s", "eta_confident"] {
             assert!(

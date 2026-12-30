@@ -8,8 +8,8 @@
 
 use crate::pace::{self, Gauge, Meter, Paces};
 use conrod_core::progress::{
-    Found, LiveFrame, Overall, Pipeline, ScanProgress, StageNode, WorkerLane, IDENTIFY_DECISION,
-    IDENTIFY_OCR, IDENTIFY_VISION, STAGES,
+    Found, LiveFrame, Overall, Pipeline, ScanProgress, StageNode, Waiting, WorkerLane,
+    IDENTIFY_DECISION, IDENTIFY_OCR, IDENTIFY_VISION, STAGES,
 };
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -235,6 +235,16 @@ pub struct Progress {
     gauge: Mutex<Gauge>,
     /// The kind of drive the photos are on, once the scan has looked.
     drive: Mutex<Option<&'static str>>,
+    /// Services that asked a stage to wait, one entry per stage and service.
+    waits: Mutex<Vec<Wait>>,
+}
+
+/// One service a stage waits for until `until` (epoch seconds).
+struct Wait {
+    stage: &'static str,
+    service: String,
+    reason: String,
+    until: f64,
 }
 
 impl Progress {
@@ -305,6 +315,7 @@ impl Progress {
             last_pass: Mutex::new(LastPass::default()),
             gauge: Mutex::new(Gauge::new(paces)),
             drive: Mutex::new(None),
+            waits: Mutex::new(Vec::new()),
         }
     }
 
@@ -500,8 +511,32 @@ impl Progress {
         }
     }
 
+    /// `stage` waits for `service` until `until` (epoch seconds), for `reason`
+    /// (`slow_down`, `trouble` or `no_answer`). A service has one wait per
+    /// stage: a new one replaces the old.
+    pub fn wait(&self, stage: &'static str, service: &str, reason: &str, until: f64) {
+        let mut waits = crate::lock(&self.waits);
+        waits.retain(|wait| !(wait.stage == stage && wait.service == service));
+        waits.push(Wait {
+            stage,
+            service: service.to_string(),
+            reason: reason.to_string(),
+            until,
+        });
+    }
+
+    /// `stage` no longer waits for `service`.
+    pub fn wait_over(&self, stage: &'static str, service: &str) {
+        crate::lock(&self.waits).retain(|wait| !(wait.stage == stage && wait.service == service));
+    }
+
+    fn waits_end(&self, stage: &'static str) {
+        crate::lock(&self.waits).retain(|wait| wait.stage != stage);
+    }
+
     /// This stage finished: its node reads `done`, and its counters agree.
     pub fn finish_stage(&self, stage: &'static str) {
+        self.waits_end(stage);
         self.with_node(stage, |node| {
             node.status = "done";
             node.done = node.total;
@@ -513,6 +548,7 @@ impl Progress {
     /// This stage was skipped (switched off, or skipped by the photographer):
     /// `skipped`, with no counters pretending there was work.
     pub fn skip_stage(&self, stage: &'static str) {
+        self.waits_end(stage);
         self.with_node(stage, |node| {
             node.status = "skipped";
             node.done = 0;
@@ -526,6 +562,7 @@ impl Progress {
     /// A skipped stage was un-skipped: it is pending again, with the workers it
     /// was laid out with.
     pub fn reset_stage(&self, stage: &'static str) {
+        self.waits_end(stage);
         self.with_node(stage, |node| {
             node.status = "pending";
             node.done = 0;
@@ -539,6 +576,7 @@ impl Progress {
 
     /// This stage failed, with the plain reason the screen shows.
     pub fn fail_stage(&self, stage: &'static str, reason: impl Into<String>) {
+        self.waits_end(stage);
         self.with_node(stage, |node| {
             node.status = "failed";
             node.error = Some(reason.into());
@@ -926,6 +964,23 @@ impl Progress {
             })
             .collect();
         let fraction = round4(reading.fraction);
+        // A time left would be false while a service holds the run back. The
+        // wait that ends first is the one to say; nothing is said once the
+        // time has passed, while the run is held, or when the run is over.
+        let now_epoch = crate::now();
+        let waiting = (state == "running" && !held && !self.paused.load(Ordering::Relaxed))
+            .then(|| {
+                crate::lock(&self.waits)
+                    .iter()
+                    .filter(|wait| wait.until > now_epoch)
+                    .min_by(|a, b| a.until.total_cmp(&b.until))
+                    .map(|wait| Waiting {
+                        service: wait.service.clone(),
+                        reason: wait.reason.clone(),
+                        until: wait.until,
+                    })
+            })
+            .flatten();
         ScanProgress {
             job_id: self.job,
             state: state.to_string(),
@@ -952,6 +1007,7 @@ impl Progress {
                 eta_confident: reading.confident,
             },
             drive: (*crate::lock(&self.drive)).map(str::to_owned),
+            waiting,
         }
     }
 
@@ -1170,6 +1226,91 @@ mod tests {
             &[("read", 2), (IDENTIFY_OCR, 1)],
             Paces::default(),
         )
+    }
+
+    #[test]
+    fn a_run_says_which_service_it_waits_for_and_until_when() {
+        let p = fake(1);
+        let soon = crate::now() + 600.0;
+        p.wait(IDENTIFY_VISION, "OpenCode", "slow_down", soon);
+        let waiting = p.snapshot().waiting.expect("waiting");
+        assert_eq!(
+            (
+                waiting.service.as_str(),
+                waiting.reason.as_str(),
+                waiting.until
+            ),
+            ("OpenCode", "slow_down", soon)
+        );
+        p.wait_over(IDENTIFY_VISION, "OpenCode");
+        assert_eq!(p.snapshot().waiting, None);
+    }
+
+    #[test]
+    fn with_several_services_waiting_the_one_tried_first_is_shown() {
+        let p = fake(1);
+        let now = crate::now();
+        p.wait(IDENTIFY_VISION, "OpenCode", "slow_down", now + 900.0);
+        p.wait(IDENTIFY_VISION, "OpenRouter", "trouble", now + 300.0);
+        assert_eq!(p.snapshot().waiting.unwrap().service, "OpenRouter");
+        p.wait(IDENTIFY_VISION, "OpenRouter", "trouble", now + 1200.0);
+        assert_eq!(
+            p.snapshot().waiting.unwrap().service,
+            "OpenCode",
+            "one per service"
+        );
+        p.wait_over(IDENTIFY_VISION, "OpenCode");
+        assert_eq!(p.snapshot().waiting.unwrap().service, "OpenRouter");
+        p.wait_over(IDENTIFY_VISION, "OpenRouter");
+        assert_eq!(p.snapshot().waiting, None);
+    }
+
+    #[test]
+    fn a_wait_ends_with_its_stage_and_with_the_run() {
+        let wait = |p: &Progress| {
+            p.wait(
+                IDENTIFY_VISION,
+                "OpenCode",
+                "slow_down",
+                crate::now() + 600.0,
+            )
+        };
+        for end in [
+            (|p: &Progress| p.finish_stage(IDENTIFY_VISION)) as fn(&Progress),
+            |p| p.skip_stage(IDENTIFY_VISION),
+            |p| p.fail_stage(IDENTIFY_VISION, "it failed"),
+            |p| p.finish("stopped"),
+            |p| p.finish("error"),
+        ] {
+            let p = fake(1);
+            wait(&p);
+            assert!(p.snapshot().waiting.is_some());
+            end(&p);
+            assert_eq!(p.snapshot().waiting, None);
+        }
+        // Another stage ending leaves it alone.
+        let p = fake(1);
+        wait(&p);
+        p.finish_stage(IDENTIFY_DECISION);
+        assert!(p.snapshot().waiting.is_some());
+    }
+
+    #[test]
+    fn a_wait_that_is_over_by_the_clock_is_not_shown_and_a_pause_hides_it() {
+        let p = fake(1);
+        p.wait(IDENTIFY_VISION, "OpenCode", "slow_down", crate::now() - 1.0);
+        assert_eq!(p.snapshot().waiting, None, "the time has passed");
+        p.wait(
+            IDENTIFY_VISION,
+            "OpenCode",
+            "slow_down",
+            crate::now() + 600.0,
+        );
+        assert!(p.snapshot().waiting.is_some());
+        p.paused(true);
+        assert_eq!(p.snapshot().waiting, None, "paused says paused");
+        p.paused(false);
+        assert!(p.snapshot().waiting.is_some());
     }
 
     #[test]

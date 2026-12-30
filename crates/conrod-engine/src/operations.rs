@@ -1418,20 +1418,23 @@ impl Run<'_> {
 }
 
 /// A model client for one stage of one run: its waits and requests end when
-/// the run is stopped or the stage skipped, and what it waits for goes to the
-/// activity log.
+/// the run is stopped or the stage skipped, and the run's progress says which
+/// service it waits for while it does.
 pub(crate) fn stage_client(
     d: &Desktop,
     job: i64,
     stop: &Arc<AtomicBool>,
     stage: &'static str,
 ) -> vlm::VlmClient {
-    let (stop, control, hub) = (Arc::clone(stop), d.stage_control(job), d.hub.clone());
+    let (stop, control, progress) = (Arc::clone(stop), d.stage_control(job), d.run_progress(job));
     vlm::VlmClient::new(Arc::new(vlm::RealClock::default())).for_run(
         Arc::new(move || stop.load(Ordering::Relaxed) || control.is_skipped(stage)),
-        Arc::new(move |service, line| match line {
-            Some(line) => hub.note(line),
-            None => hub.note(format!("Asking {service} again.")),
+        Arc::new(move |service, wait| {
+            let Some(progress) = &progress else { return };
+            match wait {
+                Some(wait) => progress.wait(stage, service, wait.reason.id(), wait.until),
+                None => progress.wait_over(stage, service),
+            }
         }),
     )
 }
@@ -2694,7 +2697,7 @@ fn known_vehicles(d: &Desktop) -> Result<HashMap<String, KnownVehicle>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testkit::{until, Lib, RateLimited, WAITING};
+    use crate::testkit::{until, Lib, RateLimited};
 
     #[test]
     fn a_stage_switch_plans_only_the_stages_that_run() {
@@ -3682,8 +3685,14 @@ mod tests {
         let service = RateLimited::start();
         let car = one_car_for_vision(&lib, &service);
         lib.run("identify", json!({"jobId": lib.job})).unwrap();
-        lib.until_said(WAITING);
-        assert_eq!(lib.said(WAITING), 1);
+        let progress = lib.until_waiting();
+        let seen = progress.snapshot();
+        let waiting = seen.waiting.expect("it says what it waits for");
+        assert_eq!(waiting.service, "OpenCode");
+        assert_eq!(waiting.reason, "slow_down");
+        let in_s = waiting.until - crate::now();
+        assert!((3590.0..=3601.0).contains(&in_s), "{in_s}");
+        assert_eq!(seen.state, "running");
         let key = format!("Identifying:{}", lib.job);
         assert!(
             lock(&lib.d().operations).contains_key(&key),
@@ -3705,7 +3714,9 @@ mod tests {
         let live = lib.d().identify_live().unwrap().snapshot();
         assert_eq!(live["state"], "stopped");
         assert_eq!(live["errors"], json!([]), "not shown as a failure");
-        assert_eq!(lib.said(WAITING), 1, "one line, not one per worker");
+        let ended = progress.snapshot();
+        assert_eq!(ended.state, "stopped");
+        assert_eq!(ended.waiting, None, "a wait never outlives the run");
 
         service.limited.store(false, Ordering::SeqCst);
         lib.run("identify", json!({"jobId": lib.job})).unwrap();
@@ -3731,7 +3742,7 @@ mod tests {
         lib.run("stage_skip", json!({"jobId": lib.job, "stage": "group"}))
             .unwrap();
         lib.run("identify", json!({"jobId": lib.job})).unwrap();
-        lib.until_said(WAITING);
+        let progress = lib.until_waiting();
 
         let pressed = Instant::now();
         lib.run(
@@ -3748,5 +3759,10 @@ mod tests {
         assert_ne!(task["state"], "failed", "{task}");
         let live = lib.d().identify_live().unwrap().snapshot();
         assert_eq!(live["errors"], json!([]));
+        assert_eq!(
+            progress.snapshot().waiting,
+            None,
+            "a skipped stage waits for nothing"
+        );
     }
 }

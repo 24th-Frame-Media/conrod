@@ -2692,7 +2692,7 @@ mod tests {
 
     #[test]
     fn stop_ends_the_decision_stage_while_it_waits_for_a_rate_limit() {
-        use crate::testkit::{until, Lib, RateLimited, WAITING};
+        use crate::testkit::{until, Lib, RateLimited};
         let lib = Lib::new("moments-wait");
         let service = RateLimited::start();
         service.serve(&lib);
@@ -2717,10 +2717,27 @@ mod tests {
         let run = {
             let (d, job, stop, cfg) = (lib.d().clone(), lib.job, stop.clone(), cfg.clone());
             std::thread::spawn(move || {
-                super::run(&d, job, &stop, &task, &cfg, &cfg.lanes(), "keepers", false)
+                let mut counted = Ok(0);
+                d.as_reading(
+                    job,
+                    &stop,
+                    |paces| {
+                        let progress = crate::progress::for_reading(job, &cfg, |_| true, paces);
+                        progress.begin();
+                        progress
+                    },
+                    || {
+                        counted =
+                            super::run(&d, job, &stop, &task, &cfg, &cfg.lanes(), "keepers", false);
+                        Ok(())
+                    },
+                )
+                .unwrap();
+                counted
             })
         };
-        lib.until_said(WAITING);
+        let progress = lib.until_waiting();
+        assert_eq!(progress.snapshot().waiting.unwrap().service, "OpenCode");
         assert!(!run.is_finished(), "still waiting");
 
         let pressed = std::time::Instant::now();
@@ -2730,6 +2747,6 @@ mod tests {
         assert_eq!(run.join().unwrap().unwrap(), 0, "nothing was judged");
         let stored: Option<String> = lib.one("SELECT moments FROM images WHERE id=?", [frame]);
         assert!(stored.is_none(), "the frame stays unjudged");
-        assert_eq!(lib.said(WAITING), 1);
+        assert_eq!(progress.snapshot().waiting, None, "Stop ends the wait");
     }
 }

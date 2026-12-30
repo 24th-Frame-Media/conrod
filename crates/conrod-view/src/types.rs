@@ -609,6 +609,21 @@ pub struct ScanProgress {
     pub pipeline: ScanPipeline,
     pub overall: ScanOverall,
     pub drive: Option<String>,
+    /// A service the run waits for before it tries again: its time left would
+    /// be false.
+    pub waiting: Option<ScanWaiting>,
+}
+
+/// A reading service that asked the run to wait.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ScanWaiting {
+    /// The service's short name, "OpenCode".
+    pub service: String,
+    /// `slow_down`, `trouble` or `no_answer`.
+    pub reason: String,
+    /// The time of the next try, in seconds since the epoch.
+    pub until: f64,
 }
 
 /// The stages and workers of a scan.

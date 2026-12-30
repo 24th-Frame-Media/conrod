@@ -18,7 +18,7 @@ use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// Bumped when the photographer presses Stop. A provider request that started
 /// under an older epoch stops waiting at once instead of holding the stage open
@@ -236,41 +236,31 @@ pub enum WaitReason {
 /// Whether the run should end now: the run's own stop flag, a skipped stage.
 pub type StopCheck = Arc<dyn Fn() -> bool + Send + Sync>;
 
-/// Told when a service makes the run wait: the service's name and the line to
-/// show (`Some`), or just the name once the wait is over (`None`).
-pub type WaitNotice = Arc<dyn Fn(&str, Option<&str>) + Send + Sync>;
+/// A wait the run is told about: why, and when the next try is (seconds since
+/// the epoch, so a screen can say the time of day).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Wait {
+    pub reason: WaitReason,
+    pub until: f64,
+}
 
-/// Waits shorter than this are not worth a line on screen.
+impl WaitReason {
+    /// The word the wire and the screen know the reason by.
+    pub fn id(self) -> &'static str {
+        match self {
+            WaitReason::RateLimited => "slow_down",
+            WaitReason::Trouble => "trouble",
+            WaitReason::NoAnswer => "no_answer",
+        }
+    }
+}
+
+/// Told when a service makes the run wait: the service's name and the wait
+/// (`Some`), or `None` once the wait is over or the run ended it.
+pub type WaitNotice = Arc<dyn Fn(&str, Option<Wait>) + Send + Sync>;
+
+/// Waits shorter than this are not worth saying.
 pub const SAY_WAIT_FROM: f64 = 10.0;
-
-/// The line shown while a service holds the run back. Plain words, and never
-/// anything that came from the request: no key can end up in it.
-fn wait_message(service: &str, reason: WaitReason, seconds: f64) -> String {
-    let why = match reason {
-        WaitReason::RateLimited => "it asked Conrod to slow down",
-        WaitReason::Trouble => "it is having trouble answering",
-        WaitReason::NoAnswer => "it did not answer",
-    };
-    format!(
-        "Waiting for {service}: {why}. Trying again in {}.",
-        wait_words(seconds)
-    )
-}
-
-fn wait_words(seconds: f64) -> String {
-    let seconds = seconds.ceil().max(1.0) as u64;
-    if seconds < 60 {
-        return format!("{seconds} seconds");
-    }
-    let minutes = seconds.div_ceil(60);
-    match (minutes / 60, minutes % 60) {
-        (0, minutes) => format!("{minutes} min"),
-        (1, 0) => "1 hour".to_string(),
-        (hours, 0) => format!("{hours} hours"),
-        (1, minutes) => format!("1 hour {minutes} min"),
-        (hours, minutes) => format!("{hours} hours {minutes} min"),
-    }
-}
 
 struct Hold {
     not_before: f64,
@@ -358,7 +348,11 @@ impl RateGate {
             seconds >= SAY_WAIT_FROM && new
         };
         if say {
-            self.say(|service| Some(wait_message(service, reason, seconds)));
+            let until = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0.0, |since| since.as_secs_f64())
+                + seconds;
+            self.say(Some(Wait { reason, until }));
         }
     }
 
@@ -378,24 +372,26 @@ impl RateGate {
                     due
                 };
                 if over {
-                    self.say(|_| None);
+                    self.say(None);
                 }
                 Ok(())
             }
             Err(stopped) => {
-                // Nobody is waiting any more: forget the line without saying
-                // that work carries on.
-                lock(&self.hold).said_until = None;
+                // Nobody is waiting any more: the run stops saying it does.
+                let said = lock(&self.hold).said_until.take().is_some();
+                if said {
+                    self.say(None);
+                }
                 Err(stopped)
             }
         }
     }
 
-    fn say(&self, line: impl FnOnce(&str) -> Option<String>) {
+    fn say(&self, wait: Option<Wait>) {
         let Some((service, notice)) = lock(&self.notice).clone() else {
             return;
         };
-        notice(&service, line(&service).as_deref());
+        notice(&service, wait);
     }
 }
 
@@ -4088,27 +4084,13 @@ mod tests {
     }
 
     #[test]
-    fn a_wait_is_told_in_plain_words_with_its_length() {
-        let said = |seconds| wait_message("OpenRouter", WaitReason::RateLimited, seconds);
-        assert_eq!(
-            said(120.0),
-            "Waiting for OpenRouter: it asked Conrod to slow down. Trying again in 2 min."
-        );
-        let tail = |seconds| wait_words(seconds);
-        assert_eq!(tail(12.0), "12 seconds");
-        assert_eq!(tail(61.0), "2 min");
-        assert_eq!(tail(3600.0), "1 hour");
-        assert_eq!(tail(5400.0), "1 hour 30 min");
-        assert_eq!(tail(7200.0), "2 hours");
-        assert!(wait_message("X", WaitReason::Trouble, 30.0).contains("having trouble"));
-        assert!(wait_message("X", WaitReason::NoAnswer, 30.0).contains("did not answer"));
-        for text in [
-            said(1.0),
-            wait_message("X", WaitReason::Trouble, 1.0),
-            wait_message("X", WaitReason::NoAnswer, 1.0),
-        ] {
-            assert!(!text.contains('\u{2014}') && !text.contains('\u{2013}'));
-        }
+    fn a_wait_has_a_word_for_each_reason() {
+        let words = [
+            WaitReason::RateLimited.id(),
+            WaitReason::Trouble.id(),
+            WaitReason::NoAnswer.id(),
+        ];
+        assert_eq!(words, ["slow_down", "trouble", "no_answer"]);
     }
 
     #[test]
