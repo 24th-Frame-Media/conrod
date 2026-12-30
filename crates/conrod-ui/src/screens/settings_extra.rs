@@ -1421,6 +1421,23 @@ mod tests {
     }
 
     #[test]
+    fn accessible_switch_follows_the_setting_after_a_press() {
+        use i_slint_backend_testing::{AccessibleRole, ElementHandle};
+        let app = page("advanced", "accessible-switch");
+        let state = app.global::<AdvancedState>();
+        let switch =
+            ElementHandle::find_by_accessible_label(&app, "Run the steps at the same time")
+                .find(|element| element.accessible_role() == Some(AccessibleRole::Switch))
+                .expect("the parallel switch");
+        assert_eq!(switch.accessible_checked(), Some(false));
+        switch.invoke_accessible_default_action();
+        assert!(state.get_parallel());
+        assert_eq!(switch.accessible_checked(), Some(true));
+        state.set_parallel(false);
+        assert_eq!(switch.accessible_checked(), Some(false));
+    }
+
+    #[test]
     fn at_the_same_time_there_is_no_order_to_choose() {
         let app = page("advanced", "same-time");
         assert!(at_control(&app, "Move Vision earlier").is_some());

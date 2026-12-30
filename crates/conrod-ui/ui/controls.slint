@@ -506,7 +506,9 @@ export component Switch inherits Rectangle {
     accessible-action-default => {
         if (root.enabled) {
             root.take-keys();
-            root.checked = !root.checked;
+            if (!root.follows) {
+                root.checked = !root.checked;
+            }
             root.toggled();
         }
     };
