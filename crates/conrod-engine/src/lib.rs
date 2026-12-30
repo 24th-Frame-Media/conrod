@@ -635,12 +635,17 @@ pub fn bare_frame(grey: &Gray, strictness: &str, af_subject: Option<f64>) -> Bar
 #[doc(hidden)]
 #[derive(Debug, Clone, Copy)]
 pub struct SubjectBlur {
-    /// The whole detector box.
+    /// The whole detector box (20th-percentile worst direction).
     pub whole: f64,
+    /// The whole detector box median (50th-percentile worst direction).
+    pub whole_p50: f64,
     /// The box's centre 60% (20%..80% on each axis); NaN when too small to
     /// measure.
     pub centre: f64,
-    /// The worse of the two, which is what a subject's score is derived from.
+    /// Edge contrast (`EdgeBlur::contrast`) of the box's centre 60%; NaN when
+    /// unmeasured.
+    pub centre_contrast: f64,
+    /// The worse of `whole` and `centre`.
     pub worst: f64,
     /// How strong the whole box's strongest edges are
     /// (`EdgeBlur::contrast`, 0..255 luma units); NaN when unmeasured.
@@ -690,7 +695,12 @@ pub fn subject_blur(grey: &Gray, bbox: [f64; 4], long_edge: usize) -> SubjectBlu
     } else {
         edges.sigma_worst_at_reference(long_edge)
     };
-    let edges = conrod_vision::edgeblur::measure(
+    let whole_p50 = if edges.flat() {
+        f64::NAN
+    } else {
+        edges.sigma_worst_p50_at_reference(long_edge)
+    };
+    let centre_edges = conrod_vision::edgeblur::measure(
         grey,
         Some([
             between(x0, x1, 0.2),
@@ -699,10 +709,11 @@ pub fn subject_blur(grey: &Gray, bbox: [f64; 4], long_edge: usize) -> SubjectBlu
             between(y0, y1, 0.8),
         ]),
     );
-    let centre = if edges.flat() {
+    let centre_contrast = centre_edges.contrast;
+    let centre = if centre_edges.flat() {
         f64::NAN
     } else {
-        edges.sigma_worst_at_reference(long_edge)
+        centre_edges.sigma_worst_at_reference(long_edge)
     };
     // `f64::max` ignores a NaN, so the centre keeps the whole-box value when it
     // could not be measured, and an unmeasured whole box leaves the centre.
@@ -713,7 +724,9 @@ pub fn subject_blur(grey: &Gray, bbox: [f64; 4], long_edge: usize) -> SubjectBlu
     };
     SubjectBlur {
         whole,
+        whole_p50,
         centre,
+        centre_contrast,
         worst,
         contrast,
     }
@@ -759,11 +772,30 @@ pub(crate) fn rate_detected(
     let mut measured = focus.measured;
     let tile = focus.score;
     let blur = subject_blur(grey, bbox, grey.width.max(grey.height));
-    // The centre is consulted only when the tiles already suspect softness: a
-    // texture-poor but sharp body reads soft at the centre (its edge floor is
-    // region-relative), and asking it unasked demoted a crisp frame from 1.000
-    // to 0.797.
-    let worst = if tile < 0.80 { blur.worst } else { blur.whole };
+    // Consult the centre 60% when the tiles already suspect softness, OR when
+    // the centre has strong real contrast (not a texture-poor panel) and is
+    // markedly softer than the whole box (a sharp banner or fence in the bbox
+    // margin vouching for a blurred car body).
+    let centre_much_softer = blur.centre.is_finite()
+        && blur.whole.is_finite()
+        && blur.centre_contrast >= SMEARED_CONTRAST
+        && blur.centre >= 2.0
+        && blur.centre >= blur.whole * 1.6;
+    let mut worst = if tile < 0.80 || centre_much_softer {
+        blur.worst
+    } else {
+        blur.whole
+    };
+    // Guard against heavily blurred subjects whose 20th percentile was fooled
+    // by a sliver of sharp noise or highlight ridges while the median edge
+    // width across the box is severely wide.
+    if worst.is_finite()
+        && blur.whole_p50.is_finite()
+        && blur.whole_p50 >= 3.2
+        && blur.whole_p50 >= worst * 2.2
+    {
+        worst = worst.max(blur.whole_p50 * 0.65);
+    }
     let detection =
         sharpness::rating_from_blur(worst, sharpness::BlurStrictness::parse(strictness));
     // The camera's focus area, when it sits on this subject and is big enough
@@ -778,11 +810,86 @@ pub(crate) fn rate_detected(
         // census. It only decides whether the centre was consulted.
         focus.score = score;
         measured = true;
+    } else if measured
+        && blur.contrast.is_finite()
+        && blur.contrast < conrod_vision::edgeblur::MIN_CONTRAST
+    {
+        // A subject whose native gradients collapsed below MIN_CONTRAST is
+        // severely obliterated blur; do not let an inflated 1024 px tile score
+        // stand in for it.
+        focus.score = focus.score.min(flaw::BLURRED_CAP);
     }
     if measured && smeared(&blur) {
         focus.score = focus.score.min(flaw::BLURRED_CAP);
     }
     measured
+}
+
+/// Cap for a blurred subject sitting behind a sharp foreground rail/fence:
+/// strictly below [`sharpness::BLURRED_BELOW`] so it never lands at 3 stars.
+const BLURRED_BEHIND_RAIL_CAP: f64 = 0.60;
+
+/// Apply native directional motion-blur capping, background pan detection,
+/// native pan sharp-end selection, and foreground obstruction capping to a
+/// measured subject. Shared verbatim by `rate_detection` (scan) and
+/// `rescore::measure_frame` (rescore) so the two cannot disagree.
+pub(crate) fn finalize_detected_focus(
+    focus: &mut sharpness::Sharpness,
+    grey: &Gray,
+    bbox: [f64; 4],
+    region: &str,
+    pan_ok: bool,
+    settings: &Settings,
+    strictness: &str,
+) -> Option<conrod_vision::streaks::Pan> {
+    let long_edge = grey.width.max(grey.height);
+    // One measurement answers both the pan flag and the streak axis (which
+    // also guides directional motion-blur checking, pan sharp-end detection,
+    // and framing lead room).
+    let pan = conrod_vision::streaks::background_pan(grey, bbox);
+    let pan_axis = pan.filter(|p| p.consistency >= 0.5).map(|p| p.axis_deg);
+
+    // Native directional structure-function check on vehicles: catches heavy
+    // blur and directional motion smear (including busy/dotted liveries) that
+    // fool edgeblur's 20th-percentile local NMS ridges. Evaluated BEFORE the
+    // pan flag so a horribly blurred missed pan is never excused as a pan.
+    if region != "person" && !focus.learned {
+        let motion = conrod_vision::motion::measure(grey, bbox, long_edge, pan_axis);
+        if let Some(cap) =
+            conrod_vision::motion::blur_cap(&motion, sharpness::BlurStrictness::parse(strictness))
+        {
+            focus.score = focus.score.min(cap);
+        }
+    }
+
+    let subject_not_blurred =
+        sharpness::verdict_for(focus.score, settings.sharp_at, settings.blurred_below) != "blurred";
+    focus.panning = pan_ok
+        && subject_not_blurred
+        && pan.is_some_and(|p| p.coherence >= conrod_vision::streaks::PAN_COHERENCE);
+
+    // On a held pan, replace the 1024 px isotropic tile-band guess with native
+    // directional blur along the pan axis across the vertically-trimmed body.
+    if focus.panning {
+        focus.sharp_end = conrod_vision::motion::pan_sharp_end(grey, bbox, long_edge, pan_axis);
+    }
+
+    // A foreground edge crossed over the body -- a fence, armco, pole or
+    // marshal in front -- is not the car. A sharp car behind a defocused pole
+    // stays at the 3-star obstruction cap, while a blurred car behind a sharp
+    // rail drops below BLURRED_BELOW instead of getting 3 stars.
+    if region != "person" && !focus.panning {
+        match sharpness::obstruction_kind(grey, Some(bbox)) {
+            Some(Some(sharpness::Obstruction::BlurredForeground)) => {
+                focus.score = focus.score.min(flaw::OBSTRUCTION_CAP);
+            }
+            Some(Some(sharpness::Obstruction::SharpForeground)) => {
+                focus.score = focus.score.min(BLURRED_BEHIND_RAIL_CAP);
+            }
+            _ => {}
+        }
+    }
+    pan
 }
 
 /// The rodeo / equestrian rider-on-animal union box, rated on its whole-box
@@ -1006,41 +1113,15 @@ pub(crate) fn rate_detection(det: &detect::Detection, c: &DetectCtx) -> Option<S
     // that runs off the frame edge keeps its focus rating. How much of it
     // the edge took rides `cut_sides` and the framing score, which rank
     // frames of a burst without pulling one below the keeper bar.
-    // A held pan is a *sharp subject over a streaked background*, not a
-    // blurred subject: the camera moved with the subject, so the subject
-    // stays sharp while everything else is one set of parallel streaks.
-    // `conrod_vision::streaks` measures that on the ring around the box
-    // (pan p10 0.826, static p90 0.787 on hand-labelled frames), and the
-    // preset still says whether pans are expected for this shoot.
-    //
-    // "Sharp subject" is the album's own not-blurred verdict: a held pan
-    // routinely scores 0.65-0.82 on the subject's blur alone (the wheels
-    // and the far side still move), so requiring `sharp_at` would refuse
-    // 8 of 48 labelled pans before the background is even looked at.
-    // What the flag must never do is excuse a subject that is a blur miss,
-    // and that is `blurred_below`.
-    let subject_not_blurred =
-        sharpness::verdict_for(focus.score, settings.sharp_at, settings.blurred_below) != "blurred";
-    // One measurement answers both questions: the coherence the pan flag
-    // reads, and the axis (the line the background is smeared along) that
-    // lead room is measured on. A panning frame is the one place the frame
-    // itself says where the subject is going, so framing gets that line
-    // instead of `None` for it (an axis, not an arrow: see `pan_motion`).
-    let pan = conrod_vision::streaks::background_pan(grey, det.bbox);
-    focus.panning = c.preset.pan_compatible()
-        && subject_not_blurred
-        && pan.is_some_and(|p| p.coherence >= conrod_vision::streaks::PAN_COHERENCE);
-    // A foreground edge crossed over the body -- a fence, armco, pole or
-    // marshal in front -- is not the car, whether the foreground is sharp or
-    // defocused. The pan flag is the legitimate exception: there the subject
-    // is sharp and the background is the smear. Rectangular person boxes
-    // naturally include bokeh corners and handheld gear, so skip them.
-    if kind != "person"
-        && !focus.panning
-        && sharpness::obstructed(grey, Some(det.bbox)) == Some(true)
-    {
-        focus.score = focus.score.min(flaw::OBSTRUCTION_CAP);
-    }
+    let pan = finalize_detected_focus(
+        &mut focus,
+        grey,
+        det.bbox,
+        kind,
+        c.preset.pan_compatible(),
+        settings,
+        strictness,
+    );
     let rating = focus.score;
     let motion = pan_motion(focus.panning, pan);
     let placed = vis_framing::framing([fw as f64, fh as f64], det.bbox, &others, motion, c.tilt);
@@ -2602,6 +2683,170 @@ mod tests {
             sharpness::stars_for(score) >= 4,
             "a sharp subject over a blurred background stays above four stars: sigma {:.3} -> {score:.3}",
             blur.worst
+        );
+    }
+
+    #[test]
+    fn rate_detected_checks_blurred_centre_even_when_tile_score_is_high() {
+        let frame = subject_frame(0, 3);
+        let mut focus = sharpness::Sharpness {
+            measured: true,
+            score: 0.95,
+            ..Default::default()
+        };
+        assert!(rate_detected(&mut focus, &frame, CAR_BOX, None, "strict"));
+        assert!(
+            focus.score < sharpness::KEEPER_MIN_RATING,
+            "sharp margins with high tile score must not rescue a blurred body: {:.3}",
+            focus.score
+        );
+    }
+
+    #[test]
+    fn rate_detected_caps_obliterated_flat_blur_instead_of_keeping_tile_score() {
+        // Near-flat washed-out subject (contrast < MIN_CONTRAST) with an
+        // artificially high 1024 px tile score must be capped at BLURRED_CAP,
+        // not left at 4 stars.
+        let (w, h) = (1000, 700);
+        let mut data = vec![128u8; w * h];
+        for y in 0..h {
+            for x in 0..w {
+                data[y * w + x] = 128 + ((x / 64 + y / 64) % 2) as u8 * 2;
+            }
+        }
+        let frame = Gray::new(w, h, data);
+        let mut focus = sharpness::Sharpness {
+            measured: true,
+            score: 0.86,
+            ..Default::default()
+        };
+        assert!(rate_detected(
+            &mut focus,
+            &frame,
+            [100.0, 100.0, 900.0, 600.0],
+            None,
+            "moderate"
+        ));
+        assert!(
+            focus.score <= flaw::BLURRED_CAP,
+            "obliterated flat subject must not keep its tile score: {:.3}",
+            focus.score
+        );
+    }
+
+    #[test]
+    fn finalize_detected_focus_culls_heavy_motion_smear_and_reads_pan_sharp_end() {
+        // Build a synthetic pan: horizontally streaked background outside the
+        // car box, and a car box with either (a) heavy horizontal motion smear
+        // all over or (b) sharp left end + smeared right end.
+        let (w, h) = (1800, 1200);
+        let base = subject_frame(0, 0);
+        let crop_base = |x: usize, y: usize| -> u8 {
+            let sx = x % base.width;
+            let sy = y % base.height;
+            base.data[sy * base.width + sx]
+        };
+        let bbox = [450.0, 420.0, 1350.0, 780.0];
+        let (x0, y0, x1, y1) = (450usize, 420usize, 1350usize, 780usize);
+
+        // Background: strong horizontal streaks (sinusoidal y-stripes -> coherence ~1.0, axis 0 deg).
+        let mut bg = vec![0u8; w * h];
+        for y in 0..h {
+            let v = (128.0 + 70.0 * (y as f64 * 0.45).sin()) as u8;
+            for x in 0..w {
+                bg[y * w + x] = v;
+            }
+        }
+
+        // Sharp car texture inside bbox.
+        let mut car = vec![0u8; w * h];
+        for y in y0..y1 {
+            for x in x0..x1 {
+                car[y * w + x] = crop_base(x + 900, y + 400);
+            }
+        }
+        // Horizontally smeared version of the car (17 px horizontal box blur).
+        let mut smeared_car = car.clone();
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let mut acc = 0u32;
+                for d in -8isize..=8 {
+                    let sx = (x as isize + d).clamp(x0 as isize, (x1 - 1) as isize) as usize;
+                    acc += u32::from(car[y * w + sx]);
+                }
+                smeared_car[y * w + x] = (acc / 17) as u8;
+            }
+        }
+
+        // Case 1: completely smeared car on a streaked background must drop
+        // below BLURRED_BELOW and MUST NOT be excused as a 3-star pan.
+        let mut badly_smeared = bg.clone();
+        for y in y0..y1 {
+            for x in x0..x1 {
+                badly_smeared[y * w + x] = smeared_car[y * w + x];
+            }
+        }
+        let grey_bad = Gray::new(w, h, badly_smeared);
+        let cfg = Settings::default();
+        let mut focus_bad = sharpness::Sharpness {
+            measured: true,
+            score: 0.85,
+            sharp_end: "right",
+            ..Default::default()
+        };
+        finalize_detected_focus(
+            &mut focus_bad,
+            &grey_bad,
+            bbox,
+            "vehicle",
+            true,
+            &cfg,
+            "moderate",
+        );
+        assert!(
+            focus_bad.score < cfg.blurred_below,
+            "heavily motion-smeared car must drop below BLURRED_BELOW: {:.3}",
+            focus_bad.score
+        );
+        assert!(
+            !focus_bad.panning,
+            "heavily motion-smeared car must not be flagged as a held pan"
+        );
+
+        // Case 2: sharp left end, smeared right end on a streaked background
+        // must be flagged panning with sharp_end == "left" (overriding wrong
+        // tile-based "right").
+        let mut partial = bg;
+        let split = x0 + (x1 - x0) / 3 + 30;
+        for y in y0..y1 {
+            for x in x0..x1 {
+                partial[y * w + x] = if x < split {
+                    car[y * w + x]
+                } else {
+                    smeared_car[y * w + x]
+                };
+            }
+        }
+        let grey_partial = Gray::new(w, h, partial);
+        let mut focus_partial = sharpness::Sharpness {
+            measured: true,
+            score: 0.88,
+            sharp_end: "right",
+            ..Default::default()
+        };
+        finalize_detected_focus(
+            &mut focus_partial,
+            &grey_partial,
+            bbox,
+            "vehicle",
+            true,
+            &cfg,
+            "moderate",
+        );
+        assert!(focus_partial.panning, "partial sharp pan must be panning");
+        assert_eq!(
+            focus_partial.sharp_end, "left",
+            "native pan_sharp_end must override wrong tile sharp_end"
         );
     }
 }

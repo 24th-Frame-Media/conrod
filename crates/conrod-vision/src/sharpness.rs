@@ -667,28 +667,25 @@ pub fn focal_score(image: &Gray) -> Option<f64> {
     Some(normalise(scores[scores.len() - FOCAL_MIN_TILES]))
 }
 
-/// Is a foreground edge crossed over the subject inside `bbox`?
+/// What kind of foreground obstruction crossed a subject box.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Obstruction {
+    /// Sharp subject with a narrow defocused foreground element (pole, rail,
+    /// wire, marshal) crossing its interior.
+    BlurredForeground,
+    /// Blurred subject with a sharp foreground rail or fence crossing it: the
+    /// subject itself is out of focus and must not land on the 3-star keeper
+    /// floor.
+    SharpForeground,
+}
+
+/// Is a foreground edge crossed over the subject inside `bbox`, and if so, is
+/// the subject itself sharp or blurred?
 ///
-/// The subject score takes a high percentile of its tiles, so one crisp fence
-/// rail, armco end or marshal in front can make a sharply blurred car read
-/// sharp. The same is true the other way round: a sharp car behind a defocused
-/// fence, pole or marshal still reads sharp, and the obstruction is invisible
-/// to every focus score. This looks for a *line-like minority* of the box whose
-/// focus differs from the subject's: a sharp minority over a blurred majority
-/// (a crisp rail in front of a soft car) or a blurred minority over a sharp
-/// majority (a soft rail in front of a crisp car).
-///
-/// Both facts are needed: a wholly sharp car has no blurred minority, a wholly
-/// blurred one has no sharp support, and a compact patch (a badge, a headlamp,
-/// a wheel thrown out of focus) does not spread far enough along the box to be
-/// a foreground edge. `None` when the box is too small or too featureless to
-/// judge, `Some(false)` when it is judged and no obstruction is found.
-///
-/// The caller passes the region the frame is actually judged on (the camera's
-/// focus area when it is the subject, else the largest detected subject), in
-/// `image` pixels, so a sharp background outside that region can never raise
-/// this flag.
-pub fn obstructed(image: &Gray, bbox: Option<[f64; 4]>) -> Option<bool> {
+/// Returns `None` when the box is too small or too featureless to judge,
+/// `Some(None)` when judged unobstructed, and `Some(Some(kind))` when an
+/// obstruction is found.
+pub fn obstruction_kind(image: &Gray, bbox: Option<[f64; 4]>) -> Option<Option<Obstruction>> {
     let longest = image.width.max(image.height);
     let scale = if longest > 0 {
         (WORKING_EDGE as f64 / longest as f64).min(1.0)
@@ -731,7 +728,7 @@ pub fn obstructed(image: &Gray, bbox: Option<[f64; 4]>) -> Option<bool> {
     // class. Both must be real, so an ordinary sharp or soft subject never
     // qualifies.
     let subject_is_sharp = sharp.len() >= blurred.len();
-    let (minority, majority) = if subject_is_sharp {
+    let (minority, majority): (&[(usize, usize)], usize) = if subject_is_sharp {
         (&blurred, sharp.len())
     } else {
         (&sharp, blurred.len())
@@ -740,7 +737,7 @@ pub fn obstructed(image: &Gray, bbox: Option<[f64; 4]>) -> Option<bool> {
         || minority.len() * 2 >= tiles.len()
         || (majority as f64) < OBSTRUCTION_BLURRED_SHARE * tiles.len() as f64
     {
-        return Some(false);
+        return Some(None);
     }
     // A foreground rail, wire or pole crosses the box; a sharp badge or a
     // corner cluster does not. Spread is measured on the finer grid, 0..1.
@@ -762,10 +759,50 @@ pub fn obstructed(image: &Gray, bbox: Option<[f64; 4]>) -> Option<bool> {
     let spread_col = (var_col / n).sqrt();
     let spread = spread_row.max(spread_col);
     // Over a sharp subject the foreground is the blurred part, so it must be
-    // narrow as well: depth of field legitimately softens a whole end of a car,
-    // while a pole or rail in front is a line across it.
+    // narrow as well AND cross the box interior rather than hugging the outer
+    // border (the top/bottom edges of a rectangular vehicle box naturally
+    // catch blurred grass, walls, or tarmac around a sloping hood/trunk).
     let narrow = spread_row.min(spread_col) <= OBSTRUCTION_NARROW;
-    Some(spread >= OBSTRUCTION_SPREAD && (!subject_is_sharp || narrow))
+    let narrow_mean = if spread_row <= spread_col {
+        mean_row
+    } else {
+        mean_col
+    };
+    let interior_line = (0.12..=0.88).contains(&narrow_mean);
+    if spread >= OBSTRUCTION_SPREAD && (!subject_is_sharp || (narrow && interior_line)) {
+        Some(Some(if subject_is_sharp {
+            Obstruction::BlurredForeground
+        } else {
+            Obstruction::SharpForeground
+        }))
+    } else {
+        Some(None)
+    }
+}
+
+/// Is a foreground edge crossed over the subject inside `bbox`?
+///
+/// The subject score takes a high percentile of its tiles, so one crisp fence
+/// rail, armco end or marshal in front can make a sharply blurred car read
+/// sharp. The same is true the other way round: a sharp car behind a defocused
+/// fence, pole or marshal still reads sharp, and the obstruction is invisible
+/// to every focus score. This looks for a *line-like minority* of the box whose
+/// focus differs from the subject's: a sharp minority over a blurred majority
+/// (a crisp rail in front of a soft car) or a blurred minority over a sharp
+/// majority (a soft rail in front of a crisp car).
+///
+/// Both facts are needed: a wholly sharp car has no blurred minority, a wholly
+/// blurred one has no sharp support, and a compact patch (a badge, a headlamp,
+/// a wheel thrown out of focus) does not spread far enough along the box to be
+/// a foreground edge. `None` when the box is too small or too featureless to
+/// judge, `Some(false)` when it is judged and no obstruction is found.
+///
+/// The caller passes the region the frame is actually judged on (the camera's
+/// focus area when it is the subject, else the largest detected subject), in
+/// `image` pixels, so a sharp background outside that region can never raise
+/// this flag.
+pub fn obstructed(image: &Gray, bbox: Option<[f64; 4]>) -> Option<bool> {
+    obstruction_kind(image, bbox).map(|kind| kind.is_some())
 }
 
 /// Focus of the crop outside the vehicle, in tiles the subject's size so the
@@ -1286,6 +1323,61 @@ mod tests {
         assert_eq!(
             obstructed(&shot, Some([0.0, 0.0, edge as f64, edge as f64])),
             Some(false)
+        );
+    }
+
+    #[test]
+    fn a_blurred_border_strip_over_a_sharp_subject_is_not_obstruction() {
+        // Real vehicle boxes routinely include a narrow horizontal strip of
+        // blurred trackside grass or wall along the top edge above the sloping
+        // hood. That outer margin must not demote a sharp car to 3 stars.
+        let edge = 768;
+        let sharp = texture(edge);
+        let soft = blur(&sharp, 4);
+        let border = edge / FOCAL_GRID;
+        let mut data = sharp.data.clone();
+        for y in 0..border {
+            for x in 0..edge {
+                data[y * edge + x] = soft.data[y * edge + x];
+            }
+        }
+        let shot = Gray::new(edge, edge, data);
+        assert_eq!(
+            obstructed(&shot, Some([0.0, 0.0, edge as f64, edge as f64])),
+            Some(false),
+            "top-border blurred background over a sharp car must not trigger obstruction"
+        );
+    }
+
+    #[test]
+    fn obstruction_kind_separates_blurred_car_behind_sharp_rail_from_sharp_car_behind_soft_pole() {
+        let edge = 768;
+        let sharp_rail_over_blur = banded_shot(edge, edge / 6);
+        assert_eq!(
+            obstruction_kind(
+                &sharp_rail_over_blur,
+                Some([0.0, 0.0, edge as f64, edge as f64])
+            ),
+            Some(Some(Obstruction::SharpForeground))
+        );
+
+        let sharp = texture(edge);
+        let soft = blur(&sharp, 3);
+        let band = edge / 6;
+        let mut data = sharp.data.clone();
+        let y0 = (edge - band) / 2;
+        for y in y0..y0 + band {
+            for x in 0..edge {
+                data[y * edge + x] = soft.data[y * edge + x];
+            }
+        }
+        let soft_pole_over_sharp = Gray::new(edge, edge, data);
+        assert_eq!(
+            obstruction_kind(
+                &soft_pole_over_sharp,
+                Some([0.0, 0.0, edge as f64, edge as f64])
+            ),
+            Some(Some(Obstruction::BlurredForeground))
         );
     }
 

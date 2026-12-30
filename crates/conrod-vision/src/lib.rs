@@ -11,6 +11,7 @@ pub mod framing;
 pub mod imageops;
 pub mod level;
 pub mod look;
+pub mod motion;
 pub mod ocr;
 pub mod plates;
 pub mod quality;
