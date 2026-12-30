@@ -2,7 +2,7 @@
   "_help": "Hand-written release-note wording. 'commits' is keyed by a commit hash (7+ characters): a string is the note (in the section its commit type implies), 'skip' leaves the commit out, { section, text } picks the section (Before you update, New, Improved, Fixed, Known limits), and an array gives several notes. Several commits may share one sentence; repeats collapse. 'versions' is keyed by version (or 'Unreleased'): 'highlights' is the one-line summary, 'add' is extra notes for work that has no commit of its own, 'date' overrides the tag date, 'handwritten' leaves every commit out so only 'add' is told. Write for a photographer: say what changed in their workflow, not how.",
   "versions": {
     "2.0.0-beta.4": {
-      "highlights": "A round of fixes for testers: Identify everything now reads rejected cars, and the Windows zip includes the Lightroom plug-in.",
+      "highlights": "RAW files from more camera brands, better at spotting motion blur, and a round of fixes for testers.",
       "handwritten": true,
       "add": [
         {
@@ -12,6 +12,18 @@
         {
           "section": "Before you update",
           "text": "On Windows, beta 2 cannot update itself. Close Conrod, then download the beta 4 setup file and double-click it. Your library, settings and entry list stay as they are. Updating from beta 3 inside Conrod is new and has not been tried with a published version yet. If it does not work, use the setup file."
+        },
+        {
+          "section": "Before you update",
+          "text": "Albums you already scanned keep their stars. To rate one with the new blur check, open it in Review, click the status button in the bar and choose Scan again. Your own stars, picks and edits stay."
+        },
+        {
+          "section": "New",
+          "text": "Conrod opens RAW files from Nikon (NEF), Sony (ARW), Fujifilm (RAF), Olympus and OM System (ORF), Panasonic (RW2), Leica (RWL), Pentax (PEF) and Samsung (SRW). Stars and keywords for them always go into an .xmp file beside the photo. The RAW file itself is never changed."
+        },
+        {
+          "section": "Improved",
+          "text": "Culling spots cars smeared by sideways motion better, also when the livery is busy."
         },
         {
           "section": "Improved",
@@ -51,11 +63,15 @@
         },
         {
           "section": "Known limits",
-          "text": "Culling is unchanged from beta 2. It can still reject a good large close-up, and sideways motion blur can still get 3 stars or more. Look through the rejects before deleting anything."
+          "text": "Culling still makes mistakes. It can reject a good photo, and a blurred one can still get 3 stars or more. Look through the rejects before deleting anything."
         },
         {
           "section": "Known limits",
-          "text": "Still not in beta 4 are Lightroom edits both ways with Greycard and darktable, separate car fields in Lightroom (the names come as keywords), more camera brands, and the live helper."
+          "text": "The new camera brands were tried on sample files from 51 cameras, not on a whole shoot, and no Nikon Z was among them. Many Sony, Panasonic and Fujifilm files hold only a small picture for Conrod to judge, so a sharp photo gets one or two stars fewer than from Canon. DNG files are not read."
+        },
+        {
+          "section": "Known limits",
+          "text": "Still not in beta 4 are Lightroom edits both ways with Greycard and darktable, separate car fields in Lightroom (the names come as keywords), and the live helper."
         },
         {
           "section": "Known limits",

@@ -78,4 +78,4 @@ A hand star, pick or reject is yours. Running a step again and regrouping never 
 
 ## Look through the rejects
 
-Culling is unchanged from beta 2. It can still reject a good large close-up, and sideways motion blur can still get 3 stars or more. Look through the rejects before you delete anything. A rejected photo is only marked. Conrod never deletes your photos for you.
+Culling is stricter with sideways motion blur since beta 4, but it still makes mistakes. It can reject a good photo, and a blurred one can still get 3 stars or more. Albums scanned before keep their stars until you press **Scan again** (see [Doing it again](Albums-and-scanning.md#doing-it-again)). Look through the rejects before you delete anything. A rejected photo is only marked. Conrod never deletes your photos for you.

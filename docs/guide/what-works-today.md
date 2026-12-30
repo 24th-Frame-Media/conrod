@@ -31,14 +31,14 @@ Most testing has been on circuit racing. Other motorsport has had less, and car 
 | Dealership stock | Works with a limit | Little tested. Plates, make and model. It does not know one angle from another, and there is no shot list. See [dealership jobs](dealership-jobs.md). |
 | Long scans on Windows | Works with a limit | Scans use fewer workers when memory is low. If Conrod has to close, it says why and writes `conrod.log` in `.conrod`. Two full race days have been scanned on Windows. |
 | Choosing beta or stable updates | Works with a limit | In **Settings > About Conrod**, **Get updates from** offers **Stable releases** and **Beta releases**. Beta versions come sooner and may have faults. Flatpak installs take their updates from Flatpak instead. |
-| Judging large close-ups and sideways motion blur | Works with a limit | Culling is unchanged from beta 2. See the warning below. |
+| Judging large close-ups and sideways motion blur | Works with a limit | Better in beta 4. See the warning below. |
 | Lightroom edits both ways with Greycard and darktable | Not yet | Lightroom and Greycard presets are applied by their own program. There is no path that edits in one program and applies in another for you. |
 | Car details in Lightroom | Works with a limit | Make, model, colour, race number, team and driver arrive as keywords. There are no separate fields for them in Lightroom yet. |
 | The live helper while you shoot | Not yet | Not in the 2.0 beta ([issue 14](https://github.com/24th-Frame-Media/conrod/issues/14)). |
 | Mac app | Not yet | Windows and Linux only today. Mac support is coming soon. |
 | Tablet and phone | Not yet | Not tested. There is no tablet or phone app in the beta. |
 
-> **Look through the rejects before you delete anything.** Culling is unchanged from beta 2. It can still reject a good large close-up, and sideways motion blur can still get 3 stars or more. A rejected photo is only marked. Nothing is deleted for you.
+> **Look through the rejects before you delete anything.** Culling is stricter with sideways motion blur since beta 4, but it still makes mistakes. It can reject a good photo, and a blurred one can still get 3 stars or more. A rejected photo is only marked. Nothing is deleted for you.
 
 > **Windows, from beta 2.** Beta 2 cannot update itself. Install beta 4 once by hand (see [Getting started](../wiki/Getting-started.md)). Your library, settings and entry list stay.
 

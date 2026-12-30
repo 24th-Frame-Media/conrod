@@ -2,18 +2,26 @@
   {
     "version": "2.0.0-beta.4",
     "date": "2026-12-30",
-    "highlights": "A round of fixes for testers: Identify everything now reads rejected cars, and the Windows zip includes the Lightroom plug-in.",
+    "highlights": "RAW files from more camera brands, better at spotting motion blur, and a round of fixes for testers.",
     "sections": [
       {
         "title": "Before you update",
         "items": [
           "This is a test version. If something goes wrong, open an issue at github.com/24th-Frame-Media/conrod/issues and say what you pressed and what you saw. A screenshot helps.",
-          "On Windows, beta 2 cannot update itself. Close Conrod, then download the beta 4 setup file and double-click it. Your library, settings and entry list stay as they are. Updating from beta 3 inside Conrod is new and has not been tried with a published version yet. If it does not work, use the setup file."
+          "On Windows, beta 2 cannot update itself. Close Conrod, then download the beta 4 setup file and double-click it. Your library, settings and entry list stay as they are. Updating from beta 3 inside Conrod is new and has not been tried with a published version yet. If it does not work, use the setup file.",
+          "Albums you already scanned keep their stars. To rate one with the new blur check, open it in Review, click the status button in the bar and choose Scan again. Your own stars, picks and edits stay."
+        ]
+      },
+      {
+        "title": "New",
+        "items": [
+          "Conrod opens RAW files from Nikon (NEF), Sony (ARW), Fujifilm (RAF), Olympus and OM System (ORF), Panasonic (RW2), Leica (RWL), Pentax (PEF) and Samsung (SRW). Stars and keywords for them always go into an .xmp file beside the photo. The RAW file itself is never changed."
         ]
       },
       {
         "title": "Improved",
         "items": [
+          "Culling spots cars smeared by sideways motion better, also when the livery is busy.",
           "After identifying, the Scan page says how many cars were not read.",
           "While Conrod looks for moments, the progress counts checks, not photos. It checks every photo and then every burst, so the number is higher than the number of photos."
         ]
@@ -33,8 +41,9 @@
       {
         "title": "Known limits",
         "items": [
-          "Culling is unchanged from beta 2. It can still reject a good large close-up, and sideways motion blur can still get 3 stars or more. Look through the rejects before deleting anything.",
-          "Still not in beta 4 are Lightroom edits both ways with Greycard and darktable, separate car fields in Lightroom (the names come as keywords), more camera brands, and the live helper.",
+          "Culling still makes mistakes. It can reject a good photo, and a blurred one can still get 3 stars or more. Look through the rejects before deleting anything.",
+          "The new camera brands were tried on sample files from 51 cameras, not on a whole shoot, and no Nikon Z was among them. Many Sony, Panasonic and Fujifilm files hold only a small picture for Conrod to judge, so a sharp photo gets one or two stars fewer than from Canon. DNG files are not read.",
+          "Still not in beta 4 are Lightroom edits both ways with Greycard and darktable, separate car fields in Lightroom (the names come as keywords), and the live helper.",
           "Tablet and phone have not been tested yet."
         ]
       }
