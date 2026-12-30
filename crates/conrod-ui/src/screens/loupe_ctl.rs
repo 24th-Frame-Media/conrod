@@ -2460,6 +2460,40 @@ mod tests {
     }
 
     #[test]
+    fn accessible_loupe_buttons_invoke_their_actions() {
+        use i_slint_backend_testing::{AccessibleRole, ElementHandle};
+        use std::cell::Cell;
+        use std::rc::Rc;
+        let app = page();
+        let state = app.global::<LoupeState>();
+        state.set_closable(true);
+        let press = |label| {
+            ElementHandle::find_by_accessible_label(&app, label)
+                .find(|element| element.accessible_role() == Some(AccessibleRole::Button))
+                .unwrap_or_else(|| panic!("missing {label}"))
+                .invoke_accessible_default_action();
+        };
+        let actions = Rc::new(Cell::new(""));
+        let seen = actions.clone();
+        state.on_close(move || seen.set("Grid"));
+        let seen = actions.clone();
+        state.on_toggle_boxes(move || seen.set("Boxes"));
+        let seen = actions.clone();
+        state.on_zoom_step(move |step| seen.set(if step == 1 { "Zoom in" } else { "Zoom out" }));
+        let seen = actions.clone();
+        state.on_strip_collapse(move || seen.set("Strip"));
+        for label in ["Grid", "Boxes", "Zoom in", "Zoom out"] {
+            press(label);
+            assert_eq!(actions.replace(""), label);
+        }
+        for label in ["Hide the filmstrip", "Show the filmstrip"] {
+            state.set_strip_hidden(label == "Show the filmstrip");
+            press(label);
+            assert_eq!(actions.replace(""), "Strip", "{label}");
+        }
+    }
+
+    #[test]
     fn every_keycap_centres_its_words_and_each_bar_toggle_centres_its_cap() {
         use i_slint_backend_testing::ElementHandle;
         let app = page();

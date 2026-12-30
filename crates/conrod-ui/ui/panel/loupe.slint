@@ -176,6 +176,7 @@ component BarToggle inherits Rectangle {
         accessible-label: root.text;
         accessible-checked: root.on;
         accessible-description: root.shortcut == "" ? "" : @tr("Shortcut {}", root.shortcut);
+        accessible-action-default => { root.clicked(); }
         clicked => { ChromeKeys.to-wall(); root.clicked(); }
     }
 }
@@ -202,6 +203,7 @@ component ZoomSeg inherits Rectangle {
         mouse-cursor: MouseCursor.pointer;
         accessible-role: button;
         accessible-label: root.label;
+        accessible-action-default => { root.clicked(); }
         clicked => { ChromeKeys.to-wall(); root.clicked(); }
     }
 }
@@ -243,6 +245,7 @@ export component StageClose inherits Rectangle {
         mouse-cursor: MouseCursor.pointer;
         accessible-role: button;
         accessible-label: @tr("Close (Esc)");
+        accessible-action-default => { root.clicked(); }
         clicked => { root.clicked(); }
     }
 }
@@ -790,6 +793,7 @@ export component LoupePage inherits Rectangle {
         height: 24px;
         accessible-role: button;
         accessible-label: @tr("Show the filmstrip");
+        accessible-action-default => { LoupeState.strip-collapse(); }
         Rectangle {
             width: parent.width;
             height: parent.height;

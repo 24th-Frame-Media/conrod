@@ -564,6 +564,7 @@ export component Filmstrip inherits Rectangle {
         background: collapse-ta.has-hover ? Theme.hover : transparent;
         accessible-role: button;
         accessible-label: @tr("Hide the filmstrip");
+        accessible-action-default => { root.collapse(); }
         Icon {
             width: 12px;
             height: 12px;
