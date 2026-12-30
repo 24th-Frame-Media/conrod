@@ -49,7 +49,7 @@ In the 2.0 beta, when a confident number names one entry, that entry fills car, 
 ## Scopes
 
 - **Keepers (suggested)**, the default: the keeper you picked by hand, or the suggested keeper of each burst.
-- **Everything**: every subject, including photos you have not kept.
+- **Everything**: every subject, including photos you have not kept. For now it leaves out cars that Conrod's own cull rejected ([#75](https://github.com/24th-Frame-Media/conrod/issues/75)). Give such a photo stars by hand and identify again to have it read.
 
 Use Everything when you want keywords on frames you did not keep.
 
@@ -59,7 +59,7 @@ After a second import, some subjects may be unread. The status button in Review'
 
 If Conrod closed after a car's race number was read but before the car was named, that car is still unread. **Read the new ones** names it. Cars that beta 2 already skipped are not repaired when you open the album. A full identify run brings them back. Cars you edited by hand stay as you set them and are not read again.
 
-While an album is being read, its Scan page shows the steps that name subjects: **Reading numbers**, **Spotting moments** and **Naming subjects**, with what they find and how long is left. Review's main button reads **Show progress** and leads there.
+While an album is being read, its Scan page shows the steps that name subjects: **Reading numbers**, **Spotting moments** and **Naming subjects**, with what they find and how long is left. If an online service asks Conrod to slow down, the page says which service it waits for and when it tries again. **Stop** ends the wait. Review's main button reads **Show progress** and leads there.
 
 ## Reset
 
