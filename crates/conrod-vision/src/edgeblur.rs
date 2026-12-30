@@ -466,14 +466,14 @@ fn summarize_edges(mut edges: Vec<(f32, u8)>, kf: f64, contrast: f64, noise: f64
     // Per direction bin: the same 20th percentile, for bins with enough edges.
     let need = 40.max((n as f32 * 0.04).round() as usize);
     let mut dirs = [f64::NAN; 4];
-    for bin in 0..4 {
+    for (bin, dir) in dirs.iter_mut().enumerate() {
         let mut v: Vec<f32> = edges
             .iter()
             .filter(|&&(_, b)| b as usize == bin)
             .map(|&(s, _)| s)
             .collect();
         if v.len() >= need {
-            dirs[bin] = f64::from(pick(&mut v, 0.2)) * kf;
+            *dir = f64::from(pick(&mut v, 0.2)) * kf;
         }
     }
     let valid: Vec<(usize, f64)> = dirs
