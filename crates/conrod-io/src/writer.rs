@@ -129,7 +129,8 @@ pub struct Rules {
     pub label: Rule,
     pub caption: Rule,
     pub flag: Rule,
-    /// A RAW file's words go beside it rather than inside.
+    /// A RAW file's words go beside it rather than inside. Off, only a Canon
+    /// RAW is written into: see [`Rules::beside`].
     pub sidecar: bool,
 }
 
@@ -143,9 +144,12 @@ impl Rules {
         }
     }
 
-    /// Whether this photo's words go into an XMP file beside it.
+    /// Whether this photo's words go into an XMP file beside it. A RAW of a
+    /// maker other than Canon always has them there, whatever the settings say:
+    /// writing inside one has not been shown to be safe.
     pub fn beside(&self, image: &Path) -> bool {
-        self.sidecar && !is_jpeg(image)
+        let other_raw = crate::raw::is_raw(image) && !crate::raw::is_canon_raw(image);
+        (self.sidecar || other_raw) && !is_jpeg(image)
     }
 }
 
@@ -1970,6 +1974,30 @@ mod tests {
         );
         assert!(out.is_err());
         assert_eq!(shot.text(), "<x:xmpmeta");
+    }
+
+    /// Embedding is Canon's alone: the settings (or the Export sheet) may ask
+    /// for it, and another maker's RAW still stays as it is.
+    #[test]
+    fn no_raw_but_canons_is_ever_written_into() {
+        let mut shot = Shot::new("other-makers");
+        let inside = Rules {
+            sidecar: false,
+            ..FILL
+        };
+        assert!(
+            !inside.beside(&shot.image),
+            "a Canon RAW takes them when asked"
+        );
+        for ext in ["NEF", "arw", "raf", "orf", "rw2", "rwl", "pef", "srw"] {
+            shot.image = shot.folder.join(format!("{ext}.{ext}"));
+            fs::write(&shot.image, b"raw").unwrap();
+            let out = shot.write(&values(4, "", &["Porsche"], ""), &inside, None);
+            assert_eq!(out.target, sidecar_for(&shot.image));
+            assert_eq!(shot.packet().rating.as_deref(), Some("4"));
+            assert_eq!(fs::read(&shot.image).unwrap(), b"raw", "{ext}");
+            assert_eq!(crate::raw::file_rating(&shot.image), Some(4), "{ext}");
+        }
     }
 
     /// With ExifTool on the PATH: a JPEG carries it all inside.

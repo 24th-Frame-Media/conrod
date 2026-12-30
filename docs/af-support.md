@@ -1,18 +1,15 @@
 # Autofocus areas by camera brand
 
 Conrod uses the camera's autofocus area to choose the main subject when the
-detector misses (`crates/conrod-engine/src/afsubject.rs`). The reader,
-`crates/conrod-io/src/af.rs`, runs `exiftool -n -json -G1` once per 200 frames,
-strips the group from each tag name, and returns the area as fractions of the
-upright frame.
+detector misses (`crates/conrod-engine/src/afsubject.rs`). A scan reads the tags
+itself, from the header it has open anyway: Canon's in
+`crates/conrod-io/src/canon_af.rs`, the others' in
+`crates/conrod-io/src/makers.rs`. `crates/conrod-io/src/af.rs` turns them into
+fractions of the upright frame. The `focus_points` command does the same for an
+album already scanned, and asks `exiftool -n -json -G1` about the frames with
+nothing to read natively.
 
-**What Conrod reads today.** The scanner only opens Canon RAW files (CR3 and
-CR2) and JPEG files (`EXTENSIONS` in `crates/conrod-engine/src/lib.rs`), and the
-focus point pass only reads Canon RAW files. The parsers below for Nikon, Sony,
-Fujifilm, Panasonic and Olympus or OM System are written and unit tested, but
-Conrod does not open NEF, ARW, RAF, RW2 or ORF files yet, so those rows are not
-supported in the app today. They are kept here so the work is ready when those
-file types are read.
+Which file types and cameras were tried is in [raw-support.md](raw-support.md).
 
 Tag names and units were checked against the ExifTool 13.58 tag database
 (`exiftool -listx` and the `Image::ExifTool` Perl tables).
@@ -20,11 +17,12 @@ Tag names and units were checked against the ExifTool 13.58 tag database
 | Brand | Files | Tags read | Supported |
 |---|---|---|---|
 | Canon | CR3, CR2 | `AFPointsInFocus` bitmap, `AFAreaXPositions`/`AFAreaYPositions`/`AFAreaWidths`/`AFAreaHeights`, `AFImageWidth`/`AFImageHeight`, `AFAreaMode`, `ValidAFPoints` | Yes. Read today in the app, one point or the union of an in-focus grid |
-| Nikon | NEF | `AFAreaXPosition`/`AFAreaYPosition`/`AFAreaWidth`/`AFAreaHeight` (Nikon AFInfo2, Z-series and contrast-detect bodies), `AFImageWidth`/`AFImageHeight`; older Canon-style `AFAreaXPositions`/`AFAreaYPositions` arrays as a fallback | Not yet. Parser written and unit tested. Conrod does not read NEF files yet |
-| Sony | ARW | `FocusLocation` (`w h x y`, image pixels), `FocusFrameSize` (`w h flag`) | Not yet. Parser written and unit tested. Conrod does not read ARW files yet |
-| Fujifilm | RAF | `FocusPixel` (`x y`, image pixels) | Not yet. Parser written and unit tested. Conrod does not read RAF files yet |
-| Panasonic | RW2 | `AFPointPosition` (x y as 0..1 of the image) | Not yet. Parser written and unit tested. Conrod does not read RW2 files yet |
-| Olympus / OM System | ORF | `AFPointSelected` (four 0..1 fractions of the image: the target's corners) | Not yet. Parser written and unit tested. Conrod does not read ORF files yet |
+| Sony | ARW | `FocusLocation` (`w h x y`, image pixels), `FocusFrameSize` (`w h flag`), `FocusMode` | Yes, one point. Bodies before about 2016 write none |
+| Fujifilm | RAF | `FocusPixel` (`x y`, image pixels), `FocusMode` | Yes, one point |
+| Panasonic, Leica RWL | RW2, RWL | `AFPointPosition` (x y as 0..1 of the image), `AFAreaMode`, `FocusMode` | Yes, one point, when the photographer chose one area |
+| Olympus / OM System | ORF | `AFPointSelected` (four 0..1 fractions of the image: the target's corners), `FocusMode` | Yes, one point or a target box |
+| Nikon | NEF | `AFAreaXPosition`/`AFAreaYPosition`/`AFAreaWidth`/`AFAreaHeight` (Nikon AFInfo2, Z-series and contrast-detect bodies), `AFImageWidth`/`AFImageHeight`; older Canon-style `AFAreaXPositions`/`AFAreaYPositions` arrays as a fallback | Not in a scan. The parser is written and unit tested, but only the `focus_points` command reaches it, through ExifTool. None of the nine DSLRs tried writes a position, only the number of a focus point |
+| Pentax, Samsung | PEF, SRW | none | No |
 
 ## Geometry, per maker
 
@@ -36,7 +34,9 @@ Tag names and units were checked against the ExifTool 13.58 tag database
   0x4a/0x4c for AFInfo2, 0x2e/0x30 for the Z-series). The fields are unsigned,
   so they are image pixels with a top-left origin, not a signed centre offset.
 - Sony: `FocusLocation` is four `int16u` (`Sony.pm` 0x2027) whose first two are
-  the image size; if no focus location could be stored the body writes the
+  the image size, and those are the canvas: the file's `ImageWidth` is the
+  sensor's with its borders (7168 by 5120 on an A7 IV whose picture is 7008 by
+  4672), which is not even the picture's shape. If no focus location could be stored the body writes the
   centre. `FocusFrameSize` 0x2037 is `width height flag`, flag zero meaning the
   size is unknown.
 - Fujifilm: `FocusPixel` is `int16u[2]` in image pixels (`FujiFilm.pm` 0x1023).
@@ -48,6 +48,18 @@ Tag names and units were checked against the ExifTool 13.58 tag database
   target is written as a degenerate box (all four values equal); Conrod then
   centres its default small square on that point. The packed `AFAreas` boxes are
   not read.
+
+## When a point is not believed
+
+A body that did not autofocus often still writes a point, the middle of the
+frame or the last one used. Taken as the subject, it would park the real car as
+background, so these name no area:
+
+- Focused by hand: `FocusMode` 0 on Sony, 1 on Fujifilm (an X100V writes the
+  middle), 2 on Panasonic, 10 on Olympus (an E-PM1 writes the middle).
+- Panasonic's multi-area modes, where the second number of `AFAreaMode` is not
+  zero (`0 49` is 49-area): the one file seen, a Leica V-LUX (Typ 114), writes
+  the middle of the frame.
 
 ## Notable exclusions
 
@@ -65,22 +77,18 @@ Tag names and units were checked against the ExifTool 13.58 tag database
 
 ## Verification status
 
-The real file checks below ran the parser on sample files directly. They do
-not mean Conrod opens those file types today (see the note at the top).
+Conrod's own reading of each file was held against ExifTool 12.76's of the same
+file, and the box was looked at on the picture
+(`crates/conrod-io/examples/raw_check.rs`).
 
-- Real file: Olympus E-M10 Mark IV ORF (raw.pixls.us, `PA040002.ORF`):
-  `AFPointSelected` = `0.5 0.43125 0.5 0.43125`; the packed `AFAreas` box
-  packs to x 118..137, y 101..119 of 0..255, a centre of (0.500, 0.431), the
-  same point, confirming the fractions and the top-left origin. A single
-  degenerate target is also what that body wrote.
-- Real file: Olympus E-M1 Mark III ORF (`_3160531.ORF`) has `undef` /
-  zero AF tags and correctly yields no area.
-- Real file: Panasonic DMC-LX3 RW2 (ExifTool test image): `AFPointPosition`
-  `0.5 0.5`, read as a point at the frame's centre.
-- Real file: Nikon D70 NEF and Fujifilm S5 Pro RAF (ExifTool test images) are
-  stripped test files with no AF geometry, so Nikon and Fujifilm are verified
-  by unit tests only. Sony has no small free sample in the ExifTool set; also
-  unit-tested only.
+- Sony, 3 cameras (A7 III upright, A7 IV, A6300): off-centre points, each on
+  something with detail to focus on.
+- Olympus and OM System, 8 cameras: three write an off-centre point (OM-1, E-600,
+  E-PL1), on or at the edge of the subject. The others write the middle.
+- Fujifilm (4 cameras) and Panasonic or Leica RWL (5 cameras): every file has its
+  point in the middle of the frame, so an off-centre one is still unproven.
+- Nikon: nine DSLRs, none with a position. No Z-series file was at hand, so its
+  parser is verified by unit tests only.
 - Unit tests per brand live in `crates/conrod-io/src/af.rs`; each passes a
   synthetic `-n -json -G1` record and checks the resulting fractions.
 

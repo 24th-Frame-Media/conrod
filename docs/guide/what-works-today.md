@@ -24,7 +24,9 @@ Most testing has been on circuit racing. Other motorsport has had less, and car 
 | Presets for Lightroom, Greycard and darktable | Works with a limit | You can bring Lightroom (`.xmp`, `.lrtemplate`), Greycard (`.gcp`) and darktable (`.dtstyle`) presets into Conrod's own library, then apply one to your picks. Lightroom takes only Lightroom presets and darktable only darktable styles. Greycard can also use Lightroom presets. Greycard converts them, so the look can differ from Lightroom. Conrod itself does not convert a preset. Photos that already have an edit are skipped unless you ask for them too. Lightroom presets are applied in Lightroom by the plug-in. A Lightroom profile is not a preset. See [hand-over](hand-over.md#presets). |
 | Composition labels | Works | Measured at the end of an import. An older album gets them when you open it in Review. See [How culling works](../wiki/How-culling-works.md). |
 | Best photos of the newest session | Works with a limit | Photos arriving in a watched folder within four hours belong to the same session. **Show > Best of newest session** shows each new burst's pick. **Copy picks…** runs in the background, can be cancelled, never overwrites, and skips what is already there. Opening more than 20 picks asks first. |
-| Canon RAW (CR3, CR2) and JPEG files | Works with a limit | Other RAW types (NEF, ARW, RAF, RW2, ORF) are not read yet. Focus point readers for those brands are written, but Conrod does not open those files. |
+| Canon RAW (CR3, CR2) and JPEG files | Works | Most testing has been on these. |
+| Nikon, Sony, Fujifilm, Olympus and OM System, Panasonic, Leica RWL, Pentax and Samsung RAW files | Works with a limit | Little tested. Tried on sample files from 51 cameras, not yet on a whole shoot. Most Sony, Panasonic and Fujifilm files hold a small picture, so a sharp photo gets one or two stars fewer than from Canon. See [RAW files Conrod reads](https://github.com/24th-Frame-Media/conrod/blob/main/docs/raw-support.md). |
+| DNG files | Not yet | Many DNG files hold only a small picture, too small to judge. |
 | Car meets (Meet Cars, Meet Bikes) | Works with a limit | Little tested. Plates, make and model only. No car counting yet. See [car meets](car-meets.md). |
 | Dealership stock | Works with a limit | Little tested. Plates, make and model. It does not know one angle from another, and there is no shot list. See [dealership jobs](dealership-jobs.md). |
 | Long scans on Windows | Works with a limit | Scans use fewer workers when memory is low. If Conrod has to close, it says why and writes `conrod.log` in `.conrod`. Two full race days have been scanned on Windows. |
@@ -32,7 +34,6 @@ Most testing has been on circuit racing. Other motorsport has had less, and car 
 | Judging large close-ups and sideways motion blur | Works with a limit | Culling is unchanged from beta 2. See the warning below. |
 | Lightroom edits both ways with Greycard and darktable | Not yet | Lightroom and Greycard presets are applied by their own program. There is no path that edits in one program and applies in another for you. |
 | Car details in Lightroom | Works with a limit | Make, model, colour, race number, team and driver arrive as keywords. There are no separate fields for them in Lightroom yet. |
-| More camera brands | Not yet | Only Canon RAW and JPEG are read. Other RAW types are not read yet. |
 | The live helper while you shoot | Not yet | Not in the 2.0 beta ([issue 14](https://github.com/24th-Frame-Media/conrod/issues/14)). |
 | Mac app | Not yet | Windows and Linux only today. Mac support is coming soon. |
 | Tablet and phone | Not yet | Not tested. There is no tablet or phone app in the beta. |

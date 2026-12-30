@@ -784,7 +784,7 @@ pub static FIELDS: [Field; 72] = [
         "write_sidecar_for_raw",
         "Write sidecars next to RAW files",
         FieldKind::Toggle,
-        Some("Off, it goes inside the RAW file."),
+        Some("Off, it goes inside a Canon RAW file. Other RAW files always get a sidecar."),
     ),
     field(
         "keyword_prefix",

@@ -447,15 +447,29 @@ fn nikon(tags: &Tags, sensor: (f64, f64)) -> Option<PixelBox> {
     ))
 }
 
+/// Whether the photographer focused by hand, in the maker's own number for it.
+/// The body then still writes a point, the middle of the frame or the last one
+/// used (seen on an X100V and an E-PM1), and that says nothing about the
+/// subject. Not asked of Canon, whose record marks the points in focus.
+fn by_hand(tags: &Tags, manual: f64) -> bool {
+    tags.first("FocusMode") == Some(manual)
+}
+
 /// Sony: `FocusLocation` is `w h x y` of the point in image pixels, top-left
 /// origin, sized by `FocusFrameSize` (`w h flag`) when the body writes one and
-/// by `AFAreaWidths`/`AFAreaHeights` when it does not.
-fn sony(tags: &Tags, sensor: (f64, f64)) -> Option<PixelBox> {
+/// by `AFAreaWidths`/`AFAreaHeights` when it does not. Its own `w h` is the
+/// canvas: the file's `ImageWidth` is the sensor's, borders and all (7168 by
+/// 5120 on an A7 IV whose picture is 7008 by 4672).
+fn sony(tags: &Tags, _sensor: (f64, f64)) -> Option<PixelBox> {
     let location = tags.numbers("FocusLocation");
-    if location.len() < 4 {
+    let [w, h, x, y] = *location.first_chunk::<4>()?;
+    if w <= 0.0 || h <= 0.0 || (x <= 0.0 && y <= 0.0) || by_hand(tags, 0.0) {
         return None;
     }
-    point(tags, sensor, location[2], location[3], sony_frame(tags))
+    let (fw, fh) = sony_frame(tags)
+        .or_else(|| area_size(tags))
+        .unwrap_or_else(|| small_square((w, h)));
+    Some(centred((w, h), x, y, fw, fh))
 }
 
 /// `FocusFrameSize` is `w h flag` in image pixels; the flag is zero when the
@@ -471,14 +485,20 @@ fn sony_frame(tags: &Tags) -> Option<(f64, f64)> {
 /// Fuji: `FocusPixel` is `x y` in image pixels, top-left origin.
 fn fuji(tags: &Tags, sensor: (f64, f64)) -> Option<PixelBox> {
     let pixel = tags.numbers("FocusPixel");
-    if pixel.len() < 2 {
+    if pixel.len() < 2 || by_hand(tags, 1.0) {
         return None;
     }
     point(tags, sensor, pixel[0], pixel[1], None)
 }
 
 /// Panasonic: `AFPointPosition` is already 0..1 of the image, top-left origin.
+/// `AFAreaMode` is two numbers, the second one set when the body chose among
+/// several areas (`0 49` is 49-area): it then writes the middle of the frame,
+/// not the area it chose, so such a record names none.
 fn panasonic(tags: &Tags, sensor: (f64, f64)) -> Option<PixelBox> {
+    if by_hand(tags, 2.0) || tags.numbers("AFAreaMode").get(1).is_some_and(|n| *n > 0.0) {
+        return None;
+    }
     let position = tags.numbers("AFPointPosition");
     if position.len() < 2 || !(0.0..=1.0).contains(&position[0]) {
         return None;
@@ -501,6 +521,9 @@ fn panasonic(tags: &Tags, sensor: (f64, f64)) -> Option<PixelBox> {
 /// conversion pairs them as `(x1%,y1%) (x2%,y2%)` after dropping a leading
 /// undefined value, so a raw record may still carry five numbers.
 fn olympus(tags: &Tags, sensor: (f64, f64)) -> Option<PixelBox> {
+    if by_hand(tags, 10.0) {
+        return None;
+    }
     let mut values = tags.numbers("AFPointSelected");
     if values.len() == 5 {
         values.remove(0);
@@ -577,6 +600,7 @@ pub fn read(
         "-FocusPixel",
         "-AFPointPosition",
         "-AFPointSelected",
+        "-FocusMode",
         "-Make",
         "-ImageWidth",
         "-ImageHeight",
@@ -802,6 +826,47 @@ mod tests {
         let area = parse(&record, (6000, 4000), 1).expect("an AF area");
         assert!(near((area.x1 + area.x2) / 2.0, 3500.0 / 6000.0), "{area:?}");
         assert!(near((area.y1 + area.y2) / 2.0, 2250.0 / 4000.0), "{area:?}");
+    }
+
+    #[test]
+    fn sony_counts_in_its_own_picture_not_in_the_files_width() {
+        // An A7 IV: exiftool's first ImageWidth is the sensor's, borders and
+        // all, and is not even the picture's shape.
+        let record = json!({
+            "IFD0:Make": "SONY",
+            "SubIFD:ImageWidth": 7168, "SubIFD:ImageHeight": 5120,
+            "Sony:FocusMode": 4,
+            "Sony:FocusLocation": "7008 4672 3306 3124",
+            "Sony:FocusFrameSize": "153 156 257"
+        });
+        let area = parse(&record, (1616, 1080), 1).unwrap();
+        assert!(((area.x1 + area.x2) / 2.0 - 3306.0 / 7008.0).abs() < 1e-9);
+        assert!(((area.y1 + area.y2) / 2.0 - 3124.0 / 4672.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_point_written_while_focusing_by_hand_is_no_area() {
+        // As an X100V, an E-PM1, a GF1 and a Sony write them.
+        for (make, mode, tag, value) in [
+            ("FUJIFILM", "1", "FocusPixel", "2208 1472"),
+            ("OLYMPUS", "10 81", "AFPointSelected", "0.5 0.49 0.5 0.49"),
+            ("Panasonic", "2", "AFPointPosition", "0.5 0.5"),
+            ("SONY", "0", "FocusLocation", "6000 4000 3000 2000"),
+        ] {
+            let record = |mode: &str| json!({ "Make": make, "FocusMode": mode, tag: value });
+            assert_eq!(parse(&record(mode), (4416, 2944), 1), None, "{make}");
+            assert!(parse(&record("3"), (4416, 2944), 1).is_some(), "{make}");
+        }
+    }
+
+    #[test]
+    fn a_panasonic_that_chose_among_areas_names_none() {
+        let record = |mode: &str| {
+            json!({ "Make": "Panasonic", "FocusMode": 1, "AFAreaMode": mode,
+                    "AFPointPosition": "0.5 0.5" })
+        };
+        assert!(parse(&record("16 0"), (1920, 1440), 1).is_some(), "1-area");
+        assert_eq!(parse(&record("0 49"), (1920, 1440), 1), None, "49-area");
     }
 
     #[test]
