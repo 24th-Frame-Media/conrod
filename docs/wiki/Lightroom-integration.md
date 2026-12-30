@@ -47,6 +47,8 @@ Lightroom presets are applied in Lightroom, by the plug-in. The steps are in [ha
 
 A `.xmp` preset that is only in Conrod's library is copied into Lightroom's preset folder when that folder is there, and never overwrites a file that is already there. Restart Lightroom so it can see it. A `.lrtemplate` preset is not copied. Bring it into Lightroom with Lightroom's own import first, then apply it from Conrod. A Lightroom profile is not a preset. Conrod does not take profiles in as presets.
 
+The plug-in looks for the exact preset name in the group named in the file. With no group, it checks **User Presets** first. If there is no match there, it checks all groups. If either step finds more than one match, nothing changes. Rename one of them and try again.
+
 Photos that already have edits are left alone, unless you tick the box that asks for them too. If Lightroom does not know the preset yet, restart Lightroom, or import the preset in Lightroom, then try again. Nothing was changed.
 
 ## Bringing Lightroom flags into Conrod
