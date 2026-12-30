@@ -2106,7 +2106,7 @@ mod tests {
         let cfg = settings(lib.d(), lib.job).unwrap();
         assert!(cfg.lanes().moments_detect && cfg.lanes().moments_rank);
         let task = lib.d().hub.start("moments", 0);
-        let stop = AtomicBool::new(false);
+        let stop = Arc::new(AtomicBool::new(false));
         let judged = crate::moments::run(
             lib.d(),
             lib.job,

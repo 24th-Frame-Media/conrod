@@ -274,7 +274,9 @@ pub(crate) fn launch(
     d: &Arc<Desktop>,
     job: i64,
     kind: &str,
-    work: impl FnOnce(&Desktop, &AtomicBool, &conrod_core::tasks::Task) -> Result<()> + Send + 'static,
+    work: impl FnOnce(&Desktop, &Arc<AtomicBool>, &conrod_core::tasks::Task) -> Result<()>
+        + Send
+        + 'static,
 ) -> Result<Value> {
     let key = format!("{kind}:{job}");
     let flag = Arc::new(AtomicBool::new(false));
@@ -1415,19 +1417,36 @@ impl Run<'_> {
     }
 }
 
+/// A model client for one stage of one run: its waits and requests end when
+/// the run is stopped or the stage skipped, and what it waits for goes to the
+/// activity log.
+pub(crate) fn stage_client(
+    d: &Desktop,
+    job: i64,
+    stop: &Arc<AtomicBool>,
+    stage: &'static str,
+) -> vlm::VlmClient {
+    let (stop, control, hub) = (Arc::clone(stop), d.stage_control(job), d.hub.clone());
+    vlm::VlmClient::new(Arc::new(vlm::RealClock::default())).for_run(
+        Arc::new(move || stop.load(Ordering::Relaxed) || control.is_skipped(stage)),
+        Arc::new(move |service, line| match line {
+            Some(line) => hub.note(line),
+            None => hub.note(format!("Asking {service} again.")),
+        }),
+    )
+}
+
 /// Vision workers need only the vision client: the OCR stage already read the
-/// plate, number and text, and the pass travels with the subject.
-fn load_vision_readers(settings: &Settings) -> Readers {
+/// plate, number and text, and the pass travels with the subject. The client
+/// is the stage's own, shared by every worker.
+fn load_vision_readers(settings: &Settings, client: &Option<Arc<vlm::VlmClient>>) -> Readers {
     Readers {
         plates: None,
         ocr: None,
         roundel: None,
-        vlm: settings.use_vlm.then(|| {
-            (
-                vlm::VlmClient::new(Arc::new(vlm::RealClock::default())),
-                IoSettings::from_core(settings),
-            )
-        }),
+        vlm: client
+            .as_ref()
+            .map(|client| (Arc::clone(client), IoSettings::from_core(settings))),
     }
 }
 
@@ -1629,7 +1648,7 @@ pub(crate) fn identify_stage(
     // An incremental run leaves every subject that has already been read
     // alone; a full run reads them again (the photographer asked for it).
     let read = move |d: &Desktop,
-                     stop: &AtomicBool,
+                     stop: &Arc<AtomicBool>,
                      task: &conrod_core::tasks::Task|
           -> Result<()> {
         // This run's decision record starts empty: the screen shows the frames
@@ -2251,6 +2270,9 @@ pub(crate) fn identify_stage(
                     Vec::new()
                 };
                 let (next, failure) = (AtomicUsize::new(0), Mutex::new(None));
+                let client = vision_settings
+                    .use_vlm
+                    .then(|| Arc::new(stage_client(d, job, stop, IDENTIFY_VISION)));
                 std::thread::scope(|s| {
                     for lane in 0..vision_workers {
                         let (
@@ -2262,6 +2284,7 @@ pub(crate) fn identify_stage(
                             pending,
                             run,
                             classifier_pairs,
+                            client,
                         ) = (
                             &vision_settings,
                             stop,
@@ -2271,10 +2294,11 @@ pub(crate) fn identify_stage(
                             &pending,
                             &run,
                             &classifier_pairs,
+                            &client,
                         );
                         let (progress, passes, embedder) = (&progress, &passes, &embedder);
                         s.spawn(move || {
-                            let mut readers = load_vision_readers(vision_settings);
+                            let mut readers = load_vision_readers(vision_settings, client);
                             // Optional local reader, best pair first (see
                             // `classifier_candidates`): a pair that fails to
                             // load is reported by name and the next legacy
@@ -2346,10 +2370,13 @@ pub(crate) fn identify_stage(
                                     lane,
                                     passes,
                                 ) {
-                                    // A Stop that lands inside the model call is
-                                    // the run ending, not this frame failing.
-                                    if stop.load(Ordering::Relaxed) {
-                                        return;
+                                    // A Stop or a skip that lands inside the model
+                                    // call is the run ending, not this frame
+                                    // failing: the car stays unread.
+                                    if stop.load(Ordering::Relaxed)
+                                        || run.control.is_skipped(IDENTIFY_VISION)
+                                    {
+                                        break;
                                     }
                                     lock(failure).get_or_insert(e);
                                     if let Some(p) = progress.as_ref() {
@@ -2667,7 +2694,7 @@ fn known_vehicles(d: &Desktop) -> Result<HashMap<String, KnownVehicle>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testkit::Lib;
+    use crate::testkit::{until, Lib, RateLimited, WAITING};
 
     #[test]
     fn a_stage_switch_plans_only_the_stages_that_run() {
@@ -3589,5 +3616,137 @@ mod tests {
         assert_eq!(no_model["make"], "Ford");
         assert_eq!(no_model["model"], "Falcon");
         assert_eq!(no_model["read_make"], "Holden");
+    }
+
+    #[test]
+    fn every_vision_worker_reads_through_the_stages_one_client() {
+        let client = Some(Arc::new(vlm::VlmClient::new(Arc::new(
+            vlm::RealClock::default(),
+        ))));
+        let settings = Settings::default();
+        let first = load_vision_readers(&settings, &client).vlm.unwrap().0;
+        let second = load_vision_readers(&settings, &client).vlm.unwrap().0;
+        assert!(Arc::ptr_eq(&first, &second));
+        assert!(load_vision_readers(&settings, &None).vlm.is_none());
+    }
+
+    /// An album with one car, read by the vision model alone through `service`.
+    fn one_car_for_vision(lib: &Lib, service: &RateLimited) -> i64 {
+        let frame = lib.frame("car.jpg", None);
+        let car = lib.detection(frame, "vehicle", 0.9);
+        lib.sql(
+            "UPDATE detections SET x1=8,y1=8,x2=56,y2=56 WHERE id=?",
+            [car],
+        );
+        let picture = Rgb {
+            width: 64,
+            height: 64,
+            data: vec![128; 64 * 64 * 3],
+        };
+        crate::desktop::save_jpeg(&picture, &lib.root.join("car.jpg")).unwrap();
+        lib.run(
+            "update_job_settings",
+            json!({"jobId": lib.job, "patch": {
+                "use_vlm": true,
+                "vlm_inherit": 1,
+                "identify_ocr": false,
+                "identify_decision": false,
+                "group_vehicles": false,
+                "use_vehicle_classifier": false,
+                "read_plates": false,
+                "read_text": false,
+                "read_numbers": false,
+                "identify_scope": "everything",
+            }}),
+        )
+        .unwrap();
+        service.serve(lib);
+        car
+    }
+
+    fn unread(lib: &Lib, car: i64) -> bool {
+        let (read_at, attributes): (Option<f64>, Option<String>) = lib
+            .db()
+            .query_row(
+                "SELECT read_at,attributes FROM detections WHERE id=?",
+                [car],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        read_at.is_none() && attributes.is_none()
+    }
+
+    #[test]
+    fn stop_ends_a_wait_for_a_rate_limit_and_the_car_is_read_on_the_next_run() {
+        let lib = Lib::new("identify-wait-stop");
+        let service = RateLimited::start();
+        let car = one_car_for_vision(&lib, &service);
+        lib.run("identify", json!({"jobId": lib.job})).unwrap();
+        lib.until_said(WAITING);
+        assert_eq!(lib.said(WAITING), 1);
+        let key = format!("Identifying:{}", lib.job);
+        assert!(
+            lock(&lib.d().operations).contains_key(&key),
+            "still waiting"
+        );
+
+        let pressed = Instant::now();
+        lib.run("cancel_operation", json!({"key": key})).unwrap();
+        until("Stop ends the run", || lock(&lib.d().operations).is_empty());
+        assert!(
+            pressed.elapsed() < Duration::from_secs(3),
+            "{:?}",
+            pressed.elapsed()
+        );
+
+        assert!(unread(&lib, car), "a car Stop ended stays unread");
+        assert_eq!(service.asked.load(Ordering::SeqCst), 1);
+        assert_eq!(lib.task("Identifying")["state"], "cancelled");
+        let live = lib.d().identify_live().unwrap().snapshot();
+        assert_eq!(live["state"], "stopped");
+        assert_eq!(live["errors"], json!([]), "not shown as a failure");
+        assert_eq!(lib.said(WAITING), 1, "one line, not one per worker");
+
+        service.limited.store(false, Ordering::SeqCst);
+        lib.run("identify", json!({"jobId": lib.job})).unwrap();
+        lib.wait_idle();
+        let (read_at, attributes): (Option<f64>, String) = lib
+            .db()
+            .query_row(
+                "SELECT read_at,attributes FROM detections WHERE id=?",
+                [car],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert!(read_at.is_some());
+        assert!(attributes.contains("Porsche"), "{attributes}");
+    }
+
+    #[test]
+    fn skipping_vision_ends_the_wait_without_failing_the_stage() {
+        let lib = Lib::new("identify-wait-skip");
+        let service = RateLimited::start();
+        let car = one_car_for_vision(&lib, &service);
+        // The grouping that follows needs a model this test does not have.
+        lib.run("stage_skip", json!({"jobId": lib.job, "stage": "group"}))
+            .unwrap();
+        lib.run("identify", json!({"jobId": lib.job})).unwrap();
+        lib.until_said(WAITING);
+
+        let pressed = Instant::now();
+        lib.run(
+            "stage_skip",
+            json!({"jobId": lib.job, "stage": IDENTIFY_VISION}),
+        )
+        .unwrap();
+        until("the skip ends the stage", || {
+            lock(&lib.d().operations).is_empty()
+        });
+        assert!(pressed.elapsed() < Duration::from_secs(3));
+        assert!(unread(&lib, car));
+        let task = lib.task("Identifying");
+        assert_ne!(task["state"], "failed", "{task}");
+        let live = lib.d().identify_live().unwrap().snapshot();
+        assert_eq!(live["errors"], json!([]));
     }
 }

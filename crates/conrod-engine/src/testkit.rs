@@ -7,7 +7,7 @@ use conrod_core::settings::Settings;
 use rusqlite::{params, types::FromSql, Connection, Params};
 use serde_json::{json, Value};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, MutexGuard};
 
 pub struct Lib {
@@ -134,5 +134,144 @@ impl PinBestSize {
 impl Drop for PinBestSize {
     fn drop(&mut self) {
         models::set_size_choice(self.0);
+    }
+}
+
+/// A vision service on loopback that is rate limited for an hour until
+/// `limited` is cleared, then names a Porsche 911.
+pub struct RateLimited {
+    pub host: String,
+    pub limited: Arc<AtomicBool>,
+    pub asked: Arc<AtomicUsize>,
+    done: Arc<AtomicBool>,
+}
+
+impl RateLimited {
+    pub fn start() -> RateLimited {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let host = format!("http://{}", listener.local_addr().unwrap());
+        let (limited, asked, done) = (
+            Arc::new(AtomicBool::new(true)),
+            Arc::new(AtomicUsize::new(0)),
+            Arc::new(AtomicBool::new(false)),
+        );
+        let (is_limited, count, over) = (limited.clone(), asked.clone(), done.clone());
+        std::thread::spawn(move || {
+            while !over.load(Ordering::Relaxed) {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    std::thread::sleep(std::time::Duration::from_millis(2));
+                    continue;
+                };
+                stream.set_nonblocking(false).ok();
+                let (is_limited, count) = (is_limited.clone(), count.clone());
+                std::thread::spawn(move || {
+                    let mut request = Vec::new();
+                    let mut buf = [0u8; 8192];
+                    loop {
+                        let n = stream.read(&mut buf).unwrap_or(0);
+                        request.extend_from_slice(&buf[..n]);
+                        let Some(end) = request.windows(4).position(|w| w == b"\r\n\r\n") else {
+                            if n == 0 {
+                                return;
+                            }
+                            continue;
+                        };
+                        let head = String::from_utf8_lossy(&request[..end]).to_lowercase();
+                        let length = head
+                            .lines()
+                            .find_map(|l| l.strip_prefix("content-length:"))
+                            .and_then(|v| v.trim().parse::<usize>().ok())
+                            .unwrap_or(0);
+                        if n == 0 || request.len() >= end + 4 + length {
+                            break;
+                        }
+                    }
+                    count.fetch_add(1, Ordering::SeqCst);
+                    let (status, extra, body) = if is_limited.load(Ordering::SeqCst) {
+                        (429, "Retry-After: 3600\r\n", "{}".to_string())
+                    } else {
+                        let reply = json!({"make": "Porsche", "model": "911", "confidence": 0.9});
+                        (
+                            200,
+                            "",
+                            json!({"choices": [{"message": {"content": reply.to_string()}}]})
+                                .to_string(),
+                        )
+                    };
+                    let head = format!(
+                        "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    let _ = stream.write_all(head.as_bytes());
+                    let _ = stream.write_all(body.as_bytes());
+                });
+            }
+        });
+        RateLimited {
+            host,
+            limited,
+            asked,
+            done,
+        }
+    }
+
+    /// Make this the album's only vision service.
+    pub fn serve(&self, lib: &Lib) {
+        lib.run(
+            "save_settings",
+            json!({"vlm_services": [{
+                "id": "slow", "provider": "opencode", "model": "m",
+                "host": self.host, "api_key": "sk-test-secret-key-1234",
+                "enabled": true
+            }]}),
+        )
+        .unwrap();
+    }
+}
+
+impl Drop for RateLimited {
+    fn drop(&mut self) {
+        self.done.store(true, Ordering::Relaxed);
+    }
+}
+
+pub const WAITING: &str =
+    "Waiting for OpenCode: it asked Conrod to slow down. Trying again in 1 hour.";
+
+impl Lib {
+    /// How many times the activity log holds exactly `line`.
+    pub fn said(&self, line: &str) -> usize {
+        self.d()
+            .hub
+            .log()
+            .iter()
+            .filter(|logged| logged.as_str() == line)
+            .count()
+    }
+
+    pub fn until_said(&self, line: &str) {
+        let start = std::time::Instant::now();
+        while self.said(line) == 0 {
+            assert!(
+                start.elapsed() < std::time::Duration::from_secs(30),
+                "the run never said {line:?}: {:?} {:?}",
+                self.d().hub.log(),
+                self.d().status()["tasks"]
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+}
+
+pub fn until(what: &str, mut done: impl FnMut() -> bool) {
+    let start = std::time::Instant::now();
+    while !done() {
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(60),
+            "{what}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
     }
 }

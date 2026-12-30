@@ -40,7 +40,8 @@ pub struct Readers {
     /// when `number_reader` is "roundel" and numbers are read. `None` in that
     /// mode is reported per crop, never silently fallen back to PP-OCR.
     pub roundel: Option<Arc<Mutex<conrod_vision::roundel::RoundelReader>>>,
-    pub vlm: Option<(VlmClient, IoSettings)>,
+    /// Shared by every worker of the run: one rate limit, one refused count.
+    pub vlm: Option<(Arc<VlmClient>, IoSettings)>,
 }
 
 /// What does not change between crops of one run.
@@ -2147,7 +2148,7 @@ mod tests {
             let _ = model;
             Readers {
                 vlm: Some((
-                    VlmClient::new(Arc::new(vlm::RealClock::default())),
+                    Arc::new(VlmClient::new(Arc::new(vlm::RealClock::default()))),
                     IoSettings::from_core(s),
                 )),
                 ..Readers::default()

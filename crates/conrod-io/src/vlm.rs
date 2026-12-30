@@ -15,7 +15,8 @@
 use conrod_vision::imageops::{Filter, Rgb};
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::hash::{Hash, Hasher};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
@@ -221,28 +222,94 @@ impl Clock for RealClock {
     }
 }
 
-/// The shared "not before" gate plus the stop flag every wait is
+/// Why a worker is held back, for the line that tells the photographer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WaitReason {
+    /// The service answered 429 or 529.
+    RateLimited,
+    /// The service answered with a server error or a timeout status.
+    Trouble,
+    /// The service did not answer at all.
+    NoAnswer,
+}
+
+/// Whether the run should end now: the run's own stop flag, a skipped stage.
+pub type StopCheck = Arc<dyn Fn() -> bool + Send + Sync>;
+
+/// Told when a service makes the run wait: the service's name and the line to
+/// show (`Some`), or just the name once the wait is over (`None`).
+pub type WaitNotice = Arc<dyn Fn(&str, Option<&str>) + Send + Sync>;
+
+/// Waits shorter than this are not worth a line on screen.
+pub const SAY_WAIT_FROM: f64 = 10.0;
+
+/// The line shown while a service holds the run back. Plain words, and never
+/// anything that came from the request: no key can end up in it.
+fn wait_message(service: &str, reason: WaitReason, seconds: f64) -> String {
+    let why = match reason {
+        WaitReason::RateLimited => "it asked Conrod to slow down",
+        WaitReason::Trouble => "it is having trouble answering",
+        WaitReason::NoAnswer => "it did not answer",
+    };
+    format!(
+        "Waiting for {service}: {why}. Trying again in {}.",
+        wait_words(seconds)
+    )
+}
+
+fn wait_words(seconds: f64) -> String {
+    let seconds = seconds.ceil().max(1.0) as u64;
+    if seconds < 60 {
+        return format!("{seconds} seconds");
+    }
+    let minutes = seconds.div_ceil(60);
+    match (minutes / 60, minutes % 60) {
+        (0, minutes) => format!("{minutes} min"),
+        (1, 0) => "1 hour".to_string(),
+        (hours, 0) => format!("{hours} hours"),
+        (1, minutes) => format!("1 hour {minutes} min"),
+        (hours, minutes) => format!("{hours} hours {minutes} min"),
+    }
+}
+
+struct Hold {
+    not_before: f64,
+    /// When the wait the run was last told about ends.
+    said_until: Option<f64>,
+}
+
+/// The shared "not before" gate plus the stop check every wait is
 /// interruptible by. Port of the module-level `_gate`/`_not_before` and
-/// `_stop_check` in `vlm_providers.py`.
+/// `_stop_check` in `vlm_providers.py`, one per service.
 pub struct RateGate {
     clock: Arc<dyn Clock>,
-    not_before: Mutex<f64>,
-    stop_check: Mutex<Option<Arc<dyn Fn() -> bool + Send + Sync>>>,
+    hold: Mutex<Hold>,
+    stop_check: Mutex<Option<StopCheck>>,
+    notice: Mutex<Option<(String, WaitNotice)>>,
 }
 
 impl RateGate {
     pub fn new(clock: Arc<dyn Clock>) -> Self {
         RateGate {
             clock,
-            not_before: Mutex::new(0.0),
+            hold: Mutex::new(Hold {
+                not_before: 0.0,
+                said_until: None,
+            }),
             stop_check: Mutex::new(None),
+            notice: Mutex::new(None),
         }
     }
 
     /// Give the waiters a way to notice the scan was stopped. Port of
     /// `set_stop_check`.
-    pub fn set_stop_check(&self, check: Option<Arc<dyn Fn() -> bool + Send + Sync>>) {
+    pub fn set_stop_check(&self, check: Option<StopCheck>) {
         *lock(&self.stop_check) = check;
+    }
+
+    /// Say, as `service`, when this gate holds the run back and when it stops.
+    pub fn set_notice(&self, service: &str, notice: Option<WaitNotice>) {
+        *lock(&self.notice) = notice.map(|notice| (service.to_string(), notice));
     }
 
     /// Sleep, looking up often enough to notice a Stop. Port of `_sleep`.
@@ -273,19 +340,62 @@ impl RateGate {
     }
 
     /// Ask every worker to wait, not just the one that was refused. Port of
-    /// `_hold_off`: never moved backwards.
-    pub fn hold_off(&self, seconds: f64) {
-        let mut not_before = lock(&self.not_before);
-        let candidate = self.clock.now() + seconds.min(MAX_RETRY_AFTER);
-        if candidate.is_finite() && candidate > *not_before {
-            *not_before = candidate;
+    /// `_hold_off`: never moved backwards. The run is told once per wait, not
+    /// once per worker that was refused.
+    pub fn hold_off(&self, seconds: f64, reason: WaitReason) {
+        let seconds = seconds.min(MAX_RETRY_AFTER);
+        let say = {
+            let mut hold = lock(&self.hold);
+            let candidate = self.clock.now() + seconds;
+            if !candidate.is_finite() || candidate <= hold.not_before {
+                return;
+            }
+            hold.not_before = candidate;
+            let new = hold.said_until.is_none_or(|said| candidate > said + 1.0);
+            if seconds >= SAY_WAIT_FROM && new {
+                hold.said_until = Some(candidate);
+            }
+            seconds >= SAY_WAIT_FROM && new
+        };
+        if say {
+            self.say(|service| Some(wait_message(service, reason, seconds)));
         }
     }
 
     /// Port of `_wait_turn`.
     pub fn wait_turn(&self) -> Result<(), VlmError> {
-        let delay = *lock(&self.not_before) - self.clock.now();
-        self.sleep_interruptible(delay)
+        let delay = lock(&self.hold).not_before - self.clock.now();
+        match self.sleep_interruptible(delay) {
+            Ok(()) => {
+                let over = {
+                    let mut hold = lock(&self.hold);
+                    let due = hold
+                        .said_until
+                        .is_some_and(|until| self.clock.now() >= until);
+                    if due {
+                        hold.said_until = None;
+                    }
+                    due
+                };
+                if over {
+                    self.say(|_| None);
+                }
+                Ok(())
+            }
+            Err(stopped) => {
+                // Nobody is waiting any more: forget the line without saying
+                // that work carries on.
+                lock(&self.hold).said_until = None;
+                Err(stopped)
+            }
+        }
+    }
+
+    fn say(&self, line: impl FnOnce(&str) -> Option<String>) {
+        let Some((service, notice)) = lock(&self.notice).clone() else {
+            return;
+        };
+        notice(&service, line(&service).as_deref());
     }
 }
 
@@ -376,14 +486,11 @@ fn vlm_timeout(seconds: f64) -> Duration {
 pub fn send_with_retries(
     gate: &RateGate,
     settings: &Settings,
-    what: &str,
     mut send: impl FnMut() -> Result<RawResponse, VlmError>,
-    mut on_wait: impl FnMut(&str),
 ) -> Result<RawResponse, VlmError> {
     let attempts = settings.vlm_max_retries.max(1);
     let mut spent = 0u32;
     let mut rate_limited = 0u32;
-    let mut waited = 0.0f64;
     let last = loop {
         gate.wait_turn()?;
         match send() {
@@ -406,21 +513,14 @@ pub fn send_with_retries(
                     spent
                 };
                 let wait = retry_after(&resp.headers, attempt_idx, jitter());
-                gate.hold_off(wait);
-                if limited {
-                    if rate_limited >= MAX_RATE_LIMIT_RETRIES {
-                        break VlmError::Status { status, message };
-                    }
-                    waited += wait;
-                    on_wait(&format!(
-                        "{what} is rate limiting; waiting {wait:.0}s ({:.0} min so far). \
-                         The scan is paused, not skipping frames.",
-                        waited / 60.0
-                    ));
+                let reason = if limited {
+                    WaitReason::RateLimited
                 } else {
-                    on_wait(&format!(
-                        "{what} returned {status}; waiting {wait:.0}s (attempt {spent} of {attempts})"
-                    ));
+                    WaitReason::Trouble
+                };
+                gate.hold_off(wait, reason);
+                if limited && rate_limited >= MAX_RATE_LIMIT_RETRIES {
+                    break VlmError::Status { status, message };
                 }
             }
             Err(VlmError::Transport(msg)) => {
@@ -428,11 +528,7 @@ pub fn send_with_retries(
                 if spent >= attempts {
                     break VlmError::Transport(msg);
                 }
-                let wait = retry_after(&[], spent, jitter());
-                gate.hold_off(wait);
-                on_wait(&format!(
-                    "{what} did not answer ({msg}); waiting {wait:.0}s (attempt {spent} of {attempts})"
-                ));
+                gate.hold_off(retry_after(&[], spent, jitter()), WaitReason::NoAnswer);
             }
             Err(other) => return Err(other),
         }
@@ -553,25 +649,34 @@ fn response_error_message(body: &[u8]) -> String {
     }
 }
 
-// ── Ollama hosts ─────────────────────────────────────────────────────────
+// ── choosing where a request goes ────────────────────────────────────────
 // One machine's GPU is the common case; vlm_extra_hosts adds more, typically
-// a second GPU elsewhere on the network. Port of `HostPool` and the pool
-// registry in `vlm_providers.py`.
+// a second GPU elsewhere on the network. Services work the same way for
+// `least_busy`. Nobody ever waits for a host or a service: a request goes to
+// whichever has the fewest in flight, and the ones that were free first get
+// the next ones.
 
-/// RAII guard for a host/service token borrowed from [`HostPool`]; returns the
-/// token automatically when dropped, including on early return or panic.
-pub struct HostGuard<'a> {
-    pool: &'a HostPool,
-    host: Option<String>,
+/// How many requests each host or service has in flight right now.
+#[derive(Default)]
+pub struct Load {
+    busy: Mutex<HashMap<String, usize>>,
+    turn: AtomicUsize,
 }
 
-impl HostGuard<'_> {
+/// One request in flight on a host or service; counted until dropped,
+/// including on early return or panic.
+pub struct Lease<'a> {
+    load: &'a Load,
+    key: String,
+}
+
+impl Lease<'_> {
     pub fn as_str(&self) -> &str {
-        self.host.as_deref().unwrap_or("")
+        &self.key
     }
 }
 
-impl std::ops::Deref for HostGuard<'_> {
+impl std::ops::Deref for Lease<'_> {
     type Target = str;
 
     fn deref(&self) -> &str {
@@ -579,74 +684,30 @@ impl std::ops::Deref for HostGuard<'_> {
     }
 }
 
-impl Drop for HostGuard<'_> {
+impl Drop for Lease<'_> {
     fn drop(&mut self) {
-        if let Some(host) = self.host.take() {
-            self.pool.release(host);
+        let mut busy = lock(&self.load.busy);
+        if let Some(count) = busy.get_mut(&self.key) {
+            *count -= 1;
+            if *count == 0 {
+                busy.remove(&self.key);
+            }
         }
     }
 }
 
-/// Hands out an Ollama host to whichever worker asks, one at a time per
-/// host. Backed by a bounded channel pre-loaded with one token per host --
-/// `acquire` blocks on the receiver until a token (a host) is available,
-/// returning a [`HostGuard`] that sends it back on drop. A faster host's token
-/// comes back sooner and is handed out again sooner, so it naturally does more
-/// of the work without this needing to know which host that is.
-pub struct HostPool {
-    tx: std::sync::mpsc::SyncSender<String>,
-    rx: Mutex<std::sync::mpsc::Receiver<String>>,
-    empty: bool,
-}
-
-impl HostPool {
-    pub fn new(hosts: Vec<String>) -> Self {
-        let empty = hosts.is_empty();
-        let (tx, rx) = std::sync::mpsc::sync_channel(hosts.len().max(1));
-        for host in hosts {
-            tx.send(host).expect("channel sized for every host");
-        }
-        HostPool {
-            tx,
-            rx: Mutex::new(rx),
-            empty,
-        }
-    }
-
-    pub fn acquire(&self) -> Result<HostGuard<'_>, VlmError> {
-        if self.empty {
-            return Err(VlmError::Misconfigured("no Ollama hosts configured".into()));
-        }
-        let host = lock(&self.rx)
-            .recv()
-            .map_err(|_| VlmError::Transport("host pool closed".into()))?;
-        Ok(HostGuard {
-            pool: self,
-            host: Some(host),
-        })
-    }
-
-    pub fn release(&self, host: String) {
-        let _ = self.tx.send(host);
-    }
-}
-
-/// The shared pool for one exact set of hosts, keyed by the host list
-/// itself: concurrent workers must contend over the *same* pool of tokens,
-/// so a fresh pool per call would let every worker think every host was
-/// free. Port of `_pool_for`.
-#[derive(Default)]
-pub struct HostPools {
-    pools: Mutex<HashMap<Vec<String>, Arc<HostPool>>>,
-}
-
-impl HostPools {
-    pub fn pool_for(&self, hosts: Vec<String>) -> Arc<HostPool> {
-        let mut pools = lock(&self.pools);
-        pools
-            .entry(hosts.clone())
-            .or_insert_with(|| Arc::new(HostPool::new(hosts)))
-            .clone()
+impl Load {
+    /// Count a request on whichever of `keys` has the fewest in flight. Equally
+    /// busy ones take turns, so equal hosts share the work. `None` when there
+    /// is no key to choose from.
+    pub fn least_busy(&self, keys: &[String]) -> Option<Lease<'_>> {
+        let mut busy = lock(&self.busy);
+        let in_flight = |key: &String| busy.get(key).copied().unwrap_or(0);
+        let fewest = keys.iter().map(in_flight).min()?;
+        let tied: Vec<&String> = keys.iter().filter(|key| in_flight(key) == fewest).collect();
+        let key = tied[self.turn.fetch_add(1, Ordering::Relaxed) % tied.len()].clone();
+        *busy.entry(key.clone()).or_default() += 1;
+        Some(Lease { load: self, key })
     }
 }
 
@@ -663,7 +724,7 @@ fn note_moments_seat(provider: &str) {
     });
 }
 
-/// Where to start among `ids`: the id a `least_busy` token handed out, the
+/// Where to start among `ids`: the id a `least_busy` lease chose, the
 /// next turn for `round_robin`, or clock nanos for `random`.
 pub fn pick_service(
     strategy: &str,
@@ -2151,16 +2212,27 @@ fn parse_response(provider: &str, body: &Value) -> Result<Value, VlmError> {
 
 // ── the client: builds, sends, and gates ─────────────────────────────────
 
-/// The state one running program shares across every VLM call: the rate
-/// gate, the fatal-run counter, and the Ollama host pools. Port of the
-/// module-level globals in `vlm_providers.py`.
+/// What one run asks of its client: when to stop waiting and who to tell about
+/// a wait.
+#[derive(Default)]
+struct RunHooks {
+    stop: Option<StopCheck>,
+    notice: Option<WaitNotice>,
+}
+
+/// The state every worker of one run shares across its VLM calls: a rate gate
+/// per service, the fatal-run counter, and how busy each host and service is.
+/// Port of the module-level globals in `vlm_providers.py`.
 pub struct VlmClient {
     agent: ureq::Agent,
-    pub gate: RateGate,
+    clock: Arc<dyn Clock>,
+    hooks: RunHooks,
+    /// One gate per service (provider, host and key), so a limit on one never
+    /// holds back another.
+    gates: Mutex<HashMap<String, Arc<RateGate>>>,
     pub fatal: FatalTracker,
-    hosts: HostPools,
-    /// One token per service id, for `least_busy`; see [`HostPool`].
-    services: HostPools,
+    hosts: Load,
+    services: Load,
     turn: std::sync::atomic::AtomicUsize,
 }
 
@@ -2170,12 +2242,51 @@ impl VlmClient {
             agent: ureq::Agent::new_with_config(
                 ureq::Agent::config_builder().max_redirects(0).build(),
             ),
-            gate: RateGate::new(clock),
+            clock,
+            hooks: RunHooks::default(),
+            gates: Mutex::new(HashMap::new()),
             fatal: FatalTracker::default(),
-            hosts: HostPools::default(),
-            services: HostPools::default(),
+            hosts: Load::default(),
+            services: Load::default(),
             turn: Default::default(),
         }
+    }
+
+    /// Tie this client to one run: its waits and its requests end as soon as
+    /// `stop` says so, and `notice` hears what the run is waiting for.
+    pub fn for_run(mut self, stop: StopCheck, notice: WaitNotice) -> Self {
+        self.hooks = RunHooks {
+            stop: Some(stop),
+            notice: Some(notice),
+        };
+        self
+    }
+
+    fn stopped(&self) -> bool {
+        self.hooks.stop.as_ref().is_some_and(|stop| stop())
+    }
+
+    /// The gate for the service `settings` talks to. Made on first use, with
+    /// the run's stop check and notice.
+    fn gate_for(&self, provider: &str, settings: &Settings) -> Arc<RateGate> {
+        let mut key = std::collections::hash_map::DefaultHasher::new();
+        settings.vlm_api_key.trim().hash(&mut key);
+        let id = format!(
+            "{provider}|{}|{:x}",
+            settings.vlm_host.trim().trim_end_matches('/'),
+            key.finish()
+        );
+        lock(&self.gates)
+            .entry(id)
+            .or_insert_with(|| {
+                let gate = RateGate::new(self.clock.clone());
+                gate.set_stop_check(self.hooks.stop.clone());
+                let name = display_name(provider);
+                let short = name.split(" (").next().unwrap_or(&name);
+                gate.set_notice(short, self.hooks.notice.clone());
+                Arc::new(gate)
+            })
+            .clone()
     }
 
     /// Ask one of the enabled services, picked by `vlm_strategy`; on an
@@ -2260,10 +2371,9 @@ impl VlmClient {
             );
         }
         let ids: Vec<String> = enabled.iter().map(|s| s.id.clone()).collect();
-        let pool = self.services.pool_for(ids.clone());
         let held = (settings.vlm_strategy == "least_busy" || settings.vlm_strategy.is_empty())
-            .then(|| pool.acquire())
-            .transpose()?;
+            .then(|| self.services.least_busy(&ids))
+            .flatten();
         let start = pick_service(&settings.vlm_strategy, &ids, held.as_deref(), &self.turn);
         let ask = |i: usize| {
             let one = for_service(settings, enabled[i]);
@@ -2279,8 +2389,8 @@ impl VlmClient {
         };
         let mut order = (start..ids.len()).chain(0..start);
         let first = ask(order.next().unwrap_or(0));
-        // ponytail: only the first pick holds a least_busy token; failover
-        // tries go unpooled rather than wait on a busy service.
+        // ponytail: only the first pick counts as in flight for least_busy;
+        // failover tries are not counted.
         drop(held);
         let mut last = match first {
             Err(VlmError::Stopped) | Ok(_) => return first,
@@ -2355,8 +2465,10 @@ impl VlmClient {
             // program talking to itself, and Ollama blocks while it loads a
             // model rather than refusing -- there is nothing here worth
             // waiting out.
-            let pool = self.hosts.pool_for(settings.ollama_hosts());
-            let host = pool.acquire()?;
+            let host = self
+                .hosts
+                .least_busy(&settings.ollama_hosts())
+                .ok_or_else(|| VlmError::Misconfigured("no Ollama hosts configured".into()))?;
             let mut req = ollama_request_with_system(
                 &host,
                 &settings.vlm_model,
@@ -2387,14 +2499,9 @@ impl VlmClient {
         } else {
             let req =
                 build_request_with_system(settings, system, prompt, images, schema, num_predict)?;
-            let who = display_name(&provider);
-            send_with_retries(
-                &self.gate,
-                settings,
-                &who,
-                || self.send_once_cancellable(&req, vlm_timeout(settings.vlm_timeout), None),
-                |_msg| {},
-            )?
+            send_with_retries(&self.gate_for(&provider, settings), settings, || {
+                self.send_once_cancellable(&req, vlm_timeout(settings.vlm_timeout), None)
+            })?
         };
 
         let body: Value = serde_json::from_slice(&resp.body)
@@ -2404,7 +2511,8 @@ impl VlmClient {
         Ok(answer)
     }
 
-    /// One POST that stops being waited on when Stop bumps the cancel epoch.
+    /// One POST that stops being waited on when Stop bumps the cancel epoch or
+    /// the run's own stop check says so.
     /// The request thread is left to finish (or to be killed by the built-in
     /// server's unload); the stage and the Stop acknowledgement no longer wait
     /// for a busy model. Polling every 100 ms is what bounds Stop to about a
@@ -2416,7 +2524,7 @@ impl VlmClient {
         connect_timeout: Option<Duration>,
     ) -> Result<RawResponse, VlmError> {
         let epoch = CANCEL_EPOCH.load(Ordering::SeqCst);
-        if request_cancelled(epoch) {
+        if request_cancelled(epoch) || self.stopped() {
             return Err(VlmError::Stopped);
         }
         let (tx, rx) = std::sync::mpsc::channel();
@@ -2432,7 +2540,7 @@ impl VlmClient {
             match rx.recv_timeout(Duration::from_millis(100)) {
                 Ok(reply) => return reply,
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                    if request_cancelled(epoch) {
+                    if request_cancelled(epoch) || self.stopped() {
                         return Err(VlmError::Stopped);
                     }
                 }
@@ -3969,7 +4077,7 @@ mod tests {
         }
         let gate = RateGate::new(Arc::new(Quick));
         for seconds in [f64::INFINITY, f64::NAN, 1e308, -1.0] {
-            gate.hold_off(seconds);
+            gate.hold_off(seconds, WaitReason::RateLimited);
             gate.sleep_interruptible(seconds).unwrap();
         }
         gate.wait_turn().unwrap();
@@ -3980,27 +4088,86 @@ mod tests {
     }
 
     #[test]
-    fn least_busy_never_double_books() {
-        let pools = HostPools::default();
-        let busy = Mutex::new(std::collections::HashSet::new());
-        std::thread::scope(|scope| {
-            for _ in 0..8 {
-                scope.spawn(|| {
-                    for _ in 0..20 {
-                        let pool = pools.pool_for(ids(3));
-                        let id = pool.acquire().unwrap();
-                        assert!(
-                            busy.lock().unwrap().insert(id.to_string()),
-                            "{} double-booked",
-                            &*id
-                        );
-                        std::thread::yield_now();
-                        busy.lock().unwrap().remove(&*id);
-                        drop(id);
-                    }
-                });
+    fn a_wait_is_told_in_plain_words_with_its_length() {
+        let said = |seconds| wait_message("OpenRouter", WaitReason::RateLimited, seconds);
+        assert_eq!(
+            said(120.0),
+            "Waiting for OpenRouter: it asked Conrod to slow down. Trying again in 2 min."
+        );
+        let tail = |seconds| wait_words(seconds);
+        assert_eq!(tail(12.0), "12 seconds");
+        assert_eq!(tail(61.0), "2 min");
+        assert_eq!(tail(3600.0), "1 hour");
+        assert_eq!(tail(5400.0), "1 hour 30 min");
+        assert_eq!(tail(7200.0), "2 hours");
+        assert!(wait_message("X", WaitReason::Trouble, 30.0).contains("having trouble"));
+        assert!(wait_message("X", WaitReason::NoAnswer, 30.0).contains("did not answer"));
+        for text in [
+            said(1.0),
+            wait_message("X", WaitReason::Trouble, 1.0),
+            wait_message("X", WaitReason::NoAnswer, 1.0),
+        ] {
+            assert!(!text.contains('\u{2014}') && !text.contains('\u{2013}'));
+        }
+    }
+
+    #[test]
+    fn a_stop_already_set_ends_the_wait_before_it_sleeps() {
+        struct Never;
+        impl Clock for Never {
+            fn now(&self) -> f64 {
+                0.0
             }
-        });
+            fn sleep(&self, _seconds: f64) {
+                panic!("slept through a Stop");
+            }
+        }
+        let gate = RateGate::new(Arc::new(Never));
+        gate.set_stop_check(Some(Arc::new(|| true)));
+        gate.hold_off(3600.0, WaitReason::RateLimited);
+        assert!(matches!(gate.wait_turn(), Err(VlmError::Stopped)));
+    }
+
+    #[test]
+    fn equally_busy_hosts_take_turns_and_a_busy_one_is_passed_over() {
+        let load = Load::default();
+        let keys = ids(3);
+        let picks: Vec<String> = (0..6)
+            .map(|_| load.least_busy(&keys).unwrap().to_string())
+            .collect();
+        assert_eq!(picks, ["s0", "s1", "s2", "s0", "s1", "s2"]);
+        let first = load.least_busy(&keys).unwrap();
+        let second = load.least_busy(&keys).unwrap();
+        let third = load.least_busy(&keys).unwrap();
+        let mut taken = [first.to_string(), second.to_string(), third.to_string()];
+        taken.sort();
+        assert_eq!(ids(3), taken, "three at once go to three different hosts");
+        let freed = second.to_string();
+        drop(second);
+        assert_eq!(&*load.least_busy(&keys).unwrap(), freed);
+    }
+
+    #[test]
+    fn a_lease_is_returned_on_panic_and_nothing_to_choose_is_none() {
+        let load = Load::default();
+        assert!(load.least_busy(&[]).is_none());
+        let keys = vec!["http://127.0.0.1:11434".to_string()];
+        let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _lease = load.least_busy(&keys).unwrap();
+            panic!("boom");
+        }));
+        assert!(res.is_err());
+        assert!(lock(&load.busy).is_empty());
+    }
+
+    #[test]
+    fn many_workers_never_wait_for_a_host() {
+        let load = Load::default();
+        let keys = ids(1);
+        let leases: Vec<_> = (0..8).map(|_| load.least_busy(&keys).unwrap()).collect();
+        assert_eq!(lock(&load.busy)["s0"], 8);
+        drop(leases);
+        assert!(lock(&load.busy).is_empty());
     }
 
     /// Answers one Ollama request with a canned reply.
@@ -5753,24 +5920,6 @@ mod tests {
     }
 
     #[test]
-    fn empty_host_pool_returns_err_instead_of_deadlocking() {
-        let pool = HostPool::new(Vec::new());
-        assert!(matches!(pool.acquire(), Err(VlmError::Misconfigured(_))));
-    }
-
-    #[test]
-    fn host_pool_guard_releases_token_on_panic() {
-        let pool = HostPool::new(vec!["http://127.0.0.1:11434".into()]);
-        let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let _guard = pool.acquire().unwrap();
-            panic!("boom");
-        }));
-        assert!(res.is_err());
-        let guard = pool.acquire().unwrap();
-        assert_eq!(&*guard, "http://127.0.0.1:11434");
-    }
-
-    #[test]
     fn vlm_timeout_rejects_non_finite_and_non_positive() {
         assert_eq!(vlm_timeout(5.0), Duration::from_secs(5));
         for bad in [0.0, -1.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 1e300] {
@@ -5790,20 +5939,14 @@ mod tests {
         let gate = RateGate::new(Arc::new(Quick));
         let settings = Settings::default();
         let mut calls = 0u32;
-        let err = send_with_retries(
-            &gate,
-            &settings,
-            "Gemini",
-            || {
-                calls += 1;
-                Ok(RawResponse {
-                    status: 429,
-                    headers: Vec::new(),
-                    body: Vec::new(),
-                })
-            },
-            |_| {},
-        )
+        let err = send_with_retries(&gate, &settings, || {
+            calls += 1;
+            Ok(RawResponse {
+                status: 429,
+                headers: Vec::new(),
+                body: Vec::new(),
+            })
+        })
         .unwrap_err();
         assert_eq!(calls, MAX_RATE_LIMIT_RETRIES);
         assert!(matches!(err, VlmError::Status { status: 429, .. }));
