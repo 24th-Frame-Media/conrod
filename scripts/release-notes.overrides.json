@@ -43,6 +43,10 @@
         },
         {
           "section": "Fixed",
+          "text": "Stop now works while Conrod waits for an online service that asked it to slow down. Conrod also says which service it is waiting for and for how long."
+        },
+        {
+          "section": "Fixed",
           "text": "Cars whose race number was read before Conrod closed are now offered to identify again, so they can be named."
         },
         {
@@ -59,7 +63,7 @@
         },
         {
           "section": "Known limits",
-          "text": "A full race day on Windows, a real event, tablet and phone have not been tested yet."
+          "text": "Tablet and phone have not been tested yet."
         }
       ]
     },

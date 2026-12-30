@@ -29,6 +29,7 @@ On Windows, beta 2 has to be updated by hand once. Then: Lightroom culling in th
 - On Windows, Install in Lightroom was greyed out in beta 2. It works now.
 - Opening more than 20 picks now asks first. Cancel opens nothing.
 - Taking a photo reject back also takes the reject off its cars, except a car Conrod set aside for its own reason, such as blur, which stays set aside.
+- Stop now works while Conrod waits for an online service that asked it to slow down. Conrod also says which service it is waiting for and for how long.
 - Cars whose race number was read before Conrod closed are now offered to identify again, so they can be named.
 - Cars that beta 2 already skipped are not repaired by opening the album, and a full identify brings them back except cars you edited by hand.
 
@@ -36,7 +37,7 @@ On Windows, beta 2 has to be updated by hand once. Then: Lightroom culling in th
 
 - Culling is unchanged from beta 2. It can still reject a good large close-up, and sideways motion blur can still get 3 stars or more. Look through the rejects before deleting anything.
 - Still not in beta 3 are Lightroom edits both ways with Greycard and darktable, separate car fields in Lightroom (the names come as keywords), more camera brands, and the live helper.
-- A full race day on Windows, a real event, tablet and phone have not been tested yet.
+- Tablet and phone have not been tested yet.
 
 ## 2.0.0-beta.2 - 2026-12-28
 

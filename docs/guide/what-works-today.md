@@ -4,7 +4,7 @@ This page is for a photographer deciding whether the 2.0 beta test version fits 
 
 ![Conrod Review: a race album as bursts of photos, suggested keepers marked, ready to cull](../../website/assets/img/review.webp)
 
-Most testing has been on circuit racing. Other motorsport has had less, and car meets and dealership jobs far less. A full race day on Windows and a real event have not been tested yet. Tablet and phone have not been tested either.
+Most testing has been on circuit racing. Other motorsport has had less, and car meets and dealership jobs far less. It has been checked with photos from a real event, the Bathurst 1000, and two full race days have been scanned on Windows. Tablet and phone have not been tested yet.
 
 ## The short table
 
@@ -27,7 +27,7 @@ Most testing has been on circuit racing. Other motorsport has had less, and car 
 | Canon RAW (CR3, CR2) and JPEG files | Works with a limit | Other RAW types (NEF, ARW, RAF, RW2, ORF) are not read yet. Focus point readers for those brands are written, but Conrod does not open those files. |
 | Car meets (Meet Cars, Meet Bikes) | Works with a limit | Little tested. Plates, make and model only. No car counting yet. See [car meets](car-meets.md). |
 | Dealership stock | Works with a limit | Little tested. Plates, make and model. It does not know one angle from another, and there is no shot list. See [dealership jobs](dealership-jobs.md). |
-| Long scans on Windows | Works with a limit | Scans use fewer workers when memory is low. If Conrod has to close, it says why and writes `conrod.log` in `.conrod`. A full race day on Windows has not been tested yet, so we cannot promise a long day will finish without a stop. |
+| Long scans on Windows | Works with a limit | Scans use fewer workers when memory is low. If Conrod has to close, it says why and writes `conrod.log` in `.conrod`. Two full race days have been scanned on Windows. |
 | Choosing beta or stable updates | Works with a limit | In **Settings > About Conrod**, **Get updates from** offers **Stable releases** and **Beta releases**. Beta versions come sooner and may have faults. Flatpak installs take their updates from Flatpak instead. |
 | Judging large close-ups and sideways motion blur | Works with a limit | Culling is unchanged from beta 2. See the warning below. |
 | Lightroom edits both ways with Greycard and darktable | Not yet | Lightroom and Greycard presets are applied by their own program. There is no path that edits in one program and applies in another for you. |

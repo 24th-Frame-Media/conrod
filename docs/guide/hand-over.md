@@ -15,7 +15,7 @@ There are two roads. The files road needs nothing installed. The plug-in road is
 
 Writing happens by default after each scan as well, unless **Write the files after each scan** is off in **Settings > Files and metadata**. Export still works with it off. See [Settings reference](../wiki/Settings-reference.md).
 
-![Conrod Export sheet listing photos, stars, colour labels and keywords before writing. Demo screen with sample photos.](../../website/assets/img/export.webp)
+![Conrod Export sheet listing photos, stars, colour labels and keywords before writing.](../../website/assets/img/export.webp)
 
 Keep photo paths stable between the Conrod scan and the other program. Renaming or moving files afterwards breaks the match in Lightroom's catalog. Move files before you scan, or re-import them after a move.
 

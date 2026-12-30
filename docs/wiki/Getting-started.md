@@ -60,7 +60,7 @@ On first run, five short screens ask:
 4. **This computer**: the built-in reader and the moment judge on this PC, when they fit your graphics card, and which model size to use.
 5. **All set**: a summary of the choices.
 
-<img src="../../website/assets/img/setup.webp" width="1440" height="920" alt="Conrod setup wizard asking what you shoot. Demo screen with sample albums." loading="lazy" decoding="async">
+<img src="../../website/assets/img/setup.webp" width="1440" height="920" alt="Conrod setup wizard asking what you shoot." loading="lazy" decoding="async">
 
 Your answers become defaults for new albums. Each album keeps its own copy, so changing a default later does not move albums you already have. Skipping the questions changes no defaults, and they will not open again by themselves. Run them again from **Settings > About Conrod > Set up Conrod again**.
 

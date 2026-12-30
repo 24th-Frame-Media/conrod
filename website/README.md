@@ -77,7 +77,7 @@ python3 -m http.server 4173
 
 ## Pictures
 
-Every picture shows the real app screens, a real race photo, or a credited Wikimedia Commons photo, saved as WebP in `assets/img/`. Four screenshots use demo data instead of a photographer's own library: `setup.webp` and `export.webp` were made with the built-in demo library, and `import.webp` and `entry-list.webp` show sample photos from a scratch folder. Their rows and alt texts say so. They are listed under Pictures to retake below.
+Every picture shows the real app screens, a real race photo, or a credited Wikimedia Commons photo, saved as WebP in `assets/img/`. `setup.webp`, `import.webp`, `entry-list.webp` and `export.webp` show the real app with a new library and copies of race photos from the Bathurst 1000. Conrod read the cars itself. Two makes were wrong and I corrected them in the app before the export picture.
 
 | File | Where | What |
 | --- | --- | --- |
@@ -90,22 +90,21 @@ Every picture shows the real app screens, a real race photo, or a credited Wikim
 | `moment.webp` | Custom AI | The same, for Spotter and Decider |
 | `car-meet.webp` | Guide: car meets | "Car meet Singapore" by Iorisrandombses5001, Wikimedia Commons, CC0 |
 | `dealership.webp` | Guide: dealership stock | "Münster, Beresa, Mercedes-Benz C-Klasse Cabrio -- 2018 -- 1708" by Dietmar Rabich, Wikimedia Commons, CC BY-SA 4.0 |
-| `setup.webp` | Guide: getting started | The setup wizard asking what you shoot. Demo screen: built-in demo library with sample albums behind the wizard. To retake. |
-| `import.webp` | Guide: first race day | The Import photos sheet with a folder of photos picked. Demo screen: sample `benchmark_*.jpg` photos from a scratch folder path (`/tmp/opencode/...`). To retake. |
-| `entry-list.webp` | Guide: race weekend | The Import photos sheet with Advanced open and the Entry list button. Demo screen: same sample photos and scratch folder path as `import.webp`. To retake. |
-| `export.webp` | Guide: hand over | The Export sheet listing stars, colour labels and keywords. Demo screen: built-in demo library with sample photos. To retake. |
+| `setup.webp` | Guide: getting started | The setup wizard asking what you shoot. The library behind it is new and empty. |
+| `import.webp` | Guide: first race day | The Import photos sheet with a folder of photos picked. |
+| `entry-list.webp` | Guide: race weekend | The Import photos sheet with Advanced open and the Entry list button. Same photos as `import.webp`. |
+| `export.webp` | Guide: hand over | The Export sheet listing stars, colour labels and keywords. Open over Review, after a real scan. |
 
 To replace one, keep the file name, and update `width`, `height` and `alt` in
 `index.html` if the picture changes.
 
-## Pictures to retake
+## Taking new pictures
 
-Take these in the real app, on a computer with a real library. Do not use the demo library (`--mock`).
+Take them in the real app, not with the demo library (`--mock`).
 
-- `setup.webp`: the first-run setup wizard, page 1, **What do you shoot?**, over a clean Library with no demo albums in the sidebar. No album card or sidebar album names behind the wizard.
-- `export.webp`: the **Export** sheet open over Review (not over the Library), for a real scanned album. **To write** listing that album's real photos with their stars, colour labels and keywords, and the **Export N files** button.
-- `import.webp`: the **Import photos** sheet with a real shoot folder picked. The path is that folder's real path. Ticked photos on the left, **Album name**, **Shoot type**, **Workflow**, **Identify**, **Blur strictness** and **Write the files after the scan** on the right. No scratch paths, no `benchmark_*.jpg` file names, no scratch folder names in the left pane.
-- `entry-list.webp`: the same real **Import photos** sheet, with **Advanced** open and **Entry list (CSV or JSON)…** visible at the bottom of the right pane. Same real folder as `import.webp`.
+- Use a new library, so no private album names show.
+- Use copies of the photos in a folder with a plain name, so no private path shows.
+- Only use photos that may be public, without recognisable people. Never add the raw files to this repository.
 
 ## Notes
 
