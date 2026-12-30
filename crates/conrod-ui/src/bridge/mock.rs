@@ -257,7 +257,7 @@ pub(crate) fn mock_settings() -> Value {
             "identify_vision_workers": 2, "identify_decision_workers": 1,
         }),
         json!({
-            "use_known_vehicles": true, "normalise_names": true,
+            "use_known_vehicles": true,
             "write_rating": true, "write_label": true,
             "overwrite_rating": false, "overwrite_label": false,
             "write_caption": true, "overwrite_caption": false, "write_plate_keyword": true,

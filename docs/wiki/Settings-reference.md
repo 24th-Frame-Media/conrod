@@ -68,7 +68,6 @@ Scores and fractions for rare cases: **Sharp at**, **Blurred below**, **Detectio
 
 - **Use known vehicles**: fills blanks from cars you have met before.
 - **Known vehicles**: opens the table of plates and cars. Click a field to edit it. Tick rows to merge or remove them.
-- **Tidy make and model names**: this switch has no effect yet.
 - **Entry list**: a CSV or JSON file with number, team, drivers, make, model and sponsors. Team and drivers are then filled in from the car number.
 - **Skip the vision model for listed numbers**: with an entry list, a confident number that names one entry fills car, team and drivers from the list without asking the vision model. Turn it off here.
 

@@ -927,7 +927,7 @@ mod tests {
             }),
             json!({
                 "check_model_updates": true, "moments_threshold": 0.85,
-                "use_known_vehicles": true, "normalise_names": true, "entry_list": "",
+                "use_known_vehicles": true, "entry_list": "",
                 "vlm_timeout": 120, "vlm_max_retries": 2, "vlm_input_edge": 1024,
                 "use_vehicle_classifier": true,
             }),
