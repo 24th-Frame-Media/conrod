@@ -53,6 +53,10 @@ const MIN_THIRD_TILES: usize = 2;
 const TILE_PCT: f64 = 0.80;
 /// Lower rating floor when severe blur saturates the structure function.
 const SEVERE_BLUR_CAP: f64 = 0.25;
+/// Softest `aniso` that still reads as motion. On 409 real cars the smeared
+/// ones came out at 0.36..0.70 and close-ups with a shallow depth of field at
+/// 0.78 and up: motion softens one direction, depth of field all of them.
+const MOTION_ANISO: f64 = 0.70;
 /// Minimum ratio between sharpest and softest third to name a sharp end.
 const END_RATIO: f64 = 1.22;
 /// Minimum absolute `sf` gap between sharpest and softest third.
@@ -407,7 +411,10 @@ pub fn blur_cap(m: &MotionBlur, strictness: BlurStrictness) -> Option<f64> {
     } else {
         m.sf_along
     };
-    if sf.is_finite() && sf < soft_start {
+    let directional = m.aniso.is_finite() && m.aniso <= MOTION_ANISO;
+    let everywhere =
+        m.sf_along.max(m.sf_across) < blurred_at && m.sf_min.is_finite() && m.sf_across.is_finite();
+    if sf.is_finite() && sf < soft_start && (directional || everywhere) {
         let c = if sf >= blurred_at {
             let t = (sf - blurred_at) / (soft_start - blurred_at);
             BLURRED_BELOW + t * (SHARP_AT - BLURRED_BELOW)
@@ -603,6 +610,27 @@ mod tests {
             cap <= BLURRED_BELOW,
             "motion-smeared subject must be capped at or below BLURRED_BELOW (got {cap:.3})"
         );
+    }
+
+    #[test]
+    fn a_shallow_close_up_is_not_motion_but_a_smeared_car_is() {
+        // Along and across, as measured on real frames.
+        let read = |along: f64, across: f64| MotionBlur {
+            sf_dirs: [along, f64::NAN, across, f64::NAN],
+            sf_min: along.min(across),
+            sf_along: along,
+            sf_across: across,
+            aniso: along / across,
+            tiles: 100,
+        };
+        let cap = |m| blur_cap(&m, BlurStrictness::Critical);
+        for (along, across) in [(0.059, 0.047), (0.078, 0.053), (0.072, 0.059)] {
+            assert_eq!(cap(read(along, across)), None, "{along} {across}");
+        }
+        for (along, across) in [(0.047, 0.102), (0.051, 0.130), (0.042, 0.048)] {
+            let cap = cap(read(along, across)).expect("smeared or out of focus");
+            assert!(cap < BLURRED_BELOW, "{along} {across}: {cap}");
+        }
     }
 
     #[test]

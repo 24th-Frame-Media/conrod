@@ -48,12 +48,6 @@ pub struct EdgeBlur {
     pub sigma_best: f64,
     /// Highest per-direction value.
     pub sigma_worst: f64,
-    /// Median (50th-percentile) edge width across all directions (px); NaN if
-    /// unmeasured. Complements the 20th-percentile `sigma` by exposing heavy
-    /// blur whose tail was fooled by 20% noisy or sharpened ridges.
-    pub sigma_p50: f64,
-    /// Highest per-direction median edge width (px); NaN if unmeasured.
-    pub sigma_worst_p50: f64,
     /// Index of that direction bin (edge-normal angle: 0=0deg, 1=45, 2=90, 3=135).
     pub worst_dir: u8,
     /// Per-bin value, NaN where the bin had too few edges.
@@ -115,8 +109,6 @@ impl EdgeBlur {
             sigma: f64::NAN,
             sigma_best: f64::NAN,
             sigma_worst: f64::NAN,
-            sigma_p50: f64::NAN,
-            sigma_worst_p50: f64::NAN,
             worst_dir: 0,
             dirs: [f64::NAN; 4],
             edges,
@@ -128,11 +120,6 @@ impl EdgeBlur {
     /// `sigma_worst` in native pixels, expressed at [`REFERENCE_EDGE`].
     pub fn sigma_worst_at_reference(&self, long_edge: usize) -> f64 {
         at_reference(self.sigma_worst, long_edge)
-    }
-
-    /// `sigma_worst_p50` in native pixels, expressed at [`REFERENCE_EDGE`].
-    pub fn sigma_worst_p50_at_reference(&self, long_edge: usize) -> f64 {
-        at_reference(self.sigma_worst_p50, long_edge)
     }
 
     /// The region has no edges strong enough to judge: its census found only
@@ -475,12 +462,10 @@ fn summarize_edges(mut edges: Vec<(f32, u8)>, kf: f64, contrast: f64, noise: f64
 
     let mut all: Vec<f32> = edges.iter().map(|&(s, _)| s).collect();
     let sigma = f64::from(pick(&mut all, 0.2)) * kf;
-    let sigma_p50 = f64::from(pick(&mut all, 0.5)) * kf;
 
-    // Per direction bin: 20th and 50th percentiles, for bins with enough edges.
+    // Per direction bin: the same 20th percentile, for bins with enough edges.
     let need = 40.max((n as f32 * 0.04).round() as usize);
     let mut dirs = [f64::NAN; 4];
-    let mut dirs_p50 = [f64::NAN; 4];
     for bin in 0..4 {
         let mut v: Vec<f32> = edges
             .iter()
@@ -489,7 +474,6 @@ fn summarize_edges(mut edges: Vec<(f32, u8)>, kf: f64, contrast: f64, noise: f64
             .collect();
         if v.len() >= need {
             dirs[bin] = f64::from(pick(&mut v, 0.2)) * kf;
-            dirs_p50[bin] = f64::from(pick(&mut v, 0.5)) * kf;
         }
     }
     let valid: Vec<(usize, f64)> = dirs
@@ -503,19 +487,11 @@ fn summarize_edges(mut edges: Vec<(f32, u8)>, kf: f64, contrast: f64, noise: f64
         .max_by(|a, b| a.1.total_cmp(&b.1))
         .unwrap_or((0, f64::NAN));
     let sigma_best = valid.iter().map(|&(_, v)| v).fold(f64::NAN, f64::min);
-    let sigma_worst_p50 = dirs_p50
-        .iter()
-        .copied()
-        .filter(|v| !v.is_nan())
-        .reduce(f64::max)
-        .unwrap_or(f64::NAN);
 
     EdgeBlur {
         sigma,
         sigma_best,
         sigma_worst,
-        sigma_p50,
-        sigma_worst_p50,
         worst_dir: worst_dir as u8,
         dirs,
         edges: n,
@@ -1161,10 +1137,6 @@ mod tests {
             "budgeted sharp box should stay near native full measurement: budgeted {:.3} vs full {:.3}",
             budgeted.sigma_worst,
             full.sigma_worst
-        );
-        assert!(
-            budgeted.sigma_p50.is_finite() && budgeted.sigma_worst_p50.is_finite(),
-            "median edge blur must be reported: {budgeted:?}"
         );
     }
 

@@ -632,17 +632,12 @@ pub fn bare_frame(grey: &Gray, strictness: &str, af_subject: Option<f64>) -> Bar
 #[doc(hidden)]
 #[derive(Debug, Clone, Copy)]
 pub struct SubjectBlur {
-    /// The whole detector box (20th-percentile worst direction).
+    /// The whole detector box.
     pub whole: f64,
-    /// The whole detector box median (50th-percentile worst direction).
-    pub whole_p50: f64,
     /// The box's centre 60% (20%..80% on each axis); NaN when too small to
     /// measure.
     pub centre: f64,
-    /// Edge contrast (`EdgeBlur::contrast`) of the box's centre 60%; NaN when
-    /// unmeasured.
-    pub centre_contrast: f64,
-    /// The worse of `whole` and `centre`.
+    /// The worse of the two, which is what a subject's score is derived from.
     pub worst: f64,
     /// How strong the whole box's strongest edges are
     /// (`EdgeBlur::contrast`, 0..255 luma units); NaN when unmeasured.
@@ -692,12 +687,7 @@ pub fn subject_blur(grey: &Gray, bbox: [f64; 4], long_edge: usize) -> SubjectBlu
     } else {
         edges.sigma_worst_at_reference(long_edge)
     };
-    let whole_p50 = if edges.flat() {
-        f64::NAN
-    } else {
-        edges.sigma_worst_p50_at_reference(long_edge)
-    };
-    let centre_edges = conrod_vision::edgeblur::measure(
+    let edges = conrod_vision::edgeblur::measure(
         grey,
         Some([
             between(x0, x1, 0.2),
@@ -706,11 +696,10 @@ pub fn subject_blur(grey: &Gray, bbox: [f64; 4], long_edge: usize) -> SubjectBlu
             between(y0, y1, 0.8),
         ]),
     );
-    let centre_contrast = centre_edges.contrast;
-    let centre = if centre_edges.flat() {
+    let centre = if edges.flat() {
         f64::NAN
     } else {
-        centre_edges.sigma_worst_at_reference(long_edge)
+        edges.sigma_worst_at_reference(long_edge)
     };
     // `f64::max` ignores a NaN, so the centre keeps the whole-box value when it
     // could not be measured, and an unmeasured whole box leaves the centre.
@@ -721,9 +710,7 @@ pub fn subject_blur(grey: &Gray, bbox: [f64; 4], long_edge: usize) -> SubjectBlu
     };
     SubjectBlur {
         whole,
-        whole_p50,
         centre,
-        centre_contrast,
         worst,
         contrast,
     }
@@ -769,30 +756,11 @@ pub(crate) fn rate_detected(
     let mut measured = focus.measured;
     let tile = focus.score;
     let blur = subject_blur(grey, bbox, grey.width.max(grey.height));
-    // Consult the centre 60% when the tiles already suspect softness, OR when
-    // the centre has strong real contrast (not a texture-poor panel) and is
-    // markedly softer than the whole box (a sharp banner or fence in the bbox
-    // margin vouching for a blurred car body).
-    let centre_much_softer = blur.centre.is_finite()
-        && blur.whole.is_finite()
-        && blur.centre_contrast >= SMEARED_CONTRAST
-        && blur.centre >= 2.0
-        && blur.centre >= blur.whole * 1.6;
-    let mut worst = if tile < 0.80 || centre_much_softer {
-        blur.worst
-    } else {
-        blur.whole
-    };
-    // Guard against heavily blurred subjects whose 20th percentile was fooled
-    // by a sliver of sharp noise or highlight ridges while the median edge
-    // width across the box is severely wide.
-    if worst.is_finite()
-        && blur.whole_p50.is_finite()
-        && blur.whole_p50 >= 3.2
-        && blur.whole_p50 >= worst * 2.2
-    {
-        worst = worst.max(blur.whole_p50 * 0.65);
-    }
+    // The centre is consulted only when the tiles already suspect softness: a
+    // texture-poor but sharp body reads soft at the centre (its edge floor is
+    // region-relative), and asking it unasked demoted a crisp frame from 1.000
+    // to 0.797.
+    let worst = if tile < 0.80 { blur.worst } else { blur.whole };
     let detection =
         sharpness::rating_from_blur(worst, sharpness::BlurStrictness::parse(strictness));
     // The camera's focus area, when it sits on this subject and is big enough
@@ -821,10 +789,6 @@ pub(crate) fn rate_detected(
     }
     measured
 }
-
-/// Cap for a blurred subject sitting behind a sharp foreground rail/fence:
-/// strictly below [`sharpness::BLURRED_BELOW`] so it never lands at 3 stars.
-const BLURRED_BEHIND_RAIL_CAP: f64 = 0.60;
 
 /// Apply native directional motion-blur capping, background pan detection,
 /// native pan sharp-end selection, and foreground obstruction capping to a
@@ -872,19 +836,13 @@ pub(crate) fn finalize_detected_focus(
     }
 
     // A foreground edge crossed over the body -- a fence, armco, pole or
-    // marshal in front -- is not the car. A sharp car behind a defocused pole
-    // stays at the 3-star obstruction cap, while a blurred car behind a sharp
-    // rail drops below BLURRED_BELOW instead of getting 3 stars.
-    if region != "person" && !focus.panning {
-        match sharpness::obstruction_kind(grey, Some(bbox)) {
-            Some(Some(sharpness::Obstruction::BlurredForeground)) => {
-                focus.score = focus.score.min(flaw::OBSTRUCTION_CAP);
-            }
-            Some(Some(sharpness::Obstruction::SharpForeground)) => {
-                focus.score = focus.score.min(BLURRED_BEHIND_RAIL_CAP);
-            }
-            _ => {}
-        }
+    // marshal in front -- is not the car, whether the foreground is sharp or
+    // defocused. A sharp strip over a soft box is as often a close-up's plane
+    // of focus, so it stays at the same cap; a car that is itself smeared was
+    // capped above.
+    if region != "person" && !focus.panning && sharpness::obstructed(grey, Some(bbox)) == Some(true)
+    {
+        focus.score = focus.score.min(flaw::OBSTRUCTION_CAP);
     }
     pan
 }
@@ -2693,22 +2651,6 @@ mod tests {
             sharpness::stars_for(score) >= 4,
             "a sharp subject over a blurred background stays above four stars: sigma {:.3} -> {score:.3}",
             blur.worst
-        );
-    }
-
-    #[test]
-    fn rate_detected_checks_blurred_centre_even_when_tile_score_is_high() {
-        let frame = subject_frame(0, 3);
-        let mut focus = sharpness::Sharpness {
-            measured: true,
-            score: 0.95,
-            ..Default::default()
-        };
-        assert!(rate_detected(&mut focus, &frame, CAR_BOX, None, "strict"));
-        assert!(
-            focus.score < sharpness::KEEPER_MIN_RATING,
-            "sharp margins with high tile score must not rescue a blurred body: {:.3}",
-            focus.score
         );
     }
 
