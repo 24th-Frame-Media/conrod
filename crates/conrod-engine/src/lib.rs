@@ -2688,6 +2688,53 @@ mod tests {
     }
 
     #[test]
+    fn upright_lines_behind_a_close_up_do_not_make_it_a_smeared_car() {
+        // Upright streaks behind the box give a steady axis of 90 degrees. The
+        // subject has crisp upright lines too, like a grille: it is soft only
+        // along that guessed axis, and nothing in it is smeared sideways.
+        let (w, h) = (1800, 1200);
+        let (x0, y0, x1, y1) = (450usize, 420usize, 1350usize, 780usize);
+        let base = subject_frame(0, 0);
+        let car = |x: usize, y: usize| {
+            u32::from(base.data[(y + 400) % base.height * base.width + (x + 900) % base.width])
+        };
+        let mut data = vec![0u8; w * h];
+        for y in 0..h {
+            for x in 0..w {
+                data[y * w + x] = if (x0..x1).contains(&x) && (y0..y1).contains(&y) {
+                    ((y - 8..=y + 8).map(|sy| car(x, sy)).sum::<u32>() / 17) as u8
+                } else {
+                    (128.0 + 70.0 * (x as f64 * 0.45).sin()) as u8
+                };
+            }
+        }
+        let grey = Gray::new(w, h, data);
+        let bbox = [x0 as f64, y0 as f64, x1 as f64, y1 as f64];
+        let axis = conrod_vision::streaks::background_pan(&grey, bbox)
+            .filter(|p| p.consistency >= 0.5)
+            .map(|p| p.axis_deg);
+        assert!(
+            axis.is_some_and(|a| (a.abs() - 90.0).abs() < 10.0),
+            "{axis:?}"
+        );
+        let mut focus = sharpness::Sharpness {
+            measured: true,
+            score: 0.85,
+            ..Default::default()
+        };
+        finalize_detected_focus(
+            &mut focus,
+            &grey,
+            bbox,
+            "vehicle",
+            true,
+            &Settings::default(),
+            "moderate",
+        );
+        assert_eq!(focus.score, 0.85);
+    }
+
+    #[test]
     fn finalize_detected_focus_culls_heavy_motion_smear_and_reads_pan_sharp_end() {
         // Build a synthetic pan: horizontally streaked background outside the
         // car box, and a car box with either (a) heavy horizontal motion smear
