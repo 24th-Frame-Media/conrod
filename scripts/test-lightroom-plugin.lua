@@ -4037,7 +4037,7 @@ test('include_edited as anything but true leaves edited photos alone', function(
   eq(#photos[2]._presetCalls, 1, 'other photo')
 end)
 
-test('the preset is found by name and group; a null group means User Presets', function()
+test('a named group must match exactly; an ungrouped English preset still works', function()
   local specs = {
     { name = 'Track Warm', group = 'Other group' },
     { name = 'Track Warm', group = 'Racing' },
@@ -4054,15 +4054,74 @@ test('the preset is found by name and group; a null group means User Presets', f
   writeOut('preset.json', presetPackage({ preset = { name = 'Soft', group = nil },
     photos = { { path = racePath(1) } } }))
   runMenu('MenuApplyPreset.lua', 'Apply a preset, no group')
-  eq(second._presetCalls[1].preset, morePresets[3], 'null group is User Presets')
+  eq(second._presetCalls[1].preset, morePresets[3], 'found in User Presets')
 
   local third = makePhoto(racePath(1))
   setup({ third }, { { name = 'Soft', group = 'Racing' } }, { state = 'done' })
-  writeOut('preset.json', presetPackage({ preset = { name = 'Soft', group = nil },
+  writeOut('preset.json', presetPackage({ preset = { name = 'Soft', group = 'User Presets' },
     photos = { { path = racePath(1) } } }))
   runMenu('MenuApplyPreset.lua', 'Apply a preset, wrong group')
-  eq(#third._presetCalls, 0, 'a null group never matches another group')
+  eq(#third._presetCalls, 0, 'an explicit group never matches another group')
   contains('Lightroom does not know the preset "Soft" in the group "User Presets" yet.')
+end)
+
+test('an ungrouped preset can be in a German folder', function()
+  local photos, entries = racePhotos(1)
+  local _, presets = setup(photos, { { name = 'Soft', group = 'Benutzer-Presets' } }, { state = 'done' })
+  writeOut('preset.json', presetPackage({ preset = { name = 'Soft' }, photos = entries }))
+  runMenu('MenuApplyPreset.lua', 'Apply a preset, German folder')
+  eq(#photos[1]._presetCalls, 1, 'applied once')
+  eq(photos[1]._presetCalls[1].preset, presets[1], 'matched by name')
+end)
+
+test('an ungrouped preset prefers User Presets over another group', function()
+  local photos, entries = racePhotos(1)
+  local _, presets = setup(photos, { { name = 'Soft', group = 'Racing' }, { name = 'Soft' } }, { state = 'done' })
+  writeOut('preset.json', presetPackage({ preset = { name = 'Soft', group = '' }, photos = entries }))
+  runMenu('MenuApplyPreset.lua', 'Apply a preset, two groups')
+  eq(#photos[1]._presetCalls, 1, 'applied once')
+  eq(photos[1]._presetCalls[1].preset, presets[2], 'matched in User Presets')
+end)
+
+test('two matches in User Presets are ambiguous', function()
+  local photos, entries = racePhotos(1)
+  setup(photos, { { name = 'Soft' }, { name = 'Soft' } }, { state = 'done' })
+  writeOut('preset.json', presetPackage({ preset = { name = 'Soft' }, photos = entries }))
+  runMenu('MenuApplyPreset.lua', 'Apply a preset, two default matches')
+  eq(#photos[1]._presetCalls, 0, 'nothing applied')
+  contains('Lightroom has more than one preset called "Soft"')
+end)
+
+test('an ungrouped preset in two German folders is ambiguous', function()
+  local photos, entries = racePhotos(1)
+  setup(photos, { { name = 'Soft', group = 'Benutzer-Presets' },
+    { name = 'Soft', group = 'Rennsport' } }, { state = 'done' })
+  writeOut('preset.json', presetPackage({ preset = { name = 'Soft' }, photos = entries }))
+  runMenu('MenuApplyPreset.lua', 'Apply a preset, two German groups')
+  eq(#photos[1]._presetCalls, 0, 'nothing applied')
+  contains('Lightroom has more than one preset called "Soft". Rename one of them')
+  check(inOut('preset.json'), 'the file stays')
+end)
+
+test('an unreadable folder blocks both preferred and fallback matches', function()
+  for _, group in ipairs({ 'User Presets', 'Benutzer-Presets' }) do
+    local photos, entries = racePhotos(1)
+    setup(photos, { { name = 'Soft', group = group },
+      { name = 'Other', group = 'Racing', failPresets = true } }, { state = 'done' })
+    writeOut('preset.json', presetPackage({ preset = { name = 'Soft' }, photos = entries }))
+    runMenu('MenuApplyPreset.lua', 'Apply a preset, unreadable after ' .. group)
+    eq(#photos[1]._presetCalls, 0, 'nothing applied')
+    check(inOut('preset.json'), 'the file stays')
+  end
+end)
+
+test('a missing ungrouped preset does not name a folder', function()
+  local photos, entries = racePhotos(1)
+  setup(photos, {}, { state = 'done' })
+  writeOut('preset.json', presetPackage({ preset = { name = 'Soft' }, photos = entries }))
+  runMenu('MenuApplyPreset.lua', 'Apply a preset, unknown without a group')
+  eq(#photos[1]._presetCalls, 0, 'nothing applied')
+  contains('Lightroom does not know the preset "Soft" yet.')
 end)
 
 test('a preset id inside the file never redirects the match', function()

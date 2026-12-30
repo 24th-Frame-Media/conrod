@@ -168,10 +168,10 @@ pub(crate) struct CatalogPreset {
     /// Programs that already hold this preset on this computer.
     pub holders: Vec<&'static str>,
     /// The name written inside the preset file (Lightroom finds a
-    /// preset by exact name and group; see the bridge package).
+    /// preset by exact name and, when supplied, group).
     pub file_name: String,
-    /// The group written inside the preset file, or `None` when it
-    /// writes none (Lightroom then lists it under "User Presets").
+    /// The group written inside the preset file. With `None` the bridge tries
+    /// "User Presets" first, then a unique match across all folders.
     pub file_group: Option<String>,
     /// True only when Conrod's library holds the preset.
     pub removable: bool,

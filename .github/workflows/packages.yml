@@ -8,6 +8,8 @@ on:
       - 'scripts/package-linux.sh'
       - 'scripts/check-package-linux.sh'
       - 'scripts/check-installer.ps1'
+      - 'scripts/*package-windows.py'
+      - 'lightroom-plugin/**'
       - 'scripts/assets.json'
       - 'crates/conrod-ui/Cargo.toml'
       - 'crates/conrod-ui/icons/**'
@@ -18,6 +20,8 @@ on:
       - 'scripts/package-linux.sh'
       - 'scripts/check-package-linux.sh'
       - 'scripts/check-installer.ps1'
+      - 'scripts/*package-windows.py'
+      - 'lightroom-plugin/**'
       - 'scripts/assets.json'
       - 'crates/conrod-ui/Cargo.toml'
       - 'crates/conrod-ui/icons/**'
@@ -77,3 +81,7 @@ jobs:
             appstream flatpak-builder shellcheck python3
       - name: Run the Linux packaging check
         run: bash scripts/check-package-linux.sh
+      - name: Test Windows archive checks with sample NSIS installers
+        run: |
+          sudo apt-get install -y --no-install-recommends nsis 7zip
+          python3 scripts/test-package-windows.py

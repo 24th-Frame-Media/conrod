@@ -6,7 +6,8 @@ next, and the same steps as menu items.
 
 ## Install
 
-Conrod installs the plug-in for you: **Settings > Lightroom > Install plug-in**
+On Windows, use the installer or unzip the whole portable folder (beta 4 or later).
+In Conrod, **Settings > External > Install in Lightroom**
 copies this folder into `%APPDATA%\Adobe\Lightroom\Modules\` (macOS:
 `~/Library/Application Support/Adobe/Lightroom/Modules/`) and keeps it current
 when the app updates. Restart Lightroom Classic after an install or update.
@@ -125,7 +126,9 @@ folder in view by `album.root` (equal, above or below) or by their photo paths.
   counted. Up to 500 photos go into one write block, which is one step of Edit > Undo. A block Lightroom refuses is split in halves until the refused photo is alone.
 - `getTargetPhotos()` returns the whole filmstrip when nothing is selected, so
   the selection is counted only when `getTargetPhoto()` is not nil.
-- Presets are found by exact name and group (no group means "User Presets");
+- Presets are found by exact name and group. With no group, the plug-in checks
+  "User Presets" first. If no name matches there, it checks all folders.
+  More than one match at either step stops the job.
   Lightroom's preset id is not the id inside the file and is never used.
 
 ### Tests

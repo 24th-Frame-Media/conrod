@@ -3,7 +3,7 @@
 -- Develop settings change only here, only by applying a preset object that
 -- Lightroom itself returns, and only to the photos Conrod listed. Photos that
 -- already have edits are skipped unless Conrod said to include them. The
--- preset is found by exact name and group: Lightroom's own preset ids are not
+-- preset is found by exact name and optional group: Lightroom's own preset ids are not
 -- the ids inside the preset files, so they are never used.
 
 local use = ...
@@ -14,9 +14,6 @@ local Util = use 'Util'
 local Write = use 'Write'
 
 local Presets = {}
-
--- The folder Lightroom lists a preset in when its file has no group.
-Presets.DEFAULT_GROUP = 'User Presets'
 
 local safe = Util.pcall
 
@@ -48,12 +45,13 @@ function Presets.fromPackage(data)
   end
   return {
     name = preset.name,
-    group = group or Presets.DEFAULT_GROUP,
+    group = group,
     includeEdited = data.include_edited == true,
   }
 end
 
--- Finds the preset by exact name and group. Returns the preset, or nil plus
+-- With no group, prefer an exact match in User Presets. If none, try all
+-- folders: the SDK does not promise an English name. Returns the preset, or nil plus
 -- 'notfound' or 'ambiguous', or plus 'unreadable' and a cause when a
 -- folder's presets cannot be read: a folder that fails is never quietly
 -- skipped, or a preset could look unique, or missing, when it is neither.
@@ -68,7 +66,7 @@ function Presets.find(info)
   if type(folders) ~= 'table' then
     return nil, 'unreadable', 'Lightroom returned no preset folder list'
   end
-  local candidates, seen = {}, {}
+  local candidates, preferred, seen = {}, {}, {}
   local unreadable = nil
   local function visit(folder, depth)
     if folder == nil or seen[folder] or unreadable then
@@ -91,8 +89,12 @@ function Presets.find(info)
     end
     for _, preset in ipairs(presets) do
       local okPresetName, presetName = safe(function() return preset:getName() end)
-      if okPresetName and presetName == info.name and folderName == info.group then
-        candidates[#candidates + 1] = preset
+      if okPresetName and presetName == info.name and (not info.group or folderName == info.group) then
+        if not info.group and folderName == 'User Presets' then
+          preferred[#preferred + 1] = preset
+        else
+          candidates[#candidates + 1] = preset
+        end
       end
     end
     -- The documented folder API lists direct presets only. If a build also
@@ -111,6 +113,9 @@ function Presets.find(info)
   end
   if unreadable then
     return nil, 'unreadable', unreadable
+  end
+  if #preferred > 0 then
+    candidates = preferred
   end
   if #candidates == 1 then
     return candidates[1]
