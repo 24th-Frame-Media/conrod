@@ -805,8 +805,7 @@ pub(crate) fn finalize_detected_focus(
 ) -> Option<conrod_vision::streaks::Pan> {
     let long_edge = grey.width.max(grey.height);
     // One measurement answers both the pan flag and the streak axis (which
-    // also guides directional motion-blur checking, pan sharp-end detection,
-    // and framing lead room).
+    // also guides pan sharp-end detection and framing lead room).
     let pan = conrod_vision::streaks::background_pan(grey, bbox);
     let pan_axis = pan.filter(|p| p.consistency >= 0.5).map(|p| p.axis_deg);
 
@@ -814,8 +813,10 @@ pub(crate) fn finalize_detected_focus(
     // blur and directional motion smear (including busy/dotted liveries) that
     // fool edgeblur's 20th-percentile local NMS ridges. Evaluated BEFORE the
     // pan flag so a horribly blurred missed pan is never excused as a pan.
+    // Always along the horizontal: the axis read off a close-up's background
+    // is a guess, and following it rejected sharp frames.
     if region != "person" && !focus.learned {
-        let motion = conrod_vision::motion::measure(grey, bbox, long_edge, pan_axis);
+        let motion = conrod_vision::motion::measure(grey, bbox, long_edge, None);
         if let Some(cap) =
             conrod_vision::motion::blur_cap(&motion, sharpness::BlurStrictness::parse(strictness))
         {

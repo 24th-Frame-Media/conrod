@@ -518,16 +518,12 @@ fn estimate(
     if region.x1 <= region.x0 || region.y1 <= region.y0 {
         return EdgeBlur::unmeasured(0);
     }
-    // For large interior boxes exceeding the pixel budget, sample native 1:1
-    // tiles across the box instead of downscaling with k >= 2.
-    if !outside && max_pixels > 0 {
-        let box_px = (region.x1 - region.x0).saturating_mul(region.y1 - region.y0);
-        if box_px > max_pixels {
-            if let Some(tiled) = estimate_native_tiled(image, region, max_pixels) {
-                return tiled;
-            }
-        }
-    }
+    // A large box is shrunk below, and a shrunk plane cannot say "sharper than
+    // k * MIN_SIGMA". Native 1:1 tiles can, so they get a say as well.
+    let box_px = (region.x1 - region.x0).saturating_mul(region.y1 - region.y0);
+    let tiled = (!outside && max_pixels > 0 && box_px > max_pixels)
+        .then(|| estimate_native_tiled(image, region, max_pixels))
+        .flatten();
     // The window carries the region plus enough reach for the blur and for the
     // area average's footprint. Outside, the window is the whole image.
     let (px0, py0, px1, py1) = if outside {
@@ -662,9 +658,6 @@ fn estimate(
             .max(FLOOR_SHARE * p98.min(MAX_FLOOR_CONTRAST))
     };
 
-    // Keep the native sharpness floor at MIN_SIGMA regardless of downscale `k`.
-    let min_sigma_plane = MIN_SIGMA / k as f32;
-
     // Non-maximum suppression along the (quantised) gradient normal, then the
     // ratio of the gradient before and after the extra blur.
     let mut edges: Vec<(f32, u8)> = Vec::new();
@@ -686,18 +679,26 @@ fn estimate(
             let r = (before / m).clamp(R_MIN, R_MAX);
             let sp = SIGMA0 / (r * r - 1.0).sqrt();
             let st = (sp * sp - PRE_SMOOTH * PRE_SMOOTH)
-                .max(min_sigma_plane * min_sigma_plane)
+                .max(MIN_SIGMA * MIN_SIGMA)
                 .sqrt();
             // Below the analysis resolution's own floor the answer is "sharper
             // than this plane can say", never zero.
-            let st = (st * st - extra_var)
-                .max(min_sigma_plane * min_sigma_plane)
-                .sqrt();
+            let st = (st * st - extra_var).max(MIN_SIGMA * MIN_SIGMA).sqrt();
             edges.push((st, bin as u8));
         }
     }
 
-    summarize_edges(edges, kf, f64::from(p98), f64::from(noise))
+    let plane = summarize_edges(edges, kf, f64::from(p98), f64::from(noise));
+    match tiled {
+        // The contrast stays the shrunk plane's: gradients are fainter pixel by
+        // pixel at 1:1, and what counts as faint is set on this plane.
+        Some(tiled) if tiled.sigma_worst < plane.sigma_worst => EdgeBlur {
+            contrast: plane.contrast,
+            noise: plane.noise,
+            ..tiled
+        },
+        _ => plane,
+    }
 }
 
 /// What the whole frame holds in absolute terms: how many *sharp* edge pixels
@@ -1138,6 +1139,30 @@ mod tests {
             budgeted.sigma_worst,
             full.sigma_worst
         );
+    }
+
+    #[test]
+    fn a_large_box_is_never_read_softer_or_fainter_than_its_shrunk_plane() {
+        // Crisp only between the sampled tiles, as a detail shot can be.
+        let soft = blurred(&blocks(900, 900, 60.0, 0.0, 5), 3.0);
+        let crisp = blocks(900, 900, 60.0, 0.0, 5);
+        let mut data = soft.data.clone();
+        for y in 170..330 {
+            for x in 170..330 {
+                data[y * 900 + x] = crisp.data[y * 900 + x];
+            }
+        }
+        let image = Gray::new(900, 900, data);
+        let whole = Rect {
+            x0: 0,
+            y0: 0,
+            x1: 900,
+            y1: 900,
+        };
+        let tiles = estimate_native_tiled(&image, whole, 60_000).unwrap();
+        let both = estimate(&image, None, false, 60_000);
+        assert!(tiles.contrast < both.contrast, "{tiles:?} {both:?}");
+        assert!(tiles.sigma_worst.is_nan() || both.sigma_worst <= tiles.sigma_worst);
     }
 
     #[test]
