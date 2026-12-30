@@ -2087,7 +2087,7 @@ export component App inherits Window {
     // faded it is taken away: a screen reader would still read it out.
     property <float> splash-shown: Shell.splash ? 1 : 0;
     animate splash-shown { duration: 150ms; }
-    if Shell.splash || root.splash-shown > 0: Splash {
+    if root.splash-shown > 0 || Shell.splash: Splash {
         y: 40px;
         height: parent.height - 40px;
         opacity: root.splash-shown;
