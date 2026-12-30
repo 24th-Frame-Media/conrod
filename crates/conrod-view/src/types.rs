@@ -240,6 +240,7 @@ pub struct ScanStatus {
     pub errors: i64,
     pub error_samples: Vec<String>,
     pub resume_stage: Option<String>,
+    pub identify_skipped: i64,
 }
 
 /// The global defaults; an album's `settings_json` overrides the same keys.

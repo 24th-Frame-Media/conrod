@@ -416,7 +416,7 @@ mod tests {
                 "splash" => {
                     assert_eq!(route.page, Page::Library);
                     assert!(
-                        window.contains("up: Shell.splash"),
+                        window.contains("|| Shell.splash: Splash {"),
                         "the splash has its slot"
                     );
                 }

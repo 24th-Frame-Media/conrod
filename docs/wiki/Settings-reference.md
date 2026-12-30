@@ -68,7 +68,6 @@ Scores and fractions for rare cases: **Sharp at**, **Blurred below**, **Detectio
 
 - **Use known vehicles**: fills blanks from cars you have met before.
 - **Known vehicles**: opens the table of plates and cars. Click a field to edit it. Tick rows to merge or remove them.
-- **Tidy make and model names**: this switch has no effect yet.
 - **Entry list**: a CSV or JSON file with number, team, drivers, make, model and sponsors. Team and drivers are then filled in from the car number.
 - **Skip the vision model for listed numbers**: with an entry list, a confident number that names one entry fills car, team and drivers from the list without asking the vision model. Turn it off here.
 
@@ -84,7 +83,7 @@ Scores and fractions for rare cases: **Sharp at**, **Blurred below**, **Detectio
 
 - **Write the files after each scan**: brings the files up to date as soon as an album is scanned. On by default. Off leaves it to **Export** in Review.
 - **Write star rating**, **Write colour label**, **Write caption** and **Write plate as a keyword**: each can be left out. A file has no place for a pick, so a pick becomes a keyword and the colour label chosen for it under Culling.
-- **Write sidecars next to RAW files**: on by default. Canon RAW files then stay as they are, with an XMP file beside them. JPEGs carry the writing inside. Only with this off does Conrod write into the Canon RAW file itself.
+- **Write sidecars next to RAW files**: on by default. RAW files then stay as they are, with an XMP file beside them. JPEGs carry the writing inside. Only with this off does Conrod write into a Canon RAW file itself. It never writes into another maker's RAW file.
 - **Keyword prefix** goes in front of every keyword Conrod writes.
 
 **Overwrite existing metadata** (folded) decides, for stars, colour labels and captions, whether Conrod may replace what you set in another program. Off keeps it, and is the default for all three. What Conrod wrote itself it always brings up to date.

@@ -515,16 +515,23 @@ Text.preset = {
     .. 'folders, or are videos. Nothing was changed.',
 }
 
+local function presetLabel(name, group)
+  if group then
+    return string.format('"%s" in the group "%s"', name, group)
+  end
+  return string.format('"%s"', name)
+end
+
 function Text.presetMissing(name, group)
-  return string.format('Lightroom does not know the preset "%s" in the group "%s" yet. '
+  return string.format('Lightroom does not know the preset %s yet. '
     .. 'Restart Lightroom, or import the preset in Lightroom, then press %s again. '
-    .. 'Nothing was changed.', name, group, Text.name.preset)
+    .. 'Nothing was changed.', presetLabel(name, group), Text.name.preset)
 end
 
 function Text.presetAmbiguous(name, group)
-  return string.format('Lightroom has more than one preset called "%s" in the group "%s". '
+  return string.format('Lightroom has more than one preset called %s. '
     .. 'Rename one of them, then press %s again. Nothing was changed.',
-    name, group, Text.name.preset)
+    presetLabel(name, group), Text.name.preset)
 end
 
 function Text.presetPreview(plan)

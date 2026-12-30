@@ -49,7 +49,7 @@ In the 2.0 beta, when a confident number names one entry, that entry fills car, 
 ## Scopes
 
 - **Keepers (suggested)**, the default: the keeper you picked by hand, or the suggested keeper of each burst.
-- **Everything**: every subject, including photos you have not kept. For now it leaves out cars that Conrod's own cull rejected ([#75](https://github.com/24th-Frame-Media/conrod/issues/75)). Give such a photo stars by hand and identify again to have it read.
+- **Everything**: includes cars the cull rejected and rejects you marked before the run. It skips bystanders and subjects you already reviewed. If you reject a car or photo while Conrod is reading it, Conrod skips it.
 
 Use Everything when you want keywords on frames you did not keep.
 
@@ -57,7 +57,9 @@ Use Everything when you want keywords on frames you did not keep.
 
 After a second import, some subjects may be unread. The status button in Review's bar offers **Read the new ones**, which reads just those. **Skip** reads nothing new, and what was read so far stays as it is.
 
-If Conrod closed after a car's race number was read but before the car was named, that car is still unread. **Read the new ones** names it. Cars that beta 2 already skipped are not repaired when you open the album. A full identify run brings them back. Cars you edited by hand stay as you set them and are not read again.
+If Conrod closed after reading a car's number but before naming it, **Read the new ones** picks up where it stopped. When you open the library, Conrod also checks once for cars beta 2 marked as read too soon. It leaves reviewed cars and hand edits alone.
+
+Beta 2 saved the same mark when you skipped naming or switched vision off. If a finished album has only number readings, Conrod leaves it alone. To name those cars, turn vision on and run a full identify.
 
 While an album is being read, its Scan page shows the steps that name subjects: **Reading numbers**, **Spotting moments** and **Naming subjects**, with what they find and how long is left. If an online service asks Conrod to slow down, the page says which service it waits for and when it tries again. **Stop** ends the wait. Review's main button reads **Show progress** and leads there.
 

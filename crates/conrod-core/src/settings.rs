@@ -645,7 +645,6 @@ pub struct Settings {
     /// default: a structured identification reply gains nothing from it, and
     /// a thinking model otherwise spends its whole token budget reasoning.
     pub vlm_reasoning: bool,
-    pub normalise_names: bool,
     pub burst_second_look: bool,
     pub group_by_burst: bool,
     /// Seconds between two frames of one camera that still belong to one
@@ -958,7 +957,6 @@ impl Default for Settings {
             vlm_timeout: 180.0,
             vlm_input_edge: 1568,
             vlm_reasoning: false,
-            normalise_names: true,
             burst_second_look: true,
             group_by_burst: true,
             burst_gap: crate::bursts::DEFAULT_BURST_GAP_SECONDS,
@@ -2028,6 +2026,27 @@ mod tests {
         .resolved();
         assert!(!no_moments.lanes().moments_detect);
         assert!(!no_moments.identify_decision);
+    }
+
+    #[test]
+    fn retired_name_switch_drops_out_without_changing_other_settings() {
+        let root = std::env::temp_dir().join(format!("conrod-retired-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("settings.json");
+        let mut stored = serde_json::to_value(Settings::fresh()).unwrap();
+        stored["use_known_vehicles"] = serde_json::json!(false);
+        stored["entry_list"] = serde_json::json!("entries.csv");
+        stored["vlm_timeout"] = serde_json::json!(42.0);
+        stored["normalise_names"] = serde_json::json!(false);
+        std::fs::write(&path, stored.to_string()).unwrap();
+        let loaded = Settings::load(&path);
+        assert!(loaded.corrupt.is_none());
+        loaded.save(&path).unwrap();
+        let saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+        assert!(saved.get("normalise_names").is_none());
+        stored.as_object_mut().unwrap().remove("normalise_names");
+        assert_eq!(saved, stored);
     }
 
     #[test]

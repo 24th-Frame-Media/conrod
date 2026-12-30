@@ -101,12 +101,18 @@ pub struct ShotLines {
 
 /// The camera line (body, lens, settings) and the date, from the frame's shot rows.
 /// A camera's name without the body serial some files append to the model
-/// ("Canon EOS R7 358034000852"): a trailing run of six or more digits.
+/// ("Canon EOS R7 358034000852", "E-M5 BEK504808"): a last word of six or more
+/// capitals and digits, at least five of them digits. No model's last word is.
 pub(crate) fn without_serial(camera: &str) -> String {
+    let serial = |word: &str| {
+        word.len() >= 6
+            && word
+                .bytes()
+                .all(|b| b.is_ascii_digit() || b.is_ascii_uppercase())
+            && word.bytes().filter(u8::is_ascii_digit).count() >= 5
+    };
     match camera.rsplit_once(' ') {
-        Some((name, tail)) if tail.len() >= 6 && tail.bytes().all(|b| b.is_ascii_digit()) => {
-            name.trim_end().to_string()
-        }
+        Some((name, tail)) if serial(tail) => name.trim_end().to_string(),
         _ => camera.to_string(),
     }
 }
@@ -474,6 +480,17 @@ mod tests {
             "Canon EOS R7",
             "the body serial is dropped"
         );
+        for (camera, name) in [
+            ("E-M5 BEK504808", "E-M5"),
+            ("X100V 13M01661", "X100V"),
+            ("DMC-GH4 XER1510300066", "DMC-GH4"),
+            ("NIKON D810 6003812", "NIKON D810"),
+            ("PENTAX K-1 Mark II", "PENTAX K-1 Mark II"),
+            ("Canon EOS 1100D", "Canon EOS 1100D"),
+            ("FinePix S5500", "FinePix S5500"),
+        ] {
+            assert_eq!(without_serial(camera), name);
+        }
         let model = Frame {
             camera: Some("Nikon Z 9".to_string()),
             ..Frame::default()

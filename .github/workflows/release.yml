@@ -220,7 +220,7 @@ jobs:
       - name: Build the installer
         run: cargo packager --release -f nsis
 
-      - name: Assemble the portable folder and rename the installer
+      - name: Assemble the portable zip and check both Windows packages
         shell: powershell
         env:
           VERSION: ${{ steps.version.outputs.value }}
@@ -240,7 +240,7 @@ jobs:
           $setup = Get-ChildItem target/release/Conrod_*_x64-setup.exe | Select-Object -First 1
           if (-not $setup) { throw "cargo packager produced no NSIS installer" }
           Move-Item $setup.FullName "dist/Conrod-$v-win64-setup.exe"
-          Compress-Archive -Path dist/Conrod -DestinationPath "dist/Conrod-$v-win64.zip"
+          python scripts/package-windows.py "dist/Conrod-$v-win64-setup.exe" "dist/Conrod-$v-win64.zip"
 
       # The same minisign key the old builds used, so the old client's
       # updater accepts this installer too. `signer sign` writes <file>.sig,

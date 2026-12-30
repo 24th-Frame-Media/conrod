@@ -23,7 +23,7 @@ The camera's own focus area helps Conrod decide what you pointed at.
 
 Every other car in the frame is a background car. It is dimmed in Review. It is never rated, picked or read, so a sharp parked car behind the subject cannot become the keeper.
 
-Focus areas are read from Canon RAW files (CR3 and CR2). Readers for Nikon, Sony, Fujifilm, Panasonic and Olympus or OM System RAW files are written, but Conrod does not read those file types yet. With no focus data, the sharpest car rule above applies.
+Focus areas are read from Canon, Sony, Fujifilm, Panasonic, Olympus and OM System RAW files, where the camera wrote one. Conrod does not read them from Nikon, Pentax or Samsung files. A photo focused by hand has none. With no focus data, the sharpest car rule above applies.
 
 ## The empty track
 
@@ -78,4 +78,4 @@ A hand star, pick or reject is yours. Running a step again and regrouping never 
 
 ## Look through the rejects
 
-Culling is unchanged from beta 2. It can still reject a good large close-up, and sideways motion blur can still get 3 stars or more. Look through the rejects before you delete anything. A rejected photo is only marked. Conrod never deletes your photos for you.
+Culling is stricter with sideways motion blur since beta 4, but it still makes mistakes. It can reject a good photo, and a blurred one can still get 3 stars or more. Albums scanned before keep their stars until you press **Scan again** (see [Doing it again](Albums-and-scanning.md#doing-it-again)). Look through the rejects before you delete anything. A rejected photo is only marked. Conrod never deletes your photos for you.

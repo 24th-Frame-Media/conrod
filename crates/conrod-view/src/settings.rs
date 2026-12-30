@@ -424,7 +424,7 @@ const PICK_LABEL_OPTIONS: [FieldOption; 6] = [
 
 /// Fields in page order. `kind` picks the control; `album` marks a per-album
 /// override.
-pub static FIELDS: [Field; 73] = [
+pub static FIELDS: [Field; 72] = [
     // ── culling ──
     album(options(
         Field {
@@ -618,12 +618,6 @@ pub static FIELDS: [Field; 73] = [
         Some("Fill blanks from cars you have met before."),
     ),
     field(
-        "normalise_names",
-        "Tidy make and model names",
-        FieldKind::Toggle,
-        Some("Fixes spelling and capitals, so the same car is written the same way."),
-    ),
-    field(
         "entry_list",
         "Entry list",
         FieldKind::Text,
@@ -790,7 +784,7 @@ pub static FIELDS: [Field; 73] = [
         "write_sidecar_for_raw",
         "Write sidecars next to RAW files",
         FieldKind::Toggle,
-        Some("Off, it goes inside the RAW file."),
+        Some("Off, it goes inside a Canon RAW file. Other RAW files always get a sidecar."),
     ),
     field(
         "keyword_prefix",
@@ -1000,7 +994,6 @@ pub static SECTIONS: [Section; 15] = [
         &[
             "use_known_vehicles",
             "page:known",
-            "normalise_names",
             "entry_list",
             "entry_fast_path",
             "entry_fast_path_confidence",
@@ -1435,7 +1428,7 @@ mod tests {
         }
     }
 
-    const LEGACY_GROUPS: [&str; 32] = [
+    const LEGACY_GROUPS: [&str; 31] = [
         "detect_conf",
         "min_box_fraction",
         "max_vehicles_per_frame",
@@ -1457,7 +1450,6 @@ mod tests {
         "vlm_input_edge",
         "use_known_vehicles",
         "entry_list",
-        "normalise_names",
         "write_rating",
         "write_label",
         "overwrite_rating",
@@ -1708,6 +1700,20 @@ mod tests {
         let mut sorted = album.clone();
         sorted.sort();
         assert_eq!(overridable, sorted);
+    }
+
+    #[test]
+    fn retired_name_switch_is_absent_from_settings_and_search() {
+        let on_page = fields_of("known-fill")
+            .iter()
+            .any(|field| field.key == "normalise_names");
+        let found = [
+            "normalise_names",
+            "Tidy make and model names",
+            "Fixes spelling and capitals",
+        ]
+        .map(|query| search_fields(query).len());
+        assert_eq!((on_page, found), (false, [0; 3]));
     }
 
     #[test]

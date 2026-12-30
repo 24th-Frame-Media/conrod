@@ -1726,6 +1726,31 @@ pub fn openrouter_key_reply(status: u16, body: &Value) -> Result<Value, String> 
     }))
 }
 
+// A provider can echo the key in an error page. Use only the status, even
+// when the page happens to be valid JSON.
+fn key_check_error(provider: &str, error: ureq::Error) -> String {
+    match error {
+        ureq::Error::StatusCode(status @ (401 | 403)) => {
+            format!("{provider} refused the key ({status}). Check the key and its permissions.")
+        }
+        ureq::Error::StatusCode(429) => {
+            format!("{provider}: Too many requests (429). Try again later.")
+        }
+        ureq::Error::StatusCode(status @ 500..=599) => {
+            format!("{provider} is unavailable ({status}). Try again later.")
+        }
+        ureq::Error::StatusCode(status) => format!("{provider} answered {status}."),
+        ureq::Error::Io(_)
+        | ureq::Error::Timeout(_)
+        | ureq::Error::HostNotFound
+        | ureq::Error::ConnectionFailed => format!("{provider} could not be reached."),
+        ureq::Error::Http(_) => {
+            format!("Check the {provider} key for extra spaces or line breaks.")
+        }
+        _ => format!("Conrod could not complete the {provider} key check."),
+    }
+}
+
 /// Ask OpenRouter who a key belongs to, without spending a request on a model.
 /// `openrouter_key_at` takes its URL so a test can point it at a local server.
 pub fn openrouter_key_at(url: &str, key: &str) -> Result<Value, String> {
@@ -1739,18 +1764,17 @@ pub fn openrouter_key_at(url: &str, key: &str) -> Result<Value, String> {
         .get(url)
         .header("Authorization", &format!("Bearer {key}"))
         .call()
-        .map_err(|e| {
-            format!(
-                "OpenRouter could not be reached: {}",
-                e.to_string().replace(key, "***")
-            )
-        })?;
+        .map_err(|e| key_check_error("OpenRouter", e))?;
     let status = reply.status().as_u16();
     let body: Value = reply
         .body_mut()
         .read_json()
-        .map_err(|e| format!("OpenRouter replied without JSON: {e}"))?;
-    openrouter_key_reply(status, &body)
+        .map_err(|_| "OpenRouter replied without JSON")?;
+    let mut account = openrouter_key_reply(status, &body).map_err(|e| e.replace(key, "***"))?;
+    if let Some(label) = account["label"].as_str() {
+        account["label"] = Value::String(label.replace(key, "***"));
+    }
+    Ok(account)
 }
 
 pub fn openrouter_key_check(key: &str) -> Result<Value, String> {
@@ -1803,18 +1827,13 @@ pub fn opencode_key_at(url: &str, key: &str) -> Result<Value, String> {
         .header("Authorization", &format!("Bearer {key}"))
         .header("User-Agent", OPENCODE_USER_AGENT)
         .call()
-        .map_err(|e| {
-            format!(
-                "OpenCode could not be reached: {}",
-                e.to_string().replace(key, "***")
-            )
-        })?;
+        .map_err(|e| key_check_error("OpenCode", e))?;
     let status = reply.status().as_u16();
     let body: Value = reply
         .body_mut()
         .read_json()
-        .map_err(|e| format!("OpenCode replied without JSON: {e}"))?;
-    opencode_key_reply(status, &body)
+        .map_err(|_| "OpenCode replied without JSON")?;
+    opencode_key_reply(status, &body).map_err(|e| e.replace(key, "***"))
 }
 
 pub fn opencode_key_check(key: &str) -> Result<Value, String> {
@@ -5152,6 +5171,49 @@ mod tests {
             .unwrap()["number"],
             "7"
         );
+    }
+
+    #[test]
+    fn key_checks_distinguish_refusal_rate_limit_and_server_failure() {
+        use std::io::{BufRead, BufReader, Write};
+        for check in [openrouter_key_at, opencode_key_at] {
+            for (status, expected) in [
+                (401, "refused"),
+                (403, "refused"),
+                (429, "Too many requests"),
+                (503, "unavailable"),
+            ] {
+                let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+                let url = format!("http://{}/key", listener.local_addr().unwrap());
+                let server = std::thread::spawn(move || {
+                    let (mut stream, _) = listener.accept().unwrap();
+                    for line in BufReader::new(&stream).lines() {
+                        if line.unwrap().is_empty() {
+                            break;
+                        }
+                    }
+                    let body = if status == 401 {
+                        r#"{"error":{"message":"test-secret"}}"#
+                    } else {
+                        "test-secret"
+                    };
+                    write!(
+                        stream,
+                        "HTTP/1.1 {status} Error\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                    .unwrap();
+                });
+                let error = check(&url, "test-secret").unwrap_err();
+                server.join().unwrap();
+                assert!(!error.contains("test-secret"));
+                assert!(
+                    error.contains(expected) && error.contains(&status.to_string()),
+                    "{error}"
+                );
+                assert!(!error.contains("could not be reached"));
+            }
+        }
     }
 
     #[test]

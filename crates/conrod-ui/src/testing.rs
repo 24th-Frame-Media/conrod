@@ -350,8 +350,30 @@ fn a_click_is_not_spent_on_the_keys() {
 }
 
 #[test]
+fn accessible_startup_text_leaves_with_the_splash() {
+    use i_slint_backend_testing::{mock_elapsed_time, ElementHandle};
+    let app = window();
+    app.global::<crate::Shell>().set_splash(true);
+    app.global::<crate::Startup>()
+        .set_label("Checking models".into());
+    let present = |label| {
+        ElementHandle::find_by_accessible_label(&app, label)
+            .next()
+            .is_some()
+    };
+    assert!(present("Starting Conrod") && present("Checking models"));
+    mock_elapsed_time(std::time::Duration::from_millis(160));
+    app.global::<crate::Shell>().set_splash(false);
+    assert!(present("Starting Conrod"), "the splash is still fading");
+    mock_elapsed_time(std::time::Duration::from_millis(160));
+    assert!(!present("Starting Conrod"));
+    assert!(!present("Checking models"));
+}
+
+#[test]
 fn the_window_builds_and_the_splash_is_found_by_its_accessible_label() {
     let app = window();
+    app.global::<crate::Shell>().set_splash(true);
     let found =
         i_slint_backend_testing::ElementHandle::find_by_accessible_label(&app, "Starting Conrod")
             .count();
@@ -447,6 +469,7 @@ fn the_burst_strip_omits_empty_headings_and_reserves_a_bar_only_for_overflow() {
 fn the_splash_starts_under_the_title_strip() {
     use i_slint_backend_testing::{AccessibleRole, ElementHandle};
     let app = window();
+    app.global::<crate::Shell>().set_splash(true);
     app.window()
         .set_size(slint::LogicalSize::new(1440.0, 920.0));
     app.window()

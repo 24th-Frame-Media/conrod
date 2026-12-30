@@ -7,11 +7,13 @@
 //! Canon timed metadata. On a slow card or a hard drive that is a few MB a
 //! frame instead of thirty. Serial, capture time and the lens come from rawler,
 //! which decodes the Canon makernotes (verified against exiftool); it is handed
-//! a stand-in built from those ranges, not the file.
+//! a stand-in built from those ranges, not the file. The other makers' files are
+//! found their way around in [`crate::makers`].
 
 use crate::af::{self, AfArea};
 use crate::canon_af::{self, CanonAf};
 use crate::drive;
+use crate::makers::{self, Embedded, Layout};
 use crate::tiff::{self, Tiff};
 use conrod_core::bursts::{self, Tags};
 use rawler::rawsource::RawSource;
@@ -23,6 +25,35 @@ use std::io::{BufRead, BufReader, Cursor, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::SystemTime;
+
+/// The file types the cull reads, in lower case. A type is here only when real
+/// files of it were read through (docs/raw-support.md).
+pub const EXTENSIONS: [&str; 12] = [
+    "cr3", "cr2", "nef", "arw", "raf", "orf", "rw2", "rwl", "pef", "srw", "jpg", "jpeg",
+];
+
+fn extension(path: &Path) -> String {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase()
+}
+
+/// Whether the cull reads files of this name.
+pub fn is_photo(path: &Path) -> bool {
+    EXTENSIONS.contains(&extension(path).as_str())
+}
+
+/// Whether this is a RAW file the cull reads, whoever made the camera.
+pub fn is_raw(path: &Path) -> bool {
+    is_photo(path) && !matches!(extension(path).as_str(), "jpg" | "jpeg")
+}
+
+/// Whether this is a Canon RAW file: the kind whose focus point is read during
+/// the scan, and the only kind Conrod may write into.
+pub fn is_canon_raw(path: &Path) -> bool {
+    matches!(extension(path).as_str(), "cr3" | "cr2")
+}
 
 pub struct Frame {
     pub path: PathBuf,
@@ -39,6 +70,8 @@ pub struct Frame {
     /// saying which points the camera focused on, in the AF image's own
     /// pixels. Turn it into a box with [`Frame::af_area`].
     pub af: Option<CanonAf>,
+    /// Another maker's focus point tags, for the same method.
+    pub af_tags: Option<Value>,
 }
 
 /// A frame's exposure settings, as the keep-together finder needs them.
@@ -124,7 +157,20 @@ impl Frame {
     /// [`crate::af::read`] gets from exiftool. `frame` is the upright frame's
     /// size, in the orientation this frame is displayed in.
     pub fn af_area(&self, frame: (u32, u32)) -> Option<AfArea> {
-        af::from_canon(self.af.as_ref()?, frame, self.orientation)
+        area(&self.af, &self.af_tags, frame, self.orientation)
+    }
+}
+
+/// The AF area of a frame's Canon record, or of another maker's tags.
+fn area(
+    canon: &Option<CanonAf>,
+    tags: &Option<Value>,
+    frame: (u32, u32),
+    orientation: u16,
+) -> Option<AfArea> {
+    match canon {
+        Some(record) => af::from_canon(record, frame, orientation),
+        None => af::parse(tags.as_ref()?, frame, orientation),
     }
 }
 
@@ -135,33 +181,47 @@ pub struct AfHeader {
     /// EXIF orientation, as in [`Frame::orientation`].
     pub orientation: u16,
     pub af: Option<CanonAf>,
+    /// As in [`Frame::af_tags`].
+    pub af_tags: Option<Value>,
 }
 
-/// Orientation and the Canon AF record of a CR3 or CR2, by reading the header
-/// alone (one `moov` box for a CR3, the first 64 KB of a CR2).
+impl AfHeader {
+    /// As [`Frame::af_area`].
+    pub fn area(&self, frame: (u32, u32)) -> Option<AfArea> {
+        area(&self.af, &self.af_tags, frame, self.orientation)
+    }
+}
+
+/// Orientation and the AF record of a RAW file, by reading the header alone (one
+/// `moov` box for a CR3, the first 64 KB of a CR2).
 pub fn af_header(path: &Path) -> Result<AfHeader> {
-    let ext = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
+    let kind = Kind::of(path)?;
     let _turn = drive::turn(path);
     let mut file = open(path)?;
-    let (header, af) = match ext.as_str() {
-        "cr3" => {
+    let (header, af) = match kind {
+        Kind::Cr3 => {
             let moov = cr3_moov(&mut file)?;
             (cmt1(&moov), cr3_af(&moov))
         }
-        "cr2" => {
+        Kind::Cr2 => {
             let header = header_prefix(&mut file)?;
             let af = cr2_af(&header);
             (header, af)
         }
-        other => return Err(format!("{}: .{other} has no Canon AF", path.display())),
+        Kind::Maker(_) => {
+            let head = read_head(&mut file, kind)?;
+            return Ok(AfHeader {
+                orientation: orientation_of(&head.tiff),
+                af: None,
+                af_tags: head.af_tags(),
+            });
+        }
+        Kind::Jpeg => return Err(format!("{}: a JPEG has no AF record", path.display())),
     };
     Ok(AfHeader {
         orientation: orientation_of(&header),
         af,
+        af_tags: None,
     })
 }
 
@@ -183,21 +243,20 @@ fn open(path: &Path) -> Result<File> {
 enum Kind {
     Cr3,
     Cr2,
+    /// A RAW file of another maker (see [`crate::makers`]).
+    Maker(Layout),
     Jpeg,
 }
 
 impl Kind {
     fn of(path: &Path) -> Result<Kind> {
-        let ext = path
-            .extension()
-            .and_then(|e| e.to_str())
-            .unwrap_or("")
-            .to_ascii_lowercase();
-        match ext.as_str() {
+        match extension(path).as_str() {
             "cr3" => Ok(Kind::Cr3),
             "cr2" => Ok(Kind::Cr2),
             "jpg" | "jpeg" => Ok(Kind::Jpeg),
-            other => Err(format!("{}: .{other} is not read yet", path.display())),
+            other => Layout::of(other)
+                .map(Kind::Maker)
+                .ok_or_else(|| format!("{}: .{other} is not read yet", path.display())),
         }
     }
 }
@@ -206,15 +265,18 @@ impl Kind {
 struct Head {
     kind: Kind,
     /// The TIFF the header walk reads: the first 64 KB of a CR2, a CR3's CMT1
-    /// box, a JPEG's EXIF segment.
+    /// box, a JPEG's EXIF segment, the metadata of another maker's RAW.
     tiff: Vec<u8>,
     /// A CR3's moov box: its tracks and its AF record. Empty for the others.
     moov: Vec<u8>,
     /// What rawler decodes in place of the file, built from the ranges above;
     /// `None` when only the whole file will do.
     rawler: Option<Vec<u8>>,
-    /// A JPEG-only star from its embedded XMP packet, when the packet says
-    /// one. [`Head::rating`] prefers a valid EXIF star over it.
+    /// The JPEGs inside another maker's RAW, the largest first. Empty for the
+    /// others.
+    jpegs: Vec<Embedded>,
+    /// The star of an embedded XMP packet (a JPEG's, or another maker's RAW's),
+    /// when the packet says one. [`Head::rating`] prefers a valid EXIF star.
     xmp_rating: Option<i64>,
 }
 
@@ -225,6 +287,7 @@ impl Head {
             tiff: jpeg_exif(bytes),
             moov: Vec::new(),
             rawler: None,
+            jpegs: Vec::new(),
             // The full-image path never asks for a rating, so its XMP
             // packet is not parsed here; the scan path asks via `jpeg_head`.
             xmp_rating: None,
@@ -239,22 +302,53 @@ impl Head {
         match self.kind {
             Kind::Cr3 => cr3_af(&self.moov),
             Kind::Cr2 => cr2_af(&self.tiff),
-            Kind::Jpeg => None,
+            Kind::Maker(_) | Kind::Jpeg => None,
+        }
+    }
+
+    fn af_tags(&self) -> Option<Value> {
+        match self.kind {
+            Kind::Maker(_) => makers::af_tags(&Tiff::new(&self.tiff)?),
+            _ => None,
         }
     }
 
     fn rating(&self) -> Option<i64> {
         // A valid EXIF star keeps the priority it always had; the embedded
-        // XMP star (JPEG only) is read only when EXIF has none.
+        // XMP star is read only when EXIF has none.
         rating_of(&self.tiff).or(self.xmp_rating)
     }
 
     /// The exposure settings, with rawler's reading laid over the header
     /// walk's for a RAW; `tags`, when offered, gets rawler's identity tags.
     fn exposure(&self, path: &Path, tags: Option<&mut Tags>) -> Exposure {
-        let mut exposure = exposure_from_tiff(&self.tiff);
-        if self.kind != Kind::Jpeg {
-            exposure.overlay(rawler_metadata(path, self.rawler.as_deref(), tags));
+        let mut exposure = self.with_serial(exposure_from_tiff(&self.tiff));
+        let bounded = match self.kind {
+            // Everything a RAF knows about the photo is in its JPEG's EXIF.
+            Kind::Jpeg | Kind::Maker(Layout::Fujifilm) => return exposure,
+            Kind::Maker(Layout::Tiff) => Some(self.tiff.as_slice()),
+            _ => self.rawler.as_deref(),
+        };
+        exposure.overlay(rawler_metadata(path, bounded, tags));
+        exposure
+    }
+
+    /// The serial of another maker's body: its EXIF's, else its makernote's.
+    fn serial(&self) -> Option<String> {
+        if !matches!(self.kind, Kind::Maker(_)) {
+            return None;
+        }
+        makers::serial(&Tiff::new(&self.tiff)?)
+    }
+
+    /// `exposure` with the body's serial in its camera, as [`read`]'s tags name
+    /// it.
+    fn with_serial(&self, mut exposure: Exposure) -> Exposure {
+        if let Some(serial) = self.serial() {
+            exposure.camera = Some(match exposure.camera {
+                Some(model) => format!("{model} {serial}"),
+                None => serial,
+            });
         }
         exposure
     }
@@ -347,6 +441,16 @@ pub fn read(path: &Path) -> Result<Frame> {
                 }
             }
         }
+        Kind::Maker(layout) => {
+            let stamp = stamp(&file)?;
+            let head = match turn.as_ref().and_then(|_| take_kept(path, stamp)) {
+                Some(head) => head,
+                None => maker_head(&mut file, layout, stamp.0)
+                    .map_err(|e| format!("{}: {e}", path.display()))?,
+            };
+            let jpeg = makers::full(&head.jpegs).map_err(|e| format!("{}: {e}", path.display()))?;
+            (read_embedded(&mut file, &head, jpeg)?, head)
+        }
     };
     // Everything below works from memory: the next file can be read meanwhile.
     drop(turn);
@@ -392,6 +496,11 @@ pub fn read(path: &Path) -> Result<Frame> {
             }
         }
     }
+    if !tags.contains_key("SerialNumber") {
+        if let Some(serial) = head.serial() {
+            tags.insert("SerialNumber".into(), Value::String(serial));
+        }
+    }
     let exposure = head.exposure(path, Some(&mut tags));
     Ok(Frame {
         path: path.to_path_buf(),
@@ -400,6 +509,7 @@ pub fn read(path: &Path) -> Result<Frame> {
         tags,
         exposure,
         af: head.af(),
+        af_tags: head.af_tags(),
     })
 }
 
@@ -422,6 +532,12 @@ pub fn look(path: &Path) -> Result<Look> {
         Kind::Cr2 => {
             let header = header_prefix(&mut file)?;
             (cr2_preview(&mut file, &header)?, header)
+        }
+        Kind::Maker(_) => {
+            let head = read_head(&mut file, kind)?;
+            let jpeg = makers::small(&head.jpegs)
+                .ok_or_else(|| format!("{}: no JPEG preview found", path.display()))?;
+            (read_embedded(&mut file, &head, jpeg)?, head.tiff)
         }
         Kind::Jpeg => {
             let mut all = Vec::new();
@@ -497,6 +613,7 @@ fn read_head(file: &mut File, kind: Kind) -> Result<Head> {
             Ok(cr3_head(file, lead))
         }
         Kind::Cr2 => cr2_head(file, len),
+        Kind::Maker(layout) => maker_head(file, layout, len),
         // The TIFF inside the JPEG's APP1 segment is what the EXIF walk wants,
         // and its XMP APP1 segment what the rating fallback wants. Walking
         // the segments finds both wherever they sit before the scan data,
@@ -514,8 +631,8 @@ fn file_len(file: &File) -> Result<u64> {
 
 /// The star rating (1 to 5) a file already carries: its sidecar XMP's
 /// `xmp:Rating` first (what Lightroom and Bridge write beside a RAW), then a
-/// valid EXIF `Rating` of its own header, then (a JPEG only) the `xmp:Rating`
-/// of the XMP packet embedded in its APP1 segment. An XMP packet may be
+/// valid EXIF `Rating` of its own header, then (a JPEG, or a RAW of a maker
+/// other than Canon) the `xmp:Rating` of the XMP packet embedded in it. An XMP packet may be
 /// UTF-8 or BOM-marked UTF-16. Zero is "unrated" in each
 /// and a reject (-1) is not a star, so each reads as `None`. A file that
 /// cannot be read has no rating either: this never fails a scan.
@@ -661,6 +778,7 @@ pub(crate) fn embedded_rating(path: &Path) -> Option<i64> {
     match kind {
         Kind::Cr3 => rating_of(&cr3_header(&mut file).ok()?),
         Kind::Cr2 => rating_of(&header_prefix(&mut file).ok()?),
+        Kind::Maker(_) => read_head(&mut file, kind).ok()?.rating(),
         Kind::Jpeg => jpeg_head(&mut BufReader::new(&mut file), true)
             .ok()
             .and_then(|head| head.rating()),
@@ -851,7 +969,7 @@ fn rawler_decode(source: &RawSource) -> std::result::Result<rawler::exif::Exif, 
 /// `len` bytes at `offset`, in one read. The range is checked against the
 /// file first, so a size read out of a damaged header cannot ask for a huge
 /// allocation.
-fn read_at(file: &mut File, offset: u64, len: usize) -> Result<Vec<u8>> {
+pub(crate) fn read_at(file: &mut File, offset: u64, len: usize) -> Result<Vec<u8>> {
     let file_len = file_len(file)?;
     if !offset
         .checked_add(len as u64)
@@ -901,6 +1019,7 @@ fn cr2_head(file: &mut File, len: u64) -> Result<Head> {
         tiff: prefix,
         moov: Vec::new(),
         rawler,
+        jpegs: Vec::new(),
         xmp_rating: None,
     })
 }
@@ -1193,6 +1312,7 @@ fn cr3_head(file: &mut File, lead: Cr3Lead) -> Head {
         tiff: cmt1(&lead.moov),
         moov: lead.moov,
         rawler,
+        jpegs: Vec::new(),
         xmp_rating: None,
     }
 }
@@ -1275,6 +1395,34 @@ fn cr3_small(start: &[u8]) -> Option<&[u8]> {
         })
 }
 
+// --- the other makers ------------------------------------------------------------
+
+/// The header of another maker's RAW.
+fn maker_head(file: &mut File, layout: Layout, len: u64) -> Result<Head> {
+    let found = makers::header(file, layout, len)?;
+    Ok(Head {
+        kind: Kind::Maker(layout),
+        tiff: found.tiff,
+        moov: Vec::new(),
+        rawler: found.region,
+        jpegs: found.jpegs,
+        xmp_rating: found.xmp_rating,
+    })
+}
+
+/// One of its JPEGs, from the header already read when that holds it.
+fn read_embedded(file: &mut File, head: &Head, jpeg: Embedded) -> Result<Vec<u8>> {
+    let (from, len) = (jpeg.offset as usize, jpeg.len as usize);
+    let held = head.rawler.as_deref().or(match head.kind {
+        Kind::Maker(Layout::Tiff) => Some(head.tiff.as_slice()),
+        _ => None,
+    });
+    match held.and_then(|bytes| bytes.get(from..from + len)) {
+        Some(bytes) => Ok(bytes.to_vec()),
+        None => read_at(file, jpeg.offset, len),
+    }
+}
+
 // --- JPEG ---------------------------------------------------------------------
 
 /// The namespace header of a JPEG's standard XMP APP1 segment.
@@ -1300,7 +1448,7 @@ fn read_exact_or_eof<R: Read>(src: &mut R, buf: &mut [u8]) -> Result<bool> {
 /// segments not wanted are skipped by seeking, never allocated; a wanted
 /// body is at most one segment (under 64 KB by its length field), and
 /// EOF or a truncated segment simply ends the walk.
-fn jpeg_segments<R: BufRead + Seek>(
+pub(crate) fn jpeg_segments<R: BufRead + Seek>(
     src: &mut R,
     want_xmp: bool,
 ) -> Result<(Vec<u8>, Option<i64>, Option<Vec<u8>>)> {
@@ -1392,7 +1540,7 @@ pub(crate) fn embedded_xmp_text(path: &Path) -> Option<String> {
 }
 
 /// `xmp:Rating` of an XMP packet's bytes, when it is a star.
-fn xmp_packet_rating(packet: &[u8]) -> Option<i64> {
+pub(crate) fn xmp_packet_rating(packet: &[u8]) -> Option<i64> {
     // Padding to let the packet be rewritten in place may follow it, as
     // NULs in whichever encoding the packet declared.
     let text = xmp_text(packet)?;
@@ -1418,6 +1566,7 @@ fn jpeg_head<R: BufRead + Seek>(src: &mut R, want_xmp: bool) -> Result<Head> {
         tiff,
         moov: Vec::new(),
         rawler: None,
+        jpegs: Vec::new(),
         xmp_rating,
     })
 }
