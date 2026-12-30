@@ -486,6 +486,7 @@ fn migrate(conn: &Connection) -> Result<()> {
     )?;
     backfill_read_at(conn)?;
     clear_leftover_frame_rejects(conn)?;
+    repair_number_passes(conn)?;
     Ok(())
 }
 
@@ -542,6 +543,59 @@ fn clear_leftover_frame_rejects(conn: &Connection) -> Result<usize> {
             (LEFTOVER_REJECTS_MIGRATION, now_unix()),
         )?;
         Ok(cleared)
+    })
+}
+
+/// Beta 2 stamped unfinished number passes when opening a library. Vision
+/// replaces the OCR JSON and saves a crop, even on an entry-list hit. OCR
+/// can also run last, so keep rows with a crop or a name. Skip and vision
+/// off wrote indistinguishable stamps: don't reopen a whole finished album
+/// of number-only readings. Look for evidence once per job, not per car.
+fn repair_number_passes(conn: &Connection) -> Result<()> {
+    const NAME: &str = "beta2_ocr_read_v1";
+    in_transaction(conn, |conn| {
+        if conn.execute(
+            "INSERT INTO library_migrations(name,applied_at) VALUES(?,?) ON CONFLICT(name) DO NOTHING",
+            (NAME, now_unix()),
+        )? == 0 {
+            return Ok(());
+        }
+        conn.execute(
+            "WITH eligible_jobs AS MATERIALIZED (
+                 SELECT j.id FROM jobs j
+                  WHERE CASE WHEN json_valid(j.settings_json) THEN
+                      COALESCE(json_extract(j.settings_json,'$.use_vlm'),1)<>0
+                      AND NOT EXISTS (SELECT 1 FROM json_each(j.settings_json,'$.native_stage_skip')
+                                       WHERE value='identify:vision')
+                  ELSE 1 END
+                  AND (j.status NOT IN ('done','done_errors') OR EXISTS (
+                      SELECT 1 FROM images f JOIN detections d ON d.image_id=f.id
+                       WHERE f.job_id=j.id AND d.read_at IS NOT NULL
+                         AND COALESCE(d.region_type,'vehicle')='vehicle'
+                         AND COALESCE(d.reviewed,0)=0 AND d.attributes IS NOT NULL
+                         AND instr(d.attributes,'\"ocr_read\":true')=0
+                  ))
+             )
+             UPDATE detections SET read_at=NULL
+             WHERE read_at IS NOT NULL AND COALESCE(reviewed,0)=0
+               AND COALESCE(region_type,'vehicle')='vehicle'
+               AND COALESCE(number_source,'')<>'manual' AND COALESCE(crop_path,'')=''
+               AND instr(attributes,'\"ocr_read\":true')>0
+               AND CASE WHEN json_valid(attributes) THEN
+                   json_type(attributes,'$.ocr_read')='true'
+                   AND json_extract(attributes,'$.hand') IS NULL
+                   AND COALESCE(json_extract(attributes,'$.number_source'),'')<>'manual'
+                   AND json_extract(attributes,'$.make') IS NULL
+                   AND json_extract(attributes,'$.model') IS NULL
+                   AND json_extract(attributes,'$.model_evidence') IS NULL
+                   AND json_extract(attributes,'$.team') IS NULL
+                   AND COALESCE(json_array_length(attributes,'$.sponsors'),0)=0
+                   AND json_extract(attributes,'$.fast_path') IS NULL
+               END
+               AND image_id IN (SELECT id FROM images WHERE job_id IN eligible_jobs)",
+            [],
+        )?;
+        Ok(())
     })
 }
 
@@ -1720,6 +1774,45 @@ mod tests {
             (None, None, None),
             "an existing album has no suggestion and no accepted type"
         );
+    }
+
+    #[test]
+    fn beta_two_repairs_only_interrupted_numbers_once() {
+        let conn = connect(Some(Path::new(":memory:"))).unwrap();
+        conn.execute_batch(
+            r#"
+            DELETE FROM library_migrations WHERE name='beta2_ocr_read_v1';
+            INSERT INTO jobs(id,root,created_at,status,settings_json) VALUES
+                (1,'a',0,'stopped','{}'),
+                (2,'b',0,'done','{}'),
+                (3,'c',0,'stopped','{"vlm_inherit":1,"use_vlm":false}'),
+                (4,'d',0,'stopped','{"native_stage_skip":["identify:vision"]}');
+            INSERT INTO images(id,job_id,path) SELECT id,id,root FROM jobs;
+            INSERT INTO detections(id,image_id,read_at,attributes)
+                SELECT id,id,123,'{"ocr_read":true}' FROM jobs;
+            INSERT INTO detections(image_id,read_at,attributes) VALUES
+                (1,123,'{"ocr_read":true,"make":"Ford"}'),
+                (1,123,'{"ocr_read":true,"number_source":"manual"}'),
+                (1,123,'{"ocr_read":true,"fast_path":true}'),
+                (1,123,'{"ocr_read":true,"team":"Test"}'),
+                (1,123,'{"ocr_read":true');
+        "#,
+        )
+        .unwrap();
+        migrate(&conn).unwrap();
+        let unread = || {
+            conn.query_row(
+                "SELECT group_concat(id) FROM detections WHERE read_at IS NULL",
+                [],
+                |r| r.get::<_, Option<String>>(0),
+            )
+            .unwrap()
+        };
+        assert_eq!(unread().as_deref(), Some("1"));
+        conn.execute("UPDATE detections SET read_at=456 WHERE id=1", [])
+            .unwrap();
+        migrate(&conn).unwrap();
+        assert_eq!(unread(), None, "a later OCR-only run stays finished");
     }
 
     #[test]

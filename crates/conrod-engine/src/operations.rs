@@ -3098,6 +3098,104 @@ mod tests {
     }
 
     #[test]
+    fn beta_two_numbers_resume_at_naming_once_and_spare_finished_and_hand_readings() {
+        let lib = Lib::new("identify-beta-two");
+        let service = RateLimited::start();
+        let car = one_car_for_vision(&lib, &service);
+        let frame: i64 = lib.one("SELECT image_id FROM detections WHERE id=?", [car]);
+        let second = lib.detection(frame, "vehicle", 0.9);
+        let named = lib.detection(frame, "vehicle", 0.9);
+        let reviewed = lib.detection(frame, "vehicle", 0.9);
+        let manual = lib.detection(frame, "vehicle", 0.9);
+        let hand = lib.detection(frame, "vehicle", 0.9);
+        let final_pass = lib.detection(frame, "vehicle", 0.9);
+        // Stop between the persisted number pass and naming, then simulate
+        // beta 2 opening the file and stamping all the partial rows.
+        lib.sql("UPDATE detections SET x1=8,y1=8,x2=56,y2=56,number='23',attributes='{\"race_number\":\"23\",\"ocr_read\":true,\"number_reader\":\"roundel\"}' WHERE image_id=?", [frame]);
+        lib.sql(
+            "UPDATE detections SET attributes='{\"make\":\"Ford\"}' WHERE id=?",
+            [named],
+        );
+        lib.sql("UPDATE detections SET reviewed=1 WHERE id=?", [reviewed]);
+        lib.sql(
+            "UPDATE detections SET number_source='manual' WHERE id=?",
+            [manual],
+        );
+        lib.sql(
+            "UPDATE detections SET attributes='{\"ocr_read\":true,\"hand\":[\"team\"]}' WHERE id=?",
+            [hand],
+        );
+        lib.sql(
+            "UPDATE detections SET crop_path='crop.jpg' WHERE id=?",
+            [final_pass],
+        );
+        lib.sql(
+            "UPDATE detections SET read_at=123 WHERE id NOT IN (?,?)",
+            [car, second],
+        );
+        identify(lib.d(), lib.job, Some("everything"), true).unwrap();
+        lib.until_waiting();
+        lib.run(
+            "cancel_operation",
+            json!({"key":format!("Identifying:{}",lib.job)}),
+        )
+        .unwrap();
+        lib.wait_idle();
+        assert_eq!(lib.task("Identifying")["state"], "cancelled");
+        let asked_before = service.asked.load(Ordering::SeqCst);
+        lib.sql(
+            "UPDATE detections SET read_at=123 WHERE read_at IS NULL AND attributes IS NOT NULL",
+            [],
+        );
+        lib.sql("UPDATE jobs SET status='done' WHERE id=?", [lib.job]);
+        lib.sql(
+            "DELETE FROM library_migrations WHERE name='beta2_ocr_read_v1'",
+            [],
+        );
+        let next = lib.root.join("next-start");
+        std::fs::create_dir_all(&next).unwrap();
+        lib.sql(
+            "VACUUM INTO ?",
+            [next.join("conrod.db").to_string_lossy().as_ref()],
+        );
+        std::fs::copy(lib.root.join("settings.json"), next.join("settings.json")).unwrap();
+        let opened = Desktop::open(next).unwrap();
+        let pending = rows(
+            &lock(&opened.db),
+            &pending_detections("vehicle", EVERYTHING_ELIGIBLE, true),
+            [lib.job],
+        )
+        .unwrap();
+        assert_eq!(
+            pending
+                .iter()
+                .map(|r| r["id"].as_i64().unwrap())
+                .collect::<Vec<_>>(),
+            [car, second]
+        );
+        assert!(pending
+            .iter()
+            .all(|r| stored_ocr_pass(r, "roundel").is_some()));
+        service.limited.store(false, Ordering::SeqCst);
+        opened
+            .dispatch("stage_skip", json!({"jobId":lib.job,"stage":"group"}))
+            .unwrap();
+        identify(&opened, lib.job, Some("everything"), true).unwrap();
+        until("naming finishes", || lock(&opened.operations).is_empty());
+        assert_eq!(service.asked.load(Ordering::SeqCst) - asked_before, 2);
+        for id in [car, second] {
+            let attributes: String = lock(&opened.db)
+                .query_row(
+                    "SELECT attributes FROM detections WHERE id=? AND read_at IS NOT NULL",
+                    [id],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert!(attributes.contains("Porsche"), "{attributes}");
+        }
+    }
+
+    #[test]
     fn a_car_with_only_its_number_read_is_still_named_after_a_restart() {
         use crate::testkit::Lib;
         let lib = Lib::new("identify-half-read");
