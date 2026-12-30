@@ -5,6 +5,36 @@ What changed in Conrod, release by release, in plain language. Generated from th
 
 Installers and checksums are on the [releases page](https://github.com/24th-Frame-Media/conrod/releases).
 
+## 2.0.0-beta.4 - 2026-12-30
+
+A round of fixes for testers: Identify everything now reads rejected cars, and the Windows zip includes the Lightroom plug-in.
+
+### Before you update
+
+- This is a test version. If something goes wrong, open an issue at github.com/24th-Frame-Media/conrod/issues and say what you pressed and what you saw. A screenshot helps.
+- On Windows, beta 2 cannot update itself. Close Conrod, then download the beta 4 setup file and double-click it. Your library, settings and entry list stay as they are. Updating from beta 3 inside Conrod is new and has not been tried with a published version yet. If it does not work, use the setup file.
+
+### Improved
+
+- After identifying, the Scan page says how many cars were not read.
+- While Conrod looks for moments, the progress counts checks, not photos. It checks every photo and then every burst, so the number is higher than the number of photos.
+
+### Fixed
+
+- Identify everything now reads cars the cull rejected and rejects you marked before the run. With an online service, that can mean more requests. Bystanders and cars you already reviewed are left out.
+- Cars that beta 2 marked as read after only their number was read are offered again, so they can be named. If a finished album has only numbers and no named cars, it is left alone. Turn vision on and run a full identify there.
+- The Windows zip now includes the Lightroom plug-in.
+- The Lightroom plug-in finds a preset without a group when Lightroom is not in English. This was tested with a stand-in for Lightroom, not with a real one in another language.
+- When OpenRouter or OpenCode refuses a key, Settings says so. Before, it looked like a connection problem.
+- The switch Tidy make and model names is gone. It never did anything. Names stay as they were.
+- With a screen reader, switches in Settings always show what is set, the buttons of the loupe can be pressed, and the start-up texts are no longer read out once Conrod is open.
+
+### Known limits
+
+- Culling is unchanged from beta 2. It can still reject a good large close-up, and sideways motion blur can still get 3 stars or more. Look through the rejects before deleting anything.
+- Still not in beta 4 are Lightroom edits both ways with Greycard and darktable, separate car fields in Lightroom (the names come as keywords), more camera brands, and the live helper.
+- Tablet and phone have not been tested yet.
+
 ## 2.0.0-beta.3 - 2026-12-30
 
 On Windows, beta 2 has to be updated by hand once. Then: Lightroom culling in three presses, presets for Lightroom, Greycard and darktable, and composition labels are back.
@@ -35,6 +65,7 @@ On Windows, beta 2 has to be updated by hand once. Then: Lightroom culling in th
 
 ### Known limits
 
+- For Lightroom on Windows, use the setup file. The zip does not include the Lightroom plug-in.
 - Culling is unchanged from beta 2. It can still reject a good large close-up, and sideways motion blur can still get 3 stars or more. Look through the rejects before deleting anything.
 - Still not in beta 3 are Lightroom edits both ways with Greycard and darktable, separate car fields in Lightroom (the names come as keywords), more camera brands, and the live helper.
 - Tablet and phone have not been tested yet.

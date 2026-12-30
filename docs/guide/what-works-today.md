@@ -1,6 +1,6 @@
 # What works today, and what does not
 
-This page is for a photographer deciding whether the 2.0 beta test version fits their work today, in beta 3.
+This page is for a photographer deciding whether the 2.0 beta test version fits their work today, in beta 4.
 
 ![Conrod Review: a race album as bursts of photos, suggested keepers marked, ready to cull](../../website/assets/img/review.webp)
 
@@ -39,7 +39,7 @@ Most testing has been on circuit racing. Other motorsport has had less, and car 
 
 > **Look through the rejects before you delete anything.** Culling is unchanged from beta 2. It can still reject a good large close-up, and sideways motion blur can still get 3 stars or more. A rejected photo is only marked. Nothing is deleted for you.
 
-> **Windows, from beta 2.** Beta 2 cannot update itself. Install beta 3 once by hand (see [Getting started](../wiki/Getting-started.md)). Your library, settings and entry list stay.
+> **Windows, from beta 2.** Beta 2 cannot update itself. Install beta 4 once by hand (see [Getting started](../wiki/Getting-started.md)). Your library, settings and entry list stay.
 
 > **Not in Conrod yet.** There is no Mac version, no live phone or tablet view while you shoot, no count of different cars at a meet ([issue 24](https://github.com/24th-Frame-Media/conrod/issues/24)), and no shot list for dealership angles ([issue 25](https://github.com/24th-Frame-Media/conrod/issues/25)).
 
