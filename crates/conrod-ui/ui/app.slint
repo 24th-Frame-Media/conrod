@@ -2083,11 +2083,14 @@ export component App inherits Window {
     // done. It starts under the 40 px title strip: React's splash covered its
     // topbar, but that window had an OS frame, and this one is frameless, so
     // the strip (drag, minimise, close) must stay reachable while the splash
-    // runs. It also makes the "Starting" crumb mean something.
-    Splash {
+    // runs. It also makes the "Starting" crumb mean something. Once it has
+    // faded it is taken away: a screen reader would still read it out.
+    property <float> splash-shown: Shell.splash ? 1 : 0;
+    animate splash-shown { duration: 150ms; }
+    if Shell.splash || root.splash-shown > 0: Splash {
         y: 40px;
         height: parent.height - 40px;
-        up: Shell.splash;
+        opacity: root.splash-shown;
         version: Shell.version;
         dev: AppState.dev;
         data-home: Shell.dev-home;

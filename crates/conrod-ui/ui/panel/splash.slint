@@ -19,19 +19,12 @@ export component Splash inherits Rectangle {
     in property <bool> dev: false;
     /// The isolated data home, shown in dev as React does.
     in property <string> data-home: "";
-    /// Up while start-up runs. Put down, it fades and covers nothing
-    /// (React's `.splash` goes to opacity 0 and pointer-events none).
-    in property <bool> up: true;
 
     width: 100%;
     height: 100%;
     background: Theme.canvas;
-    opacity: root.up ? 1 : 0;
-    animate opacity { duration: 150ms; }
     accessible-role: AccessibleRole.text;
     accessible-label: @tr("Starting Conrod");
-    // Put down, the splash is gone for a screen reader too, not only faded.
-    accessible-enabled: root.up;
 
     card := Rectangle {
         x: (parent.width - self.width) / 2;
