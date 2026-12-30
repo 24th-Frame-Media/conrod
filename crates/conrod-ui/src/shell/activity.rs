@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //
 //! The sidebar activity block, ported from React's `ActivityBlock.tsx`:
 //! the collapsed health line (dot, album or health label, step and counts,
@@ -642,6 +642,11 @@ fn inputs(app: &App, ctl: &Ctl) -> u64 {
         live.overall.fraction.to_bits().hash(&mut hash);
         live.overall.eta_s.map(f64::to_bits).hash(&mut hash);
         live.overall.eta_confident.hash(&mut hash);
+        if let Some(waiting) = &live.waiting {
+            waiting.service.hash(&mut hash);
+            waiting.reason.hash(&mut hash);
+            waiting.until.to_bits().hash(&mut hash);
+        }
         for stage in &live.pipeline.stages {
             stage.id.hash(&mut hash);
             stage.parked.hash(&mut hash);
@@ -1295,6 +1300,64 @@ mod tests {
                 "no control named {label}"
             );
         }
+    }
+
+    #[test]
+    fn a_run_that_waits_says_so_on_its_row_in_place_of_the_time_left() {
+        let app = window();
+        app.window()
+            .set_size(slint::LogicalSize::new(1040.0, 720.0));
+        let exec_cell: Rc<RefCell<Option<Exec>>> = Rc::new(RefCell::new(None));
+        let ctl = install(&app, exec_cell);
+        register(&ctl);
+        let run = |waiting| conrod_view::types::ScanProgress {
+            job_id: 3,
+            state: "running".into(),
+            stage: "identify:vision".into(),
+            done: 35,
+            total: 63,
+            overall: conrod_view::types::ScanOverall {
+                fraction: 0.5,
+                eta_s: Some(360.0),
+                eta_confident: false,
+                ..Default::default()
+            },
+            waiting,
+            ..Default::default()
+        };
+        crate::job_board::set_rows(vec![crate::job_board::tests::album(
+            3,
+            "Wakefield",
+            "scanning",
+            60,
+            0,
+        )]);
+        app.global::<Status>().set_active_job(3);
+        let meta = |ctl: &Ctl| {
+            ctl.refresh(&app);
+            let row = app.global::<Shell>().get_activity_now().row_data(0);
+            row.expect("the album's row").meta.to_string()
+        };
+
+        crate::scan_live::set(run(None));
+        assert_eq!(
+            meta(&ctl),
+            "Naming subjects · 35 of 63 · roughly 6 min left"
+        );
+        crate::scan_live::set(run(Some(conrod_view::types::ScanWaiting {
+            service: "OpenCode".into(),
+            reason: "slow_down".into(),
+            until: 1_760_000_000.0,
+        })));
+        assert_eq!(
+            meta(&ctl),
+            "Naming subjects · 35 of 63 · Waiting for OpenCode: it asked Conrod to slow down. Trying again at 08:54."
+        );
+        crate::scan_live::set(run(None));
+        assert_eq!(
+            meta(&ctl),
+            "Naming subjects · 35 of 63 · roughly 6 min left"
+        );
     }
 
     fn settle(app: &App) {

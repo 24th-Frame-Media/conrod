@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! A folder or photo dropped onto the window: the overlay while it hovers, and
 //! the Import sheet with that folder once it lands.

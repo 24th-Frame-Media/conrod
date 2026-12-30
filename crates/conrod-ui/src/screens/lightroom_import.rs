@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! The Lightroom import sheet (`--page lightroom-import`, `--sheet
 //! lightroom-import`), split lane L44b.
@@ -15,7 +15,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use conrod_view::i18n::{t, tn};
+use conrod_view::i18n::t;
 use conrod_view::lightroom::{
     lightroom_error, lightroom_import_line, lightroom_import_percent, package_line, pending_line,
     pending_packages, PendingPackage,
@@ -136,23 +136,14 @@ impl LightroomImportCtl {
         let state = app.global::<LightroomImportState>();
         state.set_catalog_hint(
             t(
-                "Optional. Close Lightroom Classic first: it locks the catalog while it is open. The plugin’s packages are the usual way and need no path.",
+                "Optional. Close Lightroom Classic first, because it locks the catalog while it is open. Most people never need this: sending from Lightroom is the usual way.",
                 None,
                 None,
             )
             .into(),
         );
         state.set_packages_loading(true);
-        state.set_import_label(
-            tn(
-                "Import 1 package",
-                "Import {n} packages",
-                0.0,
-                Some(&[("n", "0".to_string())]),
-                None,
-            )
-            .into(),
-        );
+        state.set_import_label(t("Import", None, None).into());
     }
 
     /// The lede, once the album is known.
@@ -243,10 +234,12 @@ impl LightroomImportCtl {
                         fill_packages(&state, &packages);
                         *ctl.packages.borrow_mut() = packages;
                     }
-                    Err(error) => {
+                    Err(_error) => {
                         ctl.packages.borrow_mut().clear();
                         fill_packages(&state, &[]);
-                        state.set_pending_error(lightroom_error(&format!("{error}")).into());
+                        state.set_pending_error(
+                            t("Conrod could not read what Lightroom sent.", None, None).into(),
+                        );
                     }
                 }
                 ctl.sync_footer(&state);
@@ -348,66 +341,51 @@ impl LightroomImportCtl {
             }
             .into(),
         );
-        state.set_import_label(
-            if busy {
-                t("Reading…", None, None)
-            } else {
-                tn(
-                    "Import 1 package",
-                    "Import {n} packages",
-                    waiting as f64,
-                    Some(&[("n", waiting.to_string())]),
-                    None,
-                )
-            }
-            .into(),
-        );
+        state.set_import_label(t("Import", None, None).into());
         state.set_can_import(!busy && waiting > 0);
         state.set_catalog_ready(!busy && !state.get_catalog_text().trim().is_empty());
     }
 }
 
-/// The package rows and the sentence under them, from the bridge's list.
+/// The rows and the sentence under them, from what Lightroom sent. A row's
+/// title is the album name, or "Stars and flags" when there is none. Never
+/// a file name.
 fn fill_packages(state: &LightroomImportState, packages: &[PendingPackage]) {
     state.set_packages(review_sheets::model(
         packages
             .iter()
             .map(|package| PendingPackageView {
-                name: package.name.clone().into(),
+                name: package
+                    .album
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|album| !album.is_empty())
+                    .unwrap_or("Stars and flags")
+                    .to_string()
+                    .into(),
                 line: package_line(package).into(),
             })
             .collect(),
     ));
     if packages.is_empty() {
         state.set_pending_note("".into());
-        state.set_pending_pre("".into());
-        state.set_pending_bold("".into());
-        state.set_pending_post("".into());
         let path = t(
-            "Library → Plug-in Extras → Send flags to Conrod",
+            "Library > Plug-in Extras > Send my stars and flags to Conrod",
             None,
             None,
-        );
-        state.set_packages_empty_line(
-            format!(
-                "{}. {} {}.",
-                t(&pending_line(packages), None, None),
-                t("In Lightroom:", None, None),
-                path
-            )
-            .into(),
         );
         // The same sentence in pieces, for the bold menu path.
-        state.set_empty_pre(
-            format!(
-                "{}. {}",
-                t(&pending_line(packages), None, None),
-                t("In Lightroom:", None, None)
-            )
-            .into(),
+        let pre = format!(
+            "{} {}",
+            t(&pending_line(packages), None, None),
+            t("In Lightroom, choose", None, None)
         );
-        state.set_empty_bold(path.into());
-        state.set_empty_post(".".into());
+        state.set_packages_empty_line(format!("{pre} {path}.").into());
+        state.set_empty_pre(pre.into());
+        // The full stop rides on the bold piece: a separate piece would
+        // take the flex row's gap and read as "Conrod .".
+        state.set_empty_bold(format!("{path}.").into());
+        state.set_empty_post("".into());
     } else {
         state.set_packages_empty_line("".into());
         state.set_empty_pre("".into());
@@ -415,25 +393,12 @@ fn fill_packages(state: &LightroomImportState, packages: &[PendingPackage]) {
         state.set_empty_post("".into());
         state.set_pending_note(
             format!(
-                "{}; {} {} {}",
+                "{} {}",
                 t(&pending_line(packages), None, None),
-                t("Conrod moves each one to", None, None),
-                t("done", None, None),
-                t("after it reads it.", None, None)
+                t("Conrod reads each one once.", None, None)
             )
             .into(),
         );
-        // The same sentence in pieces, for the bold "done".
-        state.set_pending_pre(
-            format!(
-                "{}; {}",
-                t(&pending_line(packages), None, None),
-                t("Conrod moves each one to", None, None)
-            )
-            .into(),
-        );
-        state.set_pending_bold(t("done", None, None).into());
-        state.set_pending_post(t("after it reads it.", None, None).into());
     }
 }
 
@@ -467,7 +432,7 @@ mod tests {
     }
 
     #[test]
-    fn the_bridge_s_packages_are_rows_with_a_sentence_under_them() {
+    fn what_lightroom_sent_is_rows_with_a_sentence_under_them() {
         let app = window();
         let state = app.global::<LightroomImportState>();
         let packages = pending();
@@ -476,31 +441,73 @@ mod tests {
         let rows = state.get_packages();
         assert_eq!(rows.row_count(), 2);
         let first = rows.row_data(0).unwrap();
-        assert_eq!(first.name, "challenge-bathurst-1763600000");
-        assert!(first.line.contains("Challenge Bathurst"), "{}", first.line);
+        assert_eq!(first.name, "Challenge Bathurst");
+        assert_eq!(first.line, "64 photos · 7 min ago");
         assert_eq!(
             state.get_pending_note(),
-            "2 packages waiting; Conrod moves each one to done after it reads it."
+            "Sent 2 times from Lightroom. Conrod reads each one once."
         );
-        assert_eq!(
-            state.get_pending_pre(),
-            "2 packages waiting; Conrod moves each one to"
-        );
-        assert_eq!(state.get_pending_bold(), "done");
-        assert_eq!(state.get_pending_post(), "after it reads it.");
-        // The empty bridge says where to send packages from.
+        // Nothing there says where to send from.
         fill_packages(&state, &[]);
         assert_eq!(state.get_packages().row_count(), 0);
         assert_eq!(
             state.get_packages_empty_line(),
-            "No packages waiting. In Lightroom: Library → Plug-in Extras → Send flags to Conrod."
+            "Nothing from Lightroom yet. In Lightroom, choose Library > Plug-in Extras > Send my stars and flags to Conrod."
         );
-        assert_eq!(state.get_empty_pre(), "No packages waiting. In Lightroom:");
+        assert_eq!(
+            state.get_empty_pre(),
+            "Nothing from Lightroom yet. In Lightroom, choose"
+        );
         assert_eq!(
             state.get_empty_bold(),
-            "Library → Plug-in Extras → Send flags to Conrod"
+            "Library > Plug-in Extras > Send my stars and flags to Conrod."
         );
-        assert_eq!(state.get_empty_post(), ".");
+        assert_eq!(state.get_empty_post(), "");
+    }
+
+    #[test]
+    fn a_row_with_no_album_name_is_stars_and_flags_never_a_file_name() {
+        let app = window();
+        let state = app.global::<LightroomImportState>();
+        let packages = vec![PendingPackage {
+            name: "flags-Bathurst-1000-1763600000".into(),
+            album: None,
+            photos: Some(3.0),
+            age: Some(60.0),
+        }];
+        fill_packages(&state, &packages);
+        let row = state.get_packages().row_data(0).unwrap();
+        assert_eq!(row.name, "Stars and flags");
+        assert_eq!(row.line, "3 photos · 1 min ago");
+        assert_eq!(
+            state.get_pending_note(),
+            "Sent once from Lightroom. Conrod reads each one once."
+        );
+    }
+
+    #[test]
+    fn what_the_plug_in_writes_lists_in_the_sheet_as_the_engine_lists_it() {
+        // `lightroom_pending` over a flags file the plug-in wrote: the
+        // engine's summary of `flags-Bathurst-1000-1763600000.json`.
+        let app = window();
+        let state = app.global::<LightroomImportState>();
+        let value = json!({
+            "packages": [{
+                "name": "flags-Bathurst-1000-1763600000",
+                "album": "Bathurst 1000",
+                "photos": 2,
+                "age_s": 420,
+            }],
+        });
+        let packages = pending_packages(Some(&value));
+        fill_packages(&state, &packages);
+        let row = state.get_packages().row_data(0).unwrap();
+        assert_eq!(row.name, "Bathurst 1000");
+        assert_eq!(row.line, "2 photos · 7 min ago");
+        assert_eq!(
+            state.get_pending_note(),
+            "Sent once from Lightroom. Conrod reads each one once."
+        );
     }
 
     #[test]
@@ -510,7 +517,7 @@ mod tests {
         let state = app.global::<LightroomImportState>();
         *ctl.packages.borrow_mut() = pending();
         ctl.sync_footer(&state);
-        assert_eq!(state.get_import_label(), "Import 2 packages");
+        assert_eq!(state.get_import_label(), "Import");
         assert!(state.get_can_import());
         assert_eq!(state.get_cancel_label(), "Cancel");
         // A result turns the cancel into Done.
@@ -567,6 +574,11 @@ mod tests {
         // `attach` saw the open sheet and asked; with no event loop the reply
         // is pending, which is exactly what the loading line says.
         assert!(state.get_packages_loading());
+        assert_eq!(
+            state.get_catalog_hint(),
+            "Optional. Close Lightroom Classic first, because it locks the catalog while it is open. Most people never need this: sending from Lightroom is the usual way."
+        );
+        assert_eq!(state.get_import_label(), "Import");
         assert!(state.get_lede().contains("Challenge Bathurst"));
         // Closing drops the read and the sheet's own answers.
         ctl.dismiss();

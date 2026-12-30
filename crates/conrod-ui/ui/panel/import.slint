@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: AGPL-3.0-or-later
 
 // The Import sheet (`--page import`, `--sheet import`): the folder at the top,
 // what is in it on the left and in the middle (`import-wall.slint`), and how the
@@ -31,6 +31,8 @@ export global ImportState {
     /// The folder being imported and the album name that follows it.
     in-out property <string> folder: "";
     in-out property <string> album: "";
+    /// The line at the top when Lightroom sent this folder, or empty.
+    in-out property <string> from-lightroom: "";
     /// The folder is an album already: what happens to its new photos. The
     /// choices of the sheet are for a new album.
     in-out property <string> joins: "";
@@ -317,6 +319,14 @@ export component ImportSheet inherits Rectangle {
             vertical-stretch: 1;
             min-height: 0px;
             spacing: Theme.space-4;
+
+            if ImportState.from-lightroom != "": Text {
+                text: ImportState.from-lightroom;
+                color: Theme.text-secondary;
+                font-size: Theme.font-sm;
+                wrap: word-wrap;
+                height: self.preferred-height;
+            }
 
             // Where the photos are.
             HorizontalLayout {

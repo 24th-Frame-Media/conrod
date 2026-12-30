@@ -760,17 +760,20 @@ pub struct Settings {
     /// Run `greycard library index <folder>` in the background after writing XMP sidecars.
     #[serde(default)]
     pub greycard_sync: bool,
-    /// The Greycard preset this album remembers (its exact name), so the
-    /// preset picker can open on it. Empty means the album remembers none.
-    /// An album stores its own choice in its `settings_json`; the global
+    /// The preset this album remembers (its catalogue id), so the preset
+    /// picker can open on it. Empty means the album remembers none. An
+    /// album stores its own choice in its `settings_json`; the global
     /// settings only carry it as the copy a new album would start from.
     #[serde(default)]
-    pub greycard_preset: String,
-    /// Where the remembered Greycard preset lives (its `.gcp` path), so it
-    /// can be applied by path even if the store has moved. Empty with
-    /// [`Settings::greycard_preset`] when neither is known.
+    pub preset: String,
+    /// The remembered preset's name, as shown in the picker. Empty with
+    /// [`Settings::preset`] when neither is known.
     #[serde(default)]
-    pub greycard_preset_path: String,
+    pub preset_name: String,
+    /// The program the remembered preset was applied with (`greycard`,
+    /// `lightroom` or `darktable`). Empty with [`Settings::preset`].
+    #[serde(default)]
+    pub preset_program: String,
     /// When an album finishes, write its stars and suggested picks (the pick
     /// colour label, because Lightroom keeps pick flags catalog-only). Off,
     /// only an export does it.
@@ -1011,8 +1014,9 @@ impl Default for Settings {
             lightroom_bridge: false,
             use_lightroom: false,
             greycard_sync: false,
-            greycard_preset: String::new(),
-            greycard_preset_path: String::new(),
+            preset: String::new(),
+            preset_name: String::new(),
+            preset_program: String::new(),
             auto_apply: true,
             newest_session_after_id: 0,
             analysis_workers: 3,
@@ -2824,8 +2828,10 @@ mod tests {
         assert_eq!(older.low_star_label, "Red");
         assert!(!older.greycard_sync);
         // The remembered preset defaults cleanly too: an older file has none.
-        assert!(fresh.greycard_preset.is_empty() && fresh.greycard_preset_path.is_empty());
-        assert!(older.greycard_preset.is_empty() && older.greycard_preset_path.is_empty());
+        assert!(fresh.preset.is_empty() && fresh.preset_name.is_empty());
+        assert!(fresh.preset_program.is_empty());
+        assert!(older.preset.is_empty() && older.preset_name.is_empty());
+        assert!(older.preset_program.is_empty());
 
         // Round-trip apply overlays valid types and ignores mismatched types.
         let patch = map(r#"{
@@ -2834,8 +2840,9 @@ mod tests {
                 "mid_star_label": "None",
                 "low_star_label": "Yellow",
                 "greycard_sync": true,
-                "greycard_preset": "Warm Negative",
-                "greycard_preset_path": "/presets/warm-negative.gcp"
+                "preset": "gcp:abc123",
+                "preset_name": "Warm Negative",
+                "preset_program": "greycard"
             }"#);
         let applied = fresh.apply(&patch);
         assert_eq!(applied.pick_label, "Purple");
@@ -2843,8 +2850,9 @@ mod tests {
         assert_eq!(applied.mid_star_label, "None");
         assert_eq!(applied.low_star_label, "Yellow");
         assert!(applied.greycard_sync);
-        assert_eq!(applied.greycard_preset, "Warm Negative");
-        assert_eq!(applied.greycard_preset_path, "/presets/warm-negative.gcp");
+        assert_eq!(applied.preset, "gcp:abc123");
+        assert_eq!(applied.preset_name, "Warm Negative");
+        assert_eq!(applied.preset_program, "greycard");
 
         let text = serde_json::to_string(&applied).unwrap();
         let reloaded: Settings = serde_json::from_str(&text).unwrap();
@@ -2853,7 +2861,27 @@ mod tests {
         assert_eq!(reloaded.mid_star_label, "None");
         assert_eq!(reloaded.low_star_label, "Yellow");
         assert!(reloaded.greycard_sync);
-        assert_eq!(reloaded.greycard_preset, "Warm Negative");
-        assert_eq!(reloaded.greycard_preset_path, "/presets/warm-negative.gcp");
+        assert_eq!(reloaded.preset, "gcp:abc123");
+        assert_eq!(reloaded.preset_name, "Warm Negative");
+        assert_eq!(reloaded.preset_program, "greycard");
+
+        // The unreleased Greycard-only keys are simply ignored: a file
+        // carrying them still loads, and none of them becomes a setting.
+        let legacy = map(r#"{
+                "greycard_preset": "Warm Negative",
+                "greycard_preset_path": "/presets/warm-negative.gcp"
+            }"#);
+        let ignored = Settings::default().apply(&legacy);
+        assert!(ignored.preset.is_empty());
+        assert!(
+            ignored.preset_name.is_empty(),
+            "the old name key is ignored"
+        );
+        assert!(
+            ignored.preset_program.is_empty(),
+            "the old path key is ignored"
+        );
+        let text = serde_json::to_string(&ignored).unwrap();
+        assert!(!text.contains("greycard_preset"), "{text}");
     }
 }

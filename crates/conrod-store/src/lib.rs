@@ -303,8 +303,11 @@ const MIGRATIONS: &[(&str, &str, &str)] = &[
     // Composition, read off the thumbnail with the frame's main subject box
     // (see conrod_vision::composition): where the subject sits, how the frame
     // balances, how busy the background is, and whether a leading line runs
-    // into it. `comp_at` is when the measure was taken, Unix seconds, so the
-    // UI can say how fresh it is. A re-run rewrites all of them.
+    // into it. `comp_at` stamps the last measurement attempt, Unix seconds:
+    // the value columns stay NULL when the thumbnail was missing or unreadable,
+    // so a skipped frame is attempted once, not on every pass, until its
+    // detections or thumbnail change (see the `comp_invalidate` triggers in
+    // `migrate`). A re-run rewrites all of them.
     ("images", "comp_placement", "REAL"),
     ("images", "comp_mode", "TEXT"),
     ("images", "comp_balance_x", "REAL"),
@@ -442,8 +445,104 @@ fn migrate(conn: &Connection) -> Result<()> {
          CREATE INDEX IF NOT EXISTS idx_det_group ON detections(group_key)
              WHERE group_key IS NOT NULL;",
     )?;
+    // A composition measurement is about the frame's main subject box, so any
+    // change to a frame's detections -- a replaced set (rescan, re-detect), a
+    // moved box, a bystander mark that changes which subject is main -- takes
+    // the measurement back to NULL and the next measurement pass redoes it.
+    // Readers and identifiers write other detection columns (numbers, plates,
+    // attributes, picks) and leave a still-valid measurement alone. Created
+    // here, after the columns above exist, so an older library gains them on
+    // its first open by this build.
+    conn.execute_batch(
+        "CREATE TRIGGER IF NOT EXISTS comp_invalidate_insert
+             AFTER INSERT ON detections BEGIN
+                 UPDATE images SET comp_placement=NULL,comp_mode=NULL,comp_balance_x=NULL,
+                     comp_balance_y=NULL,comp_symmetry=NULL,comp_clutter=NULL,comp_lines=NULL,
+                     comp_subject_share=NULL,comp_at=NULL WHERE id=NEW.image_id;
+             END;
+         CREATE TRIGGER IF NOT EXISTS comp_invalidate_delete
+             AFTER DELETE ON detections BEGIN
+                 UPDATE images SET comp_placement=NULL,comp_mode=NULL,comp_balance_x=NULL,
+                     comp_balance_y=NULL,comp_symmetry=NULL,comp_clutter=NULL,comp_lines=NULL,
+                     comp_subject_share=NULL,comp_at=NULL WHERE id=OLD.image_id;
+             END;
+         CREATE TRIGGER IF NOT EXISTS comp_invalidate_update
+             AFTER UPDATE OF x1,y1,x2,y2,bystander,af_bystander,region_type,image_id
+             ON detections
+             WHEN NEW.x1 IS NOT OLD.x1 OR NEW.y1 IS NOT OLD.y1
+               OR NEW.x2 IS NOT OLD.x2 OR NEW.y2 IS NOT OLD.y2
+               OR NEW.bystander IS NOT OLD.bystander
+               OR NEW.af_bystander IS NOT OLD.af_bystander
+               OR NEW.region_type IS NOT OLD.region_type
+               OR NEW.image_id IS NOT OLD.image_id
+             BEGIN
+                 UPDATE images SET comp_placement=NULL,comp_mode=NULL,comp_balance_x=NULL,
+                     comp_balance_y=NULL,comp_symmetry=NULL,comp_clutter=NULL,comp_lines=NULL,
+                     comp_subject_share=NULL,comp_at=NULL WHERE id=OLD.image_id;
+                 UPDATE images SET comp_placement=NULL,comp_mode=NULL,comp_balance_x=NULL,
+                     comp_balance_y=NULL,comp_symmetry=NULL,comp_clutter=NULL,comp_lines=NULL,
+                     comp_subject_share=NULL,comp_at=NULL WHERE id=NEW.image_id;
+             END;",
+    )?;
     backfill_read_at(conn)?;
+    clear_leftover_frame_rejects(conn)?;
     Ok(())
+}
+
+/// The stamp `clear_leftover_frame_rejects` writes into `library_migrations`
+/// once it has run, so it never runs twice on one library.
+pub const LEFTOVER_REJECTS_MIGRATION: &str = "frame_rejects_leave_subjects_v1";
+
+/// One-time repair for libraries written before frame marks stopped touching
+/// subjects (8193318c): up to beta 2, rejecting a frame wrote rejected=1 on
+/// every subject and taking it back cleared them, so a frame rejected then
+/// and taken back now kept its subjects rejected. For every frame still
+/// rejected whose subjects are ALL rejected, clear the subjects' rejected
+/// and leave each cull reason standing, so an auto-cull stays set aside on
+/// its own reason and only the frame's mark is lost. Frames with a mix of
+/// subjects, frames not rejected, and frames with no subjects are untouched.
+///
+/// The update and the stamp land in one transaction: a crash between them
+/// rolls both back and the next open runs it again, and once stamped it
+/// never runs again. A library made by this version is stamped at creation,
+/// before any mark exists, so it is never touched either. While such a
+/// frame stays rejected nothing visible changes: the frame itself still
+/// sets its subjects aside everywhere they are read.
+fn clear_leftover_frame_rejects(conn: &Connection) -> Result<usize> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS library_migrations (
+             name TEXT PRIMARY KEY,
+             applied_at REAL NOT NULL
+         );",
+    )?;
+    let stamped: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM library_migrations WHERE name=?1)",
+        [LEFTOVER_REJECTS_MIGRATION],
+        |row| row.get(0),
+    )?;
+    if stamped {
+        return Ok(0);
+    }
+    in_transaction(conn, |conn| {
+        let cleared = conn.execute(
+            "UPDATE detections SET rejected=0
+              WHERE COALESCE(rejected,0)=1
+                AND image_id IN (
+                    SELECT i.id FROM images i
+                     WHERE COALESCE(i.rejected,0)=1
+                       AND EXISTS (SELECT 1 FROM detections d WHERE d.image_id=i.id)
+                       AND NOT EXISTS (SELECT 1 FROM detections d2
+                                        WHERE d2.image_id=i.id
+                                          AND COALESCE(d2.rejected,0)=0)
+                )",
+            [],
+        )?;
+        conn.execute(
+            "INSERT INTO library_migrations(name,applied_at) VALUES(?,?)",
+            (LEFTOVER_REJECTS_MIGRATION, now_unix()),
+        )?;
+        Ok(cleared)
+    })
 }
 
 /// Albums identified before `read_at` existed already carry the reading in
@@ -453,12 +552,15 @@ fn migrate(conn: &Connection) -> Result<()> {
 /// `read_at IS NULL` on a row with attributes is that signature, and every
 /// hand edit stamps `read_at` itself now (`update_detection_review` here, the
 /// engine's `edit_detection`), so a manual annotation can no longer be caught
-/// by it. It is idempotent -- the condition empties after the first pass -- and
+/// by it. A car whose number is read but which is still to be named looks the
+/// same except for `"ocr_read":true`, a mark younger than the column, so those
+/// are left for the next identify run. It is idempotent -- the condition empties after the first pass -- and
 /// `migrate` runs once per album per process.
 fn backfill_read_at(conn: &Connection) -> Result<usize> {
     let stamped = conn.execute(
         "UPDATE detections SET read_at=unixepoch('now')
              WHERE read_at IS NULL AND attributes IS NOT NULL
+               AND INSTR(attributes,'\"ocr_read\":true')=0
                AND COALESCE(region_type,'vehicle')='vehicle'",
         [],
     )?;

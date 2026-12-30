@@ -418,14 +418,22 @@ impl SettingsScreen {
                 let Some(settings) = value.get("settings") else {
                     return;
                 };
-                let mut ctl = ctl.lock().unwrap_or_else(|e| e.into_inner());
-                ctl.adopt(settings);
-                ctl.push(app);
+                let shared = ctl.clone();
+                {
+                    let mut ctl = ctl.lock().unwrap_or_else(|e| e.into_inner());
+                    ctl.adopt(settings);
+                    ctl.push(app);
+                }
+                // The Lightroom setting as saved: whether Conrod listens for
+                // the plug-in's requests from the first tick.
+                programs::settings_saved(app, settings);
                 ai_settings::adopt_settings(app, settings);
                 // The update card's install kind and library numbers, the known
                 // count and the cache reading come from the same answer; the
                 // follow-up calls find the command pool through the controller.
+                let ctl = shared.lock().unwrap_or_else(|e| e.into_inner());
                 settings_extra::load(app, &value, &ctl.draft, &ctl.saved);
+                drop(ctl);
                 // The Lightroom plug-in's state on disk, now that the engine is open.
                 lightroom::load(app);
             },

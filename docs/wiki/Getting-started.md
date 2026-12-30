@@ -13,6 +13,8 @@ Get the file for the version you want from the releases page, then install it or
 
 Builds are not code-signed. When Windows asks, choose **More info**, then **Run anyway**.
 
+**Coming from beta 2 on Windows?** Beta 2 cannot update itself. Download the beta 3 setup file (`Conrod-2.0.0-beta.3-win64-setup.exe`) from the releases page and double-click it to install beta 3 once by hand. Close Conrod first. If it is still open, setup closes it without asking. Your library, settings and entry list stay as they are. Copy your `.conrod` folder first if you want a backup. After uninstalling Conrod on Windows, some empty folders may remain in `%LOCALAPPDATA%\Conrod`. They hold nothing. You can delete them.
+
 Your library, settings and downloaded models live in `%USERPROFILE%\.conrod` on Windows and `~/.conrod` on Linux. Both installs use the same folder.
 
 ### Linux
@@ -58,7 +60,7 @@ On first run, five short screens ask:
 4. **This computer**: the built-in reader and the moment judge on this PC, when they fit your graphics card, and which model size to use.
 5. **All set**: a summary of the choices.
 
-<img src="https://24th-frame-media.github.io/conrod/assets/img/setup.webp" width="1440" height="920" alt="Conrod setup wizard asking what you shoot" loading="lazy" decoding="async">
+<img src="../../website/assets/img/setup.webp" width="1440" height="920" alt="Conrod setup wizard asking what you shoot." loading="lazy" decoding="async">
 
 Your answers become defaults for new albums. Each album keeps its own copy, so changing a default later does not move albums you already have. Skipping the questions changes no defaults, and they will not open again by themselves. Run them again from **Settings > About Conrod > Set up Conrod again**.
 
@@ -104,6 +106,8 @@ In the large photo view: **Z** for real size, **F** to zoom to the subject, **+*
 
 ## 6. Lightroom and reading models
 
-Conrod writes stars, picks, colour labels and keywords into your files. Lightroom reads them on import, or with **Metadata > Read Metadata from Files**. The optional plug-in is covered in [Lightroom integration](Lightroom-integration.md).
+Conrod writes stars, picks, colour labels and keywords into your files. Lightroom reads them on import, or with **Metadata > Read Metadata from Files**. With the optional plug-in, the everyday path is three presses: **Cull in Conrod** in Lightroom, **Start** in Conrod, then **Get results** in Lightroom. See [Lightroom integration](Lightroom-integration.md).
+
+For updates, **Settings > About Conrod** offers **Get updates from**: **Stable releases** or **Beta releases**. On Windows, beta 2 cannot update itself to beta 3. Install beta 3 once by hand, as described under Install above.
 
 For make, model, colour and team, use the built-in reader on this PC or add a service in **Settings > AI models**. See [Identify](Identify.md) and [AI models in Conrod](../user/ai-models.md).

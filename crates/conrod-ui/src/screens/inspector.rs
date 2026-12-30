@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! The Review inspector (`--page review`'s right pane), split lane L42.
 //!
@@ -698,13 +698,13 @@ impl InspectorCtl {
         self.burst_action(true);
     }
 
-    /// Apply a Greycard preset to the currently inspected photo.
-    fn apply_greycard_preset(&self) {
+    /// Apply a preset to the currently inspected photo.
+    fn apply_preset(&self) {
         let Some(frame) = self.frame(self.state().selected) else {
             return;
         };
         if let Some(app) = self.app.upgrade().filter(|_| !frame.path.is_empty()) {
-            super::greycard_preset::open_for_photo(&app, frame.id, &frame.path);
+            super::presets::open_for_photo(&app, frame.id, &frame.path);
         }
     }
 
@@ -1664,7 +1664,7 @@ fn wire(ctl: &Rc<InspectorCtl>) {
     }
     {
         let ctl = ctl.clone();
-        ui.on_apply_greycard_preset(move || ctl.apply_greycard_preset());
+        ui.on_apply_preset(move || ctl.apply_preset());
     }
     {
         let ctl = ctl.clone();
@@ -2023,6 +2023,169 @@ mod tests {
         shell.set_insp_hidden(false);
         let ctl = install_over(&app, job(), settings(), review, None, None, false);
         (app, ctl)
+    }
+
+    #[test]
+    fn a_measured_frame_gives_the_photo_tab_its_composition_chips() {
+        let mut measured = review();
+        let frame = &mut measured.frames[0];
+        frame.comp_placement = Some(0.82);
+        frame.comp_mode = Some("thirds".into());
+        frame.comp_balance_x = Some(0.05);
+        frame.comp_balance_y = Some(-0.02);
+        frame.comp_clutter = Some(0.2);
+        frame.comp_symmetry = Some(0.8);
+        frame.comp_lines = Some(2);
+        frame.comp_subject_share = Some(0.31);
+
+        let (app, _ctl) = install(measured);
+        let ui = app.global::<InspectorState>();
+        assert!(ui.get_show_framing(), "the framing row is on the Photo tab");
+        let tags = ui.get_framing_tags();
+        let texts: Vec<String> = (0..tags.row_count())
+            .filter_map(|i| tags.row_data(i))
+            .map(|tag| tag.text.to_string())
+            .collect();
+        assert_eq!(
+            texts,
+            [
+                "Thirds",
+                "Balanced",
+                "Clean background",
+                "Symmetric",
+                "2 leading lines"
+            ]
+        );
+    }
+
+    /// A frame measured while its album is already open in Review gets its
+    /// chips without a reopen: the engine's quiet pass lands the values, the
+    /// library version moves, the poll reads a new payload, and the pane
+    /// redraws from it. Driven against a real (temporary) engine library.
+    #[test]
+    fn a_frame_measured_while_the_album_is_open_gets_its_chips() {
+        use conrod_engine::desktop::Desktop;
+        use std::sync::atomic::AtomicU64;
+
+        static N: AtomicU64 = AtomicU64::new(0);
+        let root = std::env::temp_dir().join(format!(
+            "conrod-comp-ui-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let desktop = Desktop::open(root.clone()).unwrap();
+        let (job, image) = {
+            let conn = conrod_store::connect(Some(&root.join("conrod.db"))).unwrap();
+            let job = conrod_store::create_job(
+                &conn,
+                &root,
+                Some("Comp UI"),
+                &json!(conrod_core::settings::Settings::default()),
+            )
+            .unwrap();
+            conrod_store::add_images(&conn, job, &[root.join("a.jpg")]).unwrap();
+            let image: i64 = conn
+                .query_row("SELECT id FROM images WHERE job_id=?", [job], |r| r.get(0))
+                .unwrap();
+            let thumb = root.join(format!("cache/native/thumb-{image}.jpg"));
+            conn.execute(
+                "UPDATE images SET status='done',width=6000,height=4000,thumb_path=? WHERE id=?",
+                rusqlite::params![thumb.to_string_lossy(), image],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO detections(image_id,x1,y1,x2,y2,cls,conf,sharpness,rating,region_type) \
+                 VALUES(?,?,?,?,?,?,?,?,?,?)",
+                rusqlite::params![image, 1000.0, 1000.0, 3000.0, 2000.0, "car", 0.9, 0.9, 0.9, "vehicle"],
+            )
+            .unwrap();
+            (job, image)
+        };
+        // The thumbnail the quiet pass decodes: a bright block on a grey road.
+        let canonical = root.join(format!("cache/native/thumb-{image}.jpg"));
+        std::fs::create_dir_all(canonical.parent().unwrap()).unwrap();
+        let (w, h) = (64u32, 64u32);
+        let mut data = Vec::with_capacity((w * h * 3) as usize);
+        for y in 0..h {
+            for x in 0..w {
+                let subject = (10..54).contains(&x) && (18..46).contains(&y);
+                data.extend(if subject {
+                    [220u8, 210, 60]
+                } else {
+                    [70, 85, 95]
+                });
+            }
+        }
+        image::RgbImage::from_raw(w, h, data)
+            .unwrap()
+            .save(&canonical)
+            .unwrap();
+
+        let real = crate::bridge::real::Real::new(desktop.clone());
+        let engine: Arc<dyn EngineApi> = real.clone();
+        // Opening the album: the first poll read is the unmeasured payload,
+        // and it is what starts the engine's quiet pass.
+        let seen = crate::poll::Seen::default();
+        let (stamp, review) = match seen.read(&*real, job, None) {
+            Some(crate::poll::Found::New { stamp, review }) => (stamp, *review),
+            _ => panic!("the opening read found no payload"),
+        };
+        assert!(review.frames[0].comp_at.is_none(), "not measured yet");
+
+        let app = testing::window();
+        let shell = app.global::<Shell>();
+        shell.set_insp_live(true);
+        shell.set_insp_hidden(false);
+        let ctl = install_over(
+            &app,
+            json!({"id": job, "label": "Comp UI", "status": "done", "scan_profile": "motorsport"}),
+            json!({"scan_profile": "motorsport"}),
+            review,
+            Some(engine),
+            None,
+            false,
+        );
+        let ui = app.global::<InspectorState>();
+        assert!(!ui.get_show_framing(), "no chips before the measurement");
+
+        // The poll the window runs every few seconds: once the quiet pass
+        // writes, the version moves and a new payload arrives; applying its
+        // refresh puts the chips on the Photo tab.
+        let mut applied = false;
+        for _ in 0..600 {
+            if let Some(crate::poll::Found::New { review, .. }) =
+                seen.read(&*real, job, Some(stamp))
+            {
+                if review.frames[0].comp_at.is_some() {
+                    ctl.refresh_payload_soon();
+                    applied = true;
+                    break;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(applied, "the measured payload arrived without reopening");
+
+        assert!(ui.get_show_framing(), "the chips appear while open");
+        let expected: Vec<String> = composition_labels(ctl.frame(image).as_ref())
+            .into_iter()
+            .map(|label| label.text)
+            .collect();
+        assert!(!expected.is_empty(), "the measurement earned labels");
+        let tags = ui.get_framing_tags();
+        let texts: Vec<String> = (0..tags.row_count())
+            .filter_map(|i| tags.row_data(i))
+            .map(|tag| tag.text.to_string())
+            .collect();
+        assert_eq!(texts, expected);
+
+        drop(ctl);
+        drop(app);
+        drop(real);
+        drop(desktop);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

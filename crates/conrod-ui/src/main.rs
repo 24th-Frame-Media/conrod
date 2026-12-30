@@ -30,6 +30,7 @@ mod hotkeys;
 mod idle;
 mod images;
 mod job_board;
+mod local_clock;
 mod logfile;
 mod models;
 mod navigation;
@@ -213,6 +214,7 @@ fn run_inner() -> Result<(), String> {
     }
     let root = conrod_core::settings::data_root();
     logfile::install(&root);
+    local_clock::install();
     // One window per data folder: a second launch asks the first to focus and
     // leaves (Tauri's single-instance plugin, kept by hand). A snapshot run
     // says so instead of exiting with no PNG.
@@ -338,6 +340,9 @@ fn run_inner() -> Result<(), String> {
         std::rc::Rc::new(std::cell::RefCell::new(prefs::Prefs::in_root(&root))),
     );
     screens::programs::install(&app, exec.clone());
+    // Lightroom's requests: fetched at start, on a second launch's focus,
+    // and every 2 s while the Lightroom setting is on.
+    screens::lightroom_requests::install(&app, exec.clone());
     // The wizard is a sheet: `--sheet wizard` (or `--page wizard`) opens it over
     // the page the shell routes to, on the mock's settings and card. Install
     // it now, before the window shows, so the sheet is whole on the first
@@ -393,7 +398,7 @@ fn run_inner() -> Result<(), String> {
     // The Review sheets (L44b) are part of the window from the start too; their
     // engines and the album they speak of arrive below.
     let lightroom_import = screens::lightroom_import::install(&app);
-    let greycard_preset = screens::greycard_preset::install(&app);
+    let presets = screens::presets::install(&app, cli.state.as_deref());
     let shoot_stats = screens::shoot_stats::install(&app);
     let export = screens::export::install(&app);
     let identifications = screens::identifications::install(&app);
@@ -468,6 +473,9 @@ fn run_inner() -> Result<(), String> {
         let root = root.clone();
         // `--mock` opens the invented album instead of the database (L26).
         let mock = cli.mock;
+        // A `--dev` run announces itself to its own bridge root only, never
+        // the real home's (both share the value below; the root differs).
+        let announce = !dev;
         let mock_frames = cli.frames;
         let mock_page = cli.page.clone();
         std::thread::Builder::new()
@@ -500,6 +508,20 @@ fn run_inner() -> Result<(), String> {
                             resources::lightroom_plugin_dir(),
                         );
                         conrod_engine::lightroom::sync_on_start(&desktop);
+                        // Where this build is, for the plug-in in Lightroom,
+                        // and the albums as they stand. A real start only:
+                        // the mock returned above, and `--dev` runs under
+                        // its own home, so neither touches the real bridge.
+                        if announce {
+                            if let Ok(exe) = std::env::current_exe() {
+                                let _ = conrod_engine::lightroom_requests::write_app_json(
+                                    &desktop,
+                                    &exe.to_string_lossy(),
+                                    env!("CARGO_PKG_VERSION"),
+                                );
+                            }
+                            conrod_engine::lightroom_requests::maybe_write(&desktop, true);
+                        }
                         conrod_engine::metadata::enable_auto_apply();
                         // Once a day, off the start-up path: newer builds of
                         // Conrod's own models.
@@ -609,26 +631,37 @@ fn run_inner() -> Result<(), String> {
         let weak = app.as_weak();
         state.on_set_channel(move |word| {
             let channel = update::Channel::parse(&word);
-            update::install::set_channel(channel);
             if let Some(app) = weak.upgrade() {
-                app.global::<UpdateState>()
-                    .set_channel(channel.word().into());
+                update::change_channel(&app, channel);
             }
         });
         let weak = app.as_weak();
         state.on_set_check_enabled(move |enabled| {
-            update::install::set_enabled(enabled);
+            let saved = update::install::set_enabled(enabled);
             if let Some(app) = weak.upgrade() {
-                app.global::<UpdateState>().set_enabled(enabled);
+                let state = app.global::<UpdateState>();
+                match saved {
+                    Ok(()) => {
+                        state.set_enabled(enabled);
+                        state.set_save_error("".into());
+                    }
+                    Err(error) => {
+                        state.set_enabled(!enabled);
+                        state.set_save_error(format!("{error}").into());
+                    }
+                }
             }
         });
     }
 
     // Once a day, off the start-up path: a signed update from the release's
     // manifest (Phase 8.4). A `--mock` run makes no network call: its
-    // snapshots stay deterministic and offline.
+    // snapshots stay deterministic and offline, but still show the stored
+    // update choices.
     if !cli.mock {
         update::launch_check(&app);
+    } else {
+        update::prime(&app);
     }
 
     let wizard_step = cli.step.unwrap_or(0);
@@ -700,7 +733,7 @@ fn run_inner() -> Result<(), String> {
         let benchmark_truth = benchmark_truth.clone();
         let global_stats = global_stats.clone();
         let lightroom_import = lightroom_import.clone();
-        let greycard_preset = greycard_preset.clone();
+        let presets = presets.clone();
         let shoot_stats = shoot_stats.clone();
         let export = export.clone();
         let identifications = identifications.clone();
@@ -861,7 +894,7 @@ fn run_inner() -> Result<(), String> {
                         // The Review sheets read once their engine is here too.
                         let adopt = adopt_reads.as_ref();
                         screens::lightroom_import::attach(&lightroom_import, engine.clone(), adopt);
-                        screens::greycard_preset::attach(&greycard_preset, engine.clone(), adopt);
+                        screens::presets::attach(&presets, engine.clone());
                         screens::shoot_stats::attach(&shoot_stats, engine.clone(), adopt);
                         screens::export::attach(&export, engine.clone(), adopt);
                         screens::identifications::attach(&identifications, engine.clone(), adopt);
@@ -1064,7 +1097,7 @@ fn run_inner() -> Result<(), String> {
                 watch_again(&app, &shell);
                 settle_finish(&app, &shell);
                 screens::export::settle(&app);
-                screens::greycard_preset::settle(&app);
+                screens::presets::settle(&app);
                 state = shell.borrow_mut();
                 if app.global::<UpdateState>().get_confirm_needed()
                     && !app.global::<Shell>().get_sheet_confirm()
@@ -1774,7 +1807,7 @@ pub(crate) fn open_sheet(app: &App, id: &str) {
         "global-stats" => shell.set_sheet_global_stats(true),
         "identifications" => shell.set_sheet_identifications(true),
         "lightroom-import" => shell.set_sheet_lightroom_import(true),
-        "greycard-preset" => shell.set_sheet_greycard_preset(true),
+        "presets" => shell.set_sheet_presets(true),
         "wizard" => shell.set_sheet_wizard(true),
         "whats-new" => app.global::<WhatsNewState>().set_open(true),
         "shortcuts" => shell.set_sheet_shortcuts(true),
@@ -1810,7 +1843,7 @@ fn close_sheets(app: &App) {
     shell.set_sheet_global_stats(false);
     shell.set_sheet_identifications(false);
     shell.set_sheet_lightroom_import(false);
-    shell.set_sheet_greycard_preset(false);
+    shell.set_sheet_presets(false);
     shell.set_sheet_wizard(false);
     shell.set_sheet_confirm(false);
     shell.set_sheet_shortcuts(false);
@@ -4410,7 +4443,7 @@ mod tests {
             "// SHEET:global-stats",
             "// SHEET:identifications",
             "// SHEET:lightroom-import",
-            "// SHEET:greycard-preset",
+            "// SHEET:presets",
             "// SHEET:wizard",
             "// SHEET:whats-new",
             "// SHEET:shortcuts",

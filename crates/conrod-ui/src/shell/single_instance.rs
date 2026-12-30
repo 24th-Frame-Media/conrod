@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! One Conrod per data folder: a second launch hands the request to the first
 //! and exits.
@@ -147,6 +147,9 @@ impl Instance {
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(app) = weak.upgrade() {
                     crate::tray::focus(&app);
+                    // Lightroom may have written while no start was running:
+                    // a second launch is when it asks again.
+                    crate::screens::lightroom_requests::fetch_now(&app);
                 }
             });
         };

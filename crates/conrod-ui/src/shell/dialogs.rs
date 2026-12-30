@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! The native file and folder pickers, and the Slint sheets that stand in for
 //! React's `window.prompt` / `window.confirm`.
@@ -39,9 +39,20 @@ pub const CSV_JSON: Filter = Filter {
 /// Choose a photo folder: the bridge's `choose_folder`, exactly as the Tauri
 /// command opened it. Blocking, like the Tauri dialog it replaces.
 pub fn pick_folder() -> Option<PathBuf> {
+    pick_folder_titled("Choose a photo folder")
+}
+
+/// Choose a folder, with the words the dialog's title carries.
+pub fn pick_folder_titled(title: &str) -> Option<PathBuf> {
+    rfd::FileDialog::new().set_title(title).pick_folder()
+}
+
+/// Open any number of files, of any kind: the engine says which it takes.
+pub fn pick_files(title: &str) -> Vec<PathBuf> {
     rfd::FileDialog::new()
-        .set_title("Choose a photo folder")
-        .pick_folder()
+        .set_title(title)
+        .pick_files()
+        .unwrap_or_default()
 }
 
 /// Open one file, filtered.
@@ -255,8 +266,8 @@ mod tests {
         let got = answers.clone();
         confirm(
             &app,
-            "Remove the Conrod Bridge",
-            "Remove the Conrod Bridge from Lightroom Classic?",
+            "Remove the album",
+            "Remove the album from this library?",
             "Remove",
             true,
             move |go| got.borrow_mut().push(go),

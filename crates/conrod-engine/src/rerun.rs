@@ -162,7 +162,7 @@ fn rerun_moments(d: &Arc<Desktop>, job: i64, cfg: Settings, rejudge: bool) -> Re
     let lanes = cfg.lanes();
     let scope = crate::operations::run_scope(&cfg.identify_scope, None);
     let for_page = cfg.clone();
-    let judge = move |d: &Desktop, stop: &AtomicBool, task: &Task| -> Result<()> {
+    let judge = move |d: &Desktop, stop: &Arc<AtomicBool>, task: &Task| -> Result<()> {
         if let Some(p) = d.run_progress(job) {
             p.begin();
             crate::operations::describe_stages(&p, &cfg);

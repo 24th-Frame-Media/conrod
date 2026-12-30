@@ -232,21 +232,23 @@ fn begin(app: &App, stop: &dyn Fn()) {
     }
 }
 
-/// Store the person's channel choice (`UpdateState.set-channel`).
-pub fn set_channel(channel: Channel) {
+/// Store the person's channel choice (`UpdateState.set-channel`). This is
+/// the only writer that marks the choice as theirs. A failure is returned so
+/// the window can put the control back instead of showing a choice a
+/// restart would lose.
+pub fn set_channel(channel: Channel) -> std::io::Result<()> {
     let root = conrod_core::settings::data_root();
-    let mut prefs = Prefs::load(&root);
-    prefs.channel = channel;
-    let _ = prefs.save(&root);
+    Prefs::update(&root, |prefs| {
+        prefs.channel = channel;
+        prefs.channel_chosen = true;
+    })
 }
 
 /// Store the person's automatic-check choice
 /// (`UpdateState.set-check-enabled`).
-pub fn set_enabled(enabled: bool) {
+pub fn set_enabled(enabled: bool) -> std::io::Result<()> {
     let root = conrod_core::settings::data_root();
-    let mut prefs = Prefs::load(&root);
-    prefs.check = enabled;
-    let _ = prefs.save(&root);
+    Prefs::update(&root, |prefs| prefs.check = enabled)
 }
 
 #[cfg(test)]

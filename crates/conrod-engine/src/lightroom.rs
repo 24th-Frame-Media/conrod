@@ -29,7 +29,7 @@ pub const FORMAT: &str = "conrod.lightroom.bridge";
 pub const VERSION: i64 = 1;
 const TO_LIGHTROOM: &str = "to-lightroom";
 const TO_CONROD: &str = "to-conrod";
-const COLORS: [&str; 5] = ["red", "yellow", "green", "blue", "purple"];
+pub(crate) const COLORS: [&str; 5] = ["red", "yellow", "green", "blue", "purple"];
 /// Lightroom's catalog timestamps count seconds from 2001-01-01T00:00:00Z.
 const LR_EPOCH_OFFSET: f64 = 978_307_200.0;
 /// How far a fallback match's capture time may differ, in seconds.
@@ -45,6 +45,10 @@ pub struct Album {
     pub label: Option<String>,
     #[serde(default)]
     pub root: Option<String>,
+    /// The other spellings of `root` through the drive letters, for the
+    /// plug-in to compare as well.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub aliases: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -92,6 +96,10 @@ pub struct Envelope {
     /// hand-set star rating or colour label.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub overwrite: Option<Overwrite>,
+    /// The entry list could not be read, so its words are missing from the
+    /// keywords. Only there when it is true; the plug-in tells it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub entry_list_unread: bool,
     #[serde(default)]
     pub photos: Vec<Value>,
 }
@@ -107,7 +115,7 @@ pub struct Overwrite {
 /// Why a package must go to `failed\`: the same wording the plugin uses.
 pub fn validate(value: &Value, direction: &str) -> Result<()> {
     let Some(object) = value.as_object() else {
-        return Err("the package is not a JSON object".into());
+        return Err("What Lightroom sent is not a JSON object".into());
     };
     if object.get("format").and_then(Value::as_str) != Some(FORMAT) {
         return Err(format!(
@@ -123,11 +131,13 @@ pub fn validate(value: &Value, direction: &str) -> Result<()> {
     };
     if version > VERSION {
         return Err(format!(
-            "package version {version} is newer than conrod supports ({VERSION})"
+            "Version {version} of what Lightroom sent is newer than Conrod supports ({VERSION})"
         ));
     }
     if version < 1 {
-        return Err(format!("package version {version} is not supported"));
+        return Err(format!(
+            "Version {version} of what Lightroom sent is not supported"
+        ));
     }
     if object.get("direction").and_then(Value::as_str) != Some(direction) {
         return Err(format!(
@@ -154,13 +164,13 @@ fn folder(d: &Desktop, name: &str) -> PathBuf {
     bridge_root(d).join(name)
 }
 
-fn ensure_directory(path: &Path) -> Result<()> {
+pub(crate) fn ensure_directory(path: &Path) -> Result<()> {
     fs::create_dir_all(path).map_err(|e| format!("cannot create {} ({e})", path.display()))
 }
 
 /// The plugin's `filePart`: a package name that is safe on Windows and short
 /// enough to read in a dialog.
-fn slug(text: &str) -> String {
+pub(crate) fn slug(text: &str) -> String {
     let mut out = String::new();
     let mut last_dash = false;
     for ch in text.chars() {
@@ -190,7 +200,7 @@ fn slug(text: &str) -> String {
 }
 
 /// `<name>.json.tmp` then a rename, so a reader never sees a partial package.
-fn write_package(dir: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf> {
+pub(crate) fn write_package(dir: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf> {
     ensure_directory(dir)?;
     let temporary = dir.join(format!("{name}.json.tmp"));
     let final_path = dir.join(format!("{name}.json"));
@@ -264,7 +274,7 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
     (year, month as u32, day as u32)
 }
 
-fn iso_from_epoch(seconds: f64) -> String {
+pub(crate) fn iso_from_epoch(seconds: f64) -> String {
     let seconds = seconds.max(0.0) as i64;
     let days = seconds.div_euclid(86_400);
     let rest = seconds.rem_euclid(86_400);
@@ -285,7 +295,7 @@ fn offset_seconds(text: &str) -> Option<i64> {
 
 /// `2026-11-19T16:00:00Z` (and a numeric offset) as Unix seconds. Fractional
 /// seconds are ignored: this only ages a package.
-fn epoch_from_iso(text: &str) -> Option<f64> {
+pub(crate) fn epoch_from_iso(text: &str) -> Option<f64> {
     let text = text.trim();
     let (date, clock) = text.split_once('T').or_else(|| text.split_once(' '))?;
     let mut parts = date.split('-');
@@ -314,7 +324,7 @@ fn epoch_from_iso(text: &str) -> Option<f64> {
     )
 }
 
-fn modified_epoch(path: &Path) -> Option<f64> {
+pub(crate) fn modified_epoch(path: &Path) -> Option<f64> {
     fs::metadata(path)
         .ok()?
         .modified()
@@ -328,8 +338,8 @@ fn modified_epoch(path: &Path) -> Option<f64> {
 
 /// Case-insensitive, one separator, no trailing space: the plugin normalises
 /// exactly this way on Windows.
-fn normalize_path(path: &str) -> String {
-    let unified = path.trim().replace('/', "\\");
+pub(crate) fn normalize_path(path: &str) -> String {
+    let unified = crate::spelling::plain(path).replace('/', "\\");
     let (prefix, rest) = match unified.strip_prefix("\\\\") {
         Some(rest) => ("\\\\", rest),
         None => ("", unified.as_str()),
@@ -357,6 +367,8 @@ struct AlbumFrame {
     path: String,
     name: String,
     taken_at: Option<f64>,
+    /// When Lightroom's flags last landed on this frame, if they did.
+    catalog_at: Option<f64>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -369,9 +381,22 @@ enum FrameMatch {
 /// The plan's two rules: exact normalised path first, then file name plus a
 /// capture time within two seconds. A copy makes a path ambiguous, and only a
 /// unique answer is applied -- nothing is guessed silently.
-fn match_frame(frames: &[AlbumFrame], path: &str, taken_at: Option<f64>) -> FrameMatch {
+///
+/// `roots` are the spellings of the album's folder (see [`album_roots`]): a
+/// path Lightroom spells another way (`Z:\shoot` for the share the album was
+/// made under) is looked for under the album's own spelling too. Only the
+/// folder's spellings are exchanged, never the folder: a photo of another
+/// folder with the same file name is not this one.
+fn match_frame(
+    frames: &[AlbumFrame],
+    path: &str,
+    taken_at: Option<f64>,
+    roots: &[String],
+) -> FrameMatch {
     let key = normalize_path(path);
-    let exact: Vec<&AlbumFrame> = frames.iter().filter(|f| f.path == key).collect();
+    let mut wanted = vec![key.clone()];
+    wanted.extend(crate::spelling::respelled(&key, roots));
+    let exact: Vec<&AlbumFrame> = frames.iter().filter(|f| wanted.contains(&f.path)).collect();
     match exact.len() {
         1 => return FrameMatch::One(exact[0].id),
         0 => {}
@@ -396,10 +421,33 @@ fn match_frame(frames: &[AlbumFrame], path: &str, taken_at: Option<f64>) -> Fram
     }
 }
 
+/// The album's folder under every spelling known for it, normalised: its own
+/// root, the drive letters that stand for it, and how Lightroom spelled it.
+fn album_roots(d: &Desktop, job: i64) -> Vec<String> {
+    let root = rows(&lock(&d.reader), "SELECT root FROM jobs WHERE id=?", [job])
+        .ok()
+        .and_then(|rows| {
+            rows.first()
+                .and_then(|row| row["root"].as_str().map(str::to_string))
+        })
+        .unwrap_or_default();
+    if root.is_empty() {
+        return Vec::new();
+    }
+    let known = crate::lightroom_requests::known_spellings(d, job);
+    let mut roots = vec![crate::spelling::plain(&root)];
+    roots.extend(crate::spelling::aliases_of(
+        &roots[0],
+        &crate::spelling::shares(),
+        &known,
+    ));
+    roots.iter().map(|root| normalize_path(root)).collect()
+}
+
 fn album_frames(d: &Desktop, job: i64) -> Result<Vec<AlbumFrame>> {
     let rows = rows(
         &lock(&d.reader),
-        "SELECT id,path,taken_at FROM images WHERE job_id=? AND COALESCE(copy_of,0)=0",
+        "SELECT id,path,taken_at,catalog_at FROM images WHERE job_id=? AND COALESCE(copy_of,0)=0",
         [job],
     )?;
     Ok(rows
@@ -413,6 +461,7 @@ fn album_frames(d: &Desktop, job: i64) -> Result<Vec<AlbumFrame>> {
                 path,
                 name,
                 taken_at: row["taken_at"].as_f64(),
+                catalog_at: row["catalog_at"].as_f64(),
             })
         })
         .collect())
@@ -432,7 +481,15 @@ pub fn export(d: &Desktop, job: i64) -> Result<Value> {
     )?
     .pop()
     .unwrap_or(Value::Null);
-    let root = album["root"].as_str().unwrap_or_default().to_string();
+    // What goes to the plug-in is the photographer's spelling of a path: never
+    // the `\\?\` of the system's own. The folder's other spellings through
+    // the drive letters ride along, for a Lightroom that uses another one.
+    let root = crate::spelling::plain(album["root"].as_str().unwrap_or_default());
+    let aliases = crate::spelling::aliases_of(
+        &root,
+        &crate::spelling::shares(),
+        &crate::lightroom_requests::known_spellings(d, job),
+    );
     let label = album["label"]
         .as_str()
         .map(str::trim)
@@ -449,6 +506,8 @@ pub fn export(d: &Desktop, job: i64) -> Result<Value> {
         prefix => prefix,
     };
     let judged = metadata::photos(d, job, &settings)?;
+    // The entry list and the numbers are read once for the whole album.
+    let (words, entry_list_unread) = metadata::Words::even_without_entry_list(d, &settings);
     let mut photos = Vec::with_capacity(judged.len());
     for photo in &judged {
         // Marked in Review while the package is built: the photo is left out
@@ -458,7 +517,10 @@ pub fn export(d: &Desktop, job: i64) -> Result<Value> {
         }
         let keeper = photo.verdict == Verdict::Keeper;
         let rejected = photo.verdict == Verdict::Rejected;
-        let stars = Some(photo.stars.unwrap_or(0));
+        // No stars is null, never 0: the plug-in refuses a rating of 0 and
+        // the refusal loses the photo's whole write block. Older packages
+        // that carry 0 are still read (see `valid_rating`).
+        let stars = photo.stars.filter(|stars| *stars > 0);
         let mut keywords = Vec::new();
         if keeper {
             keywords.push(format!("{prefix} keeper"));
@@ -469,8 +531,13 @@ pub fn export(d: &Desktop, job: i64) -> Result<Value> {
         if let Some(burst) = photo.frame.burst_key {
             keywords.push(format!("{prefix} burst {burst}"));
         }
+        // What the photo's file is told (BMW, the number, the driver, ...),
+        // not the bare "Pick" that "keeper" already says here.
+        keywords.extend(words.subject_keywords(photo));
+        let mut seen = HashSet::new();
+        keywords.retain(|keyword| seen.insert(keyword.to_lowercase()));
         let photo = Photo {
-            path: photo.frame.path.clone(),
+            path: crate::spelling::plain(&photo.frame.path),
             rating: stars,
             pick: Some(i64::from(keeper) - i64::from(rejected)),
             label: photo.label.map(str::to_ascii_lowercase),
@@ -490,6 +557,7 @@ pub fn export(d: &Desktop, job: i64) -> Result<Value> {
             job_id: Some(job),
             label: label.clone(),
             root: Some(root),
+            aliases,
         },
         created_at: Some(iso_from_epoch(now())),
         producer: Some(Producer {
@@ -503,6 +571,7 @@ pub fn export(d: &Desktop, job: i64) -> Result<Value> {
             rating: settings.overwrite_rating,
             label: settings.overwrite_label,
         }),
+        entry_list_unread,
         photos,
     };
     let directory = folder(d, "out");
@@ -517,11 +586,44 @@ pub fn export(d: &Desktop, job: i64) -> Result<Value> {
     }
     let bytes = serde_json::to_vec_pretty(&envelope).map_err(err)?;
     let path = write_package(&directory, &name, &bytes)?;
+    remove_older_results(&directory, job, &path);
     Ok(json!({
         "package": name,
         "photos": envelope.photos.len(),
         "path": path.to_string_lossy(),
     }))
+}
+
+/// The results of this album that an earlier export left in `out\`. Only the
+/// newest is ever wanted, and a Get results that was cancelled must not pile
+/// them up. A preset package, another album's package, anything that is not a
+/// `*.json` straight in the folder, and anything that cannot be read or
+/// removed stays.
+fn remove_older_results(directory: &Path, job: i64, newest: &Path) {
+    let Ok(entries) = fs::read_dir(directory) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let is_json = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("json"));
+        if !is_json || path == newest || !path.is_file() {
+            continue;
+        }
+        let Some(older) = fs::read(&path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        else {
+            continue;
+        };
+        let results = older["direction"] == TO_LIGHTROOM
+            && older["kind"].as_str().is_none_or(|kind| kind == "results");
+        if results && older["album"]["job_id"].as_i64() == Some(job) {
+            let _ = fs::remove_file(&path);
+        }
+    }
 }
 
 // --- pending -----------------------------------------------------------------
@@ -559,7 +661,7 @@ pub fn pending(d: &Desktop, dir: Option<&str>) -> Result<Value> {
         "out" => "out",
         other => {
             return Err(format!(
-                "lightroom_pending: unknown folder {other:?} (expected \"in\" or \"out\")"
+                "Conrod could not read what Lightroom sent. It does not know a folder called {other:?}."
             ))
         }
     };
@@ -599,11 +701,13 @@ struct Counts {
 }
 
 fn read_package(path: &Path) -> Result<Envelope> {
-    let text =
-        fs::read_to_string(path).map_err(|e| format!("cannot read {} ({e})", path.display()))?;
-    let value: Value = serde_json::from_str(&text).map_err(|e| format!("not JSON ({e})"))?;
+    let text = fs::read_to_string(path)
+        .map_err(|e| format!("Conrod could not read {} ({e})", path.display()))?;
+    let value: Value = serde_json::from_str(&text)
+        .map_err(|e| format!("What Lightroom sent is not JSON ({e})"))?;
     validate(&value, TO_CONROD)?;
-    serde_json::from_value(value).map_err(|e| format!("unexpected package shape ({e})"))
+    serde_json::from_value(value)
+        .map_err(|e| format!("What Lightroom sent has an unexpected shape ({e})"))
 }
 
 fn valid_rating(rating: i64) -> bool {
@@ -639,9 +743,19 @@ fn apply_flag(
 }
 
 /// Applies one package to the album; returns how many photos it matched.
-fn apply_package(d: &Desktop, job: i64, envelope: &Envelope, counts: &mut Counts) -> Result<i64> {
+/// `fresh_after` is for marks that waited for their album: a frame whose
+/// Lightroom flags landed after the marks were made (a hand import since)
+/// is left alone -- waiting marks never overwrite newer ones.
+fn apply_package(
+    d: &Desktop,
+    job: i64,
+    envelope: &Envelope,
+    counts: &mut Counts,
+    fresh_after: Option<f64>,
+) -> Result<i64> {
     let before = counts.matched;
     let frames = album_frames(d, job)?;
+    let roots = album_roots(d, job);
     let db = lock(&d.db);
     let tx = db.unchecked_transaction().map_err(err)?;
     let at = now();
@@ -661,17 +775,26 @@ fn apply_package(d: &Desktop, job: i64, envelope: &Envelope, counts: &mut Counts
             counts.skipped += 1;
             continue;
         }
-        match match_frame(&frames, &photo.path, None) {
+        match match_frame(&frames, &photo.path, None, &roots) {
             FrameMatch::One(image) => {
-                apply_flag(
-                    &tx,
-                    image,
-                    photo.rating,
-                    photo.pick,
-                    photo.label.as_deref(),
-                    at,
-                )?;
-                counts.matched += 1;
+                let newer_hand_mark = fresh_after.is_some_and(|since| {
+                    frames
+                        .iter()
+                        .find(|frame| frame.id == image)
+                        .and_then(|frame| frame.catalog_at)
+                        .is_some_and(|landed| landed > since)
+                });
+                if !newer_hand_mark {
+                    apply_flag(
+                        &tx,
+                        image,
+                        photo.rating,
+                        photo.pick,
+                        photo.label.as_deref(),
+                        at,
+                    )?;
+                    counts.matched += 1;
+                }
             }
             // A duplicate path inside the album is as unusable as no match:
             // applying to either copy would be a guess.
@@ -680,6 +803,33 @@ fn apply_package(d: &Desktop, job: i64, envelope: &Envelope, counts: &mut Counts
     }
     tx.commit().map_err(err)?;
     Ok(counts.matched - before)
+}
+
+/// Apply marks that arrived with a Lightroom import request, through the
+/// same code a flag package uses: `catalog_*` second opinions, matched by
+/// path, changing nothing else. `made_at` is when the marks were made in
+/// Lightroom; a frame marked by hand since then keeps its newer mark.
+/// Returns how many photos the marks matched.
+pub fn apply_marks(d: &Desktop, job: i64, photos: &[Value], made_at: Option<f64>) -> Result<i64> {
+    let envelope = Envelope {
+        format: FORMAT.into(),
+        version: VERSION,
+        direction: TO_CONROD.into(),
+        album: Album {
+            job_id: Some(job),
+            label: None,
+            root: None,
+            aliases: Vec::new(),
+        },
+        created_at: None,
+        producer: None,
+        collection: None,
+        overwrite: None,
+        entry_list_unread: false,
+        photos: photos.to_vec(),
+    };
+    let mut counts = Counts::default();
+    apply_package(d, job, &envelope, &mut counts, made_at)
 }
 
 fn import_packages(d: &Desktop, job: i64, counts: &mut Counts) -> Result<()> {
@@ -705,13 +855,24 @@ fn import_packages(d: &Desktop, job: i64, counts: &mut Counts) -> Result<()> {
     // sequence and a test (or a support log) reads the same way.
     packages.sort();
     for path in packages {
+        // A version-2 request (`lightroom_requests` consumes those) is not a
+        // flag package: leave it in `in\` for the window, never failed here.
+        let waiting_request = fs::read_to_string(&path)
+            .ok()
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+            .is_some_and(|value| crate::lightroom_requests::is_request_value(&value));
+        if waiting_request {
+            continue;
+        }
         let stem = path
             .file_stem()
             .and_then(|s| s.to_str())
             .unwrap_or("package")
             .to_string();
         let unmatched_before = counts.unmatched;
-        match read_package(&path).and_then(|envelope| apply_package(d, job, &envelope, counts)) {
+        match read_package(&path)
+            .and_then(|envelope| apply_package(d, job, &envelope, counts, None))
+        {
             // Nothing in it belongs to this album: it is another shoot's
             // package, so it stays in `in\` for that album's import instead
             // of being consumed here.
@@ -790,7 +951,7 @@ fn open_catalog(path: &Path) -> Result<Connection> {
         })
         .map_err(|e| {
             format!(
-                "lightroom_import: cannot open {} read-only ({e})",
+                "Conrod could not open the catalog at {} to read it ({e})",
                 path.display()
             )
         })
@@ -845,7 +1006,7 @@ fn catalog_entries(conn: &Connection, names: &HashSet<String>) -> Result<Vec<Cat
         );
         let mut statement = conn
             .prepare(&sql)
-            .map_err(|e| format!("lightroom_import: this catalog cannot be read ({e})"))?;
+            .map_err(|e| format!("Conrod could not read the catalog ({e})"))?;
         let mut found = statement
             .query_map(
                 rusqlite::params_from_iter(chunk.iter().map(|name| name.as_str())),
@@ -880,10 +1041,9 @@ fn catalog_entries(conn: &Connection, names: &HashSet<String>) -> Result<Vec<Cat
                     })
                 },
             )
-            .map_err(|e| format!("lightroom_import: this catalog cannot be read ({e})"))?;
+            .map_err(|e| format!("Conrod could not read the catalog ({e})"))?;
         for entry in found.by_ref() {
-            let entry = entry
-                .map_err(|e| format!("lightroom_import: this catalog cannot be read ({e})"))?;
+            let entry = entry.map_err(|e| format!("Conrod could not read the catalog ({e})"))?;
             if seen.insert(entry.path.clone()) {
                 entries.push(entry);
             }
@@ -915,20 +1075,18 @@ fn colour_label(text: &str) -> Option<String> {
 
 fn import_catalog(d: &Desktop, job: i64, path: &Path, counts: &mut Counts) -> Result<()> {
     if !path.is_file() {
-        return Err(format!(
-            "lightroom_import: no catalog at {}",
-            path.display()
-        ));
+        return Err(format!("There is no catalog at {}.", path.display()));
     }
     let catalog = open_catalog(path)?;
     let frames = album_frames(d, job)?;
+    let roots = album_roots(d, job);
     let names: HashSet<String> = frames.iter().map(|frame| frame.name.clone()).collect();
     let entries = catalog_entries(&catalog, &names)?;
     let db = lock(&d.db);
     let tx = db.unchecked_transaction().map_err(err)?;
     let at = now();
     for entry in entries {
-        match match_frame(&frames, &entry.path, entry.taken_at) {
+        match match_frame(&frames, &entry.path, entry.taken_at, &roots) {
             FrameMatch::One(image) => {
                 apply_flag(
                     &tx,
@@ -1162,12 +1320,12 @@ pub fn install(modules: Option<&Path>, source: Option<&Path>) -> Result<Value> {
     let source = match source.map(Path::to_path_buf).or_else(plugin_source) {
         Some(path) => path,
         None => {
-            return Err("the Conrod Bridge plug-in is not bundled with this build".into());
+            return Err("The Lightroom plug-in is missing from this build".into());
         }
     };
     if !source.is_dir() {
         return Err(format!(
-            "the Conrod Bridge plug-in is missing from this build ({})",
+            "The Lightroom plug-in is missing from this build ({})",
             source.display()
         ));
     }
@@ -1247,6 +1405,7 @@ mod tests {
             path: normalize_path(path),
             name: file_name(path),
             taken_at,
+            catalog_at: None,
         }
     }
 
@@ -1290,6 +1449,7 @@ mod tests {
                 job_id: Some(9),
                 label: Some("Bathurst 1000".into()),
                 root: Some("C:\\Photos".into()),
+                aliases: Vec::new(),
             },
             created_at: Some("2026-11-19T16:00:00Z".into()),
             producer: Some(Producer {
@@ -1301,6 +1461,7 @@ mod tests {
                 rating: false,
                 label: false,
             }),
+            entry_list_unread: false,
             photos: vec![serde_json::to_value(photo).unwrap()],
         };
         let text = serde_json::to_string(&envelope).unwrap();
@@ -1363,34 +1524,34 @@ mod tests {
         ];
         // A different case and the other separator still find the frame.
         assert_eq!(
-            match_frame(&frames, "c:/photos/a.cr3 ", None),
+            match_frame(&frames, "c:/photos/a.cr3 ", None, &[]),
             FrameMatch::One(1)
         );
         // Two frames share a file name; only the capture time tells them apart.
         assert_eq!(
-            match_frame(&frames, "E:\\Other\\B.CR3", Some(2001.5)),
+            match_frame(&frames, "E:\\Other\\B.CR3", Some(2001.5), &[]),
             FrameMatch::One(2)
         );
         assert_eq!(
-            match_frame(&frames, "E:\\Other\\B.CR3", Some(2005.0)),
+            match_frame(&frames, "E:\\Other\\B.CR3", Some(2005.0), &[]),
             FrameMatch::None
         );
         // A copy of A.CR3 matches by name too, so the path rule applies first.
         assert_eq!(
-            match_frame(&frames, "C:\\Photos\\A.CR3", None),
+            match_frame(&frames, "C:\\Photos\\A.CR3", None, &[]),
             FrameMatch::One(1)
         );
         assert_eq!(
-            match_frame(&frames, "C:\\Photos\\A.CR3", Some(1000.0)),
+            match_frame(&frames, "C:\\Photos\\A.CR3", Some(1000.0), &[]),
             FrameMatch::One(1)
         );
         // An ambiguous path is never guessed; neither is a name-only fallback.
         assert_eq!(
-            match_frame(&frames, "C:\\Photos\\B.CR3", Some(2000.0)),
+            match_frame(&frames, "C:\\Photos\\B.CR3", Some(2000.0), &[]),
             FrameMatch::One(2)
         );
         assert_eq!(
-            match_frame(&frames, "C:\\Photos\\Missing.CR3", Some(1000.0)),
+            match_frame(&frames, "C:\\Photos\\Missing.CR3", Some(1000.0), &[]),
             FrameMatch::None
         );
         let duplicates = vec![
@@ -1398,9 +1559,170 @@ mod tests {
             frame(2, "c:\\photos\\a.cr3", None),
         ];
         assert_eq!(
-            match_frame(&duplicates, "C:\\Photos\\A.CR3", None),
+            match_frame(&duplicates, "C:\\Photos\\A.CR3", None, &[]),
             FrameMatch::Ambiguous
         );
+    }
+
+    #[test]
+    fn a_path_is_matched_through_the_spellings_of_the_albums_folder_and_not_beyond() {
+        let roots: Vec<String> = [r"\\nas\share\shoot", r"z:\shoot"]
+            .iter()
+            .map(|root| root.to_string())
+            .collect();
+        let frames = vec![
+            frame(1, r"\\?\UNC\nas\share\shoot\a.CR3", Some(1000.0)),
+            frame(2, r"\\?\UNC\nas\share\shoot\day\b.CR3", Some(2000.0)),
+            frame(3, r"\\?\UNC\nas\share\other\a.CR3", Some(1000.0)),
+        ];
+        assert_eq!(
+            match_frame(&frames, r"Z:\shoot\A.CR3", None, &roots),
+            FrameMatch::One(1)
+        );
+        assert_eq!(
+            match_frame(&frames, "z:/shoot/day/b.cr3", None, &roots),
+            FrameMatch::One(2)
+        );
+        // the same file name in another folder is another photo
+        assert_eq!(
+            match_frame(&frames, r"Z:\elsewhere\a.CR3", None, &roots),
+            FrameMatch::None
+        );
+        assert_eq!(
+            match_frame(&frames, r"Z:\shoot\day\a.CR3", None, &roots),
+            FrameMatch::None
+        );
+        // nothing known of the folder: as before
+        assert_eq!(
+            match_frame(&frames, r"Z:\shoot\A.CR3", None, &[]),
+            FrameMatch::None
+        );
+        // the catalog reader's fallback by name and time still needs both
+        assert_eq!(
+            match_frame(&frames, r"Y:\x\b.CR3", Some(2000.5), &roots),
+            FrameMatch::One(2)
+        );
+    }
+
+    #[test]
+    fn marks_for_an_album_under_another_spelling_land_on_its_photos_only() {
+        let lib = Lib::new("lightroom-marks-spelling");
+        let letters = crate::spelling::fixed_shares(&[('Z', r"\\nas\share")]);
+        let old = r"\\?\UNC\nas\share\shoot";
+        lib.sql("UPDATE jobs SET root=? WHERE id=?", params![old, lib.job]);
+        let one = lib.frame("a", None);
+        let two = lib.frame("b", None);
+        for (image, name) in [(one, "a.CR3"), (two, "b.CR3")] {
+            lib.sql(
+                "UPDATE images SET path=? WHERE id=?",
+                params![format!(r"{old}\{name}"), image],
+            );
+        }
+        let marks = [
+            json!({"path": r"Z:\shoot\a.CR3", "rating": 3}),
+            json!({"path": r"Z:\elsewhere\b.CR3", "rating": 5}),
+            json!({"path": r"\\nas\share\shoot\b.CR3", "rating": 2}),
+        ];
+        assert_eq!(apply_marks(lib.d(), lib.job, &marks, None).unwrap(), 2);
+        let rating = |image| -> Option<i64> {
+            lib.one("SELECT catalog_rating FROM images WHERE id=?", [image])
+        };
+        assert_eq!((rating(one), rating(two)), (Some(3), Some(2)));
+        drop(letters);
+
+        // an album under the system's name, for which Lightroom's spelling is
+        // a junction on the same drive that the album remembers
+        let junction = Lib::new("lightroom-marks-junction");
+        junction.sql(
+            "UPDATE jobs SET root=? WHERE id=?",
+            params![r"C:\Data\Pictures", junction.job],
+        );
+        let image = junction.frame("a", None);
+        junction.sql(
+            "UPDATE images SET path=? WHERE id=?",
+            params![r"C:\Data\Pictures\a.CR3", image],
+        );
+        let marks = [json!({"path": r"C:\Users\me\Pictures\a.CR3", "rating": 4})];
+        assert_eq!(
+            apply_marks(junction.d(), junction.job, &marks, None).unwrap(),
+            0
+        );
+        crate::lightroom_requests::set_spelling(
+            junction.d(),
+            junction.job,
+            r"C:\Users\me\Pictures",
+        );
+        assert_eq!(
+            apply_marks(junction.d(), junction.job, &marks, None).unwrap(),
+            1
+        );
+    }
+
+    #[test]
+    fn a_new_export_removes_the_older_results_of_its_album_and_nothing_else() {
+        let lib = Lib::new("lightroom-older");
+        lib.frame("a.CR3", None);
+        let out = lib.root.join("bridge/out");
+        fs::create_dir_all(out.join("sub")).unwrap();
+        let results = |job: i64| {
+            json!({
+                "format": FORMAT, "version": VERSION, "direction": TO_LIGHTROOM,
+                "album": {"job_id": job, "label": "Test"}, "photos": [],
+            })
+        };
+        let put = |name: &str, value: &Value| {
+            fs::write(out.join(name), serde_json::to_vec(value).unwrap()).unwrap();
+        };
+        put("older.json", &results(lib.job));
+        put("older-too.JSON", &results(lib.job));
+        put("other-album.json", &results(lib.job + 100));
+        let mut preset = results(lib.job);
+        preset["kind"] = json!("preset");
+        put("preset.json", &preset);
+        let mut without = results(lib.job);
+        without["album"] = json!({"label": "Test"});
+        put("no-id.json", &without);
+        let mut to_conrod = results(lib.job);
+        to_conrod["direction"] = json!(TO_CONROD);
+        put("wrong-way.json", &to_conrod);
+        fs::write(out.join("broken.json"), "{ not json").unwrap();
+        fs::write(out.join("notes.txt"), "keep").unwrap();
+        fs::write(out.join("pending.json.tmp"), "keep").unwrap();
+        put("sub/inside.json", &results(lib.job));
+
+        let made = lib
+            .run("lightroom_export", json!({"jobId": lib.job}))
+            .unwrap();
+        let newest = PathBuf::from(made["path"].as_str().unwrap());
+        assert!(newest.is_file());
+        let mut left: Vec<String> = fs::read_dir(&out)
+            .unwrap()
+            .flatten()
+            .filter(|entry| entry.path().is_file())
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
+        left.sort();
+        let mut expected = vec![
+            "broken.json".to_string(),
+            "no-id.json".into(),
+            "notes.txt".into(),
+            "other-album.json".into(),
+            "pending.json.tmp".into(),
+            "preset.json".into(),
+            "wrong-way.json".into(),
+            newest.file_name().unwrap().to_string_lossy().into_owned(),
+        ];
+        expected.sort();
+        assert_eq!(left, expected);
+        assert!(out.join("sub/inside.json").is_file());
+
+        // And again: only the newest of the album is ever there.
+        let again = lib
+            .run("lightroom_export", json!({"jobId": lib.job}))
+            .unwrap();
+        let newer = PathBuf::from(again["path"].as_str().unwrap());
+        assert!(newer.is_file());
+        assert!(!newest.is_file() || newest == newer);
     }
 
     #[test]
@@ -1602,6 +1924,96 @@ mod tests {
         assert_eq!(done.len(), 1);
         assert!(done[0].starts_with("bathurst-1000-1."));
         assert!(done[0].ends_with(".done"));
+    }
+
+    /// "Send my stars and flags to Conrod" as the plug-in writes it today:
+    /// `Requests.marks` is envelope version 1 with no kind, producer
+    /// `conrod-bridge` 2.0.0, album label and root, and photos carrying only
+    /// path, rating, pick and label (JSON null where Lightroom has none),
+    /// in a file named `flags-<label>-<time>.json`. It is listed by
+    /// `lightroom_pending` and read by `lightroom_import` as catalog flags.
+    #[test]
+    fn send_my_stars_and_flags_arrives_as_the_plug_in_writes_it() {
+        let lib = Lib::new("lightroom-send-marks");
+        let keeper = lib.frame("a.CR3", Some(1));
+        let plain = lib.frame("b.CR3", Some(2));
+        lib.sql("UPDATE images SET picked=1 WHERE id=?", params![keeper]);
+        let marks = json!({
+            "album": {"label": "Bathurst 1000", "root": lib.root.to_string_lossy()},
+            "created_at": iso_from_epoch(now()),
+            "direction": TO_CONROD,
+            "format": FORMAT,
+            "photos": [
+                {"label": "green", "path": lib.root.join("a.CR3").to_string_lossy(), "pick": 1, "rating": 5},
+                {"label": null, "path": lib.root.join("b.CR3").to_string_lossy(), "pick": -1, "rating": null},
+            ],
+            "producer": {"app": "conrod-bridge", "version": "2.0.0"},
+            "version": VERSION,
+        });
+        let path = write_package_json(&lib, "flags-Bathurst-1000-1763600000", marks);
+
+        let pending = lib.run("lightroom_pending", json!({"dir": "in"})).unwrap();
+        let listed = pending["packages"].as_array().unwrap();
+        assert_eq!(listed.len(), 1, "the flags file is listed");
+        assert_eq!(listed[0]["name"], "flags-Bathurst-1000-1763600000");
+        assert_eq!(listed[0]["album"], "Bathurst 1000");
+        assert_eq!(listed[0]["photos"], 2);
+
+        let out = lib
+            .run("lightroom_import", json!({"jobId": lib.job}))
+            .unwrap();
+        assert_eq!(out["matched"], 2);
+        assert_eq!(out["failed"], 0);
+        assert_eq!(out["skipped"], 0);
+        assert_eq!(
+            lib.one::<i64>(
+                "SELECT catalog_rating FROM images WHERE id=?",
+                params![keeper]
+            ),
+            5,
+            "stars land as the catalog rating"
+        );
+        assert_eq!(
+            lib.one::<i64>(
+                "SELECT catalog_pick FROM images WHERE id=?",
+                params![keeper]
+            ),
+            1,
+            "the flag lands as the catalog pick"
+        );
+        assert_eq!(
+            lib.one::<String>(
+                "SELECT catalog_label FROM images WHERE id=?",
+                params![keeper]
+            ),
+            "green",
+            "the colour lands as the catalog label"
+        );
+        assert_eq!(
+            lib.one::<Option<i64>>(
+                "SELECT catalog_rating FROM images WHERE id=?",
+                params![plain]
+            ),
+            None
+        );
+        assert_eq!(
+            lib.one::<i64>("SELECT catalog_pick FROM images WHERE id=?", params![plain]),
+            -1
+        );
+        assert_eq!(
+            lib.one::<Option<String>>(
+                "SELECT catalog_label FROM images WHERE id=?",
+                params![plain]
+            ),
+            None
+        );
+        // Conrod's own marks are untouched: flags from Lightroom are a
+        // second opinion.
+        assert_eq!(
+            lib.one::<i64>("SELECT picked FROM images WHERE id=?", params![keeper]),
+            1
+        );
+        assert!(!path.exists(), "the flags file was read and moved away");
     }
 
     #[test]
@@ -1904,7 +2316,37 @@ mod tests {
         );
         let target = modules.join(PLUGIN_FOLDER);
         assert!(target.join("Info.lua").is_file());
-        assert!(target.join("ConrodBridge.lua").is_file());
+        // Every file of the bundled plug-in is installed, byte for byte: the
+        // plug-in is several files loaded by its Loader.lua now, and a file
+        // the copy missed would only fail inside Lightroom.
+        fn files_under(dir: &Path, base: &Path, out: &mut Vec<PathBuf>) {
+            for entry in fs::read_dir(dir).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    files_under(&path, base, out);
+                } else {
+                    out.push(path.strip_prefix(base).unwrap().to_path_buf());
+                }
+            }
+        }
+        let mut want = Vec::new();
+        files_under(&source, &source, &mut want);
+        want.sort();
+        let mut got: Vec<PathBuf> = want
+            .iter()
+            .filter(|rel| rel.to_string_lossy() != VERSION_MARKER && target.join(rel).is_file())
+            .cloned()
+            .collect();
+        got.sort();
+        assert_eq!(got, want, "every bundled file is installed");
+        for rel in &want {
+            assert_eq!(
+                fs::read(target.join(rel)).unwrap(),
+                fs::read(source.join(rel)).unwrap(),
+                "{} installed byte for byte",
+                rel.display()
+            );
+        }
         assert_eq!(
             fs::read_to_string(target.join(VERSION_MARKER))
                 .unwrap()
@@ -1933,6 +2375,29 @@ mod tests {
         assert_eq!(
             status(lib.d(), Some(&modules), Some(&source)).unwrap()["needsUpdate"],
             false
+        );
+
+        // Updating an installed older plug-in removes its left-behind files:
+        // the old one-file plug-in and its menu scripts must not survive
+        // beside the new Loader.lua files, and nothing outside our own
+        // folder is touched.
+        fs::write(target.join("ConrodBridge.lua"), b"-- old").unwrap();
+        fs::write(target.join("MenuSendFlags.lua"), b"-- old").unwrap();
+        fs::write(target.join(VERSION_MARKER), b"0.0.1\n").unwrap();
+        let updated = install(Some(&modules), Some(&source)).unwrap();
+        assert_eq!(updated["updated"], true);
+        assert!(
+            !target.join("ConrodBridge.lua").exists(),
+            "the old plug-in file is gone"
+        );
+        assert!(
+            !target.join("MenuSendFlags.lua").exists(),
+            "the old menu scripts are gone"
+        );
+        assert!(target.join("Loader.lua").is_file(), "the new files are in");
+        assert!(
+            other.join("Info.lua").is_file(),
+            "the update touched only our folder"
         );
 
         let removed = remove(Some(&modules)).unwrap();

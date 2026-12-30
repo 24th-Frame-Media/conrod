@@ -589,7 +589,7 @@ fn guard_and_store(
 pub(crate) fn run(
     d: &Desktop,
     job: i64,
-    stop: &AtomicBool,
+    stop: &Arc<AtomicBool>,
     task: &conrod_core::tasks::Task,
     cfg: &Settings,
     lanes: &Lanes,
@@ -601,7 +601,7 @@ pub(crate) fn run(
     }
     let vlm_judge = cfg.use_vlm.then(|| {
         (
-            vlm::VlmClient::new(Arc::new(vlm::RealClock::default())),
+            crate::operations::stage_client(d, job, stop, IDENTIFY_DECISION),
             IoSettings::from_core(cfg),
         )
     });
@@ -639,7 +639,7 @@ pub(crate) fn run(
 pub(crate) fn run_decision(
     d: &Desktop,
     job: i64,
-    stop: &AtomicBool,
+    stop: &Arc<AtomicBool>,
     task: &conrod_core::tasks::Task,
     cfg: &Settings,
     lanes: &Lanes,
@@ -656,7 +656,7 @@ pub(crate) fn run_decision(
     }
     let vlm_judge = cfg.use_vlm.then(|| {
         (
-            vlm::VlmClient::new(Arc::new(vlm::RealClock::default())),
+            crate::operations::stage_client(d, job, stop, IDENTIFY_DECISION),
             IoSettings::from_core(cfg),
         )
     });
@@ -2688,5 +2688,65 @@ mod tests {
         assert!(error.contains("blocked moment write"), "{error}");
         assert_eq!(tags(&stored(none)), ["touchdown_smoke"]);
         assert!(feed.snapshot()["phase"].is_null());
+    }
+
+    #[test]
+    fn stop_ends_the_decision_stage_while_it_waits_for_a_rate_limit() {
+        use crate::testkit::{until, Lib, RateLimited};
+        let lib = Lib::new("moments-wait");
+        let service = RateLimited::start();
+        service.serve(&lib);
+        lib.run(
+            "update_job_settings",
+            json!({"jobId": lib.job, "patch": {
+                "scan_profile": "wedding",
+                "use_vlm": true,
+                "vlm_inherit": 1,
+                "use_decider": false,
+            }}),
+        )
+        .unwrap();
+        let frame = lib.frame("a.jpg", Some(1));
+        lib.sql(
+            "UPDATE images SET burst_pick=1,preview_path=? WHERE id=?",
+            rusqlite::params![preview(&lib, "a.jpg"), frame],
+        );
+        let cfg = crate::operations::settings(lib.d(), lib.job).unwrap();
+        let task = lib.d().hub.start("moments", 0);
+        let stop = Arc::new(AtomicBool::new(false));
+        let run = {
+            let (d, job, stop, cfg) = (lib.d().clone(), lib.job, stop.clone(), cfg.clone());
+            std::thread::spawn(move || {
+                let mut counted = Ok(0);
+                d.as_reading(
+                    job,
+                    &stop,
+                    |paces| {
+                        let progress = crate::progress::for_reading(job, &cfg, |_| true, paces);
+                        progress.begin();
+                        progress
+                    },
+                    || {
+                        counted =
+                            super::run(&d, job, &stop, &task, &cfg, &cfg.lanes(), "keepers", false);
+                        Ok(())
+                    },
+                )
+                .unwrap();
+                counted
+            })
+        };
+        let progress = lib.until_waiting();
+        assert_eq!(progress.snapshot().waiting.unwrap().service, "OpenCode");
+        assert!(!run.is_finished(), "still waiting");
+
+        let pressed = std::time::Instant::now();
+        stop.store(true, Ordering::Relaxed);
+        until("Stop ends the Decision stage", || run.is_finished());
+        assert!(pressed.elapsed() < std::time::Duration::from_secs(3));
+        assert_eq!(run.join().unwrap().unwrap(), 0, "nothing was judged");
+        let stored: Option<String> = lib.one("SELECT moments FROM images WHERE id=?", [frame]);
+        assert!(stored.is_none(), "the frame stays unjudged");
+        assert_eq!(progress.snapshot().waiting, None, "Stop ends the wait");
     }
 }

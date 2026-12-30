@@ -26,12 +26,18 @@ pub type Result<T> = std::result::Result<T, String>;
 fn scalar(db: &Connection, sql: &str, args: impl rusqlite::Params) -> Result<i64> {
     db.query_row(sql, args, |row| row.get(0)).map_err(err)
 }
+/// The break that ends a session: four hours. `shooting_times` does not
+/// count a gap of this long as time at the track, and a watched-folder
+/// batch arriving this long after the last photos arrived starts a new
+/// newest session instead of joining the current one.
+pub(crate) const SESSION_BREAK_SECONDS: f64 = 14400.0;
+
 /// The seconds spent shooting, for each album with two timed photos or more:
 /// from its first photo to its last without the breaks of four hours and longer.
 /// A night between two days is not time at the track.
 fn shooting_times(db: &Connection, visible: &str, args: impl rusqlite::Params) -> Result<Vec<f64>> {
     let sql = format!(
-        "SELECT SUM(CASE WHEN gap<14400 THEN gap ELSE 0 END) AS seconds FROM (
+        "SELECT SUM(CASE WHEN gap<{SESSION_BREAK_SECONDS} THEN gap ELSE 0 END) AS seconds FROM (
              SELECT i.job_id AS job, i.taken_at - LAG(i.taken_at)
                     OVER (PARTITION BY i.job_id ORDER BY i.taken_at) AS gap
                FROM images i WHERE {visible} AND i.taken_at IS NOT NULL
@@ -97,6 +103,48 @@ fn scan_identifies(cfg: &Settings) -> bool {
 /// continue at that stage instead of starting over. Stored next to
 /// `native_scan_stage` in the album's `settings_json`.
 const RESUME_STAGE: &str = "native_resume_stage";
+
+/// The album setting that records a read-only scan (`readOnly: true`, or
+/// `autoApply: false`) for as long as its run is unfinished. A resume, a
+/// queued scan after a restart and a watched-folder batch carry no
+/// readOnly of their own, so without this they would write into the
+/// photographer's files. Cleared when the run finishes; an explicit
+/// Export writes regardless.
+const READ_ONLY_RUN: &str = "native_read_only_run";
+
+/// Whether the album's stored settings keep an unfinished run read-only.
+fn stored_read_only_run(settings: &Map<String, Value>) -> bool {
+    settings
+        .get(READ_ONLY_RUN)
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
+/// Record whether this album's unfinished run is read-only, next to
+/// whatever else its `settings_json` carries.
+fn write_read_only_run(conn: &Connection, job: i64, read_only: bool) -> Result<()> {
+    let stored: String = conn
+        .query_row("SELECT settings_json FROM jobs WHERE id=?", [job], |r| {
+            r.get(0)
+        })
+        .map_err(err)?;
+    let mut map: Map<String, Value> = serde_json::from_str(&stored).unwrap_or_default();
+    if stored_read_only_run(&map) == read_only {
+        return Ok(());
+    }
+    if read_only {
+        map.insert(READ_ONLY_RUN.into(), json!(true));
+    } else {
+        map.remove(READ_ONLY_RUN);
+    }
+    let saved = serde_json::to_string(&map).map_err(err)?;
+    conn.execute(
+        "UPDATE jobs SET settings_json=? WHERE id=?",
+        params![saved, job],
+    )
+    .map_err(err)?;
+    Ok(())
+}
 
 /// How far an album's pipeline got. Ordered: every stage before it is done.
 ///
@@ -176,7 +224,7 @@ fn stored_stage(settings: &Map<String, Value>) -> crate::commands::ScanStage {
 
 /// The frames a resume still has to read: not done, not rejected by hand, not
 /// a hidden copy. Frames already done are never read again.
-fn unfinished_paths(db: &Connection, job: i64) -> Result<Vec<PathBuf>> {
+pub(crate) fn unfinished_paths(db: &Connection, job: i64) -> Result<Vec<PathBuf>> {
     Ok(rows(
         db,
         "SELECT path FROM images WHERE job_id=? AND status!='done' AND COALESCE(rejected,0)=0 AND COALESCE(copy_of,0)=0",
@@ -254,31 +302,29 @@ pub(crate) struct ImportPlan {
     pub(crate) fresh: Vec<PathBuf>,
 }
 
-/// Canonical key for comparing file paths across imports: case-insensitive and
-/// slash-normalised on Windows, exact on case-sensitive filesystems.
+/// Canonical key for comparing file paths across imports: case-insensitive,
+/// slash-normalised and without the system's `\\?\` on Windows, exact on
+/// case-sensitive filesystems.
 fn path_key(path: &str) -> String {
     if cfg!(windows) {
-        path.replace('/', "\\").to_lowercase()
+        crate::spelling::windows_key(path)
     } else {
         path.to_string()
     }
 }
 
-pub(crate) fn plan_import(db: &Connection, root: &Path, paths: &[PathBuf]) -> Result<ImportPlan> {
+pub(crate) fn plan_import(
+    db: &Connection,
+    folder: &crate::spelling::Folder,
+    paths: &[PathBuf],
+) -> Result<ImportPlan> {
     // Defence in depth behind the discovery partition: a non-UTF-8 path
     // keys and stores lossily, so refuse it here too rather than plan an
     // import of a spelling that names no file.
     if let Some(bad) = paths.iter().find(|path| !crate::storable_path(path)) {
         return Err(crate::non_utf8_path_message(bad));
     }
-    let album: Option<i64> = db
-        .query_row(
-            "SELECT id FROM jobs WHERE root=?1 COLLATE NOCASE ORDER BY id LIMIT 1",
-            [root.to_string_lossy().as_ref()],
-            |r| r.get(0),
-        )
-        .optional()
-        .map_err(err)?;
+    let album = crate::spelling::album_of_root(db, &folder.root)?;
     // A photograph already in an album is not imported again, even under
     // another root: two rows would mean two scans of the same file. Load known
     // paths in one query so importing thousands of frames never does N+1 probes
@@ -295,10 +341,18 @@ pub(crate) fn plan_import(db: &Connection, root: &Path, paths: &[PathBuf]) -> Re
     let mut fresh = Vec::with_capacity(paths.len());
     for path in paths {
         let key = path_key(&path.to_string_lossy());
-        if existing.contains(&key) {
+        // The same file under the folder's other names (`Z:\shoot` and the
+        // system's `\\?\UNC\server\share\shoot`) is the same photo.
+        let others: Vec<String> = folder
+            .other_names(path)
+            .iter()
+            .map(|other| path_key(&other.to_string_lossy()))
+            .collect();
+        if existing.contains(&key) || others.iter().any(|key| existing.contains(key)) {
             duplicates += 1;
         } else {
             existing.insert(key);
+            existing.extend(others);
             fresh.push(path.clone());
         }
     }
@@ -319,32 +373,84 @@ pub(crate) fn max_image_id(db: &Connection, job: i64) -> Result<i64> {
     )
 }
 
-/// Record `boundary` in the album's `settings_json` as its newest-session
-/// edge (see `Settings::newest_session_after_id`), next to whatever else the
-/// album carries. Called in the same transaction that adds the new frames:
-/// a scan that adds nothing never calls it, so the previous newest session
-/// stands.
-pub(crate) fn set_newest_boundary(db: &Connection, job: i64, boundary: i64) -> Result<()> {
+/// When photos last arrived in this album (Unix seconds, the wall clock
+/// when a batch was added), next to its newest-session edge in
+/// `settings_json`. A watched-folder batch is measured against it.
+pub(crate) const NEWEST_ARRIVAL_KEY: &str = "newest_session_last_arrival_at";
+
+/// Record an arrival at `now_secs`. The stamp always becomes now: if the
+/// clock went backwards (it was once set a year ahead and has been
+/// corrected, so `now < last` holds for a year), keeping the old stamp
+/// would join every batch to the same session for that year. The batch
+/// that finds the backwards clock still joins (see
+/// `set_watcher_newest_boundary`); stamping now leaves the next batch to
+/// be judged normally.
+fn stamp_newest_arrival(map: &mut Map<String, Value>, now_secs: f64) {
+    map.insert(NEWEST_ARRIVAL_KEY.into(), json!(now_secs));
+}
+
+fn newest_album_map(db: &Connection, job: i64) -> Result<Map<String, Value>> {
     let stored: Option<String> = db
         .query_row("SELECT settings_json FROM jobs WHERE id=?", [job], |r| {
             r.get(0)
         })
         .optional()
         .map_err(err)?;
-    let mut map: Map<String, Value> = stored
+    Ok(stored
         .and_then(|text| serde_json::from_str::<Map<String, Value>>(&text).ok())
-        .unwrap_or_default();
-    map.insert(
-        "newest_session_after_id".into(),
-        Value::Number(boundary.into()),
-    );
-    let text = serde_json::to_string(&map).map_err(err)?;
+        .unwrap_or_default())
+}
+
+fn write_newest_album_map(db: &Connection, job: i64, map: &Map<String, Value>) -> Result<()> {
+    let text = serde_json::to_string(map).map_err(err)?;
     db.execute(
         "UPDATE jobs SET settings_json=? WHERE id=?",
         params![text, job],
     )
     .map_err(err)?;
     Ok(())
+}
+
+/// Record `boundary` in the album's `settings_json` as its newest-session
+/// edge (see `Settings::newest_session_after_id`), next to whatever else the
+/// album carries, and stamp the arrival. This is the manual-import edge: a
+/// manual import that adds photos always starts a new session. Called in
+/// the same transaction that adds the new frames: a scan that adds nothing
+/// never calls it, so the previous newest session stands.
+pub(crate) fn set_newest_boundary(db: &Connection, job: i64, boundary: i64) -> Result<()> {
+    let mut map = newest_album_map(db, job)?;
+    map.insert(
+        "newest_session_after_id".into(),
+        Value::Number(boundary.into()),
+    );
+    stamp_newest_arrival(&mut map, now());
+    write_newest_album_map(db, job, &map)
+}
+
+/// The watched-folder edge: a batch joins the current newest session
+/// unless [`SESSION_BREAK_SECONDS`] or more passed since photos last
+/// arrived (the stored arrival, so this survives a restart and a backwards
+/// clock). The boundary only moves to `prior_max` then; either way the
+/// arrival is stamped. Called in the same transaction that adds the batch.
+pub(crate) fn set_watcher_newest_boundary(
+    db: &Connection,
+    job: i64,
+    prior_max: i64,
+    now_secs: f64,
+) -> Result<()> {
+    let mut map = newest_album_map(db, job)?;
+    let break_reached = map
+        .get(NEWEST_ARRIVAL_KEY)
+        .and_then(Value::as_f64)
+        .is_some_and(|last| now_secs >= last && now_secs - last >= SESSION_BREAK_SECONDS);
+    if break_reached {
+        map.insert(
+            "newest_session_after_id".into(),
+            Value::Number(prior_max.into()),
+        );
+    }
+    stamp_newest_arrival(&mut map, now_secs);
+    write_newest_album_map(db, job, &map)
 }
 
 /// Burst keys stay small and positive; a keep-set's key is offset past them so
@@ -458,6 +564,11 @@ pub struct Desktop {
         Mutex<std::collections::HashMap<i64, Arc<crate::stage_control::StageControl>>>,
     pub(crate) operations:
         Mutex<std::collections::BTreeMap<String, Arc<std::sync::atomic::AtomicBool>>>,
+    /// Albums whose quiet composition pass (see
+    /// `composition::measure_missing_quiet`) is running now. Kept apart from
+    /// `operations` on purpose: the quiet pass must never make the
+    /// photographer's own operation refuse for a busy album.
+    pub(crate) comp_quiet: Mutex<std::collections::HashSet<i64>>,
     /// What start-up is doing, for the splash (`startup-progress`, `startup_status`).
     pub startup: crate::startup::Tracker,
 }
@@ -756,6 +867,7 @@ impl Desktop {
             identify: Mutex::new(None),
             stage_controls: Mutex::new(std::collections::HashMap::new()),
             operations: Mutex::new(std::collections::BTreeMap::new()),
+            comp_quiet: Mutex::new(std::collections::HashSet::new()),
             startup,
         });
         crate::watching::restore(&desktop);
@@ -886,6 +998,17 @@ impl Desktop {
             drop(db);
             self.hub
                 .note(format!("Could not record the scan stage: {}", err(e)));
+        }
+    }
+
+    /// Record whether this album's unfinished run is read-only, so a stop,
+    /// a restart, the queue and the watcher all resume it the same way.
+    /// Best effort like `note_resume_stage`: this run's own read-only
+    /// choice still applies in memory even if the record fails.
+    fn note_read_only_run(&self, job: i64, read_only: bool) {
+        if let Err(e) = write_read_only_run(&lock(&self.db), job, read_only) {
+            self.hub
+                .note(format!("Could not record the read-only run: {e}"));
         }
     }
 
@@ -1167,6 +1290,16 @@ impl Desktop {
             .as_ref()
             .is_some_and(|(_, scan)| !scan.is_finished() || self.finishing.load(Ordering::Acquire))
     }
+    /// Whether `job` is busy enough that quiet background work must leave it
+    /// alone: scanning (including its finishing tail), waiting in the scan
+    /// queue, or running a registered operation of its own.
+    pub(crate) fn album_busy(&self, job: i64) -> bool {
+        self.scanning()
+            || lock(&self.queue).contains(&job)
+            || lock(&self.operations)
+                .keys()
+                .any(|k| k.ends_with(&format!(":{job}")))
+    }
     /// Wait for one scan at a time: put `job` at the back of the line and mark
     /// it queued. An album already waiting keeps its place, so asking again
     /// from the sheet or the watcher does not jump it. Returns its place in
@@ -1246,6 +1379,8 @@ impl Desktop {
     }
 
     pub(crate) fn resume_album(self: &Arc<Self>, job: i64) -> Result<()> {
+        // No readOnly or autoApply of its own: start_scan inherits the
+        // promise stored with the unfinished run, if there is one.
         let stored = crate::operations::settings(self, job)?;
         let stage = stored
             .extra
@@ -1280,6 +1415,8 @@ impl Desktop {
             auto_apply: None,
             read_only: None,
             leave_out: Vec::new(),
+            lightroom_origin: None,
+            only_photos: Vec::new(),
         })
         .map(|_| ())
     }
@@ -1599,6 +1736,8 @@ impl Desktop {
             Command::LightroomImport(a) => {
                 crate::lightroom::import(self, a.job_id, a.catalog.as_deref())
             }
+            Command::LightroomRequests {} => crate::lightroom_requests::consume(self),
+            Command::LightroomRequestsAck(a) => crate::lightroom_requests::ack(self, &a.files),
             Command::LightroomPluginStatus {} => crate::lightroom::status(self, None, None),
             Command::InstallLightroomPlugin {} => crate::lightroom::install(None, None),
             Command::RemoveLightroomPlugin {} => crate::lightroom::remove(None),
@@ -1610,8 +1749,10 @@ impl Desktop {
                 crate::greycard::open_in_ui(Path::new(&path))?;
                 Ok(json!({ "ok": true }))
             }
-            Command::GreycardPresets(a) => crate::greycard::presets_command(self, a.job_id),
-            Command::GreycardApplyPreset(a) => crate::greycard::apply_preset(self, a.job_id, &a),
+            Command::PresetsList(a) => crate::presets::list_command(self, a.job_id),
+            Command::PresetsImport(a) => crate::presets::import_command(self, &a),
+            Command::PresetsRemove(a) => crate::presets::remove_command(self, &a.id),
+            Command::PresetApply(a) => crate::presets::apply_command(self, &a),
             Command::CopyPicks(a) => crate::copy_picks::copy_picks(self, &a),
             Command::ScanFeed(a) => crate::scan_feed::scan_feed(self, &a),
         }
@@ -1709,6 +1850,8 @@ impl Desktop {
             .execute("DELETE FROM jobs WHERE id=?", [job])
             .map_err(err)?;
         task.finish();
+        // The plug-in's albums status loses the album at once.
+        crate::lightroom_requests::maybe_write(self, true);
         Ok(Value::Null)
     }
 
@@ -1922,7 +2065,11 @@ impl Desktop {
         let queue: Vec<i64> = lock(&self.queue).iter().copied().collect();
         // Model updates waiting: the Settings entry's small dot.
         let model_updates = crate::updates::waiting();
-        json!({"revision":self.hub.version(),"tasks":tasks,"log":self.hub.log(),"operations":operations,"activeJob":active_job,"queue":queue,"scan":scan,"modelUpdates":model_updates})
+        let reply = json!({"revision":self.hub.version(),"tasks":tasks,"log":self.hub.log(),"operations":operations,"activeJob":active_job,"queue":queue,"scan":scan,"modelUpdates":model_updates});
+        // The plug-in's albums status follows the scans (throttled inside);
+        // the window's pump reads this often enough to carry it.
+        crate::lightroom_requests::maybe_write(self, false);
+        reply
     }
 
     /// What this album's scan is doing right now, for the worker screen's entry
@@ -2069,7 +2216,14 @@ impl Desktop {
 
     /// The review payload, typed for the UI: the same SQL as [`review_payload`],
     /// with the album's entry list reconciled in.
-    pub fn review_data(&self, job: i64) -> Result<ReviewPayload> {
+    ///
+    /// Opening an album for review is also where never-measured frames of an
+    /// older album get their composition pass, quietly and in the background
+    /// (see `composition::measure_missing_quiet`): the read itself never
+    /// waits on it, and the writes it lands bump the library version the
+    /// window polls, so the labels arrive without reopening the album.
+    pub fn review_data(self: &Arc<Self>, job: i64) -> Result<ReviewPayload> {
+        crate::composition::measure_missing_quiet(self, job);
         let mut payload = review_payload_typed(&lock(&self.reader), job)?;
         let settings = crate::operations::settings(self, job)?;
         payload.newest_after_id = settings.newest_session_after_id;
@@ -2087,7 +2241,7 @@ impl Desktop {
             .ok()
     }
 
-    fn review(&self, job: i64) -> Result<Value> {
+    fn review(self: &Arc<Self>, job: i64) -> Result<Value> {
         serde_json::to_value(self.review_data(job)?).map_err(err)
     }
 
@@ -2194,9 +2348,11 @@ impl Desktop {
         // activity log as "stopped without finishing".
         let base_settings = lock(&self.settings).clone();
         let validated_root = if a.job_id.is_none() {
-            let root = dunce::canonicalize(a.root.as_deref().ok_or("Choose a photo folder")?)
-                .map_err(|e| format!("Could not open folder: {e}"))?;
-            if !root.is_dir() {
+            let opened = crate::spelling::open_folder(Path::new(
+                a.root.as_deref().ok_or("Choose a photo folder")?,
+            ))
+            .map_err(|e| format!("Could not open folder: {e}"))?;
+            if !opened.is_dir() {
                 return Err("Choose a photo folder".into());
             }
             if let Some(strictness) = a.blur_strictness.as_deref() {
@@ -2209,11 +2365,17 @@ impl Desktop {
                     return Err("Burst gap must be a positive number of seconds".into());
                 }
             }
-            Some(root)
+            Some(opened.settle(&lock(&self.reader))?)
         } else {
             None
         };
 
+        // How the photographer spelled the folder, when the album is not stored
+        // under that spelling: an album made for Lightroom remembers it.
+        let given_spelling = validated_root
+            .as_ref()
+            .and_then(|folder| folder.given.as_ref())
+            .map(|given| given.to_string_lossy().into_owned());
         let task = self.hub.start("Indexing album", 0);
         struct PreparedScan {
             job: i64,
@@ -2232,15 +2394,23 @@ impl Desktop {
             /// Photos found but refused because their path is not valid
             /// UTF-8: reported to the caller, never stored lossily.
             skipped: Vec<PathBuf>,
+            /// Photos the request named that are not there any more.
+            missing_photos: usize,
         }
         let prepared: Result<PreparedScan> = (|| {
             let mut settings = base_settings;
             // This run writes nothing into the source files: an explicit
             // read-only run, or the import sheet unticked (which an album
             // that already exists must honour for this run too, not only at
-            // creation). Run-local: the album's stored choice is untouched,
-            // so a later explicit Export still writes.
-            let suppress_auto_apply = a.read_only == Some(true) || a.auto_apply == Some(false);
+            // creation). The album's stored `auto_apply` choice is
+            // untouched, so a later explicit Export still writes. A run
+            // that says nothing either way (a resume, the queue, the
+            // watcher) inherits the read-only promise stored with the
+            // unfinished run; only an explicit writable answer lifts it.
+            let suppress_requested = a.read_only == Some(true) || a.auto_apply == Some(false);
+            let writable_requested =
+                !suppress_requested && (a.read_only == Some(false) || a.auto_apply == Some(true));
+            let suppress_auto_apply = suppress_requested;
             // How far this run's tail goes, which stage it reads at, and what the
             // import found. A resume keeps the album's own stage; a folder that is
             // already an album only gains the frames it does not have yet.
@@ -2255,6 +2425,8 @@ impl Desktop {
                     .ok_or("No such album")?;
                 let map = serde_json::from_str::<Map<String, Value>>(&stored).unwrap_or_default();
                 settings = settings.apply(&map);
+                let suppress_auto_apply =
+                    suppress_requested || (!writable_requested && stored_read_only_run(&map));
                 let paths = unfinished_paths(&db, job)?;
                 // Frames left to read start the pipeline at the scan again; with
                 // none, continue at the stage the album stopped in.
@@ -2275,12 +2447,36 @@ impl Desktop {
                     suppress_auto_apply,
                     early: None,
                     skipped: Vec::new(),
+                    missing_photos: 0,
                 })
             } else {
-                let root = validated_root.expect("validated above");
-                let discovered = crate::discover_files(&root, a.recursive);
-                let skipped = discovered.skipped;
-                let mut found = discovered.paths;
+                let folder = validated_root.expect("validated above");
+                let root = folder.root.clone();
+                // Exactly the named photos when Lightroom sent a keep list:
+                // only their folders are read, never the ancestor's listing,
+                // so nothing unsent is ever pulled in. The list counts for
+                // this scan only and is NOT kept on the album: a later plain
+                // import of the folder finds everything in it again (resume
+                // needs no list -- it works by job id from the frames
+                // already in the library). Named photos that are gone are
+                // counted, not hidden.
+                let named: Vec<String> = a.only_photos.clone();
+                let (skipped, mut found, missing_photos) = if named.is_empty() {
+                    let discovered = crate::discover_files(&root, a.recursive);
+                    (discovered.skipped, discovered.paths, 0)
+                } else {
+                    let mut there = Vec::new();
+                    let mut gone = 0usize;
+                    for name in &named {
+                        let path = folder.as_listed(name);
+                        if path.is_file() {
+                            there.push(path);
+                        } else {
+                            gone += 1;
+                        }
+                    }
+                    (Vec::new(), there, gone)
+                };
                 if !a.leave_out.is_empty() {
                     let out: std::collections::HashSet<&str> =
                         a.leave_out.iter().map(String::as_str).collect();
@@ -2310,7 +2506,7 @@ impl Desktop {
                 let tx = db
                     .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
                     .map_err(err)?;
-                let plan = plan_import(&tx, &root, &found)?;
+                let plan = plan_import(&tx, &folder, &found)?;
                 if let Some(job) = plan.album {
                     // The folder already is an album: it gains only the frames it
                     // has not seen, and keeps the settings it was created with.
@@ -2334,14 +2530,27 @@ impl Desktop {
                                 "scanning": false,
                             })),
                             skipped,
+                            missing_photos,
                         });
                     }
                     // The newest session starts after everything the album
                     // already holds: record that edge with the frames that
-                    // cross it, in the same transaction.
+                    // cross it, in the same transaction. The read-only
+                    // promise rides in that transaction too: this run's
+                    // answer, or the unfinished run's stored one.
+                    let prior_stored: String = tx
+                        .query_row("SELECT settings_json FROM jobs WHERE id=?", [job], |r| {
+                            r.get(0)
+                        })
+                        .map_err(err)?;
+                    let prior_map: Map<String, Value> =
+                        serde_json::from_str(&prior_stored).unwrap_or_default();
+                    let suppress_auto_apply = suppress_requested
+                        || (!writable_requested && stored_read_only_run(&prior_map));
                     let prior_max = max_image_id(&tx, job)?;
                     conrod_store::add_images(&tx, job, &plan.fresh).map_err(err)?;
                     set_newest_boundary(&tx, job, prior_max)?;
+                    write_read_only_run(&tx, job, suppress_auto_apply)?;
                     let stored: String = tx
                         .query_row("SELECT settings_json FROM jobs WHERE id=?", [job], |r| {
                             r.get(0)
@@ -2370,6 +2579,7 @@ impl Desktop {
                         suppress_auto_apply,
                         early: None,
                         skipped,
+                        missing_photos,
                     })
                 } else if plan.fresh.is_empty() {
                     // Every frame is already in another album. Nothing is created:
@@ -2379,10 +2589,18 @@ impl Desktop {
                     } else {
                         "SELECT job_id FROM images WHERE path=? LIMIT 1"
                     };
-                    let holder: Option<i64> = tx
-                        .query_row(sql, [found[0].to_string_lossy().as_ref()], |r| r.get(0))
-                        .optional()
-                        .map_err(err)?;
+                    let holds = |path: &Path| -> Result<Option<i64>> {
+                        tx.query_row(sql, [path.to_string_lossy().as_ref()], |r| r.get(0))
+                            .optional()
+                            .map_err(err)
+                    };
+                    let mut holder = holds(&found[0])?;
+                    for other in folder.other_names(&found[0]) {
+                        if holder.is_some() {
+                            break;
+                        }
+                        holder = holds(&other)?;
+                    }
                     Ok(PreparedScan {
                         job: holder.unwrap_or(0),
                         paths: Vec::new(),
@@ -2401,6 +2619,7 @@ impl Desktop {
                             "scanning": false,
                         })),
                         skipped,
+                        missing_photos,
                     })
                 } else {
                     // The sheet's choices belong to the album being created, not to the
@@ -2509,9 +2728,23 @@ impl Desktop {
                     if let Some(map) = stored.as_object_mut() {
                         conrod_core::settings::follow_global_vlm(map);
                         map.insert("native_scan_stage".into(), json!(stage_word));
+                        map.insert(NEWEST_ARRIVAL_KEY.into(), json!(now()));
+                        if suppress_auto_apply {
+                            map.insert(READ_ONLY_RUN.into(), json!(true));
+                        }
                     }
-                    let job = conrod_store::create_job(&tx, &root, a.label.as_deref(), &stored)
-                        .map_err(err)?;
+                    // An album made for a Lightroom request keeps the exact
+                    // name Lightroom sent: for a collection the plug-in finds
+                    // the album by that label alone. An album that already
+                    // exists keeps its own name (the origin merge below only
+                    // records where it came from).
+                    let label = a
+                        .lightroom_origin
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|origin| !origin.is_empty())
+                        .or(a.label.as_deref());
+                    let job = conrod_store::create_job(&tx, &root, label, &stored).map_err(err)?;
                     conrod_store::add_images(&tx, job, &plan.fresh).map_err(err)?;
                     tx.commit().map_err(err)?;
                     Ok(PreparedScan {
@@ -2526,6 +2759,7 @@ impl Desktop {
                         suppress_auto_apply,
                         early: None,
                         skipped,
+                        missing_photos,
                     })
                 }
             }
@@ -2543,6 +2777,7 @@ impl Desktop {
             suppress_auto_apply,
             early,
             skipped,
+            missing_photos,
         } = match prepared {
             Ok(p) => p,
             Err(e) => {
@@ -2550,6 +2785,22 @@ impl Desktop {
                 return Err(e);
             }
         };
+        // An album that came from Lightroom carries its origin, so the scan's
+        // end writes its results package (see `lightroom_requests`).
+        if job > 0 {
+            if let Some(origin) = a
+                .lightroom_origin
+                .as_deref()
+                .filter(|o| !o.trim().is_empty())
+            {
+                crate::lightroom_requests::set_origin(self, job, origin);
+                if let Some(given) = &given_spelling {
+                    crate::lightroom_requests::set_spelling(self, job, given);
+                }
+            }
+            // A new album (or new frames) changes what the plug-in is told.
+            crate::lightroom_requests::maybe_write(self, true);
+        }
         // Refused photos are said out loud -- in the reply, the task's
         // detail and the activity log -- never dropped silently, and
         // never stored under a lossy spelling and marked done.
@@ -2575,6 +2826,11 @@ impl Desktop {
             });
         }
         let with_skipped = |mut reply: Value| -> Value {
+            if missing_photos > 0 {
+                if let Some(object) = reply.as_object_mut() {
+                    object.insert("missingPhotos".into(), json!(missing_photos));
+                }
+            }
             if !skipped.is_empty() {
                 if let Some(object) = reply.as_object_mut() {
                     object.insert(
@@ -2604,7 +2860,12 @@ impl Desktop {
                 task.fail(e.clone());
                 return Err(e);
             }
+            // An index-only run is finished at once, write pass and all:
+            // any read-only promise from an earlier unfinished run ends.
+            self.note_read_only_run(job, false);
             task.finish();
+            // An album was added or indexed: the plug-in's status follows.
+            crate::lightroom_requests::maybe_write(self, true);
             return Ok(with_skipped(
                 json!({"jobId": job, "duplicates": duplicates, "added": added, "existing": existing, "scanning": false}),
             ));
@@ -2651,7 +2912,10 @@ impl Desktop {
             }
             // One scan at a time: the album is already made (its rows, its
             // settings), so it waits its turn and starts when this one ends.
+            // Its read-only promise is stored now, so the queued start (in
+            // this process or after a restart) keeps it.
             drop(active);
+            self.note_read_only_run(job, suppress_auto_apply);
             task.finish();
             let position = self.enqueue(job)?;
             return Ok(with_skipped(json!({
@@ -2676,6 +2940,7 @@ impl Desktop {
         if from == Tail::Scan {
             self.note_resume_stage(job, Tail::Scan);
         }
+        self.note_read_only_run(job, suppress_auto_apply);
         task.finish();
         let desktop = self.clone();
         let eligibility = self.clone();
@@ -2903,6 +3168,37 @@ impl Desktop {
                         desktop.note_resume_stage(job, Tail::Pick);
                     }
                 }
+                // Composition labels, measured right after grouping and
+                // before the slow identify lane, so they are there when the
+                // album opens. Unconditional on `from`: a resume starting
+                // after Group (Pick, Identify, Taste) still gets them, and
+                // only frames never measured are read. The pass parks on the
+                // Pick stage's pause (and the whole-run hold) at its batch
+                // boundaries and ends at once on Stop; either way the scan
+                // stays stopped and resumable at the stage already recorded.
+                // Information only: a failure here fails this task alone and
+                // never the scan's result, and no column the photographer
+                // owns is written.
+                if final_status == "done" {
+                    let task = desktop
+                        .hub
+                        .start(format!("Measuring composition · album {job}"), 0);
+                    let control = desktop.stage_control(job);
+                    let outcome = {
+                        let gate = || control.park_task("pick", &scan.stop, None, &task);
+                        crate::composition::measure_unmeasured(
+                            &desktop, job, &scan.stop, &task, &gate,
+                        )
+                    };
+                    match outcome {
+                        Ok(_) if scan.stop.load(Ordering::Relaxed) => task.cancel(),
+                        Ok(_) => task.finish(),
+                        Err(e) => task.fail(e),
+                    }
+                    if scan.stop.load(Ordering::Relaxed) {
+                        final_status = "stopped";
+                    }
+                }
                 if final_status == "done" && from <= Tail::Pick {
                     if let Some(p) = &desktop.progress() {
                         p.phase("pick");
@@ -3029,7 +3325,16 @@ impl Desktop {
             {
                 desktop.hub.start("Saving scan status", 0).fail(err(e));
             }
+            if outcome == "done" {
+                // This run finished, so its read-only promise ends with it.
+                // The captured `auto_apply` above already decided this run,
+                // and a stopped or failed run keeps the flag for its resume.
+                desktop.note_read_only_run(job, false);
+            }
             desktop.recount_found(job);
+            // The plug-in's albums status, always once at a scan's end; an
+            // album from Lightroom also gets its results package here.
+            crate::lightroom_requests::scan_finished(&desktop, job, outcome);
             if let Some(progress) = desktop.run_progress(job) {
                 progress.end_last_pass();
                 if final_status != "error" {
@@ -3039,6 +3344,8 @@ impl Desktop {
             }
             desktop.stage_control(job).hold(false);
             drop(_finishing_guard);
+            // Only now is the album no longer "scanning": the plug-in is told.
+            crate::lightroom_requests::maybe_write(&desktop, true);
             // The photographer's folders get their verdicts without a second
             // command.
             if !stopped && outcome == "done" && auto_apply && crate::metadata::auto_apply_enabled()
@@ -4242,7 +4549,10 @@ pub(crate) fn write_frame_measurements(
     f: &crate::FrameResult,
     thumb: &Path,
 ) -> Result<()> {
-    tx.execute("UPDATE images SET status='done',error=NULL,width=?,height=?,camera=?,taken_at=?,sharpness=?,rating=?,sharpness_whole=?,pan_share=?,thumb_path=?,exposure_verdict=?,highlight_clip=?,shadow_clip=?,dark_frame=?,detail_edges=?,white_clip=?,black_clip=?,obstructed=?,empty_view=NULL,flaw=?,tilt_deg=?,converge_deg=?,level_verdict=?,buck_score=?,exposure_time=?,exposure_bias=?,f_number=?,focal_length=?,focus_distance=?,lens=?,iso=?,file_size=?,af_x1=COALESCE(?,af_x1),af_y1=COALESCE(?,af_y1),af_x2=COALESCE(?,af_x2),af_y2=COALESCE(?,af_y2),af_mode=CASE WHEN ? THEN ? ELSE af_mode END,af_sharpness=CASE WHEN ? THEN ? ELSE af_sharpness END WHERE id=?",params![f.size.0 as i64,f.size.1 as i64,f.camera,f.taken,f.whole,f.rating,f.whole_raw,f.pan_share,thumb.to_string_lossy(),f.exposure.as_ref().map(|e| e.verdict),f.exposure.as_ref().map(|e| e.highlight_clip),f.exposure.as_ref().map(|e| e.shadow_clip),f.exposure.as_ref().map(|e| e.dark_frame),f.census.detail_edges,f.census.white_clip,f.census.black_clip,f.census.obstructed.map(|v| v as i64),f.flaw.map(|flaw| flaw.reason()),f.level.as_ref().and_then(|l| l.tilt_deg),f.level.as_ref().and_then(|l| l.verticals_converge_deg),f.level.as_ref().map(|l| l.verdict),f.buck,f.exif.exposure_time,f.exif.exposure_bias,f.exif.f_number,f.exif.focal_length,f.exif.focus_distance,f.lens,f.exif.iso,f.file_size,f.af.map(|a| a.x1),f.af.map(|a| a.y1),f.af.map(|a| a.x2),f.af.map(|a| a.y2),f.af.is_some(),f.af.and_then(|a| a.mode).map(i64::from),f.af.is_some(),f.af_sharpness,image]).map_err(err)?;
+    // The comp_* columns are taken back with the frame's measurements: a
+    // fresh thumbnail and size (and the callers' fresh detections) make any
+    // older composition reading stale, and the next pass redoes it.
+    tx.execute("UPDATE images SET status='done',error=NULL,width=?,height=?,camera=?,taken_at=?,sharpness=?,rating=?,sharpness_whole=?,pan_share=?,thumb_path=?,comp_placement=NULL,comp_mode=NULL,comp_balance_x=NULL,comp_balance_y=NULL,comp_symmetry=NULL,comp_clutter=NULL,comp_lines=NULL,comp_subject_share=NULL,comp_at=NULL,exposure_verdict=?,highlight_clip=?,shadow_clip=?,dark_frame=?,detail_edges=?,white_clip=?,black_clip=?,obstructed=?,empty_view=NULL,flaw=?,tilt_deg=?,converge_deg=?,level_verdict=?,buck_score=?,exposure_time=?,exposure_bias=?,f_number=?,focal_length=?,focus_distance=?,lens=?,iso=?,file_size=?,af_x1=COALESCE(?,af_x1),af_y1=COALESCE(?,af_y1),af_x2=COALESCE(?,af_x2),af_y2=COALESCE(?,af_y2),af_mode=CASE WHEN ? THEN ? ELSE af_mode END,af_sharpness=CASE WHEN ? THEN ? ELSE af_sharpness END WHERE id=?",params![f.size.0 as i64,f.size.1 as i64,f.camera,f.taken,f.whole,f.rating,f.whole_raw,f.pan_share,thumb.to_string_lossy(),f.exposure.as_ref().map(|e| e.verdict),f.exposure.as_ref().map(|e| e.highlight_clip),f.exposure.as_ref().map(|e| e.shadow_clip),f.exposure.as_ref().map(|e| e.dark_frame),f.census.detail_edges,f.census.white_clip,f.census.black_clip,f.census.obstructed.map(|v| v as i64),f.flaw.map(|flaw| flaw.reason()),f.level.as_ref().and_then(|l| l.tilt_deg),f.level.as_ref().and_then(|l| l.verticals_converge_deg),f.level.as_ref().map(|l| l.verdict),f.buck,f.exif.exposure_time,f.exif.exposure_bias,f.exif.f_number,f.exif.focal_length,f.exif.focus_distance,f.lens,f.exif.iso,f.file_size,f.af.map(|a| a.x1),f.af.map(|a| a.y1),f.af.map(|a| a.x2),f.af.map(|a| a.y2),f.af.is_some(),f.af.and_then(|a| a.mode).map(i64::from),f.af.is_some(),f.af_sharpness,image]).map_err(err)?;
     Ok(())
 }
 
@@ -5876,6 +6186,257 @@ mod tests {
             !lib.root.join("card.xmp").exists(),
             "no sidecar was written"
         );
+    }
+
+    /// Opening a beta 2 library clears the subject rejects a frame mark left
+    /// behind, and nothing a photographer sees changes while the frame stays
+    /// rejected: the summary, the review payload (apart from those subjects'
+    /// own rejected flags) and the write preview are identical before and
+    /// after. Taking the frame's reject back then frees only the subjects
+    /// with no cull reason of their own.
+    #[test]
+    fn opening_a_beta2_library_changes_nothing_visible_while_the_frame_stays_rejected() {
+        fn beta2_root(tag: &str) -> PathBuf {
+            let root =
+                std::env::temp_dir().join(format!("conrod-{tag}-{}-{}", std::process::id(), now()));
+            std::fs::create_dir_all(&root).unwrap();
+            let conn = rusqlite::Connection::open(root.join("conrod.db")).unwrap();
+            conn.pragma_update(None, "foreign_keys", "OFF").unwrap();
+            conn.execute_batch(include_str!("../../../fixtures/beta2_library.sql"))
+                .unwrap();
+            drop(conn);
+            root
+        }
+        let job = 1;
+        // Before: the same library with the migration stamp already present,
+        // so opening it runs everything except the leftover-reject clearing.
+        let before_root = beta2_root("beta2-visible-before");
+        {
+            let conn = rusqlite::Connection::open(before_root.join("conrod.db")).unwrap();
+            conn.execute_batch(&format!(
+                "CREATE TABLE IF NOT EXISTS library_migrations(name TEXT PRIMARY KEY, applied_at REAL NOT NULL);
+                 INSERT INTO library_migrations(name,applied_at) VALUES('{}',0);",
+                conrod_store::LEFTOVER_REJECTS_MIGRATION
+            ))
+            .unwrap();
+        }
+        let (summary_before, review_before, preview_before) = {
+            let before = Desktop::open(before_root.clone()).unwrap();
+            (
+                before.dispatch("summary", json!({"jobId": job})).unwrap(),
+                before.dispatch("review", json!({"jobId": job})).unwrap(),
+                before
+                    .dispatch("write_preview", json!({"jobId": job, "compare": true}))
+                    .unwrap(),
+            )
+        };
+        drop(before_root);
+
+        let after_root = beta2_root("beta2-visible-after");
+        let after = Desktop::open(after_root.clone()).unwrap();
+        let summary_after = after.dispatch("summary", json!({"jobId": job})).unwrap();
+        let review_after = after.dispatch("review", json!({"jobId": job})).unwrap();
+        let preview_after = after
+            .dispatch("write_preview", json!({"jobId": job, "compare": true}))
+            .unwrap();
+        assert_eq!(summary_before, summary_after, "counts and lists unchanged");
+        assert_eq!(
+            preview_before, preview_after,
+            "what a write would put in the files is unchanged"
+        );
+        // The only review difference is the cleared flags on the subjects of
+        // frame 1 (ids 1, 2) and frame 5 (id 6): masking those in the before
+        // payload makes the two identical.
+        // Both opens stamp `read_at` with their own clock; the second may tick
+        // over in between.
+        let mut masked = review_before.clone();
+        let mut review_after = review_after;
+        for payload in [&mut masked, &mut review_after] {
+            for det in payload["detections"].as_array_mut().expect("detections") {
+                det["read_at"] = json!(det["read_at"].is_number());
+            }
+        }
+        for det in masked["detections"]
+            .as_array_mut()
+            .expect("review detections")
+            .iter_mut()
+            .filter(|det| [1, 2, 6].contains(&det["id"].as_i64().unwrap_or(0)))
+        {
+            det["rejected"] = json!(0);
+        }
+        assert_eq!(
+            masked, review_after,
+            "only the cleared subject flags differ"
+        );
+
+        // Taking frame 1 back frees its subject with no cull reason (id 2)
+        // and leaves the auto-culled one (id 1) set aside.
+        after
+            .dispatch("mark", json!({"imageId": 1, "rejected": false}))
+            .unwrap();
+        let payload = review_payload_typed(&lock(&after.reader), job).unwrap();
+        let frame = payload.frames.iter().find(|f| f.id == 1).unwrap().clone();
+        let dets: Vec<crate::review_types::ReviewDetection> = payload
+            .detections
+            .iter()
+            .filter(|d| d.image_id == 1)
+            .cloned()
+            .collect();
+        assert!(
+            !crate::verdict::frame_rejected(&frame, &dets),
+            "the lifted frame is no longer rejected"
+        );
+        let by_id = |id: i64| dets.iter().find(|d| d.id == id).unwrap();
+        assert!(
+            crate::verdict::subject_excluded(&frame, by_id(1)),
+            "the blurred subject stays set aside by its own cull reason"
+        );
+        assert!(
+            !crate::verdict::subject_excluded(&frame, by_id(2)),
+            "the subject with no reason of its own is free again"
+        );
+        drop(after);
+        std::fs::remove_dir_all(&after_root).unwrap();
+    }
+
+    /// A read-only scan that never finished keeps its read-only promise
+    /// across a restart: the flag is stored with the unfinished run, a
+    /// resumed scan (which carries no readOnly of its own) writes nothing
+    /// beside the sources, and an explicit Export still writes. The scan
+    /// is held in the queue so the unfinished state is deterministic, then
+    /// the library is reopened, which is the restart that used to lose it.
+    #[test]
+    fn a_stopped_read_only_scan_stays_read_only_after_reopen_and_resume() {
+        struct AutoApplyOn;
+        impl AutoApplyOn {
+            fn new() -> (AutoApplyOn, std::sync::MutexGuard<'static, ()>) {
+                let guard = lock(&crate::HOME_LOCK);
+                crate::metadata::set_auto_apply_enabled(true);
+                (AutoApplyOn, guard)
+            }
+        }
+        impl Drop for AutoApplyOn {
+            fn drop(&mut self) {
+                crate::metadata::set_auto_apply_enabled(false);
+            }
+        }
+        let (_on, _lock) = AutoApplyOn::new();
+
+        let root = std::env::temp_dir().join(format!(
+            "conrod-readonly-resume-{}-{}",
+            std::process::id(),
+            now()
+        ));
+        let photos = root.join("photos");
+        std::fs::create_dir_all(&photos).unwrap();
+        let source = photos.join("card.CR3");
+        std::fs::write(&source, b"camera-bytes").unwrap();
+        let bytes_before = std::fs::read(&source).unwrap();
+        let mtime_before = std::fs::metadata(&source).unwrap().modified().unwrap();
+        let read_only_flag = |desktop: &Desktop, job: i64| -> Option<bool> {
+            let db = lock(&desktop.db);
+            let stored: String = db
+                .query_row("SELECT settings_json FROM jobs WHERE id=?", [job], |r| {
+                    r.get(0)
+                })
+                .unwrap();
+            let map: Map<String, Value> = serde_json::from_str(&stored).unwrap();
+            map.get("native_read_only_run").and_then(Value::as_bool)
+        };
+
+        let job = {
+            let desktop = Desktop::open(root.clone()).unwrap();
+            let job = {
+                let db = lock(&desktop.db);
+                let job = conrod_store::create_job(
+                    &db,
+                    &photos,
+                    Some("Test"),
+                    &json!(Settings::default()),
+                )
+                .unwrap();
+                db.execute(
+                    "INSERT INTO images(job_id,path,status,width,height,rating) VALUES(?,?,'done',6000,4000,0.9)",
+                    params![job, source.to_string_lossy()],
+                )
+                .unwrap();
+                job
+            };
+            // Hold the one scan slot, so this scan waits in line unfinished.
+            let held = Arc::new(Scan::held());
+            *lock(&desktop.active) = Some((0, held.clone()));
+            let reply = desktop
+                .dispatch("scan", json!({"jobId": job, "readOnly": true}))
+                .unwrap();
+            assert_eq!(
+                reply["queued"], true,
+                "the read-only scan is queued: {reply}"
+            );
+            assert_eq!(
+                read_only_flag(&desktop, job),
+                Some(true),
+                "the read-only promise is stored with the unfinished run"
+            );
+            held.release();
+            job
+        };
+
+        // Reopen, as after an app restart: the queued album is stopped and
+        // resumable, and a resume carries no readOnly of its own.
+        let desktop = Desktop::open(root.clone()).unwrap();
+        let status: String = {
+            let db = lock(&desktop.db);
+            db.query_row("SELECT status FROM jobs WHERE id=?", [job], |r| r.get(0))
+                .unwrap()
+        };
+        assert_eq!(status, "stopped", "the queued album reconciles to stopped");
+        desktop.resume_album(job).unwrap();
+        for _ in 0..1200 {
+            let status: String = {
+                let db = lock(&desktop.db);
+                db.query_row("SELECT status FROM jobs WHERE id=?", [job], |r| r.get(0))
+                    .unwrap()
+            };
+            if !desktop.scanning() && status != "scanning" && status != "queued" {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        assert_eq!(
+            std::fs::read(&source).unwrap(),
+            bytes_before,
+            "the resumed read-only scan left the source bytes alone"
+        );
+        assert_eq!(
+            std::fs::metadata(&source).unwrap().modified().unwrap(),
+            mtime_before,
+            "the resumed read-only scan left the source mtime alone"
+        );
+        assert!(
+            !photos.join("card.xmp").exists(),
+            "no sidecar was written by the resumed scan"
+        );
+        assert_eq!(
+            read_only_flag(&desktop, job),
+            None,
+            "the flag clears when the run finishes"
+        );
+
+        // An explicit Export still writes, because the photographer asked.
+        desktop.dispatch("write", json!({"jobId": job})).unwrap();
+        for _ in 0..1200 {
+            if lock(&desktop.operations).is_empty() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        assert!(
+            photos.join("card.xmp").exists(),
+            "an explicit write after a read-only run still writes"
+        );
+        drop(desktop);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

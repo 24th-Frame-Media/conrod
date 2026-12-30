@@ -154,6 +154,7 @@ fn live_of(live: &ScanProgress) -> LiveJob {
         share: live.overall.fraction,
         eta_s: live.overall.eta_s,
         eta_confident: live.overall.eta_confident,
+        waiting: live.waiting.clone(),
     }
 }
 

@@ -10,7 +10,7 @@
 //! and never block a scan or demote a frame because of it.
 
 use crate::settings::Settings as IoSettings;
-use crate::vlm::{self, pick_service, HostPools, VlmClient};
+use crate::vlm::{self, pick_service, Load, VlmClient};
 use conrod_core::decision::{self, DecisionTransport, InProcess, Request, Response};
 use conrod_core::moments::{Moment, MomentReading, MomentVerdict};
 use conrod_core::settings::{MomentsService, Settings};
@@ -451,7 +451,7 @@ pub struct ServiceJudge {
     name: &'static str,
     local: Option<Arc<dyn DecisionTransport>>,
     cloud: Vec<CloudService>,
-    pools: HostPools,
+    load: Load,
     turn: AtomicUsize,
     strategy: String,
     fallback: Option<Box<dyn MomentJudge>>,
@@ -506,7 +506,7 @@ impl ServiceJudge {
             name,
             local,
             cloud,
-            pools: HostPools::default(),
+            load: Load::default(),
             turn: AtomicUsize::new(0),
             strategy: settings.moments_strategy.clone(),
             fallback,
@@ -536,19 +536,16 @@ impl ServiceJudge {
                 .iter()
                 .map(|service| service.id.clone())
                 .collect();
-            let pool = self.pools.pool_for(ids.clone());
             let least_busy = self.strategy.is_empty() || self.strategy == "least_busy";
-            let held = least_busy
-                .then(|| pool.acquire())
-                .transpose()
-                .map_err(|e| e.to_string())?;
+            let mut held = least_busy.then(|| self.load.least_busy(&ids)).flatten();
             let start = pick_service(&self.strategy, &ids, held.as_deref(), &self.turn);
-            // As vision does: only the first pick holds a least-busy token;
-            // failover tries go unpooled rather than wait on a busy service.
-            drop(held);
+            // As vision does: only the first pick counts as in flight;
+            // failover tries are not counted.
             for step in 0..ids.len() {
                 let service = &self.cloud[(start + step) % self.cloud.len()];
-                match service.transport.decide(pair.unwrap_or(whole)) {
+                let answer = service.transport.decide(pair.unwrap_or(whole));
+                drop(held.take());
+                match answer {
                     Ok(response) => return Ok(response),
                     Err(why) => last = why,
                 }
@@ -1122,7 +1119,7 @@ mod tests {
                     transport,
                 })
                 .collect(),
-            pools: HostPools::default(),
+            load: Load::default(),
             turn: AtomicUsize::new(0),
             strategy: strategy.into(),
             fallback,

@@ -122,7 +122,9 @@ pub fn install(app: &App, exec: Rc<RefCell<Option<Exec>>>, prefs: Rc<RefCell<Pre
         let ctl = ctl.borrow();
         let prefs = ctl.prefs.borrow();
         let about = app.global::<AboutState>();
-        about.set_version(app.global::<crate::Shell>().get_version());
+        let version = app.global::<crate::Shell>().get_version();
+        about.set_running_beta(crate::update::is_pre_release(&version));
+        about.set_version(version);
         about.set_library_path(ctl.root.to_string_lossy().into_owned().into());
         fill_language(app, &prefs);
         let advanced = app.global::<AdvancedState>();
@@ -1147,6 +1149,92 @@ mod tests {
             "Nothing is stored."
         );
         assert_eq!(cache_hint(&json!({})), "", "not read yet");
+    }
+
+    #[test]
+    fn about_shows_the_update_channel_choice_unless_flatpak_decides() {
+        use i_slint_backend_testing::ElementHandle;
+        let app = page("about", "channel");
+        let about = app.global::<AboutState>();
+        about.set_flatpak(false);
+        about.set_version("2.0.0-beta.2".into());
+        about.set_running_beta(true);
+        let update = app.global::<crate::UpdateState>();
+        update.set_channel("beta".into());
+        update.set_portable(true);
+        settle(&app);
+        for label in ["Stable releases", "Beta releases"] {
+            assert!(
+                at_control(&app, label).is_some(),
+                "About shows the {label} choice, portable copy included"
+            );
+        }
+        let beta = ElementHandle::find_by_accessible_label(&app, "Beta releases")
+            .find(|element| element.accessible_checked().unwrap_or(false))
+            .expect("the beta choice is the checked one");
+        assert_eq!(beta.accessible_enabled(), Some(true));
+        assert!(
+            ElementHandle::find_by_accessible_label(
+                &app,
+                "Beta versions come sooner and may have faults."
+            )
+            .next()
+            .is_some(),
+            "the beta hint shows while beta is chosen"
+        );
+        // While a check runs the choice cannot move.
+        update.set_checking(true);
+        settle(&app);
+        let beta = ElementHandle::find_by_accessible_label(&app, "Beta releases")
+            .find(|element| element.accessible_checked().unwrap_or(false))
+            .expect("the beta choice is still there while checking");
+        assert_eq!(beta.accessible_enabled(), Some(false));
+        update.set_checking(false);
+        // A failed save shows in the card instead of swallowing the choice.
+        update.set_save_error("disk full".into());
+        settle(&app);
+        assert!(
+            ElementHandle::find_by_accessible_label(&app, "Could not save that choice: disk full")
+                .next()
+                .is_some(),
+            "the save failure is shown in the App updates card"
+        );
+        update.set_save_error("".into());
+        // The control is host-controlled: the handler stores the choice and
+        // only then moves the checked segment.
+        {
+            let weak = app.as_weak();
+            update.on_set_channel(move |word| {
+                if let Some(app) = weak.upgrade() {
+                    app.global::<crate::UpdateState>().set_channel(word);
+                }
+            });
+        }
+        click_on(&app, "Stable releases");
+        settle(&app);
+        let stable = ElementHandle::find_by_accessible_label(&app, "Stable releases")
+            .find(|element| element.accessible_checked().unwrap_or(false))
+            .expect("picking Stable releases checks it");
+        assert_eq!(stable.accessible_enabled(), Some(true));
+        // On stable while running a beta, the hint says the beta is kept.
+        update.set_channel("stable".into());
+        settle(&app);
+        assert!(
+            ElementHandle::find_by_accessible_label(
+                &app,
+                "You keep this beta until a newer stable version is out."
+            )
+            .next()
+            .is_some(),
+            "the stable hint shows while running a beta"
+        );
+        // Flatpak decides there: no choice row at all.
+        about.set_flatpak(true);
+        settle(&app);
+        assert!(
+            at_control(&app, "Stable releases").is_none(),
+            "a Flatpak shows no channel choice"
+        );
     }
 
     #[test]

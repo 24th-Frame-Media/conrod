@@ -196,7 +196,7 @@ fn vlm_production_eval() {
         roundel: None,
         vlm: base.use_vlm.then(|| {
             (
-                vlm::VlmClient::new(Arc::new(vlm::RealClock::default())),
+                Arc::new(vlm::VlmClient::new(Arc::new(vlm::RealClock::default()))),
                 IoSettings::from_core(&base),
             )
         }),

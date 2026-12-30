@@ -314,10 +314,12 @@ pub fn reset_detections(d: &Desktop, job: Option<i64>) -> Result<Value> {
                 params_from_iter(&args),
             )
             .map_err(err)?;
-        // What the scan measured goes; where and when the frame was shot stays.
+        // What the scan measured goes (the composition columns with it, on
+        // top of the detection deletes' own invalidation); where and when
+        // the frame was shot stays.
         let images = filter.replace("i.job_id", "job_id");
         tx.execute(
-            &format!("UPDATE images SET status='pending',error=NULL,sharpness=NULL,rating=NULL,burst_key=NULL {images}"),
+            &format!("UPDATE images SET status='pending',error=NULL,sharpness=NULL,rating=NULL,burst_key=NULL,comp_placement=NULL,comp_mode=NULL,comp_balance_x=NULL,comp_balance_y=NULL,comp_symmetry=NULL,comp_clutter=NULL,comp_lines=NULL,comp_subject_share=NULL,comp_at=NULL {images}"),
             params_from_iter(&args),
         )
         .map_err(err)?;

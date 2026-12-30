@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: AGPL-3.0-or-later
 
 // The Scan page: what the album goes through before its Review opens.
 //
@@ -35,6 +35,10 @@ export global ScanState {
     in-out property <string> line;
     /// "about 4 min left", "" when nobody can tell.
     in-out property <string> left;
+    /// "Waiting for OpenCode: it asked Conrod to slow down. Trying again at
+    /// 14:32.", "" when nothing holds the run back. It stands where a time
+    /// left would, which is false while the run waits.
+    in-out property <string> waiting;
     /// "42%", "" until there is a share.
     in-out property <string> percent;
     in-out property <float> share;
@@ -148,6 +152,11 @@ export component ScanPage inherits Rectangle {
     // Too narrow for a time left of its own: the line says it.
     property <bool> small: root.width < 760px;
     changed tight => { ScanState.steps-out = false; }
+    // What the run waits for has a line of its own under the header, wrapped
+    // when the window is narrow.
+    property <length> note-height: root.running && ScanState.waiting != ""
+        ? note.preferred-height + Theme.space-2 : 0px;
+    property <length> head-height: 48px + root.note-height;
 
     head := Rectangle {
         x: 0px;
@@ -249,11 +258,22 @@ export component ScanPage inherits Rectangle {
         }
     }
 
+    note := Text {
+        x: root.edge;
+        y: 46px;
+        width: max(0px, parent.width - 2 * root.edge);
+        visible: root.note-height > 0px;
+        text: ScanState.waiting;
+        color: Theme.text-secondary;
+        font-size: Theme.font-sm;
+        wrap: word-wrap;
+    }
+
     // How far the whole run is. The line under Review's bar, three times as
     // thick.
     Rectangle {
         x: 0px;
-        y: 48px;
+        y: root.head-height;
         width: 100%;
         height: root.running ? 3px : 1px;
         visible: ScanState.mode != "idle";
@@ -269,7 +289,7 @@ export component ScanPage inherits Rectangle {
         }
     }
 
-    property <length> body-y: root.running ? 51px : 49px;
+    property <length> body-y: root.head-height + (root.running ? 3px : 1px);
     property <length> body-height: max(0px, root.height - root.body-y);
 
     if root.running: Rectangle {

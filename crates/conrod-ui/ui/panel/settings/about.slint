@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: AGPL-3.0-or-later
 
 // The Settings page's About Conrod tab (L51b): app updates, language, setting up
 // again, what this library holds, and the per-album overrides. React's
@@ -12,7 +12,7 @@
 import { Theme } from "../../theme.slint";
 import { UpdateState } from "../../globals.slint";
 import {
-    Button, ButtonKind, Icon, Select,
+    Button, ButtonKind, Icon, Segmented, Select,
 } from "../../controls.slint";
 import { TabCard, TabRow, TabValue } from "tab-rows.slint";
 
@@ -27,6 +27,8 @@ export struct OverrideRow {
 export global AboutState {
     /// `Shell.version`, the build's own version.
     in-out property <string> version: "";
+    /// This build is a pre-release: on the stable channel it keeps this beta.
+    in-out property <bool> running-beta: false;
     /// This copy is a Flatpak: Flatpak updates it, not the signed updater.
     in-out property <bool> flatpak: false;
     /// The update notes are unfolded.
@@ -91,6 +93,7 @@ component AboutCard1 inherits TabCard {
         // A check that did not reach an answer is said, never swallowed.
         hint: AboutState.flatpak ? ""
             : UpdateState.error != "" ? @tr("Could not check for updates: {}", UpdateState.error)
+            : UpdateState.save-error != "" ? @tr("Could not save that choice: {}", UpdateState.save-error)
             : @tr("New versions come from Conrod's page on GitHub.");
         if AboutState.flatpak: Text {
             text: @tr("flatpak update");
@@ -108,6 +111,29 @@ component AboutCard1 inherits TabCard {
             kind: ButtonKind.secondary;
             enabled: !UpdateState.checking && !UpdateState.installing;
             clicked => { AboutState.check-updates(); }
+        }
+    }
+
+    // Which manifest updates come from. Flatpak decides there, so the row is
+    // hidden; a portable copy keeps it. Changing it stores the choice,
+    // throws away an update found for the other channel, and checks again.
+    if !AboutState.flatpak: TabRow {
+        label: @tr("Get updates from");
+        hint: UpdateState.channel == "beta"
+            ? @tr("Beta versions come sooner and may have faults.")
+            : AboutState.running-beta
+                ? @tr("You keep this beta until a newer stable version is out.")
+                : "";
+        Segmented {
+            options: ["stable", "beta"];
+            labels: [@tr("Stable releases"), @tr("Beta releases")];
+            // Host-controlled: the channel moves only once the choice is
+            // stored, so a failed save puts the control back.
+            picks: false;
+            current: UpdateState.channel;
+            label: @tr("Get updates from");
+            enabled: !UpdateState.checking && !UpdateState.installing && !UpdateState.downloading;
+            selected(option) => { UpdateState.set-channel(option); }
         }
     }
 

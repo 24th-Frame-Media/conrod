@@ -166,6 +166,7 @@ impl EngineApi for Real {
 
     fn tick(&self) {
         builtin_vlm::service().tick();
+        conrod_engine::lightroom_requests::catch_up(&self.desktop);
     }
 
     fn quit_requested(&self) -> bool {

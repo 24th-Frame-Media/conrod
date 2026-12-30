@@ -53,11 +53,15 @@
 | What you see | What it means | What to do |
 |---|---|---|
 | No Lightroom items anywhere | Lightroom Classic is not on this computer | Nothing to fix. If Lightroom is on another computer, tick **I use Lightroom Classic** in **Settings > External**. |
-| No **Install plug-in** button | The plug-in card only shows where Lightroom Classic is found | Install it on the computer that has Lightroom Classic. |
-| Lightroom shows nothing after an export | The files are written, but the catalog has not taken them yet | In Lightroom Classic, choose **Library > Plug-in Extras > Apply verdicts from Conrod**. Or import the photos again so it reads the files. |
-| The plug-in menu does nothing | Lightroom was not restarted after installing | Restart Lightroom Classic. |
-| **Import from Lightroom** finds nothing | No package is waiting, or the photos are in another catalog | Send the flags from Lightroom again, or read your catalog with the button on that sheet. |
-| **Open in Greycard** is missing | Greycard's window is not on this computer | The files still carry the same stars and labels for any photo program. |
+| No **Install in Lightroom** button | The **Conrod in Lightroom** card only shows where Lightroom Classic is found | Install it on the computer that has Lightroom Classic. If Lightroom is on another computer, tick **I use Lightroom Classic** in **Settings > External**. |
+| Lightroom shows nothing after a cull in Conrod | The results are in Conrod, but Lightroom has not taken them yet | In Lightroom Classic, open the same folder or collection, choose **Library > Plug-in Extras > Get results from Conrod**, read what will happen, then press **Apply**. The files also carry the same stars and labels. Read them with **Metadata > Read Metadata from Files**, or import the photos again. |
+| I pressed **Get results** and my hand marks changed | **Replace what I set by hand** was ticked in the Conrod window | Untick it next time. Marks you set by hand stay as they are while it is off. |
+| How do I undo what **Get results** changed? | The plug-in works in blocks of 500 photos, and one undo press takes back one block | The last message says how many times to press **Ctrl+Z** (Cmd+Z on a Mac). Press it that many times. A rejected photo is only flagged. No photo was deleted. |
+| The plug-in menu does nothing | Lightroom was not restarted after installing, or Conrod is not open yet | Restart Lightroom Classic. If the plug-in says Conrod was not found, open Conrod once, then try again. |
+| **Import from Lightroom** finds nothing | No marks were sent from Lightroom, or the photos are in another catalog | In Lightroom choose **Library > Plug-in Extras > Send my stars and flags to Conrod**, then import again. Or read your catalog with the button on that sheet. |
+| A preset will not apply in Lightroom | Lightroom does not know the preset yet, or there is more than one preset with the same name in the same group | Restart Lightroom, or import the preset in Lightroom, then press **Apply** again. If there are two with the same name, rename one of them. Nothing was changed. |
+| A preset does not show in darktable | The photo is already in darktable's library, so darktable keeps its own edit | Select the photo in darktable and choose **load sidecar file...**. That brings Conrod's writing into the photo. |
+| **Open in Greycard** is missing | Greycard's window is not on this computer | The files still carry the same stars and labels for Lightroom, Greycard and darktable. |
 
 ## Settings and files
 

@@ -77,7 +77,7 @@ python3 -m http.server 4173
 
 ## Pictures
 
-Every picture is the real app, a real race photo, or a credited Wikimedia Commons photo, saved as WebP in `assets/img/`.
+Every picture shows the real app screens, a real race photo, or a credited Wikimedia Commons photo, saved as WebP in `assets/img/`. `setup.webp`, `import.webp`, `entry-list.webp` and `export.webp` show the real app with a new library and copies of race photos from the Bathurst 1000. Conrod read the cars itself. Two makes were wrong and I corrected them in the app before the export picture.
 
 | File | Where | What |
 | --- | --- | --- |
@@ -90,13 +90,21 @@ Every picture is the real app, a real race photo, or a credited Wikimedia Common
 | `moment.webp` | Custom AI | The same, for Spotter and Decider |
 | `car-meet.webp` | Guide: car meets | "Car meet Singapore" by Iorisrandombses5001, Wikimedia Commons, CC0 |
 | `dealership.webp` | Guide: dealership stock | "Münster, Beresa, Mercedes-Benz C-Klasse Cabrio -- 2018 -- 1708" by Dietmar Rabich, Wikimedia Commons, CC BY-SA 4.0 |
-| `setup.webp` | Guide: getting started | The setup wizard asking what you shoot, real app sample data |
-| `import.webp` | Guide: first race day | The Import photos sheet with a folder of photos picked, real app with sample photos |
-| `entry-list.webp` | Guide: race weekend | The Import photos sheet with Advanced open and the Entry list button, real app with sample photos |
-| `export.webp` | Guide: hand over | The Export sheet listing stars, colour labels and keywords, real app sample data |
+| `setup.webp` | Guide: getting started | The setup wizard asking what you shoot. The library behind it is new and empty. |
+| `import.webp` | Guide: first race day | The Import photos sheet with a folder of photos picked. |
+| `entry-list.webp` | Guide: race weekend | The Import photos sheet with Advanced open and the Entry list button. Same photos as `import.webp`. |
+| `export.webp` | Guide: hand over | The Export sheet listing stars, colour labels and keywords. Open over Review, after a real scan. |
 
 To replace one, keep the file name, and update `width`, `height` and `alt` in
 `index.html` if the picture changes.
+
+## Taking new pictures
+
+Take them in the real app, not with the demo library (`--mock`).
+
+- Use a new library, so no private album names show.
+- Use copies of the photos in a folder with a plain name, so no private path shows.
+- Only use photos that may be public, without recognisable people. Never add the raw files to this repository.
 
 ## Notes
 

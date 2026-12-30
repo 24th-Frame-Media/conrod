@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! The Export sheet (`--sheet export`): what an export puts into each photo's
 //! file, before it does.

@@ -200,7 +200,7 @@ pub(crate) fn stands(d: &Desktop, photo: &Photo) -> Result<bool> {
 // --- what its file is to say --------------------------------------------------
 
 /// The parts of the settings that turn a photo's subjects into words.
-struct Words {
+pub(crate) struct Words {
     entries: Option<Arc<conrod_core::entrylist::EntryList>>,
     numbers: Option<NumberMap>,
     options: KeywordOptions,
@@ -210,21 +210,37 @@ struct Words {
 
 impl Words {
     fn of(d: &Desktop, settings: &Settings) -> Result<Words> {
-        Ok(Words {
+        let numbers = crate::catalog::mapping(&d.root, settings)?;
+        Ok(Words::with(numbers, settings))
+    }
+
+    /// As [`Words::of`], but an entry list that cannot be read only costs the
+    /// words that come from it. True says that this happened.
+    pub(crate) fn even_without_entry_list(d: &Desktop, settings: &Settings) -> (Words, bool) {
+        match crate::catalog::mapping(&d.root, settings) {
+            Ok(numbers) => (Words::with(numbers, settings), false),
+            Err(_) => (Words::with(None, settings), true),
+        }
+    }
+
+    fn with(numbers: Option<NumberMap>, settings: &Settings) -> Words {
+        Words {
             entries: crate::analyze::entries_for(settings),
-            numbers: crate::catalog::mapping(&d.root, settings)?,
+            numbers,
             options: KeywordOptions {
                 prefix: settings.keyword_prefix.clone(),
                 write_plate: settings.write_plate_keyword,
             },
             pick: format!("{}Pick", settings.keyword_prefix),
             caption: settings.write_caption,
-        })
+        }
     }
 
-    fn values(&self, photo: &Photo) -> Values {
+    /// What was read of the photo's subjects, as its file is to tell it. A
+    /// rejected photo tells nothing of them.
+    fn read(&self, photo: &Photo) -> Vec<VehicleAnalysis> {
         let rejected = photo.verdict == Verdict::Rejected;
-        let read: Vec<VehicleAnalysis> = photo
+        photo
             .subjects
             .iter()
             .filter(|subject| {
@@ -248,7 +264,18 @@ impl Words {
                 read.race_number = subject.number.clone().or(read.race_number);
                 read
             })
-            .collect();
+            .collect()
+    }
+
+    /// The keywords the photo's file gets for what is in it, apart from the
+    /// "Pick" of a keeper. The same words go to Lightroom.
+    pub(crate) fn subject_keywords(&self, photo: &Photo) -> Vec<String> {
+        keywords::for_frame(&self.read(photo), &self.options, self.numbers.as_ref())
+    }
+
+    fn values(&self, photo: &Photo) -> Values {
+        let rejected = photo.verdict == Verdict::Rejected;
+        let read = self.read(photo);
         let mut keywords = keywords::for_frame(&read, &self.options, self.numbers.as_ref());
         if photo.verdict == Verdict::Keeper {
             keywords.push(self.pick.clone());
@@ -443,6 +470,8 @@ struct Tally {
     failure: Option<String>,
     failures: usize,
     in_a_row: usize,
+    /// Files whose marks could not be carried into darktable's sidecar.
+    dt_warnings: usize,
 }
 
 impl Tally {
@@ -455,7 +484,19 @@ impl Tally {
 
     /// What the task ends on.
     fn outcome(self, total: usize, task: &Task) -> Result<()> {
-        task.detail(format!("{} of {total} files written", self.written));
+        let mut detail = format!("{} of {total} files written", self.written);
+        if self.dt_warnings > 0 {
+            detail.push_str(&format!(
+                ". darktable may still show the old stars for {} {}.",
+                self.dt_warnings,
+                if self.dt_warnings == 1 {
+                    "photo"
+                } else {
+                    "photos"
+                }
+            ));
+        }
+        task.detail(detail);
         let rest = if self.in_a_row >= HOPELESS {
             ". The others were not tried"
         } else {
@@ -536,6 +577,10 @@ fn run(
                 Ok(done) => {
                     tally.in_a_row = 0;
                     tally.written += usize::from(done.changed);
+                    if let Some(warning) = &done.warning {
+                        tally.dt_warnings += 1;
+                        d.hub.note(format!("{}: {warning}", plan.path.display()));
+                    }
                     if plan.before.written.as_ref() != Some(&done.written) {
                         remember(d, &plan.photo, &done.written)?;
                     }
@@ -563,7 +608,11 @@ fn run(
     }
     // No file carries Lightroom's own pick flag: its plug-in sets it.
     let bridge = lock(&d.settings).lightroom_bridge;
-    let sent = if bridge && !order.dry_run && !stop.load(Ordering::Relaxed) {
+    // An album that came from Lightroom got its results when its scan ended,
+    // just before this write: a second package would only be the same again.
+    let sent_at_scan_end =
+        order.automatic && crate::lightroom_requests::came_from_lightroom(d, job);
+    let sent = if bridge && !order.dry_run && !stop.load(Ordering::Relaxed) && !sent_at_scan_end {
         crate::lightroom::export(d, job).map(|_| ())
     } else {
         Ok(())
@@ -702,6 +751,53 @@ mod tests {
     }
 
     #[test]
+    fn trouble_with_a_darktable_sidecar_warns_once_per_photo_and_never_fails() {
+        let (lib, ids) = album("dt-warn", &["keep.CR3"]);
+        patch(&lib, json!({"greycard_sync": false}));
+        let dt = conrod_io::darktable::sidecar_for(&lib.root.join("keep.CR3"));
+        // What stands where darktable's sidecar would be cannot be written:
+        // the write still stands, and says so in its ending words.
+        std::fs::create_dir(&dt).unwrap();
+        let task = write_out(&lib);
+        assert_eq!(task["state"], "done", "{task}");
+        let detail = task["detail"].as_str().unwrap_or_default();
+        assert_eq!(
+            detail,
+            "1 of 1 files written. darktable may still show the old stars for 1 photo."
+        );
+        let stars = said(&lib, "keep.CR3").rating.clone();
+        assert!(stars.is_some(), "the stars landed in IMG_1.xmp's name");
+        // Restored, the next write carries them over as usual.
+        std::fs::remove_dir(&dt).unwrap();
+        std::fs::write(
+            &dt,
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\
+             <x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\
+             <rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\
+             <rdf:Description rdf:about=\"\" xmlns:darktable=\"http://darktable.sf.net/\" \
+             darktable:xmp_version=\"5\" darktable:history_end=\"1\">\
+             <darktable:history><rdf:Seq>\
+             <rdf:li darktable:num=\"0\" darktable:operation=\"exposure\" darktable:enabled=\"1\" \
+             darktable:modversion=\"7\" darktable:params=\"00\" darktable:multi_name=\"\" \
+             darktable:multi_name_hand_edited=\"0\" darktable:multi_priority=\"0\" \
+             darktable:blendop_version=\"13\" darktable:blendop_params=\"\"/>\
+             </rdf:Seq></darktable:history></rdf:Description></rdf:RDF></x:xmpmeta>",
+        )
+        .unwrap();
+        lib.sql("UPDATE images SET rating=0.3 WHERE id=?", [ids[0]]);
+        let task = write_out(&lib);
+        assert_eq!(task["state"], "done", "{task}");
+        let detail = task["detail"].as_str().unwrap_or_default();
+        assert!(!detail.contains("old stars"), "{detail}");
+        let dt_text = std::fs::read_to_string(&dt).unwrap();
+        let now = said(&lib, "keep.CR3").rating.unwrap_or_default();
+        assert!(
+            dt_text.contains(&format!("xmp:Rating=\"{now}\"")),
+            "{dt_text}"
+        );
+    }
+
+    #[test]
     fn the_look_ahead_agrees_with_the_write_and_touches_nothing() {
         let (lib, ids) = album("ahead", &["a.CR3", "b.CR3", "c.jpg"]);
         lib.sql("UPDATE images SET burst_pick=1 WHERE id=?", [ids[0]]);
@@ -819,6 +915,191 @@ mod tests {
         lock(&lib.d().settings).lightroom_bridge = true;
         assert_eq!(write_out(&lib)["state"], "done");
         assert_eq!(waiting(&lib), 1);
+    }
+
+    fn results_in(lib: &Lib) -> Vec<(String, Value)> {
+        let mut found: Vec<(String, Value)> = std::fs::read_dir(lib.root.join("bridge/out"))
+            .map(|entries| {
+                entries
+                    .flatten()
+                    .filter(|entry| entry.path().extension().is_some_and(|e| e == "json"))
+                    .filter_map(|entry| {
+                        let value = serde_json::from_slice(&std::fs::read(entry.path()).ok()?);
+                        Some((
+                            entry.file_name().to_string_lossy().into_owned(),
+                            value.ok()?,
+                        ))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        found.sort_by(|a, b| a.0.cmp(&b.0));
+        found
+    }
+
+    fn package_keywords(package: &Value, file: &str) -> Vec<String> {
+        package["photos"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|photo| {
+                photo["path"]
+                    .as_str()
+                    .is_some_and(|path| path.ends_with(file))
+            })
+            .unwrap()["keywords"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|keyword| keyword.as_str().unwrap().to_string())
+            .collect()
+    }
+
+    /// What the photographer sees in Lightroom is what the files say: the same
+    /// words, from the same place, except the bare "Pick".
+    #[test]
+    fn the_results_carry_the_keywords_the_files_get() {
+        let (lib, ids) = album("lr-keywords", &["keep.CR3", "soft.CR3", "plain.CR3"]);
+        patch(&lib, json!({"greycard_sync": false}));
+        lib.sql("UPDATE images SET burst_pick=1 WHERE id=?", [ids[0]]);
+        lib.sql("UPDATE images SET rejected=1 WHERE id=?", [ids[1]]);
+        let attributes = r#"{"make":"BMW","model":"M3","colour":"black"}"#;
+        for (image, number) in [(ids[0], "12"), (ids[1], "34")] {
+            let car = lib.detection(image, "vehicle", 0.9);
+            lib.sql(
+                "UPDATE detections SET number=?,attributes=? WHERE id=?",
+                params![number, attributes, car],
+            );
+        }
+        let task = write_out(&lib);
+        assert_eq!(task["state"], "done", "{task}");
+
+        lib.run("lightroom_export", json!({"jobId": lib.job}))
+            .unwrap();
+        let package = &results_in(&lib)[0].1;
+        let sent = package_keywords(package, "keep.CR3");
+        let files: Vec<String> = said(&lib, "keep.CR3")
+            .keywords
+            .unwrap()
+            .into_iter()
+            .filter(|word| word != "Pick")
+            .collect();
+        assert!(files.contains(&"BMW".to_string()) && files.contains(&"Car 12".to_string()));
+        let mut wanted = vec!["Conrod keeper".to_string()];
+        wanted.extend(files);
+        let lower = |list: &[String]| -> std::collections::BTreeSet<String> {
+            list.iter().map(|word| word.to_lowercase()).collect()
+        };
+        assert_eq!(lower(&sent), lower(&wanted), "{sent:?}");
+        assert_eq!(lower(&sent).len(), sent.len(), "no duplicates: {sent:?}");
+        assert!(!sent.contains(&"Pick".to_string()));
+
+        // A rejected photo says nothing of what is in it, in files or here.
+        assert_eq!(package_keywords(package, "soft.CR3"), ["Conrod cull"]);
+        assert_eq!(
+            said(&lib, "soft.CR3").keywords.unwrap_or_default(),
+            Vec::<String>::new()
+        );
+        assert_eq!(package_keywords(package, "plain.CR3"), Vec::<String>::new());
+    }
+
+    /// The stars must not wait for a spreadsheet, and the photographer must
+    /// not wonder where the drivers went.
+    #[test]
+    fn an_entry_list_that_cannot_be_read_costs_only_its_own_words_and_is_told() {
+        let (lib, ids) = album("lr-keywords-list", &["a.CR3"]);
+        let car = lib.detection(ids[0], "vehicle", 0.9);
+        lib.sql(
+            "UPDATE detections SET number='12',attributes=? WHERE id=?",
+            params![r#"{"make":"BMW"}"#, car],
+        );
+        lib.run("lightroom_export", json!({"jobId": lib.job}))
+            .unwrap();
+        assert!(results_in(&lib)[0].1.get("entry_list_unread").is_none());
+
+        let gone = lib.root.join("entries/gone.csv");
+        lib.sql(
+            "UPDATE jobs SET settings_json=json_set(settings_json,'$.extra.map_path',?) WHERE id=?",
+            params![gone.to_string_lossy(), lib.job],
+        );
+        let made = lib
+            .run("lightroom_export", json!({"jobId": lib.job}))
+            .unwrap();
+        let bytes = std::fs::read(made["path"].as_str().unwrap()).unwrap();
+        let package: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(package["entry_list_unread"], true);
+        assert!(package_keywords(&package, "a.CR3").contains(&"BMW".to_string()));
+    }
+
+    #[test]
+    fn a_keyword_that_the_burst_or_keeper_words_already_say_is_sent_once() {
+        let (lib, ids) = album("lr-keywords-once", &["a.CR3"]);
+        lib.sql("UPDATE images SET burst_pick=1 WHERE id=?", [ids[0]]);
+        patch(&lib, json!({"keyword_prefix": ""}));
+        let car = lib.detection(ids[0], "vehicle", 0.9);
+        lib.sql(
+            "UPDATE detections SET attributes=? WHERE id=?",
+            params![r#"{"make":"CONROD KEEPER"}"#, car],
+        );
+        lib.run("lightroom_export", json!({"jobId": lib.job}))
+            .unwrap();
+        let sent = package_keywords(&results_in(&lib)[0].1, "a.CR3");
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        assert_eq!(sent[0], "Conrod keeper");
+    }
+
+    #[test]
+    fn a_big_album_is_exported_with_its_keywords_in_one_pass() {
+        let lib = Lib::new("lr-keywords-big");
+        let car_attributes = r#"{"make":"BMW","model":"M3"}"#;
+        for index in 0..600 {
+            let image = lib.frame(&format!("{index:04}.CR3"), None);
+            lib.sql("UPDATE images SET rating=0.9 WHERE id=?", [image]);
+            let car = lib.detection(image, "vehicle", 0.9);
+            lib.sql(
+                "UPDATE detections SET number=?,attributes=? WHERE id=?",
+                params![format!("{}", index % 50), car_attributes, car],
+            );
+        }
+        let started = std::time::Instant::now();
+        lib.run("lightroom_export", json!({"jobId": lib.job}))
+            .unwrap();
+        assert!(started.elapsed().as_secs() < 20, "{:?}", started.elapsed());
+        let package = &results_in(&lib)[0].1;
+        assert_eq!(package["photos"].as_array().unwrap().len(), 600);
+        assert!(package_keywords(package, "0007.CR3").contains(&"BMW".to_string()));
+    }
+
+    /// An album that came from Lightroom got its results when its scan ended;
+    /// the write that follows must not make a second package, a second later.
+    #[test]
+    fn a_scan_end_writes_one_package_not_two() {
+        let (lib, _) = album("lr-one-package", &["a.CR3"]);
+        lock(&lib.d().settings).lightroom_bridge = true;
+        crate::lightroom_requests::set_origin(lib.d(), lib.job, "Pictures");
+        crate::lightroom_requests::scan_finished(lib.d(), lib.job, "done");
+        let first = results_in(&lib);
+        assert_eq!(first.len(), 1);
+        let order = Order {
+            automatic: true,
+            ..Order::default()
+        };
+        write(lib.d(), lib.job, order).unwrap();
+        lib.wait_idle();
+        assert_eq!(lib.task(AUTOMATIC)["state"], "done");
+        let after = results_in(&lib);
+        assert_eq!(
+            after.iter().map(|found| &found.0).collect::<Vec<_>>(),
+            first.iter().map(|found| &found.0).collect::<Vec<_>>(),
+            "the package of the scan's end is the only one, and untouched"
+        );
+
+        // An album that did not come from Lightroom gets its package from the write.
+        let (other, _) = album("lr-one-package-plain", &["a.CR3"]);
+        lock(&other.d().settings).lightroom_bridge = true;
+        write(other.d(), other.job, order).unwrap();
+        other.wait_idle();
+        assert_eq!(results_in(&other).len(), 1);
     }
 
     /// Review stays open while an album is written: a mark made meanwhile is the

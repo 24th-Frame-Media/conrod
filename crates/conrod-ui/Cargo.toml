@@ -54,6 +54,8 @@ conrod-io = { path = "../conrod-io" }
 conrod-vision = { path = "../conrod-vision" }
 conrod-view = { path = "../conrod-view" }
 anyhow = "1"
+# The computer's own clock, for the time of a rate limit's next try.
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 slint.workspace = true
@@ -97,6 +99,9 @@ winresource.workspace = true
 
 [dev-dependencies]
 i-slint-backend-testing.workspace = true
+# The measured-while-open test drives a real engine library.
+conrod-store = { path = "../conrod-store" }
+rusqlite = { version = "0.32", features = ["bundled", "functions"] }
 
 [lints]
 workspace = true

@@ -68,7 +68,7 @@ Scores and fractions for rare cases: **Sharp at**, **Blurred below**, **Detectio
 
 - **Use known vehicles**: fills blanks from cars you have met before.
 - **Known vehicles**: opens the table of plates and cars. Click a field to edit it. Tick rows to merge or remove them.
-- **Tidy make and model names**: the same car is written the same way everywhere.
+- **Tidy make and model names**: this switch has no effect yet.
 - **Entry list**: a CSV or JSON file with number, team, drivers, make, model and sponsors. Team and drivers are then filled in from the car number.
 - **Skip the vision model for listed numbers**: with an entry list, a confident number that names one entry fills car, team and drivers from the list without asking the vision model. Turn it off here.
 
@@ -95,7 +95,9 @@ Scores and fractions for rare cases: **Sharp at**, **Blurred below**, **Detectio
 
 - **Keep the Greycard library up to date**: when Conrod has written to an album's files, Greycard reads those folders again. Off unless you turn it on.
 
-**Other photo programs** (folded) holds **I use Lightroom Classic**, for a Lightroom on another computer. On a computer with Lightroom Classic, this tab also shows its plug-in card. See [Lightroom integration](Lightroom-integration.md).
+**Other photo programs** (folded) holds **I use Lightroom Classic**, for a Lightroom on another computer. On a computer with Lightroom Classic, this tab also shows the **Conrod in Lightroom** card, with **Install in Lightroom** and **Remove from Lightroom**. See [Lightroom integration](Lightroom-integration.md).
+
+**Presets** holds **Photo presets** and a **Presets…** button. It opens the Presets window, where you look through presets, bring your own in, take imported ones out, and apply one to an album's photos with Greycard, Lightroom or darktable. Greycard can also use Lightroom presets. Greycard converts them, so the look can differ from Lightroom. See [hand-over](../guide/hand-over.md#presets).
 
 ## Advanced
 
@@ -106,6 +108,8 @@ Scores and fractions for rare cases: **Sharp at**, **Blurred below**, **Detectio
 ## About Conrod
 
 The version, **Check for updates**, **What's new**, release notes, what the library holds and where it is stored, albums with their own settings, and **Set up Conrod again**, which asks what you shoot and tunes the defaults to it.
+
+**Get updates from** offers **Stable releases** and **Beta releases**. Beta versions come sooner and may have faults. Choose Stable releases if you want only finished versions. A Flatpak install does not show this choice. Flatpak updates it instead.
 
 ## Per-album settings
 

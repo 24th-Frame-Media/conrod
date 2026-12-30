@@ -113,6 +113,7 @@ pub mod identify_live;
 pub mod importing;
 pub mod library;
 pub mod lightroom;
+pub mod lightroom_requests;
 mod looks;
 pub mod memory;
 pub mod metadata;
@@ -123,6 +124,7 @@ pub mod pace;
 #[cfg(test)]
 mod pantest;
 pub mod passes;
+pub mod presets;
 pub mod progress;
 pub mod recull;
 pub mod region_training;
@@ -134,6 +136,7 @@ pub mod seed;
 pub mod selftest;
 pub mod setup;
 pub mod sizes;
+mod spelling;
 #[cfg(test)]
 mod sporttest;
 pub mod stage_control;

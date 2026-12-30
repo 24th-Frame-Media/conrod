@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Adapted from greycard crates/greycard-ui/src/cells.rs, grid.rs and
 // crates/greycard-slint/ui/panel/grid.slint @0f3e037
 //! The Conrod Slint spike: frameless chrome, a Cells-virtualized grid of

@@ -30,13 +30,33 @@ pub(crate) fn within(root: &Path, path: &Path) -> String {
 /// each with whether the library has it already; how many there are and how many
 /// of them are new; and the album the folder already is.
 pub fn folder_photos(d: &Desktop, a: &FolderArgs) -> Result<Value> {
-    let root = dunce::canonicalize(&a.root).map_err(|e| format!("Could not open folder: {e}"))?;
-    if !root.is_dir() {
+    let opened = crate::spelling::open_folder(Path::new(&a.root))
+        .map_err(|e| format!("Could not open folder: {e}"))?;
+    if !opened.is_dir() {
         return Err("Choose a photo folder".into());
     }
-    let discovered = crate::discover_files(&root, a.recursive);
-    let skipped = discovered.skipped;
-    let found = discovered.paths;
+    let folder = opened.settle(&lock(&d.reader))?;
+    let root = folder.root.clone();
+    // Only the named photos are looked at (a Lightroom collection or
+    // selection): their folders are read, never the whole listing under
+    // `root`, and the wall shows only them. Named photos that are gone are
+    // counted in `missingPhotos`, not hidden.
+    let (skipped, found, missing_photos) = if a.only.is_empty() {
+        let discovered = crate::discover_files(&root, a.recursive);
+        (discovered.skipped, discovered.paths, 0)
+    } else {
+        let mut there = Vec::new();
+        let mut gone = 0usize;
+        for name in &a.only {
+            let path = folder.as_listed(name);
+            if path.is_file() {
+                there.push(path);
+            } else {
+                gone += 1;
+            }
+        }
+        (Vec::new(), there, gone)
+    };
     if found.is_empty() && !skipped.is_empty() {
         return Err(format!(
             "No photos could be imported from that folder: {} photo{} skipped because {} path is not valid UTF-8 ({}); rename {} to a UTF-8 name and import again",
@@ -52,7 +72,7 @@ pub fn folder_photos(d: &Desktop, a: &FolderArgs) -> Result<Value> {
         ));
     }
     let db = lock(&d.reader);
-    let plan = plan_import(&db, &root, &found)?;
+    let plan = plan_import(&db, &folder, &found)?;
     let album: Option<String> = plan
         .album
         .map(|job| db.query_row("SELECT label FROM jobs WHERE id=?", [job], |r| r.get(0)))
@@ -82,6 +102,9 @@ pub fn folder_photos(d: &Desktop, a: &FolderArgs) -> Result<Value> {
         "album": album,
         "folders": folders,
     });
+    if missing_photos > 0 {
+        reply["missingPhotos"] = json!(missing_photos);
+    }
     if !skipped.is_empty() {
         reply["skippedNonUtf8"] = json!(skipped
             .iter()
