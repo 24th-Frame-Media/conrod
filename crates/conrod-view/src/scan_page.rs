@@ -348,6 +348,9 @@ fn writes_itself(album: Option<&Job>) -> bool {
 fn counted_words(id: &str, done: i64, total: i64) -> String {
     let words = if matches!(id, "identify:ocr" | "identify:vision") {
         "{done} of {total} subjects"
+    } else if id == "identify:decision" {
+        // Every photo is judged and then every burst: more than the photos.
+        "{done} of {total} checks"
     } else {
         "{done} of {total} photos"
     };
@@ -498,20 +501,6 @@ pub fn notice(
 ) -> Notice {
     let read = counted_words("read", state.done, state.photos.max(state.total));
     let some_read = state.done > 0;
-    let skipped = status.map_or(0, |status| status.identify_skipped);
-    let result = |line: String| {
-        if skipped == 0 {
-            return line;
-        }
-        let count = tn(
-            "1 subject skipped",
-            "{n} subjects skipped",
-            skipped as f64,
-            Some(&[("n", fmt_number(skipped as f64))]),
-            None,
-        );
-        format!("{line} · {count}")
-    };
     let review = |main: bool| act("review", "Open Review", main);
     match state.status {
         JobStatus::Queued => {
@@ -542,7 +531,7 @@ pub fn notice(
             let kept = t("What was found so far is kept.", None, None);
             Notice {
                 kind: "stopped",
-                line: result(format!("{} · {read}", t("Stopped", None, None))),
+                line: format!("{} · {read}", t("Stopped", None, None)),
                 title: t("This scan was stopped", None, None),
                 note: match next {
                     Some(stage) => format!(
@@ -570,7 +559,18 @@ pub fn notice(
                 Some(&[("n", fmt_number(state.photos as f64))]),
                 None,
             );
-            let line = result(format!("{} · {photos}", t("Scanned", None, None)));
+            let mut line = format!("{} · {photos}", t("Scanned", None, None));
+            let unread = status.map_or(0, |status| status.identify_skipped);
+            if unread > 0 {
+                let count = tn(
+                    "1 subject not read",
+                    "{n} subjects not read",
+                    unread as f64,
+                    Some(&[("n", fmt_number(unread as f64))]),
+                    None,
+                );
+                line = format!("{line} · {count}");
+            }
             if errors == 0 {
                 return Notice {
                     kind: "done",
@@ -607,7 +607,7 @@ pub fn notice(
         }
         JobStatus::Error => Notice {
             kind: "error",
-            line: result(format!("{} · {read}", t("The scan failed", None, None))),
+            line: format!("{} · {read}", t("The scan failed", None, None)),
             title: failure.map_or_else(
                 || t("The scan did not finish", None, None),
                 |failure| failure.title.clone(),
@@ -1295,7 +1295,7 @@ mod tests {
         ];
         let head = header(&progress, None);
         assert!(!head.held);
-        assert_eq!(head.line, "Spotting moments · 10 of 51 photos");
+        assert_eq!(head.line, "Spotting moments · 10 of 51 checks");
         progress.pipeline.workers[1].state = "done".into();
         let head = header(&progress, None);
         assert_eq!(head.line, "Reading numbers is paused");
@@ -1484,7 +1484,10 @@ mod tests {
     fn a_finished_scan_says_how_many_subjects_identify_left_out() {
         let status = serde_json::from_value(serde_json::json!({"identify_skipped":2})).unwrap();
         let said = notice(&album(JobStatus::Done, 60), None, Some(&status), None);
-        assert!(said.line.contains("2 subjects skipped"), "{}", said.line);
+        assert_eq!(said.line, "Scanned · 60 photos · 2 subjects not read");
+        // What a stopped run did not reach was not left out.
+        let said = notice(&album(JobStatus::Stopped, 35), None, Some(&status), None);
+        assert_eq!(said.line, "Stopped · 35 of 60 photos");
     }
 
     #[test]
