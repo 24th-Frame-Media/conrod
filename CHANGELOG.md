@@ -5,7 +5,7 @@ What changed in Conrod, release by release, in plain language. Generated from th
 
 Installers and checksums are on the [releases page](https://github.com/24th-Frame-Media/conrod/releases).
 
-## 2.0.0-beta.4 - 2026-12-30
+## 2.0.0-beta.4 - 2026-12-31
 
 RAW files from more camera brands, better at spotting motion blur, and a round of fixes for testers.
 
@@ -39,6 +39,7 @@ RAW files from more camera brands, better at spotting motion blur, and a round o
 
 - Culling still makes mistakes. It can reject a good photo, and a blurred one can still get 3 stars or more. Look through the rejects before deleting anything.
 - The new camera brands were tried on sample files from 51 cameras, not on a whole shoot, and no Nikon Z was among them. Many Sony, Panasonic and Fujifilm files hold only a small picture for Conrod to judge, so a sharp photo gets one or two stars fewer than from Canon. DNG files are not read.
+- If one photo in an album cannot be read, Conrod writes no stars or keywords after the scan, for the whole album. Open the menu beside the main button in Review and choose Export to write them. This is issue 81.
 - Still not in beta 4 are Lightroom edits both ways with Greycard and darktable, separate car fields in Lightroom (the names come as keywords), and the live helper.
 - Tablet and phone have not been tested yet.
 

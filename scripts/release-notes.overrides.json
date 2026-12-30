@@ -71,6 +71,10 @@
         },
         {
           "section": "Known limits",
+          "text": "If one photo in an album cannot be read, Conrod writes no stars or keywords after the scan, for the whole album. Open the menu beside the main button in Review and choose Export to write them. This is issue 81."
+        },
+        {
+          "section": "Known limits",
           "text": "Still not in beta 4 are Lightroom edits both ways with Greycard and darktable, separate car fields in Lightroom (the names come as keywords), and the live helper."
         },
         {
