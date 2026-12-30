@@ -71,7 +71,10 @@ fn is_bystander(detection: &ReviewDetection) -> bool {
 /// no bystander, automatic culls and manual rejects included. The engine
 /// filters the final rows; this is only for the label's count.
 pub fn is_unread(detection: &ReviewDetection) -> bool {
-    !is_read(detection) && !is_bystander(detection) && is_vehicle(detection)
+    detection.reviewed == 0
+        && !is_read(detection)
+        && !is_bystander(detection)
+        && is_vehicle(detection)
 }
 
 /// One the keepers scope could still read on `frame`, a keeper: rows the cull

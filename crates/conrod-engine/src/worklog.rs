@@ -57,6 +57,7 @@ pub struct Entry {
 #[derive(Debug, Default)]
 struct Run {
     job: i64,
+    identify_skipped: usize,
     kept: [VecDeque<Entry>; 4],
 }
 
@@ -92,6 +93,16 @@ impl WorkLog {
 
     fn run(&self, job: i64) -> Option<&Run> {
         self.runs.iter().find(|run| run.job == job)
+    }
+
+    pub fn set_identify_skipped(&mut self, job: i64, count: usize) {
+        if let Some(run) = self.runs.iter_mut().find(|run| run.job == job) {
+            run.identify_skipped = count;
+        }
+    }
+
+    pub fn identify_skipped(&self, job: i64) -> usize {
+        self.run(job).map_or(0, |run| run.identify_skipped)
     }
 
     pub fn note(&mut self, job: i64, kind: Kind, id: i64, note: Value) {

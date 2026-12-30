@@ -498,6 +498,20 @@ pub fn notice(
 ) -> Notice {
     let read = counted_words("read", state.done, state.photos.max(state.total));
     let some_read = state.done > 0;
+    let skipped = status.map_or(0, |status| status.identify_skipped);
+    let result = |line: String| {
+        if skipped == 0 {
+            return line;
+        }
+        let count = tn(
+            "1 subject skipped",
+            "{n} subjects skipped",
+            skipped as f64,
+            Some(&[("n", fmt_number(skipped as f64))]),
+            None,
+        );
+        format!("{line} · {count}")
+    };
     let review = |main: bool| act("review", "Open Review", main);
     match state.status {
         JobStatus::Queued => {
@@ -528,7 +542,7 @@ pub fn notice(
             let kept = t("What was found so far is kept.", None, None);
             Notice {
                 kind: "stopped",
-                line: format!("{} · {read}", t("Stopped", None, None)),
+                line: result(format!("{} · {read}", t("Stopped", None, None))),
                 title: t("This scan was stopped", None, None),
                 note: match next {
                     Some(stage) => format!(
@@ -556,7 +570,7 @@ pub fn notice(
                 Some(&[("n", fmt_number(state.photos as f64))]),
                 None,
             );
-            let line = format!("{} · {photos}", t("Scanned", None, None));
+            let line = result(format!("{} · {photos}", t("Scanned", None, None)));
             if errors == 0 {
                 return Notice {
                     kind: "done",
@@ -593,7 +607,7 @@ pub fn notice(
         }
         JobStatus::Error => Notice {
             kind: "error",
-            line: format!("{} · {read}", t("The scan failed", None, None)),
+            line: result(format!("{} · {read}", t("The scan failed", None, None))),
             title: failure.map_or_else(
                 || t("The scan did not finish", None, None),
                 |failure| failure.title.clone(),
@@ -1464,6 +1478,13 @@ mod tests {
         state.activity = Some(Activity::Operation("Re-scoring".into()));
         (state.done, state.total, state.percent) = (0, 0, None);
         assert_eq!(again_header(&state).line, "Working out the stars again");
+    }
+
+    #[test]
+    fn a_finished_scan_says_how_many_subjects_identify_left_out() {
+        let status = serde_json::from_value(serde_json::json!({"identify_skipped":2})).unwrap();
+        let said = notice(&album(JobStatus::Done, 60), None, Some(&status), None);
+        assert!(said.line.contains("2 subjects skipped"), "{}", said.line);
     }
 
     #[test]

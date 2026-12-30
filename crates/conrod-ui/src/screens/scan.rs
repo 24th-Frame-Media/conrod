@@ -254,6 +254,7 @@ impl Page {
         }
         if !self.up.replace(true) {
             self.wall.woken();
+            self.statuses.borrow_mut().known.clear();
         }
         self.pictures.drain();
         let live = crate::scan_live::get();
@@ -350,6 +351,8 @@ impl Page {
         album: Option<&Job>,
         states: &[JobState],
     ) {
+        // A second identify can finish with exactly the same photo counts.
+        self.statuses.borrow_mut().known.remove(&progress.job_id);
         if let Some((paused, at)) = self.asked.get() {
             if progress.paused == paused || at.elapsed() >= ASKED_FOR {
                 self.asked.set(None);

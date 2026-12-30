@@ -33,7 +33,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-// All identification and embedding entry points share this rule. A manual
+// Keepers and embedding share this rule. A manual
 // rating can rescue an automatic cull, but never a deliberate reject.
 pub(crate) const ML_ELIGIBLE: &str = "COALESCE(i.rejected,0)=0 AND COALESCE(d.rejected,0)=0 AND COALESCE(d.bystander,0)=0 AND (COALESCE(d.cull_reason,'')='' OR d.stars IS NOT NULL OR i.stars IS NOT NULL)";
 
@@ -54,7 +54,7 @@ pub(crate) fn ml_eligible(d: &Desktop, id: i64) -> Result<bool> {
 /// subject, culled or not, so a cull measured by an earlier scan cannot hide
 /// one. The base filters (`job_id`, `region_type`, `reviewed`, `copy_of`) are
 /// in the query itself.
-pub(crate) const KEEPERS_ELIGIBLE: &str = "COALESCE(d.bystander,0)=0 AND (COALESCE(i.picked,0)=1 \
+const KEEPER_PICK: &str = "(COALESCE(i.picked,0)=1 \
      OR (NOT EXISTS (SELECT 1 FROM images p WHERE p.job_id=i.job_id \
      AND p.burst_key=i.burst_key AND COALESCE(p.copy_of,0)=0 AND COALESCE(p.picked,0)=1) \
      AND (COALESCE(d.burst_pick,0)=1 OR COALESCE(i.burst_pick,0)=1)))";
@@ -66,7 +66,8 @@ pub(crate) fn identify_eligibility(scope: &str) -> &'static str {
     {
         EVERYTHING_ELIGIBLE
     } else {
-        KEEPERS_ELIGIBLE
+        static KEEPERS: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+        KEEPERS.get_or_init(|| format!("{ML_ELIGIBLE} AND {KEEPER_PICK}"))
     }
 }
 
@@ -86,8 +87,29 @@ pub(crate) fn pending_detections(region: &str, eligibility: &str, only_new: bool
         ""
     };
     format!(
-        "SELECT d.*,i.path,i.thumb_path,i.preview_path,i.burst_key FROM detections d JOIN images i ON i.id=d.image_id WHERE i.job_id=? AND COALESCE(d.region_type,'vehicle')='{region}' AND COALESCE(d.reviewed,0)=0 AND COALESCE(i.copy_of,0)=0 AND {eligibility}{fresh} ORDER BY i.id,d.id"
+        "SELECT d.*,i.path,i.thumb_path,i.preview_path,i.burst_key,i.rejected AS frame_rejected FROM detections d JOIN images i ON i.id=d.image_id WHERE i.job_id=? AND COALESCE(d.region_type,'vehicle')='{region}' AND COALESCE(d.reviewed,0)=0 AND COALESCE(i.copy_of,0)=0 AND {eligibility}{fresh} ORDER BY i.id,d.id"
     )
+}
+
+/// Everything includes existing rejects. A new mark on either the photo or
+/// the subject wins, even when the other was already rejected at selection.
+fn still_wanted(db: &rusqlite::Connection, row: &Value, everything: bool) -> Result<bool> {
+    let id = row["id"].as_i64().ok_or("Invalid detection")?;
+    let rule = if everything {
+        "COALESCE(d.bystander,0)=0 AND (COALESCE(d.rejected,0)=0 OR ?2) AND (COALESCE(i.rejected,0)=0 OR ?3)"
+    } else {
+        ML_ELIGIBLE
+    };
+    let mut stmt = db.prepare_cached(&format!("SELECT EXISTS(SELECT 1 FROM detections d JOIN images i ON i.id=d.image_id WHERE d.id=?1 AND COALESCE(d.reviewed,0)=0 AND {rule})")).map_err(err)?;
+    if everything {
+        stmt.query_row(
+            params![id, row["rejected"].as_i64(), row["frame_rejected"].as_i64()],
+            |r| r.get(0),
+        )
+    } else {
+        stmt.query_row([id], |r| r.get(0))
+    }
+    .map_err(err)
 }
 
 /// How many subjects the pending query's universe holds with `extra` added:
@@ -641,6 +663,8 @@ struct Run<'a> {
     /// A full re-read (`!only_new`): what OCR reads now replaces what an
     /// earlier run stored, so a wrong plate or number can be cleared.
     full: bool,
+    everything: bool,
+    saved: AtomicUsize,
     /// The Vision stage runs after OCR in this run and consumes OCR's pass.
     ocr_feeds_vision: bool,
     /// The album's OCR stage is on. Off, Vision never draws on a stored plate
@@ -925,25 +949,27 @@ impl Run<'_> {
         let mut wanted = Vec::new();
         for row in rows {
             let id = row["id"].as_i64().ok_or("Invalid detection")?;
-            if ml_eligible(self.d, id)? {
+            if still_wanted(&lock(&self.d.reader), row, self.everything)? {
                 wanted.push(row);
             } else {
                 // Nothing to read here; Vision must not wait for it.
                 self.ocr_gate.done(id);
             }
         }
-        let skipped = rows.len() - wanted.len();
-        if skipped > 0 {
-            self.stage_advance(IDENTIFY_OCR, skipped);
+        let advance = |count| {
+            self.stage_advance(IDENTIFY_OCR, count);
             if advance_task {
-                self.task_advance(skipped);
+                self.task_advance(count);
             }
-            let n = ocr_done.fetch_add(skipped, Ordering::Relaxed) + skipped;
+            let n = ocr_done.fetch_add(count, Ordering::Relaxed) + count;
             if track_live_phase {
                 if let Some(live) = self.live {
                     live.phase_progress(n);
                 }
             }
+        };
+        if wanted.len() < rows.len() {
+            advance(rows.len() - wanted.len());
         }
         // A resumed run picks every subject's first unfinished stage. OCR that
         // an earlier run already stored is handed straight to naming, so a
@@ -998,17 +1024,8 @@ impl Run<'_> {
                 id,
             };
             let image_id = row["image_id"].as_i64().unwrap_or_default();
-            if !ml_eligible(self.d, id)? {
-                self.stage_advance(IDENTIFY_OCR, 1);
-                if advance_task {
-                    self.task_advance(1);
-                }
-                let n = ocr_done.fetch_add(1, Ordering::Relaxed) + 1;
-                if track_live_phase {
-                    if let Some(live) = self.live {
-                        live.phase_progress(n);
-                    }
-                }
+            if !still_wanted(&lock(&self.d.reader), row, self.everything)? {
+                advance(1);
                 continue;
             }
             let item_start = Instant::now();
@@ -1038,16 +1055,7 @@ impl Run<'_> {
                 if let Some(live) = self.live {
                     live.finish_error(id, message);
                 }
-                self.stage_advance(IDENTIFY_OCR, 1);
-                if advance_task {
-                    self.task_advance(1);
-                }
-                let n = ocr_done.fetch_add(1, Ordering::Relaxed) + 1;
-                if track_live_phase {
-                    if let Some(live) = self.live {
-                        live.phase_progress(n);
-                    }
-                }
+                advance(1);
                 continue;
             }
             let crop = crate::cut(
@@ -1089,6 +1097,13 @@ impl Run<'_> {
             // parallel with (or after) Vision without clobbering Vision's fields.
             let merged = {
                 let db = lock(&self.d.db);
+                if !still_wanted(&db, row, self.everything)? {
+                    if let Some(live) = self.live {
+                        live.finish_error(id, "Subject skipped after a change in Review");
+                    }
+                    advance(1);
+                    continue;
+                }
                 let stored: Option<String> = db
                     .query_row(
                         "SELECT attributes FROM detections WHERE id=? AND COALESCE(reviewed,0)=0",
@@ -1143,6 +1158,9 @@ impl Run<'_> {
                 .map_err(err)?;
                 merged
             };
+            if !self.vision_on {
+                self.saved.fetch_add(1, Ordering::Relaxed);
+            }
             let ocr_failures = pass.failures.clone();
             // Only a stage that will consume the pass gets it: an entry nobody
             // removes would sit in the map for the rest of the run.
@@ -1158,16 +1176,7 @@ impl Run<'_> {
                 );
             }
             self.finished(crate::worklog::Kind::Number, id);
-            self.stage_advance(IDENTIFY_OCR, 1);
-            if advance_task {
-                self.task_advance(1);
-            }
-            let n = ocr_done.fetch_add(1, Ordering::Relaxed) + 1;
-            if track_live_phase {
-                if let Some(live) = self.live {
-                    live.phase_progress(n);
-                }
-            }
+            advance(1);
         }
         Ok(())
     }
@@ -1191,7 +1200,7 @@ impl Run<'_> {
         let s = vision_settings;
         let mut wanted = Vec::new();
         for row in rows {
-            if ml_eligible(self.d, row["id"].as_i64().ok_or("Invalid detection")?)? {
+            if still_wanted(&lock(&self.d.reader), row, self.everything)? {
                 wanted.push(row);
             }
         }
@@ -1219,11 +1228,6 @@ impl Run<'_> {
             }
             let id = row["id"].as_i64().ok_or("Invalid detection")?;
             let image_id = row["image_id"].as_i64().unwrap_or_default();
-            if !ml_eligible(self.d, id)? {
-                self.stage_advance(IDENTIFY_VISION, 1);
-                self.task_advance(1);
-                continue;
-            }
             // With OCR running beside this stage, the number is resolved only
             // once OCR has finished this subject, so the resolver always sees
             // OCR's evidence and the stored number never depends on timing.
@@ -1232,6 +1236,11 @@ impl Run<'_> {
             });
             if !ocr_settled {
                 return Ok(());
+            }
+            if !still_wanted(&lock(&self.d.reader), row, self.everything)? {
+                self.stage_advance(IDENTIFY_VISION, 1);
+                self.task_advance(1);
+                continue;
             }
             let pass = if self.ocr_enabled {
                 lock(passes).remove(&id).unwrap_or_else(|| {
@@ -1363,6 +1372,14 @@ impl Run<'_> {
             // the guard: a hand-set reading is never overwritten.
             {
                 let db = lock(&self.d.db);
+                if !still_wanted(&db, row, self.everything)? {
+                    if let Some(live) = self.live {
+                        live.finish_error(id, "Subject skipped after a change in Review");
+                    }
+                    self.stage_advance(IDENTIFY_VISION, 1);
+                    self.task_advance(1);
+                    continue;
+                }
                 db.execute(
                     "UPDATE detections SET attributes=?,plate=?,plate_state=?,plate_conf=?,number=?,number_source=?,number_conf=?,embedding=?,colour_hex=?,crop_path=?,read_at=unixepoch('now') WHERE id=? AND COALESCE(reviewed,0)=0",
                     params![
@@ -1381,6 +1398,7 @@ impl Run<'_> {
                 )
                 .map_err(err)?;
             }
+            self.saved.fetch_add(1, Ordering::Relaxed);
             if let Some(live) = self.live {
                 live.finish_item(
                     id,
@@ -2023,6 +2041,8 @@ pub(crate) fn identify_stage(
             control: &control,
             stop,
             full: !only_new,
+            everything: scope == conrod_core::settings::IDENTIFY_EVERYTHING,
+            saved: AtomicUsize::new(0),
             ocr_enabled: settings.identify_ocr,
             ocr_feeds_vision,
             vision_on,
@@ -2550,6 +2570,12 @@ pub(crate) fn identify_stage(
             }
             res
         };
+        if ocr_on || vision_on {
+            let skipped = pending
+                .len()
+                .saturating_sub(run.saved.load(Ordering::Relaxed));
+            lock(&d.worklog).set_identify_skipped(job, skipped);
+        }
         if let Err(e) = stage_run {
             live.set_resume_stage(None);
             end.finish("error");
@@ -3677,6 +3703,92 @@ mod tests {
             )
             .unwrap();
         read_at.is_none() && attributes.is_none()
+    }
+
+    #[test]
+    fn everything_reads_culls_and_prior_rejects_but_never_bystanders() {
+        let lib = Lib::new("identify-rejects");
+        let service = RateLimited::start();
+        service.limited.store(false, Ordering::SeqCst);
+        let car = one_car_for_vision(&lib, &service);
+        let frame: i64 = lib.one("SELECT image_id FROM detections WHERE id=?", [car]);
+        let rejected = lib.detection(frame, "vehicle", 0.9);
+        let bystander = lib.detection(frame, "vehicle", 0.9);
+        lib.sql("UPDATE detections SET cull_reason='blur' WHERE id=?", [car]);
+        lib.sql(
+            "UPDATE detections SET rejected=1,x1=8,y1=8,x2=56,y2=56 WHERE id=?",
+            [rejected],
+        );
+        lib.sql("UPDATE detections SET bystander=1 WHERE id=?", [bystander]);
+        lib.sql("UPDATE images SET burst_pick=1 WHERE id=?", [frame]);
+        assert!(pending(&lib.db(), lib.job, "keepers").is_empty());
+        assert_eq!(pending(&lib.db(), lib.job, "everything"), [car, rejected]);
+        lib.run("stage_skip", json!({"jobId": lib.job, "stage": "group"}))
+            .unwrap();
+        lib.run(
+            "identify",
+            json!({"jobId": lib.job,"scope":"everything","onlyNew":true}),
+        )
+        .unwrap();
+        lib.wait_idle();
+        assert_eq!(service.asked.load(Ordering::SeqCst), 2);
+        assert!(unread(&lib, bystander));
+        assert_eq!(
+            lib.one::<i64>(
+                "SELECT count(*) FROM detections WHERE image_id=? AND read_at IS NOT NULL",
+                [frame]
+            ),
+            2
+        );
+    }
+
+    #[test]
+    fn everything_honours_a_new_reject_on_either_the_photo_or_the_car() {
+        let lib = Lib::new("identify-live-reject");
+        let frame = lib.frame("car.jpg", None);
+        let car = lib.detection(frame, "vehicle", 0.9);
+        let select = || {
+            rows(
+                &lib.db(),
+                &pending_detections("vehicle", EVERYTHING_ELIGIBLE, true),
+                [lib.job],
+            )
+            .unwrap()
+            .remove(0)
+        };
+        let wanted = |row: &Value| still_wanted(&lib.db(), row, true).unwrap();
+        let initial = select();
+        lib.sql("UPDATE images SET rejected=1 WHERE id=?", [frame]);
+        assert!(!wanted(&initial));
+        let prior_frame = select();
+        assert!(wanted(&prior_frame));
+        lib.sql("UPDATE detections SET rejected=1 WHERE id=?", [car]);
+        assert!(!wanted(&prior_frame));
+        assert!(wanted(&select()));
+        lib.sql("UPDATE images SET rejected=0 WHERE id=?", [frame]);
+        let prior_car = select();
+        assert!(wanted(&prior_car));
+        lib.sql("UPDATE images SET rejected=1 WHERE id=?", [frame]);
+        assert!(!wanted(&prior_car));
+    }
+
+    #[test]
+    fn skipping_naming_reports_the_unread_car_on_the_scan_page() {
+        let lib = Lib::new("identify-new-reject");
+        let service = RateLimited::start();
+        let car = one_car_for_vision(&lib, &service);
+        lib.run("stage_skip", json!({"jobId": lib.job, "stage": "group"}))
+            .unwrap();
+        lib.run("identify", json!({"jobId": lib.job})).unwrap();
+        lib.until_waiting();
+        lib.run(
+            "stage_skip",
+            json!({"jobId": lib.job, "stage": IDENTIFY_VISION}),
+        )
+        .unwrap();
+        lib.wait_idle();
+        assert!(unread(&lib, car));
+        assert_eq!(lib.d().scan_status(lib.job).unwrap()["identify_skipped"], 1);
     }
 
     #[test]

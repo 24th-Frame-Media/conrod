@@ -49,7 +49,7 @@ In the 2.0 beta, when a confident number names one entry, that entry fills car, 
 ## Scopes
 
 - **Keepers (suggested)**, the default: the keeper you picked by hand, or the suggested keeper of each burst.
-- **Everything**: every subject, including photos you have not kept. For now it leaves out cars that Conrod's own cull rejected ([#75](https://github.com/24th-Frame-Media/conrod/issues/75)). Give such a photo stars by hand and identify again to have it read.
+- **Everything**: includes cars the cull rejected and rejects you marked before the run. It skips bystanders and subjects you already reviewed. If you reject a car or photo while Conrod is reading it, Conrod skips it.
 
 Use Everything when you want keywords on frames you did not keep.
 

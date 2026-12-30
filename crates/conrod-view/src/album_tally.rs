@@ -471,6 +471,23 @@ mod tests {
     }
 
     #[test]
+    fn a_reviewed_subject_without_a_stamp_is_not_offered_by_either_menu_item() {
+        let frames = [frame(1)];
+        let facts = facts_of(
+            &frames,
+            &[(
+                1,
+                vec![ReviewDetection {
+                    reviewed: 1,
+                    ..det()
+                }],
+            )],
+        );
+        assert_eq!(everything_count(&frames, Some(&facts)), 0);
+        assert_eq!(keeper_count(&frames, Some(&facts), &[1].into()), 0);
+    }
+
+    #[test]
     fn everything_counts_every_unread_vehicle_subject_culls_and_rejects_included() {
         let frames = vec![
             frame(1),
