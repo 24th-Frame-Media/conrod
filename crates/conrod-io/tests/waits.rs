@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{mpsc, Arc, Barrier, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const KEY: &str = "sk-test-secret-key-1234";
@@ -23,8 +23,7 @@ const OLLAMA_OK: &str = r#"{"response":"{\"ok\":true}"}"#;
 type Reply = (u16, Vec<(&'static str, &'static str)>, &'static str);
 
 /// A loopback server that answers each request from `answer` (given how many
-/// requests came before it) after holding it for `hold`, and counts how many
-/// were in flight at once.
+/// requests came before it), and counts how many were in flight at once.
 struct Fake {
     base: String,
     seen: Arc<AtomicUsize>,
@@ -33,7 +32,7 @@ struct Fake {
 }
 
 impl Fake {
-    fn start(hold: Duration, answer: impl Fn(usize) -> Reply + Send + Sync + 'static) -> Fake {
+    fn start(answer: impl Fn(usize) -> Reply + Send + Sync + 'static) -> Fake {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
@@ -65,7 +64,6 @@ impl Fake {
                     let inside = running.fetch_add(1, Ordering::SeqCst) + 1;
                     highest.fetch_max(inside, Ordering::SeqCst);
                     let (status, headers, body) = answer(number);
-                    std::thread::sleep(hold);
                     running.fetch_sub(1, Ordering::SeqCst);
                     let mut head = format!(
                         "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n",
@@ -247,7 +245,7 @@ fn ask_in_background(
 
 #[test]
 fn stop_ends_a_one_hour_wait_for_a_rate_limit_within_seconds() {
-    let server = Fake::start(Duration::ZERO, |_| limited());
+    let server = Fake::start(|_| limited());
     let (client, stop, notes) = run_client(Arc::new(RealClock::default()));
     let result = ask_in_background(&client, &opencode(&server.base));
     until("the wait is announced", || {
@@ -284,7 +282,7 @@ fn a_stop_that_lands_just_before_the_wait_begins_is_not_missed() {
     let (client, stop, _notes) = run_client(Arc::new(RealClock::default()));
     // The answer is on its way back when Stop is pressed: the run's stop flag
     // is set before the worker ever starts to wait.
-    let server = Fake::start(Duration::ZERO, move |_| {
+    let server = Fake::start(move |_| {
         stop.store(true, Ordering::Relaxed);
         limited()
     });
@@ -298,7 +296,13 @@ fn a_stop_that_lands_just_before_the_wait_begins_is_not_missed() {
 
 #[test]
 fn several_workers_refused_together_give_one_line() {
-    let server = Fake::start(Duration::ZERO, |_| limited());
+    // Refused only once all four have asked: a worker that comes after the
+    // first refusal waits without asking.
+    let all = Barrier::new(4);
+    let server = Fake::start(move |_| {
+        all.wait();
+        limited()
+    });
     let (client, stop, notes) = run_client(Arc::new(Frozen));
     let workers: Vec<_> = (0..4)
         .map(|_| ask_in_background(&client, &opencode(&server.base)))
@@ -326,7 +330,7 @@ fn several_workers_refused_together_give_one_line() {
 
 #[test]
 fn the_wait_goes_when_work_carries_on() {
-    let server = Fake::start(Duration::ZERO, |n| {
+    let server = Fake::start(|n| {
         if n == 0 {
             (429, vec![("Retry-After", "120")], "{}")
         } else {
@@ -344,7 +348,7 @@ fn the_wait_goes_when_work_carries_on() {
 
 #[test]
 fn a_short_back_off_is_not_worth_a_line() {
-    let server = Fake::start(Duration::ZERO, |n| {
+    let server = Fake::start(|n| {
         if n == 0 {
             (429, vec![("Retry-After", "3")], "{}")
         } else {
@@ -358,8 +362,8 @@ fn a_short_back_off_is_not_worth_a_line() {
 
 #[test]
 fn a_limit_on_one_service_does_not_hold_back_another() {
-    let limited_server = Fake::start(Duration::ZERO, |_| limited());
-    let free_server = Fake::start(Duration::ZERO, |_| (200, vec![], OPENAI_OK));
+    let limited_server = Fake::start(|_| limited());
+    let free_server = Fake::start(|_| (200, vec![], OPENAI_OK));
     let (client, stop, notes) = run_client(Arc::new(Frozen));
     let held = ask_in_background(&client, &opencode(&limited_server.base));
     until("the first service limits the run", || {
@@ -380,6 +384,15 @@ fn a_limit_on_one_service_does_not_hold_back_another() {
     ));
 }
 
+/// Answers only when as many requests as `all` counts are inside at once.
+fn once_together(all: &Arc<Barrier>) -> impl Fn(usize) -> Reply + Send + Sync + 'static {
+    let all = all.clone();
+    move |_| {
+        all.wait();
+        (200, vec![], OLLAMA_OK)
+    }
+}
+
 /// `workers` asks at once through one client; every one must be inside the
 /// server at the same time.
 fn together(client: &Arc<VlmClient>, settings: &Settings, workers: usize) {
@@ -394,7 +407,7 @@ fn together(client: &Arc<VlmClient>, settings: &Settings, workers: usize) {
 
 #[test]
 fn workers_on_one_ollama_host_run_at_the_same_time() {
-    let server = Fake::start(Duration::from_millis(500), |_| (200, vec![], OLLAMA_OK));
+    let server = Fake::start(once_together(&Arc::new(Barrier::new(4))));
     let (client, _stop, _notes) = run_client(Arc::new(RealClock::default()));
     together(&client, &ollama(&server.base), 4);
     assert_eq!(server.peak(), 4);
@@ -402,7 +415,7 @@ fn workers_on_one_ollama_host_run_at_the_same_time() {
 
 #[test]
 fn workers_on_one_least_busy_service_run_at_the_same_time() {
-    let server = Fake::start(Duration::from_millis(500), |_| (200, vec![], OLLAMA_OK));
+    let server = Fake::start(once_together(&Arc::new(Barrier::new(4))));
     let settings = Settings {
         vlm_strategy: "least_busy".into(),
         vlm_services: vec![service("only", &server.base)],
@@ -416,8 +429,9 @@ fn workers_on_one_least_busy_service_run_at_the_same_time() {
 
 #[test]
 fn least_busy_spreads_workers_over_the_services_without_waiting() {
-    let first = Fake::start(Duration::from_millis(500), |_| (200, vec![], OLLAMA_OK));
-    let second = Fake::start(Duration::from_millis(500), |_| (200, vec![], OLLAMA_OK));
+    let all = Arc::new(Barrier::new(4));
+    let first = Fake::start(once_together(&all));
+    let second = Fake::start(once_together(&all));
     let settings = Settings {
         vlm_strategy: "least_busy".into(),
         vlm_services: vec![service("a", &first.base), service("b", &second.base)],
@@ -431,9 +445,7 @@ fn least_busy_spreads_workers_over_the_services_without_waiting() {
 
 #[test]
 fn the_refused_count_is_the_runs_not_each_workers() {
-    let server = Fake::start(Duration::ZERO, |_| {
-        (401, vec![], r#"{"error":{"message":"bad key"}}"#)
-    });
+    let server = Fake::start(|_| (401, vec![], r#"{"error":{"message":"bad key"}}"#));
     let (client, _stop, _notes) = run_client(Arc::new(RealClock::default()));
     let settings = opencode(&server.base);
     let crop = Rgb {
