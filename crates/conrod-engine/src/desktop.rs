@@ -2155,6 +2155,7 @@ impl Desktop {
             "errors": errors,
             "error_samples": error_samples,
             "resume_stage": resume_tail(&map).word(),
+            "identify_skipped": lock(&self.worklog).identify_skipped(job),
             "stage_controls": controls,
         }))
     }
