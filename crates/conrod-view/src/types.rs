@@ -256,6 +256,7 @@ pub struct ModelInfo {
     pub ready: bool,
     pub detail: Option<String>,
     pub optional: Option<bool>,
+    pub experimental: Option<bool>,
     pub downloaded: Option<bool>,
     pub available: Option<bool>,
     pub assets: Vec<String>,

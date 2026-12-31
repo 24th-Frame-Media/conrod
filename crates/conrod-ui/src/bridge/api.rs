@@ -101,6 +101,19 @@ impl Api {
         ("mark", Self::with(json!({ "imageId": image_id }), values))
     }
 
+    pub fn set_dealer_tag(
+        &self,
+        image_id: i64,
+        tag: Option<&str>,
+        side: Option<Option<&str>>,
+    ) -> anyhow::Result<Value> {
+        let mut args = json!({ "imageId": image_id, "tag": tag });
+        if let Some(side) = side {
+            args["side"] = json!(side);
+        }
+        self.call("set_dealer_tag", args)
+    }
+
     pub fn edit_detection(&self, detection_id: i64, updates: Value) -> anyhow::Result<Value> {
         self.call(
             "edit_detection",

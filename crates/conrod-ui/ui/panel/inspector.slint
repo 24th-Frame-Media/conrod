@@ -58,6 +58,14 @@ export struct InspectorBurstFrame {
     image: image,
 }
 
+/// One clickable top-3 dealership angle suggestion chip.
+export struct DealerTagChip {
+    tag: string,
+    label: string,
+    prob: string,
+    selected: bool,
+}
+
 /// What the inspector draws; Rust fills it (`src/screens/inspector.rs`).
 export global InspectorState {
     in-out property <bool> has-frame: false;
@@ -105,6 +113,16 @@ export global InspectorState {
     /// The classifier line above Details, or "" when no classifier answer
     /// was kept for this frame.
     in-out property <string> classifier-line: "";
+    // Experimental Dealership Shot Tagger assist-prefill controls.
+    in-out property <bool> dealer-tag-shown: false;
+    in-out property <string> dealer-tag-title: "";
+    in-out property <string> dealer-tag-state: "";
+    in-out property <string> dealer-tag-tone: "ok";
+    in-out property <string> dealer-tag-prob: "";
+    in-out property <bool> dealer-plate-visible: false;
+    in-out property <[DealerTagChip]> dealer-top3;
+    in-out property <string> dealer-checklist-summary: "";
+    in-out property <string> dealer-checklist-missing: "";
     in-out property <[InspectorRow]> detail-rows;
     /// Lightroom rating-driven colour label id ("blue", "green", "yellow",
     /// "red", "purple", or "") and its display name.
@@ -140,6 +158,7 @@ export global InspectorState {
     callback burst-keep-clicked();
     callback burst-cull-clicked();
     callback burst-frame-picked(int);
+    callback dealer-tag-picked(string);
 }
 
 /// One of the two decide buttons: an icon, its word and its keycap. The on
@@ -620,6 +639,71 @@ export component InspectorPanel inherits Rectangle {
                         }
                         TipArea {
                             words: @tr("Read by the local make and model classifier. It fills a blank model and never overwrites a plate or badge reading.");
+                        }
+                    }
+
+                    if InspectorState.dealer-tag-shown || InspectorState.dealer-checklist-summary != "": VerticalLayout {
+                        spacing: Theme.space-2;
+                        HorizontalLayout {
+                            SectionHead {
+                                text: @tr("Shot angle");
+                                vertical-alignment: center;
+                            }
+                            Rectangle { horizontal-stretch: 1; background: transparent; }
+                            if InspectorState.dealer-tag-shown && InspectorState.dealer-tag-state != "": Pill {
+                                text: InspectorState.dealer-tag-state;
+                                kind: InspectorState.dealer-tag-tone == "good" ? PillKind.keep
+                                    : InspectorState.dealer-tag-tone == "warn" ? PillKind.soft
+                                    : PillKind.neutral;
+                            }
+                        }
+                        if InspectorState.dealer-tag-shown: VerticalLayout {
+                            spacing: Theme.space-2;
+                            HorizontalLayout {
+                                spacing: Theme.space-2;
+                                cross-axis-alignment: center;
+                                Text {
+                                    text: InspectorState.dealer-tag-title;
+                                    color: Theme.text;
+                                    font-size: Theme.font-sm;
+                                    font-weight: Theme.weight-medium;
+                                    overflow: elide;
+                                }
+                                if InspectorState.dealer-tag-prob != "": Text {
+                                    text: InspectorState.dealer-tag-prob;
+                                    color: Theme.text-muted;
+                                    font-size: Theme.font-xs;
+                                    vertical-alignment: center;
+                                }
+                                Rectangle { horizontal-stretch: 1; background: transparent; }
+                                if InspectorState.dealer-plate-visible: Pill {
+                                    text: @tr("Plate visible");
+                                    kind: PillKind.soft;
+                                }
+                            }
+                            if InspectorState.dealer-top3.length > 0: FlexboxLayout {
+                                spacing: Theme.space-1;
+                                for chip in InspectorState.dealer-top3: Button {
+                                    text: chip.label + " " + chip.prob;
+                                    kind: chip.selected ? ButtonKind.primary : ButtonKind.secondary;
+                                    clicked => { InspectorState.dealer-tag-picked(chip.tag); }
+                                }
+                            }
+                        }
+                        if InspectorState.dealer-checklist-summary != "": VerticalLayout {
+                            spacing: 2px;
+                            Text {
+                                text: InspectorState.dealer-checklist-summary;
+                                color: Theme.text-secondary;
+                                font-size: Theme.font-xs;
+                                wrap: word-wrap;
+                            }
+                            if InspectorState.dealer-checklist-missing != "": Text {
+                                text: InspectorState.dealer-checklist-missing;
+                                color: Theme.text-muted;
+                                font-size: Theme.font-xs;
+                                wrap: word-wrap;
+                            }
                         }
                     }
 

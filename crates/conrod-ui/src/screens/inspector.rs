@@ -59,7 +59,8 @@ use crate::images::Pending;
 use crate::models::kept;
 use crate::screens::detections_ctl;
 use crate::{
-    App, DetectionsState, InspectorBurstFrame, InspectorRow, InspectorState, InspectorTag, Shell,
+    App, DealerTagChip, DetectionsState, InspectorBurstFrame, InspectorRow, InspectorState,
+    InspectorTag, Shell,
 };
 
 /// How often the controller looks for landed burst thumbnails.
@@ -604,6 +605,117 @@ impl InspectorCtl {
             crate::toast(&app, &words, true);
         }
         self.rebuild();
+    }
+
+    /// Confirm or override the selected frame's experimental dealership shot tag.
+    fn pick_dealer_tag(&self, tag_id: &str) {
+        let id = self.state().selected;
+        if id <= 0 {
+            return;
+        }
+        let chosen = tag_id.trim();
+        if !conrod_core::dealer::is_valid_tag(chosen) {
+            return;
+        }
+        let mut updated_side: Option<Option<String>> = None;
+        let prior_raw: Option<String>;
+        {
+            let mut state = self.state.borrow_mut();
+            state.stamp = None;
+            let Some(frame) = state.review.frames.iter_mut().find(|f| f.id == id) else {
+                return;
+            };
+            prior_raw = frame.dealer_tag.clone();
+            let mut tag = conrod_core::dealer::DealerTag::from_json(frame.dealer_tag.as_deref())
+                .unwrap_or(conrod_core::dealer::DealerTag {
+                    tag: chosen.to_string(),
+                    prob: 1.0,
+                    side: None,
+                    side_prob: None,
+                    flags: conrod_core::dealer::DealerTagFlags::default(),
+                    top3: vec![conrod_core::dealer::DealerTagCandidate {
+                        tag: chosen.to_string(),
+                        prob: 1.0,
+                    }],
+                    confirmed: true,
+                });
+            let next_prob = if tag.tag == chosen {
+                tag.prob
+            } else {
+                tag.top3
+                    .iter()
+                    .find(|c| c.tag == chosen)
+                    .map(|c| c.prob)
+                    .unwrap_or(1.0)
+            };
+            tag.tag = chosen.to_string();
+            tag.prob = next_prob;
+            if !conrod_core::dealer::is_side_required(chosen) {
+                tag.side = None;
+                tag.side_prob = None;
+                updated_side = Some(None);
+            }
+            tag.confirmed = true;
+            frame.dealer_tag = serde_json::to_string(&tag).ok();
+            let drive_side =
+                album_setting(Some(&state.job), "dealer_drive_side", Some(&state.settings))
+                    .and_then(|v| v.as_str().map(str::to_string))
+                    .unwrap_or_else(|| "rhd".into());
+            let all_tags: Vec<conrod_core::dealer::DealerTag> = state
+                .review
+                .frames
+                .iter()
+                .filter_map(|f| conrod_core::dealer::DealerTag::from_json(f.dealer_tag.as_deref()))
+                .collect();
+            if state.review.dealer_checklist.is_some()
+                || (state.job.scan_profile.as_deref() == Some("auto-dealer")
+                    || ShootPreset::parse(&album_preset(&state.job, &state.settings))
+                        == ShootPreset::AutoDealer)
+                    && !all_tags.is_empty()
+            {
+                state.review.dealer_checklist =
+                    Some(conrod_core::dealer::checklist(all_tags.iter(), &drive_side));
+            }
+        }
+        self.edit_seq.set(self.edit_seq.get().wrapping_add(1));
+        self.rebuild();
+        let chosen_owned = chosen.to_string();
+        if let (Some(exec), Some(app)) = (&self.exec, self.app.upgrade()) {
+            let instance = self.instance;
+            let sent = exec.run_or(
+                &app,
+                move |engine| {
+                    let api = Api::new(engine);
+                    let side_ref = updated_side.as_ref().map(|o| o.as_deref());
+                    api.set_dealer_tag(id, Some(&chosen_owned), side_ref)
+                        .map_err(|e| e.to_string())
+                },
+                move |_app, res: std::result::Result<Value, String>| {
+                    if let Err(err) = res {
+                        if let Some(ctl) = live_instance(instance) {
+                            {
+                                let mut state = ctl.state.borrow_mut();
+                                if let Some(frame) =
+                                    state.review.frames.iter_mut().find(|f| f.id == id)
+                                {
+                                    frame.dealer_tag = prior_raw.clone();
+                                }
+                            }
+                            if let Some(app) = ctl.app.upgrade() {
+                                crate::toast(&app, &err, true);
+                            }
+                            ctl.rebuild();
+                        }
+                    } else if let Some(ctl) = live_instance(instance) {
+                        ctl.refresh_payload_soon();
+                    }
+                },
+                move |_app| {},
+            );
+            if !sent {
+                self.rebuild();
+            }
+        }
     }
 
     /// Hand a decision on the frame on show to Review, which has the walls and
@@ -1286,8 +1398,79 @@ impl InspectorCtl {
         ui.set_moment_tags(kept(ui.get_moment_tags(), moment_tags));
         ui.set_lift_note(lift.into());
 
-        // Photo: classifier line, details, taste, path, error.
+        // Photo: classifier line, dealership shot angle, details, taste, path, error.
         ui.set_classifier_line(classifier_line(facts).unwrap_or_default().into());
+        let drive_side =
+            album_setting(Some(&state.job), "dealer_drive_side", Some(&state.settings))
+                .and_then(|v| {
+                    v.as_str()
+                        .map(conrod_core::settings::dealer_drive_side_word)
+                })
+                .unwrap_or(conrod_core::settings::DEALER_DRIVE_RHD);
+        if let Some(tag) = conrod_core::dealer::DealerTag::from_json(frame.dealer_tag.as_deref()) {
+            let tone =
+                if tag.confirmed || tag.raw_band() == conrod_core::dealer::ConfidenceBand::High {
+                    "good"
+                } else if tag.raw_band() == conrod_core::dealer::ConfidenceBand::Medium {
+                    "ok"
+                } else {
+                    "warn"
+                };
+            let chips: Vec<DealerTagChip> = tag
+                .top3
+                .iter()
+                .map(|c| DealerTagChip {
+                    tag: c.tag.clone().into(),
+                    label: conrod_core::dealer::tag_label(&c.tag).into(),
+                    prob: format!("{:.0}%", (c.prob * 100.0).round()).into(),
+                    selected: c.tag == tag.tag,
+                })
+                .collect();
+            ui.set_dealer_tag_shown(true);
+            ui.set_dealer_tag_title(tag.display_title(drive_side).into());
+            ui.set_dealer_tag_state(tag.state_label().into());
+            ui.set_dealer_tag_tone(tone.into());
+            ui.set_dealer_tag_prob(format!("{:.0}%", (tag.prob * 100.0).round()).into());
+            ui.set_dealer_plate_visible(tag.flags.plate_visible);
+            ui.set_dealer_top3(kept(ui.get_dealer_top3(), chips));
+        } else {
+            ui.set_dealer_tag_shown(false);
+            ui.set_dealer_tag_title("".into());
+            ui.set_dealer_tag_state("".into());
+            ui.set_dealer_tag_prob("".into());
+            ui.set_dealer_plate_visible(false);
+            ui.set_dealer_top3(kept(ui.get_dealer_top3(), Vec::new()));
+        }
+        if let Some(checklist) = &state.review.dealer_checklist {
+            ui.set_dealer_checklist_summary(
+                format!(
+                    "Checklist: {} / {} angles covered",
+                    checklist.done, checklist.total
+                )
+                .into(),
+            );
+            let missing: Vec<&str> = checklist
+                .items
+                .iter()
+                .filter(|item| !item.covered)
+                .map(|item| item.label.as_str())
+                .collect();
+            let missing_line = if missing.is_empty() {
+                "All checklist angles covered.".to_string()
+            } else {
+                let shown: Vec<&str> = missing.iter().copied().take(5).collect();
+                let extra = missing.len().saturating_sub(shown.len());
+                if extra > 0 {
+                    format!("Missing: {} (+{extra} more)", shown.join(", "))
+                } else {
+                    format!("Missing: {}", shown.join(", "))
+                }
+            };
+            ui.set_dealer_checklist_missing(missing_line.into());
+        } else {
+            ui.set_dealer_checklist_summary("".into());
+            ui.set_dealer_checklist_missing("".into());
+        }
         let rows: Vec<InspectorRow> = detail_rows(Some(&frame), &state.review.frames)
             .into_iter()
             .map(|row| InspectorRow {
@@ -1689,6 +1872,10 @@ fn wire(ctl: &Rc<InspectorCtl>) {
             }
         });
     }
+    {
+        let ctl = ctl.clone();
+        ui.on_dealer_tag_picked(move |tag| ctl.pick_dealer_tag(&tag));
+    }
     let weak = Rc::downgrade(ctl);
     ctl.timer.start(slint::TimerMode::Repeated, TICK, move || {
         if let Some(ctl) = weak.upgrade() {
@@ -2004,6 +2191,7 @@ mod tests {
             ],
             taste_head: false,
             newest_after_id: 0,
+            dealer_checklist: None,
         }
     }
 
@@ -2212,6 +2400,75 @@ mod tests {
         assert_eq!(rows.row_data(1).unwrap().value.as_str(), "0.500");
         assert_eq!(rows.row_data(2).unwrap().value.as_str(), "5 photos");
         assert_eq!(ui.get_classifier_line().as_str(), "");
+    }
+
+    #[test]
+    fn dealer_tag_chips_and_checklist_render_and_confirm() {
+        testing::backend();
+        let app = testing::window();
+        let tag = json!({
+            "tag": "ext_front34",
+            "prob": 0.68,
+            "side": "R",
+            "side_prob": 0.92,
+            "flags": {"plate_visible": true, "reflection": false, "people": false},
+            "top3": [
+                {"tag": "ext_front34", "prob": 0.68},
+                {"tag": "ext_front", "prob": 0.22},
+                {"tag": "ext_side", "prob": 0.06}
+            ],
+            "confirmed": false
+        });
+        let frame = Frame {
+            id: 7,
+            path: "/shoot/01.jpg".into(),
+            status: "done".into(),
+            dealer_tag: Some(tag.to_string()),
+            ..Frame::default()
+        };
+        let parsed =
+            conrod_core::dealer::DealerTag::from_json(frame.dealer_tag.as_deref()).unwrap();
+        let review = Review {
+            frames: vec![frame],
+            detections: Vec::new(),
+            taste_head: false,
+            newest_after_id: 0,
+            dealer_checklist: Some(conrod_core::dealer::checklist(
+                std::iter::once(&parsed),
+                "rhd",
+            )),
+        };
+        let mut job = done_row(42);
+        job.scan_profile = Some("auto-dealer".into());
+        let ctl = install_over_parts(
+            &app,
+            job,
+            json!({"dealer_drive_side": "rhd"}),
+            review,
+            None,
+            None,
+            None,
+            true,
+        );
+        let ui = app.global::<InspectorState>();
+        assert!(ui.get_dealer_tag_shown());
+        assert_eq!(ui.get_dealer_tag_title().as_str(), "Front 3/4 · Driver");
+        assert_eq!(ui.get_dealer_tag_state().as_str(), "Suggested");
+        assert!(ui.get_dealer_plate_visible());
+        assert_eq!(ui.get_dealer_top3().row_count(), 3);
+        assert!(ui
+            .get_dealer_checklist_summary()
+            .as_str()
+            .starts_with("Checklist: 0 / "));
+
+        // Confirm via quick-pick chip updates state + checklist.
+        ui.invoke_dealer_tag_picked("ext_front34".into());
+        assert_eq!(ui.get_dealer_tag_state().as_str(), "Confirmed");
+        assert!(ui
+            .get_dealer_checklist_summary()
+            .as_str()
+            .starts_with("Checklist: 1 / "));
+        drop(ctl);
     }
 
     #[test]
@@ -2744,6 +3001,7 @@ mod tests {
             detections: vec![det(503, 9, "car", Some("23"))],
             taste_head: false,
             newest_after_id: 0,
+            dealer_checklist: None,
         }
     }
 
@@ -3338,6 +3596,7 @@ mod tests {
             detections: vec![det(503, 9, "car", Some("23"))],
             taste_head: false,
             newest_after_id: 0,
+            dealer_checklist: None,
         };
         app.global::<Shell>().invoke_review_entered();
         assert!(ui.get_has_frame());

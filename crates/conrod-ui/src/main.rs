@@ -3451,6 +3451,7 @@ mod tests {
             detections: Vec::new(),
             taste_head: false,
             newest_after_id: 0,
+            dealer_checklist: None,
         }
     }
 

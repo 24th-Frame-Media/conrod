@@ -32,44 +32,234 @@ pub struct TagMeta {
 
 /// All 38 tags of `kapsikkum/conrod-dealer` `v0.1.0-exp` in output-logit order.
 pub const TAG_META: [TagMeta; 38] = [
-    TagMeta { id: "ext_front", group: "exterior", side_required: false, xmp_keyword: "Dealer|Exterior|Front" },
-    TagMeta { id: "ext_front34", group: "exterior", side_required: true, xmp_keyword: "Dealer|Exterior|Front 3/4" },
-    TagMeta { id: "ext_side", group: "exterior", side_required: true, xmp_keyword: "Dealer|Exterior|Side" },
-    TagMeta { id: "ext_rear34", group: "exterior", side_required: true, xmp_keyword: "Dealer|Exterior|Rear 3/4" },
-    TagMeta { id: "ext_rear", group: "exterior", side_required: false, xmp_keyword: "Dealer|Exterior|Rear" },
-    TagMeta { id: "ext_high", group: "exterior", side_required: false, xmp_keyword: "Dealer|Exterior|High" },
-    TagMeta { id: "ext_low", group: "exterior", side_required: false, xmp_keyword: "Dealer|Exterior|Low" },
-    TagMeta { id: "det_wheel", group: "detail", side_required: false, xmp_keyword: "Dealer|Detail|Wheel" },
-    TagMeta { id: "det_headlight", group: "detail", side_required: false, xmp_keyword: "Dealer|Detail|Headlight" },
-    TagMeta { id: "det_taillight", group: "detail", side_required: false, xmp_keyword: "Dealer|Detail|Taillight" },
-    TagMeta { id: "det_badge", group: "detail", side_required: false, xmp_keyword: "Dealer|Detail|Badge" },
-    TagMeta { id: "det_grille", group: "detail", side_required: false, xmp_keyword: "Dealer|Detail|Grille" },
-    TagMeta { id: "det_engine", group: "detail", side_required: false, xmp_keyword: "Dealer|Detail|Engine Bay" },
-    TagMeta { id: "det_boot", group: "detail", side_required: false, xmp_keyword: "Dealer|Detail|Boot Open" },
-    TagMeta { id: "det_roof", group: "detail", side_required: false, xmp_keyword: "Dealer|Detail|Roof" },
-    TagMeta { id: "det_port", group: "detail", side_required: false, xmp_keyword: "Dealer|Detail|Fuel or Charge Port" },
-    TagMeta { id: "det_under", group: "detail", side_required: false, xmp_keyword: "Dealer|Detail|Undercarriage" },
-    TagMeta { id: "det_damage", group: "detail", side_required: false, xmp_keyword: "Dealer|Detail|Damage" },
-    TagMeta { id: "int_dash", group: "interior", side_required: false, xmp_keyword: "Dealer|Interior|Dashboard" },
-    TagMeta { id: "int_cluster", group: "interior", side_required: false, xmp_keyword: "Dealer|Interior|Instrument Cluster" },
-    TagMeta { id: "int_infotainment", group: "interior", side_required: false, xmp_keyword: "Dealer|Interior|Infotainment" },
-    TagMeta { id: "int_console", group: "interior", side_required: false, xmp_keyword: "Dealer|Interior|Centre Console" },
-    TagMeta { id: "int_steering", group: "interior", side_required: false, xmp_keyword: "Dealer|Interior|Steering Wheel" },
-    TagMeta { id: "int_seats_front", group: "interior", side_required: false, xmp_keyword: "Dealer|Interior|Front Seats" },
-    TagMeta { id: "int_seats_rear", group: "interior", side_required: false, xmp_keyword: "Dealer|Interior|Rear Seats" },
-    TagMeta { id: "int_door", group: "interior", side_required: false, xmp_keyword: "Dealer|Interior|Door Card" },
-    TagMeta { id: "int_headliner", group: "interior", side_required: false, xmp_keyword: "Dealer|Interior|Headliner" },
-    TagMeta { id: "int_boot", group: "interior", side_required: false, xmp_keyword: "Dealer|Interior|Boot Interior" },
-    TagMeta { id: "oth_keys_books", group: "other", side_required: false, xmp_keyword: "Dealer|Other|Keys & Books" },
-    TagMeta { id: "oth_vin", group: "other", side_required: false, xmp_keyword: "Dealer|Other|VIN & Compliance Plate" },
-    TagMeta { id: "oth_nonvehicle", group: "other", side_required: false, xmp_keyword: "Dealer|Other|Non-Vehicle" },
-    TagMeta { id: "oth_other", group: "other", side_required: false, xmp_keyword: "Dealer|Other|Other" },
-    TagMeta { id: "det_exhaust", group: "detail", side_required: false, xmp_keyword: "Dealer|Detail|Exhaust" },
-    TagMeta { id: "det_door_handle", group: "detail", side_required: false, xmp_keyword: "Dealer|Detail|Door Handle" },
-    TagMeta { id: "det_mirror", group: "detail", side_required: false, xmp_keyword: "Dealer|Detail|Wing Mirror" },
-    TagMeta { id: "int_pedals", group: "interior", side_required: false, xmp_keyword: "Dealer|Interior|Pedals" },
-    TagMeta { id: "det_jamb_sill", group: "detail", side_required: false, xmp_keyword: "Dealer|Detail|Door Jamb & Sill" },
-    TagMeta { id: "oth_parts", group: "other", side_required: false, xmp_keyword: "Dealer|Other|Loose Parts" },
+    TagMeta {
+        id: "ext_front",
+        group: "exterior",
+        side_required: false,
+        xmp_keyword: "Dealer|Exterior|Front",
+    },
+    TagMeta {
+        id: "ext_front34",
+        group: "exterior",
+        side_required: true,
+        xmp_keyword: "Dealer|Exterior|Front 3/4",
+    },
+    TagMeta {
+        id: "ext_side",
+        group: "exterior",
+        side_required: true,
+        xmp_keyword: "Dealer|Exterior|Side",
+    },
+    TagMeta {
+        id: "ext_rear34",
+        group: "exterior",
+        side_required: true,
+        xmp_keyword: "Dealer|Exterior|Rear 3/4",
+    },
+    TagMeta {
+        id: "ext_rear",
+        group: "exterior",
+        side_required: false,
+        xmp_keyword: "Dealer|Exterior|Rear",
+    },
+    TagMeta {
+        id: "ext_high",
+        group: "exterior",
+        side_required: false,
+        xmp_keyword: "Dealer|Exterior|High",
+    },
+    TagMeta {
+        id: "ext_low",
+        group: "exterior",
+        side_required: false,
+        xmp_keyword: "Dealer|Exterior|Low",
+    },
+    TagMeta {
+        id: "det_wheel",
+        group: "detail",
+        side_required: false,
+        xmp_keyword: "Dealer|Detail|Wheel",
+    },
+    TagMeta {
+        id: "det_headlight",
+        group: "detail",
+        side_required: false,
+        xmp_keyword: "Dealer|Detail|Headlight",
+    },
+    TagMeta {
+        id: "det_taillight",
+        group: "detail",
+        side_required: false,
+        xmp_keyword: "Dealer|Detail|Taillight",
+    },
+    TagMeta {
+        id: "det_badge",
+        group: "detail",
+        side_required: false,
+        xmp_keyword: "Dealer|Detail|Badge",
+    },
+    TagMeta {
+        id: "det_grille",
+        group: "detail",
+        side_required: false,
+        xmp_keyword: "Dealer|Detail|Grille",
+    },
+    TagMeta {
+        id: "det_engine",
+        group: "detail",
+        side_required: false,
+        xmp_keyword: "Dealer|Detail|Engine Bay",
+    },
+    TagMeta {
+        id: "det_boot",
+        group: "detail",
+        side_required: false,
+        xmp_keyword: "Dealer|Detail|Boot Open",
+    },
+    TagMeta {
+        id: "det_roof",
+        group: "detail",
+        side_required: false,
+        xmp_keyword: "Dealer|Detail|Roof",
+    },
+    TagMeta {
+        id: "det_port",
+        group: "detail",
+        side_required: false,
+        xmp_keyword: "Dealer|Detail|Fuel or Charge Port",
+    },
+    TagMeta {
+        id: "det_under",
+        group: "detail",
+        side_required: false,
+        xmp_keyword: "Dealer|Detail|Undercarriage",
+    },
+    TagMeta {
+        id: "det_damage",
+        group: "detail",
+        side_required: false,
+        xmp_keyword: "Dealer|Detail|Damage",
+    },
+    TagMeta {
+        id: "int_dash",
+        group: "interior",
+        side_required: false,
+        xmp_keyword: "Dealer|Interior|Dashboard",
+    },
+    TagMeta {
+        id: "int_cluster",
+        group: "interior",
+        side_required: false,
+        xmp_keyword: "Dealer|Interior|Instrument Cluster",
+    },
+    TagMeta {
+        id: "int_infotainment",
+        group: "interior",
+        side_required: false,
+        xmp_keyword: "Dealer|Interior|Infotainment",
+    },
+    TagMeta {
+        id: "int_console",
+        group: "interior",
+        side_required: false,
+        xmp_keyword: "Dealer|Interior|Centre Console",
+    },
+    TagMeta {
+        id: "int_steering",
+        group: "interior",
+        side_required: false,
+        xmp_keyword: "Dealer|Interior|Steering Wheel",
+    },
+    TagMeta {
+        id: "int_seats_front",
+        group: "interior",
+        side_required: false,
+        xmp_keyword: "Dealer|Interior|Front Seats",
+    },
+    TagMeta {
+        id: "int_seats_rear",
+        group: "interior",
+        side_required: false,
+        xmp_keyword: "Dealer|Interior|Rear Seats",
+    },
+    TagMeta {
+        id: "int_door",
+        group: "interior",
+        side_required: false,
+        xmp_keyword: "Dealer|Interior|Door Card",
+    },
+    TagMeta {
+        id: "int_headliner",
+        group: "interior",
+        side_required: false,
+        xmp_keyword: "Dealer|Interior|Headliner",
+    },
+    TagMeta {
+        id: "int_boot",
+        group: "interior",
+        side_required: false,
+        xmp_keyword: "Dealer|Interior|Boot Interior",
+    },
+    TagMeta {
+        id: "oth_keys_books",
+        group: "other",
+        side_required: false,
+        xmp_keyword: "Dealer|Other|Keys & Books",
+    },
+    TagMeta {
+        id: "oth_vin",
+        group: "other",
+        side_required: false,
+        xmp_keyword: "Dealer|Other|VIN & Compliance Plate",
+    },
+    TagMeta {
+        id: "oth_nonvehicle",
+        group: "other",
+        side_required: false,
+        xmp_keyword: "Dealer|Other|Non-Vehicle",
+    },
+    TagMeta {
+        id: "oth_other",
+        group: "other",
+        side_required: false,
+        xmp_keyword: "Dealer|Other|Other",
+    },
+    TagMeta {
+        id: "det_exhaust",
+        group: "detail",
+        side_required: false,
+        xmp_keyword: "Dealer|Detail|Exhaust",
+    },
+    TagMeta {
+        id: "det_door_handle",
+        group: "detail",
+        side_required: false,
+        xmp_keyword: "Dealer|Detail|Door Handle",
+    },
+    TagMeta {
+        id: "det_mirror",
+        group: "detail",
+        side_required: false,
+        xmp_keyword: "Dealer|Detail|Wing Mirror",
+    },
+    TagMeta {
+        id: "int_pedals",
+        group: "interior",
+        side_required: false,
+        xmp_keyword: "Dealer|Interior|Pedals",
+    },
+    TagMeta {
+        id: "det_jamb_sill",
+        group: "detail",
+        side_required: false,
+        xmp_keyword: "Dealer|Detail|Door Jamb & Sill",
+    },
+    TagMeta {
+        id: "oth_parts",
+        group: "other",
+        side_required: false,
+        xmp_keyword: "Dealer|Other|Loose Parts",
+    },
 ];
 
 /// The core dealership angle checklist: `(tag, physical_side)`.
@@ -123,7 +313,8 @@ pub fn tag_label(tag: &str) -> String {
 /// Map physical vehicle side (`"L"` / `"R"`) to `"Driver"` or `"Passenger"`
 /// using `drive_side` (`"rhd"` or `"lhd"`).
 pub fn map_side_role(physical_side: &str, drive_side: &str) -> Option<&'static str> {
-    let lhd = crate::settings::dealer_drive_side_word(drive_side) == crate::settings::DEALER_DRIVE_LHD;
+    let lhd =
+        crate::settings::dealer_drive_side_word(drive_side) == crate::settings::DEALER_DRIVE_LHD;
     match (physical_side.trim().to_ascii_uppercase().as_str(), lhd) {
         ("L", false) => Some("Passenger"),
         ("R", false) => Some("Driver"),
@@ -250,11 +441,13 @@ impl DealerTag {
             return None;
         }
         let side = if is_side_required(&self.tag) {
-            self.side.as_deref().and_then(|s| match s.trim().to_ascii_uppercase().as_str() {
-                "L" => Some("L"),
-                "R" => Some("R"),
-                _ => None,
-            })
+            self.side
+                .as_deref()
+                .and_then(|s| match s.trim().to_ascii_uppercase().as_str() {
+                    "L" => Some("L"),
+                    "R" => Some("R"),
+                    _ => None,
+                })
         } else {
             None
         };
@@ -267,7 +460,11 @@ impl DealerTag {
         let mut out = Vec::new();
         if let Some(meta) = tag_meta(&self.tag) {
             let keyword = if meta.side_required {
-                match self.side.as_deref().and_then(|s| map_side_role(s, drive_side)) {
+                match self
+                    .side
+                    .as_deref()
+                    .and_then(|s| map_side_role(s, drive_side))
+                {
                     Some(role) => format!("{} {role}", meta.xmp_keyword),
                     None => meta.xmp_keyword.to_string(),
                 }

@@ -807,9 +807,18 @@ mod tests {
         let pkt = said(&lib, "front34.CR3");
         let subjects = pkt.keywords.unwrap_or_default();
         let paths = pkt.paths.unwrap_or_default();
-        for want in ["Dealer|Exterior|Front 3/4 Driver", "Dealer|Flag|Plate Visible"] {
-            assert!(subjects.contains(&want.to_string()), "dc:subject={subjects:?}");
-            assert!(paths.contains(&want.to_string()), "lr:hierarchicalSubject={paths:?}");
+        for want in [
+            "Dealer|Exterior|Front 3/4 Driver",
+            "Dealer|Flag|Plate Visible",
+        ] {
+            assert!(
+                subjects.contains(&want.to_string()),
+                "dc:subject={subjects:?}"
+            );
+            assert!(
+                paths.contains(&want.to_string()),
+                "lr:hierarchicalSubject={paths:?}"
+            );
         }
 
         // Unconfirmed medium-confidence tag must NOT be exported to XMP.

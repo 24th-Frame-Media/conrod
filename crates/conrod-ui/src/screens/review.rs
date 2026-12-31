@@ -4454,6 +4454,7 @@ mod tests {
             detections: vec![detection(201, 2, None)],
             taste_head: false,
             newest_after_id: 0,
+            dealer_checklist: None,
         };
         let mut model = Model::new(1, review, "bursts", "frame");
         let views = [
@@ -4561,6 +4562,7 @@ mod tests {
             ],
             taste_head: false,
             newest_after_id: 0,
+            dealer_checklist: None,
         }
     }
 
@@ -5228,6 +5230,7 @@ mod tests {
             detections: vec![detection(201, 2, None), culled],
             taste_head: false,
             newest_after_id: 0,
+            dealer_checklist: None,
         };
         let mut model = Model::new(1, review, "bursts", "frame");
         for (id, picked, rejected, stars) in [
@@ -6302,6 +6305,7 @@ mod tests {
             detections: (1..=25).map(|id| detection(100 + id, id, None)).collect(),
             taste_head: false,
             newest_after_id: 0,
+            dealer_checklist: None,
         };
         let (app, ctl) = page(Recorder::new(payload));
         crate::dialogs::install(&app);
@@ -6816,6 +6820,7 @@ mod tests {
             detections: vec![],
             taste_head: false,
             newest_after_id: 0,
+            dealer_checklist: None,
         }
     }
 

@@ -339,6 +339,34 @@ const NUMBER_READER_OPTIONS: [FieldOption; 2] = [
     },
 ];
 
+/// Driver side used to map physical left/right vehicle angles in dealership jobs.
+const DEALER_DRIVE_OPTIONS: [FieldOption; 2] = [
+    FieldOption {
+        id: "rhd",
+        name: "RHD",
+    },
+    FieldOption {
+        id: "lhd",
+        name: "LHD",
+    },
+];
+
+/// Flip-check policy for the experimental dealership shot tagger.
+const DEALER_TTA_OPTIONS: [FieldOption; 3] = [
+    FieldOption {
+        id: "auto",
+        name: "Auto",
+    },
+    FieldOption {
+        id: "on",
+        name: "Always",
+    },
+    FieldOption {
+        id: "off",
+        name: "Off",
+    },
+];
+
 const MOMENT_BACKEND_OPTIONS: [FieldOption; 2] = [
     FieldOption {
         id: "vlm",
@@ -424,7 +452,7 @@ const PICK_LABEL_OPTIONS: [FieldOption; 6] = [
 
 /// Fields in page order. `kind` picks the control; `album` marks a per-album
 /// override.
-pub static FIELDS: [Field; 72] = [
+pub static FIELDS: [Field; 75] = [
     // ── culling ──
     album(options(
         Field {
@@ -688,6 +716,30 @@ pub static FIELDS: [Field; 72] = [
         "Break ties by quality",
         FieldKind::Toggle,
         Some("Scores each subject for quality, only to break a tie between equally sharp photos. Needs its own small download."),
+    ),
+    field(
+        "use_dealer_tagger",
+        "Dealership shot tagger (Experimental)",
+        FieldKind::Toggle,
+        Some("Optional 342 MB local model that prefills dealership stock angles, groups matching angles, and flags visible plates. Off by default."),
+    ),
+    options(
+        field(
+            "dealer_drive_side",
+            "Driver side (Dealership)",
+            FieldKind::Segmented,
+            Some("Maps physical left/right angles to Driver or Passenger side."),
+        ),
+        &DEALER_DRIVE_OPTIONS,
+    ),
+    options(
+        field(
+            "dealer_tagger_tta",
+            "Dealership flip check (TTA)",
+            FieldKind::Segmented,
+            Some("Auto runs the horizontal-flip check on GPU and uses fast single-pass tagging on CPU."),
+        ),
+        &DEALER_TTA_OPTIONS,
     ),
     unit(
         number(
@@ -964,6 +1016,9 @@ pub static SECTIONS: [Section; 15] = [
             "roundel_threshold",
             "read_text",
             "use_quality_score",
+            "use_dealer_tagger",
+            "dealer_drive_side",
+            "dealer_tagger_tta",
             "use_vlm",
             "vlm_reasoning",
             "read_action",

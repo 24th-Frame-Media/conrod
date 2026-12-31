@@ -188,6 +188,17 @@ export global AiState {
     in-out property <string> roundel-threshold-label: "";
     in-out property <string> roundel-threshold-hint: "";
 
+    // ---- experimental dealership shot tagger ----
+    in-out property <bool> dealer-tagger-on: false;
+    in-out property <string> dealer-tagger-detail: "";
+    in-out property <bool> dealer-tagger-downloaded: false;
+    in-out property <bool> dealer-tagger-available: false;
+    in-out property <bool> dealer-tagger-busy: false;
+    in-out property <string> dealer-tagger-download-label: "Download";
+    in-out property <[string]> dealer-drive-options: ["rhd", "lhd"];
+    in-out property <[string]> dealer-drive-labels: ["RHD", "LHD"];
+    in-out property <string> dealer-drive-side: "rhd";
+
     in-out property <string> pool-text: "";
 
     // ---- advanced services (L52b) ----
@@ -282,6 +293,10 @@ export global AiState {
     callback number-reader-picked(string);
     /// How sure Roundel must be, 0 to 1.
     callback roundel-threshold-changed(float);
+    /// Experimental dealership shot tagger controls.
+    callback dealer-tagger-toggled(bool);
+    callback dealer-tagger-download();
+    callback dealer-drive-picked(string);
     /// A Photo helper's one action, by helper id and kind.
     callback helper-action(string, string);
 
@@ -1721,6 +1736,70 @@ component AiHelpersColumn inherits VerticalLayout {
     VerticalLayout {
         spacing: 0px;
         for helper in AiState.helpers: HelperRowView { h: helper; }
+    }
+    Rule { }
+    VerticalLayout {
+        padding-top: Theme.space-2;
+        spacing: Theme.space-2;
+        HorizontalLayout {
+            spacing: Theme.space-2;
+            cross-axis-alignment: center;
+            Switch {
+                label: @tr("Dealership shot tagger (Experimental)");
+                checked: AiState.dealer-tagger-on;
+                follows: true;
+                toggled => { AiState.dealer-tagger-toggled(!AiState.dealer-tagger-on); }
+            }
+            Text {
+                accessible-role: none;
+                text: @tr("Dealership shot tagger");
+                color: Theme.text;
+                font-size: Theme.font-sm;
+                font-weight: Theme.weight-medium;
+                vertical-alignment: center;
+            }
+            Pill {
+                text: @tr("Experimental");
+                kind: PillKind.soft;
+            }
+            Rectangle { horizontal-stretch: 1; background: transparent; }
+            if !AiState.dealer-tagger-downloaded && AiState.dealer-tagger-available: Button {
+                text: AiState.dealer-tagger-download-label;
+                kind: ButtonKind.secondary;
+                enabled: !AiState.dealer-tagger-busy;
+                clicked => { AiState.dealer-tagger-download(); }
+            }
+            if AiState.dealer-tagger-downloaded: Pill {
+                text: @tr("On this PC");
+                kind: PillKind.keep;
+            }
+        }
+        Text {
+            accessible-role: none;
+            text: AiState.dealer-tagger-detail;
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            wrap: word-wrap;
+        }
+        if AiState.dealer-tagger-on: HorizontalLayout {
+            spacing: Theme.space-3;
+            alignment: start;
+            cross-axis-alignment: center;
+            Text {
+                accessible-role: none;
+                text: @tr("Driver side");
+                color: Theme.text-secondary;
+                font-size: Theme.font-sm;
+            }
+            Segmented {
+                options: AiState.dealer-drive-options;
+                labels: AiState.dealer-drive-labels;
+                current: AiState.dealer-drive-side;
+                picks: false;
+                label: @tr("Driver side (Dealership)");
+                selected(side) => { AiState.dealer-drive-picked(side); }
+            }
+        }
     }
 }
 

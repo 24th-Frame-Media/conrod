@@ -369,7 +369,10 @@ pub fn combine_tta_logits(
         .map(|(a, b)| 0.5 * (a + b))
         .collect();
     let side_avg = if swap_side && side_b0.len() >= 2 && side_b1.len() >= 2 {
-        vec![0.5 * (side_b0[0] + side_b1[1]), 0.5 * (side_b0[1] + side_b1[0])]
+        vec![
+            0.5 * (side_b0[0] + side_b1[1]),
+            0.5 * (side_b0[1] + side_b1[0]),
+        ]
     } else {
         side_b0
             .iter()
@@ -567,7 +570,13 @@ impl DealerTagger {
 
         let n_tags = self.config.tags.len();
         let n_side = 2usize;
-        let n_flags = self.config.outputs.flag_logits.labels.len().max(FLAGS.len());
+        let n_flags = self
+            .config
+            .outputs
+            .flag_logits
+            .labels
+            .len()
+            .max(FLAGS.len());
         if tta {
             if tag_raw.len() < n_tags * 2
                 || side_raw.len() < n_side * 2

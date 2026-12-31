@@ -8149,10 +8149,22 @@ mod tests {
         let b = lib.frame("02.jpg", None);
         let c = lib.frame("03.jpg", None);
         let d = lib.frame("04.jpg", None);
-        lib.sql("UPDATE images SET taken_at=100.0, rating=0.8, status='done' WHERE id=?", [a]);
-        lib.sql("UPDATE images SET taken_at=200.0, rating=0.9, status='done' WHERE id=?", [b]);
-        lib.sql("UPDATE images SET taken_at=101.0, rating=0.7, status='done' WHERE id=?", [c]);
-        lib.sql("UPDATE images SET taken_at=102.0, rating=0.7, status='done' WHERE id=?", [d]);
+        lib.sql(
+            "UPDATE images SET taken_at=100.0, rating=0.8, status='done' WHERE id=?",
+            [a],
+        );
+        lib.sql(
+            "UPDATE images SET taken_at=200.0, rating=0.9, status='done' WHERE id=?",
+            [b],
+        );
+        lib.sql(
+            "UPDATE images SET taken_at=101.0, rating=0.7, status='done' WHERE id=?",
+            [c],
+        );
+        lib.sql(
+            "UPDATE images SET taken_at=102.0, rating=0.7, status='done' WHERE id=?",
+            [d],
+        );
 
         let front34_r = json!({
             "tag": "ext_front34", "prob": 0.90, "side": "R", "side_prob": 0.95,
@@ -8178,7 +8190,9 @@ mod tests {
         lib.d().regroup(lib.job).unwrap();
         let bk = |id: i64| -> i64 {
             lib.db()
-                .query_row("SELECT burst_key FROM images WHERE id=?", [id], |r| r.get(0))
+                .query_row("SELECT burst_key FROM images WHERE id=?", [id], |r| {
+                    r.get(0)
+                })
                 .unwrap()
         };
         // High-confidence frames with identical (tag, side) share one angle stack
@@ -8208,7 +8222,9 @@ mod tests {
             .unwrap();
         let cleared: Option<String> = lib
             .db()
-            .query_row("SELECT dealer_tag FROM images WHERE id=?", [c], |r| r.get(0))
+            .query_row("SELECT dealer_tag FROM images WHERE id=?", [c], |r| {
+                r.get(0)
+            })
             .unwrap();
         assert_eq!(cleared, None);
     }

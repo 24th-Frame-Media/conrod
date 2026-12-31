@@ -252,6 +252,7 @@ pub(crate) fn mock_settings() -> Value {
             "moments_strategy": "round_robin", "moments_vlm_fallback": true,
             "moments_threshold": 0.85,
             "vlm_strategy": "round_robin", "vlm_reasoning": false, "use_quality_score": true,
+            "use_dealer_tagger": false, "dealer_drive_side": "rhd", "dealer_tagger_tta": "auto",
             "workflow_mode": "both", "identify_scope": "keepers",
             "identify_ocr": true, "identify_decision": true,
             "identify_vision_workers": 2, "identify_decision_workers": 1,
@@ -1960,6 +1961,7 @@ impl Mock {
             detections,
             taste_head: false,
             newest_after_id: 0,
+            dealer_checklist: None,
         }
     }
 
@@ -2055,6 +2057,13 @@ impl Mock {
                 "id": "quality", "name": "Quality", "file": "nima-mobilenet-technical.onnx",
                 "ready": false, "downloaded": false, "optional": true, "available": false,
                 "detail": "Not available yet: no pinned source to download it from.",
+            },
+            {
+                "id": "dealer-tagger", "name": "Dealership shot tagger (Experimental)", "file": "dealer_tagger_pespatial_v0.1.onnx",
+                "assets": ["dealer_tagger_pespatial_v0.1.onnx", "dealer_tagger_pespatial_v0.1.config.json"],
+                "bytes": 358_983_733u64 + 11_079, "total_bytes": 358_983_733u64 + 11_079,
+                "ready": false, "downloaded": false, "optional": true, "experimental": true, "available": true,
+                "detail": "Experimental · Optional download (342 MB) for dealership angle prefill.",
             },
         ])
     }
@@ -2332,10 +2341,41 @@ impl EngineApi for Mock {
                 } else if let Some(pack) = ids.iter().find(|id| id.starts_with("pack:")) {
                     self.start_install(&mut inner, pack, false);
                     json!({ "operation": "Installing models", "queued": false })
+                } else if ids
+                    .iter()
+                    .any(|id| id == conrod_core::models::DEALER_TAGGER_MODEL)
+                {
+                    self.start_install(&mut inner, "dealer-tagger", false);
+                    json!({ "operation": "Installing models", "queued": false })
                 } else {
                     self.start_install(&mut inner, "builtin-vision", false);
                     json!({ "operation": "Installing models" })
                 }
+            }
+            "set_dealer_tag" => {
+                let image_id = get_i64(&a, "imageId");
+                let tag = a.get("tag").and_then(Value::as_str);
+                let side = a.get("side").and_then(Value::as_str);
+                let updated = tag.map(|t| {
+                    let s = if conrod_core::dealer::is_side_required(t) {
+                        side.map(str::to_string)
+                    } else {
+                        None
+                    };
+                    conrod_core::dealer::DealerTag {
+                        tag: t.to_string(),
+                        prob: 1.0,
+                        side: s,
+                        side_prob: None,
+                        flags: conrod_core::dealer::DealerTagFlags::default(),
+                        top3: vec![conrod_core::dealer::DealerTagCandidate {
+                            tag: t.to_string(),
+                            prob: 1.0,
+                        }],
+                        confirmed: true,
+                    }
+                });
+                json!({ "imageId": image_id, "dealer_tag": updated })
             }
             "remove_model_size" => {
                 let model = a["model"].as_str().unwrap_or_default().to_string();
@@ -4391,12 +4431,14 @@ mod tests {
         assert_eq!(boot["dev"], json!(false));
         assert_eq!(boot["devHome"], json!("~/.conrod-dev"));
         let models = boot["models"].as_array().expect("model rows");
-        assert_eq!(models.len(), 9);
+        assert_eq!(models.len(), 10);
         assert_eq!(models[0]["id"], json!("detector"));
         assert_eq!(models[1]["id"], json!("similarity"));
         assert_eq!(models[4]["id"], json!("roundel"));
         assert_eq!(models[6]["id"], json!("decider"));
         assert_eq!(models[8]["id"], json!("quality"));
+        assert_eq!(models[9]["id"], json!("dealer-tagger"));
+        assert_eq!(models[9]["experimental"], json!(true));
     }
 
     /// `mock.ts` `worker_limits`: 12 cores, the four pools at their defaults

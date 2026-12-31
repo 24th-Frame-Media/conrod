@@ -417,6 +417,9 @@ pub fn mirror_value(app: &App, key: &str, value: Value) {
             | "read_text"
             | "number_reader"
             | "roundel_threshold"
+            | "use_dealer_tagger"
+            | "dealer_drive_side"
+            | "dealer_tagger_tta"
     ) {
         return;
     }
@@ -553,6 +556,31 @@ fn wire(ctl: &Rc<Ctl>) {
                 "remove_model_size",
                 json!({ "model": model, "size": size.to_string() }),
             );
+        });
+    }
+    {
+        let ctl = ctl.clone();
+        state.on_dealer_tagger_toggled(move |on| {
+            ctl.settings_set("use_dealer_tagger", json!(on));
+            ctl.show();
+        });
+    }
+    {
+        let ctl = ctl.clone();
+        state.on_dealer_drive_picked(move |side| {
+            ctl.settings_set("dealer_drive_side", json!(side.to_string()));
+            ctl.show();
+        });
+    }
+    {
+        let ctl = ctl.clone();
+        state.on_dealer_tagger_download(move || {
+            let ids = vec![
+                conrod_core::models::DEALER_TAGGER_MODEL.to_string(),
+                conrod_core::models::DEALER_TAGGER_CONFIG.to_string(),
+            ];
+            run_install(&ctl, ids, |_| {});
+            ctl.show();
         });
     }
     {
@@ -1865,6 +1893,7 @@ fn fill(app: &App, session: &Session) {
     fill_updates(&state, session);
     fill_helpers(&state, session, &cards);
     fill_number_reader(&state, session);
+    fill_dealer_tagger(&state, session);
     fill_summary(&state, session, &cards);
     fill_services(&state, session);
     fill_workers(&state, session);
@@ -2786,6 +2815,52 @@ fn fill_number_reader(state: &AiState, session: &Session) {
     }
 }
 
+/// Experimental opt-in Dealership Shot Tagger switch, model download row, and RHD/LHD selector.
+fn fill_dealer_tagger(state: &AiState, session: &Session) {
+    let on = session.bool_key("use_dealer_tagger", false);
+    let drive = session
+        .draft
+        .get("dealer_drive_side")
+        .and_then(Value::as_str)
+        .map(conrod_core::settings::dealer_drive_side_word)
+        .unwrap_or(conrod_core::settings::DEALER_DRIVE_RHD);
+    let row = session
+        .rows
+        .iter()
+        .find(|row| row.id.as_deref() == Some("dealer-tagger"));
+    let downloaded = row.is_some_and(|r| r.downloaded.unwrap_or(r.ready));
+    let available = row.is_some_and(|r| r.available != Some(false));
+    let busy = session
+        .install
+        .as_ref()
+        .is_some_and(|i| i.id == "dealer-tagger" && i.error.as_deref().unwrap_or("").is_empty());
+    let detail = row.and_then(|r| r.detail.clone()).unwrap_or_else(|| {
+        one("Experimental · Optional local angle prefill for dealership stock.")
+    });
+    state.set_dealer_tagger_on(on);
+    state.set_dealer_tagger_downloaded(downloaded);
+    state.set_dealer_tagger_available(available);
+    state.set_dealer_tagger_busy(busy);
+    state.set_dealer_tagger_download_label(
+        if busy {
+            one("Downloading…")
+        } else {
+            one("Download")
+        }
+        .into(),
+    );
+    state.set_dealer_tagger_detail(detail.into());
+    state.set_dealer_drive_side(drive.into());
+    state.set_dealer_drive_options(kept_list(
+        state.get_dealer_drive_options(),
+        &model(vec!["rhd".into(), "lhd".into()]),
+    ));
+    state.set_dealer_drive_labels(kept_list(
+        state.get_dealer_drive_labels(),
+        &model(vec![one("RHD").into(), one("LHD").into()]),
+    ));
+}
+
 /// The model line under a helper's title (shown with Advanced open):
 /// the head model, the "+N more" words and count, every model for the
 /// popup, and what stands there when no model serves yet. Moments names
@@ -3196,6 +3271,19 @@ mod tests {
         }
         fill(&app, &session);
         assert_eq!(state.get_helpers().row_count(), 6, "six photo helpers");
+        assert!(
+            i_slint_backend_testing::ElementHandle::find_by_accessible_label(
+                &app,
+                "Dealership shot tagger (Experimental)"
+            )
+            .count()
+                > 0,
+            "experimental dealership tagger switch is shown"
+        );
+        assert!(!state.get_dealer_tagger_on());
+        assert!(state.get_dealer_tagger_available());
+        assert!(!state.get_dealer_tagger_downloaded());
+        assert_eq!(state.get_dealer_drive_side().as_str(), "rhd");
     }
 
     #[test]
