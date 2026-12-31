@@ -13,15 +13,21 @@ use slint::{ComponentHandle, Weak};
 use super::{now, Channel, Prefs, PUBKEY};
 use crate::App;
 
+/// What a successful update check found when the manifest names a newer
+/// version than this build. `update` is `None` when the manifest has no
+/// in-app updater package for this platform (for example the Linux archive).
+#[derive(Debug, Clone)]
+pub struct Available {
+    pub version: String,
+    pub notes: String,
+    pub update: Option<Update>,
+}
+
 /// What one check found, carried from the worker to the window.
 #[allow(clippy::large_enum_variant)]
 enum Outcome {
-    /// A newer release, with its notes and the handle to install it.
-    Found {
-        version: String,
-        notes: String,
-        update: Update,
-    },
+    /// A newer release, with its notes and an optional handle to install it.
+    Found(Available),
     /// The manifest answered and this build is current.
     UpToDate,
     /// The check did not reach an answer: offline, a bad manifest, a bad
@@ -94,21 +100,66 @@ fn friendly(error: String) -> String {
     }
 }
 
+/// Read the release metadata directly when the updater found a newer version
+/// whose `platforms` object omits the current platform (e.g. `linux-x86_64`).
+fn fetch_release(endpoint: &str) -> Result<cargo_packager_updater::RemoteRelease, String> {
+    let response = cargo_packager_updater::reqwest::blocking::Client::new()
+        .get(endpoint)
+        .header(
+            cargo_packager_updater::http::header::ACCEPT,
+            "application/json",
+        )
+        .send()
+        .map_err(|error| friendly(error.to_string()))?;
+    if !response.status().is_success() {
+        return Err(friendly(
+            cargo_packager_updater::Error::ReleaseNotFound.to_string(),
+        ));
+    }
+    response
+        .json::<cargo_packager_updater::RemoteRelease>()
+        .map_err(|error| friendly(error.to_string()))
+}
+
 /// The blocking check, on the caller's thread. `Ok(None)` is up to date.
-pub fn find(channel: Channel) -> Result<Option<Update>, String> {
+pub fn find(channel: Channel) -> Result<Option<Available>, String> {
     find_from(current_version(), channel.endpoint())
 }
 
 /// [`find`] against a given build and manifest endpoint. The signature check
 /// is the crate's, unchanged: it verifies the downloaded installer, and the
-/// manifest's signature travels with the update it announces.
-pub fn find_from(current: semver::Version, endpoint: &str) -> Result<Option<Update>, String> {
-    let found = cargo_packager_updater::check_update(current.clone(), config_at(endpoint))
-        .map_err(|error| friendly(error.to_string()))?;
-    // The crate compares versions too; keeping the rule here makes it testable
-    // and visible: a manifest that names this build, or an older one, is not
-    // an update. Never an older version, on either channel.
-    Ok(found.filter(|update| is_newer(&current.to_string(), &update.version)))
+/// manifest's signature travels with the update it announces. When the current
+/// platform has no entry in `platforms` (such as Linux `.tar.zst`), a newer
+/// manifest still reports [`Available`] with `update: None` so the UI can link
+/// to the releases page instead of failing with `TargetNotFound`.
+pub fn find_from(current: semver::Version, endpoint: &str) -> Result<Option<Available>, String> {
+    let current_text = current.to_string();
+    match cargo_packager_updater::check_update(current, config_at(endpoint)) {
+        // The crate compares versions too; keeping the rule here makes it
+        // testable and visible: a manifest that names this build, or an older
+        // one, is not an update. Never an older version, on either channel.
+        Ok(found) => Ok(found
+            .filter(|update| is_newer(&current_text, &update.version))
+            .map(|update| Available {
+                version: update.version.clone(),
+                notes: update.body.clone().unwrap_or_default(),
+                update: Some(update),
+            })),
+        Err(cargo_packager_updater::Error::TargetNotFound(_)) => {
+            let release = fetch_release(endpoint)?;
+            let remote_version = release.version.to_string();
+            if is_newer(&current_text, &remote_version) {
+                Ok(Some(Available {
+                    version: remote_version,
+                    notes: release.notes.unwrap_or_default(),
+                    update: None,
+                }))
+            } else {
+                Ok(None)
+            }
+        }
+        Err(error) => Err(friendly(error.to_string())),
+    }
 }
 
 /// Take the update the last check found. The install path owns it from here.
@@ -184,11 +235,7 @@ fn start_inner(app: Weak<App>, channel: Channel, fresh: bool) {
         .name("conrod-update-check".into())
         .spawn(move || {
             let outcome = match find(channel) {
-                Ok(Some(update)) => Outcome::Found {
-                    version: update.version.clone(),
-                    notes: update.body.clone().unwrap_or_default(),
-                    update,
-                },
+                Ok(Some(found)) => Outcome::Found(found),
                 Ok(None) => Outcome::UpToDate,
                 Err(error) => Outcome::Failed(error),
             };
@@ -210,14 +257,16 @@ fn start_inner(app: Weak<App>, channel: Channel, fresh: bool) {
                 let state = app.global::<crate::UpdateState>();
                 state.set_checking(false);
                 match outcome {
-                    Outcome::Found {
+                    Outcome::Found(Available {
                         version,
                         notes,
                         update,
-                    } => {
-                        *pending().lock().unwrap_or_else(|e| e.into_inner()) = Some(update);
+                    }) => {
+                        let can_install = update.is_some();
+                        *pending().lock().unwrap_or_else(|e| e.into_inner()) = update;
                         state.set_available(true);
                         state.set_up_to_date(false);
+                        state.set_can_install(can_install);
                         state.set_version(version.into());
                         state.set_notes(notes.into());
                     }
@@ -225,6 +274,7 @@ fn start_inner(app: Weak<App>, channel: Channel, fresh: bool) {
                         *pending().lock().unwrap_or_else(|e| e.into_inner()) = None;
                         state.set_available(false);
                         state.set_up_to_date(true);
+                        state.set_can_install(false);
                         state.set_version("".into());
                         state.set_notes("".into());
                     }
@@ -450,15 +500,97 @@ mod tests {
     #[test]
     fn a_channel_change_throws_away_the_pending_update_and_stales_old_checks() {
         let url = serve(manifest("2.0.0-beta.3"));
-        let update = find_from(version("2.0.0-beta.2"), &url)
+        let found = find_from(version("2.0.0-beta.2"), &url)
             .unwrap()
             .expect("beta.3 is found first");
+        let update = found.update.expect("this platform is in the test manifest");
         remember(update);
         assert!(has_pending(), "the found update waits to install");
         let stale = current_generation();
         invalidate_checks();
         assert!(!has_pending(), "the other channel's update is thrown away");
         assert_ne!(current_generation(), stale, "old checks are stale");
+    }
+
+    fn manifest_for_platforms(version: &str, keys: &[&str]) -> String {
+        let platforms: Vec<String> = keys
+            .iter()
+            .map(|key| {
+                format!(
+                    r#""{key}": {{"signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIGNhcmdvLXBhY2thZ2VyIHNlY3JldCBrZXkK", "url": "https://example.invalid/Conrod-{version}-setup.exe", "format": "nsis"}}"#
+                )
+            })
+            .collect();
+        format!(
+            r#"{{"version": "{version}", "notes": "Release notes for {version}.", "pub_date": "2026-12-08T00:00:00Z", "platforms": {{{}}}}}"#,
+            platforms.join(",")
+        )
+    }
+
+    #[test]
+    fn newer_version_without_current_platform_reports_available_without_install() {
+        // Matches scripts/latest-json.py (no linux-x86_64) plus an unrelated
+        // key so the test exercises the absent-platform path on every OS.
+        let other_only = serve(manifest_for_platforms("2.0.0", &["other-x86_64"]));
+        let found = find_from(version("2.0.0-beta.4"), &other_only)
+            .expect("absent platform must not error")
+            .expect("newer version is still reported");
+        assert_eq!(found.version, "2.0.0");
+        assert_eq!(found.notes, "Release notes for 2.0.0.");
+        assert!(
+            found.update.is_none(),
+            "no in-app updater handle when platform is absent"
+        );
+
+        #[cfg(target_os = "linux")]
+        {
+            let win_only = serve(manifest_for_platforms(
+                "2.0.0-beta.5",
+                &["windows-x86_64-nsis", "windows-x86_64"],
+            ));
+            let found = find_from(version("2.0.0-beta.4"), &win_only)
+                .expect("linux-x86_64 absent from windows-only manifest must not error")
+                .expect("newer version is reported on Linux");
+            assert_eq!(found.version, "2.0.0-beta.5");
+            assert_eq!(found.notes, "Release notes for 2.0.0-beta.5.");
+            assert!(found.update.is_none());
+        }
+    }
+
+    #[test]
+    fn same_or_older_version_without_current_platform_reports_up_to_date() {
+        let same_url = serve(manifest_for_platforms(
+            "2.0.0-beta.4",
+            &["windows-x86_64-nsis", "windows-x86_64"],
+        ));
+        assert!(
+            find_from(version("2.0.0-beta.4"), &same_url)
+                .expect("same version without platform must not error")
+                .is_none(),
+            "same version is up to date"
+        );
+
+        let older_url = serve(manifest_for_platforms("2.0.0-beta.3", &["other-x86_64"]));
+        assert!(
+            find_from(version("2.0.0-beta.4"), &older_url)
+                .expect("older version without platform must not error")
+                .is_none(),
+            "older version is up to date"
+        );
+    }
+
+    #[test]
+    fn platform_present_in_manifest_keeps_in_app_updater() {
+        let url = serve(manifest("2.0.0"));
+        let found = find_from(version("2.0.0-beta.4"), &url)
+            .expect("platform present succeeds")
+            .expect("newer version is offered");
+        assert_eq!(found.version, "2.0.0");
+        assert_eq!(found.notes, "Local test notes.");
+        let update = found
+            .update
+            .expect("platform present keeps in-app Update handle");
+        assert_eq!(update.version, "2.0.0");
     }
 
     #[test]

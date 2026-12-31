@@ -1238,6 +1238,35 @@ mod tests {
     }
 
     #[test]
+    fn about_links_to_releases_when_update_has_no_in_app_installer() {
+        let app = page("about", "releases-link");
+        let about = app.global::<AboutState>();
+        about.set_flatpak(false);
+        let update = app.global::<crate::UpdateState>();
+        update.set_available(true);
+        update.set_can_install(false);
+        update.set_version("2.0.0-beta.5".into());
+        update.set_notes("Faster culling.".into());
+        settle(&app);
+        assert!(
+            at_control(&app, "Open releases page").is_some(),
+            "offers releases link when no in-app package exists"
+        );
+        assert!(
+            at_control(&app, "Install update and restart").is_none(),
+            "does not offer broken in-app install"
+        );
+
+        update.set_can_install(true);
+        settle(&app);
+        assert!(
+            at_control(&app, "Install update and restart").is_some(),
+            "keeps in-app install when platform package exists"
+        );
+        assert!(at_control(&app, "Open releases page").is_none());
+    }
+
+    #[test]
     fn a_stored_order_with_nonsense_in_it_is_made_whole() {
         let order = |value: Value| normalize_identify_order(Some(&value));
         assert_eq!(

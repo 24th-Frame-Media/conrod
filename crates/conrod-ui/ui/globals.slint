@@ -159,6 +159,9 @@ export global UpdateState {
     in-out property <bool> checking: false;
     /// A newer release exists; `version` and `notes` describe it.
     in-out property <bool> available: false;
+    /// Whether this platform has an in-app installer in the manifest; when
+    /// false, the card links to the releases page instead.
+    in-out property <bool> can-install: true;
     in-out property <string> version: "";
     in-out property <string> notes: "";
     /// The last check answered and this build is the newest.

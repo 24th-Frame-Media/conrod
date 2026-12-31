@@ -342,6 +342,7 @@ pub fn change_channel(app: &crate::App, channel: Channel) {
     state.set_channel(channel.word().into());
     state.set_available(false);
     state.set_up_to_date(false);
+    state.set_can_install(false);
     state.set_version("".into());
     state.set_notes("".into());
     state.set_download_url("".into());
