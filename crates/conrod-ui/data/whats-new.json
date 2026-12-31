@@ -1,5 +1,46 @@
 [
   {
+    "version": "2.0.0-beta.5",
+    "date": "2026-12-31",
+    "highlights": "Two-way workflows with Lightroom Classic, Greycard and darktable, an opt-in Dealership Shot Tagger, and scan and update fixes.",
+    "sections": [
+      {
+        "title": "Before you update",
+        "items": [
+          "This is a test version. If something goes wrong, open an issue at github.com/24th-Frame-Media/conrod/issues and say what you pressed and what you saw. A screenshot helps.",
+          "On Windows, beta 2 cannot update itself. Close Conrod, then download the beta 5 setup file and double-click it. Your library, settings and entry list stay as they are. Updating from beta 3 or beta 4 inside Conrod should work; if not, use the setup file."
+        ]
+      },
+      {
+        "title": "New",
+        "items": [
+          "Two-way workflow with Lightroom Classic, Greycard and darktable: bring in stars and flags from all three (never overwriting your own Conrod marks without asking), import folders directly from a Lightroom catalog, Greycard library or darktable library, and use Open in Lightroom, Open in Greycard or Open in darktable from Review.",
+          "External presets in Conrod: choose Keep in Conrod to store them in Conrod's own library, Add to Lightroom or Add to Greycard (with a prompt before replacing an existing preset of the same name), or Save a copy to import a .dtstyle file into darktable.",
+          "The Lightroom Classic plug-in now fills custom searchable Car number, Driver, Team and Burst fields in Lightroom's Metadata panel, and can create per-car collections on export.",
+          "Opt-in experimental Dealership Shot Tagger: turn on the optional local AI model in Settings > AI models (off by default) for Dealership stock shoots. It groups frames by angle and side (RHD or LHD), marks high-confidence angles ready, shows top-3 quick picks to confirm or fix in one click, tracks covered and missing angles, flags visible number plates, and writes hierarchical Dealer|... XMP keywords."
+        ]
+      },
+      {
+        "title": "Fixed",
+        "items": [
+          "Scanning an album with an unreadable photo no longer stops stars, labels and keywords from being written for the readable photos.",
+          "Checking for updates in the Linux package now reports new releases and links to the releases page instead of showing a platform error.",
+          "Uninstalling Conrod on Windows now removes empty folders under %LOCALAPPDATA%\\Conrod without touching files you placed there."
+        ]
+      },
+      {
+        "title": "Known limits",
+        "items": [
+          "Culling still makes mistakes. It can reject a good photo, and a blurred one can still get 3 stars or more. Look through the rejects before deleting anything.",
+          "Non-Canon RAW files are still lightly tested, and DNG files are not read.",
+          "The experimental Dealership Shot Tagger is opt-in and early (around 83-85% un-gated accuracy, around 98.6% at high confidence), and runs slower on computers without a graphics card.",
+          "Lightroom Classic and darktable two-way features were checked with test catalogs, XML and plug-in tests rather than a full live shoot. darktable styles still import via a saved .dtstyle copy.",
+          "Tablet, phone, Mac and the live helper are still not in beta 5."
+        ]
+      }
+    ]
+  },
+  {
     "version": "2.0.0-beta.4",
     "date": "2026-12-31",
     "highlights": "RAW files from more camera brands, better at spotting motion blur, and a round of fixes for testers.",

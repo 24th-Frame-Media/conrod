@@ -1,6 +1,69 @@
 {
   "_help": "Hand-written release-note wording. 'commits' is keyed by a commit hash (7+ characters): a string is the note (in the section its commit type implies), 'skip' leaves the commit out, { section, text } picks the section (Before you update, New, Improved, Fixed, Known limits), and an array gives several notes. Several commits may share one sentence; repeats collapse. 'versions' is keyed by version (or 'Unreleased'): 'highlights' is the one-line summary, 'add' is extra notes for work that has no commit of its own, 'date' overrides the tag date, 'handwritten' leaves every commit out so only 'add' is told. Write for a photographer: say what changed in their workflow, not how.",
   "versions": {
+    "2.0.0-beta.5": {
+      "highlights": "Two-way workflows with Lightroom Classic, Greycard and darktable, an opt-in Dealership Shot Tagger, and scan and update fixes.",
+      "handwritten": true,
+      "date": "2026-12-31",
+      "add": [
+        {
+          "section": "Before you update",
+          "text": "This is a test version. If something goes wrong, open an issue at github.com/24th-Frame-Media/conrod/issues and say what you pressed and what you saw. A screenshot helps."
+        },
+        {
+          "section": "Before you update",
+          "text": "On Windows, beta 2 cannot update itself. Close Conrod, then download the beta 5 setup file and double-click it. Your library, settings and entry list stay as they are. Updating from beta 3 or beta 4 inside Conrod should work; if not, use the setup file."
+        },
+        {
+          "section": "New",
+          "text": "Two-way workflow with Lightroom Classic, Greycard and darktable: bring in stars and flags from all three (never overwriting your own Conrod marks without asking), import folders directly from a Lightroom catalog, Greycard library or darktable library, and use Open in Lightroom, Open in Greycard or Open in darktable from Review."
+        },
+        {
+          "section": "New",
+          "text": "External presets in Conrod: choose Keep in Conrod to store them in Conrod's own library, Add to Lightroom or Add to Greycard (with a prompt before replacing an existing preset of the same name), or Save a copy to import a .dtstyle file into darktable."
+        },
+        {
+          "section": "New",
+          "text": "The Lightroom Classic plug-in now fills custom searchable Car number, Driver, Team and Burst fields in Lightroom's Metadata panel, and can create per-car collections on export."
+        },
+        {
+          "section": "New",
+          "text": "Opt-in experimental Dealership Shot Tagger: turn on the optional local AI model in Settings > AI models (off by default) for Dealership stock shoots. It groups frames by angle and side (RHD or LHD), marks high-confidence angles ready, shows top-3 quick picks to confirm or fix in one click, tracks covered and missing angles, flags visible number plates, and writes hierarchical Dealer|... XMP keywords."
+        },
+        {
+          "section": "Fixed",
+          "text": "Scanning an album with an unreadable photo no longer stops stars, labels and keywords from being written for the readable photos."
+        },
+        {
+          "section": "Fixed",
+          "text": "Checking for updates in the Linux package now reports new releases and links to the releases page instead of showing a platform error."
+        },
+        {
+          "section": "Fixed",
+          "text": "Uninstalling Conrod on Windows now removes empty folders under %LOCALAPPDATA%\\Conrod without touching files you placed there."
+        },
+        {
+          "section": "Known limits",
+          "text": "Culling still makes mistakes. It can reject a good photo, and a blurred one can still get 3 stars or more. Look through the rejects before deleting anything."
+        },
+        {
+          "section": "Known limits",
+          "text": "Non-Canon RAW files are still lightly tested, and DNG files are not read."
+        },
+        {
+          "section": "Known limits",
+          "text": "The experimental Dealership Shot Tagger is opt-in and early (around 83-85% un-gated accuracy, around 98.6% at high confidence), and runs slower on computers without a graphics card."
+        },
+        {
+          "section": "Known limits",
+          "text": "Lightroom Classic and darktable two-way features were checked with test catalogs, XML and plug-in tests rather than a full live shoot. darktable styles still import via a saved .dtstyle copy."
+        },
+        {
+          "section": "Known limits",
+          "text": "Tablet, phone, Mac and the live helper are still not in beta 5."
+        }
+      ]
+    },
     "2.0.0-beta.4": {
       "highlights": "RAW files from more camera brands, better at spotting motion blur, and a round of fixes for testers.",
       "handwritten": true,
