@@ -74,18 +74,6 @@ pub fn fit_scale_and_size(
     }
 }
 
-/// The shape the stage takes: the photo's own shape once the file is known,
-/// else the frame's recorded one.
-pub fn stage_ratio(frame_w: f64, frame_h: f64, natural_w: f64, natural_h: f64) -> f64 {
-    if natural_w > 0.0 && natural_h > 0.0 {
-        return natural_w / natural_h;
-    }
-    if frame_w > 0.0 && frame_h > 0.0 {
-        return frame_w / frame_h;
-    }
-    3.0 / 2.0
-}
-
 /// How far the photo may move from the middle: its own edges stop at the
 /// stage's edges.
 pub fn clamp_pan(value: f64, scale: f64, image_dimension: f64, container_dimension: f64) -> f64 {
@@ -168,48 +156,6 @@ pub fn focus_view(
     }
 }
 
-/// The gap between compared frames, physical pixels.
-pub const TILE_GAP: f64 = 4.0;
-
-/// The compare view's grid: one frame, two side by side, or three or four in a
-/// square.
-pub fn tile_grid(n: usize) -> (usize, usize) {
-    match n {
-        0 | 1 => (1, 1),
-        2 => (2, 1),
-        _ => (2, 2),
-    }
-}
-
-/// Where each of `n` tiles goes in a view of `width` by `height` physical
-/// pixels: x, y, width, height, with `TILE_GAP` between.
-pub fn tile_rects(width: f64, height: f64, n: usize) -> Vec<(f64, f64, f64, f64)> {
-    let (cols, rows) = tile_grid(n);
-    let w = ((width - TILE_GAP * (cols - 1) as f64) / cols as f64).max(1.0);
-    let h = ((height - TILE_GAP * (rows - 1) as f64) / rows as f64).max(1.0);
-    (0..n.max(1))
-        .map(|k| {
-            let (col, row) = ((k % cols) as f64, (k / cols) as f64);
-            (col * (w + TILE_GAP), row * (h + TILE_GAP), w, h)
-        })
-        .collect()
-}
-
-/// A point's offset from the middle of the tile it is over: the view's middle
-/// with one tile, the middle of the tile under the point in a compare view.
-/// Between the tiles, or over an empty cell, there is nothing to hold.
-pub fn offset_in_tile(width: f64, height: f64, n: usize, at: (f64, f64)) -> (f64, f64) {
-    if n <= 1 {
-        return (at.0 - width / 2.0, at.1 - height / 2.0);
-    }
-    tile_rects(width, height, n)
-        .into_iter()
-        .find(|&(x, y, w, h)| at.0 >= x && at.0 < x + w && at.1 >= y && at.1 < y + h)
-        .map_or((0.0, 0.0), |(x, y, w, h)| {
-            (at.0 - (x + w / 2.0), at.1 - (y + h / 2.0))
-        })
-}
-
 /// The zoom in display pixels per image pixel: `asked` when it is one, else the
 /// fit of an `image` into a `cell`. A fit never enlarges.
 pub fn effective(asked: f64, cell: (f64, f64), image: (f64, f64)) -> f64 {
@@ -228,18 +174,6 @@ pub fn effective(asked: f64, cell: (f64, f64), image: (f64, f64)) -> f64 {
 /// viewer.
 pub fn wheel_factor(delta: f64) -> f64 {
     (delta * 0.0025).exp()
-}
-
-/// One axis of a touchpad's pan: the view's centre along a `frame` of image
-/// pixels, `shown` of them in view, moved `by` image pixels the way the content
-/// goes. The pan stops at the frame's edge; a centre already past the edge is
-/// never pulled back in a jump.
-pub fn wheel_pan(centre: f64, by: f64, shown: f64, frame: f64) -> f64 {
-    if shown >= frame {
-        return centre;
-    }
-    let (low, high) = (shown / 2.0, frame - shown / 2.0);
-    (centre - by).clamp(centre.min(low), centre.max(high))
 }
 
 #[cfg(test)]
@@ -296,13 +230,6 @@ mod tests {
         let none = fit_scale_and_size(0.0, 0.0, 0.0, 0.0);
         assert_eq!(none.image_w, 800.0);
         assert_eq!(none.image_h, 600.0);
-    }
-
-    #[test]
-    fn the_stage_takes_the_photos_own_shape_not_the_recorded_one() {
-        assert_eq!(stage_ratio(6000.0, 4000.0, 800.0, 1200.0), 800.0 / 1200.0);
-        assert_eq!(stage_ratio(4000.0, 6000.0, 0.0, 0.0), 4000.0 / 6000.0);
-        assert_eq!(stage_ratio(0.0, 0.0, 0.0, 0.0), 1.5);
     }
 
     #[test]
@@ -393,51 +320,5 @@ mod tests {
         assert_eq!(effective(0.0, (1000.0, 1000.0), (400.0, 300.0)), 1.0);
         assert_eq!(effective(2.0, (1000.0, 1000.0), (6000.0, 4000.0)), 2.0);
         assert_eq!(effective(0.25, (10.0, 10.0), (6000.0, 4000.0)), 0.25);
-    }
-
-    #[test]
-    fn a_wheel_pan_stops_at_the_edge_and_is_still_when_the_frame_fits() {
-        assert_eq!(wheel_pan(3000.0, 100.0, 1000.0, 6000.0), 2900.0);
-        assert_eq!(wheel_pan(3000.0, -100.0, 1000.0, 6000.0), 3100.0);
-        assert_eq!(wheel_pan(600.0, 400.0, 1000.0, 6000.0), 500.0);
-        assert_eq!(wheel_pan(5400.0, -400.0, 1000.0, 6000.0), 5500.0);
-        assert_eq!(wheel_pan(3000.0, 100.0, 6000.0, 6000.0), 3000.0);
-        assert_eq!(wheel_pan(3000.0, 100.0, 9000.0, 6000.0), 3000.0);
-        // Dragged out past the edge: back in is free, further out is held.
-        assert_eq!(wheel_pan(200.0, 100.0, 1000.0, 6000.0), 200.0);
-        assert_eq!(wheel_pan(200.0, -100.0, 1000.0, 6000.0), 300.0);
-    }
-
-    #[test]
-    fn a_point_is_measured_from_the_middle_of_its_own_tile() {
-        assert_eq!(
-            offset_in_tile(1000.0, 600.0, 1, (700.0, 100.0)),
-            (200.0, -200.0)
-        );
-        // Two side by side: tiles of 498 at 0 and 502.
-        assert_eq!(offset_in_tile(1000.0, 600.0, 2, (249.0, 300.0)), (0.0, 0.0));
-        assert_eq!(
-            offset_in_tile(1000.0, 600.0, 2, (851.0, 100.0)),
-            (100.0, -200.0)
-        );
-        assert_eq!(
-            offset_in_tile(1000.0, 600.0, 2, (500.0, 300.0)),
-            (0.0, 0.0),
-            "the gap"
-        );
-        // Four in a square: the lower right tile's middle is (751, 451).
-        assert_eq!(
-            offset_in_tile(1000.0, 600.0, 4, (761.0, 441.0)),
-            (10.0, -10.0)
-        );
-        // Three tiles of a set of four: the fourth cell is empty.
-        assert_eq!(offset_in_tile(1000.0, 600.0, 3, (761.0, 441.0)), (0.0, 0.0));
-        assert_eq!(tile_grid(1), (1, 1));
-        assert_eq!(tile_grid(2), (2, 1));
-        assert_eq!(tile_grid(3), (2, 2));
-        assert_eq!(tile_grid(4), (2, 2));
-        let rects = tile_rects(1000.0, 600.0, 2);
-        assert_eq!(rects[0], (0.0, 0.0, 498.0, 600.0));
-        assert_eq!(rects[1], (502.0, 0.0, 498.0, 600.0));
     }
 }

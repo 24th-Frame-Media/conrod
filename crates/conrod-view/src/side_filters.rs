@@ -276,15 +276,6 @@ pub fn label_counts(
     label_counts_with_palette(frames, keepers, palette)
 }
 
-/// One count per option, from a function that counts the frames an option would
-/// show. The options keep their order.
-pub fn count_options<T: Copy>(options: &[T], count_for: impl Fn(T) -> i64) -> Vec<(T, i64)> {
-    options
-        .iter()
-        .map(|option| (*option, count_for(*option)))
-        .collect()
-}
-
 /// The word for a facet value in its list.
 pub fn facet_text(kind: &str, value: &str) -> String {
     if kind == "number" {
@@ -502,14 +493,6 @@ mod tests {
         assert_eq!(rating_label(&unrated_purple, false, None), Some("purple"));
         assert_eq!(rating_label(&unrated_invalid, false, None), None);
         assert_eq!(rating_label(&unrated_none, false, None), None);
-    }
-
-    #[test]
-    fn option_counts_come_from_the_function_that_would_show_them() {
-        assert_eq!(
-            count_options(&["a", "b"], |option| if option == "a" { 3 } else { 0 }),
-            vec![("a", 3), ("b", 0)]
-        );
     }
 
     #[test]

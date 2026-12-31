@@ -63,11 +63,6 @@ pub static TABS: [Tab; 7] = [
     },
 ];
 
-/// The tabs a photographer sees. Hidden tabs live under System > Advanced.
-pub fn visible_tabs() -> Vec<&'static Tab> {
-    TABS.iter().filter(|tab| !tab.hidden).collect()
-}
-
 /// One entry of the section list on the left of the Settings page.
 pub struct Nav {
     pub id: &'static str,
@@ -1119,16 +1114,6 @@ pub fn tab_by_id(id: &str) -> Option<&'static Tab> {
     TABS.iter().find(|tab| tab.id == id)
 }
 
-pub fn key_tab(key: &str) -> Option<&'static str> {
-    if let Some(section) = section_of(key) {
-        return Some(section.tab);
-    }
-    EXTRA_KEY_TABS
-        .iter()
-        .find(|(extra, _)| *extra == key)
-        .map(|(_, tab)| *tab)
-}
-
 pub fn fields_of(section_id: &str) -> Vec<&'static Field> {
     SECTIONS
         .iter()
@@ -1187,22 +1172,6 @@ pub fn changes(draft: &Map<String, Value>, saved: &Map<String, Value>) -> Map<St
     keys.into_iter()
         .filter_map(|key| draft.get(&key).cloned().map(|value| (key, value)))
         .collect()
-}
-
-/// Unsaved-change counts per tab, so each tab can show its own dot.
-pub fn dirty_tabs(
-    draft: &Map<String, Value>,
-    saved: &Map<String, Value>,
-) -> BTreeMap<&'static str, i64> {
-    let mut counts: BTreeMap<&'static str, i64> = TABS.iter().map(|tab| (tab.id, 0)).collect();
-    for key in dirty_keys(draft, saved) {
-        if let Some(tab) = key_tab(&key) {
-            if let Some(count) = counts.get_mut(tab) {
-                *count += 1;
-            }
-        }
-    }
-    counts
 }
 
 /// Unsaved-change counts per section-list entry, so each entry can show its own dot.
@@ -1488,8 +1457,6 @@ mod tests {
             seen.contains_key("vlm_strategy"),
             "vlm_strategy is still on the page"
         );
-        // A whole list, rendered by the providers section.
-        assert!(key_tab("vlm_services").is_some());
         assert_eq!(
             SECTIONS.len(),
             15,
@@ -1511,17 +1478,6 @@ mod tests {
 
     #[test]
     fn workflow_is_hidden_from_photographers_and_lives_under_system_advanced() {
-        assert_eq!(
-            visible_tabs().iter().map(|t| t.id).collect::<Vec<_>>(),
-            [
-                "culling",
-                "identification",
-                "metadata",
-                "lightroom",
-                "system",
-                "about"
-            ]
-        );
         assert!(tab_by_id("workflow").unwrap().hidden);
         assert_eq!(tab_by_id("about").unwrap().label, "About");
     }
@@ -1674,10 +1630,6 @@ mod tests {
         }
         assert_eq!(tab_by_id("culling").unwrap().label, "Culling");
         assert!(tab_by_id("nope").is_none());
-        assert_eq!(key_tab("read_plates"), Some("identification"));
-        assert_eq!(key_tab("moments_threshold"), Some("identification"));
-        assert_eq!(key_tab("vlm_services"), Some("identification"));
-        assert_eq!(key_tab("not_a_setting"), None);
     }
 
     #[test]
@@ -1774,39 +1726,11 @@ mod tests {
         let mut keys = dirty_keys(&draft, &saved);
         keys.sort();
         assert_eq!(keys, ["blur_strictness", "burst_gap"]);
-        assert_eq!(
-            dirty_tabs(&draft, &saved),
-            BTreeMap::from([
-                ("about", 0),
-                ("culling", 2),
-                ("identification", 0),
-                ("lightroom", 0),
-                ("metadata", 0),
-                ("system", 0),
-                ("workflow", 0),
-            ])
-        );
         let mut services = saved.clone();
         services.insert("vlm_services".into(), json!([{ "id": "a" }, { "id": "b" }]));
-        assert_eq!(
-            dirty_tabs(&services, &saved).get("identification"),
-            Some(&1)
-        );
         let mut more = draft.clone();
         more.insert("close_to_tray".into(), json!(true));
         more.insert("odd_key".into(), json!(1));
-        assert_eq!(
-            dirty_tabs(&more, &saved),
-            BTreeMap::from([
-                ("about", 0),
-                ("culling", 2),
-                ("identification", 0),
-                ("lightroom", 0),
-                ("metadata", 1),
-                ("system", 0),
-                ("workflow", 0),
-            ])
-        );
         let mut empty_keys: Vec<String> = dirty_keys(&Map::new(), &saved);
         empty_keys.sort();
         let mut saved_keys: Vec<String> = saved.keys().cloned().collect();
@@ -1888,8 +1812,6 @@ mod tests {
             move_identify_stage(Some(&json!(["ocr", "decision", "vision"])), "ocr", 1),
             ["decision", "ocr", "vision"]
         );
-        assert_eq!(key_tab("identify_parallel"), Some("workflow"));
-        assert_eq!(key_tab("identify_order"), Some("workflow"));
     }
 
     #[test]
@@ -2023,17 +1945,6 @@ mod tests {
             Some("For a list that repeats a number in several groups (for example \"Supersprint A\"). Leave empty when numbers are unique.")
         );
 
-        // The reader pair sits with the race-number toggle; the fast path
-        // sits with the entry list it fills from. All are Identification.
-        for key in [
-            "number_reader",
-            "roundel_threshold",
-            "entry_fast_path",
-            "entry_fast_path_confidence",
-            "entry_group",
-        ] {
-            assert_eq!(key_tab(key), Some("identification"), "{key}");
-        }
         let ai_models: Vec<&str> = fields_of("ai-models").iter().map(|f| f.key).collect();
         assert!(ai_models.contains(&"number_reader"), "{ai_models:?}");
         assert!(ai_models.contains(&"roundel_threshold"), "{ai_models:?}");

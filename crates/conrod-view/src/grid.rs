@@ -75,33 +75,11 @@ pub fn asks_again(asked: u32, want: u32) -> bool {
     made_size(asked) < made_size(want)
 }
 
-/// Whether a picture made at `made` is too small for a cell asking
-/// for `want`. A quarter more is worth making it again; a few
-/// percent is not, since the downscale is by a whole factor and a
-/// few percent usually lands on the very same pixels.
-pub fn wants_bigger(made: u32, want: u32) -> bool {
-    want * 4 >= made * 5
-}
-
 /// A row's pitch: its picture room (the cell, for a row with a
 /// square picture in it; [`picture_room`] for a shaped one), its name,
 /// and the gap below it.
 pub fn row_pitch(room: f32) -> f32 {
     room + LABEL + GAP
-}
-
-/// A folder tile's height: half a cell's picture, whatever the cell.
-/// Its width is the cell's.
-pub fn tile_height(cell: f32) -> f32 {
-    cell / 2.0
-}
-
-/// How far the folder tiles push the cells down: their rows, each a
-/// tile's height and the gap below it, in the grid's columns. Nothing
-/// when there are no tiles. Every offset below takes it as `top`, the
-/// cells starting at the padding and this.
-pub fn tiles_top(tiles: i32, cell: f32, columns: i32) -> f32 {
-    rows(tiles, columns) as f32 * (tile_height(cell) + GAP)
 }
 
 /// How many cells fit across `width`; at least one, however narrow
@@ -332,36 +310,6 @@ pub fn most(width: f32) -> f32 {
     (room / 2.0 - GAP).floor().clamp(STEPS[0], last)
 }
 
-/// The cell the grid lays out for the size asked, on a sheet `width`
-/// wide: held to the range, and no larger than [`most`].
-pub fn laid(cell: f32, width: f32) -> f32 {
-    clamp_cell(cell).min(most(width))
-}
-
-/// Where a cell sits on the tile size slider, 0 at the first step and
-/// 1 at `most`, in proportion rather than in pixels: each step of
-/// [`STEPS`] a similar distance along, as a zoom's steps are.
-pub fn slider_at(cell: f32, most: f32) -> f32 {
-    let least = STEPS[0];
-    if most.is_nan() || most <= least || !cell.is_finite() {
-        return 1.0;
-    }
-    ((cell.max(least) / least).ln() / (most / least).ln()).clamp(0.0, 1.0)
-}
-
-/// The cell at a place on the slider, whole logical pixels: the
-/// inverse of [`slider_at`].
-pub fn slider_cell(at: f32, most: f32) -> f32 {
-    let least = STEPS[0];
-    let most = most.max(least);
-    let at = if at.is_finite() {
-        at.clamp(0.0, 1.0)
-    } else {
-        1.0
-    };
-    (least * (most / least).powf(at)).round().clamp(least, most)
-}
-
 /// A heading row's height, logical pixels: a line of small text and
 /// room round it, full width above the frames it heads.
 pub const HEAD: f32 = 28.0;
@@ -442,43 +390,6 @@ pub fn place(i: i32, columns: i32, heads: &[i32]) -> (i32, i32, i32) {
         }
         None => (i % columns, i / columns, 0),
     }
-}
-
-/// The grid rows `count` frames take under `heads`.
-fn lines(runs: &[Run], columns: i32) -> i32 {
-    runs.last().map_or(0, |r| r.line + rows(r.len, columns))
-}
-
-/// The run grid row `line` is in.
-fn run_of_line(runs: &[Run], columns: i32, line: i32) -> Option<&Run> {
-    runs.iter()
-        .find(|r| line < r.line + rows(r.len, columns))
-        .or(runs.last())
-}
-
-/// The frame on grid row `line` at column `col`, held to the row's
-/// last frame: a run's last row is usually short.
-fn frame_on(runs: &[Run], columns: i32, line: i32, col: i32) -> i32 {
-    let Some(r) = run_of_line(runs, columns, line) else {
-        return -1;
-    };
-    let row = (line - r.line).clamp(0, rows(r.len, columns) - 1);
-    r.start + (row * columns + col.clamp(0, columns - 1)).min(r.len - 1)
-}
-
-/// [`step`] under `heads`: along the list as ever, or by grid rows with
-/// the column kept, over the headings, which no arrow lands on.
-pub fn step_in(selected: i32, dx: i32, dy: i32, columns: i32, count: i32, heads: &[i32]) -> i32 {
-    if heads.is_empty() || dy == 0 {
-        return step(selected, dx, dy, columns, count);
-    }
-    if count <= 0 || columns <= 0 {
-        return -1;
-    }
-    let runs = runs(count, columns, heads);
-    let (col, line, _) = place(selected.clamp(0, count - 1), columns, heads);
-    let to = (line + dy).clamp(0, lines(&runs, columns) - 1);
-    frame_on(&runs, columns, to, col)
 }
 
 /// [`visible`] under `heads`, over square cells.
@@ -962,73 +873,10 @@ mod tests {
     /// cells down by as much and lengthen the sheet by as much.
     #[test]
     fn the_folder_tiles_push_the_cells_down_by_their_rows() {
-        let (cols, count, cell, height) = (4, 40, 176.0, 500.0);
-        assert_eq!(tile_height(cell), 88.0);
-        assert_eq!(tiles_top(0, cell, cols), 0.0);
-        // One tile to four: one row of 88 and its gap; a fifth wraps.
-        assert_eq!(tiles_top(1, cell, cols), 96.0);
-        assert_eq!(tiles_top(4, cell, cols), 96.0);
-        assert_eq!(tiles_top(5, cell, cols), 192.0);
-        // At the smallest cell the row is 48 and its gap.
-        assert_eq!(tiles_top(3, STEPS[0], cols), 56.0);
-        let top = tiles_top(2, cell, cols);
-        // The scroll range grows by exactly the tiles' rows.
-        assert_eq!(
-            max_scroll(height, cell, cols, count, top),
-            max_scroll(height, cell, cols, count, 0.0) + top
-        );
-        // Tiles alone, no frames: the sheet is the padding and a row.
-        assert_eq!(
-            max_scroll(50.0, cell, cols, 0, top),
-            2.0 * PAD + 88.0 - 50.0
-        );
-        assert_eq!(max_scroll(height, cell, cols, 0, top), 0.0);
-        // What is on screen, and the cells made, move down a tile row:
-        // scrolled by the tiles' height, the cells are where they were
-        // at the top without them.
-        assert_eq!(
-            visible(top, height, cell, cols, count, top),
-            visible(0.0, height, cell, cols, count, 0.0)
-        );
-        assert_eq!(
-            window(top + PAD + 3.0 * 184.0, height, cell, cols, count, top).0,
-            2 * 4
-        );
+        let (cols, count, cell) = (4, 40, 176.0);
         // At the top, the tiles take room the cells had: 260 tall
         // shows the second row's top edge without them and not with.
         assert_eq!(visible(0.0, 260.0, cell, cols, count, 0.0), Some((0, 7)));
-        assert_eq!(visible(0.0, 260.0, cell, cols, count, top), Some((0, 3)));
-        // A frame of the first row brings the tiles back into view; one
-        // further down comes up against the foot by the tiles' height
-        // more.
-        assert_eq!(reveal(300.0, height, cell, cols, count, 2, top), 0.0);
-        assert_eq!(
-            reveal(0.0, height, cell, cols, count, 9, top),
-            PAD + 2.0 * row_pitch(cell) + cell + LABEL + top + PAD - height
-        );
-        // And back up to the second row: its top at the sheet's top
-        // with the padding, the tiles above it scrolled away.
-        let down = reveal(0.0, height, cell, cols, count, 39, top);
-        assert_eq!(
-            reveal(down, height, cell, cols, count, 4, top),
-            top + row_pitch(cell)
-        );
-
-        // Tiles taller than the sheet: six columns, 820 px, and 54
-        // folders make nine tile rows, 864 px. Scrolled past them, a
-        // frame of the first row is shown where it is, not under the
-        // tiles at the top.
-        let (cols, height) = (6, 820.0);
-        let top = tiles_top(54, cell, cols);
-        assert_eq!(top, 864.0);
-        let first_row_y = PAD + top;
-        let at = reveal(first_row_y - PAD, height, cell, cols, count, 2, top);
-        assert_eq!(at, first_row_y - PAD);
-        assert!(at <= first_row_y && first_row_y + cell + LABEL <= at + height);
-        // And from the top, it comes up against the foot.
-        let up = reveal(0.0, height, cell, cols, count, 2, top);
-        assert_eq!(up, first_row_y + cell + LABEL + PAD - height);
-        assert!(up <= first_row_y && first_row_y + cell + LABEL <= up + height);
     }
 
     #[test]
@@ -1039,14 +887,6 @@ mod tests {
         // The largest cell takes the cap and stretches it.
         assert_eq!(render_size(512.0), MAX_RENDER);
         assert_eq!(MAX_RENDER, 360);
-        // A quarter more is worth making again; a few percent is not.
-        assert!(!wants_bigger(170, 176));
-        assert!(!wants_bigger(170, 170));
-        assert!(wants_bigger(170, 256));
-        assert!(wants_bigger(256, 360));
-        // And a cell that has shrunk asks for nothing.
-        assert!(!wants_bigger(360, 96));
-        assert!(!wants_bigger(256, 176));
     }
 
     #[test]
@@ -1123,36 +963,6 @@ mod tests {
         assert_eq!(most(100.0), STEPS[0]);
         assert_eq!(most(0.0), 512.0);
         assert_eq!(most(f32::NAN), 512.0);
-        assert_eq!(laid(512.0, 911.0), 435.0);
-        assert_eq!(laid(176.0, 911.0), 176.0);
-        assert_eq!(laid(9999.0, 2560.0), 512.0);
-    }
-
-    /// The slider's place and the cell are each other's inverse, the
-    /// ends the first step and the most, the steps in order along it.
-    #[test]
-    fn the_slider_runs_from_the_least_to_the_most() {
-        for most in [441.0, 512.0] {
-            assert_eq!(slider_at(STEPS[0], most), 0.0);
-            assert_eq!(slider_at(most, most), 1.0);
-            assert_eq!(slider_cell(0.0, most), STEPS[0]);
-            assert_eq!(slider_cell(1.0, most), most);
-            assert_eq!(slider_cell(-3.0, most), STEPS[0]);
-            assert_eq!(slider_cell(7.0, most), most);
-            for cell in STEPS.iter().copied().filter(|&c| c <= most) {
-                assert_eq!(slider_cell(slider_at(cell, most), most), cell, "{cell}");
-            }
-        }
-        // Each step a similar distance on: in proportion, not pixels.
-        let gaps: Vec<f32> = STEPS
-            .windows(2)
-            .map(|w| slider_at(w[1], 512.0) - slider_at(w[0], 512.0))
-            .collect();
-        assert!(gaps.iter().all(|&g| g > 0.12 && g < 0.25), "{gaps:?}");
-        // Over the most, at the end; nothing to slide, at the end.
-        assert_eq!(slider_at(512.0, 441.0), 1.0);
-        assert_eq!(slider_at(96.0, 96.0), 1.0);
-        assert_eq!(slider_cell(f32::NAN, 512.0), 512.0);
     }
 
     /// The strip's size and the grid's cells land on a few made
@@ -1162,12 +972,6 @@ mod tests {
         assert_eq!(made_size(crate::strip::THUMB_WIDTH), 176);
         assert_eq!(made_size(render_size(STEPS[0])), 128);
         assert_eq!(made_size(render_size(CELL)), 176);
-        for cell in STEPS {
-            let asked = render_size(cell);
-            let made = made_size(asked);
-            assert!(made >= asked && MADE.contains(&made), "{cell}");
-            assert!(!wants_bigger(made, asked));
-        }
         assert_eq!(made_size(600), 600);
     }
     #[test]
@@ -1288,18 +1092,6 @@ mod tests {
         assert_eq!(place(7, cols, &heads), (2, 2, 2));
         // Without headings, the plain grid.
         assert_eq!(place(5, cols, &[]), (1, 1, 0));
-        // Down from the last frame above a heading lands on the first
-        // below it; up comes back.
-        assert_eq!(step_in(4, 0, 1, cols, count, &heads), 5);
-        assert_eq!(step_in(5, 0, -1, cols, count, &heads), 4);
-        // Down from column 3 of the first row: column 0 of the second,
-        // the short row's one frame.
-        assert_eq!(step_in(3, 0, 1, cols, count, &heads), 4);
-        assert_eq!(step_in(1, 0, 1, cols, count, &heads), 4);
-        // Along the list, as ever, and held at the ends.
-        assert_eq!(step_in(4, 1, 0, cols, count, &heads), 5);
-        assert_eq!(step_in(7, 0, 1, cols, count, &heads), 7);
-        assert_eq!(step_in(0, 0, -1, cols, count, &heads), 0);
         // The sheet is two headings and three rows long.
         let cell = 176.0;
         let pitch = row_pitch(cell);

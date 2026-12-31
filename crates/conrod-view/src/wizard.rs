@@ -363,18 +363,6 @@ fn child_label(group: &Group, choice: &Choice) -> String {
     )
 }
 
-fn group_of(preset: &str) -> Option<(&'static Group, Option<&'static Choice>)> {
-    for group in WIZARD_GROUPS.iter() {
-        if group.id == preset {
-            return Some((group, None));
-        }
-        if let Some(choice) = group.choices.iter().find(|choice| choice.id == preset) {
-            return Some((group, Some(choice)));
-        }
-    }
-    None
-}
-
 /// The engine's settings as the typed struct the capability registry reads.
 /// Every screen holds its settings as JSON, so this is the only bridge the
 /// pickers need; anything serde cannot read falls back to the defaults, where
@@ -440,26 +428,6 @@ pub fn shoot_type_options(settings: Option<&Value>, current: Option<&str>) -> Ve
         });
     }
     options
-}
-
-/// The words a chosen shoot type shows in a picker; an unknown id reads as
-/// itself, as React's `profileLabel` did.
-pub fn shoot_type_label(preset: &str) -> String {
-    match group_of(preset) {
-        Some((group, Some(choice))) => child_label(group, choice),
-        Some((group, None)) => general_label(group),
-        None => preset.to_string(),
-    }
-}
-
-/// The hint under a picker: the chosen type's own, else its group's, so a
-/// group's general preset never borrows a type's sentence.
-pub fn shoot_type_hint(preset: &str) -> String {
-    match group_of(preset) {
-        Some((_, Some(choice))) => t(choice.hint, None, None),
-        Some((group, None)) => t(group.hint, None, None),
-        None => String::new(),
-    }
 }
 
 fn choice_of(id: &str) -> Option<&'static Choice> {
@@ -1069,27 +1037,6 @@ mod tests {
         let last = unknown.last().expect("the stored type");
         assert_eq!(last.id, "something-new");
         assert_eq!(last.label, "something-new");
-    }
-
-    #[test]
-    fn a_chosen_shoot_type_shows_its_own_words_and_hint_and_a_general_one_its_groups() {
-        assert_eq!(
-            shoot_type_label("motorsport-track"),
-            "Motorsport · Track days"
-        );
-        assert_eq!(
-            shoot_type_hint("motorsport-track"),
-            "Road cars on a circuit"
-        );
-        assert_eq!(shoot_type_label("heavy-vehicle"), "Heavy vehicles");
-        assert_eq!(
-            shoot_type_hint("heavy-vehicle"),
-            "Trucks, buses and heavy gear"
-        );
-        assert_eq!(shoot_type_label("mix"), "Mixed · general");
-        // An unknown id reads as itself, with no hint to borrow.
-        assert_eq!(shoot_type_label("something-new"), "something-new");
-        assert_eq!(shoot_type_hint("something-new"), "");
     }
 
     #[test]

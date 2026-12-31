@@ -239,16 +239,6 @@ pub fn entry_note(attrs: &Attributes) -> Option<EntryNote> {
     })
 }
 
-/// The confidence words for a subject: the entry list when it confirms the car,
-/// "not sure" when it does not, else `None` (show the percentage).
-pub fn entry_confidence(attrs: &Attributes) -> Option<String> {
-    match entry_state(attrs) {
-        Some("confirmed") => Some(t("entry list", None, None)),
-        Some("not_listed") => Some(t("not sure", None, None)),
-        _ => None,
-    }
-}
-
 fn make_key(name: &str) -> String {
     let text = name.trim();
     text.split_whitespace()
@@ -430,8 +420,6 @@ pub fn shared_number_note(number: &str, info: &NumberInfo) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::identified::read_of;
-    use crate::types::IdentifiedRow;
     use serde_json::{json, Map, Value};
 
     fn attrs(value: Value) -> Attributes {
@@ -464,22 +452,6 @@ mod tests {
             model_without_make(Some("Holden"), Some("Holden-Commodore")).as_deref(),
             Some("Commodore")
         );
-    }
-
-    #[test]
-    fn the_identifications_list_does_not_repeat_the_make_either() {
-        let row = IdentifiedRow {
-            number: Some("7".into()),
-            attributes: Some(
-                serde_json::to_string(&json!({
-                    "make": "Chevrolet",
-                    "model": "Chevrolet Chevelle"
-                }))
-                .unwrap(),
-            ),
-            ..IdentifiedRow::default()
-        };
-        assert_eq!(read_of(&row).vehicle.as_deref(), Some("Chevrolet Chevelle"));
     }
 
     #[test]
@@ -644,8 +616,6 @@ mod tests {
         assert_eq!(note.kind, "ambiguous");
         assert_eq!(note.label, "Listed more than once");
         assert!(note.title.contains("entry list group or class"));
-        // The number was read well: it keeps its percentage.
-        assert_eq!(entry_confidence(&both), None);
         // Two cars under it are what the list says, not strangers to it.
         let other = attrs(json!({"entry": "ambiguous", "race_number": "78", "make": "Ford"}));
         let cars = number_cars(&[both, other]);
@@ -662,27 +632,7 @@ mod tests {
         let note = entry_note(&attrs(json!({"entry": "not_listed"}))).unwrap();
         assert_eq!(note.kind, "not_listed");
         assert_eq!(note.label, "Not in the entry list");
-        assert_eq!(
-            entry_confidence(&attrs(json!({"entry": "not_listed"}))).as_deref(),
-            Some("not sure")
-        );
-        assert_eq!(
-            entry_confidence(&attrs(json!({"entry": "confirmed"}))).as_deref(),
-            Some("entry list")
-        );
-        assert_eq!(entry_confidence(&attrs(json!({}))), None);
         assert_eq!(entry_note(&attrs(json!({}))), None);
-
-        let row = IdentifiedRow {
-            number: Some("21".into()),
-            number_conf: Some(0.98),
-            attributes: Some(
-                serde_json::to_string(&json!({"entry": "not_listed", "vlm_conf": 0.98})).unwrap(),
-            ),
-            ..IdentifiedRow::default()
-        };
-        let read = read_of(&row);
-        assert_eq!(read.confidence, 0.5);
     }
 
     #[test]

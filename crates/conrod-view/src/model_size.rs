@@ -6,18 +6,16 @@
 //! `models_status.sizes`; every answer here is pure. No jargon on screen: never
 //! a bit count, a file format or a precision name.
 
-use serde_json::{json, Value};
+use serde_json::Value;
 
-use crate::ai_card::{needs_line, pack_size_words, vram_words};
+use crate::ai_card::vram_words;
 use crate::i18n::t;
-use crate::types::{InstallInfo, ModelSizeModel, ModelSizeOption, Settings};
+use crate::types::{ModelSizeModel, ModelSizeOption, Settings};
 
 /// The setting's word for "pick what fits".
 pub const SIZE_AUTO: &str = "auto";
 /// Best first: the order a choice prefers them in, and the order they are listed.
 pub const SIZES: [&str; 2] = ["best", "small"];
-/// The two models the choice applies to, by the engine's ids.
-pub const SIZED_MODELS: [&str; 2] = ["spotter", "decider"];
 
 /// The setting's value: `best`, `small`, else `auto` (missing or unknown words
 /// too).
@@ -167,283 +165,6 @@ pub fn size_download_bytes(option: Option<&ModelSizeOption>) -> f64 {
     bytes.max(0) as f64
 }
 
-/// What a download of this size costs now, in plain words.
-pub fn size_download_words(option: Option<&ModelSizeOption>) -> String {
-    let Some(option) = option else {
-        return String::new();
-    };
-    if option.installed {
-        return t("On this PC", None, None);
-    }
-    let bytes = size_download_bytes(Some(option));
-    if bytes > 0.0 {
-        return t(
-            "About {size} download",
-            Some(&[("size", pack_size_words(bytes))]),
-            None,
-        );
-    }
-    String::new()
-}
-
-/// One size's card line: the download that will really be fetched, then what
-/// the card needs. One figure per card, from the engine's own missing bytes.
-pub fn size_needs_words(option: Option<&ModelSizeOption>) -> String {
-    let Some(option) = option else {
-        return String::new();
-    };
-    let row = json!({
-        "total_bytes": size_download_bytes(Some(option)),
-        "vramBytes": option.vram_bytes as f64,
-    });
-    needs_line("", Some(&row), false)
-}
-
-/// Whether any download is running or waiting: the card's shared busy rule.
-pub fn sizes_busy(install: Option<&InstallInfo>, queue: &[String]) -> bool {
-    install.is_some_and(|install| install.error.as_deref().is_none_or(str::is_empty))
-        || !queue.is_empty()
-}
-
-/// One size row's buttons.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct SizeActions {
-    pub download: bool,
-    pub retry: bool,
-    pub use_: bool,
-    pub disabled: bool,
-}
-
-/// One size of one model, as the card shows it.
-#[derive(Debug, Clone, PartialEq)]
-pub struct SizeRow {
-    pub size: Option<String>,
-    pub label: String,
-    pub download: String,
-    pub selected: bool,
-    pub recommended: bool,
-    pub in_use: bool,
-    pub pct: Option<i64>,
-    pub error: Option<String>,
-    pub state: &'static str,
-    pub actions: SizeActions,
-}
-
-/// The optional inputs of [`size_row`], with the JS defaults.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct SizeRowOptions<'a> {
-    /// The saved choice; `None` is Automatic.
-    pub choice: Option<&'a str>,
-    pub install: Option<&'a InstallInfo>,
-    pub queue: &'a [String],
-    pub recommended: Option<&'a str>,
-    /// The model's own switch; `None` means the JS default, on.
-    pub active: Option<bool>,
-}
-
-/// One size of one model, as the card shows it. `state` is one of in-use,
-/// installed, downloading, failed, missing, too-big; the buttons are Download
-/// (or Try again), Use, and nothing while it downloads. A download is disabled
-/// while any install runs, and when the card cannot hold the size.
-pub fn size_row(
-    model: Option<&ModelSizeModel>,
-    option: Option<&ModelSizeOption>,
-    options: SizeRowOptions<'_>,
-) -> SizeRow {
-    let size = option.map(|option| option.size.clone());
-    let id = option.map(|option| {
-        if option.progress_id.is_empty() {
-            size_row_id(
-                model.map(|model| model.id.as_str()).unwrap_or(""),
-                &option.size,
-            )
-        } else {
-            option.progress_id.clone()
-        }
-    });
-    let busy = sizes_busy(options.install, options.queue);
-    let active = options.active.unwrap_or(true);
-    let choice = options.choice.unwrap_or(SIZE_AUTO);
-    let in_use = active
-        && option.is_some_and(|option| option.installed)
-        && model.is_some_and(|model| model.active.as_deref() == size.as_deref());
-    let mut row = SizeRow {
-        size: size.clone(),
-        label: size_label(
-            size.as_deref(),
-            option.map(|option| option.vram_bytes as f64),
-        ),
-        download: size_download_words(option),
-        selected: size.as_deref() == Some(choice),
-        recommended: options
-            .recommended
-            .is_some_and(|recommended| size.as_deref() == Some(recommended)),
-        in_use,
-        pct: None,
-        error: None,
-        state: "missing",
-        actions: SizeActions::default(),
-    };
-    let Some(option) = option else {
-        return row;
-    };
-    if let Some(install) = options
-        .install
-        .filter(|install| Some(install.id.as_str()) == id.as_deref())
-    {
-        if let Some(error) = install.error.as_deref().filter(|error| !error.is_empty()) {
-            row.state = "failed";
-            row.error = Some(error.to_string());
-            row.actions = SizeActions {
-                retry: true,
-                disabled: busy,
-                ..SizeActions::default()
-            };
-            return row;
-        }
-        row.state = "downloading";
-        let total = install.total;
-        row.pct = (total > 0).then(|| {
-            ((install.done as f64 / total as f64) * 100.0)
-                .round()
-                .clamp(0.0, 100.0) as i64
-        });
-        return row;
-    }
-    if id
-        .as_deref()
-        .is_some_and(|id| options.queue.iter().any(|queued| queued == id))
-    {
-        row.state = "queued";
-        return row;
-    }
-    if option.installed {
-        row.state = if in_use { "in-use" } else { "installed" };
-        row.actions = SizeActions {
-            use_: active && !in_use && size.as_deref() != Some(choice),
-            ..SizeActions::default()
-        };
-        return row;
-    }
-    if option.fits == Some(false) {
-        row.state = "too-big";
-        return row;
-    }
-    row.state = "missing";
-    row.actions = SizeActions {
-        download: true,
-        disabled: busy,
-        ..SizeActions::default()
-    };
-    row
-}
-
-/// The plain word for a size row's state.
-pub fn size_state_word(row: Option<&SizeRow>) -> String {
-    let Some(row) = row else {
-        return t("Not downloaded", None, None);
-    };
-    match row.state {
-        "in-use" => t("In use", None, None),
-        "installed" => t("On this PC", None, None),
-        "downloading" => match row.pct {
-            Some(pct) => t(
-                "Downloading {pct}%",
-                Some(&[("pct", pct.to_string())]),
-                None,
-            ),
-            None => t("Downloading", None, None),
-        },
-        "queued" => t("Queued", None, None),
-        "failed" => t("Download failed", None, None),
-        "too-big" => t("Needs more video memory", None, None),
-        _ => t("Not downloaded", None, None),
-    }
-}
-
-/// The "Remove the other size" button's parts.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct OtherSize {
-    pub size: &'static str,
-    pub label: String,
-    pub hint: String,
-    pub disabled: bool,
-}
-
-/// The size the "Remove the other size" button frees: only when both sizes are
-/// on this PC, and never the one in use. Nothing is removed without it.
-pub fn other_size_to_remove(
-    model: Option<&ModelSizeModel>,
-    install: Option<&InstallInfo>,
-    queue: &[String],
-) -> Option<OtherSize> {
-    let model = model?;
-    let installed = model
-        .options
-        .iter()
-        .filter(|option| option.installed)
-        .count();
-    let active = model
-        .active
-        .as_deref()
-        .filter(|active| SIZES.contains(active))?;
-    if installed < 2 {
-        return None;
-    }
-    let size = SIZES.iter().copied().find(|size| *size != active)?;
-    let option = model.options.iter().find(|option| option.size == size);
-    let freed = option.map_or(0, |option| option.download_bytes);
-    Some(OtherSize {
-        size,
-        label: t("Remove the other size", None, None),
-        hint: t(
-            "Frees about {size} of disk space. {name} stays.",
-            Some(&[
-                ("size", pack_size_words(freed as f64)),
-                ("name", size_name(Some(active))),
-            ]),
-            None,
-        ),
-        disabled: sizes_busy(install, queue),
-    })
-}
-
-/// The Automatic row.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AutoRow {
-    pub size: &'static str,
-    pub label: String,
-    pub detail: String,
-    pub selected: bool,
-}
-
-/// The Automatic row: what it picks on this card, in plain words.
-pub fn auto_row(
-    model: Option<&ModelSizeModel>,
-    choice: Option<&str>,
-    free_bytes: Option<f64>,
-) -> AutoRow {
-    let choice = choice.unwrap_or(SIZE_AUTO);
-    let pick = model
-        .and_then(|model| model.active.as_deref())
-        .filter(|active| SIZES.contains(active))
-        .or_else(|| size_to_install(SIZE_AUTO, model, free_bytes));
-    let detail = match pick {
-        Some(pick) => t(
-            "Picks what fits this card. Here: {name}.",
-            Some(&[("name", size_name(Some(pick)))]),
-            None,
-        ),
-        None => t("Neither size fits this card right now.", None, None),
-    };
-    AutoRow {
-        size: SIZE_AUTO,
-        label: size_name(Some(SIZE_AUTO)),
-        detail,
-        selected: choice == SIZE_AUTO,
-    }
-}
-
 /// One radio of the wizard or the Settings card.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WizardSizeOption {
@@ -585,6 +306,7 @@ pub fn set_size(size: &str) -> Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     const GIB: f64 = 1073741824.0;
 
@@ -779,11 +501,6 @@ mod tests {
         // disk.
         let mut shared = size_option(Some(&spotter), "small").unwrap().clone();
         shared.missing_bytes = 1_107_410_272;
-        assert_eq!(size_download_words(Some(&shared)), "About 1.1 GB download");
-        assert_eq!(
-            size_download_words(size_option(Some(&installed), "small")),
-            "On this PC"
-        );
     }
 
     #[test]
@@ -806,30 +523,8 @@ mod tests {
             size_download_bytes(size_option(Some(&decider), "small")),
             1_802_853_984.0
         );
-        // The card line carries one download figure, the missing files for that
-        // choice, with the Spotter's shared projector counted once.
-        assert_eq!(
-            size_needs_words(size_option(Some(&spotter), "best")),
-            "About 2.7 GB download · needs about 3.5 GB of video memory"
-        );
-        assert_eq!(
-            size_needs_words(size_option(Some(&spotter), "small")),
-            "About 1.9 GB download · needs about 2.8 GB of video memory"
-        );
-        assert_eq!(
-            size_needs_words(size_option(Some(&decider), "best")),
-            "About 3.0 GB download · needs about 4.3 GB of video memory"
-        );
-        assert_eq!(
-            size_needs_words(size_option(Some(&decider), "small")),
-            "About 1.8 GB download · needs about 3.3 GB of video memory"
-        );
         let mut shared = size_option(Some(&spotter), "small").unwrap().clone();
         shared.missing_bytes = 1_107_410_272;
-        assert!(
-            size_needs_words(Some(&shared)).starts_with("About 1.1 GB download · "),
-            "the projector is not fetched twice"
-        );
         assert_eq!(
             size_download_bytes(size_option(
                 Some(&model("spotter", &["best"], None, 12.0 * GIB)),
@@ -838,203 +533,6 @@ mod tests {
             0.0,
             "already on this PC"
         );
-        assert_eq!(size_needs_words(None), "");
-    }
-
-    #[test]
-    fn each_size_row_says_its_state_and_offers_one_download_or_use_button() {
-        let both = model("spotter", &["best", "small"], Some("best"), 12.0 * GIB);
-        let in_use = size_row(
-            Some(&both),
-            size_option(Some(&both), "best"),
-            SizeRowOptions::default(),
-        );
-        assert_eq!(in_use.state, "in-use");
-        assert_eq!(size_state_word(Some(&in_use)), "In use");
-        assert_eq!(in_use.actions, SizeActions::default());
-        let other = size_row(
-            Some(&both),
-            size_option(Some(&both), "small"),
-            SizeRowOptions::default(),
-        );
-        assert_eq!(other.state, "installed");
-        assert_eq!(size_state_word(Some(&other)), "On this PC");
-        assert!(other.actions.use_, "Use picks it");
-        let chosen = size_row(
-            Some(&both),
-            size_option(Some(&both), "small"),
-            SizeRowOptions {
-                choice: Some("small"),
-                ..SizeRowOptions::default()
-            },
-        );
-        assert!(!chosen.actions.use_, "already chosen");
-        assert!(chosen.selected);
-
-        let fresh = model("decider", &[], None, 3.5 * GIB);
-        let best = size_row(
-            Some(&fresh),
-            size_option(Some(&fresh), "best"),
-            SizeRowOptions {
-                recommended: fresh.recommended.as_deref(),
-                ..SizeRowOptions::default()
-            },
-        );
-        assert_eq!(best.state, "too-big", "Best does not fit this card");
-        assert_eq!(size_state_word(Some(&best)), "Needs more video memory");
-        assert!(!best.actions.download);
-        let small = size_row(
-            Some(&fresh),
-            size_option(Some(&fresh), "small"),
-            SizeRowOptions {
-                recommended: fresh.recommended.as_deref(),
-                ..SizeRowOptions::default()
-            },
-        );
-        assert_eq!(small.state, "missing");
-        assert!(small.recommended);
-        assert!(small.actions.download);
-        assert_eq!(small.download, "About 1.8 GB download");
-    }
-
-    #[test]
-    fn downloads_are_disabled_while_any_install_runs_and_a_size_shows_its_own_progress() {
-        let fresh = model("decider", &[], None, 12.0 * GIB);
-        let other = InstallInfo {
-            id: "pack:people".into(),
-            done: 10,
-            total: 100,
-            error: None,
-        };
-        assert!(sizes_busy(Some(&other), &[]));
-        assert!(
-            !sizes_busy(
-                Some(&InstallInfo {
-                    error: Some("disk full".into()),
-                    ..other.clone()
-                }),
-                &[]
-            ),
-            "a failure is not busy"
-        );
-        assert!(sizes_busy(None, &["pack:vehicles".to_string()]));
-        let blocked = size_row(
-            Some(&fresh),
-            size_option(Some(&fresh), "small"),
-            SizeRowOptions {
-                install: Some(&other),
-                ..SizeRowOptions::default()
-            },
-        );
-        assert!(blocked.actions.download);
-        assert!(blocked.actions.disabled);
-        let mine = InstallInfo {
-            id: "size:decider:small".into(),
-            done: 450,
-            total: 900,
-            error: None,
-        };
-        let running = size_row(
-            Some(&fresh),
-            size_option(Some(&fresh), "small"),
-            SizeRowOptions {
-                install: Some(&mine),
-                ..SizeRowOptions::default()
-            },
-        );
-        assert_eq!(running.state, "downloading");
-        assert_eq!(running.pct, Some(50));
-        assert_eq!(size_state_word(Some(&running)), "Downloading 50%");
-        assert!(!running.actions.download);
-        let failed = size_row(
-            Some(&fresh),
-            size_option(Some(&fresh), "small"),
-            SizeRowOptions {
-                install: Some(&InstallInfo {
-                    error: Some("Not enough disk space.".into()),
-                    ..mine
-                }),
-                ..SizeRowOptions::default()
-            },
-        );
-        assert_eq!(failed.state, "failed");
-        assert!(failed.actions.retry);
-        assert!(!failed.actions.disabled);
-        let queued = size_row(
-            Some(&fresh),
-            size_option(Some(&fresh), "small"),
-            SizeRowOptions {
-                queue: &["size:decider:small".to_string()],
-                ..SizeRowOptions::default()
-            },
-        );
-        assert_eq!(queued.state, "queued");
-    }
-
-    #[test]
-    fn remove_the_other_size_only_appears_with_both_sizes_on_this_pc_never_for_the_one_in_use() {
-        let one = model("spotter", &["best"], Some("best"), 12.0 * GIB);
-        assert_eq!(other_size_to_remove(Some(&one), None, &[]), None);
-        let both = model("spotter", &["best", "small"], Some("best"), 12.0 * GIB);
-        let remove = other_size_to_remove(Some(&both), None, &[]).unwrap();
-        assert_eq!(remove.size, "small");
-        assert_eq!(remove.label, "Remove the other size");
-        assert!(
-            remove
-                .hint
-                .contains("Frees about 1.9 GB of disk space. Best quality stays."),
-            "{}",
-            remove.hint
-        );
-        assert!(!remove.disabled);
-        assert!(
-            other_size_to_remove(
-                Some(&both),
-                Some(&InstallInfo {
-                    id: "x".into(),
-                    done: 1,
-                    total: 2,
-                    error: None
-                }),
-                &[]
-            )
-            .unwrap()
-            .disabled
-        );
-        let small = model("decider", &["best", "small"], Some("small"), 12.0 * GIB);
-        assert_eq!(
-            other_size_to_remove(Some(&small), None, &[]).unwrap().size,
-            "best"
-        );
-        assert_eq!(
-            other_size_to_remove(
-                Some(&ModelSizeModel {
-                    active: None,
-                    ..both
-                }),
-                None,
-                &[]
-            ),
-            None
-        );
-    }
-
-    #[test]
-    fn automatic_says_what_it_picks_on_this_card() {
-        let fresh = model("decider", &[], None, 3.5 * GIB);
-        assert_eq!(
-            auto_row(Some(&fresh), None, Some(3.5 * GIB)).detail,
-            "Picks what fits this card. Here: Smaller and faster."
-        );
-        let installed = model("decider", &["best"], Some("best"), 3.5 * GIB);
-        assert_eq!(
-            auto_row(Some(&installed), None, Some(3.5 * GIB)).detail,
-            "Picks what fits this card. Here: Best quality."
-        );
-        assert!(auto_row(Some(&fresh), None, Some(2.0 * GIB))
-            .detail
-            .contains("Neither size fits"));
-        assert!(auto_row(Some(&fresh), Some("auto"), None).selected);
     }
 
     #[test]
@@ -1174,33 +672,5 @@ mod tests {
                 .unwrap()
                 .recommended
         );
-    }
-
-    #[test]
-    fn an_installed_size_with_the_model_switched_off_is_not_in_use() {
-        let decider = model("decider", &["best"], Some("best"), 12.0 * GIB);
-        let off = size_row(
-            Some(&decider),
-            size_option(Some(&decider), "best"),
-            SizeRowOptions {
-                active: Some(false),
-                ..SizeRowOptions::default()
-            },
-        );
-        assert_eq!(off.state, "installed");
-        assert!(!off.in_use);
-        assert!(
-            !off.actions.use_,
-            "picking a size does not switch the model on"
-        );
-        let on = size_row(
-            Some(&decider),
-            size_option(Some(&decider), "best"),
-            SizeRowOptions {
-                active: Some(true),
-                ..SizeRowOptions::default()
-            },
-        );
-        assert_eq!(on.state, "in-use");
     }
 }

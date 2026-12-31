@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 
 use serde_json::{Map, Value};
 
-use crate::i18n::{t, tn, tx};
+use crate::i18n::{t, tx};
 use crate::types::Settings;
 
 fn arr_services(settings: &Settings, key: &str) -> Vec<Value> {
@@ -332,22 +332,6 @@ pub const ADD_ORDER: [&str; 6] = [
     "anthropic",
     "openai",
 ];
-
-/// The one-line description next to each Add row.
-pub fn add_desc(service_id: &str) -> &'static str {
-    match service_id {
-        "opencode" => "Credits key · many makers",
-        "openrouter" => "One key · many makers",
-        "ollama" => "One card per host · vision only",
-        "gemini" => "Google AI key",
-        "anthropic" => "Anthropic key",
-        "openai" => "OpenAI key",
-        _ => "",
-    }
-}
-
-pub const THINK_HINT: &str =
-    "Models reason step by step before answering. Off keeps reads fast and cheap.";
 
 /// One row of the always-present built-in card.
 pub struct BuiltinModel {
@@ -712,11 +696,6 @@ pub fn make_card(service_id: &str, options: CardOptions<'_>) -> Card {
         card.decision_sel = pick.id.to_string();
     }
     card
-}
-
-/// The Thinking default for every card.
-pub fn default_thinking() -> bool {
-    false
 }
 
 fn card_ready(card: &Card) -> bool {
@@ -2182,7 +2161,7 @@ pub struct PoolCount {
     pub svc: usize,
 }
 
-/// Everything `pool_count` and `summary_text` look at.
+/// Everything `pool_count` looks at.
 #[derive(Debug, Clone, Default)]
 pub struct PoolContext {
     pub builtin_vision: Vec<String>,
@@ -2228,52 +2207,6 @@ pub fn pool_count(ctx: &PoolContext) -> PoolCount {
 pub struct Summary {
     pub text: String,
     pub dot: &'static str,
-}
-
-pub fn summary_text(ctx: &PoolContext) -> Summary {
-    let pool = pool_count(ctx);
-    let routing = SHARING
-        .iter()
-        .find(|option| Some(option.id) == ctx.routing.as_deref())
-        .unwrap_or(&SHARING[0])
-        .name
-        .to_lowercase();
-    if pool.n == 0 {
-        return Summary {
-            text: t(
-                "No models in the pool. Enable a service and pick its models.",
-                None,
-                None,
-            ),
-            dot: "amber",
-        };
-    }
-    let models = tn(
-        "{n} model",
-        "{n} models",
-        pool.n as f64,
-        Some(&[("n", pool.n.to_string())]),
-        None,
-    );
-    let services = tn(
-        "{n} service",
-        "{n} services",
-        pool.svc as f64,
-        Some(&[("n", pool.svc.to_string())]),
-        None,
-    );
-    Summary {
-        text: t(
-            "{models} ready across {services}, shared {routing}",
-            Some(&[
-                ("models", models),
-                ("services", services),
-                ("routing", routing),
-            ]),
-            None,
-        ),
-        dot: "ok",
-    }
 }
 
 /// The Test button's verdict: ready only on a clean reply.
@@ -2505,22 +2438,6 @@ pub fn builtin_row_states(
     ]
 }
 
-/// The two choices of the plain Settings card.
-pub struct ChoiceText {
-    pub title: &'static str,
-    pub cost: &'static str,
-}
-
-pub static PC_CHOICE: ChoiceText = ChoiceText {
-    title: "On this PC",
-    cost: "Free. Nothing leaves your computer.",
-};
-
-pub static ONLINE_CHOICE: ChoiceText = ChoiceText {
-    title: "Other helper",
-    cost: "Paid per photo for an online service. A service on this PC is free.",
-};
-
 /// Which choice is doing the work: both may run at once (work is shared).
 pub fn choice_state(pc: bool, online: bool) -> &'static str {
     match (pc, online) {
@@ -2606,119 +2523,6 @@ pub fn plain_size(bytes: f64) -> String {
         format!("{:.1} GB", (bytes / 1e8).floor() / 10.0)
     } else {
         format!("{} MB", (bytes / 1e6).round())
-    }
-}
-
-/// The plain state of the built-in model on this PC.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PcChoice {
-    pub state: &'static str,
-    pub status: String,
-    pub detail: String,
-    pub action: &'static str,
-}
-
-/// `pcChoice` options.
-#[derive(Debug, Clone, Default)]
-pub struct PcChoiceOptions<'a> {
-    pub downloaded: bool,
-    pub on: bool,
-    pub available: Option<bool>,
-    pub running: bool,
-    pub failed: Option<&'a str>,
-    pub size: Option<&'a str>,
-    pub progress: Option<&'a str>,
-    pub vram: Option<&'a str>,
-    pub both: bool,
-}
-
-/// The plain state of the built-in model on this PC. `action` tells the card
-/// which one control to show.
-pub fn pc_choice(options: PcChoiceOptions<'_>) -> PcChoice {
-    let memory = match options.vram.filter(|vram| !vram.is_empty()) {
-        Some(vram) if options.both => t(
-            "needs up to {vram} with both models",
-            Some(&[("vram", vram.to_string())]),
-            None,
-        ),
-        Some(vram) => t(
-            "needs about {vram} of video memory",
-            Some(&[("vram", vram.to_string())]),
-            None,
-        ),
-        None => String::new(),
-    };
-    let size_line = [
-        match options.size.filter(|size| !size.is_empty()) {
-            Some(size) => t(
-                "About {size} download",
-                Some(&[("size", size.to_string())]),
-                None,
-            ),
-            None => t("Free to use", None, None),
-        },
-        memory.clone(),
-    ]
-    .into_iter()
-    .filter(|part| !part.is_empty())
-    .collect::<Vec<_>>()
-    .join(" · ");
-    if options.running {
-        let detail = [
-            match options.size.filter(|size| !size.is_empty()) {
-                Some(size) => t("About {size}", Some(&[("size", size.to_string())]), None),
-                None => String::new(),
-            },
-            options.progress.unwrap_or("").to_string(),
-        ]
-        .into_iter()
-        .filter(|part| !part.is_empty())
-        .collect::<Vec<_>>()
-        .join(" · ");
-        return PcChoice {
-            state: "busy",
-            status: t("Downloading", None, None),
-            detail: if detail.is_empty() {
-                t("Keep Conrod open.", None, None)
-            } else {
-                detail
-            },
-            action: "none",
-        };
-    }
-    if options.downloaded {
-        return PcChoice {
-            state: "ready",
-            status: if options.on {
-                t("Ready on this PC", None, None)
-            } else {
-                t("Downloaded, switched off", None, None)
-            },
-            detail: memory,
-            action: "switch",
-        };
-    }
-    if options.available == Some(false) {
-        return PcChoice {
-            state: "unavailable",
-            status: t("Not out yet", None, None),
-            detail: t("The online helper does this job for now.", None, None),
-            action: "none",
-        };
-    }
-    if let Some(failed) = options.failed.filter(|failed| !failed.is_empty()) {
-        return PcChoice {
-            state: "failed",
-            status: t("Download failed", None, None),
-            detail: failed.to_string(),
-            action: "retry",
-        };
-    }
-    PcChoice {
-        state: "missing",
-        status: t("Not downloaded", None, None),
-        detail: size_line,
-        action: "download",
     }
 }
 
@@ -2945,30 +2749,6 @@ pub fn missing_packs(rows: &[Value]) -> Vec<&Value> {
                 && row.get("downloaded").and_then(Value::as_bool) != Some(true)
         })
         .collect()
-}
-
-/// The Download all button's two parts.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DownloadAllParts {
-    pub size: String,
-}
-
-pub fn download_all_parts(rows: &[Value]) -> DownloadAllParts {
-    let total: f64 = missing_packs(rows)
-        .iter()
-        .map(|row| {
-            row.get("total_bytes")
-                .and_then(Value::as_f64)
-                .unwrap_or(0.0)
-        })
-        .sum();
-    DownloadAllParts {
-        size: if total > 0.0 {
-            pack_size_words(total)
-        } else {
-            String::new()
-        },
-    }
 }
 
 /// The size and memory line under a pack.
@@ -3315,7 +3095,6 @@ mod tests {
         assert_eq!(ADD_ORDER.len(), 6);
         assert_eq!(BUILTIN.models.len(), 2);
         assert!(!OLLAMA.decisions);
-        assert!(!THINK_HINT.is_empty());
         assert_eq!(provider_to_type(Some("opencode-go")), Some("opencode"));
         // Built-in, not a service card.
         assert_eq!(provider_to_type(Some("in_process")), None);
@@ -3426,7 +3205,6 @@ mod tests {
 
     #[test]
     fn per_card_thinking_defaults_off_and_is_persisted_as_reasoning_on_both_lists() {
-        assert!(!default_thinking());
         for service_id in ADD_ORDER {
             assert!(
                 !make_card(service_id, CardOptions::default()).reasoning,
@@ -4386,22 +4164,10 @@ mod tests {
             cards: vec![card("opencode", "glm-5.3-flash", "none", "")],
         };
         assert_eq!(pool_count(&ctx), PoolCount { n: 2, svc: 2 });
-        assert_eq!(
-            summary_text(&ctx).text,
-            "2 models ready across 2 services, shared round robin"
-        );
         let mut empty_cards = ctx.clone();
         empty_cards.cards.clear();
         empty_cards.builtin_decisions.clear();
         assert_eq!(pool_count(&empty_cards).n, 0);
-        assert!(summary_text(&PoolContext {
-            builtin_vision: Vec::new(),
-            builtin_decisions: Vec::new(),
-            routing: Some("round_robin".into()),
-            cards: Vec::new(),
-        })
-        .text
-        .contains("No models in the pool"));
     }
 
     #[test]
@@ -4700,29 +4466,6 @@ mod tests {
     }
 
     #[test]
-    fn the_two_plain_choices_are_named_in_photographer_words() {
-        assert_eq!(PC_CHOICE.title, "On this PC");
-        assert_eq!(ONLINE_CHOICE.title, "Other helper");
-        assert!(PC_CHOICE.cost.contains("Free"));
-        assert!(PC_CHOICE.cost.contains("Nothing leaves your computer"));
-        assert!(ONLINE_CHOICE.cost.contains("Paid per photo"));
-        for text in [PC_CHOICE.cost, ONLINE_CHOICE.cost] {
-            let lower = text.to_lowercase();
-            for word in [
-                "model",
-                "provider",
-                "quant",
-                "vram",
-                "pipeline",
-                "inference",
-                "tokens",
-            ] {
-                assert!(!lower.contains(word), "{text} names {word}");
-            }
-        }
-    }
-
-    #[test]
     fn which_choice_is_active_pc_online_both_none_with_one_plain_line() {
         assert_eq!(choice_state(true, false), "pc");
         assert_eq!(choice_state(false, true), "online");
@@ -4800,123 +4543,6 @@ mod tests {
     }
 
     #[test]
-    fn the_on_this_pc_card_shows_one_plain_state_and_one_action() {
-        // Nothing installed: the size and a Download.
-        assert_eq!(
-            pc_choice(PcChoiceOptions {
-                size: Some("2.6 GB"),
-                ..PcChoiceOptions::default()
-            }),
-            PcChoice {
-                state: "missing",
-                status: "Not downloaded".into(),
-                detail: "About 2.6 GB download".into(),
-                action: "download",
-            }
-        );
-        // Running: no second Download, real size, no invented percent here.
-        let running = pc_choice(PcChoiceOptions {
-            running: true,
-            size: Some("2.6 GB"),
-            ..PcChoiceOptions::default()
-        });
-        assert_eq!(running.state, "busy");
-        assert_eq!(running.action, "none");
-        // Real byte progress replaces the size line while it runs.
-        assert_eq!(
-            pc_choice(PcChoiceOptions {
-                running: true,
-                progress: Some("1.50 GB of 2.47 GB · 61%"),
-                ..PcChoiceOptions::default()
-            })
-            .detail,
-            "1.50 GB of 2.47 GB · 61%"
-        );
-        // The size stays visible next to the running percentage.
-        assert_eq!(
-            pc_choice(PcChoiceOptions {
-                running: true,
-                size: Some("2.6 GB"),
-                progress: Some("12% downloaded"),
-                ..PcChoiceOptions::default()
-            })
-            .detail,
-            "About 2.6 GB · 12% downloaded"
-        );
-        // Installed: the switch, and it says when it is switched off.
-        assert_eq!(
-            pc_choice(PcChoiceOptions {
-                downloaded: true,
-                on: true,
-                ..PcChoiceOptions::default()
-            })
-            .status,
-            "Ready on this PC"
-        );
-        assert_eq!(
-            pc_choice(PcChoiceOptions {
-                downloaded: true,
-                on: false,
-                ..PcChoiceOptions::default()
-            })
-            .status,
-            "Downloaded, switched off"
-        );
-        assert_eq!(
-            pc_choice(PcChoiceOptions {
-                downloaded: true,
-                on: true,
-                ..PcChoiceOptions::default()
-            })
-            .action,
-            "switch"
-        );
-        // The old local decision model is not offered by the default view.
-        assert_eq!(
-            pc_choice(PcChoiceOptions {
-                available: Some(false),
-                ..PcChoiceOptions::default()
-            })
-            .action,
-            "none"
-        );
-        assert_eq!(
-            pc_choice(PcChoiceOptions {
-                available: Some(false),
-                ..PcChoiceOptions::default()
-            })
-            .status,
-            "Not out yet"
-        );
-        // A failed install keeps the engine's plain reason and offers Retry.
-        let failed = pc_choice(PcChoiceOptions {
-            failed: Some("Not enough disk space."),
-            ..PcChoiceOptions::default()
-        });
-        assert_eq!(failed.action, "retry");
-        assert_eq!(failed.detail, "Not enough disk space.");
-        for view in [
-            pc_choice(PcChoiceOptions {
-                size: Some("2.6 GB"),
-                ..PcChoiceOptions::default()
-            }),
-            pc_choice(PcChoiceOptions {
-                downloaded: true,
-                ..PcChoiceOptions::default()
-            }),
-            pc_choice(PcChoiceOptions {
-                available: Some(false),
-                ..PcChoiceOptions::default()
-            }),
-        ] {
-            let line = format!("{} {}", view.status, view.detail).to_lowercase();
-            for word in ["model", "gguf", "vram", "provider"] {
-                assert!(!line.contains(word));
-            }
-        }
-    }
-
-    #[test]
     fn the_online_helper_card_lists_services_by_name_with_the_existing_cost_line() {
         let one = online_choice(&[card("opencode", "glm-5.3-flash", "jev-1.13", "k")]);
         assert!(one.active);
@@ -4975,9 +4601,6 @@ mod tests {
         for def in SERVICE_TYPES.iter() {
             seen.push(def.name.to_string());
             seen.push(def.note.to_string());
-        }
-        for service_id in ADD_ORDER {
-            seen.push(add_desc(service_id).to_string());
         }
         for field in FIELDS.iter() {
             seen.push(field.label.to_string());
@@ -5066,34 +4689,6 @@ mod tests {
 
     #[test]
     fn the_plain_card_and_the_memory_warning_carry_the_same_figures() {
-        let missing = pc_choice(PcChoiceOptions {
-            size: Some("2.7 GB"),
-            vram: Some(vram_words(local_model_facts("conrod-spotter-2b").unwrap().1).as_str()),
-            ..PcChoiceOptions::default()
-        });
-        assert_eq!(
-            missing.detail,
-            "About 2.7 GB download · needs about 3.5 GB of video memory"
-        );
-        assert_eq!(
-            pc_choice(PcChoiceOptions {
-                downloaded: true,
-                on: true,
-                vram: Some("3.5 GB"),
-                ..PcChoiceOptions::default()
-            })
-            .detail,
-            "needs about 3.5 GB of video memory"
-        );
-        // No figure, no claim.
-        assert_eq!(
-            pc_choice(PcChoiceOptions {
-                size: Some("2.7 GB"),
-                ..PcChoiceOptions::default()
-            })
-            .detail,
-            "About 2.7 GB download"
-        );
         let gib = 1073741824.0;
         let both = vram_notice(Some(VramFacts {
             vision_fits: Some(false),

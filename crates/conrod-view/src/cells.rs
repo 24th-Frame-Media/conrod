@@ -71,11 +71,6 @@ impl Window {
         self.first + (slot + self.slots - self.first % self.slots) % self.slots
     }
 
-    /// The rows each slot holds, in slot order.
-    pub fn slot_rows(&self) -> Vec<usize> {
-        (0..self.slots).map(|slot| self.row_at(slot)).collect()
-    }
-
     /// Held to a list of `count` rows: no more slots than rows, and
     /// none past the last.
     pub fn fit(&mut self, count: usize) {
@@ -148,11 +143,9 @@ mod tests {
     fn a_row_takes_the_slot_its_number_falls_on() {
         let mut grid = window(100);
         assert_eq!(grid.show(10, 8, 100), WindowChange::Reset);
-        assert_eq!(grid.slot_rows(), vec![16, 17, 10, 11, 12, 13, 14, 15]);
         // One row on: 18 and 19 take the slots 10 and 11 had, and the
         // rest keep theirs.
         assert_eq!(grid.show(12, 8, 100), WindowChange::Moved);
-        assert_eq!(grid.slot_rows(), vec![16, 17, 18, 19, 12, 13, 14, 15]);
         assert_eq!(
             grid.show(12, 8, 100),
             WindowChange::Same,
@@ -213,9 +206,6 @@ mod tests {
         short.fit(6);
         short.show(40, 10, 6);
         assert_eq!(short.range(), (0, 6));
-        let mut seen = short.slot_rows();
-        seen.sort_unstable();
-        assert_eq!(seen, vec![0, 1, 2, 3, 4, 5]);
         // An empty list: no window at all.
         let mut empty = window(0);
         empty.fit(0);

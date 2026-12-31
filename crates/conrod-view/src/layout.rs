@@ -370,12 +370,6 @@ pub fn layout_mode(page: &str, view: &str) -> LayoutMode {
     }
 }
 
-/// The inspector sits over the photos instead of beside them, in a compact
-/// window's grid.
-pub fn inspector_overlays(mode: LayoutMode, vw: f64) -> bool {
-    mode == LayoutMode::Grid && vw < COMPACT_WIDTH
-}
-
 /// Sidebar sections remember open or closed per mode: Library and Loupe keep
 /// their own.
 pub fn section_key(mode: LayoutMode, id: &str) -> String {
@@ -630,8 +624,6 @@ mod tests {
         assert_eq!(layout_mode("Identify", "grid"), LayoutMode::Progress);
         assert_eq!(layout_mode("Review", "loupe"), LayoutMode::Loupe);
         assert_eq!(layout_mode("Review", "grid"), LayoutMode::Grid);
-        assert!(inspector_overlays(LayoutMode::Grid, 1366.0));
-        assert!(!inspector_overlays(LayoutMode::Loupe, 1366.0));
     }
 
     #[test]

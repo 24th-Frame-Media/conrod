@@ -58,7 +58,6 @@ pub const LOCALES: [Locale; 8] = [
     },
 ];
 
-pub const LOCALE_CODES: [&str; 8] = ["en", "es", "de", "fr", "ja", "pt-BR", "zh-Hans", "tr"];
 pub const AUTO: &str = "auto";
 /// The storage key the Slint host persists the choice under; kept for parity.
 pub const STORAGE_KEY: &str = "conrod.locale";
@@ -157,14 +156,9 @@ pub fn detect_locale(system_tag: Option<&str>) -> &'static str {
     normalize_locale(system_tag.unwrap_or("en"))
 }
 
-/// The locale in use, resolved: always one of [`LOCALE_CODES`].
+/// The locale in use, resolved: always one of the spoken ones.
 pub fn get_locale() -> String {
     STATE.with(|state| state.borrow().locale.clone())
-}
-
-/// What the user chose: a locale code, or `auto` to follow the system language.
-pub fn get_locale_choice() -> String {
-    STATE.with(|state| state.borrow().choice.clone())
 }
 
 /// Switch language. `code` is a locale code or `auto`. A language with no
@@ -360,18 +354,6 @@ pub fn list_format(items: &[String]) -> String {
         [one] => (*one).to_string(),
         [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
     }
-}
-
-/// Locale-aware short duration: "45 s", "2 min", "1.5 h".
-pub fn fmt_duration(seconds: f64) -> String {
-    let s = seconds.max(0.0);
-    if s < 90.0 {
-        return format!("{} s", fmt_number(s.ceil()));
-    }
-    if s < 5400.0 {
-        return format!("{} min", fmt_number((s / 60.0).ceil()));
-    }
-    format!("{} h", fmt_number((s / 3600.0 * 10.0).round() / 10.0))
 }
 
 /// UTC calendar parts of an epoch-seconds value, or `None` when it is not a
@@ -687,15 +669,12 @@ mod tests {
                 "Türkçe",
             ]
         );
-        assert_eq!(LOCALE_CODES.len(), 8);
         assert_eq!(AUTO, "auto");
         __reset_for_tests();
         assert_eq!(spoken(), vec![LOCALES[0]]);
         assert_eq!(set_locale("de"), "en");
-        assert_eq!(get_locale_choice(), "en");
         assert_eq!(get_locale(), "en");
         set_locale("en");
-        assert_eq!(get_locale_choice(), "en");
         assert_eq!(get_locale(), "en");
         __reset_for_tests();
     }
@@ -703,9 +682,6 @@ mod tests {
     #[test]
     fn numbers_and_durations_follow_the_locale_and_english_grouping_stays_the_same() {
         assert_eq!(fmt_number(2356.0), "2,356");
-        assert_eq!(fmt_duration(45.0), "45 s");
-        assert_eq!(fmt_duration(120.0), "2 min");
-        assert_eq!(fmt_duration(7200.0), "2 h");
     }
 
     #[test]

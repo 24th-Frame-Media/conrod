@@ -3,7 +3,6 @@
 //!
 //! Port of `frontend/src/lib/rerun.mjs`.
 
-use crate::engine_text::engine_text;
 use crate::i18n::{t, tx};
 
 /// The stages a rerun can name, in the order the scan runs them.
@@ -81,11 +80,6 @@ pub fn rerun_hint(stage: Option<&str>) -> String {
     }
 }
 
-/// The engine operation key a stage rerun runs under.
-pub fn rerun_key(stage: &str, job_id: i64) -> String {
-    format!("{RERUN_KIND} {stage}:{job_id}")
-}
-
 /// The stage rerun running on this album right now, or `None`.
 pub fn running_rerun(operations: Option<&[String]>, job_id: i64) -> Option<&'static str> {
     let suffix = format!(":{job_id}");
@@ -118,17 +112,6 @@ pub fn grouping_cars(operations: &[String], job_id: i64) -> bool {
     operations
         .iter()
         .any(|key| *key == format!("Grouping vehicles:{job_id}"))
-}
-
-/// The toast once a rerun finishes. The engine writes a plain count summary for
-/// every stage but identify; identify gets a short done line.
-pub fn rerun_done_text(stage: &str, detail: Option<&str>) -> String {
-    let label = rerun_label(Some(stage), true);
-    let text = detail.unwrap_or("").trim();
-    if !text.is_empty() && rerun_stage_of(Some(stage)) != Some("identify") {
-        return engine_text(Some(text));
-    }
-    t("{label}: done.", Some(&[("label", label)]), None)
 }
 
 /// The toast when a rerun starts (the work runs in the background).
@@ -189,7 +172,6 @@ mod tests {
 
     #[test]
     fn the_operation_key_matches_the_engine_and_reads_back_the_running_stage() {
-        assert_eq!(rerun_key("moments", 5), "Rerunning moments:5");
         let ops = [
             "Identifying:5".to_string(),
             "Rerunning moments:5".to_string(),
@@ -231,33 +213,6 @@ mod tests {
         ])));
         assert!(!any_rerun_running(Some(&[])));
         assert!(!any_rerun_running(None));
-    }
-
-    #[test]
-    fn the_done_toast_carries_the_engine_counts_and_identify_gets_a_short_line() {
-        assert_eq!(
-            rerun_done_text(
-                "moments",
-                Some("Judged 214 frames · 3 moments found · 12 keepers")
-            ),
-            "Judged 214 photos · 3 moments found · 12 keepers"
-        );
-        assert_eq!(
-            rerun_done_text(
-                "pick",
-                Some("Picked 40 keepers from 214 frames across 60 passes")
-            ),
-            "Picked 40 keepers from 214 photos in 60 bursts"
-        );
-        assert_eq!(
-            rerun_done_text("identify", Some("Picking keepers")),
-            "Read cars again: done."
-        );
-        assert_eq!(
-            rerun_done_text("rate", Some("")),
-            "Check sharpness again: done."
-        );
-        assert_eq!(rerun_done_text("detect", None), "Find cars again: done.");
     }
 
     #[test]

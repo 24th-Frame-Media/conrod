@@ -43,16 +43,6 @@ impl Rgb {
     }
 }
 
-/// The contrast ratio between two colours, in either order.
-pub fn contrast_ratio(a: Rgb, b: Rgb) -> f64 {
-    a.contrast(b)
-}
-
-/// Whether `foreground` reaches `least` on `background`.
-pub fn is_readable(foreground: Rgb, background: Rgb, least: f64) -> bool {
-    foreground.contrast(background) >= least
-}
-
 #[cfg(test)]
 mod tests {
     use super::Rgb;

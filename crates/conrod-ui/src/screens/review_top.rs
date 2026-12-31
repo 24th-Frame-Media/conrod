@@ -174,9 +174,7 @@ fn lanes_of(state: &State) -> conrod_core::profile::Lanes {
 }
 
 /// React's `profileLabel` (`types.ts:517-525`): a group's own title, or
-/// "Group · type" for one of its choices. The wizard's `shoot_type_label`
-/// names a group "... · general", which is the picker's wording, not the
-/// toolbar's; a port of `profileLabel` itself is still a G1 follow-up.
+/// "Group · type" for one of its choices.
 fn profile_label(preset: &str) -> String {
     for group in WIZARD_GROUPS.iter() {
         if group.id == preset {

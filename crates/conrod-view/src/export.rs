@@ -57,8 +57,6 @@ pub enum View {
 }
 
 impl View {
-    pub const EACH: [View; 2] = [View::Changes, View::All];
-
     pub fn id(self) -> &'static str {
         match self {
             View::Changes => "changes",
