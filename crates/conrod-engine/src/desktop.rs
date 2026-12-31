@@ -3348,8 +3348,12 @@ impl Desktop {
             // Only now is the album no longer "scanning": the plug-in is told.
             crate::lightroom_requests::maybe_write(&desktop, true);
             // The photographer's folders get their verdicts without a second
-            // command.
-            if !stopped && outcome == "done" && auto_apply && crate::metadata::auto_apply_enabled()
+            // command; unreadable photos are skipped inside `write` so one bad
+            // file never withholds stars from the rest of the album.
+            if !stopped
+                && matches!(outcome, "done" | "done_errors")
+                && auto_apply
+                && crate::metadata::auto_apply_enabled()
             {
                 use crate::metadata::{write, Order, AUTOMATIC};
                 let order = Order {
@@ -6187,6 +6191,76 @@ mod tests {
             !lib.root.join("card.xmp").exists(),
             "no sidecar was written"
         );
+    }
+
+    #[test]
+    fn a_scan_with_one_unreadable_photo_still_writes_stars_for_the_rest() {
+        use crate::testkit::Lib;
+        struct AutoOn;
+        impl AutoOn {
+            fn new() -> (AutoOn, std::sync::MutexGuard<'static, ()>) {
+                let guard = lock(&crate::HOME_LOCK);
+                crate::metadata::set_auto_apply_enabled(true);
+                (AutoOn, guard)
+            }
+        }
+        impl Drop for AutoOn {
+            fn drop(&mut self) {
+                crate::metadata::set_auto_apply_enabled(false);
+            }
+        }
+        let (_on, _lock) = AutoOn::new();
+
+        let lib = Lib::new("done-errors-auto-apply");
+        std::fs::write(lib.root.join("good.CR3"), b"raw").unwrap();
+        let good = lib.frame("good.CR3", None);
+        lib.sql("UPDATE images SET rating=0.9 WHERE id=?", [good]);
+
+        let bad_path = lib.root.join("bad.CR3");
+        std::fs::write(&bad_path, b"not-a-raw").unwrap();
+        let bad = lib.frame("bad.CR3", None);
+        lib.sql("UPDATE images SET status='pending' WHERE id=?", [bad]);
+
+        let reply = lib.run("scan", json!({"jobId": lib.job})).unwrap();
+        assert_eq!(reply["jobId"], lib.job);
+        for _ in 0..1200 {
+            if !lib.d().scanning()
+                && lib.one::<String>("SELECT status FROM jobs WHERE id=?", [lib.job]) != "scanning"
+                && lock(&lib.d().operations).is_empty()
+            {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        lib.wait_idle();
+
+        assert_eq!(
+            lib.one::<String>("SELECT status FROM jobs WHERE id=?", [lib.job]),
+            "done_errors"
+        );
+        assert_eq!(
+            lib.one::<String>("SELECT status FROM images WHERE id=?", [bad]),
+            "error"
+        );
+        let good_xmp = lib.root.join("good.xmp");
+        assert!(
+            good_xmp.exists(),
+            "readable photo received its sidecar on done_errors"
+        );
+        let packet = conrod_io::xmp::read(&std::fs::read_to_string(&good_xmp).unwrap()).unwrap();
+        assert_eq!(packet.rating.as_deref(), Some("4"));
+        assert!(
+            !lib.root.join("bad.xmp").exists(),
+            "unreadable photo received no sidecar"
+        );
+        assert_eq!(std::fs::read(&bad_path).unwrap(), b"not-a-raw");
+        assert_eq!(
+            lib.one::<Option<f64>>("SELECT written_at FROM images WHERE id=?", [bad]),
+            None
+        );
+        let task = lib.task(crate::metadata::AUTOMATIC);
+        assert_eq!(task["state"], "done", "{task}");
+        assert_eq!(task["detail"], "1 of 1 files written", "{task}");
     }
 
     /// Opening a beta 2 library clears the subject rejects a frame mark left
