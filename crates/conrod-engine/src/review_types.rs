@@ -32,6 +32,10 @@ pub struct ReviewPayload {
     /// when 0, which is every frame.
     #[serde(rename = "newestAfterId", skip_serializing_if = "is_zero")]
     pub newest_after_id: i64,
+    /// Missing-angle checklist for Dealership stock albums when the shot tagger
+    /// is enabled or frames carry stored dealer tags.
+    #[serde(rename = "dealerChecklist", skip_serializing_if = "Option::is_none")]
+    pub dealer_checklist: Option<conrod_core::dealer::ChecklistSummary>,
 }
 
 fn is_zero(value: &i64) -> bool {
@@ -148,6 +152,8 @@ pub struct ReviewFrame {
     pub taken_at: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub catalog_label: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dealer_tag: Option<String>,
 }
 
 /// One detection: what was found in a frame, and what it was read as.
@@ -246,7 +252,7 @@ pub struct KnownMatch {
 }
 
 /// The frames query, exactly as `desktop::review_payload` ran it.
-pub(crate) const FRAMES_SQL: &str = "SELECT i.id,i.path,i.status,i.thumb_path,i.preview_path,i.width,i.height,i.rating,i.rejected,i.picked,i.burst_key,i.dupe_key,i.error, COALESCE(i.stars,(SELECT max(d.stars) FROM detections d WHERE d.image_id=i.id)) AS manual_stars, COALESCE((SELECT max(d.burst_pick) FROM detections d WHERE d.image_id=i.id AND d.burst_pick=1), i.burst_pick) AS burst_pick, i.set_id,i.set_kind,i.moments,i.exposure_verdict,i.highlight_clip,i.shadow_clip,i.dark_frame,i.flaw,i.tilt_deg,i.converge_deg,i.level_verdict,i.buck_score,i.taste,i.comp_placement,i.comp_mode,i.comp_balance_x,i.comp_balance_y,i.comp_symmetry,i.comp_clutter,i.comp_lines,i.comp_subject_share,i.comp_at,i.af_x1,i.af_y1,i.af_x2,i.af_y2,i.af_sharpness,i.camera,i.lens,i.iso,i.file_size,i.exposure_time,i.exposure_bias,i.f_number,i.focal_length,i.focus_distance,i.taken_at,i.catalog_label FROM images i WHERE job_id=? AND COALESCE(i.copy_of,0)=0 AND COALESCE(i.visible,1)=1 ORDER BY path";
+pub(crate) const FRAMES_SQL: &str = "SELECT i.id,i.path,i.status,i.thumb_path,i.preview_path,i.width,i.height,i.rating,i.rejected,i.picked,i.burst_key,i.dupe_key,i.error, COALESCE(i.stars,(SELECT max(d.stars) FROM detections d WHERE d.image_id=i.id)) AS manual_stars, COALESCE((SELECT max(d.burst_pick) FROM detections d WHERE d.image_id=i.id AND d.burst_pick=1), i.burst_pick) AS burst_pick, i.set_id,i.set_kind,i.moments,i.exposure_verdict,i.highlight_clip,i.shadow_clip,i.dark_frame,i.flaw,i.tilt_deg,i.converge_deg,i.level_verdict,i.buck_score,i.taste,i.comp_placement,i.comp_mode,i.comp_balance_x,i.comp_balance_y,i.comp_symmetry,i.comp_clutter,i.comp_lines,i.comp_subject_share,i.comp_at,i.af_x1,i.af_y1,i.af_x2,i.af_y2,i.af_sharpness,i.camera,i.lens,i.iso,i.file_size,i.exposure_time,i.exposure_bias,i.f_number,i.focal_length,i.focus_distance,i.taken_at,i.catalog_label,i.dealer_tag FROM images i WHERE job_id=? AND COALESCE(i.copy_of,0)=0 AND COALESCE(i.visible,1)=1 ORDER BY path";
 
 /// The detections query, exactly as `desktop::review_payload` ran it.
 pub(crate) const DETECTIONS_SQL: &str = "SELECT d.id,d.image_id,d.cls,d.crop_path,d.x1,d.y1,d.x2,d.y2,d.sharpness,d.panning,d.number,d.plate,d.cull_reason,d.attributes,d.burst_pick,d.region_type,d.reviewed,d.read_at,d.rejected,d.bystander,d.stars,d.group_key,d.group_size,d.group_agreement,d.embedding,d.rating,d.rating_verdict,d.sharp_end,d.quality,d.cut_sides,d.subject_frac,d.lead_room,d.framing_score FROM detections d JOIN images i ON i.id=d.image_id WHERE i.job_id=? AND COALESCE(i.copy_of,0)=0 AND COALESCE(i.visible,1)=1 AND COALESCE(d.region_type,'vehicle') NOT IN ('face','eye') ORDER BY d.image_id,d.id";
@@ -340,6 +346,7 @@ impl ReviewFrame {
             focus_distance: row.get("focus_distance")?,
             taken_at: row.get("taken_at")?,
             catalog_label: text(row, "catalog_label")?,
+            dealer_tag: text(row, "dealer_tag")?,
         })
     }
 }

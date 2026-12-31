@@ -199,6 +199,7 @@ pub fn run(d: &Arc<Desktop>, install: bool) {
             (!a.optional || crate::setup::CLASSIFIER_UNIFIED.contains(&a.id()))
                 && !a.extract
                 && !crate::setup::QUALITY.contains(&a.id())
+                && !crate::setup::DEALER_TAGGER.contains(&a.id())
         })
         .collect();
     let missing: Vec<&Asset> = wanted

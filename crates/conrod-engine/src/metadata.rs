@@ -206,6 +206,8 @@ pub(crate) struct Words {
     options: KeywordOptions,
     pick: String,
     caption: bool,
+    use_dealer_tagger: bool,
+    dealer_drive_side: String,
 }
 
 impl Words {
@@ -233,6 +235,8 @@ impl Words {
             },
             pick: format!("{}Pick", settings.keyword_prefix),
             caption: settings.write_caption,
+            use_dealer_tagger: settings.use_dealer_tagger,
+            dealer_drive_side: settings.dealer_drive_side().to_string(),
         }
     }
 
@@ -279,6 +283,21 @@ impl Words {
         let mut keywords = keywords::for_frame(&read, &self.options, self.numbers.as_ref());
         if photo.verdict == Verdict::Keeper {
             keywords.push(self.pick.clone());
+        }
+        if !rejected {
+            if let Some(tag) =
+                conrod_core::dealer::DealerTag::from_json(photo.frame.dealer_tag.as_deref())
+            {
+                if tag.confirmed
+                    || (self.use_dealer_tagger && tag.prob >= conrod_core::dealer::HIGH_CONF)
+                {
+                    for kw in tag.xmp_keywords(&self.dealer_drive_side) {
+                        if !keywords.contains(&kw) {
+                            keywords.push(kw);
+                        }
+                    }
+                }
+            }
         }
         Values {
             rating: if rejected { Some(-1) } else { photo.stars },
@@ -748,6 +767,58 @@ mod tests {
         );
         assert_eq!(said(&lib, "soft.CR3").rating.as_deref(), Some("5"));
         assert_eq!(said(&lib, "plain.CR3").label.as_deref(), Some("Blue"));
+    }
+
+    #[test]
+    fn dealer_tag_writes_hierarchical_xmp_and_plate_flag() {
+        let (lib, ids) = album("dealer-xmp", &["front34.CR3", "med.CR3"]);
+        patch(
+            &lib,
+            json!({"greycard_sync": false, "scan_profile": "auto-dealer", "use_dealer_tagger": true, "dealer_drive_side": "rhd"}),
+        );
+        let high = json!({
+            "tag": "ext_front34",
+            "prob": 0.91,
+            "side": "R",
+            "side_prob": 0.94,
+            "flags": {"plate_visible": true, "reflection": false, "people": false},
+            "top3": [{"tag": "ext_front34", "prob": 0.91}],
+            "confirmed": false
+        });
+        let med = json!({
+            "tag": "ext_rear",
+            "prob": 0.65,
+            "flags": {"plate_visible": false, "reflection": false, "people": false},
+            "top3": [{"tag": "ext_rear", "prob": 0.65}],
+            "confirmed": false
+        });
+        lib.sql(
+            "UPDATE images SET dealer_tag=? WHERE id=?",
+            params![high.to_string(), ids[0]],
+        );
+        lib.sql(
+            "UPDATE images SET dealer_tag=? WHERE id=?",
+            params![med.to_string(), ids[1]],
+        );
+
+        let task = write_out(&lib);
+        assert_eq!(task["state"], "done", "{task}");
+
+        let pkt = said(&lib, "front34.CR3");
+        let subjects = pkt.keywords.unwrap_or_default();
+        let paths = pkt.paths.unwrap_or_default();
+        for want in ["Dealer|Exterior|Front 3/4 Driver", "Dealer|Flag|Plate Visible"] {
+            assert!(subjects.contains(&want.to_string()), "dc:subject={subjects:?}");
+            assert!(paths.contains(&want.to_string()), "lr:hierarchicalSubject={paths:?}");
+        }
+
+        // Unconfirmed medium-confidence tag must NOT be exported to XMP.
+        let med_pkt = said(&lib, "med.CR3");
+        let med_subjects = med_pkt.keywords.unwrap_or_default();
+        assert!(
+            !med_subjects.iter().any(|k| k.starts_with("Dealer|")),
+            "medium tag leaked: {med_subjects:?}"
+        );
     }
 
     #[test]

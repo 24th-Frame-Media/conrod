@@ -359,6 +359,21 @@ pub struct AcceptTypeSuggestionArgs {
     pub r#type: String,
 }
 
+/// `mark`'s dealer-tag counterpart: confirm or override one frame's
+/// experimental dealership shot angle, or clear it with `tag: null`.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetDealerTagArgs {
+    #[serde(deserialize_with = "positive")]
+    pub image_id: i64,
+    #[serde(default, deserialize_with = "present")]
+    pub tag: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
+    pub side: Option<Option<String>>,
+    #[serde(default)]
+    pub confirmed: Option<bool>,
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MarkArgs {
@@ -786,6 +801,7 @@ pub enum Command {
     InstallDecider {},
     SaveSettings(Map<String, Value>),
     Mark(MarkArgs),
+    SetDealerTag(SetDealerTagArgs),
     EditDetection(EditArgs),
     Preview(ImageArgs),
     Known {},

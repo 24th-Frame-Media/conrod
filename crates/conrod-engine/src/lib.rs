@@ -342,6 +342,8 @@ pub struct FrameResult {
     /// it, so the live view could show it); the persist step does not write it
     /// again.
     pub thumb_saved: bool,
+    /// Optional prediction from the experimental Dealership Shot Tagger ONNX.
+    pub dealer_tag: Option<conrod_core::dealer::DealerTag>,
 }
 
 /// What a cull lane learns about the frame it holds, told as it learns it so
@@ -1178,6 +1180,24 @@ pub fn cull_frame_live(
     step: impl Fn(&'static str),
     live: &dyn Fn(Live<'_>),
 ) -> Result<FrameResult, String> {
+    cull_frame_live_with_dealer(
+        path, detector, settings, profile, models, quality, None, step, live,
+    )
+}
+
+/// [`cull_frame_live`] with an optional experimental Dealership Shot Tagger.
+#[allow(clippy::too_many_arguments)]
+pub fn cull_frame_live_with_dealer(
+    path: &Path,
+    detector: &Mutex<Detector>,
+    settings: &Settings,
+    profile: ScanProfile,
+    models: &std::collections::HashMap<String, conrod_core::ridge::SharpModel>,
+    quality: Option<&Mutex<conrod_vision::quality::QualityModel>>,
+    dealer: Option<&Mutex<conrod_vision::dealer::DealerTagger>>,
+    step: impl Fn(&'static str),
+    live: &dyn Fn(Live<'_>),
+) -> Result<FrameResult, String> {
     let preset = ShootPreset::parse(&settings.scan_profile);
     step("read");
     let mut frame = raw::read(path)?;
@@ -1380,6 +1400,12 @@ pub fn cull_frame_live(
         panning,
     });
     let (lens, file_size) = source_details(path, &frame);
+    // Experimental, opt-in and best-effort: an inference error never fails the frame.
+    let dealer_tag = dealer.and_then(|tagger| {
+        let mut tagger = lock(tagger);
+        let use_tta = tagger.resolve_tta(settings.dealer_tagger_tta());
+        tagger.tag(&image, use_tta).ok()
+    });
     Ok(FrameResult {
         path: path.to_path_buf(),
         camera: frame.camera("camera"),
@@ -1403,6 +1429,7 @@ pub fn cull_frame_live(
         af: af_area,
         af_sharpness,
         thumb_saved: false,
+        dealer_tag,
     })
 }
 
@@ -1670,6 +1697,35 @@ pub(crate) fn scan_files_with_setup(
                     .map(Mutex::new)
             })
             .flatten();
+        // Experimental Dealership Shot Tagger: only for Dealership stock albums
+        // when opted in and both pinned files are installed. Missing model or load
+        // error never aborts the scan.
+        let dealer = (ShootPreset::parse(&settings.scan_profile) == ShootPreset::AutoDealer
+            && settings.use_dealer_tagger)
+            .then(|| {
+                let (model, config) = conrod_core::models::dealer_tagger_pair()?;
+                match conrod_vision::dealer::DealerTagger::load(&model, &config, Device::Auto) {
+                    Ok(tagger) => {
+                        hub.note(format!(
+                            "Dealership shot tagger ready ({}, TTA={})",
+                            tagger.device,
+                            if tagger.resolve_tta(settings.dealer_tagger_tta()) {
+                                "on"
+                            } else {
+                                "off"
+                            }
+                        ));
+                        Some(Mutex::new(tagger))
+                    }
+                    Err(e) => {
+                        hub.note(format!(
+                            "Dealership shot tagger skipped (could not load model): {e}"
+                        ));
+                        None
+                    }
+                }
+            })
+            .flatten();
         // The header pass may still be reading; the lanes need its units.
         seeding.wait();
         if flag.load(Ordering::Relaxed) {
@@ -1715,8 +1771,8 @@ pub(crate) fn scan_files_with_setup(
             for lane in 0..workers {
                 // Borrows, not moves: every worker shares the same pools. `lane`
                 // is copied so its borrow does not outlive the loop iteration.
-                let (paths, settings, detectors, models, quality) =
-                    (&paths, &settings, &detectors, &models, &quality);
+                let (paths, settings, detectors, models, quality, dealer) =
+                    (&paths, &settings, &detectors, &models, &quality, &dealer);
                 let (progress, on_frame, should_scan, task) =
                     (&progress, &on_frame, &should_scan, &task);
                 let (pausing, flag, next, done, hub) = (&pausing, &flag, &next, &done, &hub);
@@ -1808,13 +1864,14 @@ pub(crate) fn scan_files_with_setup(
                         }
                     };
                     let detector = &detectors[lane % detectors.len()];
-                    match cull_frame_live(
+                    match cull_frame_live_with_dealer(
                         path,
                         detector,
                         settings,
                         profile,
                         models,
                         quality.as_ref(),
+                        dealer.as_ref(),
                         step,
                         &live,
                     ) {

@@ -45,6 +45,9 @@ pub const WRITE: &[&str] = &["exiftool"];
 /// fresh install or "install everything" never fetches it; only a settings
 /// screen that turns quality scoring on should call [`ensure`] with this.
 pub const QUALITY: &[&str] = &[models::QUALITY];
+/// Experimental Dealership Shot Tagger ONNX and its paired config JSON.
+/// Opt-in: excluded from `GROUPS`, `everything()`, and start-up downloads.
+pub const DEALER_TAGGER: &[&str] = &[models::DEALER_TAGGER_MODEL, models::DEALER_TAGGER_CONFIG];
 /// The built-in vision model: weights + vision projector, one Download button.
 pub const VISION: &[&str] = &[models::VISION, models::VISION_MMPROJ];
 /// The v4 spotter pair: what the built-in vision server loads when both files are
@@ -142,6 +145,9 @@ pub fn row_id_for(asset_id: &str) -> String {
     }
     if QUALITY.contains(&asset_id) {
         return "quality".into();
+    }
+    if DEALER_TAGGER.contains(&asset_id) {
+        return "dealer-tagger".into();
     }
     asset_id.to_string()
 }
@@ -276,6 +282,7 @@ pub(crate) fn name_of(id: &str) -> &str {
         {
             "Vehicle classifier"
         }
+        id if DEALER_TAGGER.contains(&id) => "Dealership shot tagger (Experimental)",
         _ => GROUPS
             .iter()
             .find(|(_, ids)| ids.contains(&id))
@@ -508,6 +515,52 @@ pub fn quality_row() -> Value {
     })
 }
 
+/// The opt-in experimental Dealership Shot Tagger model pair.
+pub fn dealer_tagger_row() -> Value {
+    let manifest = assets::manifest();
+    let available = DEALER_TAGGER.iter().all(|id| {
+        manifest
+            .iter()
+            .find(|a| a.id() == *id)
+            .is_some_and(Asset::pinned)
+    });
+    let downloaded = models::dealer_tagger_pair().is_some();
+    let (missing_bytes, total_bytes) =
+        DEALER_TAGGER
+            .iter()
+            .fold((0u64, 0u64), |(missing, total), id| {
+                match manifest.iter().find(|a| a.id() == *id) {
+                    Some(a) if !present(a) => (missing + a.size, total + a.size),
+                    Some(a) => (missing, total + a.size),
+                    None => (missing, total),
+                }
+            });
+    let detail = if downloaded {
+        "Experimental · On this PC (assist-prefill for dealership stock).".to_string()
+    } else if !available {
+        "Experimental · Not available yet: no pinned source to download it from.".to_string()
+    } else {
+        format!(
+            "Experimental · Optional download ({:.0} MB) for dealership angle prefill.",
+            missing_bytes as f64 / (1u64 << 20) as f64
+        )
+    };
+    json!({
+        "id": "dealer-tagger",
+        "name": "Dealership shot tagger (Experimental)",
+        "file": models::DEALER_TAGGER_MODEL,
+        "ready": downloaded,
+        "downloaded": downloaded,
+        "optional": true,
+        "experimental": true,
+        "available": available,
+        "assets": DEALER_TAGGER,
+        "bytes": missing_bytes,
+        "total_bytes": total_bytes,
+        "detail": detail,
+    })
+}
+
 /// Install whichever of `ids` is missing, one task for each model, and say what
 /// failed. An asset with no pinned source is skipped with a plain note, never
 /// fetched.
@@ -730,7 +783,7 @@ pub fn everything() -> Vec<String> {
         .iter()
         .filter(|a| !a.optional || CLASSIFIER_UNIFIED.contains(&a.id()))
         .map(|a| a.id().to_string())
-        .filter(|id| !QUALITY.contains(&id.as_str()))
+        .filter(|id| !QUALITY.contains(&id.as_str()) && !DEALER_TAGGER.contains(&id.as_str()))
         .collect()
 }
 
@@ -1602,6 +1655,18 @@ mod tests {
         assert_eq!(q["available"], false);
         assert_eq!(q["downloaded"], false);
         assert!(q["detail"].as_str().unwrap().contains("Not available yet"));
+        // Dealer tagger is pinned, optional, experimental, and excluded from everything().
+        let d = dealer_tagger_row();
+        assert_eq!(d["id"], "dealer-tagger");
+        assert_eq!(d["optional"], true);
+        assert_eq!(d["experimental"], true);
+        assert_eq!(d["available"], true);
+        assert_eq!(d["downloaded"], false);
+        assert_eq!(d["assets"], json!(DEALER_TAGGER));
+        let all = everything();
+        for id in DEALER_TAGGER {
+            assert!(!all.contains(&(*id).to_string()), "{id} must stay opt-in");
+        }
     }
 
     /// The one Setup row for the vehicle classifier: the unified pair, one

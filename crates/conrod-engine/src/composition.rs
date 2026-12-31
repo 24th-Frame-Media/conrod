@@ -882,6 +882,7 @@ mod tests {
             af: None,
             af_sharpness: None,
             thumb_saved: true,
+            dealer_tag: None,
         }
     }
 

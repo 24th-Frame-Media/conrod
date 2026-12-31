@@ -654,6 +654,7 @@ pub fn review_payload_typed(db: &Connection, job: i64) -> Result<ReviewPayload> 
         detections,
         taste_head: crate::taste::available(),
         newest_after_id: 0,
+        dealer_checklist: None,
     })
 }
 
@@ -1605,6 +1606,7 @@ impl Desktop {
             Command::InstallDecider {} => crate::decider::install_in_background(self),
             Command::SaveSettings(updates) => self.save_settings(&updates),
             Command::Mark(a) => self.mark(&a),
+            Command::SetDealerTag(a) => self.set_dealer_tag(&a),
             Command::EditDetection(a) => crate::edits::edit_detection(self, &a),
             Command::Preview(a) => self.preview(a.image_id),
             Command::Known {} => Ok(json!(rows(
@@ -1935,6 +1937,8 @@ impl Desktop {
             // Status only: the quality model is opt-in, so it is never part of
             // "install everything", but Settings can still say whether it is here.
             list.push(crate::setup::quality_row());
+            // Experimental opt-in Dealership Shot Tagger ONNX + config.json pair.
+            list.push(crate::setup::dealer_tagger_row());
         }
         rows
     }
@@ -2228,6 +2232,19 @@ impl Desktop {
         let mut payload = review_payload_typed(&lock(&self.reader), job)?;
         let settings = crate::operations::settings(self, job)?;
         payload.newest_after_id = settings.newest_session_after_id;
+        if ShootPreset::parse(&settings.scan_profile) == ShootPreset::AutoDealer {
+            let tags: Vec<conrod_core::dealer::DealerTag> = payload
+                .frames
+                .iter()
+                .filter_map(|f| conrod_core::dealer::DealerTag::from_json(f.dealer_tag.as_deref()))
+                .collect();
+            if settings.use_dealer_tagger || !tags.is_empty() {
+                payload.dealer_checklist = Some(conrod_core::dealer::checklist(
+                    tags.iter(),
+                    settings.dealer_drive_side(),
+                ));
+            }
+        }
         if let Some(list) = crate::analyze::entries_for(&settings) {
             reconcile_typed(&mut payload.detections, &list);
         }
@@ -4161,7 +4178,7 @@ impl Desktop {
             let db = lock(&self.reader);
             let images = rows(
             &db,
-            "SELECT id,path,camera,taken_at,rating,width,height,exposure_time,exposure_bias,f_number,focal_length,focus_distance,burst_key FROM images WHERE job_id=? AND status='done' AND COALESCE(copy_of,0)=0 ORDER BY path",
+            "SELECT id,path,camera,taken_at,rating,width,height,exposure_time,exposure_bias,f_number,focal_length,focus_distance,burst_key,dealer_tag FROM images WHERE job_id=? AND status='done' AND COALESCE(copy_of,0)=0 ORDER BY path",
             [job],
         )?;
             // Keep-together sets from the EXIF: a bracket is meant to hold a dark
@@ -4347,6 +4364,39 @@ impl Desktop {
                     key[i] = SET_KEY_BASE + first;
                 }
             }
+            // Dealership stock (`PerAngle`): cluster frames with a confirmed or
+            // high-confidence dealer tag by `(tag, physical_side)`. Untouched,
+            // medium- and low-confidence frames keep their normal burst/moment keys.
+            const ANGLE_KEY_BASE: i64 = 2_000_000;
+            let per_angle = ShootPreset::parse(&cfg.scan_profile).group_unit()
+                == conrod_core::profile::GroupUnit::PerAngle
+                && cfg.grouping_stacks;
+            if per_angle {
+                let parsed: Vec<Option<(String, Option<String>)>> = images
+                    .iter()
+                    .enumerate()
+                    .map(|(i, v)| {
+                        if sets[i].is_some() {
+                            return None;
+                        }
+                        let tag =
+                            conrod_core::dealer::DealerTag::from_json(v["dealer_tag"].as_str())?;
+                        let (id, side) = tag.angle_group_key()?;
+                        Some((id.to_string(), side.map(str::to_string)))
+                    })
+                    .collect();
+                let mut angle_keys: Vec<(String, Option<String>)> =
+                    parsed.iter().filter_map(Clone::clone).collect();
+                angle_keys.sort();
+                angle_keys.dedup();
+                for (i, entry) in parsed.iter().enumerate() {
+                    if let Some(entry) = entry {
+                        if let Ok(pos) = angle_keys.binary_search(entry) {
+                            key[i] = ANGLE_KEY_BASE + pos as i64;
+                        }
+                    }
+                }
+            }
             if !cfg.grouping_stacks {
                 // Stacking turned off for this album: every frame is its own stack,
                 // even a bracket's. The key is the frame's place in the order the
@@ -4444,6 +4494,115 @@ impl Desktop {
             Err(e) => task.fail(e.clone()),
         }
         result
+    }
+
+    /// Confirm, override, or clear one frame's experimental dealership shot tag.
+    fn set_dealer_tag(&self, a: &crate::commands::SetDealerTagArgs) -> Result<Value> {
+        let (job, existing_raw): (i64, Option<String>) = lock(&self.reader)
+            .query_row(
+                "SELECT job_id, dealer_tag FROM images WHERE id=?",
+                [a.image_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .map_err(err)?;
+        let existing = conrod_core::dealer::DealerTag::from_json(existing_raw.as_deref());
+        let updated: Option<conrod_core::dealer::DealerTag> = match &a.tag {
+            Some(None) => None,
+            Some(Some(new_tag)) => {
+                let tag_id = new_tag.trim();
+                if !conrod_core::dealer::is_valid_tag(tag_id) {
+                    return Err(format!("Unknown dealership shot tag: {tag_id}"));
+                }
+                let prev = existing.as_ref();
+                let prob = prev
+                    .and_then(|p| {
+                        if p.tag == tag_id {
+                            Some(p.prob)
+                        } else {
+                            p.top3.iter().find(|c| c.tag == tag_id).map(|c| c.prob)
+                        }
+                    })
+                    .unwrap_or(1.0);
+                let side = if conrod_core::dealer::is_side_required(tag_id) {
+                    match &a.side {
+                        Some(Some(s)) => {
+                            let up = s.trim().to_ascii_uppercase();
+                            match up.as_str() {
+                                "L" | "R" => Some(up),
+                                _ => return Err(format!("Invalid vehicle side: {s}")),
+                            }
+                        }
+                        Some(None) => None,
+                        None => prev.and_then(|p| p.side.clone()),
+                    }
+                } else {
+                    None
+                };
+                let side_prob = if side.is_some() {
+                    prev.and_then(|p| p.side_prob)
+                } else {
+                    None
+                };
+                let flags = prev.map(|p| p.flags).unwrap_or_default();
+                let top3 = prev.map(|p| p.top3.clone()).unwrap_or_else(|| {
+                    vec![conrod_core::dealer::DealerTagCandidate {
+                        tag: tag_id.to_string(),
+                        prob,
+                    }]
+                });
+                Some(conrod_core::dealer::DealerTag {
+                    tag: tag_id.to_string(),
+                    prob,
+                    side,
+                    side_prob,
+                    flags,
+                    top3,
+                    confirmed: a.confirmed.unwrap_or(true),
+                })
+            }
+            None => {
+                let mut cur = existing
+                    .ok_or_else(|| "This photo has no dealership tag to update".to_string())?;
+                if let Some(side_patch) = &a.side {
+                    if conrod_core::dealer::is_side_required(&cur.tag) {
+                        cur.side = match side_patch {
+                            Some(s) => {
+                                let up = s.trim().to_ascii_uppercase();
+                                match up.as_str() {
+                                    "L" | "R" => Some(up),
+                                    _ => return Err(format!("Invalid vehicle side: {s}")),
+                                }
+                            }
+                            None => None,
+                        };
+                    } else {
+                        cur.side = None;
+                    }
+                }
+                cur.confirmed = a.confirmed.unwrap_or(true);
+                Some(cur)
+            }
+        };
+        let encoded = match &updated {
+            Some(tag) => Some(serde_json::to_string(tag).map_err(err)?),
+            None => None,
+        };
+        lock(&self.db)
+            .execute(
+                "UPDATE images SET dealer_tag=? WHERE id=?",
+                params![encoded, a.image_id],
+            )
+            .map_err(err)?;
+        if let Ok(cfg) = crate::operations::settings(self, job) {
+            if ShootPreset::parse(&cfg.scan_profile) == ShootPreset::AutoDealer && !self.scanning()
+            {
+                let _ = self.regroup(job);
+            }
+        }
+        Ok(json!({
+            "imageId": a.image_id,
+            "dealer_tag": updated,
+        }))
     }
 
     fn preview(&self, image: i64) -> Result<Value> {
@@ -4557,7 +4716,11 @@ pub(crate) fn write_frame_measurements(
     // The comp_* columns are taken back with the frame's measurements: a
     // fresh thumbnail and size (and the callers' fresh detections) make any
     // older composition reading stale, and the next pass redoes it.
-    tx.execute("UPDATE images SET status='done',error=NULL,width=?,height=?,camera=?,taken_at=?,sharpness=?,rating=?,sharpness_whole=?,pan_share=?,thumb_path=?,comp_placement=NULL,comp_mode=NULL,comp_balance_x=NULL,comp_balance_y=NULL,comp_symmetry=NULL,comp_clutter=NULL,comp_lines=NULL,comp_subject_share=NULL,comp_at=NULL,exposure_verdict=?,highlight_clip=?,shadow_clip=?,dark_frame=?,detail_edges=?,white_clip=?,black_clip=?,obstructed=?,empty_view=NULL,flaw=?,tilt_deg=?,converge_deg=?,level_verdict=?,buck_score=?,exposure_time=?,exposure_bias=?,f_number=?,focal_length=?,focus_distance=?,lens=?,iso=?,file_size=?,af_x1=COALESCE(?,af_x1),af_y1=COALESCE(?,af_y1),af_x2=COALESCE(?,af_x2),af_y2=COALESCE(?,af_y2),af_mode=CASE WHEN ? THEN ? ELSE af_mode END,af_sharpness=CASE WHEN ? THEN ? ELSE af_sharpness END WHERE id=?",params![f.size.0 as i64,f.size.1 as i64,f.camera,f.taken,f.whole,f.rating,f.whole_raw,f.pan_share,thumb.to_string_lossy(),f.exposure.as_ref().map(|e| e.verdict),f.exposure.as_ref().map(|e| e.highlight_clip),f.exposure.as_ref().map(|e| e.shadow_clip),f.exposure.as_ref().map(|e| e.dark_frame),f.census.detail_edges,f.census.white_clip,f.census.black_clip,f.census.obstructed.map(|v| v as i64),f.flaw.map(|flaw| flaw.reason()),f.level.as_ref().and_then(|l| l.tilt_deg),f.level.as_ref().and_then(|l| l.verticals_converge_deg),f.level.as_ref().map(|l| l.verdict),f.buck,f.exif.exposure_time,f.exif.exposure_bias,f.exif.f_number,f.exif.focal_length,f.exif.focus_distance,f.lens,f.exif.iso,f.file_size,f.af.map(|a| a.x1),f.af.map(|a| a.y1),f.af.map(|a| a.x2),f.af.map(|a| a.y2),f.af.is_some(),f.af.and_then(|a| a.mode).map(i64::from),f.af.is_some(),f.af_sharpness,image]).map_err(err)?;
+    let dealer_json = f
+        .dealer_tag
+        .as_ref()
+        .and_then(|tag| serde_json::to_string(tag).ok());
+    tx.execute("UPDATE images SET status='done',error=NULL,width=?,height=?,camera=?,taken_at=?,sharpness=?,rating=?,sharpness_whole=?,pan_share=?,thumb_path=?,comp_placement=NULL,comp_mode=NULL,comp_balance_x=NULL,comp_balance_y=NULL,comp_symmetry=NULL,comp_clutter=NULL,comp_lines=NULL,comp_subject_share=NULL,comp_at=NULL,exposure_verdict=?,highlight_clip=?,shadow_clip=?,dark_frame=?,detail_edges=?,white_clip=?,black_clip=?,obstructed=?,empty_view=NULL,flaw=?,tilt_deg=?,converge_deg=?,level_verdict=?,buck_score=?,exposure_time=?,exposure_bias=?,f_number=?,focal_length=?,focus_distance=?,lens=?,iso=?,file_size=?,af_x1=COALESCE(?,af_x1),af_y1=COALESCE(?,af_y1),af_x2=COALESCE(?,af_x2),af_y2=COALESCE(?,af_y2),af_mode=CASE WHEN ? THEN ? ELSE af_mode END,af_sharpness=CASE WHEN ? THEN ? ELSE af_sharpness END,dealer_tag=CASE WHEN ? IS NOT NULL AND NOT (json_valid(dealer_tag) AND COALESCE(json_extract(dealer_tag,'$.confirmed'),0)=1) THEN ? ELSE dealer_tag END WHERE id=?",params![f.size.0 as i64,f.size.1 as i64,f.camera,f.taken,f.whole,f.rating,f.whole_raw,f.pan_share,thumb.to_string_lossy(),f.exposure.as_ref().map(|e| e.verdict),f.exposure.as_ref().map(|e| e.highlight_clip),f.exposure.as_ref().map(|e| e.shadow_clip),f.exposure.as_ref().map(|e| e.dark_frame),f.census.detail_edges,f.census.white_clip,f.census.black_clip,f.census.obstructed.map(|v| v as i64),f.flaw.map(|flaw| flaw.reason()),f.level.as_ref().and_then(|l| l.tilt_deg),f.level.as_ref().and_then(|l| l.verticals_converge_deg),f.level.as_ref().map(|l| l.verdict),f.buck,f.exif.exposure_time,f.exif.exposure_bias,f.exif.f_number,f.exif.focal_length,f.exif.focus_distance,f.lens,f.exif.iso,f.file_size,f.af.map(|a| a.x1),f.af.map(|a| a.y1),f.af.map(|a| a.x2),f.af.map(|a| a.y2),f.af.is_some(),f.af.and_then(|a| a.mode).map(i64::from),f.af.is_some(),f.af_sharpness,dealer_json,dealer_json,image]).map_err(err)?;
     Ok(())
 }
 
@@ -7972,5 +8135,81 @@ mod tests {
             vision: false,
         };
         assert_eq!(resume_stage_for(10, 3, 4, none), None);
+    }
+
+    #[test]
+    fn dealer_per_angle_grouping_and_set_dealer_tag_checklist() {
+        let lib = crate::testkit::Lib::new("dealer-angle");
+        lib.run(
+            "update_job_settings",
+            json!({"jobId": lib.job, "patch": {"scan_profile": "auto-dealer", "use_dealer_tagger": true, "dealer_drive_side": "rhd"}}),
+        )
+        .unwrap();
+        let a = lib.frame("01.jpg", None);
+        let b = lib.frame("02.jpg", None);
+        let c = lib.frame("03.jpg", None);
+        let d = lib.frame("04.jpg", None);
+        lib.sql("UPDATE images SET taken_at=100.0, rating=0.8, status='done' WHERE id=?", [a]);
+        lib.sql("UPDATE images SET taken_at=200.0, rating=0.9, status='done' WHERE id=?", [b]);
+        lib.sql("UPDATE images SET taken_at=101.0, rating=0.7, status='done' WHERE id=?", [c]);
+        lib.sql("UPDATE images SET taken_at=102.0, rating=0.7, status='done' WHERE id=?", [d]);
+
+        let front34_r = json!({
+            "tag": "ext_front34", "prob": 0.90, "side": "R", "side_prob": 0.95,
+            "flags": {"plate_visible": true, "reflection": false, "people": false},
+            "top3": [{"tag": "ext_front34", "prob": 0.90}, {"tag": "ext_front", "prob": 0.06}],
+            "confirmed": false
+        });
+        let med = json!({
+            "tag": "ext_rear", "prob": 0.65,
+            "flags": {"plate_visible": false, "reflection": false, "people": false},
+            "top3": [{"tag": "ext_rear", "prob": 0.65}, {"tag": "ext_rear34", "prob": 0.25}],
+            "confirmed": false
+        });
+        lib.sql(
+            "UPDATE images SET dealer_tag=? WHERE id IN (?,?)",
+            params![front34_r.to_string(), a, b],
+        );
+        lib.sql(
+            "UPDATE images SET dealer_tag=? WHERE id=?",
+            params![med.to_string(), c],
+        );
+
+        lib.d().regroup(lib.job).unwrap();
+        let bk = |id: i64| -> i64 {
+            lib.db()
+                .query_row("SELECT burst_key FROM images WHERE id=?", [id], |r| r.get(0))
+                .unwrap()
+        };
+        // High-confidence frames with identical (tag, side) share one angle stack
+        // even though they were shot 100s apart.
+        assert_eq!(bk(a), bk(b));
+        // Medium unconfirmed frame stays in normal time grouping with frame d.
+        assert_ne!(bk(c), bk(a));
+        assert_eq!(bk(c), bk(d));
+
+        let review = lib.d().review_data(lib.job).unwrap();
+        let checklist = review.dealer_checklist.expect("checklist on auto-dealer");
+        assert_eq!(checklist.done, 1, "only ext_front34 R is covered");
+
+        // User confirms c as ext_rear34 (R) -> marks ext_rear34 R covered and regroups.
+        lib.run(
+            "set_dealer_tag",
+            json!({"imageId": c, "tag": "ext_rear34", "side": "R"}),
+        )
+        .unwrap();
+        let review2 = lib.d().review_data(lib.job).unwrap();
+        let checklist2 = review2.dealer_checklist.expect("checklist");
+        assert_eq!(checklist2.done, 2);
+        assert_ne!(bk(c), bk(d));
+
+        // Clear tag with null.
+        lib.run("set_dealer_tag", json!({"imageId": c, "tag": null}))
+            .unwrap();
+        let cleared: Option<String> = lib
+            .db()
+            .query_row("SELECT dealer_tag FROM images WHERE id=?", [c], |r| r.get(0))
+            .unwrap();
+        assert_eq!(cleared, None);
     }
 }
