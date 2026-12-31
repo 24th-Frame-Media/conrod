@@ -33,6 +33,8 @@ use conrod_view::grid;
 use conrod_view::i18n::{t, tx};
 use conrod_view::navigation::{self, Direction, NavStack, StepTarget};
 use conrod_view::review::{self, Car, ReviewFrameFacts};
+
+use super::pictures::RetryQueue;
 use conrod_view::stacks::{self, SoftBurst, Stack, StackLayout, StackLayoutParams};
 use conrod_view::types::{Review, ReviewFrame};
 use slint::{ComponentHandle, Image, Model, ModelRc, VecModel};
@@ -164,11 +166,10 @@ pub struct StacksCtl {
     /// The size each picture was last asked for at: a rebuild asks only for
     /// the new, and for those a card now draws larger.
     asked: RefCell<HashMap<i64, u32>>,
-    tries: RefCell<HashMap<i64, u32>>,
+    retries: RetryQueue,
     /// Photos whose picture never came, with its path. A mark does not ask for
     /// them again until the file is there.
     gave_up: RefCell<HashMap<i64, PathBuf>>,
-    retry_at: RefCell<HashMap<i64, Instant>>,
     generation: Cell<u64>,
     exec: Option<Exec>,
     timer: slint::Timer,
@@ -267,9 +268,8 @@ impl StacksCtl {
             events,
             held: RefCell::new(HashMap::new()),
             asked: RefCell::new(HashMap::new()),
-            tries: RefCell::new(HashMap::new()),
+            retries: RetryQueue::new(),
             gave_up: RefCell::new(HashMap::new()),
-            retry_at: RefCell::new(HashMap::new()),
             generation: Cell::new(0),
             exec: engine.map(Exec::new),
             timer: slint::Timer::default(),
@@ -533,8 +533,7 @@ impl StacksCtl {
         self.asked
             .borrow_mut()
             .retain(|id, _| !dropped.contains_key(id));
-        self.tries.borrow_mut().clear();
-        self.retry_at.borrow_mut().clear();
+        self.retries.clear();
     }
 
     /// The card a change of size keeps where it is: the cursor's while its row
@@ -1166,15 +1165,7 @@ impl StacksCtl {
             self.deliver(event);
         }
         let now = Instant::now();
-        let due: Vec<i64> = self
-            .retry_at
-            .borrow()
-            .iter()
-            .filter(|(_, at)| **at <= now)
-            .map(|(id, _)| *id)
-            .collect();
-        for id in due {
-            self.retry_at.borrow_mut().remove(&id);
+        for id in self.retries.take_due(now) {
             // The old ticket is answered by nothing: let it go and ask again.
             self.held.borrow_mut().remove(&id);
             self.asked.borrow_mut().remove(&id);
@@ -1268,8 +1259,7 @@ impl StacksCtl {
                     return;
                 }
                 self.held.borrow_mut().remove(&id);
-                self.tries.borrow_mut().remove(&id);
-                self.retry_at.borrow_mut().remove(&id);
+                self.retries.succeeded(id);
                 if generation < self.generation.get() {
                     return;
                 }
@@ -1312,19 +1302,10 @@ impl StacksCtl {
                     self.held.borrow_mut().remove(&id);
                     return;
                 }
-                let tries = {
-                    let mut tries = self.tries.borrow_mut();
-                    let count = tries.entry(id).or_insert(0);
-                    *count += 1;
-                    *count
-                };
-                if tries < TRIES {
+                if self.retries.fail(id, TRIES, RETRY) {
                     // Keep the ticket while waiting: the snapshot's idle
                     // test must not take the window before the picture.
                     self.held.borrow_mut().insert(id, pending);
-                    self.retry_at
-                        .borrow_mut()
-                        .insert(id, Instant::now() + RETRY);
                     return;
                 }
                 drop(pending);
@@ -1961,8 +1942,7 @@ impl StacksCtl {
             self.scroll.set(0.0);
             self.images.borrow_mut().clear();
             self.held.borrow_mut().clear();
-            self.tries.borrow_mut().clear();
-            self.retry_at.borrow_mut().clear();
+            self.retries.clear();
         }
         self.frames.replace(frames);
         self.facts.replace(wall.facts);

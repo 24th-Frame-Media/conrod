@@ -34,6 +34,8 @@ use conrod_view::types::{Attributes, Detection, Frame, Review, ATTRIBUTE_KEYS};
 use serde_json::{json, Value};
 use slint::{ComponentHandle, Image, Model, VecModel};
 
+use super::pictures::RetryQueue;
+
 use crate::bridge::exec::Exec;
 use crate::bridge::EngineApi;
 use crate::images::crops::{CropEvent, CropService, CropSettings};
@@ -539,8 +541,7 @@ pub struct DetectionsCtl {
     images: RefCell<HashMap<i64, Image>>,
     asked: RefCell<HashSet<i64>>,
     held: RefCell<HashMap<i64, Pending>>,
-    tries: RefCell<HashMap<i64, u32>>,
-    retry_at: RefCell<HashMap<i64, Instant>>,
+    retries: RetryQueue,
     events: crossbeam_channel::Receiver<CropEvent>,
     _crops: Arc<CropService>,
     timer: slint::Timer,
@@ -659,8 +660,7 @@ impl DetectionsCtl {
             images: RefCell::new(HashMap::new()),
             asked: RefCell::new(HashSet::new()),
             held: RefCell::new(HashMap::new()),
-            tries: RefCell::new(HashMap::new()),
-            retry_at: RefCell::new(HashMap::new()),
+            retries: RetryQueue::new(),
             events,
             _crops: crops,
             timer: slint::Timer::default(),
@@ -828,8 +828,7 @@ impl DetectionsCtl {
         *self.crop_paths.borrow_mut() = crop_paths;
         // Clear transient retry state; drop cached images on album switch.
         self.held.borrow_mut().clear();
-        self.tries.borrow_mut().clear();
-        self.retry_at.borrow_mut().clear();
+        self.retries.clear();
         if album_changed {
             self.images.borrow_mut().clear();
             self.asked.borrow_mut().clear();
@@ -1480,15 +1479,7 @@ impl DetectionsCtl {
             self.deliver(event);
         }
         let now = Instant::now();
-        let due: Vec<i64> = self
-            .retry_at
-            .borrow()
-            .iter()
-            .filter(|(_, at)| **at <= now)
-            .map(|(id, _)| *id)
-            .collect();
-        for id in due {
-            self.retry_at.borrow_mut().remove(&id);
+        for id in self.retries.take_due(now) {
             // The old ticket is answered by nothing: let it go and ask again.
             self.held.borrow_mut().remove(&id);
             self.asked.borrow_mut().remove(&id);
@@ -1506,8 +1497,7 @@ impl DetectionsCtl {
             } => {
                 drop(pending);
                 self.held.borrow_mut().remove(&det_id);
-                self.tries.borrow_mut().remove(&det_id);
-                self.retry_at.borrow_mut().remove(&det_id);
+                self.retries.succeeded(det_id);
                 let image = picture.to_image();
                 self.images.borrow_mut().insert(det_id, image.clone());
                 if det_id == STAGE_ID {
@@ -1537,19 +1527,10 @@ impl DetectionsCtl {
                 pending,
                 ..
             } => {
-                let tries = {
-                    let mut tries = self.tries.borrow_mut();
-                    let count = tries.entry(det_id).or_insert(0);
-                    *count += 1;
-                    *count
-                };
-                if tries < TRIES {
+                if self.retries.fail(det_id, TRIES, RETRY) {
                     // Keep the ticket while waiting: the snapshot's idle test
                     // must not take the window before the picture.
                     self.held.borrow_mut().insert(det_id, pending);
-                    self.retry_at
-                        .borrow_mut()
-                        .insert(det_id, Instant::now() + RETRY);
                     return;
                 }
                 drop(pending);

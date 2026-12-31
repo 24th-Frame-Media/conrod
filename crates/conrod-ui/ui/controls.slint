@@ -151,6 +151,51 @@ export component Icon inherits Image {
     accessible-label: root.label;
 }
 
+/// Focus scope for chrome controls: takes keyboard focus when the wall does
+/// not own it, fires `pressed` on Space or Return, and hands other keys to
+/// `ChromeKeys.pass`.
+component PressKeys inherits FocusScope {
+    focus-on-click: false;
+    callback pressed();
+    public function take-keys() {
+        if (!ChromeKeys.to-wall()) { self.focus(); }
+    }
+    key-pressed(e) => {
+        if (e.text == " " || e.text == Key.Return) {
+            if (self.enabled) {
+                root.pressed();
+            }
+            return accept;
+        }
+        return ChromeKeys.pass(e);
+    }
+}
+
+/// The 28 x 16 px pill track and knob shared by `Switch` and `Toggle`.
+component SwitchTrack inherits Rectangle {
+    in property <bool> on;
+    in property <bool> enabled: true;
+    in property <bool> active;
+    in property <bool> ring;
+    width: 28px;
+    height: 16px;
+    border-radius: 8px;
+    background: !root.enabled ? Theme.border
+        : root.on ? (root.active ? Theme.accent-hover : Theme.fill)
+        : (root.active ? Theme.hover : Theme.border-strong);
+    border-width: root.ring ? 2px : 0px;
+    border-color: Theme.focus-ring;
+    animate background { duration: Theme.quick; }
+    Rectangle {
+        x: root.on ? parent.width - self.width - 2px : 2px;
+        y: 2px;
+        width: 12px;
+        height: 12px;
+        border-radius: 6px;
+        background: root.enabled ? Theme.knob : Theme.text-muted;
+    }
+}
+
 export enum ButtonKind {
     primary,
     secondary,
@@ -240,19 +285,11 @@ export component Button inherits Rectangle {
         }
     }
     function take-keys() {
-        if (!ChromeKeys.to-wall()) { fs.focus(); }
+        fs.take-keys();
     }
-    fs := FocusScope {
+    fs := PressKeys {
         enabled: root.enabled;
-        key-pressed(e) => {
-            if (e.text == " " || e.text == Key.Return) {
-                if (root.enabled) {
-                    root.clicked();
-                }
-                return accept;
-            }
-            return ChromeKeys.pass(e);
-        }
+        pressed => { root.clicked(); }
     }
     ta := TipArea {
         words: root.tip;
@@ -308,19 +345,11 @@ export component IconButton inherits Rectangle {
         ? root.label
         : root.label + " · " + root.shortcut;
     function take-keys() {
-        if (!ChromeKeys.to-wall()) { fs.focus(); }
+        fs.take-keys();
     }
-    fs := FocusScope {
+    fs := PressKeys {
         enabled: root.enabled;
-        key-pressed(e) => {
-            if (e.text == " " || e.text == Key.Return) {
-                if (root.enabled) {
-                    root.clicked();
-                }
-                return accept;
-            }
-            return ChromeKeys.pass(e);
-        }
+        pressed => { root.clicked(); }
     }
     ta := TipArea {
         words: root.words;
@@ -513,36 +542,22 @@ export component Switch inherits Rectangle {
         }
     };
     property <bool> active: root.enabled && (ta.has-hover || ta.pressed || (fs.has-focus && Keys.rings));
-    background: !root.enabled ? Theme.border
-        : root.shown ? (root.active ? Theme.accent-hover : Theme.fill)
-        : (root.active ? Theme.hover : Theme.border-strong);
-    border-width: fs.has-focus && Keys.rings ? 2px : 0px;
-    border-color: Theme.focus-ring;
-    animate background { duration: Theme.quick; }
-    Rectangle {
-        x: root.shown ? parent.width - self.width - 2px : 2px;
-        y: 2px;
-        width: 12px;
-        height: 12px;
-        border-radius: 6px;
-        background: root.enabled ? Theme.knob : Theme.text-muted;
+    SwitchTrack {
+        on: root.shown;
+        enabled: root.enabled;
+        active: root.active;
+        ring: fs.has-focus && Keys.rings;
     }
     function take-keys() {
-        if (!ChromeKeys.to-wall()) { fs.focus(); }
+        fs.take-keys();
     }
-    fs := FocusScope {
+    fs := PressKeys {
         enabled: root.enabled;
-        key-pressed(e) => {
-            if (e.text == " " || e.text == Key.Return) {
-                if (root.enabled) {
-                    if (!root.follows) {
-                        root.checked = !root.checked;
-                    }
-                    root.toggled();
-                }
-                return accept;
+        pressed => {
+            if (!root.follows) {
+                root.checked = !root.checked;
             }
-            return ChromeKeys.pass(e);
+            root.toggled();
         }
     }
     // Enabled either way: a disabled switch takes the press and does
@@ -613,43 +628,24 @@ export component Toggle inherits Rectangle {
         vertical-alignment: center;
         overflow: elide;
     }
-    track := Rectangle {
+    track := SwitchTrack {
         x: max(0, root.width - self.width);
         y: (root.height - self.height) / 2;
-        width: 28px;
-        height: 16px;
-        border-radius: 8px;
-        background: !root.enabled ? Theme.border
-            : root.checked ? (root.active ? Theme.accent-hover : Theme.fill)
-            : (root.active ? Theme.hover : Theme.border-strong);
-        border-width: fs.has-focus && Keys.rings ? 2px : 0px;
-        border-color: Theme.focus-ring;
-        animate background { duration: Theme.quick; }
-        Rectangle {
-            x: root.checked ? parent.width - self.width - 2px : 2px;
-            y: 2px;
-            width: 12px;
-            height: 12px;
-            border-radius: 6px;
-            background: root.enabled ? Theme.knob : Theme.text-muted;
-        }
+        on: root.checked;
+        enabled: root.enabled;
+        active: root.active;
+        ring: fs.has-focus && Keys.rings;
     }
     function take-keys() {
-        if (!ChromeKeys.to-wall()) { fs.focus(); }
+        fs.take-keys();
     }
-    fs := FocusScope {
+    fs := PressKeys {
         enabled: root.enabled;
-        key-pressed(e) => {
-            if (e.text == " " || e.text == Key.Return) {
-                if (root.enabled) {
-                    if (!root.follows) {
-                        root.checked = !root.checked;
-                    }
-                    root.toggled();
-                }
-                return accept;
+        pressed => {
+            if (!root.follows) {
+                root.checked = !root.checked;
             }
-            return ChromeKeys.pass(e);
+            root.toggled();
         }
     }
     // The words at the pointer: the tip, or else the whole label where the
@@ -761,17 +757,11 @@ export component Checkbox inherits Rectangle {
         overflow: elide;
     }
     function take-keys() {
-        if (!ChromeKeys.to-wall()) { fs.focus(); }
+        fs.take-keys();
     }
-    fs := FocusScope {
+    fs := PressKeys {
         enabled: root.enabled;
-        key-pressed(e) => {
-            if (e.text == " " || e.text == Key.Return) {
-                if (root.enabled) { root.flip(); }
-                return accept;
-            }
-            return ChromeKeys.pass(e);
-        }
+        pressed => { root.flip(); }
     }
     ta := TouchArea {
         enabled: root.enabled;
@@ -843,17 +833,11 @@ export component Radio inherits Rectangle {
         overflow: elide;
     }
     function take-keys() {
-        if (!ChromeKeys.to-wall()) { fs.focus(); }
+        fs.take-keys();
     }
-    fs := FocusScope {
+    fs := PressKeys {
         enabled: root.enabled;
-        key-pressed(e) => {
-            if (e.text == " " || e.text == Key.Return) {
-                if (root.enabled) { root.choose(); }
-                return accept;
-            }
-            return ChromeKeys.pass(e);
-        }
+        pressed => { root.choose(); }
     }
     ta := TouchArea {
         enabled: root.enabled;

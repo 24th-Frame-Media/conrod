@@ -33,6 +33,8 @@ use conrod_view::library::{
 };
 use conrod_view::types::Job;
 use serde_json::{json, Value};
+
+use super::pictures::RetryQueue;
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
 use crate::bridge::adoption::Adoption;
@@ -138,8 +140,7 @@ pub struct LibraryCtl {
     /// third car; a slot that failed or is not here yet stays empty.
     tiles: RefCell<HashMap<i64, [Option<slint::Image>; 2]>>,
     held: RefCell<HashMap<i64, (Pending, Instant)>>,
-    tries: RefCell<HashMap<i64, u32>>,
-    retry_at: RefCell<HashMap<i64, Instant>>,
+    retries: RetryQueue,
     failed: RefCell<HashSet<i64>>,
     /// Albums whose cover path a worker is still looking up.
     resolving: RefCell<HashSet<i64>>,
@@ -203,8 +204,7 @@ impl LibraryCtl {
             images: RefCell::new(HashMap::new()),
             tiles: RefCell::new(HashMap::new()),
             held: RefCell::new(HashMap::new()),
-            tries: RefCell::new(HashMap::new()),
-            retry_at: RefCell::new(HashMap::new()),
+            retries: RetryQueue::new(),
             failed: RefCell::new(HashSet::new()),
             resolving: RefCell::new(HashSet::new()),
             bare: RefCell::new(HashSet::new()),
@@ -943,15 +943,7 @@ impl LibraryCtl {
             self.answer(reply);
         }
         let now = Instant::now();
-        let due: Vec<i64> = self
-            .retry_at
-            .borrow()
-            .iter()
-            .filter(|(_, at)| **at <= now)
-            .map(|(id, _)| *id)
-            .collect();
-        for id in due {
-            self.retry_at.borrow_mut().remove(&id);
+        for id in self.retries.take_due(now) {
             if self.states.borrow().contains_key(&id) {
                 self.request_covers();
             }
@@ -1006,7 +998,7 @@ impl LibraryCtl {
             } => {
                 drop(pending);
                 self.held.borrow_mut().remove(&id);
-                self.tries.borrow_mut().remove(&id);
+                self.retries.clear_tries(id);
                 let image = picture.to_image();
                 self.images.borrow_mut().insert(id, image.clone());
                 if let Some(state) = self.states.borrow_mut().get_mut(&id) {
@@ -1021,16 +1013,7 @@ impl LibraryCtl {
                 id, pending, error, ..
             } => {
                 drop(pending);
-                let tries = {
-                    let mut tries = self.tries.borrow_mut();
-                    let count = tries.entry(id).or_insert(0);
-                    *count += 1;
-                    *count
-                };
-                if tries < TRIES {
-                    self.retry_at
-                        .borrow_mut()
-                        .insert(id, Instant::now() + RETRY);
+                if self.retries.fail(id, TRIES, RETRY) {
                     self.held.borrow_mut().remove(&id);
                     self.set_cover_loading(id, false);
                     return;
@@ -1221,9 +1204,7 @@ impl LibraryCtl {
                     // may still be writing the album's first picture): look
                     // again in a while, not on every sweep.
                     self.held.borrow_mut().remove(&id);
-                    self.retry_at
-                        .borrow_mut()
-                        .insert(id, Instant::now() + COVER_RETRY);
+                    self.retries.schedule(id, COVER_RETRY);
                     self.set_cover_loading(id, false);
                     self.bare.borrow_mut().insert(id);
                 }
@@ -2576,7 +2557,7 @@ mod tests {
             asked,
             "a missing cover waits out its retry"
         );
-        assert!(ctl.retry_at.borrow().contains_key(&7));
+        assert!(ctl.retries.is_waiting(7));
     }
 
     fn card_loading(app: &App) -> Vec<bool> {
@@ -2626,7 +2607,7 @@ mod tests {
         ctl.bare.borrow_mut().clear();
         ctl.set_cover_loading(7, true);
         assert_eq!(card_loading(&app), vec![true]);
-        ctl.tries.borrow_mut().insert(7, TRIES - 1);
+        ctl.retries.set_tries(7, TRIES - 1);
         ctl.deliver(ThumbEvent::Failed {
             id: 7,
             px: 320,
@@ -2685,7 +2666,7 @@ mod tests {
             "nothing is left resolving"
         );
         assert!(
-            ctl.retry_at.borrow().contains_key(&7),
+            ctl.retries.is_waiting(7),
             "and the album is asked again later"
         );
     }

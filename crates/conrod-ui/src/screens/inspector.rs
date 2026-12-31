@@ -33,6 +33,8 @@ use std::time::{Duration, Instant};
 
 use conrod_core::moments::vocabulary as moments_vocabulary;
 use conrod_core::profile::ShootPreset;
+
+use super::pictures::RetryQueue;
 use conrod_view::album::{album_lanes, album_palette, album_preset, album_setting};
 use conrod_view::composition::composition_labels;
 use conrod_view::decisions::{apply_decision, low_star_badge, stack_decision, KeepId, MarkValues};
@@ -264,8 +266,7 @@ pub struct InspectorCtl {
     events: crossbeam_channel::Receiver<ThumbEvent>,
     held: RefCell<HashMap<i64, Pending>>,
     asked: RefCell<HashSet<i64>>,
-    tries: RefCell<HashMap<i64, u32>>,
-    retry_at: RefCell<HashMap<i64, Instant>>,
+    retries: RetryQueue,
     images: RefCell<HashMap<i64, Image>>,
     burst_model: Rc<VecModel<InspectorBurstFrame>>,
     burst_ids: RefCell<Vec<i64>>,
@@ -356,8 +357,7 @@ impl InspectorCtl {
             events,
             held: RefCell::new(HashMap::new()),
             asked: RefCell::new(HashSet::new()),
-            tries: RefCell::new(HashMap::new()),
-            retry_at: RefCell::new(HashMap::new()),
+            retries: RetryQueue::new(),
             images: RefCell::new(HashMap::new()),
             burst_model: Rc::new(VecModel::from(Vec::<InspectorBurstFrame>::new())),
             burst_ids: RefCell::new(Vec::new()),
@@ -1159,8 +1159,7 @@ impl InspectorCtl {
             self.images.borrow_mut().clear();
             self.asked.borrow_mut().clear();
             self.held.borrow_mut().clear();
-            self.tries.borrow_mut().clear();
-            self.retry_at.borrow_mut().clear();
+            self.retries.clear();
         }
         self.payload_at.set(Instant::now());
         if !changed {
@@ -1704,15 +1703,7 @@ impl InspectorCtl {
             self.deliver(event);
         }
         let now = Instant::now();
-        let due: Vec<i64> = self
-            .retry_at
-            .borrow()
-            .iter()
-            .filter(|(_, at)| **at <= now)
-            .map(|(id, _)| *id)
-            .collect();
-        for id in due {
-            self.retry_at.borrow_mut().remove(&id);
+        for id in self.retries.take_due(now) {
             self.held.borrow_mut().remove(&id);
             self.asked.borrow_mut().remove(&id);
             self.request_thumb(id);
@@ -1729,8 +1720,7 @@ impl InspectorCtl {
             } => {
                 drop(pending);
                 self.held.borrow_mut().remove(&id);
-                self.tries.borrow_mut().remove(&id);
-                self.retry_at.borrow_mut().remove(&id);
+                self.retries.succeeded(id);
                 if let Some(at) = self
                     .burst_ids
                     .borrow()
@@ -1760,19 +1750,10 @@ impl InspectorCtl {
                 }
             }
             ThumbEvent::Failed { id, pending, .. } => {
-                let tries = {
-                    let mut tries = self.tries.borrow_mut();
-                    let count = tries.entry(id).or_insert(0);
-                    *count += 1;
-                    *count
-                };
-                if tries < TRIES {
+                if self.retries.fail(id, TRIES, RETRY) {
                     // Keep the ticket while waiting: a snapshot must not
                     // fire before the picture has had its tries.
                     self.held.borrow_mut().insert(id, pending);
-                    self.retry_at
-                        .borrow_mut()
-                        .insert(id, Instant::now() + RETRY);
                     return;
                 }
                 drop(pending);

@@ -33,6 +33,8 @@ use crate::models::cells::{Cells, RowStore};
 use crate::models::rows::{self, Row};
 use crate::{App, GridPlace, GridState};
 
+use super::pictures::RetryQueue;
+
 /// How often the controller looks for landed pictures.
 const TICK: Duration = Duration::from_millis(33);
 /// How long a thumbnail waits for its file to appear before the cell says
@@ -64,8 +66,7 @@ pub struct GridCtl {
     /// The size each picture was last asked for at: a cell now drawn larger
     /// asks for a larger one.
     asked: RefCell<HashMap<i64, u32>>,
-    tries: RefCell<HashMap<i64, u32>>,
-    retry_at: RefCell<HashMap<i64, Instant>>,
+    retries: RetryQueue,
     layout: RefCell<Option<(LayoutKey, Rc<Layout>)>>,
     width: Cell<f32>,
     height: Cell<f32>,
@@ -124,8 +125,7 @@ impl GridCtl {
             events,
             held: RefCell::new(HashMap::new()),
             asked: RefCell::new(HashMap::new()),
-            tries: RefCell::new(HashMap::new()),
-            retry_at: RefCell::new(HashMap::new()),
+            retries: RetryQueue::new(),
             layout: RefCell::new(None),
             width: Cell::new(0.0),
             height: Cell::new(0.0),
@@ -427,8 +427,7 @@ impl GridCtl {
         self.asked
             .borrow_mut()
             .retain(|id, _| !dropped.contains_key(id));
-        self.tries.borrow_mut().clear();
-        self.retry_at.borrow_mut().clear();
+        self.retries.clear();
     }
 
     /// Put the controller's numbers on the Slint global.
@@ -503,15 +502,7 @@ impl GridCtl {
             self.deliver(event);
         }
         let now = Instant::now();
-        let due: Vec<i64> = self
-            .retry_at
-            .borrow()
-            .iter()
-            .filter(|(_, at)| **at <= now)
-            .map(|(id, _)| *id)
-            .collect();
-        for id in due {
-            self.retry_at.borrow_mut().remove(&id);
+        for id in self.retries.take_due(now) {
             self.request_again(id);
         }
         // A ticket no event will answer: the service dropped the ask
@@ -557,7 +548,7 @@ impl GridCtl {
                     return;
                 }
                 self.held.borrow_mut().remove(&id);
-                self.tries.borrow_mut().remove(&id);
+                self.retries.clear_tries(id);
                 let image = picture.to_image();
                 let row_at = self.by_id.borrow().get(&id).copied();
                 if let Some(row) = row_at {
@@ -586,16 +577,7 @@ impl GridCtl {
                     self.held.borrow_mut().remove(&id);
                     return;
                 }
-                let tries = {
-                    let mut tries = self.tries.borrow_mut();
-                    let count = tries.entry(id).or_insert(0);
-                    *count += 1;
-                    *count
-                };
-                if tries < TRIES {
-                    self.retry_at
-                        .borrow_mut()
-                        .insert(id, Instant::now() + RETRY);
+                if self.retries.fail(id, TRIES, RETRY) {
                     return;
                 }
                 self.held.borrow_mut().remove(&id);

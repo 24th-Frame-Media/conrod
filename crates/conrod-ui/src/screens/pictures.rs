@@ -260,6 +260,85 @@ impl ListPictures {
     }
 }
 
+/// Shared retry bookkeeping for the thumbnail and crop queues across the
+/// review and library controllers: attempt counts and next-retry timestamps.
+#[derive(Default)]
+pub(super) struct RetryQueue {
+    tries: RefCell<HashMap<i64, u32>>,
+    retry_at: RefCell<HashMap<i64, Instant>>,
+}
+
+impl RetryQueue {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn clear(&self) {
+        self.tries.borrow_mut().clear();
+        self.retry_at.borrow_mut().clear();
+    }
+
+    /// Remove and return every id whose retry time has arrived.
+    pub fn take_due(&self, now: Instant) -> Vec<i64> {
+        let due: Vec<i64> = self
+            .retry_at
+            .borrow()
+            .iter()
+            .filter(|(_, at)| **at <= now)
+            .map(|(id, _)| *id)
+            .collect();
+        if !due.is_empty() {
+            let mut retry_at = self.retry_at.borrow_mut();
+            for id in &due {
+                retry_at.remove(id);
+            }
+        }
+        due
+    }
+
+    pub fn succeeded(&self, id: i64) {
+        self.tries.borrow_mut().remove(&id);
+        self.retry_at.borrow_mut().remove(&id);
+    }
+
+    pub fn clear_tries(&self, id: i64) {
+        self.tries.borrow_mut().remove(&id);
+    }
+
+    /// Count one failure for `id`. When `tries < max_tries`, schedules a retry
+    /// after `delay` and returns `true`; otherwise returns `false`.
+    pub fn fail(&self, id: i64, max_tries: u32, delay: Duration) -> bool {
+        let tries = {
+            let mut tries = self.tries.borrow_mut();
+            let count = tries.entry(id).or_insert(0);
+            *count += 1;
+            *count
+        };
+        if tries < max_tries {
+            self.schedule(id, delay);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn schedule(&self, id: i64, delay: Duration) {
+        self.retry_at
+            .borrow_mut()
+            .insert(id, Instant::now() + delay);
+    }
+
+    #[cfg(test)]
+    pub fn is_waiting(&self, id: i64) -> bool {
+        self.retry_at.borrow().contains_key(&id)
+    }
+
+    #[cfg(test)]
+    pub fn set_tries(&self, id: i64, count: u32) {
+        self.tries.borrow_mut().insert(id, count);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
