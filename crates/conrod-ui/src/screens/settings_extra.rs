@@ -952,7 +952,6 @@ fn word(value: &Value) -> String {
 mod tests {
     use super::*;
     use crate::testing;
-    use slint::platform::{PointerEventButton, WindowEvent};
     use slint::{LogicalPosition, LogicalSize, Model};
 
     fn map(value: Value) -> Map<String, Value> {
@@ -991,11 +990,7 @@ mod tests {
         app
     }
 
-    fn settle(app: &crate::App) {
-        app.window().dispatch_event(WindowEvent::PointerMoved {
-            position: LogicalPosition::new(0.0, 0.0),
-        });
-    }
+    use crate::testing::{click, settle};
 
     fn at_control(app: &crate::App, label: &str) -> Option<(LogicalPosition, LogicalSize)> {
         use i_slint_backend_testing::{AccessibleRole, ElementHandle};
@@ -1017,23 +1012,6 @@ mod tests {
                     .is_some_and(|role| interactive.contains(&role))
             })
             .map(|element| (element.absolute_position(), element.size()))
-    }
-
-    fn click(app: &crate::App, x: f32, y: f32) {
-        let position = LogicalPosition::new(x, y);
-        for event in [
-            WindowEvent::PointerMoved { position },
-            WindowEvent::PointerPressed {
-                position,
-                button: PointerEventButton::Left,
-            },
-            WindowEvent::PointerReleased {
-                position,
-                button: PointerEventButton::Left,
-            },
-        ] {
-            app.window().dispatch_event(event);
-        }
     }
 
     fn click_on(app: &crate::App, label: &str) {

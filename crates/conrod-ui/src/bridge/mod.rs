@@ -10,9 +10,7 @@
 /// What adoption reads once (bootstrap and the first album's review) and
 /// hands to every screen installed with the engine.
 pub mod adoption;
-/// The complete frontend API surface. The screens' lanes call it from L12;
-/// until then none of it is reached from `main`.
-#[allow(dead_code)]
+/// Typed wrappers for the engine commands and asset paths the screens call.
 pub mod api;
 pub mod exec;
 /// The invented engine `--mock` runs (L26).

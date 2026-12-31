@@ -1488,7 +1488,7 @@ mod tests {
     use crate::testing::window;
     use crate::AppState;
     use slint::platform::{Key, PointerEventButton, WindowEvent};
-    use slint::{LogicalPosition, LogicalSize, Model};
+    use slint::{LogicalPosition, Model};
 
     /// The wizard, shown, at `step`, with no engine behind it.
     fn wizard_at(step: usize) -> App {
@@ -1586,37 +1586,11 @@ mod tests {
             .map(|(_, args)| args.clone())
     }
 
-    fn at(app: &App, label: &str) -> Option<(LogicalPosition, LogicalSize)> {
-        settle(app);
-        let found =
-            i_slint_backend_testing::ElementHandle::find_by_accessible_label(app, label).next()?;
-        Some((found.absolute_position(), found.size()))
-    }
+    use crate::testing::{at, press};
 
     fn click(app: &App, label: &str) {
         let (at, size) = at(app, label).unwrap_or_else(|| panic!("{label} is on the page"));
-        let position = LogicalPosition::new(at.x + size.width / 2.0, at.y + size.height / 2.0);
-        for event in [
-            WindowEvent::PointerMoved { position },
-            WindowEvent::PointerPressed {
-                position,
-                button: PointerEventButton::Left,
-            },
-            WindowEvent::PointerReleased {
-                position,
-                button: PointerEventButton::Left,
-            },
-        ] {
-            app.window().dispatch_event(event);
-        }
-    }
-
-    fn press(app: &App, key: Key) {
-        let text: SharedString = key.into();
-        app.window()
-            .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
-        app.window()
-            .dispatch_event(WindowEvent::KeyReleased { text });
+        crate::testing::click(app, at.x + size.width / 2.0, at.y + size.height / 2.0);
     }
 
     fn step(app: &App) -> i32 {

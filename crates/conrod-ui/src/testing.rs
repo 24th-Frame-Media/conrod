@@ -36,6 +36,59 @@ pub fn window() -> App {
     app
 }
 
+/// Move the pointer to the top-left corner so Slint lays out any element a
+/// property change just brought into view.
+pub fn settle(app: &App) {
+    app.window()
+        .dispatch_event(slint::platform::WindowEvent::PointerMoved {
+            position: slint::LogicalPosition::new(0.0, 0.0),
+        });
+}
+
+/// Position and size of the first element matching `label`, after [`settle`].
+pub fn at(app: &App, label: &str) -> Option<(slint::LogicalPosition, slint::LogicalSize)> {
+    settle(app);
+    let found =
+        i_slint_backend_testing::ElementHandle::find_by_accessible_label(app, label).next()?;
+    Some((found.absolute_position(), found.size()))
+}
+
+/// Left-click at logical coordinates `(x, y)`.
+pub fn click(app: &App, x: f32, y: f32) {
+    use slint::platform::{PointerEventButton, WindowEvent};
+    let position = slint::LogicalPosition::new(x, y);
+    for event in [
+        WindowEvent::PointerMoved { position },
+        WindowEvent::PointerPressed {
+            position,
+            button: PointerEventButton::Left,
+        },
+        WindowEvent::PointerReleased {
+            position,
+            button: PointerEventButton::Left,
+        },
+    ] {
+        app.window().dispatch_event(event);
+    }
+}
+
+/// Find the element matching `label`, click its centre, and [`settle`].
+pub fn click_label(app: &App, label: &str) {
+    let (pos, size) = at(app, label).unwrap_or_else(|| panic!("no control named {label}"));
+    click(app, pos.x + size.width / 2.0, pos.y + size.height / 2.0);
+    settle(app);
+}
+
+/// Press and release a key on the window.
+pub fn press(app: &App, key: slint::platform::Key) {
+    use slint::platform::WindowEvent;
+    let text: slint::SharedString = key.into();
+    app.window()
+        .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+    app.window()
+        .dispatch_event(WindowEvent::KeyReleased { text });
+}
+
 slint::slint! {
     #[edition = "1.19"]
     export component NativeFlick inherits Window {

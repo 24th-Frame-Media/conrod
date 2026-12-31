@@ -1615,7 +1615,7 @@ pub fn install_review(
 mod tests {
     use super::*;
     use conrod_view::review_types::ReviewPayload;
-    use slint::platform::{Key, PointerEventButton, WindowEvent};
+    use slint::platform::{Key, WindowEvent};
     use slint::{LogicalPosition, LogicalSize, Model, SharedString};
     use std::sync::Mutex;
 
@@ -1944,49 +1944,7 @@ mod tests {
         (app, ctl)
     }
 
-    fn settle(app: &crate::App) {
-        app.window().dispatch_event(WindowEvent::PointerMoved {
-            position: LogicalPosition::new(0.0, 0.0),
-        });
-    }
-
-    fn at(app: &crate::App, label: &str) -> Option<(LogicalPosition, LogicalSize)> {
-        settle(app);
-        let found =
-            i_slint_backend_testing::ElementHandle::find_by_accessible_label(app, label).next()?;
-        Some((found.absolute_position(), found.size()))
-    }
-
-    fn click(app: &crate::App, x: f32, y: f32) {
-        let position = LogicalPosition::new(x, y);
-        for event in [
-            WindowEvent::PointerMoved { position },
-            WindowEvent::PointerPressed {
-                position,
-                button: PointerEventButton::Left,
-            },
-            WindowEvent::PointerReleased {
-                position,
-                button: PointerEventButton::Left,
-            },
-        ] {
-            app.window().dispatch_event(event);
-        }
-    }
-
-    fn click_label(app: &crate::App, label: &str) {
-        let (at, size) = at(app, label).unwrap_or_else(|| panic!("no control named {label}"));
-        click(app, at.x + size.width / 2.0, at.y + size.height / 2.0);
-        settle(app);
-    }
-
-    fn press(app: &crate::App, key: Key) {
-        let text: SharedString = key.into();
-        app.window()
-            .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
-        app.window()
-            .dispatch_event(WindowEvent::KeyReleased { text });
-    }
+    use crate::testing::{at, click_label, press, settle};
 
     fn type_text(app: &crate::App, words: &str) {
         for ch in words.chars() {

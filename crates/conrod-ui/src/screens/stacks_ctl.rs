@@ -2237,13 +2237,7 @@ mod tests {
         std::fs::remove_file(file).unwrap();
     }
 
-    fn press(app: &App, key: Key) {
-        let text: SharedString = key.into();
-        app.window()
-            .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
-        app.window()
-            .dispatch_event(WindowEvent::KeyReleased { text });
-    }
+    use crate::testing::press;
 
     fn press_shifted(app: &App, key: Key) {
         app.window().dispatch_event(WindowEvent::KeyPressed {

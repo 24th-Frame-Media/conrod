@@ -1274,8 +1274,8 @@ mod tests {
     use crate::bridge::Snapshots;
     use crate::testing::window;
     use crate::AppState;
-    use slint::platform::{Key, PointerEventButton, WindowEvent};
-    use slint::{LogicalPosition, LogicalSize, Model};
+    use slint::platform::{Key, WindowEvent};
+    use slint::{LogicalSize, Model};
     use std::sync::Mutex;
     use std::time::{Duration, Instant};
 
@@ -1298,35 +1298,7 @@ mod tests {
         settle(app);
     }
 
-    fn settle(app: &App) {
-        app.window().dispatch_event(WindowEvent::PointerMoved {
-            position: LogicalPosition::new(0.0, 0.0),
-        });
-    }
-
-    fn at(app: &App, label: &str) -> Option<(LogicalPosition, LogicalSize)> {
-        settle(app);
-        let found =
-            i_slint_backend_testing::ElementHandle::find_by_accessible_label(app, label).next()?;
-        Some((found.absolute_position(), found.size()))
-    }
-
-    fn click(app: &App, x: f32, y: f32) {
-        let position = LogicalPosition::new(x, y);
-        for event in [
-            WindowEvent::PointerMoved { position },
-            WindowEvent::PointerPressed {
-                position,
-                button: PointerEventButton::Left,
-            },
-            WindowEvent::PointerReleased {
-                position,
-                button: PointerEventButton::Left,
-            },
-        ] {
-            app.window().dispatch_event(event);
-        }
-    }
+    use crate::testing::{at, click, click_label, settle};
 
     fn pick_shoot(app: &App, id: &str) {
         let state = app.global::<ImportState>();
@@ -1335,12 +1307,6 @@ mod tests {
             .find(|index| options.row_data(*index).as_deref() == Some(id))
             .unwrap_or_else(|| panic!("{id} is not offered"));
         state.invoke_shoot_picked(at as i32);
-    }
-
-    fn click_label(app: &App, label: &str) {
-        let (at, size) = at(app, label).unwrap_or_else(|| panic!("no control named {label}"));
-        click(app, at.x + size.width / 2.0, at.y + size.height / 2.0);
-        settle(app);
     }
 
     fn click_element(app: &App, element: &i_slint_backend_testing::ElementHandle) {

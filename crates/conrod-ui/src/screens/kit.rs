@@ -157,7 +157,7 @@ mod tests {
     use super::*;
     use crate::testing::window;
     use slint::platform::{Key, PointerEventButton, WindowEvent};
-    use slint::{LogicalPosition, LogicalSize};
+    use slint::LogicalPosition;
 
     /// The gallery, shown, with the layout settled.
     fn gallery() -> App {
@@ -167,45 +167,7 @@ mod tests {
         app
     }
 
-    /// A pointer move over the corner, where nothing is: the move that makes
-    /// the backend build a control a property has just brought in.
-    fn settle(app: &App) {
-        app.window().dispatch_event(WindowEvent::PointerMoved {
-            position: LogicalPosition::new(0.0, 0.0),
-        });
-    }
-
-    fn at(app: &App, label: &str) -> Option<(LogicalPosition, LogicalSize)> {
-        settle(app);
-        let found =
-            i_slint_backend_testing::ElementHandle::find_by_accessible_label(app, label).next()?;
-        Some((found.absolute_position(), found.size()))
-    }
-
-    fn click(app: &App, x: f32, y: f32) {
-        let position = LogicalPosition::new(x, y);
-        for event in [
-            WindowEvent::PointerMoved { position },
-            WindowEvent::PointerPressed {
-                position,
-                button: PointerEventButton::Left,
-            },
-            WindowEvent::PointerReleased {
-                position,
-                button: PointerEventButton::Left,
-            },
-        ] {
-            app.window().dispatch_event(event);
-        }
-    }
-
-    fn press(app: &App, key: Key) {
-        let text: SharedString = key.into();
-        app.window()
-            .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
-        app.window()
-            .dispatch_event(WindowEvent::KeyReleased { text });
-    }
+    use crate::testing::{at, click, press, settle};
 
     /// Every control on the page that a hand or a key can work says what it
     /// is: a screen reader, and this harness, finds each by its label.

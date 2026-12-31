@@ -1100,7 +1100,7 @@ mod tests {
     use crate::testing::window;
     use conrod_view::types::Review;
     use slint::platform::{Key, PointerEventButton, WindowEvent};
-    use slint::{LogicalPosition, Model, SharedString};
+    use slint::{LogicalPosition, Model};
 
     fn review(count: i64) -> Review {
         let frames = (0..count)
@@ -1136,13 +1136,7 @@ mod tests {
         });
     }
 
-    fn press(app: &App, key: Key) {
-        let text: SharedString = key.into();
-        app.window()
-            .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
-        app.window()
-            .dispatch_event(WindowEvent::KeyReleased { text });
-    }
+    use crate::testing::press;
 
     fn press_shifted(app: &App, key: Key) {
         app.window().dispatch_event(WindowEvent::KeyPressed {

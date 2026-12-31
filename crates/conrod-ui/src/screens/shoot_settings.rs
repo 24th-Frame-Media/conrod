@@ -1082,42 +1082,7 @@ mod tests {
         settle(app);
     }
 
-    fn settle(app: &App) {
-        app.window()
-            .dispatch_event(slint::platform::WindowEvent::PointerMoved {
-                position: slint::LogicalPosition::new(0.0, 0.0),
-            });
-    }
-
-    fn at(app: &App, label: &str) -> Option<(slint::LogicalPosition, slint::LogicalSize)> {
-        settle(app);
-        let found =
-            i_slint_backend_testing::ElementHandle::find_by_accessible_label(app, label).next()?;
-        Some((found.absolute_position(), found.size()))
-    }
-
-    fn click(app: &App, x: f32, y: f32) {
-        let position = slint::LogicalPosition::new(x, y);
-        for event in [
-            slint::platform::WindowEvent::PointerMoved { position },
-            slint::platform::WindowEvent::PointerPressed {
-                position,
-                button: slint::platform::PointerEventButton::Left,
-            },
-            slint::platform::WindowEvent::PointerReleased {
-                position,
-                button: slint::platform::PointerEventButton::Left,
-            },
-        ] {
-            app.window().dispatch_event(event);
-        }
-    }
-
-    fn click_label(app: &App, label: &str) {
-        let (at, size) = at(app, label).unwrap_or_else(|| panic!("no control named {label}"));
-        click(app, at.x + size.width / 2.0, at.y + size.height / 2.0);
-        settle(app);
-    }
+    use crate::testing::{at, click_label, settle};
 
     /// The policy group with this heading, as the sheet has it now.
     fn group(app: &App, title: &str) -> PolicyGroupView {

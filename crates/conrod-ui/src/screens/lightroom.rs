@@ -222,12 +222,7 @@ mod tests {
         programs::set(app, here);
     }
 
-    fn settle(app: &crate::App) {
-        app.window()
-            .dispatch_event(slint::platform::WindowEvent::PointerMoved {
-                position: slint::LogicalPosition::new(0.0, 0.0),
-            });
-    }
+    use crate::testing::{click, settle};
 
     fn at_control(app: &crate::App, label: &str) -> Option<(slint::LogicalPosition, LogicalSize)> {
         use i_slint_backend_testing::{AccessibleRole, ElementHandle};
@@ -250,24 +245,6 @@ mod tests {
         matches
             .last()
             .map(|element| (element.absolute_position(), element.size()))
-    }
-
-    fn click(app: &crate::App, x: f32, y: f32) {
-        use slint::platform::{PointerEventButton, WindowEvent};
-        let position = slint::LogicalPosition::new(x, y);
-        for event in [
-            WindowEvent::PointerMoved { position },
-            WindowEvent::PointerPressed {
-                position,
-                button: PointerEventButton::Left,
-            },
-            WindowEvent::PointerReleased {
-                position,
-                button: PointerEventButton::Left,
-            },
-        ] {
-            app.window().dispatch_event(event);
-        }
     }
 
     fn click_on(app: &crate::App, label: &str) {

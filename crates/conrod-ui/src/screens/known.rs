@@ -882,8 +882,8 @@ mod tests {
     use super::*;
     use crate::testing::window;
     use crate::AppState;
-    use slint::platform::{PointerEventButton, WindowEvent};
-    use slint::{LogicalPosition, LogicalSize, Model};
+    use slint::platform::WindowEvent;
+    use slint::{LogicalSize, Model};
 
     /// The page, shown, with the mock's six cars or nothing.
     fn page(sample: bool) -> App {
@@ -895,41 +895,7 @@ mod tests {
         app
     }
 
-    fn settle(app: &App) {
-        app.window().dispatch_event(WindowEvent::PointerMoved {
-            position: LogicalPosition::new(0.0, 0.0),
-        });
-    }
-
-    fn at(app: &App, label: &str) -> Option<(LogicalPosition, LogicalSize)> {
-        settle(app);
-        let found =
-            i_slint_backend_testing::ElementHandle::find_by_accessible_label(app, label).next()?;
-        Some((found.absolute_position(), found.size()))
-    }
-
-    fn click(app: &App, x: f32, y: f32) {
-        let position = LogicalPosition::new(x, y);
-        for event in [
-            WindowEvent::PointerMoved { position },
-            WindowEvent::PointerPressed {
-                position,
-                button: PointerEventButton::Left,
-            },
-            WindowEvent::PointerReleased {
-                position,
-                button: PointerEventButton::Left,
-            },
-        ] {
-            app.window().dispatch_event(event);
-        }
-    }
-
-    fn click_label(app: &App, label: &str) {
-        let (at, size) = at(app, label).unwrap_or_else(|| panic!("no control named {label}"));
-        click(app, at.x + size.width / 2.0, at.y + size.height / 2.0);
-        settle(app);
-    }
+    use crate::testing::{at, click, click_label, settle};
 
     /// Type words into whatever field has the keys, one key at a time.
     fn type_words(app: &App, words: &str) {

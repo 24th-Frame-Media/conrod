@@ -1828,9 +1828,7 @@ mod tests {
         i_slint_backend_testing::ElementHandle::find_by_accessible_label(app, label).count()
     }
 
-    fn click(app: &App, x: f32, y: f32) {
-        click_with(app, x, y, PointerEventButton::Left);
-    }
+    use crate::testing::{click, press};
 
     fn click_with(app: &App, x: f32, y: f32, button: PointerEventButton) {
         let position = LogicalPosition::new(x, y);
@@ -1847,14 +1845,6 @@ mod tests {
         let (at, size) = at(app, label).unwrap_or_else(|| panic!("no control named {label}"));
         click(app, at.x + size.width / 2.0, at.y + size.height / 2.0);
         settle(app);
-    }
-
-    fn press(app: &App, key: Key) {
-        let text: SharedString = key.into();
-        app.window()
-            .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
-        app.window()
-            .dispatch_event(WindowEvent::KeyReleased { text });
     }
 
     /// One wheel notch at `position`; the testing backend's scroll carries
