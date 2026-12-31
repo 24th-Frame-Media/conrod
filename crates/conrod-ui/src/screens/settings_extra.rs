@@ -499,6 +499,14 @@ fn wire_about(app: &App, ctl: &Rc<RefCell<Extra>>) {
     });
     {
         let weak = app.as_weak();
+        state.on_open_new_version(move || {
+            let Some(app) = weak.upgrade() else { return };
+            let version = app.global::<crate::UpdateState>().get_version();
+            let _ = crate::open::open_url(&crate::update::check::release_page(&version));
+        });
+    }
+    {
+        let weak = app.as_weak();
         state.on_open_download(move || {
             let Some(app) = weak.upgrade() else { return };
             let url = app.global::<crate::UpdateState>().get_download_url();
@@ -1149,6 +1157,30 @@ mod tests {
             "Nothing is stored."
         );
         assert_eq!(cache_hint(&json!({})), "", "not read yet");
+    }
+
+    #[test]
+    fn a_copy_updated_by_hand_is_offered_the_page_and_never_an_install() {
+        use i_slint_backend_testing::ElementHandle;
+        let app = page("about", "by-hand");
+        app.global::<AboutState>().set_flatpak(false);
+        let update = app.global::<crate::UpdateState>();
+        update.set_version("2.0.0-beta.5".into());
+        update.set_available(true);
+        update.set_by_hand(true);
+        settle(&app);
+        assert!(at_control(&app, "Open download page").is_some());
+        assert!(at_control(&app, "Install update and restart").is_none());
+        assert!(
+            ElementHandle::find_by_accessible_label(&app, "Version 2.0.0-beta.5 is out")
+                .next()
+                .is_some(),
+            "the card names the new version"
+        );
+        update.set_by_hand(false);
+        settle(&app);
+        assert!(at_control(&app, "Open download page").is_none());
+        assert!(at_control(&app, "Install update and restart").is_some());
     }
 
     #[test]

@@ -279,6 +279,13 @@ pub fn is_portable() -> bool {
         .unwrap_or(false)
 }
 
+/// Whether this copy is updated by the person: releases carry an installer
+/// for Windows only. On Linux Conrod says that a new version is out and opens
+/// its page; what then installs it (the archive, a package manager) is theirs.
+pub fn by_hand() -> bool {
+    !cfg!(windows)
+}
+
 /// Whether an album is scanned or read right now: the confirm sheet asks the
 /// person to stop that before an install restarts the app.
 pub fn busy() -> bool {
@@ -295,6 +302,7 @@ pub fn prime(app: &crate::App) -> Prefs {
     state.set_enabled(prefs.check);
     state.set_channel(prefs.channel.word().into());
     state.set_portable(is_portable());
+    state.set_by_hand(by_hand());
     prefs
 }
 

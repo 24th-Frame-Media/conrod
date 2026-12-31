@@ -16,11 +16,12 @@ use crate::App;
 /// What one check found, carried from the worker to the window.
 #[allow(clippy::large_enum_variant)]
 enum Outcome {
-    /// A newer release, with its notes and the handle to install it.
+    /// A newer release, with its notes and the handle to install it. A copy
+    /// that is updated by hand has no such handle.
     Found {
         version: String,
         notes: String,
-        update: Update,
+        update: Option<Update>,
     },
     /// The manifest answered and this build is current.
     UpToDate,
@@ -111,6 +112,63 @@ pub fn find_from(current: semver::Version, endpoint: &str) -> Result<Option<Upda
     Ok(found.filter(|update| is_newer(&current.to_string(), &update.version)))
 }
 
+/// What a manifest says of the newest release, for a copy no installer in it
+/// fits. The manifests name a Windows installer and nothing else, and the
+/// updater reads that as an error even when there is a newer version (#83).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+pub struct Release {
+    pub version: String,
+    #[serde(default)]
+    pub notes: String,
+}
+
+/// How long a check by hand waits for the manifest.
+const MANIFEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// The release at `endpoint`, when it is newer than `current`. It carries no
+/// installer, so nothing of it is ever run: the window only names the version
+/// and opens Conrod's own release page.
+pub fn newer_release(current: &semver::Version, endpoint: &str) -> Result<Option<Release>, String> {
+    let text = conrod_io::assets::fetch_text(endpoint, MANIFEST_TIMEOUT)?;
+    let release: Release = serde_json::from_str(&text)
+        .map_err(|_| "The update information could not be read.".to_string())?;
+    Ok(Some(release).filter(|r| is_newer(&current.to_string(), &r.version)))
+}
+
+/// The page to download `version` from. A version that is not one gets the
+/// list of releases, so no text of the manifest ends up in an address.
+pub fn release_page(version: &str) -> String {
+    const RELEASES: &str = "https://github.com/24th-Frame-Media/conrod/releases";
+    match semver::Version::parse(version) {
+        Ok(version) => format!("{RELEASES}/tag/v{version}"),
+        Err(_) => RELEASES.into(),
+    }
+}
+
+/// One check, the way this copy is updated.
+fn look(channel: Channel) -> Outcome {
+    let found = if super::by_hand() {
+        newer_release(&current_version(), channel.endpoint())
+            .map(|found| found.map(|release| (release.version, release.notes, None)))
+    } else {
+        find(channel).map(|found| {
+            found.map(|update| {
+                let notes = update.body.clone().unwrap_or_default();
+                (update.version.clone(), notes, Some(update))
+            })
+        })
+    };
+    match found {
+        Ok(Some((version, notes, update))) => Outcome::Found {
+            version,
+            notes,
+            update,
+        },
+        Ok(None) => Outcome::UpToDate,
+        Err(error) => Outcome::Failed(error),
+    }
+}
+
 /// Take the update the last check found. The install path owns it from here.
 pub fn take_pending() -> Option<Update> {
     pending().lock().unwrap_or_else(|e| e.into_inner()).take()
@@ -183,15 +241,7 @@ fn start_inner(app: Weak<App>, channel: Channel, fresh: bool) {
     let spawned = std::thread::Builder::new()
         .name("conrod-update-check".into())
         .spawn(move || {
-            let outcome = match find(channel) {
-                Ok(Some(update)) => Outcome::Found {
-                    version: update.version.clone(),
-                    notes: update.body.clone().unwrap_or_default(),
-                    update,
-                },
-                Ok(None) => Outcome::UpToDate,
-                Err(error) => Outcome::Failed(error),
-            };
+            let outcome = look(channel);
             // A check that reached an answer settles the daily rule; one that
             // did not is retried at the next launch. A stale check, replaced
             // after a channel change, settles nothing and shows nothing. The
@@ -215,7 +265,7 @@ fn start_inner(app: Weak<App>, channel: Channel, fresh: bool) {
                         notes,
                         update,
                     } => {
-                        *pending().lock().unwrap_or_else(|e| e.into_inner()) = Some(update);
+                        *pending().lock().unwrap_or_else(|e| e.into_inner()) = update;
                         state.set_available(true);
                         state.set_up_to_date(false);
                         state.set_version(version.into());
@@ -415,6 +465,41 @@ mod tests {
                 .unwrap()
                 .is_none(),
             "an older beta is not an update"
+        );
+    }
+
+    /// Issue 83: the manifests a release publishes hold Windows keys only.
+    #[test]
+    fn a_manifest_without_a_linux_installer_still_tells_of_the_new_version() {
+        let url = serve(MANIFEST.into());
+        let found = newer_release(&version("1.0.5"), &url)
+            .expect("a manifest for Windows is not an error here")
+            .expect("1.0.6 is newer than 1.0.5");
+        assert_eq!(found.version, "1.0.6");
+        assert_eq!(found.notes, "Faster grid, fixed export.");
+        assert_eq!(
+            newer_release(&version("1.0.6"), &url),
+            Ok(None),
+            "the same version is up to date"
+        );
+        assert_eq!(newer_release(&version("2.0.0-beta.4"), &url), Ok(None));
+        // An unreadable reply is said in words, not as a parser's error.
+        let broken = serve("<html>not a manifest</html>".into());
+        assert_eq!(
+            newer_release(&version("1.0.5"), &broken),
+            Err("The update information could not be read.".into())
+        );
+    }
+
+    #[test]
+    fn the_download_page_is_always_conrods_own() {
+        assert_eq!(
+            release_page("2.0.0-beta.5"),
+            "https://github.com/24th-Frame-Media/conrod/releases/tag/v2.0.0-beta.5"
+        );
+        assert_eq!(
+            release_page("1.0.0/../../elsewhere"),
+            "https://github.com/24th-Frame-Media/conrod/releases"
         );
     }
 

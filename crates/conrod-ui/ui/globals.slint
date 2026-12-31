@@ -176,6 +176,9 @@ export global UpdateState {
     /// This copy is the portable zip: no install, offer `download-url`.
     in-out property <bool> portable: false;
     in-out property <string> download-url: "";
+    /// Releases have no installer for this system: say that a new version is
+    /// out and open its page.
+    in-out property <bool> by-hand: false;
     /// A scan or identify runs: the sheet asks "Stop the scan and update?"
     /// and its yes calls `confirm-install`.
     in-out property <bool> confirm-needed: false;

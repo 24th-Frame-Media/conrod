@@ -51,6 +51,7 @@ export global AboutState {
     callback open-whats-new();
     callback open-releases();
     callback open-download();
+    callback open-new-version();
     callback language-picked(int);
     callback open-wizard();
     callback open-known();
@@ -83,7 +84,9 @@ component AboutCard1 inherits TabCard {
     title: @tr("App updates");
     hint: AboutState.flatpak
         ? @tr("Conrod is updated by Flatpak. Open your software center, or run flatpak update in a terminal.")
-        : @tr("Signed updates install in place. Your library is untouched.");
+        : UpdateState.by-hand
+            ? @tr("Conrod tells you when a new version is out. Your library stays as it is when you install it.")
+            : @tr("Signed updates install in place. Your library is untouched.");
 
     TabRow {
         first: true;
@@ -137,8 +140,19 @@ component AboutCard1 inherits TabCard {
         }
     }
 
+    // A found release this copy cannot install itself: its page.
+    if !AboutState.flatpak && UpdateState.available && UpdateState.by-hand: TabRow {
+        label: @tr("Version {} is out", UpdateState.version);
+        hint: @tr("Download the new package from Conrod's page on GitHub. If a package manager installed Conrod, update it there.");
+        Button {
+            text: @tr("Open download page");
+            kind: ButtonKind.secondary;
+            clicked => { AboutState.open-new-version(); }
+        }
+    }
+
     // A found release: install it, with the download's progress in words.
-    if !AboutState.flatpak && UpdateState.available: TabRow {
+    if !AboutState.flatpak && UpdateState.available && !UpdateState.by-hand: TabRow {
         label: @tr("Version {} is ready", UpdateState.version);
         hint: UpdateState.downloading && UpdateState.total > 0
             ? @tr("Downloading {}%…", UpdateState.downloaded * 100 / UpdateState.total)
