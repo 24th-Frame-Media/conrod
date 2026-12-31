@@ -1758,6 +1758,8 @@ impl Desktop {
             Command::PresetsList(a) => crate::presets::list_command(self, a.job_id),
             Command::PresetsImport(a) => crate::presets::import_command(self, &a),
             Command::PresetsRemove(a) => crate::presets::remove_command(self, &a.id),
+            Command::PresetsKeep(a) => crate::presets::keep_command(self, &a),
+            Command::PresetsAddTo(a) => crate::presets::add_to_command(self, &a),
             Command::PresetApply(a) => crate::presets::apply_command(self, &a),
             Command::CopyPicks(a) => crate::copy_picks::copy_picks(self, &a),
             Command::ScanFeed(a) => crate::scan_feed::scan_feed(self, &a),

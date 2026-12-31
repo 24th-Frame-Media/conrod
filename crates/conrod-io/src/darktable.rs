@@ -384,6 +384,72 @@ fn field(under: Node, name: &str) -> String {
         .unwrap_or_default()
 }
 
+/// Serialize a [`Style`] as a `.dtstyle` XML file that darktable (and
+/// [`parse_style`]) can import back directly.
+pub fn format_style(style: &Style) -> String {
+    let mut out = String::from(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<darktable_style version=\"1.0\">\n  <info>\n",
+    );
+    let _ = writeln!(out, "    <name>{}</name>", escaped_text(&style.name));
+    let _ = writeln!(
+        out,
+        "    <description>{}</description>",
+        escaped_text(&style.description)
+    );
+    if let Some(iop_list) = style.iop_list.as_deref().filter(|s| !s.trim().is_empty()) {
+        let _ = writeln!(out, "    <iop_list>{}</iop_list>", escaped_text(iop_list));
+    }
+    out.push_str("  </info>\n  <style>\n");
+    for (num, item) in style.items.iter().enumerate() {
+        out.push_str("    <plugin>\n");
+        let _ = writeln!(out, "      <num>{num}</num>");
+        let _ = writeln!(out, "      <module>{}</module>", item.module);
+        let _ = writeln!(
+            out,
+            "      <operation>{}</operation>",
+            escaped_text(&item.operation)
+        );
+        let _ = writeln!(
+            out,
+            "      <op_params>{}</op_params>",
+            escaped_text(&item.op_params)
+        );
+        let _ = writeln!(
+            out,
+            "      <enabled>{}</enabled>",
+            if item.enabled { 1 } else { 0 }
+        );
+        let _ = writeln!(
+            out,
+            "      <blendop_params>{}</blendop_params>",
+            escaped_text(item.blendop_params.as_deref().unwrap_or(""))
+        );
+        let _ = writeln!(
+            out,
+            "      <blendop_version>{}</blendop_version>",
+            item.blendop_version
+        );
+        let _ = writeln!(
+            out,
+            "      <multi_priority>{}</multi_priority>",
+            item.multi_priority
+        );
+        let _ = writeln!(
+            out,
+            "      <multi_name>{}</multi_name>",
+            escaped_text(&item.multi_name)
+        );
+        let _ = writeln!(
+            out,
+            "      <multi_name_hand_edited>{}</multi_name_hand_edited>",
+            if item.multi_name_hand_edited { 1 } else { 0 }
+        );
+        out.push_str("    </plugin>\n");
+    }
+    out.push_str("  </style>\n</darktable_style>\n");
+    out
+}
+
 /// Parse a darktable style file (`.dtstyle`).
 ///
 /// darktable's own importer reads `<darktable_style>` with `<info>` (name,

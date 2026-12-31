@@ -22,7 +22,7 @@ pub(crate) mod darktable;
 mod greycard;
 mod lightroom;
 
-use crate::commands::{PresetApplyArgs, PresetsImportArgs};
+use crate::commands::{PresetApplyArgs, PresetsAddToArgs, PresetsImportArgs, PresetsKeepArgs};
 use crate::desktop::{Desktop, Result};
 use crate::{err, lock};
 use conrod_core::tasks::Task;
@@ -58,6 +58,8 @@ pub(crate) struct ProgramContext<'a> {
     /// `library.db` live there). `Some` to a path that does not exist
     /// means no config folder was found there.
     pub darktable_config: Option<PathBuf>,
+    /// Some in tests: Greycard's preset store dir for `presets_add_to`.
+    pub greycard_store_dir: Option<PathBuf>,
 }
 
 impl<'a> ProgramContext<'a> {
@@ -69,6 +71,7 @@ impl<'a> ProgramContext<'a> {
             lightroom_settings_dir: None,
             lightroom_ready: None,
             darktable_config: None,
+            greycard_store_dir: None,
         }
     }
 }
@@ -1521,6 +1524,132 @@ fn import_into(root: &Path, paths: &[String], replace: bool) -> Value {
     })
 }
 
+/// `presets_keep`: copy a preset belonging to Lightroom, Greycard, or
+/// darktable into Conrod's own preset library so it works even if that
+/// program is later removed or moved. darktable styles stored in `data.db`
+/// are exported as valid `.dtstyle` XML files.
+pub(crate) fn keep_command(d: &Desktop, a: &PresetsKeepArgs) -> Result<Value> {
+    let ctx = ProgramContext::new(d);
+    keep_with(d, &ctx, &a.id, a.replace)
+}
+
+fn keep_with(d: &Desktop, ctx: &ProgramContext, id: &str, replace: bool) -> Result<Value> {
+    let (rows, _, _) = build_catalogue(ctx);
+    let Some(entry) = rows.iter().find(|r| r.id == id).cloned() else {
+        return Err(
+            "This preset is no longer there. Close this window and open it again".to_string(),
+        );
+    };
+    if entry.origin == "library" || entry.removable {
+        return Ok(json!({
+            "id": entry.id,
+            "name": entry.name,
+            "kept": false,
+            "alreadyKept": true,
+            "path": entry.path,
+        }));
+    }
+    let root = library_root(d);
+    let source = PathBuf::from(&entry.path);
+    if entry.format == "dtstyle"
+        && !source
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("dtstyle"))
+    {
+        let style = darktable::resolve_style(&entry)?;
+        let xml = conrod_io::darktable::format_style(&style);
+        let bytes = xml.as_bytes();
+        let sha = sha256_hex(bytes);
+        let dest_dir = root.join(sanitize_group_path(&entry.group));
+        let dest = dest_dir.join(format!("{}.dtstyle", sanitize_file_name(&entry.name)));
+        if dest.exists() {
+            let same = std::fs::read(&dest)
+                .map(|other| sha256_hex(&other) == sha)
+                .unwrap_or(false);
+            if same {
+                return Ok(json!({
+                    "id": entry.id,
+                    "name": entry.name,
+                    "kept": false,
+                    "alreadyKept": true,
+                    "path": dest.to_string_lossy(),
+                }));
+            }
+            if !replace {
+                return Ok(json!({
+                    "id": entry.id,
+                    "name": entry.name,
+                    "kept": false,
+                    "clash": true,
+                    "existingPath": dest.to_string_lossy(),
+                }));
+            }
+        }
+        write_atomic_bytes(&dest, bytes)?;
+        return Ok(json!({
+            "id": format!("dtstyle:{sha}"),
+            "name": entry.name,
+            "kept": true,
+            "alreadyKept": false,
+            "path": dest.to_string_lossy(),
+        }));
+    }
+    let (mut index, _) = scan_library(&root);
+    match import_one(&source, &entry.group, &root, &mut index, replace)? {
+        ImportOutcome::Imported(file) => Ok(json!({
+            "id": file.id_key(),
+            "name": file.name,
+            "kept": true,
+            "alreadyKept": false,
+            "path": file.path.to_string_lossy(),
+        })),
+        ImportOutcome::Unchanged(file) => Ok(json!({
+            "id": file.id_key(),
+            "name": file.name,
+            "kept": false,
+            "alreadyKept": true,
+            "path": file.path.to_string_lossy(),
+        })),
+        ImportOutcome::Conflict { name } => Ok(json!({
+            "id": entry.id,
+            "name": name,
+            "kept": false,
+            "clash": true,
+        })),
+    }
+}
+
+/// `presets_add_to`: install a preset into Lightroom Classic or Greycard
+/// (never overwriting a same-name preset when `replace` is false), or save a
+/// `.dtstyle` copy to import into darktable.
+pub(crate) fn add_to_command(d: &Desktop, a: &PresetsAddToArgs) -> Result<Value> {
+    let ctx = ProgramContext::new(d);
+    add_to_with(d, &ctx, a)
+}
+
+fn add_to_with(d: &Desktop, ctx: &ProgramContext, a: &PresetsAddToArgs) -> Result<Value> {
+    let (rows, _, _) = build_catalogue(ctx);
+    let Some(entry) = rows.iter().find(|r| r.id == a.id).cloned() else {
+        return Err(
+            "This preset is no longer there. Close this window and open it again".to_string(),
+        );
+    };
+    let target = a.target.trim().to_ascii_lowercase();
+    match target.as_str() {
+        "lightroom" => lightroom::install_into_lightroom(ctx, &entry, a.replace),
+        "greycard" => {
+            greycard::install_into_greycard(ctx, &entry, ctx.greycard_store_dir.as_deref(), a.replace)
+        }
+        "darktable" => {
+            let fallback = d.root.join("exports").join("darktable-styles");
+            darktable::save_style_copy(&entry, a.path.as_deref().map(Path::new), &fallback)
+        }
+        other => Err(format!(
+            "Unknown preset target {other:?} (expected lightroom, greycard or darktable)."
+        )),
+    }
+}
+
 /// `presets_remove`: Conrod's library only. A preset that lives in a
 /// program's own folder is refused, and nothing else is touched.
 pub(crate) fn remove_command(d: &Desktop, id: &str) -> Result<Value> {
@@ -1900,6 +2029,7 @@ name_of() { sed -n 's/.*"name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$1" 
 slug_of() { printf '%s' "$1" | tr 'A-Z' 'a-z' | sed 's/[^a-z0-9][^a-z0-9]*/-/g; s/^-//; s/-$//'; }
 dir=""
 import=""
+replace=""
 preset=""
 files=""
 take=""
@@ -1918,6 +2048,7 @@ for a in "$@"; do
     presets) ;;
     --dir) take=dir ;;
     --import) take=import ;;
+    --replace) replace=1 ;;
     --apply) take=apply ;;
     *) files="$files $a" ;;
   esac
@@ -1933,6 +2064,11 @@ if [ -n "$import" ]; then
   if [ -z "$pname" ]; then echo "not imported  $import: not a preset" >&2; exit 1; fi
   mkdir -p "$store"
   out="$store/$(slug_of "$pname").gcp"
+  if [ -f "$out" ] && [ -z "$replace" ]; then
+    printf 'not imported  %s: there is a preset called "%s" already; --replace writes over it\n' "$import" "$pname" >&2
+    printf 'Error: 1 of 1 preset files not imported\n' >&2
+    exit 1
+  fi
   printf '{"version":3,"name":"%s","sections":["light","detail"]}' "$pname" > "$out"
   printf 'imported      %s (Light, Detail) into %s\n' "$pname" "$out"
   exit 0
@@ -2061,6 +2197,7 @@ crs:PresetType=\"Look\" crs:UUID=\"LOOK-1\">\
             lightroom_settings_dir: Some(lightroom_settings_dir),
             lightroom_ready: Some(lightroom_ready),
             darktable_config: None,
+            greycard_store_dir: None,
         }
     }
 
@@ -3240,5 +3377,212 @@ crs:PresetType=\"Look\" crs:UUID=\"LOOK-1\">\
         );
         assert!(problems[0].contains("broken.gcp"), "{problems:?}");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn round_trip_keep_add_to_clash_replace_and_refusals() {
+        let lib = Lib::new("preset-round-trip");
+        let work = tempdir("round-trip");
+        let lr_settings = work.join("lr-settings");
+        let lr_racing = lr_settings.join("Racing");
+        let dt_cfg = work.join("dt-cfg");
+        let gc_store = work.join("gc-store");
+        fs::create_dir_all(&lr_racing).unwrap();
+        fs::create_dir_all(&dt_cfg).unwrap();
+        fs::create_dir_all(&gc_store).unwrap();
+
+        // Seed Lightroom with a preset (and a clashing copy in Settings later).
+        let lr_xmp = lr_racing.join("track.xmp");
+        fs::write(&lr_xmp, XMP_PRESET).unwrap();
+
+        // Seed darktable data.db with a user style.
+        let dt_db = dt_cfg.join("data.db");
+        let conn = rusqlite::Connection::open(&dt_db).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE styles (id INTEGER PRIMARY KEY, name VARCHAR, description VARCHAR, iop_list VARCHAR);
+             CREATE TABLE style_items (styleid INTEGER, num INTEGER, module INTEGER, operation VARCHAR(256), op_params BLOB, enabled INTEGER, blendop_params BLOB, blendop_version INTEGER, multi_priority INTEGER, multi_name VARCHAR(256), multi_name_hand_edited INTEGER);
+             INSERT INTO styles VALUES (1, 'Track|Punchy', 'punch it', 'rawprepare,0,exposure,0,gamma,0');
+             INSERT INTO style_items VALUES (1, 0, 7, 'exposure', x'000000000000f03f', 1, NULL, 13, 0, '', 0);",
+        )
+        .unwrap();
+        drop(conn);
+
+        // Stub greycard CLI with its own scratch store.
+        let (gc_bin, stub_dir) = stub_greycard_cli("round-trip");
+        let ctx = ProgramContext {
+            desktop: lib.d(),
+            greycard_binary: Some(gc_bin),
+            lightroom_roots: Some(vec![lr_settings.clone()]),
+            lightroom_settings_dir: Some(lr_settings.clone()),
+            lightroom_ready: Some(true),
+            darktable_config: Some(dt_cfg.clone()),
+            greycard_store_dir: Some(gc_store.clone()),
+        };
+
+        let (catalogue, problems, _) = build_catalogue(&ctx);
+        assert!(problems.is_empty(), "{problems:?}");
+        let lr_row = catalogue.iter().find(|r| r.origin == "lightroom").unwrap();
+        let dt_row = catalogue.iter().find(|r| r.origin == "darktable").unwrap();
+        let gc_row = catalogue
+            .iter()
+            .find(|r| r.origin == "greycard" && r.name == "Warm Negative")
+            .unwrap();
+
+        // 1. Keep in Conrod: Lightroom .xmp, Greycard .gcp, darktable DB style -> .dtstyle XML.
+        let kept_lr = keep_with(lib.d(), &ctx, &lr_row.id, false).unwrap();
+        assert_eq!(kept_lr["kept"], true);
+        let kept_gc = keep_with(lib.d(), &ctx, &gc_row.id, false).unwrap();
+        assert_eq!(kept_gc["kept"], true);
+        let kept_dt = keep_with(lib.d(), &ctx, &dt_row.id, false).unwrap();
+        assert_eq!(kept_dt["kept"], true);
+        let dt_saved_path = PathBuf::from(kept_dt["path"].as_str().unwrap());
+        assert_eq!(dt_saved_path.extension().and_then(|e| e.to_str()), Some("dtstyle"));
+        // Remove darktable DB to prove the kept .dtstyle works independently.
+        fs::remove_file(&dt_db).unwrap();
+        let (parsed_dt, _) = read_preset(&dt_saved_path).unwrap();
+        assert_eq!(parsed_dt.name.as_deref(), Some("Punchy"));
+        assert_eq!(parsed_dt.group, "Track");
+        assert_eq!(parsed_dt.detail, "punch it");
+
+        // 2. Add to Lightroom: clash detection without replace, then confirmed replace.
+        let conflict_xmp = XMP_PRESET
+            .replace("ABC-123", "DIFFERENT-999")
+            .replace("+0.35", "+1.25");
+        let conflict_src = work.join("other-track.xmp");
+        fs::write(&conflict_src, &conflict_xmp).unwrap();
+        let _ = import_into(
+            &library_root(lib.d()),
+            &[conflict_src.to_string_lossy().into_owned()],
+            true,
+        );
+        let (cat2, _, _) = build_catalogue(&ctx);
+        let other_lr = cat2.iter().find(|r| r.uuid.as_deref() == Some("DIFFERENT-999")).unwrap();
+        let lr_clash = add_to_with(
+            lib.d(),
+            &ctx,
+            &PresetsAddToArgs {
+                id: other_lr.id.clone(),
+                target: "lightroom".into(),
+                path: None,
+                replace: false,
+            },
+        )
+        .unwrap();
+        assert_eq!(lr_clash["clash"], true);
+        assert!(fs::read_to_string(&lr_xmp).unwrap().contains("ABC-123"));
+
+        let lr_replaced = add_to_with(
+            lib.d(),
+            &ctx,
+            &PresetsAddToArgs {
+                id: other_lr.id.clone(),
+                target: "lightroom".into(),
+                path: None,
+                replace: true,
+            },
+        )
+        .unwrap();
+        assert_eq!(lr_replaced["ok"], true);
+        assert!(fs::read_to_string(&lr_xmp).unwrap().contains("DIFFERENT-999"));
+
+        // 3. Add to Greycard: install, clash without replace, confirmed replace.
+        let gc_add1 = add_to_with(
+            lib.d(),
+            &ctx,
+            &PresetsAddToArgs {
+                id: other_lr.id.clone(),
+                target: "greycard".into(),
+                path: None,
+                replace: false,
+            },
+        )
+        .unwrap();
+        assert_eq!(gc_add1["ok"], true);
+        assert_eq!(gc_add1["clash"], false);
+        let gc_clash = add_to_with(
+            lib.d(),
+            &ctx,
+            &PresetsAddToArgs {
+                id: other_lr.id.clone(),
+                target: "greycard".into(),
+                path: None,
+                replace: false,
+            },
+        )
+        .unwrap();
+        assert_eq!(gc_clash["clash"], true);
+        let gc_replaced = add_to_with(
+            lib.d(),
+            &ctx,
+            &PresetsAddToArgs {
+                id: other_lr.id.clone(),
+                target: "greycard".into(),
+                path: None,
+                replace: true,
+            },
+        )
+        .unwrap();
+        assert_eq!(gc_replaced["ok"], true);
+
+        // 4. Save copy for darktable returns valid .dtstyle path and instructions.
+        let dt_export_dir = work.join("dt-export");
+        fs::create_dir_all(&dt_export_dir).unwrap();
+        let dt_copy = add_to_with(
+            lib.d(),
+            &ctx,
+            &PresetsAddToArgs {
+                id: kept_dt["id"].as_str().unwrap().into(),
+                target: "darktable".into(),
+                path: Some(dt_export_dir.to_string_lossy().into_owned()),
+                replace: false,
+            },
+        )
+        .unwrap();
+        assert_eq!(dt_copy["ok"], true);
+        assert!(PathBuf::from(dt_copy["path"].as_str().unwrap()).is_file());
+        assert!(dt_copy["instructions"].as_str().unwrap().contains("Styles"));
+
+        // 5. Cross-format refusals (Limits from #66).
+        let lr_refuse_dt = add_to_with(
+            lib.d(),
+            &ctx,
+            &PresetsAddToArgs {
+                id: kept_dt["id"].as_str().unwrap().into(),
+                target: "lightroom".into(),
+                path: None,
+                replace: false,
+            },
+        )
+        .unwrap_err();
+        assert!(lr_refuse_dt.contains("darktable style"));
+
+        let gc_refuse_dt = add_to_with(
+            lib.d(),
+            &ctx,
+            &PresetsAddToArgs {
+                id: kept_dt["id"].as_str().unwrap().into(),
+                target: "greycard".into(),
+                path: None,
+                replace: false,
+            },
+        )
+        .unwrap_err();
+        assert!(gc_refuse_dt.contains("darktable style"));
+
+        let dt_refuse_lr = add_to_with(
+            lib.d(),
+            &ctx,
+            &PresetsAddToArgs {
+                id: other_lr.id.clone(),
+                target: "darktable".into(),
+                path: None,
+                replace: false,
+            },
+        )
+        .unwrap_err();
+        assert!(dt_refuse_lr.contains("cannot become a darktable style"));
+
+        let _ = fs::remove_dir_all(&work);
+        let _ = fs::remove_dir_all(&stub_dir);
     }
 }

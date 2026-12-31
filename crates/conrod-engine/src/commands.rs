@@ -691,6 +691,28 @@ pub struct ApplyCatalogMarksArgs {
     pub overwrite: bool,
 }
 
+/// `presets_keep`: copy an external preset into Conrod's own preset library.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PresetsKeepArgs {
+    pub id: String,
+    #[serde(default)]
+    pub replace: bool,
+}
+
+/// `presets_add_to`: install a preset into Lightroom or Greycard, or save a
+/// `.dtstyle` copy to import into darktable.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PresetsAddToArgs {
+    pub id: String,
+    pub target: String,
+    #[serde(default)]
+    pub path: Option<String>,
+    #[serde(default)]
+    pub replace: bool,
+}
+
 /// `presets_list`: every preset on offer (Conrod's library and each photo
 /// program's own), which programs can apply each, whether each program is
 /// ready, the preset the album remembers and its picked/keeper counts.
@@ -964,6 +986,10 @@ pub enum Command {
     PresetsImport(PresetsImportArgs),
     /// Take one preset out of Conrod's own library.
     PresetsRemove(PresetsRemoveArgs),
+    /// Copy an external preset (Lightroom, Greycard, darktable) into Conrod's own library.
+    PresetsKeep(PresetsKeepArgs),
+    /// Install a preset into Lightroom or Greycard, or save a `.dtstyle` copy for darktable.
+    PresetsAddTo(PresetsAddToArgs),
     /// Lay one preset over a scope of the album's photos with one program,
     /// in the background. Explicit only: the scan never applies a preset.
     PresetApply(PresetApplyArgs),

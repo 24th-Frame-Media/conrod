@@ -553,6 +553,78 @@ fn convert_to_gcp(
     ))
 }
 
+/// Install a `.gcp`, `.xmp`, or `.lrtemplate` preset into Greycard's preset
+/// store (or `store_dir` in tests). Refuses `.dtstyle` clearly, and returns a
+/// structured clash result without overwriting when `replace` is false.
+pub(crate) fn install_into_greycard(
+    ctx: &ProgramContext,
+    preset: &CatalogPreset,
+    store_dir: Option<&Path>,
+    replace: bool,
+) -> Result<Value> {
+    if preset.format == "dtstyle" {
+        return Err(
+            "A darktable style cannot be added to Greycard. The programs edit in different ways."
+                .to_string(),
+        );
+    }
+    let binary = binary(ctx)?;
+    let mut args = vec![OsString::from("presets")];
+    if let Some(dir) = store_dir {
+        args.push(OsString::from("--dir"));
+        args.push(dir.as_os_str().to_os_string());
+    }
+    if replace {
+        args.push(OsString::from("--replace"));
+    }
+    args.push(OsString::from("--import"));
+    args.push(OsString::from(&preset.path));
+    let run = run_cli(&binary, &args)?;
+    if !run.success {
+        let combined = format!("{}\n{}", run.stderr, run.stdout);
+        if !replace && combined.contains("already") {
+            let existing = list_presets_with_dir(&binary, store_dir)
+                .ok()
+                .and_then(|list| {
+                    list.presets
+                        .into_iter()
+                        .find(|p| p.name.eq_ignore_ascii_case(&preset.name))
+                        .map(|p| p.path)
+                });
+            return Ok(serde_json::json!({
+                "ok": false,
+                "clash": true,
+                "target": "greycard",
+                "name": preset.name,
+                "existingPath": existing,
+                "message": format!(
+                    "Greycard already has a preset called {}. Replace it?",
+                    super::quoted_name(&preset.name)
+                ),
+            }));
+        }
+        return Err(cli_error(&run));
+    }
+    let mut produced: Option<String> = None;
+    for raw in run.stdout.lines() {
+        let line = raw.trim();
+        if let Some(rest) = line.strip_prefix("imported") {
+            if let Some(at) = rest.rfind(" into ") {
+                produced = Some(rest[at + 6..].trim().to_string());
+                break;
+            }
+        }
+    }
+    Ok(serde_json::json!({
+        "ok": true,
+        "clash": false,
+        "target": "greycard",
+        "name": preset.name,
+        "path": produced,
+        "instructions": "Greycard can now apply this preset.",
+    }))
+}
+
 impl PresetProgram for GreycardProgram {
     fn id(&self) -> &'static str {
         "greycard"
@@ -930,6 +1002,7 @@ unchanged     /photos/meta.jpg has Warm Negative already
             lightroom_settings_dir: None,
             lightroom_ready: None,
             darktable_config: None,
+            greycard_store_dir: None,
         };
         let preset = CatalogPreset {
             id: "xmp:test".into(),
@@ -970,6 +1043,7 @@ unchanged     /photos/meta.jpg has Warm Negative already
             lightroom_settings_dir: None,
             lightroom_ready: None,
             darktable_config: None,
+            greycard_store_dir: None,
         };
         let (files, problems) = GreycardProgram.own_presets(&ctx);
         assert!(

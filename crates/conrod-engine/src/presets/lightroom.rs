@@ -74,15 +74,12 @@ fn folders(ctx: &ProgramContext) -> (Vec<PathBuf>, Option<PathBuf>) {
 }
 
 enum CopyOutcome {
-    Copied,
-    AlreadyThere,
+    Copied(PathBuf),
+    AlreadyThere(PathBuf),
+    Clash { existing: PathBuf },
 }
 
 enum CopyError {
-    /// Lightroom already has a different preset under this name and
-    /// group: copying ours beside it would leave Lightroom finding
-    /// theirs instead, so the apply refuses with this plain message.
-    Refused(String),
     /// The copy itself failed (IO): the preset must be imported by hand.
     Failed(String),
 }
@@ -129,26 +126,27 @@ fn same_uuid(a: &Option<String>, b: &Option<String>) -> bool {
     matches!((a, b), (Some(a), Some(b)) if !a.trim().is_empty() && a.trim().eq_ignore_ascii_case(b.trim()))
 }
 
-/// Copy an `.xmp` preset that is only in Conrod's library into
-/// Lightroom's CameraRaw `Settings` folder, never overwriting and
-/// never beside a different preset of the same in-file name and group
-/// (Lightroom would find that one instead of ours, so that case
-/// refuses). The copy goes through a temp name and a rename.
+/// Copy an `.xmp` preset into Lightroom's CameraRaw `Settings` folder.
+/// When `replace` is false, a different preset with the same in-file name and
+/// group (or same destination file name) returns [`CopyOutcome::Clash`]
+/// without writing anything. When `replace` is true, that file is replaced
+/// atomically.
 fn copy_into_lightroom(
     roots: &[PathBuf],
     settings: &Path,
     preset: &CatalogPreset,
+    replace: bool,
 ) -> std::result::Result<CopyOutcome, CopyError> {
     let source = Path::new(&preset.path);
     let bytes = std::fs::read(source)
         .map_err(|e| format!("cannot read {} ({e})", source.display()))
         .map_err(CopyError::Failed)?;
     let sha = super::sha256_hex(&bytes);
+    let mut clash_path: Option<PathBuf> = None;
     // Lightroom looks a preset up by the exact name and group written
     // inside its file. Another preset there under the same name and
     // group (different UUID, different bytes) would be found instead
-    // of ours: refuse. The same preset there (same UUID or same
-    // bytes) is already there.
+    // of ours.
     if !preset.file_name.is_empty() {
         for root in roots {
             if !root.is_dir() {
@@ -170,11 +168,22 @@ fn copy_into_lightroom(
                     continue;
                 }
                 if same_uuid(&parsed.uuid, &preset.uuid) || other_sha == sha {
-                    return Ok(CopyOutcome::AlreadyThere);
+                    return Ok(CopyOutcome::AlreadyThere(path));
                 }
-                return Err(CopyError::Refused(NAME_CLASH.to_string()));
+                if !replace {
+                    return Ok(CopyOutcome::Clash { existing: path });
+                }
+                clash_path = Some(path);
+                break;
+            }
+            if clash_path.is_some() {
+                break;
             }
         }
+    }
+    if let Some(existing) = clash_path {
+        super::write_atomic_bytes(&existing, &bytes).map_err(CopyError::Failed)?;
+        return Ok(CopyOutcome::Copied(existing));
     }
     let dest_dir = settings.join(super::sanitize_group_path(&preset.group));
     let file_name = source
@@ -186,19 +195,81 @@ fn copy_into_lightroom(
         .map_err(|e| format!("cannot create {} ({e})", dest_dir.display()))
         .map_err(CopyError::Failed)?;
     if dest.exists() {
-        // Something already sits at the destination file name. The scan
-        // above catches a same-preset copy by name and group; anything
-        // else here is not ours to overwrite or sit beside.
         let same = std::fs::read(&dest)
             .map(|other| super::sha256_hex(&other) == sha)
             .unwrap_or(false);
         if same {
-            return Ok(CopyOutcome::AlreadyThere);
+            return Ok(CopyOutcome::AlreadyThere(dest));
         }
-        return Err(CopyError::Refused(NAME_CLASH.to_string()));
+        if !replace {
+            return Ok(CopyOutcome::Clash { existing: dest });
+        }
+        super::write_atomic_bytes(&dest, &bytes).map_err(CopyError::Failed)?;
+        return Ok(CopyOutcome::Copied(dest));
     }
     copy_via_temp(&dest_dir, &dest, &bytes).map_err(CopyError::Failed)?;
-    Ok(CopyOutcome::Copied)
+    Ok(CopyOutcome::Copied(dest))
+}
+
+/// Install a preset into Lightroom Classic's CameraRaw `Settings` folder,
+/// reporting clashes instead of overwriting when `replace` is false.
+pub(crate) fn install_into_lightroom(
+    ctx: &ProgramContext,
+    preset: &CatalogPreset,
+    replace: bool,
+) -> Result<serde_json::Value> {
+    if preset.format == "dtstyle" {
+        return Err(
+            "A darktable style cannot be added to Lightroom Classic. The programs edit in different ways."
+                .to_string(),
+        );
+    }
+    if preset.format == "gcp" {
+        return Err(
+            "A Greycard preset cannot be added to Lightroom Classic.".to_string(),
+        );
+    }
+    if preset.format == "lrtemplate" {
+        return Err(format!(
+            "Lightroom Classic must import {} directly: {}.",
+            super::quoted_name(&preset.name),
+            preset.path
+        ));
+    }
+    let (roots, settings_dir) = folders(ctx);
+    let settings = settings_dir.ok_or_else(|| {
+        "Lightroom Classic's preset folder was not found on this computer.".to_string()
+    })?;
+    match copy_into_lightroom(&roots, &settings, preset, replace) {
+        Ok(CopyOutcome::Copied(path)) => Ok(json!({
+            "ok": true,
+            "clash": false,
+            "alreadyThere": false,
+            "target": "lightroom",
+            "name": preset.name,
+            "path": path.to_string_lossy(),
+            "instructions": "Restart Lightroom Classic so that it sees the preset.",
+        })),
+        Ok(CopyOutcome::AlreadyThere(path)) => Ok(json!({
+            "ok": true,
+            "clash": false,
+            "alreadyThere": true,
+            "target": "lightroom",
+            "name": preset.name,
+            "path": path.to_string_lossy(),
+            "instructions": "Lightroom Classic already has this preset.",
+        })),
+        Ok(CopyOutcome::Clash { existing }) => Ok(json!({
+            "ok": false,
+            "clash": true,
+            "alreadyThere": false,
+            "target": "lightroom",
+            "name": preset.name,
+            "existingPath": existing.to_string_lossy(),
+            "message": NAME_CLASH,
+        })),
+        Err(CopyError::Failed(e)) => Err(format!("Could not add preset to Lightroom Classic: {e}")),
+    }
 }
 
 /// The album's label and root, as a bridge package names them.
@@ -410,16 +481,16 @@ impl PresetProgram for LightroomProgram {
         let lightroom_holds = preset.holders.contains(&"lightroom");
         if preset.format == "xmp" && preset.removable && !lightroom_holds {
             if let Some(settings) = settings_dir.filter(|dir| dir.is_dir()) {
-                match copy_into_lightroom(&roots, &settings, preset) {
-                    Ok(CopyOutcome::Copied) => outcome.notes.push(format!(
+                match copy_into_lightroom(&roots, &settings, preset, false) {
+                    Ok(CopyOutcome::Copied(_)) => outcome.notes.push(format!(
                         "Preset {} was copied into Lightroom Classic's preset folder. \
                          Restart Lightroom Classic so that it sees the new preset.",
                         super::quoted_name(&preset.name)
                     )),
                     // Already there: nothing to ask of the photographer,
                     // so no note.
-                    Ok(CopyOutcome::AlreadyThere) => {}
-                    Err(CopyError::Refused(message)) => return Err(message),
+                    Ok(CopyOutcome::AlreadyThere(_)) => {}
+                    Ok(CopyOutcome::Clash { .. }) => return Err(NAME_CLASH.to_string()),
                     Err(CopyError::Failed(e)) => {
                         ctx.desktop.hub.note(format!(
                             "Could not copy preset {} into Lightroom Classic's preset folder: {e}",
@@ -525,6 +596,7 @@ crs:PresetType=\"Normal\" crs:UUID=\"ABC-123\" crs:HasSettings=\"True\">\
             lightroom_settings_dir: Some(base.join("Settings")),
             lightroom_ready: Some(true),
             darktable_config: None,
+            greycard_store_dir: None,
         };
         let (files, problems) = LightroomProgram.own_presets(&ctx);
         assert!(problems.is_empty(), "{problems:?}");
@@ -558,6 +630,7 @@ crs:PresetType=\"Normal\" crs:UUID=\"ABC-123\" crs:HasSettings=\"True\">\
             lightroom_settings_dir: Some(settings.clone()),
             lightroom_ready: Some(true),
             darktable_config: None,
+            greycard_store_dir: None,
         };
         let preset = catalogue_preset(&lib, &source, "xmp");
         let stop = AtomicBool::new(false);
@@ -686,6 +759,7 @@ crs:PresetType=\"Normal\" crs:UUID=\"ABC-123\" crs:HasSettings=\"True\">\
             lightroom_settings_dir: Some(settings.clone()),
             lightroom_ready: Some(true),
             darktable_config: None,
+            greycard_store_dir: None,
         };
         let mut preset = catalogue_preset(&lib, &source, "lrtemplate");
         preset.uuid = Some("CCCC-DDDD".into());
@@ -740,6 +814,7 @@ crs:PresetType=\"Normal\" crs:UUID=\"ABC-123\" crs:HasSettings=\"True\">\
             lightroom_settings_dir: None,
             lightroom_ready: Some(false),
             darktable_config: None,
+            greycard_store_dir: None,
         };
         let (ready, note) = LightroomProgram.readiness(&not_ready);
         assert!(!ready);
@@ -747,6 +822,7 @@ crs:PresetType=\"Normal\" crs:UUID=\"ABC-123\" crs:HasSettings=\"True\">\
         let ready_ctx = ProgramContext {
             lightroom_ready: Some(true),
             darktable_config: None,
+            greycard_store_dir: None,
             ..ProgramContext {
                 desktop: lib.d(),
                 greycard_binary: None,
@@ -754,6 +830,7 @@ crs:PresetType=\"Normal\" crs:UUID=\"ABC-123\" crs:HasSettings=\"True\">\
                 lightroom_settings_dir: None,
                 lightroom_ready: None,
                 darktable_config: None,
+            greycard_store_dir: None,
             }
         };
         assert!(LightroomProgram.readiness(&ready_ctx).0);
@@ -780,6 +857,7 @@ crs:PresetType=\"Normal\" crs:UUID=\"ABC-123\" crs:HasSettings=\"True\">\
             lightroom_settings_dir: Some(settings.clone()),
             lightroom_ready: Some(true),
             darktable_config: None,
+            greycard_store_dir: None,
         };
         let preset = catalogue_preset(&lib, &source, "xmp");
         let stop = AtomicBool::new(false);
@@ -841,6 +919,7 @@ crs:PresetType=\"Normal\" crs:UUID=\"ABC-123\" crs:HasSettings=\"True\">\
             lightroom_settings_dir: Some(base.join("Settings")),
             lightroom_ready: Some(true),
             darktable_config: None,
+            greycard_store_dir: None,
         };
         let preset = catalogue_preset(&lib, &source, "xmp");
         let stop = AtomicBool::new(false);
@@ -905,6 +984,7 @@ crs:PresetType=\"Normal\" crs:UUID=\"ABC-123\" crs:HasSettings=\"True\">\
             lightroom_settings_dir: Some(settings.clone()),
             lightroom_ready: Some(true),
             darktable_config: None,
+            greycard_store_dir: None,
         };
         let mut preset = catalogue_preset(&lib, &source, "xmp");
         preset.file_group = Some("Racing".into());
@@ -966,6 +1046,7 @@ crs:PresetType=\"Normal\" crs:UUID=\"ABC-123\" crs:HasSettings=\"True\">\
             lightroom_settings_dir: Some(settings.clone()),
             lightroom_ready: Some(true),
             darktable_config: None,
+            greycard_store_dir: None,
         };
         let stop = AtomicBool::new(false);
         let mut preset = catalogue_preset(&lib, &source, "xmp");
@@ -1054,6 +1135,7 @@ crs:PresetType=\"Normal\" crs:UUID=\"ABC-123\" crs:HasSettings=\"True\">\
             lightroom_settings_dir: Some(settings.clone()),
             lightroom_ready: Some(true),
             darktable_config: None,
+            greycard_store_dir: None,
         };
         let preset = catalogue_preset(&lib, &source, "xmp");
         let stop = AtomicBool::new(false);
@@ -1116,6 +1198,7 @@ crs:Version=\"15.4\" crs:Exposure2012=\"0\" crs:HasSettings=\"True\">\
             lightroom_settings_dir: Some(settings.clone()),
             lightroom_ready: Some(true),
             darktable_config: None,
+            greycard_store_dir: None,
         };
         let (files, problems) = LightroomProgram.own_presets(&ctx);
         assert_eq!(files.len(), 1, "only the good preset: {files:?}");

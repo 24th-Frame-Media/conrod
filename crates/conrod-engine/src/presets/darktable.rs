@@ -16,7 +16,7 @@ use super::{
 };
 use crate::desktop::Result;
 use conrod_core::tasks::Task;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Why darktable cannot apply a preset here, in plain words.
@@ -250,7 +250,7 @@ fn own_styles(ctx: &ProgramContext) -> (Vec<PresetFile>, Vec<String>) {
 
 /// The chosen style, from its file or from darktable's database by name.
 /// Applied without a preset file on disk in the second case.
-fn resolve_style(
+pub(crate) fn resolve_style(
     preset: &CatalogPreset,
 ) -> std::result::Result<conrod_io::darktable::Style, String> {
     let path = PathBuf::from(&preset.path);
@@ -287,6 +287,48 @@ fn resolve_style(
         .into_iter()
         .find(|style| style.name == wanted)
         .ok_or_else(|| "That darktable style is no longer there".to_string())
+}
+
+/// Save a `.dtstyle` copy of a darktable style so the photographer can import
+/// it inside darktable's Styles module. Refuses non-darktable presets.
+pub(crate) fn save_style_copy(
+    preset: &CatalogPreset,
+    dest: Option<&Path>,
+    fallback_dir: &Path,
+) -> Result<serde_json::Value> {
+    if preset.format != "dtstyle" {
+        return Err(
+            "A Lightroom or Greycard preset cannot become a darktable style. The programs edit in different ways."
+                .to_string(),
+        );
+    }
+    let source = PathBuf::from(&preset.path);
+    let bytes = if source
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("dtstyle"))
+        && source.is_file()
+    {
+        std::fs::read(&source)
+            .map_err(|e| format!("That preset file could not be read: {e}"))?
+    } else {
+        let style = resolve_style(preset)?;
+        conrod_io::darktable::format_style(&style).into_bytes()
+    };
+    let file_name = format!("{}.dtstyle", super::sanitize_file_name(&preset.name));
+    let out_path = match dest {
+        Some(target) if target.is_dir() => target.join(&file_name),
+        Some(target) => target.to_path_buf(),
+        None => fallback_dir.join(&file_name),
+    };
+    super::write_atomic_bytes(&out_path, &bytes)?;
+    Ok(serde_json::json!({
+        "ok": true,
+        "clash": false,
+        "target": "darktable",
+        "name": preset.name,
+        "path": out_path.to_string_lossy(),
+        "instructions": "darktable has no safe way to add a style from outside. Open darktable's Styles module in lighttable and click import to load this file.",
+    }))
 }
 
 /// Read a `.dtstyle` for the catalogue, through the io module's parser:
@@ -362,6 +404,7 @@ mod tests {
             lightroom_settings_dir: None,
             lightroom_ready: None,
             darktable_config: Some(cfg),
+            greycard_store_dir: None,
         }
     }
 
