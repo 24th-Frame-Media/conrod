@@ -7,8 +7,9 @@
 ;     installer, instead of overwriting its files in place;
 ;   - the uninstaller keeps shortcuts and data when it runs as half of an update;
 ;   - /ARGS is handed to the relaunched app;
-;   - the uninstaller also removes lightroom-plugin\, the parent of a resource
-;     dir, which the template's dir list does not name;
+;   - the uninstaller removes every empty folder under the ones it installed
+;     into: the template's dir list names only the folders that hold a file, in
+;     no order, so their parents stayed;
 ;   - an install clears lightroom-plugin\ first, so no file of an older plug-in
 ;     stays when the previous version's uninstaller did not run.
 ; docs/dev/installer-compat.md records the full diff and why each line is here.
@@ -657,6 +658,69 @@ Function un.onInit
     StrCpy $UpdateMode 1
 FunctionEnd
 
+; Takes a folder relative to $INSTDIR from the stack and removes the empty
+; folders in its first part ("a" of "a\b\c"), that one included.
+Function un.RemoveEmptyFolders
+  Exch $0
+  Push $1
+  Push $2
+  StrCpy $1 0
+  empty_folders_scan:
+    StrCpy $2 $0 1 $1
+    StrCmp $2 "" empty_folders_whole
+    StrCmp $2 "\" empty_folders_cut
+    StrCmp $2 "/" empty_folders_cut
+    IntOp $1 $1 + 1
+    Goto empty_folders_scan
+  empty_folders_cut:
+    StrCpy $0 $0 $1
+  empty_folders_whole:
+    ; Never $INSTDIR itself: what else is in there is not Conrod's.
+    StrCmp $0 "" empty_folders_done
+    StrCmp $0 "." empty_folders_done
+    StrCmp $0 ".." empty_folders_done
+    Push "$INSTDIR\$0"
+    Call un.PruneFolder
+  empty_folders_done:
+  Pop $2
+  Pop $1
+  Pop $0
+FunctionEnd
+
+; Takes a folder's full path from the stack and removes it and the folders in
+; it, deepest first, as far as they are empty: RMDir without /r leaves any
+; folder that still holds a file. A link to another folder is not followed.
+Function un.PruneFolder
+  Exch $0
+  Push $1
+  Push $2
+  Push $3
+  ; 0x400 is FILE_ATTRIBUTE_REPARSE_POINT; -1 means there is no such folder.
+  System::Call 'kernel32::GetFileAttributes(t r0) i .r3'
+  IntCmp $3 -1 prune_done
+  IntOp $3 $3 & 0x400
+  IntCmp $3 0 0 prune_done prune_done
+  FindFirst $1 $2 "$0\*"
+  prune_next:
+    StrCmp $2 "" prune_close
+    StrCmp $2 "." prune_skip
+    StrCmp $2 ".." prune_skip
+    IfFileExists "$0\$2\*.*" 0 prune_skip
+    Push "$0\$2"
+    Call un.PruneFolder
+  prune_skip:
+    FindNext $1 $2
+    Goto prune_next
+  prune_close:
+  FindClose $1
+  RMDir "$0"
+  prune_done:
+  Pop $3
+  Pop $2
+  Pop $1
+  Pop $0
+FunctionEnd
+
 Section Uninstall
   !insertmacro CheckIfAppIsRunning
 
@@ -692,12 +756,19 @@ Section Uninstall
   ; Delete uninstaller
   Delete "$INSTDIR\uninstall.exe"
 
+  ; resources_dirs names only folders that hold a file, in no order: a parent
+  ; such as resources\exiftool\exiftool_files\lib is missing, and so is a
+  ; folder that only an older version had. So take the first folder of each and
+  ; remove every empty folder below it. A folder with a file in it stays.
   {{#each resources_dirs}}
-  RMDir /REBOOTOK "$INSTDIR\\{{this}}"
+  Push "{{this}}"
+  Call un.RemoveEmptyFolders
   {{/each}}
-  ; resources_dirs lists leaf dirs only: lightroom-plugin\ (parent of
-  ; ConrodBridge.lrplugin\) would stay behind and keep $INSTDIR alive.
-  RMDir "$INSTDIR\lightroom-plugin"
+  ; An older version's folders, should this one install nothing into them.
+  Push "resources"
+  Call un.RemoveEmptyFolders
+  Push "lightroom-plugin"
+  Call un.RemoveEmptyFolders
   RMDir "$INSTDIR"
 
   ; Remove shortcuts unless this uninstaller is the first half of an update:

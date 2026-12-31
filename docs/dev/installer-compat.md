@@ -62,7 +62,7 @@ same two resources, `nsis installMode currentUser`.
 
 5. **Uninstaller signing and icon.** Not patched: Tauri signs the uninstaller with `!uninstfinalize` (Authenticode) — not used here (D3: Authenticode is deferred, see the plan's decisions). The uninstaller icon is not set by cargo-packager's template (cosmetic only).
 
-6. **Empty parent directory on uninstall.** The template removes the resource dirs it lists, which are leaf dirs (`lightroom-plugin\ConrodBridge.lrplugin\`), so the empty parent `lightroom-plugin\` stayed behind and `$INSTDIR` was never removed. **Patch:** one `RMDir "$INSTDIR\lightroom-plugin"` before the final `RMDir "$INSTDIR"` in the uninstall section. Found by `.github/workflows/packages.yml`.
+6. **Empty folders on uninstall.** The template removes the resource dirs it lists. Those are only the dirs that hold a file, in no order, so a dir whose child was still there stayed, and so did every parent that holds only dirs (`lightroom-plugin\`, `resources\exiftool\exiftool_files\lib\`). `$INSTDIR` was never removed (issue 82: 25 empty folders, 43 after an upgrade). **Patch:** `un.RemoveEmptyFolders` walks the first dir of each listed path, deepest first, and removes what is empty, including dirs only an older version had. It uses `RMDir` without `/r`, so a dir with a file in it stays, and it does not follow links. Checked by `scripts/check-installer.ps1`.
 
 7. **Files of an older plug-in.** A plain silent install (`/S`) over an older version does not run its uninstaller, so files that only the older Lightroom plug-in had stayed in `lightroom-plugin\` (four, from beta 2). **Patch:** one `RMDir /r "$INSTDIR\lightroom-plugin"` before the resources are copied. Found by the beta 2 to beta 3 upgrade check.
 
