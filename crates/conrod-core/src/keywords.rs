@@ -49,7 +49,7 @@ pub fn for_vehicle(
         // An empty entry list has nothing to look up, so skip it.
         if let Some(map) = numbers.filter(|m| !m.is_empty()) {
             // The entry list is authoritative about who a number is.
-            for keyword in map.keywords_for(number, prefix) {
+            for keyword in map.keywords_for(number, prefix, given(&a.driver)) {
                 if !out.contains(&keyword) {
                     out.push(keyword);
                 }

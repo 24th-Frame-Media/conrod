@@ -287,7 +287,7 @@ fn entry_lists_match_snapshot() {
             .map(|k| k.as_str().unwrap())
             .collect();
         assert_eq!(
-            map.keywords_for(number, prefix),
+            map.keywords_for(number, prefix, None),
             want,
             "{number:?} {prefix:?}"
         );

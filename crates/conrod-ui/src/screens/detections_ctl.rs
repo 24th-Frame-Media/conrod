@@ -1029,7 +1029,9 @@ impl DetectionsCtl {
                 .map(|note| note.title.clone())
                 .unwrap_or_default()
                 .into(),
-            entry_warn: entry.as_ref().is_some_and(|note| note.kind == "not_listed"),
+            entry_warn: entry
+                .as_ref()
+                .is_some_and(|note| matches!(note.kind, "not_listed" | "ambiguous")),
             ocr: ocr_badge(&attrs),
             best: detection.burst_pick.unwrap_or(0) != 0,
             panned: detection.panning.unwrap_or(0) != 0,

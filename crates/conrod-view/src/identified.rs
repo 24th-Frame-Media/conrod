@@ -54,7 +54,7 @@ pub struct ReadRow {
     pub driver: Option<String>,
     pub colour: Option<String>,
     pub confidence: f64,
-    /// `confirmed`, `not_listed`, or `None` (no list, or no number).
+    /// `confirmed`, `ambiguous`, `not_listed`, or `None` (no list, or no number).
     pub entry: Option<&'static str>,
     pub reviewed: bool,
     pub rejected: bool,
@@ -149,6 +149,7 @@ impl Reading {
         let share = (read.confidence * 100.0).round() as i64;
         let (sure, doubt) = match entry_note(&attrs) {
             Some(note) if note.kind == "not_listed" => (t("Not listed", None, None), note.title),
+            Some(note) if note.kind == "ambiguous" => (note.label, note.title),
             _ if read.confidence < SURE => (
                 if share > 0 {
                     format!("{share}%")

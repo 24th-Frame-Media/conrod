@@ -88,6 +88,18 @@ fn edit_entries(d: &Desktop) -> Option<std::sync::Arc<conrod_core::entrylist::En
     crate::analyze::entries_for(&s)
 }
 
+/// The entry list group or class of the album a detection is in.
+fn album_group(d: &Desktop, detection: i64) -> String {
+    let job = lock(&d.reader).query_row(
+        "SELECT i.job_id FROM detections d JOIN images i ON i.id=d.image_id WHERE d.id=?",
+        [detection],
+        |r| r.get(0),
+    );
+    job.ok()
+        .and_then(|job| crate::operations::settings(d, job).ok())
+        .map_or_else(String::new, |s| s.entry_group)
+}
+
 /// A person typed the model: it is no longer the design-only suggestion.
 fn manual_model(attrs: &mut Map<String, Value>, model: Option<String>) {
     attrs.insert("model".into(), json!(model));
@@ -140,6 +152,7 @@ pub fn edit_detection(d: &Desktop, a: &EditArgs) -> Result<Value> {
         }
     };
     let entries = edit_entries(d);
+    let group = album_group(d, a.detection_id);
     let db = lock(&d.db);
     let row = db
         .query_row(
@@ -215,7 +228,7 @@ pub fn edit_detection(d: &Desktop, a: &EditArgs) -> Result<Value> {
     // A new number may name another entry, or none: check it again now, so the
     // stored fields and the keywords written later follow the list.
     if let Some(list) = &entries {
-        conrod_core::reconcile::reconcile(list, &mut attrs, number.as_deref());
+        conrod_core::reconcile::reconcile(list, &mut attrs, number.as_deref(), Some(&group));
     }
     let rejected = a.rejected.map_or(row.rejected, i64::from);
     let bystander = a.bystander.map_or(row.bystander, i64::from);

@@ -705,31 +705,12 @@ fn known_candidates(db: &Connection) -> Result<Vec<KnownMatchCandidate>> {
 
 /// Checks every vehicle (and numbered person) in a review payload against the
 /// entry list, so an album read before the list was imported shows the list's
-/// cars too. The stored rows are not touched; see `conrod_core::reconcile`.
-pub fn reconcile_detections(detections: &mut Value, list: &conrod_core::entrylist::EntryList) {
-    let Some(items) = detections.as_array_mut() else {
-        return;
-    };
-    for item in items {
-        let region = item["region_type"].as_str().unwrap_or("vehicle");
-        if region != "vehicle" && region != "person" {
-            continue;
-        }
-        let mut attrs = crate::edits::attributes_of(item["attributes"].as_str());
-        let before = attrs.clone();
-        let number = item["number"].as_str().map(str::to_owned);
-        conrod_core::reconcile::reconcile(list, &mut attrs, number.as_deref());
-        if attrs != before {
-            item["attributes"] = json!(Value::Object(attrs).to_string());
-        }
-    }
-}
-
-/// [`reconcile_detections`] over the typed detections, for the UI's typed
-/// payload: the same entry-list reconciliation, without a `Value` detour.
+/// cars too. `group` is the album's entry list group or class. The stored rows
+/// are not touched; see `conrod_core::reconcile`.
 pub fn reconcile_typed(
     detections: &mut [ReviewDetection],
     list: &conrod_core::entrylist::EntryList,
+    group: &str,
 ) {
     for detection in detections {
         let region = detection.region_type.as_deref().unwrap_or("vehicle");
@@ -738,7 +719,12 @@ pub fn reconcile_typed(
         }
         let mut attrs = crate::edits::attributes_of(detection.attributes.as_deref());
         let before = attrs.clone();
-        conrod_core::reconcile::reconcile(list, &mut attrs, detection.number.as_deref());
+        conrod_core::reconcile::reconcile(
+            list,
+            &mut attrs,
+            detection.number.as_deref(),
+            Some(group),
+        );
         if attrs != before {
             detection.attributes = Some(Value::Object(attrs).to_string());
         }
@@ -2236,7 +2222,7 @@ impl Desktop {
         let settings = crate::operations::settings(self, job)?;
         payload.newest_after_id = settings.newest_session_after_id;
         if let Some(list) = crate::analyze::entries_for(&settings) {
-            reconcile_typed(&mut payload.detections, &list);
+            reconcile_typed(&mut payload.detections, &list, &settings.entry_group);
         }
         Ok(payload)
     }

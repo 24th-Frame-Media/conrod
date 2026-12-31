@@ -202,6 +202,8 @@ pub(crate) fn stands(d: &Desktop, photo: &Photo) -> Result<bool> {
 /// The parts of the settings that turn a photo's subjects into words.
 pub(crate) struct Words {
     entries: Option<Arc<conrod_core::entrylist::EntryList>>,
+    /// The album's entry list group or class.
+    group: String,
     numbers: Option<NumberMap>,
     options: KeywordOptions,
     pick: String,
@@ -226,6 +228,7 @@ impl Words {
     fn with(numbers: Option<NumberMap>, settings: &Settings) -> Words {
         Words {
             entries: crate::analyze::entries_for(settings),
+            group: settings.entry_group.clone(),
             numbers,
             options: KeywordOptions {
                 prefix: settings.keyword_prefix.clone(),
@@ -257,7 +260,12 @@ impl Words {
                 let mut attributes = crate::edits::attributes_of(subject.attributes.as_deref());
                 if let Some(list) = self.entries.as_deref() {
                     let number = subject.number.as_deref();
-                    conrod_core::reconcile::reconcile(list, &mut attributes, number);
+                    conrod_core::reconcile::reconcile(
+                        list,
+                        &mut attributes,
+                        number,
+                        Some(&self.group),
+                    );
                 }
                 let mut read = VehicleAnalysis::from_map(&attributes);
                 read.plate = subject.plate.clone().or(read.plate);
@@ -1029,6 +1037,57 @@ mod tests {
         let package: Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(package["entry_list_unread"], true);
         assert!(package_keywords(&package, "a.CR3").contains(&"BMW".to_string()));
+    }
+
+    /// Review said the first driver of a number listed twice, and the file got
+    /// the last one's name.
+    #[test]
+    fn a_number_listed_for_two_drivers_writes_neither_until_the_group_is_set() {
+        let (lib, ids) = album("two-drivers", &["a.CR3"]);
+        crate::catalog::entries(
+            lib.d(),
+            "number,driver,make,group\n78,Garnet Gray,Mazda,Group A\n78,Mark Moss,Mazda,Group B\n",
+        )
+        .unwrap();
+        // An album keeps the list it was made with; this one is older.
+        let list = lock(&lib.d().settings).extra["map_path"].clone();
+        lib.sql(
+            "UPDATE jobs SET settings_json=json_set(settings_json,'$.extra.map_path',?) WHERE id=?",
+            params![list.as_str(), lib.job],
+        );
+        patch(&lib, json!({"keyword_prefix": ""}));
+        let car = lib.detection(ids[0], "vehicle", 0.9);
+        lib.sql(
+            "UPDATE detections SET number='78',attributes='{\"race_number\":\"78\"}' WHERE id=?",
+            [car],
+        );
+        let words = |lib: &Lib| {
+            let settings = crate::operations::settings(lib.d(), lib.job).unwrap();
+            let photos = photos(lib.d(), lib.job, &settings).unwrap();
+            Words::of(lib.d(), &settings)
+                .unwrap()
+                .subject_keywords(&photos[0])
+        };
+        let shown = |lib: &Lib| {
+            let review = lib.d().review_data(lib.job).unwrap();
+            crate::edits::attributes_of(review.detections[0].attributes.as_deref())
+        };
+        let unset = words(&lib);
+        assert!(unset.contains(&"#78".into()), "{unset:?}");
+        assert!(unset.contains(&"Mazda".into()), "{unset:?}");
+        assert!(
+            !unset.iter().any(|w| w == "Garnet Gray" || w == "Mark Moss"),
+            "{unset:?}"
+        );
+        assert_eq!(shown(&lib)["entry"], "ambiguous");
+
+        patch(&lib, json!({"entry_group": "Group A"}));
+        let set = words(&lib);
+        assert!(set.contains(&"Garnet Gray".into()), "{set:?}");
+        assert!(!set.contains(&"Mark Moss".into()), "{set:?}");
+        // Review and the file name the same driver.
+        assert_eq!(shown(&lib)["driver"], "Garnet Gray");
+        assert_eq!(shown(&lib)["entry"], "confirmed");
     }
 
     #[test]

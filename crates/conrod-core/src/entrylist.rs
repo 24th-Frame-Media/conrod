@@ -5,9 +5,11 @@
 //! and "7" name the same car.
 //!
 //! One number may be listed more than once: a club day runs the same car
-//! number in several groups or classes. `get` returns the first such row;
-//! `lookup` says when a number is ambiguous, and settles it by the album's
-//! group or class when that is known.
+//! number in several groups or classes. `get` returns the first such row, for
+//! callers that only ask whether a number is listed; `lookup` says when a
+//! number is ambiguous, and settles it by the album's group or class when that
+//! is known. [`EntryList::resolve`] is what fills a car in: it never picks a
+//! row for a number nothing settles.
 
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -60,6 +62,16 @@ pub enum Lookup<'a> {
     Ambiguous(Vec<&'a Entry>),
     /// No such number, or none in the group asked for.
     Missing,
+}
+
+/// The car a number stands for, as far as the list can say.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Resolved {
+    /// The entry, or only what every candidate row agrees on.
+    pub entry: Entry,
+    /// Whether that is one car. False when the rows name different cars,
+    /// teams or drivers and the group does not say which.
+    pub settled: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -256,15 +268,29 @@ impl EntryList {
         }
     }
 
-    /// [`EntryList::get`], preferring the entry in the album's group when the
-    /// number is listed in several. With no group, or none that matches, it is
-    /// `get`.
-    pub fn get_in(&self, number: &str, group: Option<&str>) -> Option<&Entry> {
+    /// What a number says about a car. One row, or several that agree on the
+    /// car, team and drivers, is that car. Rows that differ give only what
+    /// they share, unsettled: the first row would be a guess, and a wrong
+    /// driver looks as sure as a right one.
+    ///
+    /// A `group` no row of the list belongs to is a slip of the pen, not a
+    /// group without cars, so it is ignored. In a group the list does have, a
+    /// number that is only listed elsewhere is not this group's car: `None`.
+    pub fn resolve(&self, number: &str, group: Option<&str>) -> Option<Resolved> {
+        let group = group.filter(|g| self.entries.iter().any(|e| e.in_group(g)));
         match self.lookup(number, group) {
-            Lookup::Unique(entry) => Some(entry),
-            Lookup::Ambiguous(entries) if group.is_some() => entries.first().copied(),
-            _ => self.get(number),
+            Lookup::Unique(entry) => Some(Resolved {
+                entry: entry.clone(),
+                settled: true,
+            }),
+            Lookup::Ambiguous(rows) => Some(shared(&rows)),
+            Lookup::Missing => None,
         }
+    }
+
+    /// Whether `entry` is one of the rows `number` names.
+    pub fn names(&self, number: &str, entry: &Entry) -> bool {
+        self.matching(number).contains(&entry)
     }
 
     /// The one entry whose driver names appear in `evidence`, if the match is
@@ -361,6 +387,40 @@ impl EntryList {
             .flat_map(|e| e.sponsors.iter().map(String::as_str))
             .collect();
         set.into_iter().map(str::to_string).collect()
+    }
+}
+
+/// What rows for one number have in common; see [`EntryList::resolve`].
+fn shared(rows: &[&Entry]) -> Resolved {
+    let first = rows[0];
+    fn same<T: PartialEq + Clone + Default>(rows: &[&Entry], of: fn(&Entry) -> &T) -> T {
+        let value = of(rows[0]);
+        if rows.iter().all(|row| of(row) == value) {
+            value.clone()
+        } else {
+            T::default()
+        }
+    }
+    let car = |e: &Entry| {
+        (
+            e.make.clone(),
+            e.model.clone(),
+            e.team.clone(),
+            e.drivers.clone(),
+        )
+    };
+    Resolved {
+        entry: Entry {
+            number: first.number.clone(),
+            team: same(rows, |e| &e.team),
+            drivers: same(rows, |e| &e.drivers),
+            make: same(rows, |e| &e.make),
+            model: same(rows, |e| &e.model),
+            sponsors: same(rows, |e| &e.sponsors),
+            class: same(rows, |e| &e.class),
+            group: same(rows, |e| &e.group),
+        },
+        settled: rows.iter().all(|row| car(row) == car(first)),
     }
 }
 
@@ -682,15 +742,44 @@ mod tests {
         assert_eq!(list.lookup("5", Some("Supersprint B")), Lookup::Missing);
         assert_eq!(list.lookup("99", None), Lookup::Missing);
         assert!(matches!(list.lookup("5", None), Lookup::Unique(_)));
-        // get_in prefers the group's entry, and is get otherwise.
-        assert_eq!(
-            list.get_in("78", Some("Supersprint B")).unwrap().drivers,
-            ["Mark Duggan"]
-        );
-        assert_eq!(
-            list.get_in("78", None).unwrap().drivers,
-            ["Garnet Patterson"]
-        );
+    }
+
+    #[test]
+    fn a_number_nothing_settles_gives_only_what_its_rows_share() {
+        let list = parse(CHALLENGE_CSV).unwrap();
+        // Two groups, two drivers: neither is chosen.
+        let open = list.resolve("78", None).unwrap();
+        assert!(!open.settled);
+        assert!(open.entry.drivers.is_empty(), "{:?}", open.entry.drivers);
+        // The group settles it, and then the whole entry counts.
+        let settled = list.resolve("78", Some("Supersprint B")).unwrap();
+        assert!(settled.settled);
+        assert_eq!(settled.entry.drivers, ["Mark Duggan"]);
+        // Listed, but not in the album's group: another group's car.
+        assert_eq!(list.resolve("5", Some("Supersprint B")), None);
+        assert_eq!(list.resolve("99", None), None);
+        // A group the list does not know is no group at all.
+        assert!(list.resolve("5", Some("Superspirnt B")).unwrap().settled);
+        assert!(!list.resolve("78", Some("Superspirnt B")).unwrap().settled);
+    }
+
+    #[test]
+    fn one_car_entered_twice_is_one_car() {
+        let list = parse(
+            "number,driver,make,model,group\n\
+             7,Ann Ash,Ford,Falcon,Race 1\n7,Ann Ash,Ford,Falcon,Race 2\n\
+             8,Ben Birch,Ford,Falcon,Race 1\n8,Cal Cook,Ford,Falcon,Race 2\n",
+        )
+        .unwrap();
+        let seven = list.resolve("7", None).unwrap();
+        assert!(seven.settled);
+        assert_eq!(seven.entry.drivers, ["Ann Ash"]);
+        assert_eq!(seven.entry.group, None);
+        // Two drivers share car 8: the car is known, the driver is not.
+        let eight = list.resolve("8", None).unwrap();
+        assert!(!eight.settled);
+        assert_eq!(eight.entry.model.as_deref(), Some("Falcon"));
+        assert!(eight.entry.drivers.is_empty());
     }
 
     #[test]

@@ -4,7 +4,8 @@
 //! subject with the imported entry list (`conrod_core::reconcile`): a listed
 //! number takes the entry's make, model, team and drivers and keeps the model's
 //! own read as `read_*`; a number the list does not have is marked
-//! `not_listed` and its confidence is capped. This module turns those marks
+//! `not_listed` and its confidence is capped; a number the list has for more
+//! than one car or driver is marked `ambiguous`. This module turns those marks
 //! into words.
 
 use std::collections::HashMap;
@@ -68,10 +69,11 @@ pub fn vehicle_name(make: Option<&str>, model: Option<&str>) -> String {
         .join(" ")
 }
 
-/// `confirmed`, `not_listed`, or `None` (no list, or no number).
+/// `confirmed`, `ambiguous`, `not_listed`, or `None` (no list, or no number).
 pub fn entry_state(attrs: &Attributes) -> Option<&'static str> {
     match attrs.get("entry").and_then(|entry| entry.as_str()) {
         Some("confirmed") => Some("confirmed"),
+        Some("ambiguous") => Some("ambiguous"),
         Some("not_listed") => Some("not_listed"),
         _ => None,
     }
@@ -152,7 +154,7 @@ pub fn read_alternative(attrs: &Attributes, field: &str) -> Option<String> {
 /// The small note beside a subject.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EntryNote {
-    /// `confirmed`, `conflict` or `not_listed`.
+    /// `confirmed`, `conflict`, `ambiguous` or `not_listed`.
     pub kind: &'static str,
     /// The badge.
     pub label: String,
@@ -169,6 +171,17 @@ pub fn entry_note(attrs: &Attributes) -> Option<EntryNote> {
             label: t("Not in the entry list", None, None),
             title: t(
                 "This number is not in the entry list, so the read is unsure. Check it, or correct the number.",
+                None,
+                None,
+            ),
+        });
+    }
+    if state == Some("ambiguous") {
+        return Some(EntryNote {
+            kind: "ambiguous",
+            label: t("Listed more than once", None, None),
+            title: t(
+                "The entry list has this number for more than one car or driver. Set the album's entry list group or class, or type the driver yourself.",
                 None,
                 None,
             ),
@@ -270,6 +283,8 @@ pub struct NumberInfo {
     pub others: Vec<String>,
     /// Whether every read under this number is outside the entry list.
     pub unsure: bool,
+    /// Whether the entry list has the number for more than one car or driver.
+    pub repeated: bool,
 }
 
 impl Default for NumberInfo {
@@ -278,6 +293,7 @@ impl Default for NumberInfo {
             listed: None,
             others: Vec::new(),
             unsure: true,
+            repeated: false,
         }
     }
 }
@@ -296,6 +312,7 @@ pub fn number_cars(rows: &[Attributes]) -> HashMap<String, NumberInfo> {
         };
         let info = out.entry(number).or_default();
         let state = entry_state(attrs);
+        info.repeated |= state == Some("ambiguous");
         if state == Some("confirmed") {
             info.unsure = false;
             if info.listed.is_none() {
@@ -395,6 +412,11 @@ pub fn shared_number_note(number: &str, info: &NumberInfo) -> Option<String> {
                 ("car", listed.clone()),
                 ("others", others),
             ]),
+            None,
+        ),
+        None if info.repeated => t(
+            "#{number} was read on {n} different cars in this album, and the entry list has it more than once.",
+            Some(&[("number", number.to_string()), ("n", n.to_string())]),
             None,
         ),
         None => t(
@@ -610,6 +632,29 @@ mod tests {
         let note = entry_note(&not_listed).unwrap();
         assert_eq!(note.kind, "not_listed");
         assert_eq!(note.label, "Not in the entry list");
+    }
+
+    #[test]
+    fn a_number_listed_more_than_once_says_what_to_do() {
+        let both = attrs(json!({
+            "entry": "ambiguous", "race_number": "78", "make": "Mazda",
+            "fast_path": false, "fast_path_why": "ambiguous"
+        }));
+        let note = entry_note(&both).unwrap();
+        assert_eq!(note.kind, "ambiguous");
+        assert_eq!(note.label, "Listed more than once");
+        assert!(note.title.contains("entry list group or class"));
+        // The number was read well: it keeps its percentage.
+        assert_eq!(entry_confidence(&both), None);
+        // Two cars under it are what the list says, not strangers to it.
+        let other = attrs(json!({"entry": "ambiguous", "race_number": "78", "make": "Ford"}));
+        let cars = number_cars(&[both, other]);
+        let info = &cars["78"];
+        assert!(!info.unsure);
+        assert_eq!(
+            shared_number_note("78", info).as_deref(),
+            Some("#78 was read on 2 different cars in this album, and the entry list has it more than once.")
+        );
     }
 
     #[test]

@@ -11,7 +11,7 @@
 use conrod_core::analysis::{
     choose_race_number, corroborated, merge_number, NumberCandidate, OcrReading, VehicleAnalysis,
 };
-use conrod_core::entrylist::{self, Entry, EntryList};
+use conrod_core::entrylist::{self, Entry, EntryList, Lookup};
 use conrod_core::fastpath;
 use conrod_core::profile::ShootPreset;
 use conrod_core::registry::{self, KnownVehicle};
@@ -114,7 +114,8 @@ pub fn stored_attributes(
     for (key, value) in read.iter().chain(extra) {
         attrs.insert(key.clone(), value.clone());
     }
-    conrod_core::reconcile::reconcile(list, &mut attrs, analysis.race_number.as_deref());
+    // The run's own group travels in `extra`.
+    conrod_core::reconcile::reconcile(list, &mut attrs, analysis.race_number.as_deref(), None);
     attrs
 }
 
@@ -744,13 +745,23 @@ pub fn read_vision(
     // the windscreen are entry 2. Only a unique, strong driver match corrects
     // a conflicting number (see `evidence_entry`); a team alone runs two cars
     // and proves nothing.
+    let mut evidence_group = None;
     if let Some(list) = entries.as_deref() {
         if !list.is_empty() {
             if let Some(entry) = evidence_entry(&a, &described, list) {
                 let agrees = a
                     .race_number
                     .as_deref()
-                    .is_some_and(|number| list.get(number) == Some(entry));
+                    .is_some_and(|number| list.names(number, entry));
+                // The name also says which car it is where the number is listed
+                // for several and the album has no group.
+                evidence_group = [&entry.group, &entry.class]
+                    .into_iter()
+                    .flatten()
+                    .find(|g| {
+                        matches!(list.lookup(&entry.number, Some(g)), Lookup::Unique(e) if e == entry)
+                    })
+                    .cloned();
                 if !agrees {
                     trace.push(format!(
                         "entry evidence: car {} from a driver name replaces number {:?} at {:.2}",
@@ -763,6 +774,8 @@ pub fn read_vision(
             }
         }
     }
+
+    let group = group.or(evidence_group.as_deref());
 
     // 4c. The fast path: the number named one entry, so the entry is the car and
     // the model was not asked. The read confidence stays the number reader's own.
@@ -1182,7 +1195,7 @@ fn evidence_entry<'a>(
     let conflicts = a
         .race_number
         .as_deref()
-        .is_some_and(|number| list.get(number) != Some(matched.entry));
+        .is_some_and(|number| !list.names(number, matched.entry));
     if conflicts && matched.score < 3 {
         return None;
     }
@@ -1193,12 +1206,17 @@ fn evidence_entry<'a>(
 /// drivers, make/model (the list wins over a missing, suggested or differing
 /// model read) and sponsors spelled as the list has them. A number missing
 /// from a non-empty list is kept but trusted half as much, and fills nothing.
+/// A number listed for several cars fills only what those share.
 /// Returns whether the team came from the list.
 fn apply_entry(a: &mut VehicleAnalysis, list: &EntryList, group: Option<&str>) -> bool {
     if list.is_empty() {
         return false;
     }
-    let Some(entry) = a.race_number.as_deref().and_then(|n| list.get_in(n, group)) else {
+    let resolved = a
+        .race_number
+        .as_deref()
+        .and_then(|n| list.resolve(n, group));
+    let Some(entry) = resolved.map(|r| r.entry) else {
         if a.race_number.is_some() {
             a.number_conf *= 0.5;
         }

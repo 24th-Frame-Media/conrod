@@ -4,78 +4,66 @@
  "empty_rows": {},
  "lookups": [
   {
-   "describe": "Duplicate Wins, T8, Supercars",
+   "describe": "Supercars",
    "keywords": [
     "88",
     "#88",
     "Car 88",
-    "Duplicate Wins",
-    "T8",
     "Supercars"
    ],
    "number": "88",
    "prefix": ""
   },
   {
-   "describe": "Duplicate Wins, T8, Supercars",
+   "describe": "Supercars",
    "keywords": [
     "Race|88",
     "Race|#88",
     "Race|Car 88",
-    "Race|Duplicate Wins",
-    "Race|T8",
     "Race|Supercars"
    ],
    "number": "88",
    "prefix": "Race|"
   },
   {
-   "describe": "Duplicate Wins, T8, Supercars",
+   "describe": "Supercars",
    "keywords": [
     "#88",
     "##88",
     "Car #88",
-    "Duplicate Wins",
-    "T8",
     "Supercars"
    ],
    "number": "#88",
    "prefix": ""
   },
   {
-   "describe": "Duplicate Wins, T8, Supercars",
+   "describe": "Supercars",
    "keywords": [
     "Race|#88",
     "Race|##88",
     "Race|Car #88",
-    "Race|Duplicate Wins",
-    "Race|T8",
     "Race|Supercars"
    ],
    "number": "#88",
    "prefix": "Race|"
   },
   {
-   "describe": "Duplicate Wins, T8, Supercars",
+   "describe": "Supercars",
    "keywords": [
     "088",
     "#088",
     "Car 088",
-    "Duplicate Wins",
-    "T8",
     "Supercars"
    ],
    "number": "088",
    "prefix": ""
   },
   {
-   "describe": "Duplicate Wins, T8, Supercars",
+   "describe": "Supercars",
    "keywords": [
     "Race|088",
     "Race|#088",
     "Race|Car 088",
-    "Race|Duplicate Wins",
-    "Race|T8",
     "Race|Supercars"
    ],
    "number": "088",
@@ -325,9 +313,7 @@
    "Team": "Team, With Comma"
   },
   "88": {
-   "Class": "Supercars",
-   "Driver": "Duplicate Wins",
-   "Team": "T8"
+   "Class": "Supercars"
   }
  }
 }
