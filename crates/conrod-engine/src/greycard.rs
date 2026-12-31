@@ -252,6 +252,111 @@ pub(crate) fn cli_path() -> Result<PathBuf> {
     find("greycard").ok_or_else(|| "The greycard command is not on this computer".to_string())
 }
 
+// ---- library (read-only) ---------------------------------------------------
+
+/// One photo's marks read from Greycard's `library.sqlite`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LibraryMark {
+    pub path: String,
+    pub folder: String,
+    pub rating: Option<i64>,
+    pub pick: Option<i64>,
+    pub label: Option<String>,
+}
+
+/// Where Greycard stores its default `library.sqlite` on this platform.
+pub fn default_library_db() -> Option<PathBuf> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    let under = |base: &str, rest: &str| {
+        std::env::var_os(base)
+            .filter(|v| !v.is_empty())
+            .map(|v| PathBuf::from(v).join(rest))
+    };
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(p) = under("APPDATA", "greycard/library.sqlite") {
+            candidates.push(p);
+        }
+        if let Some(p) = under("LOCALAPPDATA", "greycard/library.sqlite") {
+            candidates.push(p);
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(p) = under("HOME", "Library/Application Support/greycard/library.sqlite") {
+            candidates.push(p);
+        }
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        if let Some(p) = under("XDG_DATA_HOME", "greycard/library.sqlite") {
+            candidates.push(p);
+        }
+        if let Some(p) = under("HOME", ".local/share/greycard/library.sqlite") {
+            candidates.push(p);
+        }
+    }
+    candidates.into_iter().find(|p| p.is_file())
+}
+
+/// Read stars, pick/reject flags, and colour labels from a Greycard
+/// `library.sqlite`, opened strictly read-only.
+pub fn marks_in_library(db_path: &Path) -> Result<Vec<LibraryMark>> {
+    if !db_path.is_file() {
+        return Err(format!(
+            "There is no Greycard library at {}.",
+            db_path.display()
+        ));
+    }
+    let conn = crate::lightroom::open_catalog(db_path)?;
+    let mut stmt = conn
+        .prepare(
+            "SELECT path, folder_text, name, rating, flag, label \
+               FROM files WHERE missing_since IS NULL",
+        )
+        .map_err(|e| format!("Conrod could not read the Greycard library ({e})"))?;
+    let rows = stmt
+        .query_map([], |row| {
+            let path_val = row.get_ref(0)?;
+            let folder: String = row.get::<_, Option<String>>(1)?.unwrap_or_default();
+            let name: String = row.get::<_, Option<String>>(2)?.unwrap_or_default();
+            let path = match path_val {
+                rusqlite::types::ValueRef::Text(bytes) => {
+                    String::from_utf8_lossy(bytes).into_owned()
+                }
+                rusqlite::types::ValueRef::Blob(bytes) => {
+                    String::from_utf8_lossy(bytes).into_owned()
+                }
+                _ => Path::new(&folder).join(&name).to_string_lossy().into_owned(),
+            };
+            let rating: i64 = row.get::<_, Option<i64>>(3)?.unwrap_or(0);
+            let flag: String = row.get::<_, Option<String>>(4)?.unwrap_or_default();
+            let label: String = row.get::<_, Option<String>>(5)?.unwrap_or_default();
+            let pick = match flag.trim().to_ascii_lowercase().as_str() {
+                "pick" => Some(1),
+                "reject" => Some(-1),
+                _ => Some(0),
+            };
+            let label_lower = label.trim().to_ascii_lowercase();
+            let label = crate::lightroom::COLORS
+                .contains(&label_lower.as_str())
+                .then_some(label_lower);
+            Ok(LibraryMark {
+                path,
+                folder,
+                rating: Some(rating.clamp(0, 5)),
+                pick,
+                label,
+            })
+        })
+        .map_err(|e| format!("Conrod could not read the Greycard library ({e})"))?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row.map_err(|e| format!("Conrod could not read the Greycard library ({e})"))?);
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

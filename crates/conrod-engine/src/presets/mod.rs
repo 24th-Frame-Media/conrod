@@ -18,7 +18,7 @@
 //! scan, edited photos are skipped unless asked (unknown counts as
 //! edited), and no success is reported that was not observed.
 
-mod darktable;
+pub(crate) mod darktable;
 mod greycard;
 mod lightroom;
 

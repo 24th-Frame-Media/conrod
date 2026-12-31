@@ -667,6 +667,30 @@ pub struct LightroomPendingArgs {
     pub dir: Option<String>,
 }
 
+/// `import_marks`: bring stars, flags and colour labels from Lightroom Classic,
+/// Greycard or darktable into `catalog_*`, safely merging into Conrod's marks.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportMarksArgs {
+    #[serde(deserialize_with = "positive")]
+    pub job_id: i64,
+    pub source: String,
+    #[serde(default)]
+    pub path: Option<String>,
+    #[serde(default)]
+    pub overwrite: bool,
+}
+
+/// `apply_catalog_marks`: merge already-imported `catalog_*` marks into Conrod.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ApplyCatalogMarksArgs {
+    #[serde(deserialize_with = "positive")]
+    pub job_id: i64,
+    #[serde(default)]
+    pub overwrite: bool,
+}
+
 /// `presets_list`: every preset on offer (Conrod's library and each photo
 /// program's own), which programs can apply each, whether each program is
 /// ready, the preset the album remembers and its picked/keeper counts.
@@ -907,6 +931,11 @@ pub enum Command {
     LightroomPending(LightroomPendingArgs),
     /// Apply Lightroom's flags from `bridge\in`, or from a `.lrcat` when given.
     LightroomImport(LightroomImportArgs),
+    /// Import stars, flags and labels from Lightroom, Greycard or darktable
+    /// with safe merge into Conrod's own marks.
+    ImportMarks(ImportMarksArgs),
+    /// Merge already-imported `catalog_*` marks into Conrod's own marks.
+    ApplyCatalogMarks(ApplyCatalogMarksArgs),
     /// Consume the version-2 Lightroom requests waiting in `bridge\in`
     /// (import, open, results), oldest first, and say which albums from
     /// Lightroom have results ready. Taken requests wait in `in\.taken\`

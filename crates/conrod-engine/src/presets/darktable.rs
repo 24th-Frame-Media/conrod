@@ -26,12 +26,8 @@ pub(crate) const NOT_FOUND: &str = "darktable was not found on this computer";
 pub(crate) struct DarktableProgram;
 
 /// darktable's config folders on this computer, in the order to look:
-/// the override a test pins, then each platform's own place (the Flatpak
-/// sandbox included, which is where a Flatpak darktable keeps them).
-fn config_dirs(ctx: &ProgramContext) -> Vec<PathBuf> {
-    if let Some(dir) = &ctx.darktable_config {
-        return vec![dir.clone()];
-    }
+/// each platform's own place (including Flatpak).
+pub(crate) fn system_config_dirs() -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = Vec::new();
     let under = |base: &str, rest: &str| {
         std::env::var_os(base)
@@ -65,6 +61,23 @@ fn config_dirs(ctx: &ProgramContext) -> Vec<PathBuf> {
         }
     }
     dirs
+}
+
+/// darktable's `library.db` in its system config folders, when present.
+pub(crate) fn find_library_db() -> Option<PathBuf> {
+    system_config_dirs()
+        .iter()
+        .map(|dir| dir.join("library.db"))
+        .find(|path| path.is_file())
+}
+
+/// darktable's config folders on this computer, in the order to look:
+/// the override a test pins, then [`system_config_dirs`].
+fn config_dirs(ctx: &ProgramContext) -> Vec<PathBuf> {
+    if let Some(dir) = &ctx.darktable_config {
+        return vec![dir.clone()];
+    }
+    system_config_dirs()
 }
 
 #[cfg(not(target_os = "windows"))]

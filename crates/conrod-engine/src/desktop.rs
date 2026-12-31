@@ -1740,6 +1740,8 @@ impl Desktop {
             Command::LightroomImport(a) => {
                 crate::lightroom::import(self, a.job_id, a.catalog.as_deref())
             }
+            Command::ImportMarks(a) => crate::catalog_marks::import_marks(self, &a),
+            Command::ApplyCatalogMarks(a) => crate::catalog_marks::apply_catalog_marks(self, &a),
             Command::LightroomRequests {} => crate::lightroom_requests::consume(self),
             Command::LightroomRequestsAck(a) => crate::lightroom_requests::ack(self, &a.files),
             Command::LightroomPluginStatus {} => crate::lightroom::status(self, None, None),

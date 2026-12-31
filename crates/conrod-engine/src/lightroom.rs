@@ -374,17 +374,18 @@ fn file_name(path: &str) -> String {
         .to_lowercase()
 }
 
-struct AlbumFrame {
-    id: i64,
-    path: String,
-    name: String,
-    taken_at: Option<f64>,
+pub(crate) struct AlbumFrame {
+    pub id: i64,
+    pub raw_path: String,
+    pub path: String,
+    pub name: String,
+    pub taken_at: Option<f64>,
     /// When Lightroom's flags last landed on this frame, if they did.
-    catalog_at: Option<f64>,
+    pub catalog_at: Option<f64>,
 }
 
 #[derive(Debug, PartialEq)]
-enum FrameMatch {
+pub(crate) enum FrameMatch {
     One(i64),
     Ambiguous,
     None,
@@ -399,7 +400,7 @@ enum FrameMatch {
 /// made under) is looked for under the album's own spelling too. Only the
 /// folder's spellings are exchanged, never the folder: a photo of another
 /// folder with the same file name is not this one.
-fn match_frame(
+pub(crate) fn match_frame(
     frames: &[AlbumFrame],
     path: &str,
     taken_at: Option<f64>,
@@ -435,7 +436,7 @@ fn match_frame(
 
 /// The album's folder under every spelling known for it, normalised: its own
 /// root, the drive letters that stand for it, and how Lightroom spelled it.
-fn album_roots(d: &Desktop, job: i64) -> Vec<String> {
+pub(crate) fn album_roots(d: &Desktop, job: i64) -> Vec<String> {
     let root = rows(&lock(&d.reader), "SELECT root FROM jobs WHERE id=?", [job])
         .ok()
         .and_then(|rows| {
@@ -456,7 +457,7 @@ fn album_roots(d: &Desktop, job: i64) -> Vec<String> {
     roots.iter().map(|root| normalize_path(root)).collect()
 }
 
-fn album_frames(d: &Desktop, job: i64) -> Result<Vec<AlbumFrame>> {
+pub(crate) fn album_frames(d: &Desktop, job: i64) -> Result<Vec<AlbumFrame>> {
     let rows = rows(
         &lock(&d.reader),
         "SELECT id,path,taken_at,catalog_at FROM images WHERE job_id=? AND COALESCE(copy_of,0)=0",
@@ -466,10 +467,12 @@ fn album_frames(d: &Desktop, job: i64) -> Result<Vec<AlbumFrame>> {
         .iter()
         .filter_map(|row| {
             let id = row["id"].as_i64()?;
-            let path = normalize_path(row["path"].as_str().unwrap_or_default());
+            let raw_path = row["path"].as_str().unwrap_or_default().to_string();
+            let path = normalize_path(&raw_path);
             let name = file_name(&path);
             Some(AlbumFrame {
                 id,
+                raw_path,
                 path,
                 name,
                 taken_at: row["taken_at"].as_f64(),
@@ -727,6 +730,7 @@ struct Counts {
     skipped: i64,
     failed: i64,
     left: i64,
+    matched_ids: Vec<i64>,
 }
 
 fn read_package(path: &Path) -> Result<Envelope> {
@@ -755,7 +759,7 @@ const SET_FLAG: &str = "UPDATE images
     AND (catalog_at IS NULL
          OR NOT (catalog_rating IS ?1 AND catalog_pick IS ?2 AND catalog_label IS ?3))";
 
-fn apply_flag(
+pub(crate) fn apply_flag(
     tx: &Connection,
     image: i64,
     rating: Option<i64>,
@@ -823,6 +827,7 @@ fn apply_package(
                         at,
                     )?;
                     counts.matched += 1;
+                    counts.matched_ids.push(image);
                 }
             }
             // A duplicate path inside the album is as unusable as no match:
@@ -955,7 +960,7 @@ pub(crate) fn catalog_match(db: &Connection, job: i64) -> Result<Value> {
 
 /// Read-only and immutable: an import must never write to the photographer's
 /// catalog, even while Lightroom has it open.
-fn open_catalog(path: &Path) -> Result<Connection> {
+pub(crate) fn open_catalog(path: &Path) -> Result<Connection> {
     let encoded: String = path
         .to_string_lossy()
         .replace('\\', "/")
@@ -1127,6 +1132,7 @@ fn import_catalog(d: &Desktop, job: i64, path: &Path, counts: &mut Counts) -> Re
                     at,
                 )?;
                 counts.matched += 1;
+                counts.matched_ids.push(image);
             }
             FrameMatch::Ambiguous | FrameMatch::None => counts.unmatched += 1,
         }
@@ -1138,6 +1144,16 @@ fn import_catalog(d: &Desktop, job: i64, path: &Path, counts: &mut Counts) -> Re
 /// the plugin's packages: the packages are the primary path, because they
 /// work while Lightroom holds the catalog open.
 pub fn import(d: &Desktop, job: i64, catalog: Option<&str>) -> Result<Value> {
+    let (value, _) = import_with_ids(d, job, catalog)?;
+    Ok(value)
+}
+
+/// Same as [`import`], also returning the matched frame ids for safe merging.
+pub(crate) fn import_with_ids(
+    d: &Desktop,
+    job: i64,
+    catalog: Option<&str>,
+) -> Result<(Value, Vec<i64>)> {
     crate::library::require_job(d, job)?;
     let mut counts = Counts::default();
     match catalog.map(str::trim).filter(|path| !path.is_empty()) {
@@ -1147,15 +1163,18 @@ pub fn import(d: &Desktop, job: i64, catalog: Option<&str>) -> Result<Value> {
     counts.missing = missing_entries(d, job)?;
     let matched = catalog_match(&lock(&d.reader), job)?;
     let percent = matched["percent"].clone();
-    Ok(json!({
-        "matched": counts.matched,
-        "unmatched": counts.unmatched,
-        "missing": counts.missing,
-        "percent": percent,
-        "skipped": counts.skipped,
-        "failed": counts.failed,
-        "left": counts.left,
-    }))
+    Ok((
+        json!({
+            "matched": counts.matched,
+            "unmatched": counts.unmatched,
+            "missing": counts.missing,
+            "percent": percent,
+            "skipped": counts.skipped,
+            "failed": counts.failed,
+            "left": counts.left,
+        }),
+        counts.matched_ids,
+    ))
 }
 
 // --- installing the plug-in --------------------------------------------------
@@ -1432,6 +1451,7 @@ mod tests {
     fn frame(id: i64, path: &str, taken_at: Option<f64>) -> AlbumFrame {
         AlbumFrame {
             id,
+            raw_path: path.to_string(),
             path: normalize_path(path),
             name: file_name(path),
             taken_at,

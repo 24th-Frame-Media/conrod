@@ -1850,8 +1850,108 @@ pub enum Carried {
     Absent,
 }
 
+/// Marks read from darktable's `library.db` for one image row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LibraryMark {
+    pub folder: String,
+    pub filename: String,
+    pub rating: Option<i64>,
+    pub rejected: bool,
+    pub label: Option<String>,
+}
+
+/// Read ratings, rejected flags, and first colour label from darktable's
+/// `library.db`, opened read-only.
+pub fn marks_in_library(library_db: &Path) -> Result<Vec<LibraryMark>, String> {
+    let conn = open_read_only(library_db)
+        .map_err(|e| format!("The darktable library cannot be read: {e}"))?;
+    let has_flags = conn
+        .prepare("PRAGMA table_info(images)")
+        .and_then(|mut stmt| {
+            let cols = stmt.query_map([], |row| row.get::<_, String>(1))?;
+            Ok(cols.flatten().any(|col| col.eq_ignore_ascii_case("flags")))
+        })
+        .unwrap_or(false);
+    let has_labels = conn
+        .query_row(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='color_labels'",
+            [],
+            |_| Ok(()),
+        )
+        .is_ok();
+    let sql = if has_flags {
+        "SELECT i.id, f.folder, i.filename, i.flags FROM images i \
+         JOIN film_rolls f ON f.id = i.film_id ORDER BY i.id"
+    } else {
+        "SELECT i.id, f.folder, i.filename, 0 FROM images i \
+         JOIN film_rolls f ON f.id = i.film_id ORDER BY i.id"
+    };
+    let mut stmt = conn
+        .prepare(sql)
+        .map_err(|e| format!("The darktable library cannot be read: {e}"))?;
+    let mut label_stmt = if has_labels {
+        conn.prepare("SELECT color FROM color_labels WHERE imgid = ?1 ORDER BY color LIMIT 1")
+            .ok()
+    } else {
+        None
+    };
+    let rows = stmt
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                row.get::<_, Option<String>>(2)?.unwrap_or_default(),
+                row.get::<_, Option<i64>>(3)?.unwrap_or(0),
+            ))
+        })
+        .map_err(|e| format!("The darktable library cannot be read: {e}"))?;
+    let mut out = Vec::new();
+    for row in rows {
+        let (id, folder, filename, flags) =
+            row.map_err(|e| format!("The darktable library cannot be read: {e}"))?;
+        let raw_rating = flags & 7;
+        // DT_IMAGE_REJECTED is bit 3 (0x8); older schemas also used rating 6.
+        let rejected = (flags & 8) != 0 || raw_rating == 6;
+        let rating = if rejected {
+            None
+        } else if (1..=5).contains(&raw_rating) {
+            Some(raw_rating)
+        } else {
+            None
+        };
+        let label = label_stmt.as_mut().and_then(|s| {
+            s.query_row([id], |r| r.get::<_, i64>(0))
+                .ok()
+                .and_then(|n| match n {
+                    0 => Some("red".to_string()),
+                    1 => Some("yellow".to_string()),
+                    2 => Some("green".to_string()),
+                    3 => Some("blue".to_string()),
+                    4 => Some("purple".to_string()),
+                    _ => None,
+                })
+        });
+        out.push(LibraryMark {
+            folder,
+            filename,
+            rating,
+            rejected,
+            label,
+        });
+    }
+    Ok(out)
+}
+
+/// Read marks from `<image>.xmp` when a darktable sidecar exists.
+pub fn read_sidecar_marks(image: &Path) -> Option<Marks> {
+    let sidecar = sidecar_for(image);
+    let bytes = std::fs::read(sidecar).ok()?;
+    let (text, _) = Encoding::decode(&bytes)?;
+    marks_of(&text).ok()
+}
+
 /// The marks a sidecar packet states.
-fn marks_of(text: &str) -> Result<Marks, String> {
+pub fn marks_of(text: &str) -> Result<Marks, String> {
     let packet = crate::xmp::read(text)?;
     let rating = packet.rating.and_then(|rating| {
         rating

@@ -112,6 +112,7 @@ pub mod housekeeping;
 pub mod identify_live;
 pub mod importing;
 pub mod library;
+pub mod catalog_marks;
 pub mod lightroom;
 pub mod lightroom_requests;
 mod looks;
