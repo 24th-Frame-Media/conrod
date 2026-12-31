@@ -873,18 +873,6 @@ fn gemini_thinking_off(model: &str) -> Option<Value> {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn ollama_request(
-    host: &str,
-    model: &str,
-    prompt: &str,
-    images: &[String],
-    schema: &Value,
-    num_predict: i64,
-) -> Result<ProviderRequest, VlmError> {
-    ollama_request_with_system(host, model, None, prompt, images, schema, num_predict)
-}
-
-#[allow(clippy::too_many_arguments)]
 pub fn ollama_request_with_system(
     host: &str,
     model: &str,
@@ -927,57 +915,11 @@ pub fn ollama_request_with_system(
     })
 }
 
-pub fn openai_request(
-    model: &str,
-    api_key: &str,
-    prompt: &str,
-    images: &[String],
-    schema: &Value,
-    num_predict: i64,
-) -> ProviderRequest {
-    openai_request_at_with_system(
-        OPENAI_URL,
-        true,
-        model,
-        api_key,
-        None,
-        prompt,
-        images,
-        schema,
-        num_predict,
-    )
-}
-
 /// An OpenAI-shaped chat request against any compatible gateway. `strict` asks
 /// for the schema as `response_format.json_schema`; a gateway whose models do
 /// not support strict schemas gets `json_object` plus the schema in the prompt,
-/// which the reply parser already tolerates.
-#[allow(clippy::too_many_arguments)]
-pub fn openai_request_at(
-    url: &str,
-    strict: bool,
-    model: &str,
-    api_key: &str,
-    prompt: &str,
-    images: &[String],
-    schema: &Value,
-    num_predict: i64,
-) -> ProviderRequest {
-    openai_request_at_with_system(
-        url,
-        strict,
-        model,
-        api_key,
-        None,
-        prompt,
-        images,
-        schema,
-        num_predict,
-    )
-}
-
-/// Like [`openai_request_at`], with an optional `system` prompt placed before
-/// the user message so local `llama-server` and cloud providers can reuse the
+/// which the reply parser already tolerates. The optional `system` prompt goes
+/// before the user message so local `llama-server` and cloud providers can reuse the
 /// static instruction KV-cache prefix across crops.
 #[allow(clippy::too_many_arguments)]
 pub fn openai_request_at_with_system(
@@ -1899,16 +1841,6 @@ pub fn anthropic_auth(settings: &Settings) -> Vec<(String, String)> {
     }
 }
 
-pub fn anthropic_request(
-    settings: &Settings,
-    prompt: &str,
-    images: &[String],
-    schema: &Value,
-    num_predict: i64,
-) -> ProviderRequest {
-    anthropic_request_with_system(settings, None, prompt, images, schema, num_predict)
-}
-
 pub fn anthropic_request_with_system(
     settings: &Settings,
     system: Option<&str>,
@@ -1962,16 +1894,6 @@ fn validate_gemini_model(model: &str) -> Result<(), VlmError> {
         )));
     }
     Ok(())
-}
-
-pub fn gemini_request(
-    model: &str,
-    api_key: &str,
-    prompt: &str,
-    images: &[String],
-    num_predict: i64,
-) -> Result<ProviderRequest, VlmError> {
-    gemini_request_with_system(model, api_key, None, prompt, images, num_predict)
 }
 
 pub fn gemini_request_with_system(
@@ -2030,19 +1952,8 @@ pub fn display_name(provider: &str) -> String {
 
 /// Build the request for whichever provider is configured. Port of the
 /// dispatch half of `vlm_providers.call` (the sending half is
-/// [`VlmClient::call`]).
-pub fn build_request(
-    settings: &Settings,
-    prompt: &str,
-    images: &[String],
-    schema: &Value,
-    num_predict: i64,
-) -> Result<ProviderRequest, VlmError> {
-    build_request_with_system(settings, None, prompt, images, schema, num_predict)
-}
-
-/// Like [`build_request`], carrying an optional `system` instruction prompt
-/// placed before the per-photo user turn for KV-cache prefix reuse.
+/// [`VlmClient::call`]). The optional `system` instruction prompt goes before
+/// the per-photo user turn for KV-cache prefix reuse.
 pub fn build_request_with_system(
     settings: &Settings,
     system: Option<&str>,
@@ -4033,6 +3944,17 @@ mod tests {
     use std::io::{Read, Write};
     use std::sync::atomic::AtomicUsize;
 
+    /// A request with no `system` prompt.
+    fn build_request(
+        settings: &Settings,
+        prompt: &str,
+        images: &[String],
+        schema: &Value,
+        num_predict: i64,
+    ) -> Result<ProviderRequest, VlmError> {
+        build_request_with_system(settings, None, prompt, images, schema, num_predict)
+    }
+
     fn ids(n: usize) -> Vec<String> {
         (0..n).map(|i| format!("s{i}")).collect()
     }
@@ -5998,13 +5920,13 @@ mod tests {
 
     #[test]
     fn gemini_model_validation_rejects_unsafe_names() {
-        assert!(gemini_request("gemini-2.0-flash", "k", "p", &[], 64).is_ok());
+        assert!(gemini_request_with_system("gemini-2.0-flash", "k", None, "p", &[], 64).is_ok());
         for bad in [
             "", " ", "a/b", "a?b=1", "a#frag", "../x", "a..b", "a b", "a:b",
         ] {
             assert!(
                 matches!(
-                    gemini_request(bad, "k", "p", &[], 64),
+                    gemini_request_with_system(bad, "k", None, "p", &[], 64),
                     Err(VlmError::Misconfigured(_))
                 ),
                 "{bad:?}"
