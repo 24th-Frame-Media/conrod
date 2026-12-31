@@ -1,11 +1,10 @@
 use conrod_io::settings::Settings;
 use conrod_io::vlm::{
-    anthropic_auth, build_request, build_request_with_system, parse_anthropic_response,
-    parse_gemini_response, parse_ollama_response, parse_openai_response, prompt_for, schema,
-    vehicle_prompt, SubjectKind, VlmHints, AIRCRAFT_PROMPT, BIKE_PROMPT, CAR_PROMPT,
-    CYCLIST_PROMPT, GENERAL_PROMPT, HEAVY_VEHICLE_PROMPT, OLLAMA_MULTI_IMAGE_NUM_CTX,
-    OLLAMA_NUM_BATCH, OLLAMA_NUM_CTX, PLAYER_PROMPT, SHIP_PROMPT, TRAIN_PROMPT,
-    VEHICLE_USER_PROMPT,
+    anthropic_auth, build_request_with_system, parse_anthropic_response, parse_gemini_response,
+    parse_ollama_response, parse_openai_response, prompt_for, schema, vehicle_prompt, SubjectKind,
+    VlmHints, AIRCRAFT_PROMPT, BIKE_PROMPT, CAR_PROMPT, CYCLIST_PROMPT, GENERAL_PROMPT,
+    HEAVY_VEHICLE_PROMPT, OLLAMA_MULTI_IMAGE_NUM_CTX, OLLAMA_NUM_BATCH, OLLAMA_NUM_CTX,
+    PLAYER_PROMPT, SHIP_PROMPT, TRAIN_PROMPT, VEHICLE_USER_PROMPT,
 };
 use serde_json::{json, Value};
 
@@ -82,8 +81,9 @@ fn sorted(mut pairs: Vec<(String, String)>) -> Vec<(String, String)> {
 
 #[test]
 fn ollama_request_caps_the_context_and_keeps_the_model_loaded() {
-    let request = build_request(
+    let request = build_request_with_system(
         &settings_for("ollama"),
+        None,
         "describe it",
         &["b64img".to_string()],
         &json!({"type": "object"}),
@@ -101,8 +101,9 @@ fn ollama_request_caps_the_context_and_keeps_the_model_loaded() {
     assert_eq!(request.json["options"]["num_predict"], json!(600));
     assert!(request.json.get("system").is_none());
 
-    let multi = build_request(
+    let multi = build_request_with_system(
         &settings_for("ollama"),
+        None,
         "describe burst",
         &["img1".to_string(), "img2".to_string()],
         &json!({"type": "object"}),
@@ -217,8 +218,9 @@ fn provider_requests_match_recorded_fixture() {
     for case in payload["requests"].as_array().unwrap() {
         let provider = case["provider"].as_str().unwrap();
         let settings = settings_for(provider);
-        let request = build_request(
+        let request = build_request_with_system(
             &settings,
+            None,
             "describe it",
             &images,
             &json!({
@@ -251,8 +253,9 @@ fn provider_requests_match_recorded_fixture() {
 
 #[test]
 fn gemini_key_travels_in_a_header_never_in_the_url() {
-    let request = build_request(
+    let request = build_request_with_system(
         &settings_for("gemini"),
+        None,
         "describe it",
         &["b64img".to_string()],
         &json!({"type": "object"}),
@@ -467,25 +470,31 @@ fn thinking_is_off_by_default_and_back_on_when_asked() {
     let schema = json!({"type": "object"});
 
     let mut ollama = settings_for("ollama");
-    let off = build_request(&ollama, "describe it", &images, &schema, 500).unwrap();
+    let off =
+        build_request_with_system(&ollama, None, "describe it", &images, &schema, 500).unwrap();
     assert_eq!(off.json["think"], false, "Ollama thinks unless told not to");
     ollama.vlm_reasoning = true;
-    let on = build_request(&ollama, "describe it", &images, &schema, 500).unwrap();
+    let on =
+        build_request_with_system(&ollama, None, "describe it", &images, &schema, 500).unwrap();
     assert_eq!(on.json["think"], true);
 
     let mut openrouter = settings_for("openrouter");
-    let off = build_request(&openrouter, "describe it", &images, &schema, 500).unwrap();
+    let off =
+        build_request_with_system(&openrouter, None, "describe it", &images, &schema, 500).unwrap();
     assert_eq!(off.json["reasoning"]["enabled"], false);
     openrouter.vlm_reasoning = true;
-    let on = build_request(&openrouter, "describe it", &images, &schema, 500).unwrap();
+    let on =
+        build_request_with_system(&openrouter, None, "describe it", &images, &schema, 500).unwrap();
     assert_eq!(on.json["reasoning"]["enabled"], true);
 
     // Claude thinks before it answers by default on the newest models.
     let mut anthropic = settings_for("anthropic");
-    let off = build_request(&anthropic, "describe it", &images, &schema, 500).unwrap();
+    let off =
+        build_request_with_system(&anthropic, None, "describe it", &images, &schema, 500).unwrap();
     assert_eq!(off.json["thinking"]["type"], "disabled");
     anthropic.vlm_reasoning = true;
-    let on = build_request(&anthropic, "describe it", &images, &schema, 500).unwrap();
+    let on =
+        build_request_with_system(&anthropic, None, "describe it", &images, &schema, 500).unwrap();
     assert!(
         on.json.get("thinking").is_none(),
         "on leaves the model's own default in place"
@@ -493,13 +502,15 @@ fn thinking_is_off_by_default_and_back_on_when_asked() {
 
     let mut gemini = settings_for("gemini");
     gemini.vlm_model = "gemini-2.5-flash".into();
-    let off = build_request(&gemini, "describe it", &images, &schema, 500).unwrap();
+    let off =
+        build_request_with_system(&gemini, None, "describe it", &images, &schema, 500).unwrap();
     assert_eq!(
         off.json["generationConfig"]["thinkingConfig"]["thinkingBudget"],
         0
     );
     gemini.vlm_reasoning = true;
-    let on = build_request(&gemini, "describe it", &images, &schema, 500).unwrap();
+    let on =
+        build_request_with_system(&gemini, None, "describe it", &images, &schema, 500).unwrap();
     assert!(on.json["generationConfig"].get("thinkingConfig").is_none());
 }
 
@@ -510,7 +521,7 @@ fn the_off_form_is_the_lowest_one_each_model_accepts() {
     let ask = |provider: &str, model: &str| {
         let mut settings = settings_for(provider);
         settings.vlm_model = model.into();
-        build_request(&settings, "describe it", &images, &schema, 500).unwrap()
+        build_request_with_system(&settings, None, "describe it", &images, &schema, 500).unwrap()
     };
 
     // Sonnet 5.5 rejects "disabled"; between_tools is its lowest accepted value.
@@ -551,8 +562,9 @@ fn providers_without_a_documented_switch_send_nothing() {
     let images = vec!["b64img".to_string()];
     let schema = json!({"type": "object"});
     for provider in ["openai", "opencode"] {
-        let request = build_request(
+        let request = build_request_with_system(
             &settings_for(provider),
+            None,
             "describe it",
             &images,
             &schema,
@@ -676,7 +688,17 @@ fn ollama_carries_the_think_flag_on_the_wire() {
 #[test]
 fn openai_schema_has_all_properties_in_required() {
     let s = schema(true);
-    let req = conrod_io::vlm::openai_request("gpt-4o", "sk-test", "describe", &[], &s, 500);
+    let req = conrod_io::vlm::openai_request_at_with_system(
+        conrod_io::vlm::OPENAI_URL,
+        true,
+        "gpt-4o",
+        "sk-test",
+        None,
+        "describe",
+        &[],
+        &s,
+        500,
+    );
     let strict_schema = &req.json["response_format"]["json_schema"]["schema"];
     assert_eq!(strict_schema["additionalProperties"], false);
 

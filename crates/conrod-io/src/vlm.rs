@@ -873,18 +873,6 @@ fn gemini_thinking_off(model: &str) -> Option<Value> {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn ollama_request(
-    host: &str,
-    model: &str,
-    prompt: &str,
-    images: &[String],
-    schema: &Value,
-    num_predict: i64,
-) -> Result<ProviderRequest, VlmError> {
-    ollama_request_with_system(host, model, None, prompt, images, schema, num_predict)
-}
-
-#[allow(clippy::too_many_arguments)]
 pub fn ollama_request_with_system(
     host: &str,
     model: &str,
@@ -927,58 +915,13 @@ pub fn ollama_request_with_system(
     })
 }
 
-pub fn openai_request(
-    model: &str,
-    api_key: &str,
-    prompt: &str,
-    images: &[String],
-    schema: &Value,
-    num_predict: i64,
-) -> ProviderRequest {
-    openai_request_at_with_system(
-        OPENAI_URL,
-        true,
-        model,
-        api_key,
-        None,
-        prompt,
-        images,
-        schema,
-        num_predict,
-    )
-}
-
-/// An OpenAI-shaped chat request against any compatible gateway. `strict` asks
-/// for the schema as `response_format.json_schema`; a gateway whose models do
-/// not support strict schemas gets `json_object` plus the schema in the prompt,
-/// which the reply parser already tolerates.
-#[allow(clippy::too_many_arguments)]
-pub fn openai_request_at(
-    url: &str,
-    strict: bool,
-    model: &str,
-    api_key: &str,
-    prompt: &str,
-    images: &[String],
-    schema: &Value,
-    num_predict: i64,
-) -> ProviderRequest {
-    openai_request_at_with_system(
-        url,
-        strict,
-        model,
-        api_key,
-        None,
-        prompt,
-        images,
-        schema,
-        num_predict,
-    )
-}
-
-/// Like [`openai_request_at`], with an optional `system` prompt placed before
-/// the user message so local `llama-server` and cloud providers can reuse the
-/// static instruction KV-cache prefix across crops.
+/// An OpenAI-shaped chat request against any compatible gateway, with an
+/// optional `system` prompt placed before the user message so local
+/// `llama-server` and cloud providers can reuse the static instruction KV-cache
+/// prefix across crops. `strict` asks for the schema as
+/// `response_format.json_schema`; a gateway whose models do not support strict
+/// schemas gets `json_object` plus the schema in the prompt, which the reply
+/// parser already tolerates.
 #[allow(clippy::too_many_arguments)]
 pub fn openai_request_at_with_system(
     url: &str,
@@ -1691,12 +1634,7 @@ pub fn decision_models(
         // OpenRouter's catalogue has no decision type, so the live list is
         // matched by name; the free-text field is the fallback when nothing
         // matches, and the configured model's modality is checked for it.
-        "openrouter" => {
-            let (_, list) = fetch_model_items(&provider, host, api_key)?;
-            let body = json!({ "data": list });
-            decision_models_reply(&provider, &body, configured)
-        }
-        "opencode" | "opencode-go" => {
+        "openrouter" | "opencode" | "opencode-go" => {
             let (_, list) = fetch_model_items(&provider, host, api_key)?;
             let body = json!({ "data": list });
             decision_models_reply(&provider, &body, configured)
@@ -1707,15 +1645,45 @@ pub fn decision_models(
     }
 }
 
+fn key_reply_error(provider: &str, status: u16, body: &Value) -> String {
+    let said = body
+        .pointer("/error/message")
+        .and_then(Value::as_str)
+        .unwrap_or("no message");
+    format!("{provider} answered {status}: {said}")
+}
+
+fn fetch_key_json(
+    provider: &str,
+    url: &str,
+    key: &str,
+    user_agent: Option<&str>,
+) -> Result<(u16, Value), String> {
+    if key.is_empty() {
+        return Err(format!("Add an {provider} key first"));
+    }
+    guard_remote(url, &format!("{provider} endpoint")).map_err(|e| e.to_string())?;
+    let agent = models_agent();
+    let mut req = agent
+        .get(url)
+        .header("Authorization", &format!("Bearer {key}"));
+    if let Some(ua) = user_agent {
+        req = req.header("User-Agent", ua);
+    }
+    let mut reply = req.call().map_err(|e| key_check_error(provider, e))?;
+    let status = reply.status().as_u16();
+    let body: Value = reply
+        .body_mut()
+        .read_json()
+        .map_err(|_| format!("{provider} replied without JSON"))?;
+    Ok((status, body))
+}
+
 /// Parse OpenRouter's key-info reply. A non-2xx is an error carrying the
 /// provider's own message, never the key.
 pub fn openrouter_key_reply(status: u16, body: &Value) -> Result<Value, String> {
     if !(200..300).contains(&status) {
-        let said = body
-            .pointer("/error/message")
-            .and_then(Value::as_str)
-            .unwrap_or("no message");
-        return Err(format!("OpenRouter answered {status}: {said}"));
+        return Err(key_reply_error("OpenRouter", status, body));
     }
     let data = body.get("data").cloned().unwrap_or_else(|| body.clone());
     Ok(json!({
@@ -1755,21 +1723,7 @@ fn key_check_error(provider: &str, error: ureq::Error) -> String {
 /// `openrouter_key_at` takes its URL so a test can point it at a local server.
 pub fn openrouter_key_at(url: &str, key: &str) -> Result<Value, String> {
     let key = key.trim();
-    if key.is_empty() {
-        return Err("Add an OpenRouter key first".into());
-    }
-    guard_remote(url, "OpenRouter endpoint").map_err(|e| e.to_string())?;
-    let agent = models_agent();
-    let mut reply = agent
-        .get(url)
-        .header("Authorization", &format!("Bearer {key}"))
-        .call()
-        .map_err(|e| key_check_error("OpenRouter", e))?;
-    let status = reply.status().as_u16();
-    let body: Value = reply
-        .body_mut()
-        .read_json()
-        .map_err(|_| "OpenRouter replied without JSON")?;
+    let (status, body) = fetch_key_json("OpenRouter", url, key, None)?;
     let mut account = openrouter_key_reply(status, &body).map_err(|e| e.replace(key, "***"))?;
     if let Some(label) = account["label"].as_str() {
         account["label"] = Value::String(label.replace(key, "***"));
@@ -1786,11 +1740,7 @@ pub fn openrouter_key_check(key: &str) -> Result<Value, String> {
 /// carrying OpenCode's own message, never the key.
 pub fn opencode_key_reply(status: u16, body: &Value) -> Result<Value, String> {
     if !(200..300).contains(&status) {
-        let said = body
-            .pointer("/error/message")
-            .and_then(Value::as_str)
-            .unwrap_or("no message");
-        return Err(format!("OpenCode answered {status}: {said}"));
+        return Err(key_reply_error("OpenCode", status, body));
     }
     let list = body
         .get("data")
@@ -1817,22 +1767,7 @@ pub fn opencode_key_reply(status: u16, body: &Value) -> Result<Value, String> {
 /// `opencode_key_at` takes its URL so a test can point it at a local server.
 pub fn opencode_key_at(url: &str, key: &str) -> Result<Value, String> {
     let key = key.trim();
-    if key.is_empty() {
-        return Err("Add an OpenCode key first".into());
-    }
-    guard_remote(url, "OpenCode endpoint").map_err(|e| e.to_string())?;
-    let agent = models_agent();
-    let mut reply = agent
-        .get(url)
-        .header("Authorization", &format!("Bearer {key}"))
-        .header("User-Agent", OPENCODE_USER_AGENT)
-        .call()
-        .map_err(|e| key_check_error("OpenCode", e))?;
-    let status = reply.status().as_u16();
-    let body: Value = reply
-        .body_mut()
-        .read_json()
-        .map_err(|_| "OpenCode replied without JSON")?;
+    let (status, body) = fetch_key_json("OpenCode", url, key, Some(OPENCODE_USER_AGENT))?;
     opencode_key_reply(status, &body).map_err(|e| e.replace(key, "***"))
 }
 
@@ -1899,16 +1834,6 @@ pub fn anthropic_auth(settings: &Settings) -> Vec<(String, String)> {
     }
 }
 
-pub fn anthropic_request(
-    settings: &Settings,
-    prompt: &str,
-    images: &[String],
-    schema: &Value,
-    num_predict: i64,
-) -> ProviderRequest {
-    anthropic_request_with_system(settings, None, prompt, images, schema, num_predict)
-}
-
 pub fn anthropic_request_with_system(
     settings: &Settings,
     system: Option<&str>,
@@ -1962,16 +1887,6 @@ fn validate_gemini_model(model: &str) -> Result<(), VlmError> {
         )));
     }
     Ok(())
-}
-
-pub fn gemini_request(
-    model: &str,
-    api_key: &str,
-    prompt: &str,
-    images: &[String],
-    num_predict: i64,
-) -> Result<ProviderRequest, VlmError> {
-    gemini_request_with_system(model, api_key, None, prompt, images, num_predict)
 }
 
 pub fn gemini_request_with_system(
@@ -2028,21 +1943,10 @@ pub fn display_name(provider: &str) -> String {
     }
 }
 
-/// Build the request for whichever provider is configured. Port of the
-/// dispatch half of `vlm_providers.call` (the sending half is
-/// [`VlmClient::call`]).
-pub fn build_request(
-    settings: &Settings,
-    prompt: &str,
-    images: &[String],
-    schema: &Value,
-    num_predict: i64,
-) -> Result<ProviderRequest, VlmError> {
-    build_request_with_system(settings, None, prompt, images, schema, num_predict)
-}
-
-/// Like [`build_request`], carrying an optional `system` instruction prompt
-/// placed before the per-photo user turn for KV-cache prefix reuse.
+/// Build the request for whichever provider is configured, carrying an optional
+/// `system` instruction prompt placed before the per-photo user turn for
+/// KV-cache prefix reuse. Port of the dispatch half of `vlm_providers.call`
+/// (the sending half is [`VlmClient::call`]).
 pub fn build_request_with_system(
     settings: &Settings,
     system: Option<&str>,
@@ -3003,8 +2907,7 @@ impl ReplyShape {
 
 /// Action effects a v4 car or motorcycle reply may name: the union of the car
 /// and bike prompts. A bike may name any car tag and the other way round, so
-/// one list serves both. See [`VEHICLE_ACTION_TAGS`] for the parser's union
-/// with the heavy-vehicle tags.
+/// one list serves both.
 pub const CAR_ACTION_TAGS: [&str; 38] = [
     "airborne",
     "dust",
@@ -3061,57 +2964,6 @@ pub const HEAVY_ACTION_TAGS: [&str; 8] = [
     "working_machinery",
     "badge_or_chrome_detail",
     "wet_spray",
-];
-
-/// Every action tag any of the three vehicle prompts can emit. The schemas are
-/// per kind; [`action_list`] accepts this whole union, so no reply's tag is
-/// dropped just because another kind's schema named it.
-pub const VEHICLE_ACTION_TAGS: [&str; 45] = [
-    "airborne",
-    "dust",
-    "tyre_smoke",
-    "spray",
-    "flames",
-    "sparks",
-    "contact",
-    "wheel_lift",
-    "kerb_strike",
-    "sideways",
-    "smoke_cloud",
-    "tyre_burst",
-    "glowing_brakes",
-    "brake_lockup",
-    "overtake",
-    "start_launch",
-    "drift_tandem",
-    "drag_wheelstand",
-    "parachute_deploy",
-    "roost_gravel",
-    "wet_spray",
-    "night_headlights",
-    "mechanical_failure",
-    "driver_celebration",
-    "driver_wave",
-    "knee_down",
-    "elbow_down",
-    "foot_down",
-    "wheelie",
-    "stoppie",
-    "motocross_whip",
-    "roost",
-    "berm_lean",
-    "rider_lookback",
-    "rider_wave",
-    "close_racing",
-    "crash",
-    "water_splash",
-    "exhaust_stack",
-    "heavy_haul_oversize",
-    "mud_or_dust_offroad",
-    "night_marker_lights",
-    "convoy_or_meet",
-    "working_machinery",
-    "badge_or_chrome_detail",
 ];
 
 /// Action effects the cyclist prompt can name (`prompts/cyclist.txt`).
@@ -3534,9 +3386,9 @@ pub struct VehicleDescription {
     pub country: Option<String>,
     pub sponsors: Vec<String>,
     pub livery_text: Vec<String>,
-    /// Visible action effects around the vehicle, from the shared v4 action
-    /// union ([`VEHICLE_ACTION_TAGS`]); a motorcycle adds the rider's own tags
-    /// and a heavy vehicle its stack, haul and machinery tags.
+    /// Visible action effects around the vehicle, from [`CAR_ACTION_TAGS`] and
+    /// [`HEAVY_ACTION_TAGS`]; a motorcycle adds the rider's own tags and a
+    /// heavy vehicle its stack, haul and machinery tags.
     pub action: Vec<String>,
     /// What the model based the make/model on: "badge", "script" or "design".
     pub model_evidence: Option<String>,
@@ -4753,7 +4605,13 @@ mod tests {
 
     #[test]
     fn every_v4_vehicle_action_tag_survives_the_parser() {
-        for tag in VEHICLE_ACTION_TAGS {
+        let mut union: Vec<&str> = CAR_ACTION_TAGS.to_vec();
+        for tag in HEAVY_ACTION_TAGS {
+            if !union.contains(&tag) {
+                union.push(tag);
+            }
+        }
+        for &tag in &union {
             let reply = json!({"action": [tag]});
             assert_eq!(
                 action_list(reply.get("action")),
@@ -4762,11 +4620,8 @@ mod tests {
             );
         }
         // The same reply may carry several; order is kept and duplicates dropped.
-        let all = json!({"action": VEHICLE_ACTION_TAGS.to_vec()});
-        assert_eq!(
-            action_list(all.get("action")).len(),
-            VEHICLE_ACTION_TAGS.len()
-        );
+        let all = json!({"action": union});
+        assert_eq!(action_list(all.get("action")).len(), union.len());
         assert!(action_list(Some(&json!(["not_a_tag"]))).is_empty());
     }
 
@@ -5122,8 +4977,15 @@ mod tests {
             ..Default::default()
         };
         let schema = json!({"type": "object", "properties": {"number": {"type": "string"}}});
-        let request = build_request(&settings, "read the number", &["abc".into()], &schema, 100)
-            .expect("opencode is a provider");
+        let request = build_request_with_system(
+            &settings,
+            None,
+            "read the number",
+            &["abc".into()],
+            &schema,
+            100,
+        )
+        .expect("opencode is a provider");
         assert_eq!(request.url, OPENCODE_CHAT_URL);
         assert!(request
             .headers
@@ -5149,8 +5011,15 @@ mod tests {
             ..Default::default()
         };
         let schema = json!({"type": "object", "properties": {"number": {"type": "string"}}});
-        let request = build_request(&settings, "read the number", &["abc".into()], &schema, 100)
-            .expect("openrouter is a provider");
+        let request = build_request_with_system(
+            &settings,
+            None,
+            "read the number",
+            &["abc".into()],
+            &schema,
+            100,
+        )
+        .expect("openrouter is a provider");
         assert_eq!(request.url, OPENROUTER_URL);
         assert!(request
             .headers
@@ -5513,13 +5382,15 @@ mod tests {
             ..Settings::default()
         };
         let quiet = for_service(&settings, &service(false));
-        let request = build_request(&quiet, "describe it", &[], &schema, 500).unwrap();
+        let request =
+            build_request_with_system(&quiet, None, "describe it", &[], &schema, 500).unwrap();
         assert_eq!(
             request.json["think"], false,
             "the service's own flag overrides the global one"
         );
         let loud = for_service(&settings, &service(true));
-        let request = build_request(&loud, "describe it", &[], &schema, 500).unwrap();
+        let request =
+            build_request_with_system(&loud, None, "describe it", &[], &schema, 500).unwrap();
         assert_eq!(request.json["think"], true);
     }
 
@@ -5545,8 +5416,15 @@ mod tests {
             ..Default::default()
         };
         let schema = json!({"type": "object", "properties": {"number": {"type": "string"}}});
-        let request = build_request(&settings, "read the number", &["abc".into()], &schema, 100)
-            .expect("opencode-go is still a settings alias");
+        let request = build_request_with_system(
+            &settings,
+            None,
+            "read the number",
+            &["abc".into()],
+            &schema,
+            100,
+        )
+        .expect("opencode-go is still a settings alias");
         assert_eq!(
             request.url, OPENCODE_CHAT_URL,
             "the alias uses the Console credits base, never /inference/go"
@@ -5635,7 +5513,7 @@ mod tests {
             vlm_host: "http://evil.example".into(),
             ..Default::default()
         };
-        let err = build_request(&cloud, "x", &[], &json!({}), 10).unwrap_err();
+        let err = build_request_with_system(&cloud, None, "x", &[], &json!({}), 10).unwrap_err();
         assert!(
             matches!(err, VlmError::Misconfigured(ref m) if m.contains("vlm_host")),
             "{err}"
@@ -5646,7 +5524,7 @@ mod tests {
             vlm_host: "http://evil.example:11434".into(),
             ..Default::default()
         };
-        let err = build_request(&ollama, "x", &[], &json!({}), 10).unwrap_err();
+        let err = build_request_with_system(&ollama, None, "x", &[], &json!({}), 10).unwrap_err();
         assert!(matches!(err, VlmError::Misconfigured(_)), "{err}");
     }
 
@@ -5998,13 +5876,13 @@ mod tests {
 
     #[test]
     fn gemini_model_validation_rejects_unsafe_names() {
-        assert!(gemini_request("gemini-2.0-flash", "k", "p", &[], 64).is_ok());
+        assert!(gemini_request_with_system("gemini-2.0-flash", "k", None, "p", &[], 64).is_ok());
         for bad in [
             "", " ", "a/b", "a?b=1", "a#frag", "../x", "a..b", "a b", "a:b",
         ] {
             assert!(
                 matches!(
-                    gemini_request(bad, "k", "p", &[], 64),
+                    gemini_request_with_system(bad, "k", None, "p", &[], 64),
                     Err(VlmError::Misconfigured(_))
                 ),
                 "{bad:?}"

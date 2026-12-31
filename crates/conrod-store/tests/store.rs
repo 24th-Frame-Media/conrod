@@ -1,19 +1,10 @@
-//! Round-trip coverage for the setters, plus proof that a library the retired Python app wrote
+//! Proof that `create_job` / `add_images` hold, and that a library the retired Python app wrote
 //! (`fixtures/legacy_library.sql`) and the schema it created (`fixtures/legacy_schema.json`)
 //! still open and read correctly. Both fixtures were recorded from that app's own store
 //! (branch `legacy-python`) and are frozen regression snapshots.
 
-use conrod_core::bursts::Frame;
-use conrod_store::{
-    add_detection, add_images, add_sharpness_label, clear_groups, create_job, cull_detection,
-    delete_detection, get_detection, latest_job, list_detections, list_jobs, next_to_rate,
-    pending_images, set_analysis, set_detection_group, set_detection_measurement,
-    set_existing_marks, set_frame_origin, set_image_quality, set_image_result, set_job_status,
-    set_number, set_quality, sharpness_label_counts, sharpness_labels, undo_sharpness_label,
-    unread_detections, update_detection_review, update_image_review, Analysis,
-};
+use conrod_store::{add_images, create_job};
 use rusqlite::Connection;
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -26,13 +17,22 @@ fn add_images_refuses_a_non_utf8_path_and_inserts_nothing() {
     let bad = PathBuf::from(std::ffi::OsStr::from_bytes(b"C:/album/bad\xff.jpg"));
     let err = add_images(&conn, job_id, &[PathBuf::from("C:/album/good.jpg"), bad]).unwrap_err();
     assert!(err.to_string().contains("not valid UTF-8"), "{err}");
-    assert!(
-        pending_images(&conn, job_id, "pending").unwrap().is_empty(),
+    let count = |status: &str| -> i64 {
+        conn.query_row(
+            "SELECT COUNT(*) FROM images WHERE job_id=? AND status=?",
+            (job_id, status),
+            |r| r.get(0),
+        )
+        .unwrap()
+    };
+    assert_eq!(
+        count("pending"),
+        0,
         "the batch is refused whole: not even the UTF-8 frame is stored lossily beside it"
     );
     // UTF-8 paths are unaffected.
     add_images(&conn, job_id, &[PathBuf::from("C:/album/good.jpg")]).unwrap();
-    assert_eq!(pending_images(&conn, job_id, "pending").unwrap().len(), 1);
+    assert_eq!(count("pending"), 1);
 }
 
 /// A path under the system temp dir that no other test or process is using.
@@ -97,15 +97,21 @@ fn round_trip_job_and_images() {
     let settings = serde_json::json!({"detect_conf": 0.25});
     let job_id = create_job(&conn, Path::new("C:/album"), None, &settings).unwrap();
 
-    let job = latest_job(&conn).unwrap().unwrap();
-    assert_eq!(job.id, job_id);
+    let (id, label, status, settings_json): (i64, Option<String>, String, Option<String>) = conn
+        .query_row(
+            "SELECT id, label, status, settings_json FROM jobs ORDER BY id DESC LIMIT 1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .unwrap();
+    assert_eq!(id, job_id);
     // No label given -- defaults to the root folder's name, like store.py.
-    assert_eq!(job.label.as_deref(), Some("album"));
-    assert_eq!(job.status, "scanning");
-    assert_eq!(job.settings_json, Some(settings));
-
-    set_job_status(&conn, job_id, "done").unwrap();
-    assert_eq!(latest_job(&conn).unwrap().unwrap().status, "done");
+    assert_eq!(label.as_deref(), Some("album"));
+    assert_eq!(status, "scanning");
+    assert_eq!(
+        settings_json.and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok()),
+        Some(settings)
+    );
 
     add_images(
         &conn,
@@ -118,206 +124,14 @@ fn round_trip_job_and_images() {
     .unwrap();
     // INSERT OR IGNORE: a repeat of an existing (job_id, path) is a no-op.
     add_images(&conn, job_id, &[PathBuf::from("C:/album/a.jpg")]).unwrap();
-    let pending = pending_images(&conn, job_id, "pending").unwrap();
-    assert_eq!(pending.len(), 2);
-
-    set_image_result(
-        &conn,
-        pending[0].id,
-        "detected",
-        Some("C:/album/preview/a.jpg"),
-        Some(100),
-        Some(80),
-        None,
-    )
-    .unwrap();
-    assert_eq!(pending_images(&conn, job_id, "pending").unwrap().len(), 1);
-    assert_eq!(pending_images(&conn, job_id, "detected").unwrap().len(), 1);
-
-    let summaries = list_jobs(&conn).unwrap();
-    assert_eq!(summaries.len(), 1);
-    assert_eq!(summaries[0].image_count, 2);
-    assert_eq!(summaries[0].unfinished_count, 1);
-}
-
-#[test]
-fn round_trip_detection_lifecycle() {
-    let conn = fresh_conn("detection_lifecycle");
-    let job_id = create_job(
-        &conn,
-        Path::new("C:/album"),
-        Some("Album"),
-        &serde_json::json!({}),
-    )
-    .unwrap();
-    add_images(&conn, job_id, &[PathBuf::from("C:/album/a.jpg")]).unwrap();
-    let image_id = pending_images(&conn, job_id, "pending").unwrap()[0].id;
-
-    let det_id = add_detection(
-        &conn,
-        image_id,
-        [1.0, 2.0, 3.0, 4.0],
-        "car",
-        0.9,
-        "C:/album/crops/1.jpg",
-    )
-    .unwrap();
-    set_number(&conn, det_id, Some("88"), "manual", 1.0).unwrap();
-
-    let analysis = Analysis {
-        race_number: Some("88".into()),
-        number_source: Some("manual".into()),
-        number_conf: Some(1.0),
-        plate: Some("ABC123".into()),
-        plate_state: Some("NSW".into()),
-        plate_conf: Some(0.7),
-        attributes: serde_json::json!({"make": "Holden", "model": "Commodore"}),
-    };
-    set_analysis(
-        &conn,
-        det_id,
-        &analysis,
-        Some("#ff0000"),
-        Some(0.8),
-        Some("sharp"),
-    )
-    .unwrap();
-    set_quality(
-        &conn, det_id, 0.8, "sharp", 0, 4.5, "good", false, "even", -1.0, false,
-    )
-    .unwrap();
-
-    // number_source is set, so this detection has left the unread queue.
-    assert!(unread_detections(&conn, job_id).unwrap().is_empty());
-
-    let row = one_detection(&conn, det_id);
-    assert_eq!(row.number.as_deref(), Some("88"));
-    assert_eq!(row.plate.as_deref(), Some("ABC123"));
-    assert_eq!(row.colour_hex.as_deref(), Some("#ff0000"));
-    assert_eq!(row.attributes, Some(analysis.attributes.clone()));
-    assert_eq!(row.rating_verdict.as_deref(), Some("good"));
-    assert!(!row.rejected);
-
-    cull_detection(&conn, det_id, "clipped", true).unwrap();
-    let row = one_detection(&conn, det_id);
-    assert!(row.rejected);
-    assert_eq!(row.cull_reason.as_deref(), Some("clipped"));
-    assert_eq!(row.uncertain, Some(1));
-
-    conrod_store::set_embedding(&conn, det_id, "[0.1,0.2,0.3]").unwrap();
-    assert_eq!(
-        one_detection(&conn, det_id).embedding.as_deref(),
-        Some("[0.1,0.2,0.3]")
-    );
-}
-
-fn one_detection(conn: &Connection, det_id: i64) -> conrod_store::Detection {
-    conn.query_row(
-        "SELECT * FROM detections WHERE id=?",
-        [det_id],
-        conrod_store::detection_from_row,
-    )
-    .unwrap()
-}
-
-#[test]
-fn frame_origin_and_marks_match_on_normalised_path() {
-    let conn = fresh_conn("path_normalisation");
-    let job_id = create_job(&conn, Path::new("C:/album"), None, &serde_json::json!({})).unwrap();
-    // Stored with backslashes and mixed case, the way Windows hands them back.
-    add_images(&conn, job_id, &[PathBuf::from(r"C:\album\A.JPG")]).unwrap();
-
-    // exiftool and a plain folder walk both hand back forward slashes.
-    let frame = Frame {
-        path: "C:/album/a.jpg".to_string(),
-        camera: "Canon-123".to_string(),
-        taken: Some(1000.0),
-        burst: 3,
-        unit: 0,
-    };
-    let updated = set_frame_origin(&conn, job_id, std::slice::from_ref(&frame)).unwrap();
-    assert_eq!(updated, 1);
-    let img = pending_images(&conn, job_id, "pending").unwrap().remove(0);
-    assert_eq!(img.camera.as_deref(), Some("Canon-123"));
-    assert_eq!(img.burst_key, Some(3));
-    assert_eq!(img.taken_at, Some(1000.0));
-
-    let mut marks = HashMap::new();
-    marks.insert(
-        "c:/album/a.jpg".to_string(),
-        (Some(4), Some(" Green ".to_string())),
-    );
-    // Not a real image in this job -- ignored, not an error.
-    marks.insert("c:/album/missing.jpg".to_string(), (Some(2), None));
-    let with_rating = set_existing_marks(&conn, job_id, &marks).unwrap();
-    assert_eq!(with_rating, 1);
-    let img = pending_images(&conn, job_id, "pending").unwrap().remove(0);
-    assert_eq!(img.rating_in_file, Some(4));
-    assert_eq!(img.label_in_file.as_deref(), Some("Green"));
-
-    // A rating of 0 is "not rated", not a real one star -- must not stick.
-    let mut zero = HashMap::new();
-    zero.insert("c:/album/a.jpg".to_string(), (Some(0), None));
-    assert_eq!(set_existing_marks(&conn, job_id, &zero).unwrap(), 0);
-}
-
-#[test]
-fn round_trip_sharpness_labels() {
-    let conn = fresh_conn("sharpness_labels");
-    let job_id = create_job(&conn, Path::new("C:/album"), None, &serde_json::json!({})).unwrap();
-    add_images(&conn, job_id, &[PathBuf::from("C:/album/a.jpg")]).unwrap();
-    let image_id = pending_images(&conn, job_id, "pending").unwrap()[0].id;
-    let det_id = add_detection(
-        &conn,
-        image_id,
-        [1.0, 2.0, 3.0, 4.0],
-        "car",
-        0.9,
-        "C:/album/crops/1.jpg",
-    )
-    .unwrap();
-    set_quality(
-        &conn, det_id, 0.5, "soft", 0, 2.0, "fair", false, "even", -1.0, false,
-    )
-    .unwrap();
-
-    let candidate = next_to_rate(&conn, 0, 0.0, 1.0, Some(job_id))
-        .unwrap()
+    let count: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM images WHERE job_id=? AND status='pending'",
+            [job_id],
+            |r| r.get(0),
+        )
         .unwrap();
-    assert_eq!(candidate.id, det_id);
-    assert_eq!(candidate.frame, "C:/album/a.jpg");
-    // A job that never ran this detection is not offered it.
-    assert!(next_to_rate(&conn, 0, 0.0, 1.0, Some(job_id + 1))
-        .unwrap()
-        .is_none());
-
-    add_sharpness_label(
-        &conn,
-        "C:/album/a.jpg",
-        [1.0, 2.0, 3.0, 4.0],
-        3,
-        false,
-        false,
-        Some(&[0.1, 0.2]),
-        1,
-    )
-    .unwrap();
-    // Now labelled, so it drops out of the queue.
-    assert!(next_to_rate(&conn, 0, 0.0, 1.0, Some(job_id))
-        .unwrap()
-        .is_none());
-
-    let labels = sharpness_labels(&conn, 1).unwrap();
-    assert_eq!(labels.len(), 1);
-    assert_eq!(labels[0].stars, 3);
-    assert_eq!(labels[0].features, Some(serde_json::json!([0.1, 0.2])));
-    assert!(sharpness_labels(&conn, 2).unwrap().is_empty()); // wrong feature_version
-
-    let counts = sharpness_label_counts(&conn).unwrap();
-    assert_eq!(counts.get(&3), Some(&1));
-
-    undo_sharpness_label(&conn).unwrap();
-    assert!(sharpness_labels(&conn, 1).unwrap().is_empty());
+    assert_eq!(count, 2);
 }
 
 #[test]
@@ -357,66 +171,6 @@ fn needs_review_sql_function_covers_all_branches() {
     );
 }
 
-#[test]
-fn review_group_and_frame_fields_round_trip() {
-    let conn = fresh_conn("review_fields");
-    let job_id = create_job(&conn, Path::new("C:/album"), None, &serde_json::json!({})).unwrap();
-    add_images(&conn, job_id, &[PathBuf::from("C:/album/a.jpg")]).unwrap();
-    let image = pending_images(&conn, job_id, "pending").unwrap().remove(0);
-    set_image_quality(
-        &conn,
-        image.id,
-        Some(0.3),
-        Some(1.5),
-        Some("soft"),
-        Some(2),
-        Some(true),
-    )
-    .unwrap();
-    update_image_review(&conn, image.id, Some(4), Some(false)).unwrap();
-    let image = conrod_store::get_image(&conn, image.id).unwrap().unwrap();
-    assert_eq!(image.stars, Some(4));
-    assert!(!image.rejected);
-
-    let det_id = add_detection(
-        &conn,
-        image.id,
-        [0.0, 0.0, 10.0, 10.0],
-        "car",
-        0.9,
-        "crop.jpg",
-    )
-    .unwrap();
-    set_detection_measurement(&conn, det_id, Some(&[0.2, 0.4]), Some(0.7), Some("vehicle"))
-        .unwrap();
-    set_detection_group(&conn, det_id, Some(7), Some(1), Some(1.0), Some("#fff")).unwrap();
-    update_detection_review(
-        &conn,
-        det_id,
-        Some(Some("12")),
-        None,
-        None,
-        Some(false),
-        Some(true),
-        Some(Some(5)),
-        Some(false),
-    )
-    .unwrap();
-    let det = get_detection(&conn, det_id).unwrap().unwrap();
-    assert_eq!(det.number.as_deref(), Some("12"));
-    assert_eq!(det.group_key, Some(7));
-    assert_eq!(det.features, Some(serde_json::json!([0.2, 0.4])));
-    assert_eq!(det.stars, Some(5));
-    assert_eq!(list_detections(&conn, job_id).unwrap().len(), 1);
-    clear_groups(&conn, Some(job_id)).unwrap();
-    assert_eq!(
-        get_detection(&conn, det_id).unwrap().unwrap().group_key,
-        None
-    );
-    assert!(delete_detection(&conn, det_id).unwrap());
-    assert!(get_detection(&conn, det_id).unwrap().is_none());
-}
-
 // --- compatibility with libraries the legacy Python app wrote ---------------------
 
 #[test]
@@ -430,32 +184,76 @@ fn a_library_written_by_the_legacy_app_opens_and_reads() {
             .unwrap();
     }
     let conn = conrod_store::connect(Some(&db)).unwrap();
-    let job = latest_job(&conn).unwrap().unwrap();
-    assert_eq!(job.label.as_deref(), Some("Py Shoot"));
+    let (job_id, label): (i64, Option<String>) = conn
+        .query_row(
+            "SELECT id, label FROM jobs ORDER BY id DESC LIMIT 1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(label.as_deref(), Some("Py Shoot"));
 
-    let imgs = pending_images(&conn, job.id, "pending").unwrap();
-    assert_eq!(imgs.len(), 2);
+    let pending: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM images WHERE job_id=? AND status='pending'",
+            [job_id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(pending, 2);
 
     // The numbered detection has a number_source; only the culled one, with none, is unread.
-    let unread = unread_detections(&conn, job.id).unwrap();
-    assert_eq!(unread.len(), 1);
-    assert!(unread[0].rejected);
-    assert_eq!(unread[0].cull_reason.as_deref(), Some("no plate"));
-    assert_eq!(unread[0].uncertain, Some(1));
-
-    let numbered = list_detections(&conn, job.id)
+    let mut stmt = conn
+        .prepare(
+            "SELECT d.rejected, d.cull_reason, d.uncertain
+               FROM detections d JOIN images i ON i.id = d.image_id
+              WHERE i.job_id=? AND d.number_source IS NULL
+              ORDER BY d.id",
+        )
+        .unwrap();
+    let unread: Vec<(i64, Option<String>, Option<i64>)> = stmt
+        .query_map([job_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
         .unwrap()
-        .into_iter()
-        .find(|d| d.number.as_deref() == Some("7"))
-        .expect("the numbered detection");
-    assert_eq!(numbered.sharpness, Some(0.6));
-    assert_eq!(numbered.rating_verdict.as_deref(), Some("fair"));
-    assert_eq!(numbered.panning, Some(1));
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(unread.len(), 1);
+    assert_ne!(unread[0].0, 0);
+    assert_eq!(unread[0].1.as_deref(), Some("no plate"));
+    assert_eq!(unread[0].2, Some(1));
 
-    let labels = sharpness_labels(&conn, 1).unwrap();
+    let (sharpness, rating_verdict, panning): (Option<f64>, Option<String>, Option<i64>) = conn
+        .query_row(
+            "SELECT d.sharpness, d.rating_verdict, d.panning
+               FROM detections d JOIN images i ON i.id = d.image_id
+              WHERE i.job_id=? AND d.number='7'",
+            [job_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .expect("the numbered detection");
+    assert_eq!(sharpness, Some(0.6));
+    assert_eq!(rating_verdict.as_deref(), Some("fair"));
+    assert_eq!(panning, Some(1));
+
+    let mut stmt = conn
+        .prepare(
+            "SELECT stars, features FROM sharpness_labels
+              WHERE stars > 0 AND features IS NOT NULL AND feature_version = 1",
+        )
+        .unwrap();
+    let labels: Vec<(i64, Option<String>)> = stmt
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
     assert_eq!(labels.len(), 1);
-    assert_eq!(labels[0].stars, 5);
-    assert_eq!(labels[0].features, Some(serde_json::json!([0.3, 0.4])));
+    assert_eq!(labels[0].0, 5);
+    assert_eq!(
+        labels[0]
+            .1
+            .as_deref()
+            .and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok()),
+        Some(serde_json::json!([0.3, 0.4]))
+    );
 }
 
 // --- leftover rejects from frame marks before 8193318c -----------------------
