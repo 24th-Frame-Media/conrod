@@ -10,6 +10,15 @@ use crate::i18n::t;
 pub struct Programs {
     pub lightroom: Lightroom,
     pub greycard: Greycard,
+    pub darktable: Darktable,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct Darktable {
+    pub found: bool,
+    pub ui_found: bool,
+    pub cli_found: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]

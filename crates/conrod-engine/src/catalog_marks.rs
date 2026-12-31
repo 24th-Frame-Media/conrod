@@ -43,9 +43,8 @@ struct MergeStats {
 fn import_greycard(d: &Desktop, job: i64, explicit_path: Option<&str>) -> Result<ImportStats> {
     let db_path = match explicit_path.map(str::trim).filter(|p| !p.is_empty()) {
         Some(path) => std::path::PathBuf::from(path),
-        None => crate::greycard::default_library_db().ok_or_else(|| {
-            "Greycard's library was not found on this computer.".to_string()
-        })?,
+        None => crate::greycard::default_library_db()
+            .ok_or_else(|| "Greycard's library was not found on this computer.".to_string())?,
     };
     let marks = crate::greycard::marks_in_library(&db_path)?;
     let frames = album_frames(d, job)?;
@@ -80,7 +79,10 @@ fn import_darktable(d: &Desktop, job: i64, explicit_path: Option<&str>) -> Resul
         Some(path) => {
             let path = std::path::PathBuf::from(path);
             if !path.is_file() {
-                return Err(format!("There is no darktable library at {}.", path.display()));
+                return Err(format!(
+                    "There is no darktable library at {}.",
+                    path.display()
+                ));
             }
             Some(path)
         }
@@ -382,16 +384,43 @@ mod tests {
         assert_eq!(res["imported"], 3);
         assert_eq!(res["applied"], 2, "a and c applied cleanly");
         assert_eq!(res["conflicts"], 1, "b preserved");
-        assert_eq!(lib.one::<i64>("SELECT catalog_rating FROM images WHERE id=?", [a]), 4);
-        assert_eq!(lib.one::<String>("SELECT catalog_label FROM images WHERE id=?", [a]), "green");
-        assert_eq!(lib.one::<i64>("SELECT stars FROM images WHERE id=?", [a]), 4);
-        assert_eq!(lib.one::<i64>("SELECT rejected FROM images WHERE id=?", [c]), 1);
-        assert_eq!(lib.one::<i64>("SELECT catalog_pick FROM images WHERE id=?", [c]), -1);
+        assert_eq!(
+            lib.one::<i64>("SELECT catalog_rating FROM images WHERE id=?", [a]),
+            4
+        );
+        assert_eq!(
+            lib.one::<String>("SELECT catalog_label FROM images WHERE id=?", [a]),
+            "green"
+        );
+        assert_eq!(
+            lib.one::<i64>("SELECT stars FROM images WHERE id=?", [a]),
+            4
+        );
+        assert_eq!(
+            lib.one::<i64>("SELECT rejected FROM images WHERE id=?", [c]),
+            1
+        );
+        assert_eq!(
+            lib.one::<i64>("SELECT catalog_pick FROM images WHERE id=?", [c]),
+            -1
+        );
         // b kept Conrod marks despite catalog_* update.
-        assert_eq!(lib.one::<i64>("SELECT catalog_rating FROM images WHERE id=?", [b]), 5);
-        assert_eq!(lib.one::<String>("SELECT catalog_label FROM images WHERE id=?", [b]), "blue");
-        assert_eq!(lib.one::<i64>("SELECT stars FROM images WHERE id=?", [b]), 2);
-        assert_eq!(lib.one::<i64>("SELECT rejected FROM images WHERE id=?", [b]), 1);
+        assert_eq!(
+            lib.one::<i64>("SELECT catalog_rating FROM images WHERE id=?", [b]),
+            5
+        );
+        assert_eq!(
+            lib.one::<String>("SELECT catalog_label FROM images WHERE id=?", [b]),
+            "blue"
+        );
+        assert_eq!(
+            lib.one::<i64>("SELECT stars FROM images WHERE id=?", [b]),
+            2
+        );
+        assert_eq!(
+            lib.one::<i64>("SELECT rejected FROM images WHERE id=?", [b]),
+            1
+        );
 
         // Confirmed overwrite replaces b's stars.
         let res2 = lib
@@ -407,7 +436,10 @@ mod tests {
             .unwrap();
         assert_eq!(res2["applied"], 1);
         assert_eq!(res2["conflicts"], 0);
-        assert_eq!(lib.one::<i64>("SELECT stars FROM images WHERE id=?", [b]), 5);
+        assert_eq!(
+            lib.one::<i64>("SELECT stars FROM images WHERE id=?", [b]),
+            5
+        );
     }
 
     #[test]
@@ -467,11 +499,26 @@ mod tests {
         assert_eq!(res["imported"], 2);
         assert_eq!(res["applied"], 1);
         assert_eq!(res["conflicts"], 1);
-        assert_eq!(lib.one::<i64>("SELECT stars FROM images WHERE id=?", [a]), 4);
-        assert_eq!(lib.one::<i64>("SELECT picked FROM images WHERE id=?", [a]), 1);
-        assert_eq!(lib.one::<String>("SELECT catalog_label FROM images WHERE id=?", [a]), "yellow");
-        assert_eq!(lib.one::<i64>("SELECT picked FROM images WHERE id=?", [b]), 1);
-        assert_eq!(lib.one::<i64>("SELECT rejected FROM images WHERE id=?", [b]), 0);
+        assert_eq!(
+            lib.one::<i64>("SELECT stars FROM images WHERE id=?", [a]),
+            4
+        );
+        assert_eq!(
+            lib.one::<i64>("SELECT picked FROM images WHERE id=?", [a]),
+            1
+        );
+        assert_eq!(
+            lib.one::<String>("SELECT catalog_label FROM images WHERE id=?", [a]),
+            "yellow"
+        );
+        assert_eq!(
+            lib.one::<i64>("SELECT picked FROM images WHERE id=?", [b]),
+            1
+        );
+        assert_eq!(
+            lib.one::<i64>("SELECT rejected FROM images WHERE id=?", [b]),
+            0
+        );
 
         let res2 = lib
             .run(
@@ -481,9 +528,18 @@ mod tests {
             .unwrap();
         assert_eq!(res2["applied"], 1);
         assert_eq!(res2["conflicts"], 0);
-        assert_eq!(lib.one::<i64>("SELECT stars FROM images WHERE id=?", [b]), 1);
-        assert_eq!(lib.one::<i64>("SELECT picked FROM images WHERE id=?", [b]), 0);
-        assert_eq!(lib.one::<i64>("SELECT rejected FROM images WHERE id=?", [b]), 1);
+        assert_eq!(
+            lib.one::<i64>("SELECT stars FROM images WHERE id=?", [b]),
+            1
+        );
+        assert_eq!(
+            lib.one::<i64>("SELECT picked FROM images WHERE id=?", [b]),
+            0
+        );
+        assert_eq!(
+            lib.one::<i64>("SELECT rejected FROM images WHERE id=?", [b]),
+            1
+        );
     }
 
     #[test]
@@ -516,9 +572,18 @@ mod tests {
         assert_eq!(res["imported"], 2);
         assert_eq!(res["applied"], 1);
         assert_eq!(res["conflicts"], 1);
-        assert_eq!(lib.one::<i64>("SELECT stars FROM images WHERE id=?", [a]), 5);
-        assert_eq!(lib.one::<i64>("SELECT stars FROM images WHERE id=?", [b]), 3);
-        assert_eq!(lib.one::<i64>("SELECT picked FROM images WHERE id=?", [b]), 1);
+        assert_eq!(
+            lib.one::<i64>("SELECT stars FROM images WHERE id=?", [a]),
+            5
+        );
+        assert_eq!(
+            lib.one::<i64>("SELECT stars FROM images WHERE id=?", [b]),
+            3
+        );
+        assert_eq!(
+            lib.one::<i64>("SELECT picked FROM images WHERE id=?", [b]),
+            1
+        );
 
         // Even after marks.json moved to bridge/done, overwrite=true merges from catalog_*.
         let res2 = lib
@@ -529,7 +594,13 @@ mod tests {
             .unwrap();
         assert_eq!(res2["applied"], 1);
         assert_eq!(res2["conflicts"], 0);
-        assert_eq!(lib.one::<i64>("SELECT stars FROM images WHERE id=?", [b]), 1);
-        assert_eq!(lib.one::<i64>("SELECT rejected FROM images WHERE id=?", [b]), 1);
+        assert_eq!(
+            lib.one::<i64>("SELECT stars FROM images WHERE id=?", [b]),
+            1
+        );
+        assert_eq!(
+            lib.one::<i64>("SELECT rejected FROM images WHERE id=?", [b]),
+            1
+        );
     }
 }

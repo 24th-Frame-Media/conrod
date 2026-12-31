@@ -1140,6 +1140,105 @@ fn import_catalog(d: &Desktop, job: i64, path: &Path, counts: &mut Counts) -> Re
     tx.commit().map_err(err)
 }
 
+/// Distinct photo folders recorded in a Lightroom Classic `.lrcat` catalog, read-only.
+pub(crate) fn catalog_folders(catalog_path: &Path) -> Result<Vec<PathBuf>> {
+    let conn = open_catalog(catalog_path)?;
+    let mut stmt = conn
+        .prepare(
+            "SELECT DISTINCT r.absolutePath, fo.pathFromRoot \
+               FROM AgLibraryFolder fo \
+               JOIN AgLibraryRootFolder r ON r.id = fo.rootFolder",
+        )
+        .map_err(|e| format!("Conrod could not read the catalog ({e})"))?;
+    let rows = stmt
+        .query_map([], |row| {
+            let root: String = row.get::<_, Option<String>>(0)?.unwrap_or_default();
+            let rel: String = row.get::<_, Option<String>>(1)?.unwrap_or_default();
+            Ok((root, rel))
+        })
+        .map_err(|e| format!("Conrod could not read the catalog ({e})"))?;
+    let mut out = Vec::new();
+    for row in rows {
+        let (root, rel) = row.map_err(|e| format!("Conrod could not read the catalog ({e})"))?;
+        if root.trim().is_empty() {
+            continue;
+        }
+        let path = if rel.trim().is_empty() {
+            PathBuf::from(root.trim())
+        } else {
+            PathBuf::from(root.trim()).join(rel.trim_matches(['/', '\\']))
+        };
+        out.push(path);
+    }
+    Ok(out)
+}
+
+/// Lightroom Classic `.lrcat` files under the platform's usual Pictures/Lightroom folder.
+pub fn default_catalogs() -> Vec<PathBuf> {
+    let Some(home) = std::env::var_os("HOME")
+        .filter(|v| !v.is_empty())
+        .or_else(|| std::env::var_os("USERPROFILE").filter(|v| !v.is_empty()))
+    else {
+        return Vec::new();
+    };
+    let root = PathBuf::from(home).join("Pictures").join("Lightroom");
+    if !root.is_dir() {
+        return Vec::new();
+    }
+    let mut found = Vec::new();
+    let mut stack = vec![(root, 0usize)];
+    while let Some((dir, depth)) = stack.pop() {
+        let Ok(entries) = fs::read_dir(dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("lrcat"))
+                && path.is_file()
+            {
+                found.push(path);
+            } else if depth < 2 && path.is_dir() {
+                stack.push((path, depth + 1));
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+/// Queue a `show_photo` request in `bridge/out` so the Lightroom Classic
+/// plug-in can focus the selected photo or folder.
+pub fn open_in_lightroom(d: &Desktop, path: &Path) -> Result<Value> {
+    if !path.exists() {
+        return Err(format!("Path does not exist: {}", path.display()));
+    }
+    let plain = crate::spelling::plain(&path.to_string_lossy());
+    let envelope = json!({
+        "format": FORMAT,
+        "version": 2,
+        "kind": "show_photo",
+        "direction": TO_LIGHTROOM,
+        "created_at": iso_from_epoch(now()),
+        "producer": {
+            "app": "conrod",
+            "version": env!("CARGO_PKG_VERSION"),
+        },
+        "photo": { "path": plain },
+    });
+    let dir = folder(d, "out");
+    let stem = format!("show-photo-{}", now() as i64);
+    let bytes = serde_json::to_vec_pretty(&envelope).map_err(err)?;
+    let written = write_package(&dir, &stem, &bytes)?;
+    Ok(json!({
+        "ok": true,
+        "path": plain,
+        "request": written.to_string_lossy(),
+    }))
+}
+
 /// Apply what Lightroom said. `catalog` (an `.lrcat`) is the alternative to
 /// the plugin's packages: the packages are the primary path, because they
 /// work while Lightroom holds the catalog open.
@@ -1872,7 +1971,10 @@ mod tests {
         let lib = Lib::new("lightroom-meta-cars");
         let keeper = lib.frame("a.CR3", Some(4));
         let other = lib.frame("b.CR3", Some(9));
-        lib.sql("UPDATE images SET picked=1,stars=5 WHERE id=?", params![keeper]);
+        lib.sql(
+            "UPDATE images SET picked=1,stars=5 WHERE id=?",
+            params![keeper],
+        );
         lib.sql("UPDATE images SET rejected=1 WHERE id=?", params![other]);
         let car = lib.detection(keeper, "vehicle", 0.95);
         lib.sql(
@@ -1893,8 +1995,7 @@ mod tests {
         )
         .unwrap();
         assert!(default_pkg.get("car_collections").is_none());
-        let kept_default: Photo =
-            serde_json::from_value(default_pkg["photos"][0].clone()).unwrap();
+        let kept_default: Photo = serde_json::from_value(default_pkg["photos"][0].clone()).unwrap();
         assert_eq!(kept_default.number.as_deref(), Some("88"));
         assert_eq!(kept_default.driver.as_deref(), Some("Broc Feeney"));
         assert_eq!(kept_default.team.as_deref(), Some("Triple Eight"));
@@ -1918,7 +2019,10 @@ mod tests {
                 .unwrap();
         assert_eq!(cars_pkg["car_collections"], true);
         let kept_cars: Photo = serde_json::from_value(cars_pkg["photos"][0].clone()).unwrap();
-        assert_eq!(kept_cars.car_collections, vec!["#88 Broc Feeney".to_string()]);
+        assert_eq!(
+            kept_cars.car_collections,
+            vec!["#88 Broc Feeney".to_string()]
+        );
         let dropped_cars: Photo = serde_json::from_value(cars_pkg["photos"][1].clone()).unwrap();
         assert!(dropped_cars.car_collections.is_empty());
     }

@@ -225,9 +225,7 @@ pub(crate) fn install_into_lightroom(
         );
     }
     if preset.format == "gcp" {
-        return Err(
-            "A Greycard preset cannot be added to Lightroom Classic.".to_string(),
-        );
+        return Err("A Greycard preset cannot be added to Lightroom Classic.".to_string());
     }
     if preset.format == "lrtemplate" {
         return Err(format!(
@@ -830,7 +828,7 @@ crs:PresetType=\"Normal\" crs:UUID=\"ABC-123\" crs:HasSettings=\"True\">\
                 lightroom_settings_dir: None,
                 lightroom_ready: None,
                 darktable_config: None,
-            greycard_store_dir: None,
+                greycard_store_dir: None,
             }
         };
         assert!(LightroomProgram.readiness(&ready_ctx).0);

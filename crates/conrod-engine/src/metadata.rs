@@ -304,7 +304,11 @@ impl Words {
         let mut car_collections = Vec::new();
         let mut seen_collections = HashSet::new();
         for s in &subjects {
-            let num = s.race_number.as_deref().map(str::trim).filter(|v| !v.is_empty());
+            let num = s
+                .race_number
+                .as_deref()
+                .map(str::trim)
+                .filter(|v| !v.is_empty());
             let driver = s.driver.as_deref().map(str::trim).filter(|v| !v.is_empty());
             let name = match (num, driver) {
                 (Some(n), Some(d)) => Some(format!("#{n} {d}")),

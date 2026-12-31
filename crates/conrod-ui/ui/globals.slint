@@ -26,6 +26,9 @@ export global Programs {
     in-out property <bool> greycard-cli: false;
     /// What of Greycard is here, as its card in the settings says it.
     in-out property <string> greycard-line: @tr("Checking…");
+    /// darktable's window is here: photos and folders can be opened in it.
+    in-out property <bool> darktable: false;
+    in-out property <bool> darktable-found: false;
     /// Greycard's own page.
     callback get-greycard();
 }

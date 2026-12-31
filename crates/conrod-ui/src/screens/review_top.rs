@@ -761,12 +761,12 @@ fn manage_items(state: &State) -> Vec<ReviewMenuRow> {
             false,
         ));
     }
-    if programs.lightroom.used() {
+    if programs.darktable.ui_found {
         rows.push(item(
-            "lightroom_import",
-            t("Import from Lightroom…", None, None),
+            "open_darktable",
+            t("Open in darktable", None, None),
             t(
-                "Read the flags, stars and colour labels you gave this shoot in Lightroom Classic",
+                "The album's folder, to work on its photos there",
                 None,
                 None,
             ),
@@ -775,6 +775,28 @@ fn manage_items(state: &State) -> Vec<ReviewMenuRow> {
             false,
         ));
     }
+    if programs.lightroom.used() {
+        rows.push(item(
+            "open_lightroom",
+            t("Open in Lightroom", None, None),
+            t("Send this album folder to Lightroom Classic", None, None),
+            "",
+            true,
+            false,
+        ));
+    }
+    rows.push(item(
+        "lightroom_import",
+        t("Bring in stars and flags…", None, None),
+        t(
+            "Read stars, flags and colour labels from Lightroom, Greycard or darktable",
+            None,
+            None,
+        ),
+        "",
+        true,
+        false,
+    ));
     rows.extend([
         divider(),
         header(t("While you review", None, None)),
@@ -1434,6 +1456,8 @@ impl ReviewCtl {
             "lightroom_import" => crate::open_sheet(app, "lightroom-import"),
             "apply_preset" => super::presets::open(app),
             "greycard" => programs::open_album(app, album),
+            "open_darktable" => programs::open_album_in(app, "darktable", album),
+            "open_lightroom" => programs::open_album_in(app, "lightroom", album),
             "group" => self.ask(
                 app,
                 id,
@@ -2711,6 +2735,26 @@ mod tests {
                 ui,
                 "Greycard's window opens only where it is: {rows:?}"
             );
+            assert!(!rows.iter().any(|(id, _)| id == "open_darktable"));
+            assert!(!rows.iter().any(|(id, _)| id == "open_lightroom"));
+            assert!(rows.iter().any(|(id, _)| id == "lightroom_import"));
         }
+        let all = serde_json::from_value::<conrod_view::programs::Programs>(json!({
+            "lightroom": { "found": true, "asked": false, "plugin": true },
+            "greycard": { "cli_found": true, "cli_version": "greycard 0.13.1", "ui_found": true },
+            "darktable": { "found": true, "ui_found": true, "cli_found": false },
+        }))
+        .unwrap();
+        programs::set(&app, all);
+        let rows = manage(&app);
+        assert!(
+            rows.iter().any(|(id, _)| id == "open_lightroom"),
+            "{rows:?}"
+        );
+        assert!(rows.iter().any(|(id, _)| id == "greycard"), "{rows:?}");
+        assert!(
+            rows.iter().any(|(id, _)| id == "open_darktable"),
+            "{rows:?}"
+        );
     }
 }

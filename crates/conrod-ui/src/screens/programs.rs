@@ -82,6 +82,8 @@ pub fn set(app: &App, found: Found) {
     state.set_greycard_found(found.greycard.found());
     state.set_greycard_cli(found.greycard.cli_found);
     state.set_greycard_line(found.greycard.line().into());
+    state.set_darktable(found.darktable.ui_found);
+    state.set_darktable_found(found.darktable.found);
     let new = KNOWN.with(|known| *known.borrow() != found);
     if new {
         KNOWN.with(|known| *known.borrow_mut() = found);
@@ -106,25 +108,57 @@ pub(super) fn settings_saved(app: &App, settings: &Value) {
     }
 }
 
-/// Open a photo or a folder in Greycard.
-pub fn open(app: &App, path: &str) {
+/// Open a photo or a folder in Lightroom Classic, Greycard, or darktable.
+pub fn open_in(app: &App, program: &str, path: &str) {
+    let label = match program {
+        "lightroom" => "Lightroom",
+        "darktable" => "darktable",
+        _ => "Greycard",
+    };
+    let is_lightroom = program == "lightroom";
     call(
         app,
-        "open_in_greycard",
-        json!({ "path": path }),
-        |app, reply| {
-            if let Err(error) = reply {
-                crate::toast(app, &engine_text_str(&error.to_string()), true);
+        "open_in_program",
+        json!({ "program": program, "path": path }),
+        move |app, reply| match reply {
+            Ok(_) if is_lightroom => {
+                crate::toast(
+                    app,
+                    &conrod_view::i18n::t(
+                        "Sent to Lightroom. Open Conrod in Lightroom to show it.",
+                        None,
+                        None,
+                    ),
+                    false,
+                );
+            }
+            Ok(_) => {}
+            Err(error) => {
+                crate::toast(
+                    app,
+                    &format!("{label}: {}", engine_text_str(&error.to_string())),
+                    true,
+                );
             }
         },
     );
 }
 
-/// Open an album's folder there.
-pub fn open_album(app: &App, album: i64) {
+/// Open a photo or a folder in Greycard.
+pub fn open(app: &App, path: &str) {
+    open_in(app, "greycard", path);
+}
+
+/// Open an album's folder in the chosen program.
+pub fn open_album_in(app: &App, program: &str, album: i64) {
     if let Some(job) = job_board::rows().into_iter().find(|job| job.id == album) {
-        open(app, &job.root);
+        open_in(app, program, &job.root);
     }
+}
+
+/// Open an album's folder in Greycard.
+pub fn open_album(app: &App, album: i64) {
+    open_album_in(app, "greycard", album);
 }
 
 #[cfg(test)]

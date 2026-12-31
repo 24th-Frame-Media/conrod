@@ -129,6 +129,8 @@ impl ExportCtl {
         let own = ctl.clone();
         state.on_view_picked(move |view| own.view_picked(&view));
         let own = ctl.clone();
+        state.on_lightroom_car_collections_toggled(move |on| own.toggle_car_collections(on));
+        let own = ctl.clone();
         state.on_looked(move || own.look());
         let own = ctl.clone();
         state.on_export_files(move || own.export());
@@ -272,16 +274,39 @@ impl ExportCtl {
             on("greycard_sync"),
             on("lightroom_bridge"),
         );
+        let state = app.global::<ExportState>();
+        state.set_lightroom_car_collections(on("lightroom_car_collections"));
+        state.set_readers(review_sheets::model(
+            readers
+                .into_iter()
+                .map(|(name, line)| ExportReader {
+                    name: name.into(),
+                    line: line.into(),
+                })
+                .collect(),
+        ));
+    }
+
+    fn toggle_car_collections(&self, on: bool) {
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
         app.global::<ExportState>()
-            .set_readers(review_sheets::model(
-                readers
-                    .into_iter()
-                    .map(|(name, line)| ExportReader {
-                        name: name.into(),
-                        line: line.into(),
-                    })
-                    .collect(),
-            ));
+            .set_lightroom_car_collections(on);
+        let exec = self.exec.borrow();
+        let Some(exec) = exec.as_ref() else {
+            return;
+        };
+        exec.call(
+            &app,
+            "save_settings",
+            json!({ "lightroom_car_collections": on }),
+            |app, reply| {
+                if let Ok(saved) = reply {
+                    settings::saved(app, &saved);
+                }
+            },
+        );
     }
 
     /// Write the list for the view that is up.

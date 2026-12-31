@@ -1637,9 +1637,12 @@ fn add_to_with(d: &Desktop, ctx: &ProgramContext, a: &PresetsAddToArgs) -> Resul
     let target = a.target.trim().to_ascii_lowercase();
     match target.as_str() {
         "lightroom" => lightroom::install_into_lightroom(ctx, &entry, a.replace),
-        "greycard" => {
-            greycard::install_into_greycard(ctx, &entry, ctx.greycard_store_dir.as_deref(), a.replace)
-        }
+        "greycard" => greycard::install_into_greycard(
+            ctx,
+            &entry,
+            ctx.greycard_store_dir.as_deref(),
+            a.replace,
+        ),
         "darktable" => {
             let fallback = d.root.join("exports").join("darktable-styles");
             darktable::save_style_copy(&entry, a.path.as_deref().map(Path::new), &fallback)
@@ -3436,7 +3439,10 @@ crs:PresetType=\"Look\" crs:UUID=\"LOOK-1\">\
         let kept_dt = keep_with(lib.d(), &ctx, &dt_row.id, false).unwrap();
         assert_eq!(kept_dt["kept"], true);
         let dt_saved_path = PathBuf::from(kept_dt["path"].as_str().unwrap());
-        assert_eq!(dt_saved_path.extension().and_then(|e| e.to_str()), Some("dtstyle"));
+        assert_eq!(
+            dt_saved_path.extension().and_then(|e| e.to_str()),
+            Some("dtstyle")
+        );
         // Remove darktable DB to prove the kept .dtstyle works independently.
         fs::remove_file(&dt_db).unwrap();
         let (parsed_dt, _) = read_preset(&dt_saved_path).unwrap();
@@ -3456,7 +3462,10 @@ crs:PresetType=\"Look\" crs:UUID=\"LOOK-1\">\
             true,
         );
         let (cat2, _, _) = build_catalogue(&ctx);
-        let other_lr = cat2.iter().find(|r| r.uuid.as_deref() == Some("DIFFERENT-999")).unwrap();
+        let other_lr = cat2
+            .iter()
+            .find(|r| r.uuid.as_deref() == Some("DIFFERENT-999"))
+            .unwrap();
         let lr_clash = add_to_with(
             lib.d(),
             &ctx,
@@ -3483,7 +3492,9 @@ crs:PresetType=\"Look\" crs:UUID=\"LOOK-1\">\
         )
         .unwrap();
         assert_eq!(lr_replaced["ok"], true);
-        assert!(fs::read_to_string(&lr_xmp).unwrap().contains("DIFFERENT-999"));
+        assert!(fs::read_to_string(&lr_xmp)
+            .unwrap()
+            .contains("DIFFERENT-999"));
 
         // 3. Add to Greycard: install, clash without replace, confirmed replace.
         let gc_add1 = add_to_with(

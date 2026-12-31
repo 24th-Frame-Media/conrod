@@ -72,6 +72,12 @@ export global PresetsState {
     /// Who is chosen, in words, and whether Remove is on offer for it.
     in-out property <string> chosen-line: "";
     in-out property <bool> can-remove: false;
+    /// Round-trip actions for the selected preset.
+    in-out property <bool> can-keep: false;
+    in-out property <bool> can-add-lightroom: false;
+    in-out property <bool> can-add-greycard: false;
+    in-out property <bool> can-save-darktable: false;
+    in-out property <string> roundtrip-line: "";
 
     in-out property <[ProgramChoice]> programs: [];
 
@@ -137,6 +143,10 @@ export global PresetsState {
     callback keep-mine();
     callback hide-import();
     callback remove-asked();
+    callback keep-asked();
+    callback add-to-lightroom();
+    callback add-to-greycard();
+    callback save-darktable-copy();
     callback refresh();
     callback apply-preset();
     callback open-in-greycard();
@@ -584,6 +594,42 @@ export component PresetsSheet inherits Rectangle {
                 enabled: !PresetsState.busy;
                 clicked => { PresetsState.remove-asked(); }
             }
+        }
+        if PresetsState.can-keep || PresetsState.can-add-lightroom || PresetsState.can-add-greycard || PresetsState.can-save-darktable: HorizontalLayout {
+            alignment: start;
+            spacing: Theme.space-2;
+            if PresetsState.can-keep: Button {
+                text: @tr("Keep in Conrod");
+                kind: ButtonKind.ghost;
+                enabled: !PresetsState.busy;
+                clicked => { PresetsState.keep-asked(); }
+            }
+            if PresetsState.can-add-lightroom: Button {
+                text: @tr("Add to Lightroom");
+                kind: ButtonKind.ghost;
+                enabled: !PresetsState.busy;
+                clicked => { PresetsState.add-to-lightroom(); }
+            }
+            if PresetsState.can-add-greycard: Button {
+                text: @tr("Add to Greycard");
+                kind: ButtonKind.ghost;
+                enabled: !PresetsState.busy;
+                clicked => { PresetsState.add-to-greycard(); }
+            }
+            if PresetsState.can-save-darktable: Button {
+                text: @tr("Save copy for darktable");
+                kind: ButtonKind.ghost;
+                enabled: !PresetsState.busy;
+                clicked => { PresetsState.save-darktable-copy(); }
+            }
+        }
+        if PresetsState.roundtrip-line != "": Text {
+            accessible-role: none;
+            text: PresetsState.roundtrip-line;
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            wrap: word-wrap;
+            height: self.preferred-height;
         }
 
         // ── Which program lays it over the photos ─────────────────────

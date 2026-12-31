@@ -947,7 +947,7 @@ pub enum Command {
     DescribeImage {
         path: String,
     },
-        /// Write the album's verdicts to `bridge\out` for the Conrod Bridge plugin.
+    /// Write the album's verdicts to `bridge\out` for the Conrod Bridge plugin.
     LightroomExport(LightroomExportArgs),
     /// Packages waiting in the bridge (`dir`: "in" by default, or "out").
     LightroomPending(LightroomPendingArgs),
@@ -977,6 +977,11 @@ pub enum Command {
     Programs {},
     /// Open a photo or a folder in Greycard.
     OpenInGreycard {
+        path: String,
+    },
+    /// Open a photo or a folder in Lightroom Classic, Greycard, or darktable.
+    OpenInProgram {
+        program: String,
         path: String,
     },
     /// Every preset on offer, the photo programs and their readiness, the

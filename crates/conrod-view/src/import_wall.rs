@@ -36,6 +36,9 @@ pub struct Place {
     pub name: String,
     /// The folder it is in.
     pub within: String,
+    /// Where it was found: `"nearby"`, `"lightroom"`, `"greycard"`, or `"darktable"`.
+    #[serde(default)]
+    pub source: String,
 }
 
 /// A line of the sheet's list of folders.
@@ -562,6 +565,7 @@ mod tests {
             path: format!("{within}/{name}"),
             name: name.to_string(),
             within: within.to_string(),
+            source: String::new(),
         };
         let places = [
             place("friday", "/mnt/hdd/Bathurst/01_RAW"),

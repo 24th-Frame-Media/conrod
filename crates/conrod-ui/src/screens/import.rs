@@ -1665,6 +1665,7 @@ mod tests {
             path: format!("/photos/2026/12/{name}"),
             name: name.into(),
             within: "/photos/2026/12".into(),
+            source: String::new(),
         };
         ctl.wall
             .set_places(vec![place("Bathurst 108"), place("Bathurst 109")]);

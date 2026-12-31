@@ -10,7 +10,7 @@
 // error line). The tree only lays those strings out; it decides nothing.
 
 import { Theme } from "../../theme.slint";
-import { Button, ButtonKind, Sheet, TextField } from "../../controls.slint";
+import { Button, ButtonKind, Segmented, Sheet, TextField } from "../../controls.slint";
 
 /// One package waiting in the bridge: its name and what it holds.
 export struct PendingPackageView {
@@ -21,6 +21,8 @@ export struct PendingPackageView {
 /// Everything the sheet draws and every action it raises.
 export global LightroomImportState {
     in-out property <string> lede: "";
+    /// Which program to bring stars and flags from: "lightroom", "greycard", or "darktable".
+    in-out property <string> source: "lightroom";
 
     /// "Sent from Lightroom": the section's name.
     in-out property <string> bridge-title: @tr("Sent from Lightroom");
@@ -67,6 +69,7 @@ export global LightroomImportState {
     callback opened();
     /// The sheet went down: a reply still in flight is dropped.
     callback dismissed();
+    callback source-picked(string);
     callback catalog-edited(string);
     /// Read the `.lrcat` the field names.
     callback read-catalog();
@@ -107,7 +110,7 @@ export component LightroomImportSheet inherits Rectangle {
         open <=> root.open;
         // React: `LightroomImport`'s Sheet with `maxWidth: 560`.
         sheet-width: 560px;
-        title: @tr("Import from Lightroom");
+        title: @tr("Bring in stars and flags");
         cancel-text: LightroomImportState.cancel-label;
         confirm-text: LightroomImportState.import-label;
         can-confirm: LightroomImportState.can-import;
@@ -125,8 +128,19 @@ export component LightroomImportSheet inherits Rectangle {
             height: self.preferred-height;
         }
 
+        // ── Program selector ──────────────────────────────────────────
+        Segmented {
+            label: @tr("From");
+            options: ["lightroom", "greycard", "darktable"];
+            labels: [@tr("Lightroom"), @tr("Greycard"), @tr("darktable")];
+            current: LightroomImportState.source;
+            picks: false;
+            enabled: !LightroomImportState.busy;
+            selected(src) => { LightroomImportState.source-picked(src); }
+        }
+
         // ── Sent from Lightroom ───────────────────────────────────────
-        FieldBlock {
+        if LightroomImportState.source == "lightroom": FieldBlock {
             label: LightroomImportState.bridge-title;
             if LightroomImportState.packages-loading: Text {
                 accessible-role: none;

@@ -1750,10 +1750,28 @@ impl Desktop {
             Command::Programs {} => Ok(json!({
                 "lightroom": crate::lightroom::presence(self),
                 "greycard": crate::greycard::status(),
+                "darktable": crate::presets::darktable::status(),
             })),
             Command::OpenInGreycard { path } => {
                 crate::greycard::open_in_ui(Path::new(&path))?;
                 Ok(json!({ "ok": true }))
+            }
+            Command::OpenInProgram { program, path } => {
+                let target = Path::new(&path);
+                match program.trim().to_ascii_lowercase().as_str() {
+                    "greycard" => {
+                        crate::greycard::open_in_ui(target)?;
+                        Ok(json!({ "ok": true, "program": "greycard" }))
+                    }
+                    "darktable" => {
+                        crate::presets::darktable::open_in_ui(target)?;
+                        Ok(json!({ "ok": true, "program": "darktable" }))
+                    }
+                    "lightroom" => crate::lightroom::open_in_lightroom(self, target),
+                    other => Err(format!(
+                        "Conrod cannot open photos in {other:?} (expected lightroom, greycard or darktable)."
+                    )),
+                }
             }
             Command::PresetsList(a) => crate::presets::list_command(self, a.job_id),
             Command::PresetsImport(a) => crate::presets::import_command(self, &a),

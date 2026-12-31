@@ -7,8 +7,9 @@
 
 import { Theme } from "../../theme.slint";
 import {
-    Button, ButtonKind, EmptyState, Loading, ScrollPane, Segmented, Sheet, TipArea,
+    Button, ButtonKind, Checkbox, EmptyState, Loading, ScrollPane, Segmented, Sheet, TipArea,
 } from "../../controls.slint";
+import { Programs } from "../../globals.slint";
 
 /// One photo of the list.
 export struct ExportRow {
@@ -60,10 +61,13 @@ export global ExportState {
     in-out property <string> error;
     in-out property <string> action: @tr("Export");
     in-out property <bool> can-export;
+    /// Optional per-car/competitor Lightroom collections toggle.
+    in-out property <bool> lightroom-car-collections: false;
 
     callback opened();
     callback dismissed();
     callback view-picked(string);
+    callback lightroom-car-collections-toggled(bool);
     /// Other rows came into view.
     callback looked();
     callback export-files();
@@ -319,6 +323,14 @@ export component ExportSheet inherits Rectangle {
                 color: Theme.text-muted;
                 font-size: Theme.font-xs;
                 wrap: word-wrap;
+            }
+        }
+        if Programs.lightroom: Checkbox {
+            label: @tr("Create a collection per car in Lightroom");
+            checked: ExportState.lightroom-car-collections;
+            follows: true;
+            toggled => {
+                ExportState.lightroom-car-collections-toggled(!ExportState.lightroom-car-collections);
             }
         }
     }

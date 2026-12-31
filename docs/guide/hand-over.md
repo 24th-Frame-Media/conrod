@@ -25,6 +25,13 @@ Where Greycard's window is on this computer, **Open in Greycard** appears in thr
 
 Greycard reads the same files, so stars, picks, labels and keywords are already there. One switch helps it keep up: in **Settings > External**, **Keep the Greycard library up to date** makes Greycard read an album's folders again as soon as Conrod has written to them. It is off unless you turn it on.
 
+## Working both ways with Lightroom Classic, Greycard and darktable
+
+- **Bring in stars and flags:** Choose **Bring in stars and flags…** in Review's **Shoot** menu to read marks from Lightroom Classic, Greycard or darktable. Conrod never replaces stars or flags you already set in Conrod unless you confirm when asked.
+- **Start from their folders:** The Import window lists folders found in your Lightroom catalog, Greycard library or darktable library (read-only) with a label showing which program listed them.
+- **Open in:** Review's **Shoot** menu offers **Open in Lightroom**, **Open in Greycard** and **Open in darktable** for the programs found on this computer.
+- **Presets round-trip:** In **Presets…**, use **Keep in Conrod** to save an external preset in Conrod's library (darktable styles are saved as `.dtstyle` files), **Add to Lightroom** or **Add to Greycard** (never replacing a same-name preset without asking), or **Save copy for darktable** (darktable has no safe external import, so Conrod saves a `.dtstyle` copy and explains how to import it in darktable's Styles module).
+
 ## Presets
 
 Presets are Conrod's own library, plus the presets Lightroom, Greycard and darktable keep on this computer. Open the window with **Presets…** in **Settings > External**, with **Apply a preset…** in Review's **Shoot** menu, or with **Apply a preset…** beside a photo. Searching, bringing presets in and taking imported ones out work with no album open. Applying needs an album open.

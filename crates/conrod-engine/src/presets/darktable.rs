@@ -63,6 +63,28 @@ pub(crate) fn system_config_dirs() -> Vec<PathBuf> {
     dirs
 }
 
+/// Availability of darktable and `darktable-cli` on this machine, without spawning them.
+pub fn status() -> serde_json::Value {
+    let ui_found = crate::greycard::find("darktable").is_some();
+    let cli_found = crate::greycard::find("darktable-cli").is_some();
+    let found = ui_found || cli_found || system_config_dirs().iter().any(|dir| dir.is_dir());
+    serde_json::json!({
+        "found": found,
+        "ui_found": ui_found,
+        "cli_found": cli_found,
+    })
+}
+
+/// Open a photo or a folder in darktable, cleanly detached.
+pub fn open_in_ui(path: &Path) -> Result<()> {
+    if !path.exists() {
+        return Err(format!("Path does not exist: {}", path.display()));
+    }
+    let program = crate::greycard::find("darktable")
+        .ok_or_else(|| "darktable is not on this computer".to_string())?;
+    crate::greycard::spawn_detached(&program, path, "darktable")
+}
+
 /// darktable's `library.db` in its system config folders, when present.
 pub(crate) fn find_library_db() -> Option<PathBuf> {
     system_config_dirs()
@@ -308,8 +330,7 @@ pub(crate) fn save_style_copy(
         .is_some_and(|ext| ext.eq_ignore_ascii_case("dtstyle"))
         && source.is_file()
     {
-        std::fs::read(&source)
-            .map_err(|e| format!("That preset file could not be read: {e}"))?
+        std::fs::read(&source).map_err(|e| format!("That preset file could not be read: {e}"))?
     } else {
         let style = resolve_style(preset)?;
         conrod_io::darktable::format_style(&style).into_bytes()

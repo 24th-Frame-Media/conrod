@@ -700,11 +700,20 @@ impl ImportWall {
                     name: words.into(),
                     ..ImportFolderRow::default()
                 },
-                ListLine::Place(at) => ImportFolderRow {
-                    name: (&places[*at].name).into(),
-                    current: chosen == Some(*at),
-                    ..ImportFolderRow::default()
-                },
+                ListLine::Place(at) => {
+                    let source = match places[*at].source.as_str() {
+                        "lightroom" => "Lightroom",
+                        "greycard" => "Greycard",
+                        "darktable" => "darktable",
+                        _ => "",
+                    };
+                    ImportFolderRow {
+                        name: (&places[*at].name).into(),
+                        source: source.into(),
+                        current: chosen == Some(*at),
+                        ..ImportFolderRow::default()
+                    }
+                }
                 ListLine::Folder(at) => {
                     let folder = &folders[*at];
                     ImportFolderRow {
@@ -716,6 +725,7 @@ impl ImportWall {
                         ticked: folder.tick == Tick::All,
                         partly: folder.tick == Tick::Some,
                         open: folder.open,
+                        source: "".into(),
                         current: folder.current,
                     }
                 }

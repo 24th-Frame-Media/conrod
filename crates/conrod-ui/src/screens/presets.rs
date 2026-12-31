@@ -386,6 +386,10 @@ impl PresetsCtl {
         on!(on_keep_mine, |ctl| ctl.keep_mine());
         on!(on_hide_import, |ctl| ctl.hide_import());
         on!(on_remove_asked, |ctl| ctl.remove_asked());
+        on!(on_keep_asked, |ctl| ctl.keep_asked());
+        on!(on_add_to_lightroom, |ctl| ctl.add_to("lightroom", false));
+        on!(on_add_to_greycard, |ctl| ctl.add_to("greycard", false));
+        on!(on_save_darktable_copy, |ctl| ctl.add_to("darktable", false));
         on!(on_refresh, |ctl| ctl.load());
         on!(on_apply_preset, |ctl| ctl.apply());
         on!(on_open_in_greycard, |ctl| ctl.open_in_greycard());
@@ -920,6 +924,26 @@ impl PresetsCtl {
             .into(),
         );
         state.set_can_remove(chosen.is_some_and(|preset| preset.removable) && !self.busy.get());
+        let idle = !self.busy.get();
+        let can_keep =
+            idle && chosen.is_some_and(|preset| preset.origin != "library" && preset.available);
+        let has_lr = chosen.is_some_and(|preset| {
+            preset.available
+                && preset.programs.iter().any(|p| p == LIGHTROOM)
+                && programs.iter().any(|p| p.id == LIGHTROOM && p.ready)
+        });
+        let has_gc = chosen.is_some_and(|preset| {
+            preset.available
+                && preset.programs.iter().any(|p| p == GREYCARD)
+                && programs.iter().any(|p| p.id == GREYCARD && p.ready)
+        });
+        let has_dt = chosen.is_some_and(|preset| {
+            preset.available && preset.programs.iter().any(|p| p == "darktable")
+        });
+        state.set_can_keep(can_keep);
+        state.set_can_add_lightroom(idle && has_lr);
+        state.set_can_add_greycard(idle && has_gc);
+        state.set_can_save_darktable(idle && has_dt);
     }
 
     fn render_programs(&self, state: &PresetsState, presets: &[Preset], programs: &[Program]) {
@@ -1729,6 +1753,148 @@ impl PresetsCtl {
         } else {
             programs::open_album(&app, call.job);
         }
+    }
+
+    fn keep_asked(&self) {
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        let id = self.selected.borrow().clone();
+        if id.is_empty() || self.busy.get() {
+            return;
+        }
+        let sent = self.send(
+            &app,
+            "presets_keep",
+            json!({ "id": id, "replace": false }),
+            |app, reply| {
+                let Some(ctl) = installed() else {
+                    return;
+                };
+                let state = app.global::<PresetsState>();
+                match reply {
+                    Ok(val) if val["clash"] == true => {
+                        let name = val["name"].as_str().unwrap_or("This preset").to_string();
+                        let rid = val["id"].as_str().unwrap_or("").to_string();
+                        crate::dialogs::confirm(
+                            app,
+                            &t("Replace preset in Conrod?", None, None),
+                            &format!("Conrod already has a preset called “{name}”. Replace it?"),
+                            &t("Replace", None, None),
+                            false,
+                            move |replace| {
+                                if replace {
+                                    if let Some(ctl) = installed() {
+                                        if let Some(app) = ctl.app.upgrade() {
+                                            ctl.send(
+                                                &app,
+                                                "presets_keep",
+                                                json!({ "id": rid, "replace": true }),
+                                                |app, reply| {
+                                                    if let Some(ctl) = installed() {
+                                                        if reply.is_ok() {
+                                                            app.global::<PresetsState>()
+                                                                .set_roundtrip_line(
+                                                                t(
+                                                                    "Saved in Conrod's library.",
+                                                                    None,
+                                                                    None,
+                                                                )
+                                                                .into(),
+                                                            );
+                                                            ctl.keep_choice.set(true);
+                                                            ctl.load();
+                                                        }
+                                                    }
+                                                },
+                                            );
+                                        }
+                                    }
+                                }
+                            },
+                        );
+                    }
+                    Ok(val) => {
+                        let msg = if val["alreadyKept"] == true {
+                            t("This preset is already in Conrod's library.", None, None)
+                        } else {
+                            t("Saved in Conrod's library.", None, None)
+                        };
+                        state.set_roundtrip_line(msg.into());
+                        ctl.keep_choice.set(true);
+                        ctl.load();
+                    }
+                    Err(error) => {
+                        state.set_roundtrip_line(engine_text_str(&error.to_string()).into());
+                    }
+                }
+            },
+        );
+        if !sent {
+            app.global::<PresetsState>()
+                .set_roundtrip_line(t("Engine is not ready yet.", None, None).into());
+        }
+    }
+
+    fn add_to(&self, target: &'static str, replace: bool) {
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        let id = self.selected.borrow().clone();
+        if id.is_empty() || self.busy.get() {
+            return;
+        }
+        let id_clone = id.clone();
+        self.send(
+            &app,
+            "presets_add_to",
+            json!({ "id": id, "target": target, "replace": replace }),
+            move |app, reply| {
+                let state = app.global::<PresetsState>();
+                match reply {
+                    Ok(val) if val["clash"] == true && !replace => {
+                        let name = val["name"].as_str().unwrap_or("This preset").to_string();
+                        let prog = match target {
+                            "lightroom" => "Lightroom",
+                            "greycard" => "Greycard",
+                            _ => "darktable",
+                        };
+                        let prompt =
+                            format!("{prog} already has a preset called “{name}”. Replace it?");
+                        let rid = id_clone.clone();
+                        crate::dialogs::confirm(
+                            app,
+                            &format!("Replace preset in {prog}?"),
+                            &prompt,
+                            &t("Replace", None, None),
+                            false,
+                            move |ok| {
+                                if ok {
+                                    if let Some(ctl) = installed() {
+                                        let _ = rid;
+                                        ctl.add_to(target, true);
+                                    }
+                                }
+                            },
+                        );
+                    }
+                    Ok(val) => {
+                        let path = val["path"].as_str().unwrap_or("");
+                        let instructions = val["instructions"].as_str().unwrap_or("");
+                        let line = match (path.is_empty(), instructions.is_empty()) {
+                            (false, false) => format!("{path}. {instructions}"),
+                            (false, true) => path.to_string(),
+                            (true, false) => instructions.to_string(),
+                            (true, true) => t("Done.", None, None),
+                        };
+                        state.set_roundtrip_line(line.into());
+                    }
+                    Err(error) => {
+                        state.set_roundtrip_line(engine_text_str(&error.to_string()).into());
+                    }
+                }
+            },
+        );
     }
 
     // ── Demo states (`--sheet presets --state ...`) ───────────────────
@@ -2866,10 +3032,74 @@ mod tests {
             if text.contains("Greycard") {
                 assert!(
                     text == "Open in Greycard"
+                        || text == "Add to Greycard"
                         || text == "For Lightroom Classic, Greycard and darktable.",
                     "{text:?}"
                 );
             }
         }
+    }
+
+    #[test]
+    fn roundtrip_actions_follow_selected_preset_origin_and_programs() {
+        let (app, ctl, _) = sheet();
+        let state = app.global::<PresetsState>();
+        let all_programs = vec![
+            Program {
+                id: "lightroom".into(),
+                name: "Lightroom Classic".into(),
+                ready: true,
+                note: String::new(),
+            },
+            Program {
+                id: "greycard".into(),
+                name: "Greycard".into(),
+                ready: true,
+                note: String::new(),
+            },
+            Program {
+                id: "darktable".into(),
+                name: "darktable".into(),
+                ready: true,
+                note: String::new(),
+            },
+        ];
+        let presets = vec![
+            Preset {
+                id: "xmp:lr".into(),
+                name: "Track".into(),
+                group: String::new(),
+                origin: "lightroom".into(),
+                detail: String::new(),
+                programs: vec!["lightroom".into(), "greycard".into()],
+                removable: false,
+                remembered: false,
+                available: true,
+            },
+            Preset {
+                id: "dtstyle:dt".into(),
+                name: "Autumn".into(),
+                group: String::new(),
+                origin: "darktable".into(),
+                detail: String::new(),
+                programs: vec!["darktable".into()],
+                removable: false,
+                remembered: false,
+                available: true,
+            },
+        ];
+        *ctl.selected.borrow_mut() = "xmp:lr".into();
+        ctl.render_chosen(&state, &presets, &all_programs);
+        assert!(state.get_can_keep());
+        assert!(state.get_can_add_lightroom());
+        assert!(state.get_can_add_greycard());
+        assert!(!state.get_can_save_darktable());
+
+        *ctl.selected.borrow_mut() = "dtstyle:dt".into();
+        ctl.render_chosen(&state, &presets, &all_programs);
+        assert!(state.get_can_keep());
+        assert!(!state.get_can_add_lightroom());
+        assert!(!state.get_can_add_greycard());
+        assert!(state.get_can_save_darktable());
     }
 }

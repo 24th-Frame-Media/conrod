@@ -192,13 +192,8 @@ pub(crate) fn follow(hub: &TaskHub, folders: Vec<PathBuf>) {
     });
 }
 
-/// Open a photo or a folder in `greycard-ui`: in the window that is open, if one
-/// is. Any flag would start another beside it.
-pub fn open_in_ui(path: &Path) -> Result<()> {
-    if !path.exists() {
-        return Err(format!("Path does not exist: {}", path.display()));
-    }
-    let program = find("greycard-ui").ok_or("Greycard is not on this computer")?;
+/// Spawn `program` with `path` detached and reap the child in a background thread.
+pub(crate) fn spawn_detached(program: &Path, path: &Path, name: &str) -> Result<()> {
     let mut command = Command::new(program);
     no_window(&mut command);
     let mut child = command
@@ -207,10 +202,20 @@ pub fn open_in_ui(path: &Path) -> Result<()> {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
-        .map_err(|e| format!("Could not start Greycard: {e}"))?;
+        .map_err(|e| format!("Could not start {name}: {e}"))?;
     // Unix keeps a finished child until somebody asks after it.
     std::thread::spawn(move || child.wait());
     Ok(())
+}
+
+/// Open a photo or a folder in `greycard-ui`: in the window that is open, if one
+/// is. Any flag would start another beside it.
+pub fn open_in_ui(path: &Path) -> Result<()> {
+    if !path.exists() {
+        return Err(format!("Path does not exist: {}", path.display()));
+    }
+    let program = find("greycard-ui").ok_or("Greycard is not on this computer")?;
+    spawn_detached(&program, path, "Greycard")
 }
 
 // ---- running the CLI -------------------------------------------------------
@@ -283,7 +288,10 @@ pub fn default_library_db() -> Option<PathBuf> {
     }
     #[cfg(target_os = "macos")]
     {
-        if let Some(p) = under("HOME", "Library/Application Support/greycard/library.sqlite") {
+        if let Some(p) = under(
+            "HOME",
+            "Library/Application Support/greycard/library.sqlite",
+        ) {
             candidates.push(p);
         }
     }
@@ -327,7 +335,10 @@ pub fn marks_in_library(db_path: &Path) -> Result<Vec<LibraryMark>> {
                 rusqlite::types::ValueRef::Blob(bytes) => {
                     String::from_utf8_lossy(bytes).into_owned()
                 }
-                _ => Path::new(&folder).join(&name).to_string_lossy().into_owned(),
+                _ => Path::new(&folder)
+                    .join(&name)
+                    .to_string_lossy()
+                    .into_owned(),
             };
             let rating: i64 = row.get::<_, Option<i64>>(3)?.unwrap_or(0);
             let flag: String = row.get::<_, Option<String>>(4)?.unwrap_or_default();
@@ -349,6 +360,32 @@ pub fn marks_in_library(db_path: &Path) -> Result<Vec<LibraryMark>> {
                 label,
             })
         })
+        .map_err(|e| format!("Conrod could not read the Greycard library ({e})"))?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row.map_err(|e| format!("Conrod could not read the Greycard library ({e})"))?);
+    }
+    Ok(out)
+}
+
+/// Distinct folders currently indexed in a Greycard `library.sqlite`, read-only.
+pub fn library_folders(db_path: &Path) -> Result<Vec<String>> {
+    if !db_path.is_file() {
+        return Err(format!(
+            "There is no Greycard library at {}.",
+            db_path.display()
+        ));
+    }
+    let conn = crate::lightroom::open_catalog(db_path)?;
+    let mut stmt = conn
+        .prepare(
+            "SELECT DISTINCT folder_text FROM files \
+              WHERE missing_since IS NULL AND folder_text IS NOT NULL AND folder_text != '' \
+              ORDER BY folder_text",
+        )
+        .map_err(|e| format!("Conrod could not read the Greycard library ({e})"))?;
+    let rows = stmt
+        .query_map([], |row| row.get::<_, String>(0))
         .map_err(|e| format!("Conrod could not read the Greycard library ({e})"))?;
     let mut out = Vec::new();
     for row in rows {

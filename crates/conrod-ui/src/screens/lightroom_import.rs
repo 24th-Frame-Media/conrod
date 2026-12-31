@@ -106,6 +106,10 @@ impl LightroomImportCtl {
             }
             {
                 let ctl = ctl.clone();
+                state.on_source_picked(move |src| ctl.source_picked(&src));
+            }
+            {
+                let ctl = ctl.clone();
                 state.on_catalog_edited(move |text| ctl.catalog_edited(&text));
             }
             {
@@ -255,7 +259,85 @@ impl LightroomImportCtl {
         }
     }
 
-    /// Import the waiting packages, or read the catalog the field names.
+    fn source_picked(&self, source: &str) {
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        let state = app.global::<LightroomImportState>();
+        state.set_source(source.into());
+        let (label, placeholder, read_label, hint) = match source {
+            "greycard" => (
+                t("Optional Greycard library (library.sqlite)", None, None),
+                t("library.sqlite", None, None),
+                t("Read library", None, None),
+                t("Optional. Leave empty to use Greycard's default library on this computer.", None, None),
+            ),
+            "darktable" => (
+                t("Optional darktable library (library.db)", None, None),
+                t("library.db", None, None),
+                t("Read library", None, None),
+                t("Optional. Leave empty to read darktable sidecars and its default library.", None, None),
+            ),
+            _ => (
+                t("Read my Lightroom catalog (.lrcat)", None, None),
+                t("Lightroom Catalog.lrcat", None, None),
+                t("Read catalog", None, None),
+                t("Optional. Close Lightroom Classic first, because it locks the catalog while it is open. Most people never need this: sending from Lightroom is the usual way.", None, None),
+            ),
+        };
+        state.set_catalog_label(label.into());
+        state.set_catalog_placeholder(placeholder.into());
+        state.set_read_label(read_label.into());
+        state.set_catalog_hint(hint.into());
+        self.sync_footer(&state);
+    }
+
+    fn apply_overwrite(&self, job: i64, source: String) {
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        let exec = self.exec.borrow();
+        let Some(exec) = exec.as_ref() else {
+            return;
+        };
+        self.busy.set(true);
+        let generation = self.generation.get();
+        let state = app.global::<LightroomImportState>();
+        state.set_busy(true);
+        exec.call(
+            &app,
+            "apply_catalog_marks",
+            json!({ "jobId": job, "overwrite": true }),
+            move |app, reply| {
+                let Some(ctl) = installed() else {
+                    return;
+                };
+                if ctl.generation.get() != generation {
+                    return;
+                }
+                ctl.busy.set(false);
+                let state = app.global::<LightroomImportState>();
+                state.set_busy(false);
+                match reply {
+                    Ok(val) => {
+                        let applied = val["applied"].as_i64().unwrap_or(0);
+                        let word = if applied == 1 { "photo" } else { "photos" };
+                        state.set_result_line(
+                            format!("Updated marks on {applied} {word} from {source}.").into(),
+                        );
+                        state.set_has_result(true);
+                    }
+                    Err(error) => {
+                        state.set_error_line(lightroom_error(&format!("{error}")).into());
+                    }
+                }
+                ctl.sync_footer(&state);
+            },
+        );
+    }
+
+    /// Import waiting marks from Lightroom, Greycard, or darktable safely.
+    /// Existing Conrod marks are never overwritten without asking first.
     fn run(&self, with_catalog: bool) {
         if self.busy.get() {
             return;
@@ -268,35 +350,36 @@ impl LightroomImportCtl {
         let Some(exec) = exec.as_ref() else {
             return;
         };
-        let catalog = app
-            .global::<LightroomImportState>()
-            .get_catalog_text()
-            .to_string();
+        let state = app.global::<LightroomImportState>();
+        let source = state.get_source().to_string();
+        let catalog = state.get_catalog_text().to_string();
         if with_catalog && catalog.trim().is_empty() {
             return;
         }
         self.busy.set(true);
         let generation = self.generation.get();
-        {
-            let state = app.global::<LightroomImportState>();
-            state.set_busy(true);
-            state.set_error_line("".into());
-            state.set_last_command(
-                if with_catalog {
-                    "read-catalog".to_string()
-                } else {
-                    format!("import:{}", self.packages.borrow().len())
-                }
-                .into(),
-            );
-            self.sync_footer(&state);
+        state.set_busy(true);
+        state.set_error_line("".into());
+        state.set_last_command(
+            if with_catalog {
+                "read-catalog".to_string()
+            } else if source == "lightroom" {
+                format!("import:{}", self.packages.borrow().len())
+            } else {
+                format!("import:{source}")
+            }
+            .into(),
+        );
+        self.sync_footer(&state);
+        let mut args = json!({
+            "jobId": job,
+            "source": source,
+            "overwrite": false,
+        });
+        if with_catalog {
+            args["path"] = json!(catalog.trim());
         }
-        let args = if with_catalog {
-            json!({ "jobId": job, "catalog": catalog.trim() })
-        } else {
-            json!({ "jobId": job })
-        };
-        exec.call(&app, "lightroom_import", args, move |app, reply| {
+        exec.call(&app, "import_marks", args, move |app, reply| {
             let Some(ctl) = installed() else {
                 return;
             };
@@ -307,20 +390,53 @@ impl LightroomImportCtl {
             let state = app.global::<LightroomImportState>();
             state.set_busy(false);
             match reply {
-                Ok(value) => match serde_json::from_value::<LightroomImport>(value) {
-                    Ok(result) => {
-                        state.set_result_line(lightroom_import_line(Some(&result)).into());
-                        state.set_result_percent(
-                            lightroom_import_percent(Some(&result))
-                                .unwrap_or_default()
-                                .into(),
+                Ok(value) => {
+                    let conflicts = value["conflicts"].as_i64().unwrap_or(0);
+                    match serde_json::from_value::<LightroomImport>(value.clone()) {
+                        Ok(result) => {
+                            let applied = value["applied"].as_i64().unwrap_or(0);
+                            let line = if conflicts > 0 {
+                                format!(
+                                    "{} · {applied} applied, {conflicts} kept",
+                                    lightroom_import_line(Some(&result))
+                                )
+                            } else {
+                                lightroom_import_line(Some(&result))
+                            };
+                            state.set_result_line(line.into());
+                            state.set_result_percent(
+                                lightroom_import_percent(Some(&result))
+                                    .unwrap_or_default()
+                                    .into(),
+                            );
+                            state.set_has_result(true);
+                        }
+                        Err(error) => {
+                            state.set_error_line(lightroom_error(&format!("{error}")).into());
+                        }
+                    }
+                    if conflicts > 0 {
+                        let word = if conflicts == 1 { "photo" } else { "photos" };
+                        let prompt = format!(
+                            "{conflicts} {word} already have marks in Conrod. Replace them?"
                         );
-                        state.set_has_result(true);
+                        let src_copy = source.clone();
+                        crate::dialogs::confirm(
+                            app,
+                            &t("Replace existing marks?", None, None),
+                            &prompt,
+                            &t("Replace", None, None),
+                            false,
+                            move |replace| {
+                                if replace {
+                                    if let Some(ctl) = installed() {
+                                        ctl.apply_overwrite(job, src_copy);
+                                    }
+                                }
+                            },
+                        );
                     }
-                    Err(error) => {
-                        state.set_error_line(lightroom_error(&format!("{error}")).into());
-                    }
-                },
+                }
                 Err(error) => {
                     state.set_error_line(lightroom_error(&format!("{error}")).into());
                 }
@@ -332,6 +448,7 @@ impl LightroomImportCtl {
     /// The footer's words: Cancel or Done, and the primary's own label.
     fn sync_footer(&self, state: &LightroomImportState) {
         let waiting = self.packages.borrow().len();
+        let source = state.get_source().to_string();
         let busy = self.busy.get();
         state.set_cancel_label(
             if state.get_has_result() {
@@ -342,7 +459,7 @@ impl LightroomImportCtl {
             .into(),
         );
         state.set_import_label(t("Import", None, None).into());
-        state.set_can_import(!busy && waiting > 0);
+        state.set_can_import(!busy && (source != "lightroom" || waiting > 0));
         state.set_catalog_ready(!busy && !state.get_catalog_text().trim().is_empty());
     }
 }
@@ -584,5 +701,23 @@ mod tests {
         ctl.dismiss();
         assert!(!state.get_packages_loading());
         assert_eq!(ctl.generation.get(), 1);
+    }
+
+    #[test]
+    fn switching_source_enables_greycard_and_darktable_without_packages() {
+        let ctl = sheet();
+        let app = ctl.app.upgrade().unwrap();
+        let state = app.global::<LightroomImportState>();
+        ctl.source_picked("greycard");
+        assert_eq!(state.get_source(), "greycard");
+        assert!(state.get_can_import());
+        assert!(state.get_catalog_label().contains("library.sqlite"));
+        ctl.source_picked("darktable");
+        assert_eq!(state.get_source(), "darktable");
+        assert!(state.get_can_import());
+        assert!(state.get_catalog_label().contains("library.db"));
+        ctl.source_picked("lightroom");
+        assert_eq!(state.get_source(), "lightroom");
+        assert!(!state.get_can_import());
     }
 }

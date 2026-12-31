@@ -45,6 +45,8 @@ export struct ImportFolderRow {
     partly: bool,
     /// It has photos an import could take. Without any it has no tick.
     open: bool,
+    /// Where a discovered place came from ("Lightroom", "Greycard", "darktable").
+    source: string,
     current: bool,
 }
 
@@ -336,6 +338,13 @@ component FolderLine inherits Rectangle {
             font-size: Theme.font-sm;
             vertical-alignment: center;
             overflow: elide;
+        }
+        if root.data.source != "": Text {
+            accessible-role: none;
+            text: root.data.source;
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            vertical-alignment: center;
         }
         if root.data.photos != "": Text {
             accessible-role: none;

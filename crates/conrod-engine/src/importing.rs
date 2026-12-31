@@ -114,9 +114,37 @@ pub fn folder_photos(d: &Desktop, a: &FolderArgs) -> Result<Value> {
     Ok(reply)
 }
 
-/// Folders with photos in them that stand beside an album's and are none
-/// themselves, the newest album's first.
+/// External catalog/library paths inspected read-only by [`import_places_from`].
+#[derive(Debug, Default)]
+pub struct PlaceSources {
+    pub lightroom_catalogs: Vec<PathBuf>,
+    pub greycard_db: Option<PathBuf>,
+    pub darktable_db: Option<PathBuf>,
+}
+
+impl PlaceSources {
+    #[cfg(not(test))]
+    pub fn system() -> PlaceSources {
+        PlaceSources {
+            lightroom_catalogs: crate::lightroom::default_catalogs(),
+            greycard_db: crate::greycard::default_library_db(),
+            darktable_db: crate::presets::darktable::find_library_db(),
+        }
+    }
+
+    #[cfg(test)]
+    pub fn system() -> PlaceSources {
+        PlaceSources::default()
+    }
+}
+
+/// Folders with photos in them that stand beside an album's or come from a
+/// Lightroom Classic catalog, Greycard library, or darktable library (all read-only).
 pub fn import_places(d: &Desktop) -> Result<Value> {
+    import_places_from(d, &PlaceSources::system())
+}
+
+pub fn import_places_from(d: &Desktop, sources: &PlaceSources) -> Result<Value> {
     let albums: Vec<PathBuf> = {
         let db = lock(&d.reader);
         let mut roots = db
@@ -129,26 +157,71 @@ pub fn import_places(d: &Desktop) -> Result<Value> {
             .filter_map(|root| root.ok().map(PathBuf::from))
             .collect()
     };
+    let mut seen: HashSet<PathBuf> = HashSet::new();
+    let mut places: Vec<Value> = Vec::new();
+    let mut push_place = |dir: PathBuf, source: &str| {
+        if !dir.is_dir() {
+            return;
+        }
+        let canon = dunce::canonicalize(&dir).unwrap_or_else(|_| dir.clone());
+        if albums.iter().any(|album| {
+            let ac = dunce::canonicalize(album).unwrap_or_else(|_| album.clone());
+            ac == canon || (source == "nearby" && ac.starts_with(&canon))
+        }) {
+            return;
+        }
+        if !seen.insert(canon) {
+            return;
+        }
+        let within = dir
+            .parent()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        places.push(json!({
+            "path": dir.to_string_lossy(),
+            "name": named(&dir),
+            "within": within,
+            "source": source,
+        }));
+    };
+
     let mut beside: Vec<&Path> = Vec::new();
     for parent in albums.iter().filter_map(|root| root.parent()) {
         if !beside.contains(&parent) {
             beside.push(parent);
         }
     }
-    let places: Vec<Value> = beside
-        .into_iter()
-        .flat_map(|parent| {
-            let within = parent.to_string_lossy().into_owned();
-            folders_of(parent)
-                .into_iter()
-                .filter(|dir| !albums.iter().any(|album| album.starts_with(dir)))
-                .take(BESIDE)
-                .filter(|dir| holds_photos(dir, DEEP))
-                .map(move |dir| {
-                    json!({ "path": dir.to_string_lossy(), "name": named(&dir), "within": within })
-                })
-        })
-        .collect();
+    for parent in beside {
+        for dir in folders_of(parent)
+            .into_iter()
+            .filter(|dir| !albums.iter().any(|album| album.starts_with(dir)))
+            .take(BESIDE)
+            .filter(|dir| holds_photos(dir, DEEP))
+        {
+            push_place(dir, "nearby");
+        }
+    }
+    for catalog in &sources.lightroom_catalogs {
+        if let Ok(dirs) = crate::lightroom::catalog_folders(catalog) {
+            for dir in dirs.into_iter().take(BESIDE) {
+                push_place(dir, "lightroom");
+            }
+        }
+    }
+    if let Some(db) = sources.greycard_db.as_deref() {
+        if let Ok(dirs) = crate::greycard::library_folders(db) {
+            for dir in dirs.into_iter().take(BESIDE) {
+                push_place(PathBuf::from(dir), "greycard");
+            }
+        }
+    }
+    if let Some(db) = sources.darktable_db.as_deref() {
+        if let Ok(dirs) = conrod_io::darktable::film_roll_folders(db) {
+            for dir in dirs.into_iter().take(BESIDE) {
+                push_place(PathBuf::from(dir), "darktable");
+            }
+        }
+    }
     Ok(json!({ "places": places }))
 }
 
@@ -313,5 +386,92 @@ mod tests {
         );
         let places = lib.run("import_places", json!({})).unwrap();
         assert_eq!(places, json!({ "places": [] }));
+    }
+
+    #[test]
+    fn import_places_discovers_and_deduplicates_external_catalog_folders() {
+        let lib = Lib::new("import-places-external");
+        let shared = lib.root.join("shared-shoot");
+        let lr_only = lib.root.join("lr-only");
+        let gc_only = lib.root.join("gc-only");
+        let dt_only = lib.root.join("dt-only");
+        for dir in [&shared, &lr_only, &gc_only, &dt_only] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        // Scratch Lightroom catalog.
+        let lrcat = lib.root.join("scratch.lrcat");
+        let conn = rusqlite::Connection::open(&lrcat).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE AgLibraryRootFolder (id INTEGER PRIMARY KEY, absolutePath TEXT);
+             CREATE TABLE AgLibraryFolder (id INTEGER PRIMARY KEY, rootFolder INTEGER, pathFromRoot TEXT);",
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO AgLibraryRootFolder VALUES (1, ?1)",
+            [lib.root.to_string_lossy().as_ref()],
+        )
+        .unwrap();
+        conn.execute("INSERT INTO AgLibraryFolder VALUES (1, 1, 'lr-only/')", [])
+            .unwrap();
+        conn.execute(
+            "INSERT INTO AgLibraryFolder VALUES (2, 1, 'shared-shoot/')",
+            [],
+        )
+        .unwrap();
+        drop(conn);
+
+        // Scratch Greycard library.
+        let gc_db = lib.root.join("greycard.sqlite");
+        let conn = rusqlite::Connection::open(&gc_db).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE files (id INTEGER PRIMARY KEY, path BLOB, folder_text TEXT, name TEXT, missing_since INTEGER);",
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO files VALUES (1, X'00', ?1, 'a.jpg', NULL)",
+            [gc_only.to_string_lossy().as_ref()],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO files VALUES (2, X'01', ?1, 'b.jpg', NULL)",
+            [shared.to_string_lossy().as_ref()],
+        )
+        .unwrap();
+        drop(conn);
+
+        // Scratch darktable library.
+        let dt_db = lib.root.join("dt-library.db");
+        let conn = rusqlite::Connection::open(&dt_db).unwrap();
+        conn.execute_batch("CREATE TABLE film_rolls (id INTEGER PRIMARY KEY, folder TEXT);")
+            .unwrap();
+        conn.execute(
+            "INSERT INTO film_rolls VALUES (1, ?1)",
+            [dt_only.to_string_lossy().as_ref()],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO film_rolls VALUES (2, ?1)",
+            [shared.to_string_lossy().as_ref()],
+        )
+        .unwrap();
+        drop(conn);
+
+        let sources = PlaceSources {
+            lightroom_catalogs: vec![lrcat],
+            greycard_db: Some(gc_db),
+            darktable_db: Some(dt_db),
+        };
+        let out = import_places_from(lib.d(), &sources).unwrap();
+        let places = out["places"].as_array().unwrap();
+        let pairs: Vec<(&str, &str)> = places
+            .iter()
+            .map(|p| (p["name"].as_str().unwrap(), p["source"].as_str().unwrap()))
+            .collect();
+        assert!(pairs.contains(&("lr-only", "lightroom")), "{pairs:?}");
+        assert!(pairs.contains(&("shared-shoot", "lightroom")), "{pairs:?}");
+        assert!(pairs.contains(&("gc-only", "greycard")), "{pairs:?}");
+        assert!(pairs.contains(&("dt-only", "darktable")), "{pairs:?}");
+        let shared_count = pairs.iter().filter(|(n, _)| *n == "shared-shoot").count();
+        assert_eq!(shared_count, 1, "canonical path deduplicated: {pairs:?}");
     }
 }

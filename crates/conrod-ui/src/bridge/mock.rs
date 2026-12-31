@@ -2479,6 +2479,25 @@ impl EngineApi for Mock {
                     "percent": (matched as f64 / compared.max(1) as f64 * 100.0).round() as i64,
                 })
             }
+            "import_marks" => {
+                let source = a["source"].as_str().unwrap_or("lightroom");
+                let compared = inner.db.frames.len();
+                let matched = (compared as f64 * 0.66).round() as i64;
+                json!({
+                    "source": source,
+                    "imported": matched,
+                    "applied": matched,
+                    "conflicts": 0,
+                    "skipped": 0,
+                    "matched": matched,
+                    "unmatched": compared as i64 - matched,
+                    "missing": 9,
+                    "percent": (matched as f64 / compared.max(1) as f64 * 100.0).round() as i64,
+                    "failed": 0,
+                    "left": 0,
+                })
+            }
+            "apply_catalog_marks" => json!({ "applied": 1, "conflicts": 0, "skipped": 0 }),
             // No requests wait in the mock's invented bridge; a demo run of
             // "Cull in Conrod" finds the sheet as it stands.
             "lightroom_requests" => json!({ "requests": [], "ready": [] }),
@@ -2494,8 +2513,20 @@ impl EngineApi for Mock {
                 "greycard": {
                     "cli_found": true, "cli_version": "greycard 0.13.1", "ui_found": true,
                 },
+                "darktable": {
+                    "found": false, "ui_found": false, "cli_found": false,
+                },
             }),
             "open_in_greycard" => json!({ "ok": true }),
+            "open_in_program" => json!({ "ok": true, "program": a["program"] }),
+            "presets_keep" => json!({ "id": a["id"], "kept": true, "alreadyKept": false }),
+            "presets_add_to" => json!({
+                "ok": true,
+                "clash": false,
+                "target": a["target"],
+                "path": "/mock/exported/preset",
+                "instructions": "Done.",
+            }),
             "presets_list" => {
                 let job = a.get("jobId").and_then(Value::as_i64);
                 let mut presets = mock_catalogue(&inner.db.library_presets);
@@ -2751,9 +2782,11 @@ impl EngineApi for Mock {
             }
             "import_places" => json!({ "places": [
                 { "path": "/home/photographer/Pictures/2026/12/Friday practice",
-                  "name": "Friday practice", "within": "/home/photographer/Pictures/2026/12" },
+                  "name": "Friday practice", "within": "/home/photographer/Pictures/2026/12",
+                  "source": "nearby" },
                 { "path": "/home/photographer/Pictures/2026/12/Sydney Dragway",
-                  "name": "Sydney Dragway", "within": "/home/photographer/Pictures/2026/12" },
+                  "name": "Sydney Dragway", "within": "/home/photographer/Pictures/2026/12",
+                  "source": "nearby" },
             ] }),
             "import_entries" => json!({ "count": 12 }),
             // The Import sheet's entry list goes through the same real dialog;

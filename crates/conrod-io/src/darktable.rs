@@ -1926,6 +1926,23 @@ pub struct LibraryMark {
     pub label: Option<String>,
 }
 
+/// Distinct film-roll folders listed in darktable's `library.db`, read-only.
+pub fn film_roll_folders(library_db: &Path) -> Result<Vec<String>, String> {
+    let conn = open_read_only(library_db)
+        .map_err(|e| format!("The darktable library cannot be read: {e}"))?;
+    let mut stmt = conn
+        .prepare("SELECT DISTINCT folder FROM film_rolls WHERE folder IS NOT NULL AND folder != '' ORDER BY folder")
+        .map_err(|e| format!("The darktable library cannot be read: {e}"))?;
+    let rows = stmt
+        .query_map([], |row| row.get::<_, String>(0))
+        .map_err(|e| format!("The darktable library cannot be read: {e}"))?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row.map_err(|e| format!("The darktable library cannot be read: {e}"))?);
+    }
+    Ok(out)
+}
+
 /// Read ratings, rejected flags, and first colour label from darktable's
 /// `library.db`, opened read-only.
 pub fn marks_in_library(library_db: &Path) -> Result<Vec<LibraryMark>, String> {
