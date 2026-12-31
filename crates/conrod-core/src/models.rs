@@ -55,6 +55,11 @@ pub const NUMBER_READER: &str = "number_rec_v5.onnx";
 /// NIMA technical quality (idealo/image-quality-assessment, MobileNet, Apache-2.0).
 /// Opt-in, not part of a fresh install's default set.
 pub const QUALITY: &str = "nima-mobilenet-technical.onnx";
+/// Experimental Dealership Shot Tagger ONNX (`kapsikkum/conrod-dealer`
+/// `v0.1.0-exp`) and its paired config JSON saved under a non-colliding name.
+/// Opt-in, never part of a fresh install or "install everything".
+pub const DEALER_TAGGER_MODEL: &str = "dealer_tagger_pespatial_v0.1.onnx";
+pub const DEALER_TAGGER_CONFIG: &str = "dealer_tagger_pespatial_v0.1.config.json";
 /// DINOv2-small image tower for the learned taste score (Apache-2.0). The
 /// fp32 export the experiment measured, not the quantised similarity model.
 pub const TASTE_TOWER: &str = "dinov2-small-tower.onnx";
@@ -376,6 +381,12 @@ pub fn vehicle_race_pair() -> Option<(PathBuf, PathBuf)> {
 /// [`VEHICLE_UNIFIED_TOWER`]).
 pub fn vehicle_unified_pair() -> Option<(PathBuf, PathBuf)> {
     vehicle_unified_pair_with(find)
+}
+
+/// The experimental dealership shot tagger pair `(model.onnx, config.json)`
+/// when both files are on disk.
+pub fn dealer_tagger_pair() -> Option<(PathBuf, PathBuf)> {
+    vehicle_pair_with(&[DEALER_TAGGER_MODEL, DEALER_TAGGER_CONFIG], find)
 }
 
 fn vehicle_unified_pair_with(

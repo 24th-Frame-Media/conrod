@@ -8,6 +8,7 @@ pub mod analysis;
 pub mod bursts;
 pub mod capabilities;
 pub mod culling;
+pub mod dealer;
 pub mod decision;
 pub mod entrylist;
 pub mod fastpath;

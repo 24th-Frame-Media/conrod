@@ -1273,6 +1273,9 @@ fn settings_match_snapshot() {
             m.remove(key); // Rust-only: the moment services and their policy
         }
         m.remove("use_quality_score"); // Rust-only
+        m.remove("use_dealer_tagger"); // Rust-only: opt-in experimental dealership tagger
+        m.remove("dealer_drive_side"); // Rust-only: RHD/LHD mapping for dealer angles
+        m.remove("dealer_tagger_tta"); // Rust-only: GPU/CPU TTA policy for dealer tagger
         m.remove("use_vehicle_classifier"); // Rust-only: the local DINOv2 head reads make/model
         m.remove("use_decider"); // Rust-only: opt-in decision model
         m.remove("decider_quant"); // Rust-only

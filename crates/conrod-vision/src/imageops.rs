@@ -237,6 +237,7 @@ fn clip8(ss: i64) -> u8 {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Filter {
     Bilinear,
+    Bicubic,
     Lanczos,
 }
 
@@ -244,6 +245,7 @@ impl Filter {
     fn support(self) -> f64 {
         match self {
             Filter::Bilinear => 1.0,
+            Filter::Bicubic => 2.0,
             Filter::Lanczos => 3.0,
         }
     }
@@ -258,6 +260,18 @@ impl Filter {
         };
         match self {
             Filter::Bilinear => (1.0 - x.abs()).max(0.0),
+            Filter::Bicubic => {
+                // Pillow's BICUBIC (Catmull-Rom, a = -0.5).
+                let a = -0.5;
+                let x = x.abs();
+                if x < 1.0 {
+                    ((a + 2.0) * x - (a + 3.0)) * x * x + 1.0
+                } else if x < 2.0 {
+                    (((x - 5.0) * x + 8.0) * x - 4.0) * a
+                } else {
+                    0.0
+                }
+            }
             Filter::Lanczos if (-3.0..3.0).contains(&x) => sinc(x) * sinc(x / 3.0),
             Filter::Lanczos => 0.0,
         }
@@ -695,6 +709,21 @@ impl Rgb {
             }
         }
         Rgb::new(nw, nh, out)
+    }
+
+    /// Mirror the image left-to-right (used for horizontal-flip TTA).
+    pub fn flip_horizontal(&self) -> Rgb {
+        let (w, h) = (self.width, self.height);
+        let mut out = vec![0u8; self.data.len()];
+        for y in 0..h {
+            let row_off = y * w * 3;
+            for x in 0..w {
+                let s = row_off + (w - 1 - x) * 3;
+                let d = row_off + x * 3;
+                out[d..d + 3].copy_from_slice(&self.data[s..s + 3]);
+            }
+        }
+        Rgb::new(w, h, out)
     }
 
     /// The region, clamped to the image; empty (zero width or height) when it

@@ -73,6 +73,33 @@ pub const DEFAULT_ROUNDEL_THRESHOLD: f64 = 0.68;
 /// operating point. Only a read at or above it may skip the vision model.
 pub const DEFAULT_ENTRY_FAST_PATH_CONFIDENCE: f64 = 0.84;
 
+/// Driver side used to map physical vehicle left/right (`L`/`R`) for the
+/// experimental dealership shot tagger.
+pub const DEALER_DRIVE_RHD: &str = "rhd";
+pub const DEALER_DRIVE_LHD: &str = "lhd";
+
+/// Normalise `dealer_drive_side`: `"lhd"` if explicitly requested, else `"rhd"`.
+pub fn dealer_drive_side_word(word: &str) -> &'static str {
+    match word.trim().to_ascii_lowercase().as_str() {
+        DEALER_DRIVE_LHD => DEALER_DRIVE_LHD,
+        _ => DEALER_DRIVE_RHD,
+    }
+}
+
+/// Horizontal-flip TTA policy for the experimental dealership shot tagger.
+pub const DEALER_TTA_AUTO: &str = "auto";
+pub const DEALER_TTA_ON: &str = "on";
+pub const DEALER_TTA_OFF: &str = "off";
+
+/// Normalise `dealer_tagger_tta`: `"on"`, `"off"`, or `"auto"` (GPU TTA, CPU fast).
+pub fn dealer_tagger_tta_word(word: &str) -> &'static str {
+    match word.trim().to_ascii_lowercase().as_str() {
+        DEALER_TTA_ON => DEALER_TTA_ON,
+        DEALER_TTA_OFF => DEALER_TTA_OFF,
+        _ => DEALER_TTA_AUTO,
+    }
+}
+
 /// The one normaliser for `number_reader`, shared by the settings loader and
 /// every reader of the choice: surrounding space and case are ignored. An
 /// unknown word reads as [`NUMBER_READER_PPOCR`] (never silently switches to
@@ -814,6 +841,14 @@ pub struct Settings {
     /// a burst tiebreak after sharpness. Opt-in: off until the model is
     /// installed and a photographer turns it on.
     pub use_quality_score: bool,
+    /// Experimental local Dealership Shot Tagger ONNX (`kapsikkum/conrod-dealer`).
+    /// Opt-in assist-prefill for `auto-dealer` albums only.
+    pub use_dealer_tagger: bool,
+    /// Driver side (`"rhd"` or `"lhd"`) for mapping physical left/right angles.
+    pub dealer_drive_side: String,
+    /// Flip-check TTA policy (`"auto"`, `"on"`, or `"off"`). `"auto"` enables
+    /// batch-2 TTA on GPU and fast batch-1 inference on CPU.
+    pub dealer_tagger_tta: String,
     /// Run the Conrod Decider decision model (in-process, on the GPU) where a scan asks it
     /// questions. Opt-in: the model is a multi-GB download. Off means every scan
     /// behaves as without it.
@@ -1028,6 +1063,9 @@ impl Default for Settings {
             user_profile: Map::new(),
             user_defaults: Map::new(),
             use_quality_score: false,
+            use_dealer_tagger: false,
+            dealer_drive_side: DEALER_DRIVE_RHD.into(),
+            dealer_tagger_tta: DEALER_TTA_AUTO.into(),
             use_decider: false,
             decider_quant: "auto".into(),
             blur_strictness: "moderate".into(),
@@ -1302,6 +1340,8 @@ impl Settings {
         // One spelling of the number-reader word too: an unknown word is the
         // legacy reader, never a silent switch to Roundel.
         settings.number_reader = settings.number_reader().to_string();
+        settings.dealer_drive_side = settings.dealer_drive_side().to_string();
+        settings.dealer_tagger_tta = settings.dealer_tagger_tta().to_string();
         settings.roundel_threshold =
             threshold_or_default(settings.roundel_threshold, DEFAULT_ROUNDEL_THRESHOLD);
         settings.entry_fast_path_confidence = threshold_or_default(
@@ -1386,6 +1426,16 @@ impl Settings {
     /// settings value may not be normalised yet.
     pub fn number_reader(&self) -> &'static str {
         number_reader_word(&self.number_reader)
+    }
+
+    /// Driver side for dealership angle tags, normalised (`"rhd"` or `"lhd"`).
+    pub fn dealer_drive_side(&self) -> &'static str {
+        dealer_drive_side_word(&self.dealer_drive_side)
+    }
+
+    /// TTA policy for the dealership shot tagger, normalised (`"auto"`, `"on"`, or `"off"`).
+    pub fn dealer_tagger_tta(&self) -> &'static str {
+        dealer_tagger_tta_word(&self.dealer_tagger_tta)
     }
 
     /// The Roundel abstain threshold in force: the stored value clamped to
@@ -1525,6 +1575,8 @@ impl Settings {
             .vlm_services
             .retain(|service| is_vision_provider(&service.provider));
         settings.number_reader = settings.number_reader().to_string();
+        settings.dealer_drive_side = settings.dealer_drive_side().to_string();
+        settings.dealer_tagger_tta = settings.dealer_tagger_tta().to_string();
         settings.roundel_threshold = settings.effective_roundel_threshold();
         settings.entry_fast_path_confidence = settings.effective_entry_fast_path_confidence();
         settings.auto_pick_min_stars = settings.auto_pick_min_stars.clamp(0, 5);

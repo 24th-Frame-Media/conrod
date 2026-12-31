@@ -312,6 +312,32 @@
       "sources": [
         "https://github.com/ggml-org/llama.cpp/releases/download/b12359/llama-b12359-bin-ubuntu-vulkan-x64.tar.gz"
       ]
+    },
+    {
+      "name": "dealer_tagger_pespatial_v0.1.onnx",
+      "dest": "models",
+      "extract": false,
+      "optional": true,
+      "licence": "Apache-2.0 (upstream facebook/PE-Spatial-B16-512; note upstream setup.py carries a stale licence field, see model card)",
+      "note": "Experimental opt-in Dealership Shot Tagger ONNX (v0.1.0-exp, commit 25079d990d34b8114da4f47146d0d8a9f4363416). Excluded from fresh installs and Install what is missing.",
+      "sha256": "63603495b48829d05e1744f40b479d8491d49e34ce2573c6ee350c592e1b082d",
+      "size": 358983733,
+      "sources": [
+        "https://huggingface.co/kapsikkum/conrod-dealer/resolve/v0.1.0-exp/dealer_tagger_pespatial_v0.1.onnx"
+      ]
+    },
+    {
+      "name": "dealer_tagger_pespatial_v0.1.config.json",
+      "dest": "models",
+      "extract": false,
+      "optional": true,
+      "licence": "Apache-2.0 (conrod-dealer v0.1.0-exp metadata and calibration config)",
+      "note": "Paired config.json for dealer_tagger_pespatial_v0.1.onnx (v0.1.0-exp, commit 25079d990d34b8114da4f47146d0d8a9f4363416), saved under a non-colliding filename.",
+      "sha256": "84409c9ac9d9fde5ae81c8a906c0ae4f630d539cb4da299d5d2dc38d473e1361",
+      "size": 11079,
+      "sources": [
+        "https://huggingface.co/kapsikkum/conrod-dealer/resolve/v0.1.0-exp/config.json"
+      ]
     }
   ]
 }
