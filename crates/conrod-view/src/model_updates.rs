@@ -11,7 +11,7 @@ use regex::Regex;
 
 use crate::ai_card::plain_size;
 use crate::i18n::{t, tn};
-use crate::types::{InstallInfo, ModelUpdate, ModelUpdated, ModelUpdates, Status};
+use crate::types::{InstallInfo, ModelUpdate, ModelUpdated, ModelUpdates};
 
 fn tag_pattern() -> &'static Regex {
     static PATTERN: OnceLock<Regex> = OnceLock::new();
@@ -49,14 +49,6 @@ pub fn quant_bits(quant: Option<&str>) -> Option<i64> {
     quant_pattern()
         .captures(quant.unwrap_or(""))
         .and_then(|captures| captures[1].parse().ok())
-}
-
-/// "8-bit", "4-bit": how a photographer can tell two builds apart.
-pub fn quant_words(quant: Option<&str>) -> String {
-    match quant_bits(quant) {
-        Some(bits) => t("{bits}-bit", Some(&[("bits", bits.to_string())]), None),
-        None => quant.unwrap_or("").to_string(),
-    }
 }
 
 /// The row's headline, with the download size.
@@ -196,11 +188,6 @@ fn no_error(install: &InstallInfo) -> bool {
     install.error.as_deref().is_none_or(str::is_empty)
 }
 
-/// Is any update downloading right now (per the engine's install tracker)?
-pub fn update_installing(install: Option<&InstallInfo>) -> bool {
-    install.is_some_and(|install| no_error(install) && install.id.starts_with("update:"))
-}
-
 /// One row's state and progress.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UpdateRowState {
@@ -266,22 +253,6 @@ pub fn updated_line(updated: Option<&ModelUpdated>) -> Option<String> {
             None,
         )),
     }
-}
-
-/// Updates worth a dot: changed or newer models, not another build of the same
-/// one.
-pub fn waiting_count(updates: &[ModelUpdate]) -> i64 {
-    updates
-        .iter()
-        .filter(|update| update.kind != "new_variant")
-        .count() as i64
-}
-
-/// Whether the Settings entry shows its small blue dot.
-pub fn settings_dot(status: Option<&Status>) -> bool {
-    status
-        .and_then(|status| status.model_updates)
-        .is_some_and(|count| count > 0)
 }
 
 /// One row the updates card draws.
@@ -457,7 +428,6 @@ mod tests {
         assert_eq!(quant_bits(Some("q4_k_m")), Some(4));
         assert_eq!(quant_bits(Some("f16")), Some(16));
         assert_eq!(quant_bits(Some("weird")), None);
-        assert_eq!(quant_words(Some("q8_0")), "8-bit");
     }
 
     #[test]
@@ -585,34 +555,6 @@ mod tests {
         let state = update_row_state(&newer(), Some(&failed));
         assert_eq!(state.state, "failed");
         assert_eq!(state.error.as_deref(), Some("Not enough disk space"));
-        assert!(update_installing(Some(&InstallInfo {
-            id: "update:decider".into(),
-            done: 0,
-            total: 1,
-            error: None
-        })));
-        assert!(!update_installing(Some(&InstallInfo {
-            id: "decider".into(),
-            done: 0,
-            total: 1,
-            error: None
-        })));
-    }
-
-    #[test]
-    fn only_newer_and_changed_models_wait_for_a_dot_a_variant_is_just_offered() {
-        assert_eq!(waiting_count(&[newer(), changed(), smaller()]), 2);
-        assert_eq!(waiting_count(&[smaller()]), 0);
-        assert_eq!(waiting_count(&[]), 0);
-        assert!(settings_dot(Some(&Status {
-            model_updates: Some(1),
-            ..Status::default()
-        })));
-        assert!(!settings_dot(Some(&Status {
-            model_updates: Some(0),
-            ..Status::default()
-        })));
-        assert!(!settings_dot(None));
     }
 
     #[test]

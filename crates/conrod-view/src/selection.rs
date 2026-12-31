@@ -64,21 +64,6 @@ pub fn click(
     }
 }
 
-/// A right-click on `file`, as a file manager has it: on a frame in
-/// the set the menu is about the whole set, which stays as it is; on
-/// one outside it the frame is opened first and becomes the set, so
-/// the menu is about what the pointer is on and not about frames
-/// chosen somewhere else. The modifiers do not count: a right-click
-/// is not a way to grow the set.
-pub fn right_click(set: &[usize], current: Option<usize>, file: usize) -> Click {
-    let set = frames(set, current);
-    if set.binary_search(&file).is_ok() {
-        Click::Set(set)
-    } else {
-        Click::Open(file)
-    }
-}
-
 /// `file` in or out of the set, the current frame always in.
 pub fn toggle(set: &[usize], current: usize, file: usize) -> Vec<usize> {
     let mut out = frames(set, Some(current));
@@ -184,12 +169,6 @@ pub fn range_ids(ids: &[i64], anchor: Option<i64>, target: i64) -> Vec<i64> {
     ids[lo..=hi].to_vec()
 }
 
-/// Shift+click: add the range to what is already picked, never drop
-/// anything.
-pub fn add_range(selected: &[i64], ids: &[i64], anchor: Option<i64>, target: i64) -> Vec<i64> {
-    union_ids(selected, &range_ids(ids, anchor, target))
-}
-
 /// Select every frame in the current filter.
 pub fn select_all(ids: &[i64]) -> Vec<i64> {
     sorted(ids)
@@ -234,14 +213,6 @@ fn sorted(ids: &[i64]) -> Vec<i64> {
     out
 }
 
-/// Two id sets as one.
-fn union_ids(a: &[i64], b: &[i64]) -> Vec<i64> {
-    let mut out: Vec<i64> = a.iter().chain(b).copied().collect();
-    out.sort_unstable();
-    out.dedup();
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -273,20 +244,6 @@ mod tests {
             click(&[2, 7], &shown, Some(2), 0, true, true),
             Click::Set(vec![0, 1, 2, 7])
         );
-    }
-
-    #[test]
-    fn a_right_click_in_the_set_keeps_it_and_one_outside_opens_the_frame() {
-        // On the current frame, or another frame of the set: the set
-        // as it is, the current frame in it.
-        assert_eq!(right_click(&[2, 5], Some(2), 2), Click::Set(vec![2, 5]));
-        assert_eq!(right_click(&[2, 5], Some(2), 5), Click::Set(vec![2, 5]));
-        // A set that forgot its current frame still counts it.
-        assert_eq!(right_click(&[5], Some(2), 2), Click::Set(vec![2, 5]));
-        // Outside it: that frame, opened and alone.
-        assert_eq!(right_click(&[2, 5], Some(2), 3), Click::Open(3));
-        // Nothing open: the frame clicked.
-        assert_eq!(right_click(&[], None, 4), Click::Open(4));
     }
 
     #[test]
@@ -360,14 +317,6 @@ mod tests {
             range_ids(&ids, Some(11), 99).is_empty(),
             "outside the filter"
         );
-    }
-
-    #[test]
-    fn shift_click_adds_the_range_without_dropping_earlier_picks() {
-        let picked = vec![10, 14];
-        let next = add_range(&picked, &[10, 11, 12, 13, 14], Some(11), 13);
-        assert_eq!(next, vec![10, 11, 12, 13, 14]);
-        assert_eq!(picked, vec![10, 14]);
     }
 
     #[test]

@@ -33,23 +33,6 @@ pub fn sort_options() -> Vec<(&'static str, String)> {
     ]
 }
 
-/// The count nouns, marked for the catalog tool: they reach `t()` through
-/// `plural` as variables, so the extractor cannot see them at the call sites.
-pub fn count_nouns() -> [(&'static str, &'static str); 10] {
-    [
-        ("album", "album"),
-        ("albums", "albums"),
-        ("copy", "copy"),
-        ("copies", "copies"),
-        ("frame", "frame"),
-        ("frames", "frames"),
-        ("photo", "photo"),
-        ("photos", "photos"),
-        ("setting", "setting"),
-        ("settings", "settings"),
-    ]
-}
-
 /// "{count} {noun}", with the noun picked by English one/many.
 pub fn plural(n: i64, one: &str) -> String {
     plural_named(n, one, &format!("{one}s"))
@@ -117,23 +100,9 @@ pub fn cell_index(width: i64) -> usize {
     best
 }
 
-/// One + or - press: the next width up or down, held at the ends.
-/// `frontend/src/lib/layout.mjs::stepCell`.
-pub fn cell_step(width: i64, delta: i64) -> i64 {
-    let last = CELL_STEPS.len() as i64 - 1;
-    let at = (cell_index(width) as i64 + delta.signum()).clamp(0, last);
-    CELL_STEPS[at as usize]
-}
-
 /// The shortest track: the slider's cell, but never under a readable card.
 pub fn grid_min(cell: i64) -> i64 {
     GRID_MIN.max(cell)
-}
-
-/// The grid template the album wall uses: as many columns as fit, every one
-/// the same width.
-pub fn grid_template(cell: i64) -> String {
-    format!("repeat(auto-fill, minmax(min(100%, max({GRID_MIN}px, {cell}px)), 1fr))")
 }
 
 /// How many whole columns fit a content width, for measuring the card size.
@@ -737,29 +706,6 @@ pub fn error_banner(label: &str, kind: &str) -> String {
 }
 
 /// The setup state behind the strip's right-hand line.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Setup {
-    pub needed: bool,
-    pub ready: i64,
-    pub total: i64,
-}
-
-/// Right-hand setup wording; `None` when every model is ready.
-pub fn setup_line(setup: Option<Setup>) -> Option<String> {
-    let setup = setup?;
-    if !setup.needed {
-        return None;
-    }
-    Some(t(
-        "Setup needed: {ready} of {total} downloads ready",
-        Some(&[
-            ("ready", setup.ready.to_string()),
-            ("total", setup.total.to_string()),
-        ]),
-        None,
-    ))
-}
-
 /// The running album's live numbers.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ScanLine {
@@ -1416,25 +1362,7 @@ mod tests {
     }
 
     #[test]
-    fn setup_and_error_banners_use_plain_language() {
-        assert_eq!(
-            setup_line(Some(Setup {
-                needed: true,
-                ready: 1,
-                total: 2
-            }))
-            .as_deref(),
-            Some("Setup needed: 1 of 2 downloads ready")
-        );
-        assert_eq!(
-            setup_line(Some(Setup {
-                needed: false,
-                ready: 2,
-                total: 2
-            })),
-            None
-        );
-        assert_eq!(setup_line(None), None);
+    fn error_banners_use_plain_language() {
         assert!(error_banner("Wakefield twilight", "folder_unreachable")
             .contains("Nothing already measured is lost"));
         assert!(error_banner("X", "disk_full").contains("Clear them in Settings → Advanced"));
@@ -1450,10 +1378,6 @@ mod tests {
         assert_eq!(grid_min(240), 240);
         assert_eq!(grid_min(340), 340);
         assert_eq!(grid_min(420), 420);
-        assert_eq!(
-            grid_template(340),
-            "repeat(auto-fill, minmax(min(100%, max(200px, 340px)), 1fr))"
-        );
         assert_eq!(grid_columns(1086.0, 340, 16.0), 3);
         assert_eq!(grid_columns(1640.0, 340, 16.0), 4);
         assert_eq!(grid_columns(2280.0, 340, 16.0), 6);
@@ -1600,10 +1524,6 @@ mod tests {
         assert_eq!(cell_index(341), 3);
         assert_eq!(cell_index(201), 0);
         assert_eq!(cell_index(410), 4);
-        assert_eq!(cell_step(340, 1), 420);
-        assert_eq!(cell_step(340, -1), 280);
-        assert_eq!(cell_step(420, 1), 420);
-        assert_eq!(cell_step(200, -1), 200);
     }
 
     #[test]

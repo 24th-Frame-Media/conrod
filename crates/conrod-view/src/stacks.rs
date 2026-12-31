@@ -500,19 +500,6 @@ pub fn step_row(frames: &[Frame], id: Option<i64>, delta: i64, cols: i64) -> Opt
     }
 }
 
-/// The order the keeper-first review walks a stack: its lead, then the rest as shot.
-pub fn review_order(stack: &Stack) -> Vec<Frame> {
-    let mut out = vec![stack.lead.clone()];
-    out.extend(
-        stack
-            .frames
-            .iter()
-            .filter(|frame| frame.id != stack.lead.id)
-            .cloned(),
-    );
-    out
-}
-
 /// N and auto-advance: the next frame (after `id`, in `seq`) that `undecided`
 /// accepts.
 pub fn next_undecided(
@@ -552,23 +539,6 @@ pub fn next_undecided(
             return Some(frame.id);
         }
         k += 1;
-    }
-    None
-}
-
-/// When a filter hides the selection: the nearest frame (forward first) of the
-/// previous list that is still visible.
-pub fn nearest_visible(prev_ids: &[i64], visible: &HashSet<i64>, id: i64) -> Option<i64> {
-    let i = prev_ids.iter().position(|prev| *prev == id)?;
-    for prev in &prev_ids[i + 1..] {
-        if visible.contains(prev) {
-            return Some(*prev);
-        }
-    }
-    for prev in prev_ids[..i].iter().rev() {
-        if visible.contains(prev) {
-            return Some(*prev);
-        }
     }
     None
 }
@@ -1246,7 +1216,6 @@ mod tests {
         let stack = &build_stacks(&no_keeper, &no_facts(), &HashSet::new(), &no_keeper, false)[0];
         assert_eq!(ids(&stack.frames), vec![1, 2, 3]);
         assert_eq!(stack.lead.id, 3);
-        assert_eq!(ids(&review_order(stack)), vec![3, 1, 2]);
 
         let handled = vec![
             Frame {
@@ -1391,16 +1360,6 @@ mod tests {
             None
         );
         assert_eq!(next_undecided(&list, 99, undecided, 1, true), Some(1));
-    }
-
-    #[test]
-    fn when_a_filter_hides_the_selection_the_nearest_visible_neighbour_is_chosen_forward_first() {
-        let prev = [1, 2, 3, 4, 5];
-        let set = |ids: &[i64]| ids.iter().copied().collect::<HashSet<_>>();
-        assert_eq!(nearest_visible(&prev, &set(&[1, 4, 5]), 2), Some(4));
-        assert_eq!(nearest_visible(&prev, &set(&[1, 2]), 4), Some(2));
-        assert_eq!(nearest_visible(&prev, &set(&[]), 3), None);
-        assert_eq!(nearest_visible(&prev, &set(&[1]), 99), None);
     }
 
     #[test]

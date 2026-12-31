@@ -162,11 +162,6 @@ pub fn get_locale() -> String {
     STATE.with(|state| state.borrow().locale.clone())
 }
 
-/// What the user chose: a locale code, or `auto` to follow the system language.
-pub fn get_locale_choice() -> String {
-    STATE.with(|state| state.borrow().choice.clone())
-}
-
 /// Switch language. `code` is a locale code or `auto`. A language with no
 /// catalogue loaded is refused and English is used, so the picker can never
 /// promise words the app does not have. Catalogues are already in memory (or
@@ -362,18 +357,6 @@ pub fn list_format(items: &[String]) -> String {
     }
 }
 
-/// Locale-aware short duration: "45 s", "2 min", "1.5 h".
-pub fn fmt_duration(seconds: f64) -> String {
-    let s = seconds.max(0.0);
-    if s < 90.0 {
-        return format!("{} s", fmt_number(s.ceil()));
-    }
-    if s < 5400.0 {
-        return format!("{} min", fmt_number((s / 60.0).ceil()));
-    }
-    format!("{} h", fmt_number((s / 3600.0 * 10.0).round() / 10.0))
-}
-
 /// UTC calendar parts of an epoch-seconds value, or `None` when it is not a
 /// usable instant. EXIF time is a wall clock, so every reader stays in UTC.
 pub(crate) fn utc_parts(seconds: f64) -> Option<(i64, u32, u32, u32, u32, u32)> {
@@ -424,62 +407,6 @@ pub fn placeholders(text: &str) -> BTreeSet<String> {
         rest = &after[close + 1..];
     }
     found
-}
-
-/// Every placeholder a catalogue value carries, across plural categories.
-pub fn value_placeholders(value: &CatalogValue) -> BTreeSet<String> {
-    match value {
-        CatalogValue::Single(text) => placeholders(text),
-        CatalogValue::Plural(forms) => forms.values().flat_map(|text| placeholders(text)).collect(),
-    }
-}
-
-/// What `check_catalog` found: placeholder drift, missing and extra keys.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct CatalogCheck {
-    pub placeholder_mismatch: Vec<String>,
-    pub missing: Vec<String>,
-    pub extra: Vec<String>,
-    pub translated: usize,
-    pub empty: bool,
-}
-
-/// Compare a translation catalogue with its English source.
-pub fn check_catalog(source: &Catalog, target: &Catalog) -> CatalogCheck {
-    if target.is_empty() {
-        return CatalogCheck {
-            empty: true,
-            ..CatalogCheck::default()
-        };
-    }
-    let mut mismatch = Vec::new();
-    for (key, source_value) in source {
-        if let Some(target_value) = target.get(key) {
-            if value_placeholders(source_value) != value_placeholders(target_value) {
-                mismatch.push(key.clone());
-            }
-        }
-    }
-    let mut missing: Vec<String> = source
-        .keys()
-        .filter(|key| !target.contains_key(*key))
-        .cloned()
-        .collect();
-    let mut extra: Vec<String> = target
-        .keys()
-        .filter(|key| !source.contains_key(*key))
-        .cloned()
-        .collect();
-    missing.sort();
-    extra.sort();
-    mismatch.sort();
-    CatalogCheck {
-        placeholder_mismatch: mismatch,
-        missing,
-        extra,
-        translated: target.len(),
-        empty: target.is_empty(),
-    }
 }
 
 /// Test seam: replace a catalogue without touching the network.
@@ -692,58 +619,24 @@ mod tests {
         __reset_for_tests();
         assert_eq!(spoken(), vec![LOCALES[0]]);
         assert_eq!(set_locale("de"), "en");
-        assert_eq!(get_locale_choice(), "en");
         assert_eq!(get_locale(), "en");
         set_locale("en");
-        assert_eq!(get_locale_choice(), "en");
         assert_eq!(get_locale(), "en");
         __reset_for_tests();
     }
 
     #[test]
-    fn numbers_and_durations_follow_the_locale_and_english_grouping_stays_the_same() {
+    fn numbers_follow_the_locale_and_english_grouping_stays_the_same() {
         assert_eq!(fmt_number(2356.0), "2,356");
-        assert_eq!(fmt_duration(45.0), "45 s");
-        assert_eq!(fmt_duration(120.0), "2 min");
-        assert_eq!(fmt_duration(7200.0), "2 h");
     }
 
     #[test]
-    fn placeholders_read_from_strings_and_from_every_plural_category() {
+    fn placeholders_read_from_strings() {
         assert_eq!(
             placeholders("{done} of {total}")
                 .into_iter()
                 .collect::<Vec<_>>(),
             ["done", "total"]
         );
-        assert_eq!(
-            value_placeholders(&plural("{n} photo", "{n} photos"))
-                .into_iter()
-                .collect::<Vec<_>>(),
-            ["n"]
-        );
-    }
-
-    #[test]
-    fn check_catalog_reports_a_missing_placeholder_and_extra_keys() {
-        let source = catalog(&[(
-            "Reading {done} of {total}",
-            single("Reading {done} of {total}"),
-        )]);
-        let target = catalog(&[
-            ("Reading {done} of {total}", single("Lesen {done}")),
-            ("Other", single("x")),
-        ]);
-        let result = check_catalog(&source, &target);
-        assert_eq!(result.placeholder_mismatch.len(), 1);
-        assert_eq!(result.extra, ["Other"]);
-    }
-
-    #[test]
-    fn empty_catalogs_are_reported_as_not_translated_not_as_broken() {
-        let source = catalog(&[("One", single("One"))]);
-        let result = check_catalog(&source, &Catalog::new());
-        assert!(result.empty);
-        assert!(result.missing.is_empty());
     }
 }

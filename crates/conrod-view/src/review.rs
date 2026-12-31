@@ -1153,16 +1153,6 @@ pub fn frame_label(frame: &Frame, keeper: bool, pick_label: Option<&str>) -> Opt
     crate::side_filters::rating_label(frame, keeper, pick_label).map(str::to_string)
 }
 
-/// The colour a frame carries under a custom [`crate::side_filters::LabelPalette`].
-pub fn frame_label_with_palette(
-    frame: &Frame,
-    keeper: bool,
-    palette: crate::side_filters::LabelPalette<'_>,
-) -> Option<String> {
-    crate::side_filters::rating_label_with_palette(frame, keeper, false, palette)
-        .map(str::to_string)
-}
-
 fn palette_for_pick(pick_label: Option<&str>) -> crate::side_filters::LabelPalette<'static> {
     crate::side_filters::LabelPalette {
         pick: crate::side_filters::normalize_label(pick_label).or(Some("blue")),
@@ -1593,22 +1583,6 @@ pub fn detection_label(detection: &Detection) -> String {
         Some(number) => format!("{cls} {number}"),
         None => cls,
     }
-}
-
-/// The plate box a vehicle detection's `attributes` carries (full-frame
-/// pixels), or `None` when none was found.
-pub fn plate_box_of(detection: &Detection, frame: &Frame) -> Option<[f64; 4]> {
-    let attrs =
-        serde_json::from_str::<Value>(detection.attributes.as_deref().unwrap_or("{}")).ok()?;
-    let box_ = attrs.get("plate_bbox")?.as_array()?;
-    if box_.len() != 4 {
-        return None;
-    }
-    let mut values = [0.0; 4];
-    for (at, value) in values.iter_mut().enumerate() {
-        *value = box_[at].as_f64()?;
-    }
-    to_fraction(values, frame.width, frame.height)
 }
 
 /// The car a burst is of, as far as it can be told from the others: its race
