@@ -199,6 +199,14 @@ pub(crate) fn stands(d: &Desktop, photo: &Photo) -> Result<bool> {
 
 // --- what its file is to say --------------------------------------------------
 
+/// What was read of a photo's subjects, structured for Lightroom's Metadata panel.
+pub(crate) struct SubjectFields {
+    pub number: Option<String>,
+    pub driver: Option<String>,
+    pub team: Option<String>,
+    pub car_collections: Vec<String>,
+}
+
 /// The parts of the settings that turn a photo's subjects into words.
 pub(crate) struct Words {
     entries: Option<Arc<conrod_core::entrylist::EntryList>>,
@@ -275,6 +283,47 @@ impl Words {
     /// "Pick" of a keeper. The same words go to Lightroom.
     pub(crate) fn subject_keywords(&self, photo: &Photo) -> Vec<String> {
         keywords::for_frame(&self.read(photo), &self.options, self.numbers.as_ref())
+    }
+
+    /// Structured competitor details (`number`, `driver`, `team`) and optional
+    /// per-car collection labels for Lightroom's custom Metadata fields.
+    pub(crate) fn subject_fields(&self, photo: &Photo) -> SubjectFields {
+        let subjects = self.read(photo);
+        let join_unique = |pick: fn(&VehicleAnalysis) -> Option<&str>| -> Option<String> {
+            let mut seen = HashSet::new();
+            let mut out = Vec::new();
+            for s in &subjects {
+                if let Some(val) = pick(s).map(str::trim).filter(|v| !v.is_empty()) {
+                    if seen.insert(val.to_ascii_lowercase()) {
+                        out.push(val.to_string());
+                    }
+                }
+            }
+            (!out.is_empty()).then(|| out.join(", "))
+        };
+        let mut car_collections = Vec::new();
+        let mut seen_collections = HashSet::new();
+        for s in &subjects {
+            let num = s.race_number.as_deref().map(str::trim).filter(|v| !v.is_empty());
+            let driver = s.driver.as_deref().map(str::trim).filter(|v| !v.is_empty());
+            let name = match (num, driver) {
+                (Some(n), Some(d)) => Some(format!("#{n} {d}")),
+                (Some(n), None) => Some(format!("#{n}")),
+                (None, Some(d)) => Some(d.to_string()),
+                (None, None) => None,
+            };
+            if let Some(name) = name {
+                if seen_collections.insert(name.to_ascii_lowercase()) {
+                    car_collections.push(name);
+                }
+            }
+        }
+        SubjectFields {
+            number: join_unique(|s| s.race_number.as_deref()),
+            driver: join_unique(|s| s.driver.as_deref()),
+            team: join_unique(|s| s.team.as_deref()),
+            car_collections,
+        }
     }
 
     fn values(&self, photo: &Photo) -> Values {

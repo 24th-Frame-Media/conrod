@@ -14,6 +14,7 @@ local DEFAULTS = {
   colours = true,
   keywords = true,
   collection = true,
+  carCollections = true,
   includeSub = true,
   rejectNoteSeen = false,
   conrodExe = '',
@@ -44,7 +45,7 @@ function Prefs.set(key, value)
   store()[key] = value
 end
 
--- The five choices about what to bring in from Conrod, plus replace (always off).
+-- The choices about what to bring in from Conrod, plus replace (always off).
 function Prefs.bringIn()
   return {
     stars = Prefs.get('stars') ~= false,
@@ -52,6 +53,7 @@ function Prefs.bringIn()
     colours = Prefs.get('colours') ~= false,
     keywords = Prefs.get('keywords') ~= false,
     collection = Prefs.get('collection') ~= false,
+    carCollections = Prefs.get('carCollections') ~= false,
     replace = false,
     rejectNoteSeen = Prefs.get('rejectNoteSeen') == true,
   }

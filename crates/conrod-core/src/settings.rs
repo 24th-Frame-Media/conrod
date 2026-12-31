@@ -780,6 +780,10 @@ pub struct Settings {
     /// default; Conrod writes stars, picks and colour labels to the files
     /// without it.
     pub lightroom_bridge: bool,
+    /// When exporting to Lightroom Classic, include per-car/competitor
+    /// collection names alongside the album's keepers collection.
+    #[serde(default)]
+    pub lightroom_car_collections: bool,
     /// Lightroom is on another computer: show what Conrod can do with it here
     /// too. Where Lightroom is found that needs no asking.
     pub use_lightroom: bool,
@@ -1045,6 +1049,7 @@ impl Default for Settings {
             write_plate_keyword: true,
             write_caption: false,
             lightroom_bridge: false,
+            lightroom_car_collections: false,
             use_lightroom: false,
             greycard_sync: false,
             preset: String::new(),

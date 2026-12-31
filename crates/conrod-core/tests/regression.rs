@@ -1311,6 +1311,7 @@ fn settings_match_snapshot() {
         m.remove("blur_explicit");
         m.remove("cull_exposure"); // Rust-only: blown / crushed frames are culled
         m.remove("lightroom_bridge"); // Rust-only: the plug-in installer
+        m.remove("lightroom_car_collections"); // Rust-only: per-car collections in Lightroom export
         m.remove("use_lightroom"); // Rust-only: Lightroom on another computer
         m.remove("auto_apply"); // Rust-only: stars and picks applied at album finish
         m.remove("newest_session_after_id"); // Rust-only: the newest session's edge

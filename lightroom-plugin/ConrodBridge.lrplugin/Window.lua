@@ -26,7 +26,7 @@ Window.REFRESH_SECONDS = 2
 -- How often the refresh loop looks at the clock, in seconds.
 Window.TICK = 0.5
 
-local TICKS = { 'stars', 'flags', 'colours', 'keywords', 'collection' }
+local TICKS = { 'stars', 'flags', 'colours', 'keywords', 'collection', 'carCollections' }
 
 function Window.supported()
   return type(LrDialogs.presentFloatingDialog) == 'function'
@@ -185,6 +185,7 @@ function Window.open(context)
     factory:row {
       factory:checkbox { title = Text.window.keywords, value = bind 'keywords' },
       factory:checkbox { title = Text.window.collection, value = bind 'collection' },
+      factory:checkbox { title = Text.window.carCollections, value = bind 'carCollections' },
     },
     factory:checkbox { title = Text.window.replace, value = bind 'replace' },
     factory:static_text { title = bind 'replaceNote', width_in_chars = 44 },

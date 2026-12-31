@@ -1638,7 +1638,7 @@ test('every plug-in file loads in the Lightroom environment', function()
   local names = pluginFiles()
   check(#names >= 20, 'found the plug-in files, got ' .. #names)
   setup({}, trackSpecs())
-  local skip = { ['Info.lua'] = true, ['Selftest.lua'] = true, ['PluginInfo.lua'] = true }
+  local skip = { ['Info.lua'] = true, ['Metadata.lua'] = true, ['Selftest.lua'] = true, ['PluginInfo.lua'] = true }
   for _, name in ipairs(names) do
     local chunk, problem = loadfile(pluginDir .. '/' .. name)
     check(chunk, name .. ' does not compile: ' .. tostring(problem))
@@ -1647,7 +1647,7 @@ test('every plug-in file loads in the Lightroom environment', function()
       check(type(module) == 'table', name .. ' returns no module')
     end
   end
-  for _, name in ipairs({ 'Info.lua', 'PluginInfo.lua' }) do
+  for _, name in ipairs({ 'Info.lua', 'Metadata.lua', 'PluginInfo.lua' }) do
     local ok, problem = pcall(inLrEnv, function() return dofile(pluginDir .. '/' .. name) end)
     check(ok, name .. ' fails to load: ' .. tostring(problem))
   end
@@ -1671,6 +1671,19 @@ test('the manifest asks for SDK 6 and lists the six menu items in order', functi
   local info = dofile(pluginDir .. '/Info.lua')
   eq(info.LrSdkMinimumVersion, 6.0, 'minimum SDK')
   eq(info.LrPluginInfoProvider, 'PluginInfo.lua', 'info provider')
+  eq(info.LrMetadataProvider, 'Metadata.lua', 'metadata provider')
+  local meta = dofile(pluginDir .. '/Metadata.lua')
+  eq(meta.schemaVersion, 1, 'metadata schema version')
+  local fieldIds = {}
+  for _, field in ipairs(meta.metadataFieldsForPhotos) do
+    fieldIds[field.id] = field
+    eq(field.dataType, 'string', field.id .. ' dataType')
+    eq(field.searchable, true, field.id .. ' searchable')
+    eq(field.browsable, true, field.id .. ' browsable')
+  end
+  for _, id in ipairs({ 'conrodNumber', 'conrodDriver', 'conrodTeam', 'conrodBurst' }) do
+    check(fieldIds[id] ~= nil, 'metadata field ' .. id .. ' declared')
+  end
   eq(#info.LrLibraryMenuItems, #MENU, 'menu length')
   for index, item in ipairs(MENU) do
     eq(info.LrLibraryMenuItems[index].title, item[1], 'menu title ' .. index)
@@ -4802,6 +4815,99 @@ test('no text a photographer reads uses a banned word, a path, an em dash or a w
     end
   end
   check(#problems == 0, #problems .. ' problems:\n' .. table.concat(problems, '\n'))
+end)
+
+test('results set and clear custom Metadata fields and populate per-car collections', function()
+  local p1 = makePhoto('/shoot/a.CR3', { rating = 0, pick = 0 })
+  local p2 = makePhoto('/shoot/b.CR3', { rating = 0, pick = 0 })
+  local function attachMeta(photo, initial)
+    photo._meta = {}
+    for k, v in pairs(initial or {}) do
+      photo._meta[k] = v
+    end
+    function photo:getPropertyForPlugin(plugin, key)
+      return self._meta[key]
+    end
+    function photo:setPropertyForPlugin(plugin, key, value)
+      inBlock()
+      self._meta[key] = value
+    end
+  end
+  attachMeta(p1, { conrodNumber = '99', conrodDriver = 'Old Driver' })
+  attachMeta(p2, { conrodNumber = '88', conrodDriver = 'Stale', conrodTeam = 'Old Team', conrodBurst = '7' })
+  setup({ p1, p2 }, trackSpecs(), { state = 'done' })
+  local Results = useModule('Results')
+  local Catalog = useModule('Catalog')
+  local Prefs = useModule('Prefs')
+  local ran = false
+  run(function()
+    local LrTasks = import 'LrTasks'
+    LrTasks.startAsyncTask(function()
+      local rows = Catalog.read(currentCatalog, { p1, p2 })
+      local byPath = Catalog.byPath(rows)
+      local info = {
+        roots = {},
+        data = {
+          collection = 'Conrod keepers - Race',
+          car_collections = true,
+          photos = {
+            {
+              path = '/shoot/a.CR3',
+              rating = 4,
+              pick = 1,
+              label = 'blue',
+              number = '88',
+              driver = 'Broc Feeney',
+              team = 'Triple Eight',
+              burst = 12,
+              car_collections = { '#88 Broc Feeney' },
+            },
+            {
+              path = '/shoot/b.CR3',
+              pick = -1,
+            },
+          },
+        },
+      }
+      local opts = Prefs.bringIn()
+      eq(opts.carCollections, true, 'carCollections defaults on')
+      local plan = Results.plan(info, byPath, opts)
+      eq(plan.metaPhotos, 2, 'both photos update or clear metadata')
+      eq(plan.carCollectionAdds, 1, 'keeper added to car collection')
+      eq(plan.carCollectionNames[1], '#88 Broc Feeney', 'car collection name')
+      local res = Results.apply(currentCatalog, plan)
+      eq(res.collectionProblem, nil, 'no collection problem')
+      eq(p1._meta.conrodNumber, '88', 'number set')
+      eq(p1._meta.conrodDriver, 'Broc Feeney', 'driver set')
+      eq(p1._meta.conrodTeam, 'Triple Eight', 'team set')
+      eq(p1._meta.conrodBurst, '12', 'burst set as string')
+      eq(p2._meta.conrodNumber, nil, 'stale number cleared')
+      eq(p2._meta.conrodDriver, nil, 'stale driver cleared')
+      eq(p2._meta.conrodTeam, nil, 'stale team cleared')
+      eq(p2._meta.conrodBurst, nil, 'stale burst cleared')
+      -- Verify second pass is a no-op for metadata fields.
+      local plan2 = Results.plan(info, byPath, opts)
+      eq(plan2.metaPhotos, 0, 'unchanged metadata not rewritten')
+      -- Verify Conrod collection set holds both album and per-car collection.
+      local set = currentCatalog._collectionSets[1]
+      eq(set:getName(), 'Conrod', 'Conrod collection set created')
+      local foundCar = false
+      for _, col in ipairs(set:getChildCollections()) do
+        if col:getName() == '#88 Broc Feeney' then
+          foundCar = true
+          eq(#col._added, 1, 'car collection has keeper')
+          eq(col._added[1], p1, 'correct photo in car collection')
+        end
+      end
+      check(foundCar, '#88 Broc Feeney collection created')
+      -- Verify toggle off skips per-car collections.
+      opts.carCollections = false
+      local planOff = Results.plan(info, byPath, opts)
+      eq(planOff.carCollectionAdds, 0, 'carCollections toggle disables per-car collections')
+      ran = true
+    end)
+  end)
+  check(ran, 'metadata and car collection task completed')
 end)
 
 test('technical words appear only behind Details or in Troubleshooting', function()

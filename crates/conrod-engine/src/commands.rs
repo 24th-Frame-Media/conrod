@@ -650,6 +650,16 @@ pub struct BenchRunArgs {
     pub models: Vec<BenchModel>,
 }
 
+/// `lightroom_export`: write an album's verdicts to `bridge\out`.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LightroomExportArgs {
+    #[serde(deserialize_with = "positive")]
+    pub job_id: i64,
+    #[serde(default)]
+    pub car_collections: Option<bool>,
+}
+
 /// `lightroom_pending`: which bridge folder to list. `in` is the default.
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -891,8 +901,8 @@ pub enum Command {
     DescribeImage {
         path: String,
     },
-    /// Write the album's verdicts to `bridge\out` for the Conrod Bridge plugin.
-    LightroomExport(JobArgs),
+        /// Write the album's verdicts to `bridge\out` for the Conrod Bridge plugin.
+    LightroomExport(LightroomExportArgs),
     /// Packages waiting in the bridge (`dir`: "in" by default, or "out").
     LightroomPending(LightroomPendingArgs),
     /// Apply Lightroom's flags from `bridge\in`, or from a `.lrcat` when given.

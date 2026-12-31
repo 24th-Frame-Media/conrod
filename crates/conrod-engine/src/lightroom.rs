@@ -76,6 +76,14 @@ pub struct Photo {
     pub burst: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keeper: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub number: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub driver: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub car_collections: Vec<String>,
 }
 
 /// Photos stay as raw JSON so one malformed entry is skipped and counted
@@ -92,6 +100,10 @@ pub struct Envelope {
     pub producer: Option<Producer>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub collection: Option<String>,
+    /// `to-lightroom` only: whether per-car/competitor collections were
+    /// requested for this export.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub car_collections: bool,
     /// `to-lightroom` only: whether the photographer lets Conrod replace a
     /// hand-set star rating or colour label.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -472,8 +484,15 @@ fn album_frames(d: &Desktop, job: i64) -> Result<Vec<AlbumFrame>> {
 /// Write the album's verdicts for the plugin to apply. Returns the package
 /// name, its photo count and its absolute path.
 pub fn export(d: &Desktop, job: i64) -> Result<Value> {
+    export_with(d, job, None)
+}
+
+/// Write the album's verdicts for the plugin to apply, optionally overriding
+/// whether per-car/competitor collection names are included.
+pub fn export_with(d: &Desktop, job: i64, car_collections: Option<bool>) -> Result<Value> {
     crate::library::require_job(d, job)?;
     let settings = crate::operations::settings(d, job)?;
+    let want_car_collections = car_collections.unwrap_or(settings.lightroom_car_collections);
     let album = rows(
         &lock(&d.reader),
         "SELECT root,label FROM jobs WHERE id=?",
@@ -536,6 +555,7 @@ pub fn export(d: &Desktop, job: i64) -> Result<Value> {
         keywords.extend(words.subject_keywords(photo));
         let mut seen = HashSet::new();
         keywords.retain(|keyword| seen.insert(keyword.to_lowercase()));
+        let fields = words.subject_fields(photo);
         let photo = Photo {
             path: crate::spelling::plain(&photo.frame.path),
             rating: stars,
@@ -545,6 +565,14 @@ pub fn export(d: &Desktop, job: i64) -> Result<Value> {
             stars,
             burst: photo.frame.burst_key,
             keeper: Some(keeper),
+            number: fields.number,
+            driver: fields.driver,
+            team: fields.team,
+            car_collections: if want_car_collections && keeper {
+                fields.car_collections
+            } else {
+                Vec::new()
+            },
         };
         photos.push(serde_json::to_value(photo).map_err(err)?);
     }
@@ -567,6 +595,7 @@ pub fn export(d: &Desktop, job: i64) -> Result<Value> {
         collection: label
             .clone()
             .map(|label| format!("Conrod keepers - {label}")),
+        car_collections: want_car_collections,
         overwrite: Some(Overwrite {
             rating: settings.overwrite_rating,
             label: settings.overwrite_label,
@@ -824,6 +853,7 @@ pub fn apply_marks(d: &Desktop, job: i64, photos: &[Value], made_at: Option<f64>
         created_at: None,
         producer: None,
         collection: None,
+        car_collections: false,
         overwrite: None,
         entry_list_unread: false,
         photos: photos.to_vec(),
@@ -1440,6 +1470,10 @@ mod tests {
             stars: Some(5),
             burst: Some(145),
             keeper: Some(true),
+            number: None,
+            driver: None,
+            team: None,
+            car_collections: Vec::new(),
         };
         let envelope = Envelope {
             format: FORMAT.into(),
@@ -1457,6 +1491,7 @@ mod tests {
                 version: "1.0.0-beta.8".into(),
             }),
             collection: Some("Conrod keepers - Bathurst 1000".into()),
+            car_collections: false,
             overwrite: Some(Overwrite {
                 rating: false,
                 label: false,
@@ -1810,6 +1845,62 @@ mod tests {
             "a suggested keeper is picked and carries the pick colour"
         );
         assert_eq!(auto.keeper, Some(true));
+    }
+
+    #[test]
+    fn export_includes_competitor_metadata_fields_and_optional_car_collections() {
+        let lib = Lib::new("lightroom-meta-cars");
+        let keeper = lib.frame("a.CR3", Some(4));
+        let other = lib.frame("b.CR3", Some(9));
+        lib.sql("UPDATE images SET picked=1,stars=5 WHERE id=?", params![keeper]);
+        lib.sql("UPDATE images SET rejected=1 WHERE id=?", params![other]);
+        let car = lib.detection(keeper, "vehicle", 0.95);
+        lib.sql(
+            "UPDATE detections SET number='88', attributes='{\"driver\":\"Broc Feeney\",\"team\":\"Triple Eight\"}' WHERE id=?",
+            params![car],
+        );
+        let dropped_car = lib.detection(other, "vehicle", 0.9);
+        lib.sql(
+            "UPDATE detections SET number='97', attributes='{\"driver\":\"Shane van Gisbergen\",\"team\":\"Triple Eight\"}' WHERE id=?",
+            params![dropped_car],
+        );
+
+        let default_out = lib
+            .run("lightroom_export", json!({"jobId": lib.job}))
+            .unwrap();
+        let default_pkg: Value = serde_json::from_str(
+            &fs::read_to_string(default_out["path"].as_str().unwrap()).unwrap(),
+        )
+        .unwrap();
+        assert!(default_pkg.get("car_collections").is_none());
+        let kept_default: Photo =
+            serde_json::from_value(default_pkg["photos"][0].clone()).unwrap();
+        assert_eq!(kept_default.number.as_deref(), Some("88"));
+        assert_eq!(kept_default.driver.as_deref(), Some("Broc Feeney"));
+        assert_eq!(kept_default.team.as_deref(), Some("Triple Eight"));
+        assert_eq!(kept_default.burst, Some(4));
+        assert!(kept_default.car_collections.is_empty());
+        let dropped_default: Photo =
+            serde_json::from_value(default_pkg["photos"][1].clone()).unwrap();
+        assert_eq!(dropped_default.number, None);
+        assert_eq!(dropped_default.driver, None);
+        assert_eq!(dropped_default.team, None);
+        assert_eq!(dropped_default.burst, Some(9));
+
+        let cars_out = lib
+            .run(
+                "lightroom_export",
+                json!({"jobId": lib.job, "carCollections": true}),
+            )
+            .unwrap();
+        let cars_pkg: Value =
+            serde_json::from_str(&fs::read_to_string(cars_out["path"].as_str().unwrap()).unwrap())
+                .unwrap();
+        assert_eq!(cars_pkg["car_collections"], true);
+        let kept_cars: Photo = serde_json::from_value(cars_pkg["photos"][0].clone()).unwrap();
+        assert_eq!(kept_cars.car_collections, vec!["#88 Broc Feeney".to_string()]);
+        let dropped_cars: Photo = serde_json::from_value(cars_pkg["photos"][1].clone()).unwrap();
+        assert!(dropped_cars.car_collections.is_empty());
     }
 
     #[test]

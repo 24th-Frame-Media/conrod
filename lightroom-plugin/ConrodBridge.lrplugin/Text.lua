@@ -93,6 +93,7 @@ Text.window = {
   colours = 'Colours',
   keywords = 'Keywords',
   collection = 'Collection',
+  carCollections = 'Car collections',
   replace = 'Replace what I set by hand',
   replaceNote = 'Off: stars, flags and colours you set yourself stay as they are.',
   replaceNoteOn = 'On: Conrod\'s stars, flags and colours replace the ones you set yourself.',
@@ -380,6 +381,14 @@ function Text.resultsPreview(plan, options)
     lines[#lines + 1] = string.format('%s will be added to the collections %s.',
       Text.photos(plan.collectionAdds), Text.nameList(plan.collectionNames))
   end
+  if options.carCollections and plan.carCollectionAdds and plan.carCollectionAdds > 0
+    and plan.carCollectionNames and #plan.carCollectionNames > 0 then
+    lines[#lines + 1] = string.format('%s will be added to %s.',
+      Text.photos(plan.carCollectionAdds), count(#plan.carCollectionNames, 'car collection'))
+  end
+  if plan.metaPhotos and plan.metaPhotos > 0 then
+    lines[#lines + 1] = string.format('%s will get car details.', Text.photos(plan.metaPhotos))
+  end
   if #lines == 0 then
     lines[#lines + 1] = Text.results.nothingNew
   end
@@ -444,6 +453,12 @@ function Text.resultsDone(done, options, blocks)
   end
   if options.collection and done.collectionAdds > 0 then
     parts[#parts + 1] = string.format('%d in the collection', done.collectionAdds)
+  end
+  if options.carCollections and done.carCollectionAdds and done.carCollectionAdds > 0 then
+    parts[#parts + 1] = string.format('%d in car collections', done.carCollectionAdds)
+  end
+  if done.metaPhotos and done.metaPhotos > 0 then
+    parts[#parts + 1] = count(done.metaPhotos, 'photo', 'photos') .. ' with car details'
   end
   local text = 'Done.'
   if #parts > 0 then

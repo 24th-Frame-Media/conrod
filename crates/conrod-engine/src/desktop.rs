@@ -1733,7 +1733,9 @@ impl Desktop {
             Command::FolderPhotos(a) => crate::importing::folder_photos(self, &a),
             Command::ImportPlaces {} => crate::importing::import_places(self),
             Command::DescribeImage { path } => crate::bench::describe_one(self, &path),
-            Command::LightroomExport(a) => crate::lightroom::export(self, a.job_id),
+            Command::LightroomExport(a) => {
+                crate::lightroom::export_with(self, a.job_id, a.car_collections)
+            }
             Command::LightroomPending(a) => crate::lightroom::pending(self, a.dir.as_deref()),
             Command::LightroomImport(a) => {
                 crate::lightroom::import(self, a.job_id, a.catalog.as_deref())

@@ -15,6 +15,7 @@ return {
   LrPluginName = 'Conrod',
 
   LrPluginInfoProvider = 'PluginInfo.lua',
+  LrMetadataProvider = 'Metadata.lua',
 
   VERSION = {
     major = 2,

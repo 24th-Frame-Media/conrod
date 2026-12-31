@@ -17,6 +17,13 @@ local Results = {}
 
 Results.COLLECTION_SET = 'Conrod'
 
+local META_FIELDS = {
+  { id = 'conrodNumber', entry = 'number' },
+  { id = 'conrodDriver', entry = 'driver' },
+  { id = 'conrodTeam', entry = 'team' },
+  { id = 'conrodBurst', entry = 'burst' },
+}
+
 local safe = Util.pcall
 
 local function nothing(value)
@@ -26,18 +33,18 @@ local function nothing(value)
   return value
 end
 
-local function keywordsOf(entry)
-  local keywords = nothing(entry.keywords)
-  if keywords == nil then
+local function stringListOf(entry, field)
+  local list = nothing(entry[field])
+  if list == nil then
     return nil
   end
-  if type(keywords) ~= 'table' then
-    return nil, 'keywords is not an array'
+  if type(list) ~= 'table' then
+    return nil, field .. ' is not an array'
   end
   local names = {}
-  for _, value in ipairs(keywords) do
+  for _, value in ipairs(list) do
     if type(value) ~= 'string' then
-      return nil, 'keywords contains a non-string'
+      return nil, field .. ' contains a non-string'
     end
     local name = Util.trim(value)
     if name ~= '' then
@@ -45,6 +52,52 @@ local function keywordsOf(entry)
     end
   end
   return names
+end
+
+local function metaText(value, isNumber)
+  value = nothing(value)
+  if value == nil then
+    return nil
+  end
+  if isNumber and type(value) == 'number' then
+    if value ~= value or value == math.huge or value == -math.huge then
+      return nil
+    end
+    return tostring(math.floor(value + 0.5))
+  end
+  if type(value) ~= 'string' then
+    return nil
+  end
+  local trimmed = Util.trim(value)
+  if trimmed == '' then
+    return nil
+  end
+  return trimmed
+end
+
+local function metaOf(entry)
+  local meta = {}
+  for _, field in ipairs(META_FIELDS) do
+    meta[field.id] = metaText(entry[field.entry], field.entry == 'burst')
+  end
+  return meta
+end
+
+local function currentMeta(photo, fieldId)
+  if not _PLUGIN or type(photo.getPropertyForPlugin) ~= 'function' then
+    return nil
+  end
+  local ok, value = safe(function()
+    return photo:getPropertyForPlugin(_PLUGIN, fieldId)
+  end)
+  if not ok or type(value) ~= 'string' then
+    return nil
+  end
+  local trimmed = Util.trim(value)
+  if trimmed == '' then
+    return nil
+  end
+  return trimmed
 end
 
 -- One entry of a results file, checked. Returns the entry or nil plus the
@@ -68,12 +121,16 @@ local function readEntry(entry)
   if problem then
     return nil, problem
   end
-  local keywords, keywordProblem = keywordsOf(entry)
+  local keywords, keywordProblem = stringListOf(entry, 'keywords')
   if keywordProblem then
     return nil, keywordProblem
   end
+  local carCollections, carProblem = stringListOf(entry, 'car_collections')
+  if carProblem then
+    return nil, carProblem
+  end
   return { path = entry.path, rating = rating, pick = pick, label = label,
-    keywords = keywords }
+    keywords = keywords, carCollections = carCollections, meta = metaOf(entry) }
 end
 
 local function collectionName(data)
@@ -192,6 +249,41 @@ local function addFile(plan, info, byPath, options, claimed, strangers)
           end
         end
 
+        if options.carCollections and entry.pick == 1
+          and entry.carCollections and #entry.carCollections > 0 then
+          item.carCollections = entry.carCollections
+          plan.carCollectionAdds = plan.carCollectionAdds + 1
+          changes = true
+          for _, carName in ipairs(entry.carCollections) do
+            if not plan.carCollectionSeen[carName] then
+              plan.carCollectionSeen[carName] = true
+              plan.carCollectionNames[#plan.carCollectionNames + 1] = carName
+            end
+          end
+        end
+
+        if _PLUGIN and type(row.photo.setPropertyForPlugin) == 'function' and entry.meta then
+          local metaDiff, metaChanged = {}, false
+          for _, field in ipairs(META_FIELDS) do
+            local want = entry.meta[field.id]
+            local have = currentMeta(row.photo, field.id)
+            if want ~= have then
+              -- false marks a stale field to clear to nil when writing.
+              if want == nil then
+                metaDiff[field.id] = false
+              else
+                metaDiff[field.id] = want
+              end
+              metaChanged = true
+            end
+          end
+          if metaChanged then
+            item.meta = metaDiff
+            plan.metaPhotos = plan.metaPhotos + 1
+            changes = true
+          end
+        end
+
         if kept then
           plan.kept = plan.kept + 1
         end
@@ -215,16 +307,18 @@ function Results.touches(info, byPath)
   return false
 end
 
--- options = { stars, flags, colours, keywords, collection, replace }
+-- options = { stars, flags, colours, keywords, collection, carCollections, replace }
 -- byPath = Catalog.byPath(rows) for the photos in view.
 -- infos = the results files to use, newest album first.
 function Results.planAll(infos, byPath, options)
   local plan = {
     picks = 0, rejects = 0, unflagged = 0, stars = 0, starsRemoved = 0,
     colours = 0, keywordPhotos = 0, collectionAdds = 0,
+    carCollectionAdds = 0, metaPhotos = 0,
     kept = 0, others = 0, bad = 0, matched = 0,
     collectionName = infos[1] and collectionName(infos[1].data) or nil,
     collectionNames = {}, collectionSeen = {},
+    carCollectionNames = {}, carCollectionSeen = {},
     claimed = {},
     items = {}, problems = {},
   }
@@ -333,6 +427,17 @@ local function writeItem(catalog, item, keywordCache)
       photo:addKeyword(keyword)
     end
   end
+  if item.meta and _PLUGIN and type(photo.setPropertyForPlugin) == 'function' then
+    for _, field in ipairs(META_FIELDS) do
+      local value = item.meta[field.id]
+      if value ~= nil then
+        if value == false then
+          value = nil
+        end
+        photo:setPropertyForPlugin(_PLUGIN, field.id, value)
+      end
+    end
+  end
 end
 
 -- Applies a plan. Returns Write.run's result plus counts of what was done
@@ -361,17 +466,27 @@ function Results.apply(catalog, plan, progress)
       for _, item in ipairs(items) do
         writeItem(catalog, item, keywordCache)
       end
-      -- Each album keeps its own collection: the photos are grouped by the
-      -- name their file gave.
-      local order, groups = {}, {}
+      -- Each album keeps its own collection, and per-car collections live
+      -- under the same Conrod collection set.
+      local order, groups, seen = {}, {}, {}
+      local function addToGroup(name, photo)
+        if not groups[name] then
+          groups[name] = {}
+          seen[name] = {}
+          order[#order + 1] = name
+        end
+        if not seen[name][photo] then
+          seen[name][photo] = true
+          local group = groups[name]
+          group[#group + 1] = photo
+        end
+      end
       for _, item in ipairs(items) do
         if item.collect then
-          if not groups[item.collect] then
-            groups[item.collect] = {}
-            order[#order + 1] = item.collect
-          end
-          local group = groups[item.collect]
-          group[#group + 1] = item.photo
+          addToGroup(item.collect, item.photo)
+        end
+        for _, carName in ipairs(item.carCollections or {}) do
+          addToGroup(carName, item.photo)
         end
       end
       local problem
@@ -401,7 +516,8 @@ function Results.apply(catalog, plan, progress)
   end
 
   local done = { picks = 0, rejects = 0, unflagged = 0, stars = 0, starsRemoved = 0,
-    colours = 0, keywordPhotos = 0, collectionAdds = 0 }
+    colours = 0, keywordPhotos = 0, collectionAdds = 0,
+    carCollectionAdds = 0, metaPhotos = 0 }
   for _, item in ipairs(result.applied) do
     if item.pick == 1 then
       done.picks = done.picks + 1
@@ -423,6 +539,12 @@ function Results.apply(catalog, plan, progress)
     end
     if item.collect and not collectionProblem then
       done.collectionAdds = done.collectionAdds + 1
+    end
+    if item.carCollections and #item.carCollections > 0 and not collectionProblem then
+      done.carCollectionAdds = done.carCollectionAdds + 1
+    end
+    if item.meta then
+      done.metaPhotos = done.metaPhotos + 1
     end
   end
   result.done = done
