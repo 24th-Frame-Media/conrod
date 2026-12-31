@@ -7,8 +7,10 @@
 ;     installer, instead of overwriting its files in place;
 ;   - the uninstaller keeps shortcuts and data when it runs as half of an update;
 ;   - /ARGS is handed to the relaunched app;
-;   - the uninstaller also removes lightroom-plugin\, the parent of a resource
-;     dir, which the template's dir list does not name;
+;   - the uninstaller prunes empty subdirectories under $INSTDIR bottom-up
+;     (lightroom-plugin\, exiftool_files\..., notices\..., and any intermediate
+;     parents omitted or ordered non-bottom-up in resources_dirs) without
+;     touching user-created files;
 ;   - an install clears lightroom-plugin\ first, so no file of an older plug-in
 ;     stays when the previous version's uninstaller did not run.
 ; docs/dev/installer-compat.md records the full diff and why each line is here.
@@ -343,8 +345,12 @@ Function PageLeaveReinstall
       ${If} $R7 != "wix"
       ${AndIf} $4 != ""
         Delete "$4\uninstall.exe"
+        Push "$4"
+        Call RemoveEmptyDirs
         RMDir "$4"
       ${EndIf}
+      Push "$INSTDIR"
+      Call RemoveEmptyDirs
       RMDir $INSTDIR
     ${EndIf}
   reinst_done:
@@ -695,9 +701,12 @@ Section Uninstall
   {{#each resources_dirs}}
   RMDir /REBOOTOK "$INSTDIR\\{{this}}"
   {{/each}}
-  ; resources_dirs lists leaf dirs only: lightroom-plugin\ (parent of
-  ; ConrodBridge.lrplugin\) would stay behind and keep $INSTDIR alive.
-  RMDir "$INSTDIR\lightroom-plugin"
+  ; resources_dirs lists leaf dirs only and in non-bottom-up order, so
+  ; lightroom-plugin\, exiftool_files\..., and intermediate parents stay
+  ; behind and keep $INSTDIR alive. Prune empty subdirs bottom-up without
+  ; touching any user-created files.
+  Push "$INSTDIR"
+  Call un.RemoveEmptyDirs
   RMDir "$INSTDIR"
 
   ; Remove shortcuts unless this uninstaller is the first half of an update:
@@ -753,6 +762,63 @@ FunctionEnd
 
 Function un.SkipIfPassive
   ${IfThen} $PassiveMode == 1  ${|} Abort ${|}
+FunctionEnd
+
+; Prune empty directories bottom-up starting at the directory on top of the
+; stack, removing the root itself too if empty. Uses an explicit stack with
+; `FindFirst`/`FindNext`/`FindClose` and `RMDir` (never `RMDir /r`), so any
+; user-created files and their parent directories are left untouched.
+!macro RemoveEmptyDirsBody
+  Exch $R0
+  Push $R1
+  Push $R2
+  Push $R3
+  ${If} $R0 != ""
+  ${AndIf} ${FileExists} "$R0\*.*"
+    Push ""
+    Push $R0
+    ${Do}
+      Pop $R0
+      ${If} $R0 == ""
+        ${ExitDo}
+      ${EndIf}
+      StrCpy $R1 $R0 1
+      ${If} $R1 == "|"
+        StrCpy $R1 $R0 "" 1
+        RMDir "$R1"
+      ${Else}
+        Push "|$R0"
+        ClearErrors
+        FindFirst $R2 $R3 "$R0\*.*"
+        ${IfNot} ${Errors}
+          ${Do}
+            ${If} $R3 != "."
+            ${AndIf} $R3 != ".."
+            ${AndIf} ${FileExists} "$R0\$R3\*.*"
+              Push "$R0\$R3"
+            ${EndIf}
+            ClearErrors
+            FindNext $R2 $R3
+            ${IfThen} ${Errors} ${|} ${ExitDo} ${|}
+          ${Loop}
+          FindClose $R2
+        ${EndIf}
+      ${EndIf}
+    ${Loop}
+  ${EndIf}
+  Pop $R3
+  Pop $R2
+  Pop $R1
+  Pop $R0
+  ClearErrors
+!macroend
+
+Function RemoveEmptyDirs
+  !insertmacro RemoveEmptyDirsBody
+FunctionEnd
+
+Function un.RemoveEmptyDirs
+  !insertmacro RemoveEmptyDirsBody
 FunctionEnd
 
 Function CreateDesktopShortcut
