@@ -293,6 +293,13 @@ fn album_status(
     }
 }
 
+/// Whether a scan that ended this way writes the photographer's files. A photo
+/// that could not be read is left out of the write by itself, so it must not
+/// keep the others from their stars.
+fn writes_after(outcome: &str) -> bool {
+    matches!(outcome, "done" | "done_errors")
+}
+
 /// What importing a folder would do to the library: the album that already
 /// holds this root, the files already in *any* album (never imported twice),
 /// and the files that are genuinely new.
@@ -3349,8 +3356,7 @@ impl Desktop {
             crate::lightroom_requests::maybe_write(&desktop, true);
             // The photographer's folders get their verdicts without a second
             // command.
-            if !stopped && outcome == "done" && auto_apply && crate::metadata::auto_apply_enabled()
-            {
+            if writes_after(outcome) && auto_apply && crate::metadata::auto_apply_enabled() {
                 use crate::metadata::{write, Order, AUTOMATIC};
                 let order = Order {
                     automatic: true,
@@ -5809,6 +5815,18 @@ mod tests {
             "done_errors",
             "per-frame failures do not fail the album"
         );
+        assert!(
+            writes_after(album_status(false, false, 2, 2)),
+            "one unreadable photo does not cost the others their stars"
+        );
+        assert!(writes_after(album_status(false, false, 0, 0)));
+        for unfinished in [
+            album_status(true, false, 0, 0),
+            album_status(false, true, 0, 0),
+            album_status(false, false, 3, 1),
+        ] {
+            assert!(!writes_after(unfinished), "{unfinished}");
+        }
         assert_eq!(album_status(true, false, 3, 1), "stopped");
         assert_eq!(
             album_status(false, false, 3, 1),
@@ -6186,6 +6204,59 @@ mod tests {
         assert!(
             !lib.root.join("card.xmp").exists(),
             "no sidecar was written"
+        );
+    }
+
+    /// Issue 81: one unreadable photo kept the stars of the whole album out of
+    /// the files, and nothing said so.
+    #[test]
+    fn an_unreadable_photo_does_not_keep_the_others_from_their_stars() {
+        use crate::testkit::Lib;
+        struct AutoOn;
+        impl Drop for AutoOn {
+            fn drop(&mut self) {
+                crate::metadata::set_auto_apply_enabled(false);
+            }
+        }
+        let _lock = lock(&crate::HOME_LOCK);
+        let _on = AutoOn;
+        crate::metadata::set_auto_apply_enabled(true);
+
+        let lib = Lib::new("unreadable-among-others");
+        for name in ["good.CR3", "bad.CR3"] {
+            std::fs::write(lib.root.join(name), b"camera-bytes").unwrap();
+            let id = lib.frame(name, None);
+            lib.sql("UPDATE images SET stars=4 WHERE id=?", [id]);
+        }
+        // Reading a photo needs the models, which a test has not. So the scan
+        // starts with nothing left to read, and one photo turns out unreadable
+        // the moment it runs.
+        lib.db()
+            .execute_batch(
+                "CREATE TRIGGER unreadable AFTER UPDATE OF status ON jobs
+                 WHEN NEW.status='scanning' BEGIN
+                   UPDATE images SET status='error',error='not a RAW file' WHERE path LIKE '%bad.CR3';
+                 END;",
+            )
+            .unwrap();
+        lib.run("scan", json!({"jobId": lib.job})).unwrap();
+        let written = lib.root.join("good.xmp");
+        for _ in 0..1200 {
+            if written.exists() && !lib.d().scanning() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        lib.wait_idle();
+        assert_eq!(
+            lib.one::<String>("SELECT status FROM jobs WHERE id=?", [lib.job]),
+            "done_errors"
+        );
+        let said = std::fs::read_to_string(&written).expect("the readable photo got its file");
+        assert!(said.contains("Rating"), "{said}");
+        assert!(
+            !lib.root.join("bad.xmp").exists(),
+            "the unreadable photo is left out"
         );
     }
 
