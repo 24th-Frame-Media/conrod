@@ -171,17 +171,6 @@ pub fn is_singleton(stack: &Stack) -> bool {
     stack.total <= 1
 }
 
-/// Ids of the frames that sit alone in their burst.
-pub fn singleton_ids(frames: &[Frame]) -> HashSet<i64> {
-    let mut ids = HashSet::new();
-    for (_, group) in group_by(frames, |frame| unit_of(frame, false)) {
-        if group.len() <= 1 {
-            ids.insert(group[0].id);
-        }
-    }
-    ids
-}
-
 /// Bursts where nothing reaches `min_stars` and the engine picked none.
 /// `min_stars <= 0` disables the star floor and returns an empty map.
 pub fn soft_bursts_with_min_stars<F: FrameFact>(
@@ -1108,14 +1097,6 @@ mod tests {
         );
         assert!(stacks.iter().all(is_singleton));
         assert_eq!(suggestion_sizes(&lone, &facts).len(), 0);
-
-        let mut lone_ids: Vec<i64> = singleton_ids(&lone).into_iter().collect();
-        lone_ids.sort();
-        assert_eq!(lone_ids, vec![9, 10]);
-
-        let mut burst_ids: Vec<i64> = singleton_ids(&base_frames()).into_iter().collect();
-        burst_ids.sort();
-        assert_eq!(burst_ids, vec![7]);
 
         let frames = base_frames();
         let facts = base_facts();

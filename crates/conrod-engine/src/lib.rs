@@ -142,6 +142,7 @@ mod spelling;
 mod sporttest;
 pub mod stage_control;
 pub mod startup;
+mod statistics;
 pub mod taste;
 #[cfg(test)]
 mod testkit;

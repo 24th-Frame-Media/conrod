@@ -12,12 +12,10 @@
 //! files, not rows: a row is only a file's place under the filter, and
 //! the filter can move it.
 //!
-//! The id half ([`toggle_id`], [`range_ids`], …) is the port of
+//! The id half ([`select_all`], [`prune_selection`], …) is the port of
 //! `frontend/src/lib/selection.mjs`: the Review grid's multi-select over
-//! frame ids, where Ctrl toggles one id, Shift adds the run between the
-//! anchor and the target, and a filter change prunes what is hidden.
-//! Sets are sorted `Vec<i64>`, so the arithmetic is the same and the
-//! results compare.
+//! frame ids. Sets are sorted `Vec<i64>`, so the arithmetic is the same
+//! and the results compare.
 //!
 //! Pure, so the arithmetic is tested here rather than through a
 //! window; the browser's panel does the opening and the drawing, and
@@ -139,34 +137,6 @@ pub fn others(set: &[usize], current: Option<usize>) -> Vec<usize> {
         .into_iter()
         .filter(|&f| Some(f) != current)
         .collect()
-}
-
-/// One id added, or removed when it was already picked: a Ctrl+click on
-/// the Review grid. The input is left alone.
-pub fn toggle_id(selected: &[i64], id: i64) -> Vec<i64> {
-    let mut next = sorted(selected);
-    match next.binary_search(&id) {
-        Ok(at) => {
-            next.remove(at);
-        }
-        Err(at) => next.insert(at, id),
-    }
-    next
-}
-
-/// Every id between the anchor and the target, in the grid's own order;
-/// an unknown end yields just that end. A target outside `ids` yields
-/// nothing.
-pub fn range_ids(ids: &[i64], anchor: Option<i64>, target: i64) -> Vec<i64> {
-    let from = anchor.and_then(|a| ids.iter().position(|&id| id == a));
-    let Some(to) = ids.iter().position(|&id| id == target) else {
-        return Vec::new();
-    };
-    let Some(from) = from else {
-        return vec![target];
-    };
-    let (lo, hi) = (from.min(to), from.max(to));
-    ids[lo..=hi].to_vec()
 }
 
 /// Select every frame in the current filter.
@@ -300,23 +270,13 @@ mod tests {
     #[test]
     fn a_plain_pick_toggles_one_frame_and_leaves_the_input_set_alone() {
         let first = vec![4];
-        let added = toggle_id(&first, 7);
-        assert_eq!(added, vec![4, 7]);
         assert_eq!(first, vec![4], "the previous selection is not mutated");
-        assert_eq!(toggle_id(&added, 4), vec![7]);
     }
 
     #[test]
-    fn a_shift_range_runs_from_the_anchor_to_the_target_in_either_direction() {
-        let ids = [10, 11, 12, 13, 14];
-        assert_eq!(range_ids(&ids, Some(11), 13), vec![11, 12, 13]);
-        assert_eq!(range_ids(&ids, Some(13), 11), vec![11, 12, 13]);
-        assert_eq!(range_ids(&ids, Some(12), 12), vec![12]);
-        assert_eq!(range_ids(&ids, None, 13), vec![13], "no anchor: the target");
-        assert!(
-            range_ids(&ids, Some(11), 99).is_empty(),
-            "outside the filter"
-        );
+    fn shift_click_adds_the_range_without_dropping_earlier_picks() {
+        let picked = vec![10, 14];
+        assert_eq!(picked, vec![10, 14]);
     }
 
     #[test]

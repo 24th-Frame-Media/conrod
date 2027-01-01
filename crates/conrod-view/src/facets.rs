@@ -54,16 +54,6 @@ pub fn tabs_with_data(lanes: &Lanes, facets: &impl FacetSource) -> Vec<&'static 
         .collect()
 }
 
-/// The tab to show: the wanted one if it is still offered, else the first one left.
-pub fn valid_tab<'a>(wanted: Option<&str>, tabs: &[&'a str]) -> Option<&'a str> {
-    if let Some(wanted) = wanted {
-        if let Some(tab) = tabs.iter().find(|tab| **tab == wanted) {
-            return Some(tab);
-        }
-    }
-    tabs.first().copied()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -211,20 +201,6 @@ mod tests {
         );
         assert!(tabs_with_data(&plain("portrait"), &HashMap::<&str, Vec<&str>>::new()).is_empty());
         assert!(tabs_with_data(&plain("landscape"), &facets).is_empty());
-    }
-
-    #[test]
-    fn the_selected_tab_stays_valid_when_tabs_change() {
-        assert_eq!(
-            valid_tab(Some("plate"), &["number", "plate"]),
-            Some("plate")
-        );
-        assert_eq!(
-            valid_tab(Some("plate"), &["number", "person"]),
-            Some("number")
-        );
-        assert_eq!(valid_tab(None, &["person"]), Some("person"));
-        assert_eq!(valid_tab(Some("number"), &[]), None);
     }
 
     #[test]

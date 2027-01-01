@@ -116,20 +116,6 @@ pub fn burst_top_ranks<B: std::borrow::Borrow<Frame>>(
         .collect()
 }
 
-/// Frames that survive a plain search, star floor and reject choice.
-pub fn filter_frames(frames: &[Frame], search: &str, min_stars: i64, rejected: &str) -> Vec<Frame> {
-    let needle = search.trim().to_lowercase();
-    frames
-        .iter()
-        .filter(|frame| {
-            (needle.is_empty() || frame.path.to_lowercase().contains(&needle))
-                && frame_stars(frame) >= min_stars
-                && (rejected == "all" || (frame.rejected != 0) == (rejected == "rejected"))
-        })
-        .cloned()
-        .collect()
-}
-
 /// Frames the scan could not read: it recorded an error in place of a measurement.
 pub fn failed_frames(frames: &[Frame]) -> Vec<Frame> {
     frames
@@ -1153,13 +1139,6 @@ pub fn frame_label(frame: &Frame, keeper: bool, pick_label: Option<&str>) -> Opt
     crate::side_filters::rating_label(frame, keeper, pick_label).map(str::to_string)
 }
 
-fn palette_for_pick(pick_label: Option<&str>) -> crate::side_filters::LabelPalette<'static> {
-    crate::side_filters::LabelPalette {
-        pick: crate::side_filters::normalize_label(pick_label).or(Some("blue")),
-        ..crate::side_filters::LabelPalette::default()
-    }
-}
-
 /// The resolved inputs every visible pass shares: the keeper set, the search
 /// needle and, for the Top3 view, its rank map. Resolved once per pass so the
 /// ordered model and the counting APIs apply exactly the same predicate.
@@ -1203,8 +1182,8 @@ fn visible_setup(
 }
 
 /// Whether one frame survives the toolbar. This is the whole predicate behind
-/// [`visible_frames`] and the counting APIs below: the star floor that
-/// `filter_frames` applied, then search, facet, colour label and view.
+/// [`visible_frames_with_palette`] and the counting APIs below: the star
+/// floor, then search, facet, colour label and view.
 fn frame_passes(
     frame: &Frame,
     facts: &HashMap<i64, ReviewFrameFacts>,
@@ -1292,24 +1271,6 @@ pub fn visible_frames_with_palette(
     shown
 }
 
-/// Frames that survive the toolbar, in display order. This is the one filtered
-/// model: stacks, the filmstrip, counts and keyboard steps all come from it.
-pub fn visible_frames(
-    frames: &[Frame],
-    facts: &HashMap<i64, ReviewFrameFacts>,
-    filters: &Filters,
-    keepers: Option<&HashSet<i64>>,
-    pick_label: Option<&str>,
-) -> Vec<Frame> {
-    visible_frames_with_palette(
-        frames,
-        facts,
-        filters,
-        keepers,
-        palette_for_pick(pick_label),
-    )
-}
-
 /// The frames that survive the toolbar under a custom
 /// [`crate::side_filters::LabelPalette`], in album order and by reference.
 pub fn visible_refs_with_palette<'a>(
@@ -1326,25 +1287,6 @@ pub fn visible_refs_with_palette<'a>(
         .collect()
 }
 
-/// The frames that survive the toolbar, in album order and by reference: the
-/// same predicate as [`visible_frames`], with no clones and no sort. For
-/// callers that only read fields (the Show counts), never for display order.
-pub fn visible_refs<'a>(
-    frames: &'a [Frame],
-    facts: &HashMap<i64, ReviewFrameFacts>,
-    filters: &Filters,
-    keepers: Option<&HashSet<i64>>,
-    pick_label: Option<&str>,
-) -> Vec<&'a Frame> {
-    visible_refs_with_palette(
-        frames,
-        facts,
-        filters,
-        keepers,
-        palette_for_pick(pick_label),
-    )
-}
-
 /// How many frames survive the toolbar under a custom
 /// [`crate::side_filters::LabelPalette`].
 pub fn visible_count_with_palette(
@@ -1359,24 +1301,6 @@ pub fn visible_count_with_palette(
         .iter()
         .filter(|frame| frame_passes(frame, facts, filters, &setup, palette))
         .count()
-}
-
-/// How many frames survive the toolbar: [`visible_frames`] without the clones
-/// or the sort, for lengths a sidebar chip only displays.
-pub fn visible_count(
-    frames: &[Frame],
-    facts: &HashMap<i64, ReviewFrameFacts>,
-    filters: &Filters,
-    keepers: Option<&HashSet<i64>>,
-    pick_label: Option<&str>,
-) -> usize {
-    visible_count_with_palette(
-        frames,
-        facts,
-        filters,
-        keepers,
-        palette_for_pick(pick_label),
-    )
 }
 
 /// How many surviving frames carry each of `labels` under `palette`, in one pass.
@@ -1410,28 +1334,6 @@ pub fn visible_counts_by_label_with_palette(
         }
     }
     counts
-}
-
-/// How many surviving frames carry each of `labels`, in one pass. The caller
-/// passes the candidate filters (label unset) it counted before per label, so
-/// the shared predicate runs once, not once per label. A label outside
-/// `labels` counts nowhere, exactly as a per-label filter would not see it.
-pub fn visible_counts_by_label(
-    frames: &[Frame],
-    facts: &HashMap<i64, ReviewFrameFacts>,
-    filters: &Filters,
-    keepers: Option<&HashSet<i64>>,
-    pick_label: Option<&str>,
-    labels: &[&str],
-) -> Vec<usize> {
-    visible_counts_by_label_with_palette(
-        frames,
-        facts,
-        filters,
-        keepers,
-        palette_for_pick(pick_label),
-        labels,
-    )
 }
 
 fn uncertainty(frame: &Frame) -> i64 {
@@ -1676,6 +1578,81 @@ pub fn burst_rank_map(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // The toolbar filters under the default colours.
+
+    fn palette_for_pick(pick_label: Option<&str>) -> crate::side_filters::LabelPalette<'static> {
+        crate::side_filters::LabelPalette {
+            pick: crate::side_filters::normalize_label(pick_label).or(Some("blue")),
+            ..crate::side_filters::LabelPalette::default()
+        }
+    }
+
+    fn visible_frames(
+        frames: &[Frame],
+        facts: &HashMap<i64, ReviewFrameFacts>,
+        filters: &Filters,
+        keepers: Option<&HashSet<i64>>,
+        pick_label: Option<&str>,
+    ) -> Vec<Frame> {
+        visible_frames_with_palette(
+            frames,
+            facts,
+            filters,
+            keepers,
+            palette_for_pick(pick_label),
+        )
+    }
+
+    fn visible_refs<'a>(
+        frames: &'a [Frame],
+        facts: &HashMap<i64, ReviewFrameFacts>,
+        filters: &Filters,
+        keepers: Option<&HashSet<i64>>,
+        pick_label: Option<&str>,
+    ) -> Vec<&'a Frame> {
+        visible_refs_with_palette(
+            frames,
+            facts,
+            filters,
+            keepers,
+            palette_for_pick(pick_label),
+        )
+    }
+
+    fn visible_counts_by_label(
+        frames: &[Frame],
+        facts: &HashMap<i64, ReviewFrameFacts>,
+        filters: &Filters,
+        keepers: Option<&HashSet<i64>>,
+        pick_label: Option<&str>,
+        labels: &[&str],
+    ) -> Vec<usize> {
+        visible_counts_by_label_with_palette(
+            frames,
+            facts,
+            filters,
+            keepers,
+            palette_for_pick(pick_label),
+            labels,
+        )
+    }
+
+    fn visible_count(
+        frames: &[Frame],
+        facts: &HashMap<i64, ReviewFrameFacts>,
+        filters: &Filters,
+        keepers: Option<&HashSet<i64>>,
+        pick_label: Option<&str>,
+    ) -> usize {
+        visible_count_with_palette(
+            frames,
+            facts,
+            filters,
+            keepers,
+            palette_for_pick(pick_label),
+        )
+    }
 
     fn frame(id: i64) -> Frame {
         Frame {
@@ -2754,8 +2731,8 @@ mod tests {
     }
 
     #[test]
-    fn manual_zero_stars_wins_over_an_automatic_keeper_and_filtering_preserves_rejects() {
-        let frames = vec![
+    fn manual_zero_stars_wins_over_an_automatic_keeper() {
+        let frames = [
             Frame {
                 path: "C:\\Photos\\A.CR3".into(),
                 rating: Some(0.95),
@@ -2771,20 +2748,6 @@ mod tests {
         ];
         assert_eq!(frame_stars(&frames[0]), 0);
         assert_eq!(frame_stars(&frames[1]), 4);
-        assert_eq!(
-            filter_frames(&frames, "", 1, "all")
-                .iter()
-                .map(|f| f.id)
-                .collect::<Vec<_>>(),
-            vec![2]
-        );
-        assert_eq!(
-            filter_frames(&frames, "a.cr3", 0, "rejected")
-                .iter()
-                .map(|f| f.id)
-                .collect::<Vec<_>>(),
-            vec![1]
-        );
         assert_eq!(filename(&frames[0].path), "A.CR3");
     }
 

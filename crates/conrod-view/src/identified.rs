@@ -54,16 +54,10 @@ pub struct ReadRow {
     pub driver: Option<String>,
     pub colour: Option<String>,
     pub confidence: f64,
-    /// `confirmed`, `not_listed`, or `None` (no list, or no number).
+    /// `confirmed`, `ambiguous`, `not_listed`, or `None` (no list, or no number).
     pub entry: Option<&'static str>,
     pub reviewed: bool,
     pub rejected: bool,
-}
-
-/// The fields worth showing for one detection, strongest first, each already a
-/// string or `None`.
-pub fn read_of(row: &IdentifiedRow) -> ReadRow {
-    read_with(row, &attributes_of(row.attributes.as_deref()))
 }
 
 fn read_with(row: &IdentifiedRow, attrs: &Attributes) -> ReadRow {
@@ -149,6 +143,7 @@ impl Reading {
         let share = (read.confidence * 100.0).round() as i64;
         let (sure, doubt) = match entry_note(&attrs) {
             Some(note) if note.kind == "not_listed" => (t("Not listed", None, None), note.title),
+            Some(note) if note.kind == "ambiguous" => (note.label, note.title),
             _ if read.confidence < SURE => (
                 if share > 0 {
                     format!("{share}%")
@@ -314,19 +309,6 @@ mod tests {
             Some(1)
         );
         assert!(attributes_of(Some("[1,2]")).is_empty());
-    }
-
-    #[test]
-    fn the_read_fields_come_from_the_row_first_then_the_attributes() {
-        let read = read_of(&row());
-        assert_eq!(read.number.as_deref(), Some("23"));
-        assert_eq!(read.plate.as_deref(), Some("MNT911"));
-        assert_eq!(read.vehicle.as_deref(), Some("Porsche 911 GT3 R"));
-        assert_eq!(read.team.as_deref(), Some("Manthey"));
-        assert_eq!(read.driver.as_deref(), Some("Dick Johnson"));
-        assert_eq!(read.confidence, 0.95);
-        assert!(!read.reviewed);
-        assert_eq!(read_of(&IdentifiedRow::default()).vehicle, None);
     }
 
     #[test]

@@ -15,17 +15,6 @@ pub const SENSITIVITIES: [&str; 4] = ["off", "gentle", "normal", "eager"];
 pub const DEFAULT_PAUSE: f64 = 0.8;
 pub const DEFAULT_SENSITIVITY: &str = "normal";
 
-/// The six settings keys a grouping change writes, in the engine's own
-/// (snake_case) spelling.
-pub const GROUPING_KEYS: [&str; 6] = [
-    "grouping_stacks",
-    "grouping_sensitivity",
-    "grouping_pause",
-    "grouping_keep_pans",
-    "grouping_merge",
-    "grouping_focus_anchor",
-];
-
 /// The five grouping choices from a settings blob (an album's, the defaults, or
 /// an older payload), always complete.
 #[derive(Debug, Clone, PartialEq)]
@@ -205,9 +194,6 @@ mod tests {
         let patch = grouping_patch(&GroupingValues::default());
         let mut keys: Vec<&String> = patch.keys().collect();
         keys.sort();
-        let mut wanted: Vec<&str> = GROUPING_KEYS.to_vec();
-        wanted.sort();
-        assert_eq!(keys, wanted);
         assert_eq!(patch["grouping_sensitivity"], json!("normal"));
         assert_eq!(patch["grouping_pause"], json!(0.8));
         assert_eq!(patch["grouping_stacks"], json!(true));

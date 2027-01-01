@@ -93,6 +93,9 @@ function Next-Version([string]$V) {
   throw "cannot derive a higher version from $V"
 }
 
+# Stand-in resources, removed again at the end.
+$nested = Join-Path $root 'crates\conrod-ui\resources\pkgcheck'
+
 # Cargo.toml holds the base version the installers are built at; the later
 # ones are built by bumping it (and Cargo.lock to match) and put back after.
 $tomlPath = Join-Path $root 'Cargo.toml'
@@ -152,6 +155,13 @@ class Stub {
     Get-ChildItem (Join-Path $root 'target\release') -Filter 'conrod-stub-*.dll' |
       Remove-Item -Force
     Set-Content (Join-Path $root "target\release\conrod-stub-$Version.dll") "stand-in payload for $Version"
+    # Folders as ExifTool has them: some hold only another folder, and one is
+    # gone in the next version. The uninstaller must leave none of them.
+    Remove-Item $nested -Recurse -Force -ErrorAction SilentlyContinue
+    foreach ($dir in @('lib\Image\ExifTool', 'lib\File', "only-$Version\deeper")) {
+      New-Item -ItemType Directory -Force (Join-Path $nested $dir) | Out-Null
+      Set-Content (Join-Path $nested "$dir\file.txt") 'stand-in resource'
+    }
     Set-Version $Version
     # Out-Host, or cargo's output comes back as this function's return value.
     & cargo packager --release -f nsis | Out-Host
@@ -212,13 +222,17 @@ class Stub {
     Assert-Installed $step $to
     Assert-Gone $step "$instDir\conrod-stub-$from.dll" "leftover from $from"
     if (-not (Test-Path "$instDir\conrod-stub-$to.dll")) { Fail $step "staged DLL for $to not installed" }
+    Assert-Gone $step "$instDir\resources\pkgcheck\only-$from" "empty folders from $from"
+    if (-not (Test-Path "$instDir\resources\pkgcheck\lib\Image\ExifTool\file.txt")) { Fail $step 'nested resources not installed' }
     Assert-StubLog $step ''
     Assert-Markers $step
   }
 
-  # d. A silent uninstall removes everything it installed. The uninstaller
+  # d. A silent uninstall removes everything it installed, and the empty
+  # folders an older version left there. The uninstaller
   # relaunches a copy of itself from a temp folder and the launcher exits at
   # once, so wait for the removal itself, not the process.
+  New-Item -ItemType Directory -Force "$instDir\resources\left-by-older\empty" | Out-Null
   Invoke-Step 'd: uninstall silently' "$instDir\uninstall.exe" @('/S') 180
   $deadline = (Get-Date).AddSeconds(120)
   while (((Test-Path $instDir) -or (Test-Path $uninstKey)) -and (Get-Date) -lt $deadline) {
@@ -239,4 +253,5 @@ class Stub {
 } finally {
   [IO.File]::WriteAllText($tomlPath, $origToml)
   [IO.File]::WriteAllText($lockPath, $origLock)
+  Remove-Item $nested -Recurse -Force -ErrorAction SilentlyContinue
 }

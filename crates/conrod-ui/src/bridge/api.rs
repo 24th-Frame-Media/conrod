@@ -34,8 +34,6 @@ impl Api {
         Value::Object(object)
     }
 
-    // ---- bootstrap, library and review ---------------------------------
-
     pub fn bootstrap(&self) -> anyhow::Result<Value> {
         self.call("bootstrap", json!({}))
     }

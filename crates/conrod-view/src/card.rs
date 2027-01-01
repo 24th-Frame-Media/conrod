@@ -11,13 +11,6 @@ use crate::i18n::{t, utc_parts};
 /// The most dots a card draws; the rest of a longer burst is "+N".
 pub const DOT_WINDOW: usize = 7;
 
-/// A card at least this wide (logical pixels) has its second line.
-pub const LINE_TWO_MIN: f32 = 170.0;
-
-/// A card at least this wide has its stars; narrower, the dots stay and the
-/// pill shrinks.
-pub const STARS_MIN: f32 = 130.0;
-
 /// One frame's dot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Dot {
@@ -494,10 +487,5 @@ mod tests {
         assert_eq!(star_words(3), ("★★★".to_string(), "★★".to_string()));
         assert_eq!(star_words(0), (String::new(), "★★★★★".to_string()));
         assert_eq!(star_words(9), ("★★★★★".to_string(), String::new()));
-    }
-
-    #[test]
-    fn the_widths_that_drop_a_part_are_in_the_right_order() {
-        const { assert!(STARS_MIN < LINE_TWO_MIN) };
     }
 }

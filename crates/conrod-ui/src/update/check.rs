@@ -100,27 +100,6 @@ fn friendly(error: String) -> String {
     }
 }
 
-/// Read the release metadata directly when the updater found a newer version
-/// whose `platforms` object omits the current platform (e.g. `linux-x86_64`).
-fn fetch_release(endpoint: &str) -> Result<cargo_packager_updater::RemoteRelease, String> {
-    let response = cargo_packager_updater::reqwest::blocking::Client::new()
-        .get(endpoint)
-        .header(
-            cargo_packager_updater::http::header::ACCEPT,
-            "application/json",
-        )
-        .send()
-        .map_err(|error| friendly(error.to_string()))?;
-    if !response.status().is_success() {
-        return Err(friendly(
-            cargo_packager_updater::Error::ReleaseNotFound.to_string(),
-        ));
-    }
-    response
-        .json::<cargo_packager_updater::RemoteRelease>()
-        .map_err(|error| friendly(error.to_string()))
-}
-
 /// The blocking check, on the caller's thread. `Ok(None)` is up to date.
 pub fn find(channel: Channel) -> Result<Option<Available>, String> {
     find_from(current_version(), channel.endpoint())
@@ -131,10 +110,10 @@ pub fn find(channel: Channel) -> Result<Option<Available>, String> {
 /// manifest's signature travels with the update it announces. When the current
 /// platform has no entry in `platforms` (such as Linux `.tar.zst`), a newer
 /// manifest still reports [`Available`] with `update: None` so the UI can link
-/// to the releases page instead of failing with `TargetNotFound`.
+/// to the release page instead of failing with `TargetNotFound`.
 pub fn find_from(current: semver::Version, endpoint: &str) -> Result<Option<Available>, String> {
     let current_text = current.to_string();
-    match cargo_packager_updater::check_update(current, config_at(endpoint)) {
+    match cargo_packager_updater::check_update(current.clone(), config_at(endpoint)) {
         // The crate compares versions too; keeping the rule here makes it
         // testable and visible: a manifest that names this build, or an older
         // one, is not an update. Never an older version, on either channel.
@@ -146,19 +125,66 @@ pub fn find_from(current: semver::Version, endpoint: &str) -> Result<Option<Avai
                 update: Some(update),
             })),
         Err(cargo_packager_updater::Error::TargetNotFound(_)) => {
-            let release = fetch_release(endpoint)?;
-            let remote_version = release.version.to_string();
-            if is_newer(&current_text, &remote_version) {
-                Ok(Some(Available {
-                    version: remote_version,
-                    notes: release.notes.unwrap_or_default(),
-                    update: None,
-                }))
-            } else {
-                Ok(None)
-            }
+            Ok(newer_release(&current, endpoint)?.map(|release| Available {
+                version: release.version,
+                notes: release.notes,
+                update: None,
+            }))
         }
         Err(error) => Err(friendly(error.to_string())),
+    }
+}
+
+/// What a manifest says of the newest release, for a copy no installer in it
+/// fits. The manifests name a Windows installer and nothing else, and the
+/// updater reads that as an error even when there is a newer version (#83).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+pub struct Release {
+    pub version: String,
+    #[serde(default)]
+    pub notes: String,
+}
+
+/// How long a check by hand waits for the manifest.
+const MANIFEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// The release at `endpoint`, when it is newer than `current`. It carries no
+/// installer, so nothing of it is ever run: the window only names the version
+/// and opens Conrod's own release page.
+pub fn newer_release(current: &semver::Version, endpoint: &str) -> Result<Option<Release>, String> {
+    let text = conrod_io::assets::fetch_text(endpoint, MANIFEST_TIMEOUT)?;
+    let release: Release = serde_json::from_str(&text)
+        .map_err(|_| "The update information could not be read.".to_string())?;
+    Ok(Some(release).filter(|r| is_newer(&current.to_string(), &r.version)))
+}
+
+/// The page to download `version` from. A version that is not one gets the
+/// list of releases, so no text of the manifest ends up in an address.
+pub fn release_page(version: &str) -> String {
+    const RELEASES: &str = "https://github.com/24th-Frame-Media/conrod/releases";
+    match semver::Version::parse(version) {
+        Ok(version) => format!("{RELEASES}/tag/v{version}"),
+        Err(_) => RELEASES.into(),
+    }
+}
+
+/// One check, the way this copy is updated.
+fn look(channel: Channel) -> Outcome {
+    let found = if super::by_hand() {
+        newer_release(&current_version(), channel.endpoint()).map(|found| {
+            found.map(|release| Available {
+                version: release.version,
+                notes: release.notes,
+                update: None,
+            })
+        })
+    } else {
+        find(channel)
+    };
+    match found {
+        Ok(Some(available)) => Outcome::Found(available),
+        Ok(None) => Outcome::UpToDate,
+        Err(error) => Outcome::Failed(error),
     }
 }
 
@@ -234,11 +260,7 @@ fn start_inner(app: Weak<App>, channel: Channel, fresh: bool) {
     let spawned = std::thread::Builder::new()
         .name("conrod-update-check".into())
         .spawn(move || {
-            let outcome = match find(channel) {
-                Ok(Some(found)) => Outcome::Found(found),
-                Ok(None) => Outcome::UpToDate,
-                Err(error) => Outcome::Failed(error),
-            };
+            let outcome = look(channel);
             // A check that reached an answer settles the daily rule; one that
             // did not is retried at the next launch. A stale check, replaced
             // after a channel change, settles nothing and shows nothing. The
@@ -262,11 +284,11 @@ fn start_inner(app: Weak<App>, channel: Channel, fresh: bool) {
                         notes,
                         update,
                     }) => {
-                        let can_install = update.is_some();
+                        let by_hand = super::by_hand() || update.is_none();
                         *pending().lock().unwrap_or_else(|e| e.into_inner()) = update;
                         state.set_available(true);
                         state.set_up_to_date(false);
-                        state.set_can_install(can_install);
+                        state.set_by_hand(by_hand);
                         state.set_version(version.into());
                         state.set_notes(notes.into());
                     }
@@ -274,7 +296,7 @@ fn start_inner(app: Weak<App>, channel: Channel, fresh: bool) {
                         *pending().lock().unwrap_or_else(|e| e.into_inner()) = None;
                         state.set_available(false);
                         state.set_up_to_date(true);
-                        state.set_can_install(false);
+                        state.set_by_hand(super::by_hand());
                         state.set_version("".into());
                         state.set_notes("".into());
                     }
@@ -465,6 +487,41 @@ mod tests {
                 .unwrap()
                 .is_none(),
             "an older beta is not an update"
+        );
+    }
+
+    /// Issue 83: the manifests a release publishes hold Windows keys only.
+    #[test]
+    fn a_manifest_without_a_linux_installer_still_tells_of_the_new_version() {
+        let url = serve(MANIFEST.into());
+        let found = newer_release(&version("1.0.5"), &url)
+            .expect("a manifest for Windows is not an error here")
+            .expect("1.0.6 is newer than 1.0.5");
+        assert_eq!(found.version, "1.0.6");
+        assert_eq!(found.notes, "Faster grid, fixed export.");
+        assert_eq!(
+            newer_release(&version("1.0.6"), &url),
+            Ok(None),
+            "the same version is up to date"
+        );
+        assert_eq!(newer_release(&version("2.0.0-beta.4"), &url), Ok(None));
+        // An unreadable reply is said in words, not as a parser's error.
+        let broken = serve("<html>not a manifest</html>".into());
+        assert_eq!(
+            newer_release(&version("1.0.5"), &broken),
+            Err("The update information could not be read.".into())
+        );
+    }
+
+    #[test]
+    fn the_download_page_is_always_conrods_own() {
+        assert_eq!(
+            release_page("2.0.0-beta.5"),
+            "https://github.com/24th-Frame-Media/conrod/releases/tag/v2.0.0-beta.5"
+        );
+        assert_eq!(
+            release_page("1.0.0/../../elsewhere"),
+            "https://github.com/24th-Frame-Media/conrod/releases"
         );
     }
 

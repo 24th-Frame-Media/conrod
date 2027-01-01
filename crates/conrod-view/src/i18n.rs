@@ -58,7 +58,6 @@ pub const LOCALES: [Locale; 8] = [
     },
 ];
 
-pub const LOCALE_CODES: [&str; 8] = ["en", "es", "de", "fr", "ja", "pt-BR", "zh-Hans", "tr"];
 pub const AUTO: &str = "auto";
 /// The storage key the Slint host persists the choice under; kept for parity.
 pub const STORAGE_KEY: &str = "conrod.locale";
@@ -157,7 +156,7 @@ pub fn detect_locale(system_tag: Option<&str>) -> &'static str {
     normalize_locale(system_tag.unwrap_or("en"))
 }
 
-/// The locale in use, resolved: always one of [`LOCALE_CODES`].
+/// The locale in use, resolved: always one of the spoken ones.
 pub fn get_locale() -> String {
     STATE.with(|state| state.borrow().locale.clone())
 }
@@ -614,7 +613,6 @@ mod tests {
                 "Türkçe",
             ]
         );
-        assert_eq!(LOCALE_CODES.len(), 8);
         assert_eq!(AUTO, "auto");
         __reset_for_tests();
         assert_eq!(spoken(), vec![LOCALES[0]]);

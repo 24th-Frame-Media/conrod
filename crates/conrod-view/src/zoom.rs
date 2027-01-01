@@ -74,18 +74,6 @@ pub fn fit_scale_and_size(
     }
 }
 
-/// The shape the stage takes: the photo's own shape once the file is known,
-/// else the frame's recorded one.
-pub fn stage_ratio(frame_w: f64, frame_h: f64, natural_w: f64, natural_h: f64) -> f64 {
-    if natural_w > 0.0 && natural_h > 0.0 {
-        return natural_w / natural_h;
-    }
-    if frame_w > 0.0 && frame_h > 0.0 {
-        return frame_w / frame_h;
-    }
-    3.0 / 2.0
-}
-
 /// How far the photo may move from the middle: its own edges stop at the
 /// stage's edges.
 pub fn clamp_pan(value: f64, scale: f64, image_dimension: f64, container_dimension: f64) -> f64 {
@@ -168,33 +156,6 @@ pub fn focus_view(
     }
 }
 
-/// The gap between compared frames, physical pixels.
-pub const TILE_GAP: f64 = 4.0;
-
-/// The compare view's grid: one frame, two side by side, or three or four in a
-/// square.
-pub fn tile_grid(n: usize) -> (usize, usize) {
-    match n {
-        0 | 1 => (1, 1),
-        2 => (2, 1),
-        _ => (2, 2),
-    }
-}
-
-/// Where each of `n` tiles goes in a view of `width` by `height` physical
-/// pixels: x, y, width, height, with `TILE_GAP` between.
-pub fn tile_rects(width: f64, height: f64, n: usize) -> Vec<(f64, f64, f64, f64)> {
-    let (cols, rows) = tile_grid(n);
-    let w = ((width - TILE_GAP * (cols - 1) as f64) / cols as f64).max(1.0);
-    let h = ((height - TILE_GAP * (rows - 1) as f64) / rows as f64).max(1.0);
-    (0..n.max(1))
-        .map(|k| {
-            let (col, row) = ((k % cols) as f64, (k / cols) as f64);
-            (col * (w + TILE_GAP), row * (h + TILE_GAP), w, h)
-        })
-        .collect()
-}
-
 /// The zoom in display pixels per image pixel: `asked` when it is one, else the
 /// fit of an `image` into a `cell`. A fit never enlarges.
 pub fn effective(asked: f64, cell: (f64, f64), image: (f64, f64)) -> f64 {
@@ -269,13 +230,6 @@ mod tests {
         let none = fit_scale_and_size(0.0, 0.0, 0.0, 0.0);
         assert_eq!(none.image_w, 800.0);
         assert_eq!(none.image_h, 600.0);
-    }
-
-    #[test]
-    fn the_stage_takes_the_photos_own_shape_not_the_recorded_one() {
-        assert_eq!(stage_ratio(6000.0, 4000.0, 800.0, 1200.0), 800.0 / 1200.0);
-        assert_eq!(stage_ratio(4000.0, 6000.0, 0.0, 0.0), 4000.0 / 6000.0);
-        assert_eq!(stage_ratio(0.0, 0.0, 0.0, 0.0), 1.5);
     }
 
     #[test]
@@ -366,16 +320,5 @@ mod tests {
         assert_eq!(effective(0.0, (1000.0, 1000.0), (400.0, 300.0)), 1.0);
         assert_eq!(effective(2.0, (1000.0, 1000.0), (6000.0, 4000.0)), 2.0);
         assert_eq!(effective(0.25, (10.0, 10.0), (6000.0, 4000.0)), 0.25);
-    }
-
-    #[test]
-    fn tile_grid_and_rects_lay_out_compare_slots() {
-        assert_eq!(tile_grid(1), (1, 1));
-        assert_eq!(tile_grid(2), (2, 1));
-        assert_eq!(tile_grid(3), (2, 2));
-        assert_eq!(tile_grid(4), (2, 2));
-        let rects = tile_rects(1000.0, 600.0, 2);
-        assert_eq!(rects[0], (0.0, 0.0, 498.0, 600.0));
-        assert_eq!(rects[1], (502.0, 0.0, 498.0, 600.0));
     }
 }

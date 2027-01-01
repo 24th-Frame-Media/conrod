@@ -78,7 +78,7 @@ struct Item {
     /// Visible action effects, as the model reported them.
     action: Vec<String>,
     /// How the number stands against the entry list: `confirmed`,
-    /// `not_listed`, or `None` (no list, or no number).
+    /// `ambiguous`, `not_listed`, or `None` (no list, or no number).
     entry: Option<String>,
     failures: Vec<String>,
     ms: f64,

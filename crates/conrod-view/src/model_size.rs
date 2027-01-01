@@ -8,7 +8,7 @@
 
 use serde_json::Value;
 
-use crate::ai_card::{pack_size_words, vram_words};
+use crate::ai_card::vram_words;
 use crate::i18n::t;
 use crate::types::{ModelSizeModel, ModelSizeOption, Settings};
 
@@ -163,25 +163,6 @@ pub fn size_download_bytes(option: Option<&ModelSizeOption>) -> f64 {
         option.download_bytes
     };
     bytes.max(0) as f64
-}
-
-/// What a download of this size costs now, in plain words.
-pub fn size_download_words(option: Option<&ModelSizeOption>) -> String {
-    let Some(option) = option else {
-        return String::new();
-    };
-    if option.installed {
-        return t("On this PC", None, None);
-    }
-    let bytes = size_download_bytes(Some(option));
-    if bytes > 0.0 {
-        return t(
-            "About {size} download",
-            Some(&[("size", pack_size_words(bytes))]),
-            None,
-        );
-    }
-    String::new()
 }
 
 /// One radio of the wizard or the Settings card.
@@ -520,11 +501,6 @@ mod tests {
         // disk.
         let mut shared = size_option(Some(&spotter), "small").unwrap().clone();
         shared.missing_bytes = 1_107_410_272;
-        assert_eq!(size_download_words(Some(&shared)), "About 1.1 GB download");
-        assert_eq!(
-            size_download_words(size_option(Some(&installed), "small")),
-            "On this PC"
-        );
     }
 
     #[test]

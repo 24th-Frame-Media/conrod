@@ -10,19 +10,25 @@
 //!   and a field that contradicts the entry is listed in `entry_conflict`.
 //! - The number is not in the list: the read stays as it is, editable, and is
 //!   marked `not_listed`; its confidence is capped at [`UNSURE_CEILING`].
+//! - The number is in the list more than once, for different cars or drivers,
+//!   and the album's group does not say which: only what those rows share is
+//!   taken, the rest stays as read, and it is marked `ambiguous`.
 //! - No number, or no list: nothing changes.
 //!
 //! A field a person typed (listed in `hand`) is never replaced. Reconciling is
 //! idempotent: an earlier pass's `read_*` values are put back first, so the
 //! same attributes reconcile the same way against a newer list or number.
 
-use crate::entrylist::EntryList;
+use crate::entrylist::{EntryList, Resolved};
 use serde_json::{json, Map, Value};
 
 /// The number is in the entry list; the car's fields come from it.
 pub const CONFIRMED: &str = "confirmed";
 /// A number was read, but the entry list has no such car.
 pub const NOT_LISTED: &str = "not_listed";
+/// The entry list has the number for more than one car or driver, and nothing
+/// says which of them this is.
+pub const AMBIGUOUS: &str = "ambiguous";
 /// The highest confidence a read the entry list does not back may show.
 pub const UNSURE_CEILING: f64 = 0.5;
 
@@ -173,11 +179,14 @@ fn restore(attrs: &mut Map<String, Value>) {
 
 /// Reconciles one subject's attributes with the list; see the module notes.
 /// `number` is the stored number column when there is one (it wins over the
-/// attributes' copy). Returns [`CONFIRMED`], [`NOT_LISTED`] or `None`.
+/// attributes' copy). `album_group` is the group or class the album is set to
+/// now; without one, the group the run stored beside the read counts. Returns
+/// [`CONFIRMED`], [`AMBIGUOUS`], [`NOT_LISTED`] or `None`.
 pub fn reconcile(
     list: &EntryList,
     attrs: &mut Map<String, Value>,
     number: Option<&str>,
+    album_group: Option<&str>,
 ) -> Option<&'static str> {
     restore(attrs);
     let number = number
@@ -188,10 +197,14 @@ pub fn reconcile(
     if list.is_empty() {
         return None;
     }
-    // A number the list holds in several groups is told apart by the group the
-    // run stored beside the read (`entry_group`); without one, the first row.
-    let group = text(attrs, "entry_group");
-    let Some(entry) = list.get_in(&number, group.as_deref()) else {
+    // A number the list holds in several groups is told apart by the album's
+    // group. An album set to its group after it was read needs no second read.
+    let group = album_group
+        .map(str::trim)
+        .filter(|g| !g.is_empty())
+        .map(str::to_owned)
+        .or_else(|| text(attrs, "entry_group"));
+    let Some(Resolved { entry, settled }) = list.resolve(&number, group.as_deref()) else {
         cap(attrs, "number_conf");
         cap(attrs, "vlm_conf");
         attrs.insert("entry".into(), json!(NOT_LISTED));
@@ -236,11 +249,12 @@ pub fn reconcile(
     if conflicts.iter().any(|f| *f == "make" || *f == "model") {
         cap(attrs, "vlm_conf");
     }
-    attrs.insert("entry".into(), json!(CONFIRMED));
+    let state = if settled { CONFIRMED } else { AMBIGUOUS };
+    attrs.insert("entry".into(), json!(state));
     if !conflicts.is_empty() {
         attrs.insert("entry_conflict".into(), json!(conflicts));
     }
-    Some(CONFIRMED)
+    Some(state)
 }
 
 #[cfg(test)]
@@ -264,7 +278,7 @@ mod tests {
         let mut a = attrs(
             r#"{"race_number":"88","make":"Holden","model":"Commodore","colour":"red","vlm_conf":0.98,"number_conf":0.97}"#,
         );
-        assert_eq!(reconcile(&list, &mut a, None), Some(CONFIRMED));
+        assert_eq!(reconcile(&list, &mut a, None, None), Some(CONFIRMED));
         assert_eq!(a["make"], "Ford");
         assert_eq!(a["model"], "Mustang S650");
         assert_eq!(a["team"], "Delta Engineering");
@@ -285,7 +299,7 @@ mod tests {
     fn a_read_that_agrees_is_not_a_conflict() {
         let list = fixture();
         let mut a = attrs(r#"{"race_number":"1","make":"toyota","model":"Supra","vlm_conf":0.9}"#);
-        reconcile(&list, &mut a, None);
+        reconcile(&list, &mut a, None, None);
         assert_eq!(a["model"], "GR Supra");
         assert!(a.get("entry_conflict").is_none());
         assert_eq!(a["vlm_conf"], json!(0.9));
@@ -299,14 +313,17 @@ mod tests {
         for number in ["7", "07", "007", "#7", "#007"] {
             let mut a = attrs("{}");
             assert_eq!(
-                reconcile(&list, &mut a, Some(number)),
+                reconcile(&list, &mut a, Some(number), None),
                 Some(CONFIRMED),
                 "{number}"
             );
             assert_eq!(a["team"], "Charlie Team");
         }
         let mut a = attrs("{}");
-        assert_eq!(reconcile(&list, &mut a, Some("c151")), Some(CONFIRMED));
+        assert_eq!(
+            reconcile(&list, &mut a, Some("c151"), None),
+            Some(CONFIRMED)
+        );
         assert_eq!(a["model"], "Chevelle");
     }
 
@@ -314,13 +331,61 @@ mod tests {
     fn a_letter_suffix_stays_as_written() {
         let list = fixture();
         let mut a = attrs(r#"{"race_number":"103F"}"#);
-        assert_eq!(reconcile(&list, &mut a, None), Some(CONFIRMED));
+        assert_eq!(reconcile(&list, &mut a, None, None), Some(CONFIRMED));
         assert_eq!(a["model"], "Falcon");
         // A different class letter is a different car.
         let mut b = attrs(r#"{"race_number":"103G"}"#);
-        assert_eq!(reconcile(&list, &mut b, None), Some(NOT_LISTED));
+        assert_eq!(reconcile(&list, &mut b, None, None), Some(NOT_LISTED));
         let mut c = attrs(r#"{"race_number":"D151"}"#);
-        assert_eq!(reconcile(&list, &mut c, None), Some(NOT_LISTED));
+        assert_eq!(reconcile(&list, &mut c, None, None), Some(NOT_LISTED));
+    }
+
+    #[test]
+    fn a_number_listed_for_two_drivers_never_takes_the_first_of_them() {
+        let list = entrylist::parse(
+            "number,driver,team,make,model,group\n\
+             78,Garnet Gray,Alpha,Mazda,RX-7,Group A\n\
+             78,Mark Moss,Bravo,Mazda,MX-5,Group B\n",
+        )
+        .unwrap();
+        let raw = r#"{"race_number":"78","make":"Mazda","model":"MX-5","number_conf":0.97}"#;
+        let mut a = attrs(raw);
+        assert_eq!(reconcile(&list, &mut a, None, None), Some(AMBIGUOUS));
+        assert_eq!(a["entry"], AMBIGUOUS);
+        assert!(a.get("driver").is_none(), "no driver is guessed");
+        assert!(a.get("team").is_none());
+        assert_eq!(a["model"], "MX-5", "the car stays as read");
+        assert!(a.get("entry_conflict").is_none());
+        assert_eq!(a["number_conf"], json!(0.97), "the number is in the list");
+        // Setting the album's group afterwards settles it without a new read.
+        assert_eq!(
+            reconcile(&list, &mut a, None, Some("Group B")),
+            Some(CONFIRMED)
+        );
+        assert_eq!(a["driver"], "Mark Moss");
+        // And the album's group wins over the one an earlier run stored.
+        a.insert("entry_group".into(), json!("Group B"));
+        reconcile(&list, &mut a, None, Some("Group A"));
+        assert_eq!(a["driver"], "Garnet Gray");
+        reconcile(&list, &mut a, None, None);
+        assert_eq!(a["driver"], "Mark Moss");
+        // Taking it away again puts the read back.
+        a.remove("entry_group");
+        assert_eq!(reconcile(&list, &mut a, None, None), Some(AMBIGUOUS));
+        assert!(a.get("driver").is_none());
+    }
+
+    #[test]
+    fn a_number_of_another_group_is_not_this_albums_car() {
+        let list =
+            entrylist::parse("number,driver,group\n5,Dan Dale,Group A\n6,Eve East,Group B\n")
+                .unwrap();
+        let mut a = attrs(r#"{"race_number":"5"}"#);
+        assert_eq!(
+            reconcile(&list, &mut a, None, Some("Group B")),
+            Some(NOT_LISTED)
+        );
+        assert!(a.get("driver").is_none());
     }
 
     #[test]
@@ -329,7 +394,7 @@ mod tests {
         let mut a = attrs(
             r#"{"race_number":"021","make":"Ford","model":"Falcon","number_conf":0.98,"vlm_conf":0.98}"#,
         );
-        assert_eq!(reconcile(&list, &mut a, None), Some(NOT_LISTED));
+        assert_eq!(reconcile(&list, &mut a, None, None), Some(NOT_LISTED));
         assert_eq!(a["entry"], NOT_LISTED);
         assert_eq!(a["make"], "Ford");
         assert_eq!(a["model"], "Falcon");
@@ -352,7 +417,7 @@ mod tests {
             let mut a = attrs(&format!(
                 r#"{{"race_number":"1","make":"{make}","model":"{model}","vlm_conf":0.99}}"#
             ));
-            assert_eq!(reconcile(&list, &mut a, None), Some(CONFIRMED));
+            assert_eq!(reconcile(&list, &mut a, None, None), Some(CONFIRMED));
             assert_eq!(a["make"], "Toyota");
             if a.get("entry_conflict").is_some() {
                 conflicted += 1;
@@ -368,13 +433,13 @@ mod tests {
         let list = fixture();
         let mut a =
             attrs(r#"{"race_number":"2","make":"Holden","model":"Commodore","vlm_conf":0.95}"#);
-        reconcile(&list, &mut a, None);
+        reconcile(&list, &mut a, None, None);
         let once = a.clone();
-        reconcile(&list, &mut a, None);
+        reconcile(&list, &mut a, None, None);
         assert_eq!(a, once, "idempotent");
         // The number is corrected to one the list does not have.
         a.insert("race_number".into(), json!("99"));
-        assert_eq!(reconcile(&list, &mut a, None), Some(NOT_LISTED));
+        assert_eq!(reconcile(&list, &mut a, None, None), Some(NOT_LISTED));
         assert_eq!(a["make"], "Holden");
         assert_eq!(a["model"], "Commodore");
         assert!(a.get("team").is_none(), "the entry's team does not linger");
@@ -382,7 +447,7 @@ mod tests {
         assert_eq!(a["vlm_conf"], json!(UNSURE_CEILING));
         // And with no number at all the read is back as it was.
         a.remove("race_number");
-        assert_eq!(reconcile(&list, &mut a, None), None);
+        assert_eq!(reconcile(&list, &mut a, None, None), None);
         assert_eq!(a["vlm_conf"], json!(0.95));
         assert!(a.get("entry").is_none());
     }
@@ -391,7 +456,7 @@ mod tests {
     fn a_typed_field_is_never_replaced() {
         let list = fixture();
         let mut a = attrs(r#"{"race_number":"4","make":"Holden","hand":["make"]}"#);
-        reconcile(&list, &mut a, None);
+        reconcile(&list, &mut a, None, None);
         assert_eq!(a["make"], "Holden");
         assert_eq!(a["model"], "Camaro ZL1");
         assert!(a.get("entry_conflict").is_none());
@@ -402,10 +467,10 @@ mod tests {
         let empty = entrylist::parse("number,team\n").unwrap();
         let raw = r#"{"race_number":"88","make":"Holden","vlm_conf":0.98}"#;
         let mut a = attrs(raw);
-        assert_eq!(reconcile(&empty, &mut a, None), None);
+        assert_eq!(reconcile(&empty, &mut a, None, None), None);
         assert_eq!(a, attrs(raw));
         let mut b = attrs(r#"{"make":"Holden","vlm_conf":0.98}"#);
-        assert_eq!(reconcile(&fixture(), &mut b, None), None);
+        assert_eq!(reconcile(&fixture(), &mut b, None, None), None);
         assert_eq!(b["vlm_conf"], json!(0.98));
     }
 

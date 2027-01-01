@@ -34,16 +34,6 @@ pub fn model_groups(models: Option<&[ModelInfo]>) -> ModelGroups {
     groups
 }
 
-/// The rows Library's "Install missing" may fetch: Conrod's own required
-/// models, never a vision service.
-pub fn installable_models(models: Option<&[ModelInfo]>) -> Vec<ModelInfo> {
-    model_groups(models)
-        .local
-        .into_iter()
-        .filter(|model| !model.ready)
-        .collect()
-}
-
 fn detail_off(model: &ModelInfo) -> bool {
     model
         .detail
@@ -315,14 +305,6 @@ mod tests {
         assert_eq!(names(&groups.local), ["Detector", "ExifTool"]);
         assert_eq!(names(&groups.optional), ["Decision model"]);
         assert_eq!(names(&groups.vision), ["Vision model"]);
-    }
-
-    #[test]
-    fn install_missing_never_offers_a_vision_service_or_an_opt_in_model() {
-        let names = |rows: Vec<ModelInfo>| rows.iter().map(|m| m.name.clone()).collect::<Vec<_>>();
-        assert_eq!(names(installable_models(Some(&models()))), ["ExifTool"]);
-        let all = models();
-        assert!(installable_models(Some(&[all[3].clone(), all[2].clone()])).is_empty());
     }
 
     #[test]

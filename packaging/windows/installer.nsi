@@ -7,10 +7,9 @@
 ;     installer, instead of overwriting its files in place;
 ;   - the uninstaller keeps shortcuts and data when it runs as half of an update;
 ;   - /ARGS is handed to the relaunched app;
-;   - the uninstaller prunes empty subdirectories under $INSTDIR bottom-up
-;     (lightroom-plugin\, exiftool_files\..., notices\..., and any intermediate
-;     parents omitted or ordered non-bottom-up in resources_dirs) without
-;     touching user-created files;
+;   - the uninstaller removes every empty folder under the ones it installed
+;     into: the template's dir list names only the folders that hold a file, in
+;     no order, so their parents stayed;
 ;   - an install clears lightroom-plugin\ first, so no file of an older plug-in
 ;     stays when the previous version's uninstaller did not run.
 ; docs/dev/installer-compat.md records the full diff and why each line is here.
@@ -345,12 +344,8 @@ Function PageLeaveReinstall
       ${If} $R7 != "wix"
       ${AndIf} $4 != ""
         Delete "$4\uninstall.exe"
-        Push "$4"
-        Call RemoveEmptyDirs
         RMDir "$4"
       ${EndIf}
-      Push "$INSTDIR"
-      Call RemoveEmptyDirs
       RMDir $INSTDIR
     ${EndIf}
   reinst_done:
@@ -663,6 +658,69 @@ Function un.onInit
     StrCpy $UpdateMode 1
 FunctionEnd
 
+; Takes a folder relative to $INSTDIR from the stack and removes the empty
+; folders in its first part ("a" of "a\b\c"), that one included.
+Function un.RemoveEmptyFolders
+  Exch $0
+  Push $1
+  Push $2
+  StrCpy $1 0
+  empty_folders_scan:
+    StrCpy $2 $0 1 $1
+    StrCmp $2 "" empty_folders_whole
+    StrCmp $2 "\" empty_folders_cut
+    StrCmp $2 "/" empty_folders_cut
+    IntOp $1 $1 + 1
+    Goto empty_folders_scan
+  empty_folders_cut:
+    StrCpy $0 $0 $1
+  empty_folders_whole:
+    ; Never $INSTDIR itself: what else is in there is not Conrod's.
+    StrCmp $0 "" empty_folders_done
+    StrCmp $0 "." empty_folders_done
+    StrCmp $0 ".." empty_folders_done
+    Push "$INSTDIR\$0"
+    Call un.PruneFolder
+  empty_folders_done:
+  Pop $2
+  Pop $1
+  Pop $0
+FunctionEnd
+
+; Takes a folder's full path from the stack and removes it and the folders in
+; it, deepest first, as far as they are empty: RMDir without /r leaves any
+; folder that still holds a file. A link to another folder is not followed.
+Function un.PruneFolder
+  Exch $0
+  Push $1
+  Push $2
+  Push $3
+  ; 0x400 is FILE_ATTRIBUTE_REPARSE_POINT; -1 means there is no such folder.
+  System::Call 'kernel32::GetFileAttributes(t r0) i .r3'
+  IntCmp $3 -1 prune_done
+  IntOp $3 $3 & 0x400
+  IntCmp $3 0 0 prune_done prune_done
+  FindFirst $1 $2 "$0\*"
+  prune_next:
+    StrCmp $2 "" prune_close
+    StrCmp $2 "." prune_skip
+    StrCmp $2 ".." prune_skip
+    IfFileExists "$0\$2\*.*" 0 prune_skip
+    Push "$0\$2"
+    Call un.PruneFolder
+  prune_skip:
+    FindNext $1 $2
+    Goto prune_next
+  prune_close:
+  FindClose $1
+  RMDir "$0"
+  prune_done:
+  Pop $3
+  Pop $2
+  Pop $1
+  Pop $0
+FunctionEnd
+
 Section Uninstall
   !insertmacro CheckIfAppIsRunning
 
@@ -698,15 +756,19 @@ Section Uninstall
   ; Delete uninstaller
   Delete "$INSTDIR\uninstall.exe"
 
+  ; resources_dirs names only folders that hold a file, in no order: a parent
+  ; such as resources\exiftool\exiftool_files\lib is missing, and so is a
+  ; folder that only an older version had. So take the first folder of each and
+  ; remove every empty folder below it. A folder with a file in it stays.
   {{#each resources_dirs}}
-  RMDir /REBOOTOK "$INSTDIR\\{{this}}"
+  Push "{{this}}"
+  Call un.RemoveEmptyFolders
   {{/each}}
-  ; resources_dirs lists leaf dirs only and in non-bottom-up order, so
-  ; lightroom-plugin\, exiftool_files\..., and intermediate parents stay
-  ; behind and keep $INSTDIR alive. Prune empty subdirs bottom-up without
-  ; touching any user-created files.
-  Push "$INSTDIR"
-  Call un.RemoveEmptyDirs
+  ; An older version's folders, should this one install nothing into them.
+  Push "resources"
+  Call un.RemoveEmptyFolders
+  Push "lightroom-plugin"
+  Call un.RemoveEmptyFolders
   RMDir "$INSTDIR"
 
   ; Remove shortcuts unless this uninstaller is the first half of an update:
@@ -762,63 +824,6 @@ FunctionEnd
 
 Function un.SkipIfPassive
   ${IfThen} $PassiveMode == 1  ${|} Abort ${|}
-FunctionEnd
-
-; Prune empty directories bottom-up starting at the directory on top of the
-; stack, removing the root itself too if empty. Uses an explicit stack with
-; `FindFirst`/`FindNext`/`FindClose` and `RMDir` (never `RMDir /r`), so any
-; user-created files and their parent directories are left untouched.
-!macro RemoveEmptyDirsBody
-  Exch $R0
-  Push $R1
-  Push $R2
-  Push $R3
-  ${If} $R0 != ""
-  ${AndIf} ${FileExists} "$R0\*.*"
-    Push ""
-    Push $R0
-    ${Do}
-      Pop $R0
-      ${If} $R0 == ""
-        ${ExitDo}
-      ${EndIf}
-      StrCpy $R1 $R0 1
-      ${If} $R1 == "|"
-        StrCpy $R1 $R0 "" 1
-        RMDir "$R1"
-      ${Else}
-        Push "|$R0"
-        ClearErrors
-        FindFirst $R2 $R3 "$R0\*.*"
-        ${IfNot} ${Errors}
-          ${Do}
-            ${If} $R3 != "."
-            ${AndIf} $R3 != ".."
-            ${AndIf} ${FileExists} "$R0\$R3\*.*"
-              Push "$R0\$R3"
-            ${EndIf}
-            ClearErrors
-            FindNext $R2 $R3
-            ${IfThen} ${Errors} ${|} ${ExitDo} ${|}
-          ${Loop}
-          FindClose $R2
-        ${EndIf}
-      ${EndIf}
-    ${Loop}
-  ${EndIf}
-  Pop $R3
-  Pop $R2
-  Pop $R1
-  Pop $R0
-  ClearErrors
-!macroend
-
-Function RemoveEmptyDirs
-  !insertmacro RemoveEmptyDirsBody
-FunctionEnd
-
-Function un.RemoveEmptyDirs
-  !insertmacro RemoveEmptyDirsBody
 FunctionEnd
 
 Function CreateDesktopShortcut

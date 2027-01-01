@@ -165,17 +165,6 @@ pub fn should_show_whats_new(
     compare_versions(&now, &seen) > 0
 }
 
-/// The storage the version last seen lives in. A blocked store reads as never seen.
-pub trait SeenStore {
-    fn get_item(&self, key: &str) -> Option<String>;
-    fn set_item(&mut self, key: &str, value: &str);
-}
-
-/// The version last seen, or `None`.
-pub fn read_seen(storage: Option<&dyn SeenStore>) -> Option<String> {
-    clean(storage?.get_item(SEEN_KEY).as_deref())
-}
-
 const MONTHS: [&str; 12] = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
 ];
@@ -203,17 +192,6 @@ pub fn format_date(date: Option<&str>) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// A store that refuses everything, like a blocked browser store.
-    struct Broken;
-
-    impl SeenStore for Broken {
-        fn get_item(&self, _key: &str) -> Option<String> {
-            None
-        }
-
-        fn set_item(&mut self, _key: &str, _value: &str) {}
-    }
 
     fn entry(version: &str) -> Entry {
         Entry::new(version)
@@ -272,13 +250,6 @@ mod tests {
         assert!(!show(None, None));
         // The running build has no entry of its own: nothing to show.
         assert!(!show(Some("1.2.0"), Some("1.0.0")));
-    }
-
-    #[test]
-    fn read_seen_degrades_to_never_seen_when_storage_throws_or_is_missing() {
-        let broken = Broken;
-        assert_eq!(read_seen(Some(&broken)), None);
-        assert_eq!(read_seen(None), None);
     }
 
     #[test]

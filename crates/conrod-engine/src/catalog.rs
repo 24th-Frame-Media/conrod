@@ -324,7 +324,7 @@ mod tests {
         let map = mapping(&lib.root, &lock(&lib.d().settings))
             .unwrap()
             .unwrap();
-        assert!(map.keywords_for("7", "").contains(&"Alex".into()));
+        assert!(map.keywords_for("7", "", None).contains(&"Alex".into()));
         assert!(entries(lib.d(), "driver\nAlex\n").is_err());
     }
 
