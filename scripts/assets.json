@@ -292,10 +292,10 @@
       "os": "linux",
       "licence": "Artistic-1.0-Perl OR GPL-1.0-or-later (ExifTool by Phil Harvey, Perl distribution; needs perl on PATH)",
       "note": "Linux: used only when no exiftool is bundled or on PATH. Unpacks to <data>/tools/exiftool/exiftool plus lib/.",
-      "sha256": "dcb9f6be1f6705ee826a92d1522e3fec1d0b3749cdc061b03c46873d5fe204fc",
-      "size": 7967796,
+      "sha256": "6ed24bfbe1ce38d0e7800f8e4132f9bfce2a29f4256d924d0458f59fd64b513a",
+      "size": 8705027,
       "sources": [
-        "https://sourceforge.net/projects/exiftool/files/Image-ExifTool-13.64.tar.gz/download"
+        "https://github.com/exiftool/exiftool/archive/refs/tags/13.64.tar.gz"
       ]
     },
     {

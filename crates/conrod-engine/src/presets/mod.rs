@@ -3382,6 +3382,7 @@ crs:PresetType=\"Look\" crs:UUID=\"LOOK-1\">\
         let _ = fs::remove_dir_all(&dir);
     }
 
+    #[cfg(unix)]
     #[test]
     fn round_trip_keep_add_to_clash_replace_and_refusals() {
         let lib = Lib::new("preset-round-trip");

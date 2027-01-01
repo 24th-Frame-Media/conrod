@@ -40,6 +40,10 @@
         },
         {
           "section": "Fixed",
+          "text": "When two drivers share a race number in the entry list, Conrod no longer assigns the wrong driver. Leave the album's group blank to keep only the number and shared details, or set the album's group to pick the matching driver."
+        },
+        {
+          "section": "Fixed",
           "text": "Uninstalling Conrod on Windows now removes empty folders under %LOCALAPPDATA%\\Conrod without touching files you placed there."
         },
         {

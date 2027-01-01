@@ -78,9 +78,9 @@ modules:
       - chmod +x /app/bin/exiftool
     sources:
       - type: archive
-        url: https://sourceforge.net/projects/exiftool/files/Image-ExifTool-13.64.tar.gz/download
+        url: https://github.com/exiftool/exiftool/archive/refs/tags/13.64.tar.gz
         dest-filename: Image-ExifTool-13.64.tar.gz
-        sha256: dcb9f6be1f6705ee826a92d1522e3fec1d0b3749cdc061b03c46873d5fe204fc
+        sha256: 6ed24bfbe1ce38d0e7800f8e4132f9bfce2a29f4256d924d0458f59fd64b513a
 
   # The tree packaging/flatpak/build.sh staged: bin/{Conrod,conrod,conrod-cli},
   # lib/conrod (llama.cpp Vulkan runtime, llama-server, libwebgpu_dawn.so),

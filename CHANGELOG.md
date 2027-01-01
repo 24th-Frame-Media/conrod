@@ -25,6 +25,7 @@ Two-way workflows with Lightroom Classic, Greycard and darktable, an opt-in Deal
 
 - Scanning an album with an unreadable photo no longer stops stars, labels and keywords from being written for the readable photos.
 - Checking for updates in the Linux package now reports new releases and links to the releases page instead of showing a platform error.
+- When two drivers share a race number in the entry list, Conrod no longer assigns the wrong driver. Leave the album's group blank to keep only the number and shared details, or set the album's group to pick the matching driver.
 - Uninstalling Conrod on Windows now removes empty folders under %LOCALAPPDATA%\Conrod without touching files you placed there.
 
 ### Known limits

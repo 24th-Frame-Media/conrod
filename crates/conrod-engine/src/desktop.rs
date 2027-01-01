@@ -5887,10 +5887,12 @@ mod tests {
         let bad = lib.frame("bad.CR3", None);
         lib.sql("UPDATE images SET status='pending' WHERE id=?", [bad]);
 
+        let good_xmp = lib.root.join("good.xmp");
         let reply = lib.run("scan", json!({"jobId": lib.job})).unwrap();
         assert_eq!(reply["jobId"], lib.job);
         for _ in 0..1200 {
-            if !lib.d().scanning()
+            if good_xmp.exists()
+                && !lib.d().scanning()
                 && lib.one::<String>("SELECT status FROM jobs WHERE id=?", [lib.job]) != "scanning"
                 && lock(&lib.d().operations).is_empty()
             {
@@ -5908,7 +5910,6 @@ mod tests {
             lib.one::<String>("SELECT status FROM images WHERE id=?", [bad]),
             "error"
         );
-        let good_xmp = lib.root.join("good.xmp");
         assert!(
             good_xmp.exists(),
             "readable photo received its sidecar on done_errors"
