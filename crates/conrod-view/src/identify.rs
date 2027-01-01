@@ -3,11 +3,9 @@
 //!
 //! Port of `frontend/src/lib/identify.mjs`.
 
-use crate::i18n::t;
 use crate::review::subject_excluded;
 use crate::types::{ReviewDetection, ReviewFrame};
 
-pub const IDENTIFY_SCOPES: [&str; 2] = ["keepers", "everything"];
 pub const DEFAULT_IDENTIFY_SCOPE: &str = "keepers";
 
 /// One choice in the scope pickers.
@@ -41,17 +39,6 @@ pub fn identify_scope_of(value: Option<&str>) -> &'static str {
         Some("everything") => "everything",
         _ => DEFAULT_IDENTIFY_SCOPE,
     }
-}
-
-/// The picker's words for a scope; an unknown value reads as the default.
-pub fn identify_scope_label(value: Option<&str>) -> String {
-    let scope = identify_scope_of(value);
-    let label = IDENTIFY_SCOPE_OPTIONS
-        .iter()
-        .find(|option| option.id == scope)
-        .map(|option| option.label)
-        .unwrap_or(IDENTIFY_SCOPE_OPTIONS[0].label);
-    t(label, None, None)
 }
 
 fn is_vehicle(detection: &ReviewDetection) -> bool {
@@ -91,7 +78,6 @@ mod tests {
     #[test]
     fn the_default_scope_is_keepers_and_an_unknown_value_falls_back_to_it() {
         assert_eq!(DEFAULT_IDENTIFY_SCOPE, "keepers");
-        assert_eq!(IDENTIFY_SCOPES, ["keepers", "everything"]);
         assert_eq!(identify_scope_of(Some("keepers")), "keepers");
         assert_eq!(identify_scope_of(Some("everything")), "everything");
         assert_eq!(identify_scope_of(None), "keepers");
@@ -127,11 +113,6 @@ mod tests {
         assert_eq!(
             IDENTIFY_SCOPE_OPTIONS[1].hint,
             "Every subject, including photos you have not kept."
-        );
-        assert_eq!(identify_scope_label(Some("everything")), "Everything");
-        assert_eq!(
-            identify_scope_label(Some("nonsense")),
-            "Keepers (suggested)"
         );
     }
 }

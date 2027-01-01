@@ -1,18 +1,10 @@
 //! What the bottom filmstrip shows around the current burst: the slice of
-//! bursts to draw, the head line over it, and where the strip scrolls to keep a
-//! thumb in view. Pure, so the numbers are tested here.
+//! bursts to draw and the head line over it. Pure, so the numbers are tested here.
 //!
 //! Port of `frontend/src/lib/filmstrip.mjs`. The layout arithmetic lives in
 //! [`crate::strip`]; this is the burst window and its words.
 
 use crate::i18n::{fmt_number, t};
-
-/// The default number of bursts kept before the current one.
-pub const BEFORE: i64 = 2;
-/// The default number of bursts kept after the current one.
-pub const AFTER: i64 = 3;
-/// The gap kept between a thumb and the view's edge when revealing it.
-pub const MARGIN: f64 = 8.0;
 
 /// The slice of bursts to draw, half-open: `from..to`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -109,50 +101,17 @@ pub fn burst_position_label(index: i64, total: i64, burst: i64, bursts: i64) -> 
     )
 }
 
-/// Where the filmstrip scrolls to keep a thumb in view: none when it is already
-/// fully showing.
-pub fn scroll_to_show(
-    left: f64,
-    width: f64,
-    view_left: f64,
-    view_width: f64,
-    margin: f64,
-) -> Option<f64> {
-    if left < view_left {
-        return Some((left - margin).max(0.0));
-    }
-    if left + width > view_left + view_width {
-        return Some(left + width - view_width + margin);
-    }
-    None
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn the_strip_shows_the_current_burst_with_two_before_and_three_after_kept_inside_the_album() {
-        assert_eq!(
-            burst_window(13, 5, BEFORE, AFTER),
-            BurstWindow { from: 3, to: 9 }
-        );
-        assert_eq!(
-            burst_window(13, 0, BEFORE, AFTER),
-            BurstWindow { from: 0, to: 4 }
-        );
-        assert_eq!(
-            burst_window(13, 12, BEFORE, AFTER),
-            BurstWindow { from: 10, to: 13 }
-        );
-        assert_eq!(
-            burst_window(2, 9, BEFORE, AFTER),
-            BurstWindow { from: 0, to: 2 }
-        );
-        assert_eq!(
-            burst_window(0, 0, BEFORE, AFTER),
-            BurstWindow { from: 0, to: 0 }
-        );
+        assert_eq!(burst_window(13, 5, 2, 3), BurstWindow { from: 3, to: 9 });
+        assert_eq!(burst_window(13, 0, 2, 3), BurstWindow { from: 0, to: 4 });
+        assert_eq!(burst_window(13, 12, 2, 3), BurstWindow { from: 10, to: 13 });
+        assert_eq!(burst_window(2, 9, 2, 3), BurstWindow { from: 0, to: 2 });
+        assert_eq!(burst_window(0, 0, 2, 3), BurstWindow { from: 0, to: 0 });
     }
 
     #[test]
@@ -183,12 +142,5 @@ mod tests {
             burst_position_label(7, 12, 2, 5),
             "Frame 8 of 12 · burst 2 of 5"
         );
-    }
-
-    #[test]
-    fn the_strip_scrolls_only_when_the_thumb_is_cut_off() {
-        assert_eq!(scroll_to_show(100.0, 80.0, 0.0, 500.0, MARGIN), None);
-        assert_eq!(scroll_to_show(20.0, 80.0, 50.0, 500.0, MARGIN), Some(12.0));
-        assert_eq!(scroll_to_show(480.0, 80.0, 0.0, 500.0, MARGIN), Some(68.0));
     }
 }

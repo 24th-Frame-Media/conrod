@@ -225,8 +225,7 @@ export component ThumbCell inherits Rectangle {
     callback pick();
 
     // The parts a narrow card gives up: its second line under 170 px, its
-    // stars under 130 px, where the pills shrink too. The numbers are
-    // `conrod_view::card::LINE_TWO_MIN` and `STARS_MIN`.
+    // stars under 130 px, where the pills shrink too.
     property <bool> small: root.cell-width < 130px;
     property <bool> has-stars: root.cell-width >= 130px;
     // A frame's dot each, where the card has the room for all of them; the

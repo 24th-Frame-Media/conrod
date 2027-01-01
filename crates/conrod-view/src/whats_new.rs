@@ -165,74 +165,6 @@ pub fn should_show_whats_new(
     compare_versions(&now, &seen) > 0
 }
 
-/// What the sheet shows: `fresh` is everything released since the version last
-/// seen, newest first (at least the newest entry of this build); `earlier` is
-/// the rest, for the collapsed list.
-pub fn split_entries<'a>(
-    entries: Option<&'a [Entry]>,
-    current: Option<&str>,
-    last_seen: Option<&str>,
-) -> (Vec<&'a Entry>, Vec<&'a Entry>) {
-    let now = clean(current);
-    let seen = clean(last_seen);
-    let ordered: Vec<&Entry> = order_entries(entries)
-        .into_iter()
-        .filter(|entry| {
-            now.as_deref()
-                .map(|now| compare_versions(entry.version.as_deref().unwrap_or(""), now) <= 0)
-                .unwrap_or(true)
-        })
-        .collect();
-    let mut fresh: Vec<&Entry> = Vec::new();
-    for (index, entry) in ordered.iter().enumerate() {
-        let newer = match &seen {
-            Some(seen) => compare_versions(entry.version.as_deref().unwrap_or(""), seen) > 0,
-            None => false,
-        };
-        if index == 0 || newer {
-            fresh.push(entry);
-        }
-    }
-    let fresh_versions: Vec<Option<String>> =
-        fresh.iter().map(|entry| entry.version.clone()).collect();
-    let earlier = ordered
-        .into_iter()
-        .filter(|entry| !fresh_versions.contains(&entry.version))
-        .collect();
-    (fresh, earlier)
-}
-
-/// The storage the version last seen lives in. A blocked store reads as never seen.
-pub trait SeenStore {
-    fn get_item(&self, key: &str) -> Option<String>;
-    fn set_item(&mut self, key: &str, value: &str);
-}
-
-/// The version last seen, or `None`.
-pub fn read_seen(storage: Option<&dyn SeenStore>) -> Option<String> {
-    clean(storage?.get_item(SEEN_KEY).as_deref())
-}
-
-/// Remember `version` as seen, never moving the mark backwards. Returns what is
-/// now stored.
-pub fn write_seen(storage: Option<&mut dyn SeenStore>, version: Option<&str>) -> Option<String> {
-    let next = clean(version);
-    let store = storage;
-    let seen = read_seen(store.as_deref());
-    let Some(next) = next else {
-        return seen;
-    };
-    if let Some(seen) = &seen {
-        if compare_versions(&next, seen) <= 0 {
-            return Some(seen.clone());
-        }
-    }
-    if let Some(store) = store {
-        store.set_item(SEEN_KEY, &next);
-    }
-    Some(next)
-}
-
 const MONTHS: [&str; 12] = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
 ];
@@ -257,43 +189,9 @@ pub fn format_date(date: Option<&str>) -> Option<String> {
     Some(format!("{} {} {}", day, MONTHS[month - 1], year))
 }
 
-/// Release-note bodies are kept in English; the sheet says so, but only when
-/// the interface is not English.
-pub fn shows_english_notes_notice(locale: Option<&str>) -> bool {
-    locale.unwrap_or("en") != "en"
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::HashMap;
-
-    /// A key/value store stand-in, so tests never touch the real settings file.
-    #[derive(Default)]
-    struct FakeStorage {
-        data: HashMap<String, String>,
-    }
-
-    impl SeenStore for FakeStorage {
-        fn get_item(&self, key: &str) -> Option<String> {
-            self.data.get(key).cloned()
-        }
-
-        fn set_item(&mut self, key: &str, value: &str) {
-            self.data.insert(key.to_string(), value.to_string());
-        }
-    }
-
-    /// A store that refuses everything, like a blocked browser store.
-    struct Broken;
-
-    impl SeenStore for Broken {
-        fn get_item(&self, _key: &str) -> Option<String> {
-            None
-        }
-
-        fn set_item(&mut self, _key: &str, _value: &str) {}
-    }
 
     fn entry(version: &str) -> Entry {
         Entry::new(version)
@@ -355,84 +253,11 @@ mod tests {
     }
 
     #[test]
-    fn split_entries_fresh_is_newest_first_since_last_seen_earlier_is_the_rest() {
-        let entries = [entry("1.0.0"), entry("1.1.0"), entry("1.2.0")];
-        let (fresh, earlier) = split_entries(Some(&entries), Some("1.2.0"), Some("1.0.0"));
-        assert_eq!(versions(&fresh), ["1.2.0", "1.1.0"]);
-        assert_eq!(versions(&earlier), ["1.0.0"]);
-
-        // Nothing ever seen: only the newest release counts as fresh.
-        let (fresh, earlier) = split_entries(Some(&entries), Some("1.2.0"), None);
-        assert_eq!(versions(&fresh), ["1.2.0"]);
-        assert_eq!(versions(&earlier), ["1.1.0", "1.0.0"]);
-
-        // No known current version (a browser run): everything released counts.
-        let (fresh, earlier) = split_entries(Some(&entries), None, None);
-        assert_eq!(versions(&fresh), ["1.2.0"]);
-        assert_eq!(versions(&earlier), ["1.1.0", "1.0.0"]);
-
-        // A build older than the newest release never shows notes ahead of itself.
-        let (fresh, earlier) = split_entries(Some(&entries), Some("1.1.0"), None);
-        assert_eq!(versions(&fresh), ["1.1.0"]);
-        assert_eq!(versions(&earlier), ["1.0.0"]);
-    }
-
-    #[test]
-    fn read_seen_write_seen_round_trip_and_never_move_backwards() {
-        let mut storage = FakeStorage::default();
-        assert_eq!(read_seen(Some(&storage)), None);
-        assert_eq!(
-            write_seen(Some(&mut storage), Some("1.0.0")),
-            Some("1.0.0".into())
-        );
-        assert_eq!(read_seen(Some(&storage)), Some("1.0.0".into()));
-        assert_eq!(
-            write_seen(Some(&mut storage), Some("1.1.0")),
-            Some("1.1.0".into())
-        );
-        // A downgrade does not move the mark back.
-        assert_eq!(
-            write_seen(Some(&mut storage), Some("1.0.0")),
-            Some("1.1.0".into())
-        );
-        assert_eq!(read_seen(Some(&storage)), Some("1.1.0".into()));
-    }
-
-    #[test]
-    fn read_seen_degrades_to_never_seen_when_storage_throws_or_is_missing() {
-        let mut broken = Broken;
-        assert_eq!(read_seen(Some(&broken)), None);
-        assert_eq!(read_seen(None), None);
-        // Writing into a blocked store still hands back the version for the live state.
-        assert_eq!(
-            write_seen(Some(&mut broken), Some("1.0.0")),
-            Some("1.0.0".into())
-        );
-    }
-
-    #[test]
-    fn write_seen_returns_the_new_version_when_persisting_fails() {
-        assert_eq!(write_seen(None, Some("1.0.0")), Some("1.0.0".into()));
-        let mut stored = FakeStorage::default();
-        stored.set_item(SEEN_KEY, "1.0.0");
-        // With no version to remember, the previous mark comes back unchanged.
-        assert_eq!(write_seen(Some(&mut stored), None), Some("1.0.0".into()));
-    }
-
-    #[test]
     fn format_date_turns_a_short_date_into_a_human_one_and_rejects_anything_else() {
         assert_eq!(format_date(Some("2026-11-20")), Some("20 Nov 2026".into()));
         assert_eq!(format_date(Some("2026-01-05")), Some("5 Jan 2026".into()));
         assert_eq!(format_date(None), None);
         assert_eq!(format_date(Some("not a date")), None);
         assert_eq!(format_date(Some("2026-13-01")), None);
-    }
-
-    #[test]
-    fn the_english_release_note_notice_shows_only_when_the_interface_is_not_english() {
-        assert!(!shows_english_notes_notice(Some("en")));
-        assert!(shows_english_notes_notice(Some("de")));
-        assert!(shows_english_notes_notice(Some("pt-BR")));
-        assert!(!shows_english_notes_notice(None));
     }
 }

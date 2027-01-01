@@ -129,35 +129,6 @@ pub fn subject_words(lanes: Option<&Lanes>) -> &'static SubjectWords {
     }
 }
 
-/// Whether the album has a reader that runs over a subject crop.
-pub fn reads_subjects(lanes: Option<&Lanes>) -> bool {
-    let Some(lanes) = lanes else {
-        return true;
-    };
-    lanes.numbers || lanes.plates || lanes.make_model || lanes.sponsors
-}
-
-/// A detector's purpose line: "Vehicles and people detector", "Person detector".
-pub fn detector_purpose(words: Option<&SubjectWords>) -> String {
-    let words = words.unwrap_or(&SUBJECTS);
-    if words.many == "people" {
-        "Person detector".to_string()
-    } else if words.many == "subjects" {
-        "Finds the shoot's subjects".to_string()
-    } else {
-        format!("{} and people detector", words.title)
-    }
-}
-
-/// The live identification banner's title: "Identifying animals", or "Judging moments".
-pub fn identify_title(lanes: Option<&Lanes>) -> String {
-    if reads_subjects(lanes) {
-        format!("Identifying {}", subject_words(lanes).many)
-    } else {
-        "Judging moments".to_string()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -184,28 +155,6 @@ mod tests {
             "subjects",
             "an animal and its rider share no one word"
         );
-        assert!(
-            !reads_subjects(Some(&rodeo)),
-            "nothing is read off a bull or a rider"
-        );
-    }
-
-    #[test]
-    fn the_live_identification_banner_names_the_albums_subjects_or_the_moments_judge() {
-        assert_eq!(
-            identify_title(Some(&album(ShootPreset::Motorsport))),
-            "Identifying vehicles"
-        );
-        assert_eq!(
-            identify_title(Some(&album(ShootPreset::WildlifeBirds))),
-            "Judging moments",
-            "nothing is read off a bird crop"
-        );
-        assert_eq!(
-            identify_title(Some(&album(ShootPreset::SportRodeo))),
-            "Judging moments",
-            "a rodeo is judged, not read"
-        );
     }
 
     #[test]
@@ -228,28 +177,12 @@ mod tests {
         );
         let track = overridden(ShootPreset::MotorsportTrack, Feature::Vehicles);
         assert_eq!(subject_words(Some(&track)).many, "people");
-        assert!(
-            !reads_subjects(Some(&track)),
-            "its readers went with the vehicles"
-        );
-        assert_eq!(detector_purpose(None), "Finds the shoot's subjects");
     }
 
     #[test]
     fn the_pipeline_words_a_rodeo_without_vehicles_and_a_car_shoot_with_them() {
         let rodeo = album(ShootPreset::SportRodeo);
         let subject = subject_words(Some(&rodeo));
-        assert!(!reads_subjects(Some(&rodeo)));
-        assert_eq!(
-            detector_purpose(Some(subject)),
-            "Finds the shoot's subjects"
-        );
-        let motor = album(ShootPreset::Motorsport);
-        assert_eq!(
-            detector_purpose(Some(subject_words(Some(&motor)))),
-            "Vehicles and people detector"
-        );
-        assert_eq!(identify_title(Some(&motor)), "Identifying vehicles");
         // No lane claims cars on a rodeo.
         assert!(!subject.many.contains("vehicle"));
         assert_eq!(subject.fields.read_data, "numbers, text, and details");

@@ -5,7 +5,7 @@
 //! and the photographer's defaults all resolve through `Lanes`, so the page and
 //! the scanner cannot drift. `presetPolicies.mjs` (generated JSON) is not ported.
 
-use conrod_core::profile::{Feature, Lanes, Overrides, ShootPreset};
+use conrod_core::profile::{Lanes, Overrides, ShootPreset};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
@@ -226,39 +226,6 @@ pub fn needs_label(summary: &Summary, row: &Row) -> String {
         Some(need) => format!("needs {}", need.label),
         None => String::new(),
     }
-}
-
-/// Sidebar tabs the shoot can fill, from what it reads.
-pub const FACET_ORDER: [&str; 7] = [
-    "number", "plate", "make", "team", "person", "subject", "moment",
-];
-
-/// Sidebar tabs the shoot can fill: numbers, plates, makes, teams (sponsors),
-/// people, subjects, moments.
-pub fn facets_from_summary(summary: &Summary) -> Vec<&'static str> {
-    let on = |key: &str| is_on(summary, key);
-    let wanted = |kind: &str| -> bool {
-        match kind {
-            "number" => on("numbers"),
-            "plate" => on("plates"),
-            "make" => on("make_model"),
-            "team" => on("sponsors"),
-            "person" => on("people"),
-            "subject" => on("animals"),
-            "moment" => on("moments_detect"),
-            _ => false,
-        }
-    };
-    FACET_ORDER
-        .iter()
-        .copied()
-        .filter(|kind| wanted(kind))
-        .collect()
-}
-
-/// The feature a key names, for callers that patch one switch.
-pub fn feature_of(key: &str) -> Option<Feature> {
-    Feature::parse(key)
 }
 
 #[cfg(test)]
@@ -501,16 +468,6 @@ mod tests {
 
     #[test]
     fn the_sidebar_tabs_follow_what_the_shoot_reads() {
-        assert_eq!(facets_from_summary(&summary("landscape")), ["moment"]);
-        assert!(facets_from_summary(&summary("property-listing")).is_empty());
-        assert_eq!(
-            facets_from_summary(&apply_overrides(
-                &summary("portrait"),
-                Some(&json!({ "vehicles": true, "numbers": true })),
-                Some(&json!({}))
-            )),
-            ["number", "person", "subject", "moment"]
-        );
         assert_eq!(default_summary(Some("nonsense")).preset, "mix");
         assert_eq!(default_summary(Some("Motorsport ")).preset, "motorsport");
     }

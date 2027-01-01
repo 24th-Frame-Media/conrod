@@ -9,7 +9,6 @@ use serde_json::Value;
 
 use crate::album::album_setting;
 use crate::i18n::t;
-use crate::progress_words::{step_name, StepMode};
 use crate::types::{Job, PipelineStage};
 
 /// Plain names for the wire stage ids, for chips and buttons.
@@ -98,68 +97,4 @@ pub fn skipped_stage_ids(album: Option<&Job>) -> Vec<String> {
     uniq(id_list(
         album_setting(album, "native_stage_skip", None).as_ref(),
     ))
-}
-
-/// The chip a skipped stage shows, with the consequence that it persists.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct SkippedChip {
-    pub id: String,
-    pub name: String,
-    pub label: String,
-    pub note: String,
-    pub undo: String,
-}
-
-pub fn skipped_chip(id: &str) -> SkippedChip {
-    let name = stage_name(Some(id));
-    SkippedChip {
-        id: id.to_string(),
-        name: name.clone(),
-        label: t("{stage} skipped", Some(&[("stage", name.clone())]), None),
-        note: t(
-            "Skipped for this album: later runs skip {stage} too until you undo it.",
-            Some(&[("stage", name.clone())]),
-            None,
-        ),
-        undo: t("Undo skip {stage}", Some(&[("stage", name)]), None),
-    }
-}
-
-/// What the header Skip button promises: it persists.
-pub fn skip_header_note(id: &str, consequence: &str) -> String {
-    let name = stage_name(Some(id));
-    let tail = t(
-        "It stays skipped on later runs of this album until you undo it.",
-        None,
-        None,
-    );
-    [
-        consequence.to_string(),
-        t(
-            "{stage} will be skipped. {tail}",
-            Some(&[("stage", name), ("tail", tail)]),
-            None,
-        ),
-    ]
-    .into_iter()
-    .filter(|part| !part.is_empty())
-    .collect::<Vec<_>>()
-    .join(" ")
-}
-
-/// The Skip button's own text: "{action} {stage}", never glued together.
-pub fn skip_button_label(label: &str) -> String {
-    format!("{} {label}", t("Skip", None, None))
-}
-
-/// Continue's button names the stage it will actually do first.
-pub fn continue_reading_label(stage: Option<&str>) -> String {
-    match stage.filter(|stage| !stage.is_empty()) {
-        Some(stage) => t(
-            "Continue reading · {stage}",
-            Some(&[("stage", step_name(Some(stage), StepMode::Import))]),
-            None,
-        ),
-        None => t("Continue reading", None, None),
-    }
 }

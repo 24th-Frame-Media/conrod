@@ -7,7 +7,7 @@ use crate::now;
 use crate::review_types::{
     self, attach_known, KnownMatch, KnownMatchCandidate, ReviewDetection, ReviewPayload,
 };
-use crate::verdict::{KEEPER, REJECTED};
+use crate::statistics::{merged, Frames};
 use crate::{FrameResult, Scan};
 use conrod_core::{
     profile::{ScanProfile, ShootPreset},
@@ -23,39 +23,14 @@ use std::sync::{Arc, Mutex};
 
 pub type Result<T> = std::result::Result<T, String>;
 /// The single number a counting query returns.
-fn scalar(db: &Connection, sql: &str, args: impl rusqlite::Params) -> Result<i64> {
+pub(crate) fn scalar(db: &Connection, sql: &str, args: impl rusqlite::Params) -> Result<i64> {
     db.query_row(sql, args, |row| row.get(0)).map_err(err)
 }
-/// The break that ends a session: four hours. `shooting_times` does not
+/// The break that ends a session: four hours. The statistics do not
 /// count a gap of this long as time at the track, and a watched-folder
 /// batch arriving this long after the last photos arrived starts a new
 /// newest session instead of joining the current one.
 pub(crate) const SESSION_BREAK_SECONDS: f64 = 14400.0;
-
-/// The seconds spent shooting, for each album with two timed photos or more:
-/// from its first photo to its last without the breaks of four hours and longer.
-/// A night between two days is not time at the track.
-fn shooting_times(db: &Connection, visible: &str, args: impl rusqlite::Params) -> Result<Vec<f64>> {
-    let sql = format!(
-        "SELECT SUM(CASE WHEN gap<{SESSION_BREAK_SECONDS} THEN gap ELSE 0 END) AS seconds FROM (
-             SELECT i.job_id AS job, i.taken_at - LAG(i.taken_at)
-                    OVER (PARTITION BY i.job_id ORDER BY i.taken_at) AS gap
-               FROM images i WHERE {visible} AND i.taken_at IS NOT NULL
-         ) WHERE gap IS NOT NULL GROUP BY job"
-    );
-    Ok(rows(db, &sql, args)?
-        .iter()
-        .filter_map(|row| row["seconds"].as_f64())
-        .collect())
-}
-
-/// Does `subject` contain the centre of `af`? Both are fractions of the frame.
-/// The same rule as `rescore::holds_middle`, which decides whether the camera
-/// focused on a stored subject.
-fn holds_middle(subject: [f64; 4], af: [f64; 4]) -> bool {
-    let (cx, cy) = ((af[0] + af[2]) / 2.0, (af[1] + af[3]) / 2.0);
-    cx >= subject[0] && cx <= subject[2] && cy >= subject[1] && cy <= subject[3]
-}
 
 /// The burst gap to group an album with: its own setting, or the one default.
 fn burst_gap(setting: f64) -> f64 {
@@ -3388,242 +3363,28 @@ impl Desktop {
         let settings = crate::operations::settings(self, job)?;
         let backfilled = self.backfill_shot_details(job)?;
         let db = lock(&self.reader);
-        // What every count is about: the album's frames that are done and are
-        // not hidden copies of another import.
-        const VISIBLE: &str = "i.job_id=? AND i.status='done' AND COALESCE(i.copy_of,0)=0";
-        let frames = scalar(
-            &db,
-            &format!("SELECT COUNT(*) FROM images i WHERE {VISIBLE}"),
-            [job],
-        )?;
+        let album = Frames::album(job);
+        let (taken_from, taken_to) = album.taken(&db)?;
         let copies_hidden = scalar(
             &db,
             "SELECT COUNT(*) FROM images WHERE job_id=? AND COALESCE(copy_of,0)<>0",
             [job],
         )?;
-        let totals = rows(
-            &db,
-            &format!(
-                "SELECT COALESCE(SUM(i.file_size),0) AS size_bytes,
-                        MIN(i.taken_at) AS taken_from, MAX(i.taken_at) AS taken_to
-                   FROM images i WHERE {VISIBLE}"
-            ),
-            [job],
-        )?
-        .pop()
-        .unwrap_or(Value::Null);
-        let cameras = rows(
-            &db,
-            &format!(
-                "SELECT i.camera AS name, COUNT(*) AS count FROM images i
-                  WHERE {VISIBLE} AND i.camera IS NOT NULL AND i.camera<>''
-                  GROUP BY i.camera ORDER BY count DESC, name"
-            ),
-            [job],
-        )?;
-        let lenses = rows(
-            &db,
-            &format!(
-                "SELECT i.lens AS name, COUNT(*) AS count FROM images i
-                  WHERE {VISIBLE} AND i.lens IS NOT NULL AND i.lens<>''
-                  GROUP BY i.lens ORDER BY count DESC, name"
-            ),
-            [job],
-        )?;
-        // The most common value of a setting, or null when the album records
-        // none. Ties go to the smaller value, so the card does not flutter
-        // between two equally used lenses.
-        let mode = |column: &str, skip_blank: bool| -> Result<Value> {
-            let blank = if skip_blank {
-                format!(" AND i.{column}<>''")
-            } else {
-                String::new()
-            };
-            let sql = format!(
-                "SELECT i.{column} AS value FROM images i
-                  WHERE {VISIBLE} AND i.{column} IS NOT NULL{blank}
-                  GROUP BY i.{column} ORDER BY COUNT(*) DESC, value LIMIT 1"
-            );
-            Ok(rows(&db, &sql, [job])?
-                .pop()
-                .and_then(|mut row| {
-                    row.as_object_mut()
-                        .and_then(|object| object.remove("value"))
-                })
-                .unwrap_or(Value::Null))
-        };
-        let histogram = |column: &str| -> Result<Vec<Value>> {
-            rows(
-                &db,
-                &format!(
-                    "SELECT i.{column} AS value, COUNT(*) AS count FROM images i
-                      WHERE {VISIBLE} AND i.{column} IS NOT NULL
-                      GROUP BY i.{column} ORDER BY count DESC, value"
-                ),
-                [job],
-            )
-        };
-        let pans = scalar(
-            &db,
-            &format!(
-                "SELECT COUNT(DISTINCT d.image_id) FROM detections d
-                   JOIN images i ON i.id=d.image_id
-                  WHERE {VISIBLE} AND COALESCE(d.panning,0)=1"
-            ),
-            [job],
-        )?;
-        // A burst is the time burst grouping found: frames shot within the
-        // album's gap of each other, per camera. It is what `regroup` reports.
-        let bursts = scalar(
-            &db,
-            &format!(
-                "SELECT COUNT(DISTINCT i.time_burst) FROM images i
-                  WHERE {VISIBLE} AND i.time_burst IS NOT NULL"
-            ),
-            [job],
-        )?;
-        let verdicts = rows(
-            &db,
-            &format!(
-                "SELECT d.sharpness_verdict AS verdict, COUNT(*) AS count
-                   FROM detections d JOIN images i ON i.id=d.image_id
-                  WHERE {VISIBLE} AND d.sharpness_verdict IS NOT NULL
-                  GROUP BY d.sharpness_verdict"
-            ),
-            [job],
-        )?;
-        let verdict = |word: &str| -> i64 {
-            verdicts
-                .iter()
-                .find(|row| row["verdict"].as_str() == Some(word))
-                .and_then(|row| row["count"].as_i64())
-                .unwrap_or(0)
-        };
-        let af_missing = scalar(
-            &db,
-            &format!("SELECT COUNT(*) FROM images i WHERE {VISIBLE} AND i.af_x1 IS NULL"),
-            [job],
-        )?;
-        let af_soft = scalar(
-            &db,
-            &format!(
-                "SELECT COUNT(*) FROM images i WHERE {VISIBLE}
-                    AND i.af_sharpness IS NOT NULL AND i.af_sharpness < ?"
-            ),
-            params![job, settings.blurred_below],
-        )?;
-        // Whether the camera's focus area landed on a subject: the same centre
-        // rule `rescore.rs` uses. Geometry needs the preview's size, which a
-        // scanned frame always has.
-        let af_boxes = rows(
-            &db,
-            &format!(
-                "SELECT i.id, i.af_x1, i.af_y1, i.af_x2, i.af_y2, i.width, i.height,
-                        d.x1 AS dx1, d.y1 AS dy1, d.x2 AS dx2, d.y2 AS dy2
-                   FROM images i
-              LEFT JOIN detections d ON d.image_id=i.id
-                    AND COALESCE(d.region_type,'vehicle') IN ('vehicle','person')
-                  WHERE {VISIBLE} AND i.af_x1 IS NOT NULL AND i.af_y1 IS NOT NULL
-                    AND i.af_x2 IS NOT NULL AND i.af_y2 IS NOT NULL"
-            ),
-            [job],
-        )?;
-        let mut found: std::collections::HashMap<i64, (bool, bool)> =
-            std::collections::HashMap::new();
-        for row in af_boxes {
-            let id = row["id"].as_i64().unwrap_or_default();
-            let entry = found.entry(id).or_insert((false, false));
-            let (Some(dx1), Some(dy1), Some(dx2), Some(dy2)) = (
-                row["dx1"].as_f64(),
-                row["dy1"].as_f64(),
-                row["dx2"].as_f64(),
-                row["dy2"].as_f64(),
-            ) else {
-                continue;
-            };
-            entry.0 = true;
-            let af = [
-                row["af_x1"].as_f64().unwrap_or_default(),
-                row["af_y1"].as_f64().unwrap_or_default(),
-                row["af_x2"].as_f64().unwrap_or_default(),
-                row["af_y2"].as_f64().unwrap_or_default(),
-            ];
-            let (w, h) = (
-                row["width"].as_f64().unwrap_or_default(),
-                row["height"].as_f64().unwrap_or_default(),
-            );
-            if w > 0.0 && h > 0.0 && holds_middle([dx1 / w, dy1 / h, dx2 / w, dy2 / h], af) {
-                entry.1 = true;
-            }
-        }
-        let af_no_subject = found.values().filter(|(detected, _)| !detected).count() as i64;
-        let af_off_subject = found
-            .values()
-            .filter(|(detected, holds)| *detected && !holds)
-            .count() as i64;
-        let keepers = scalar(
-            &db,
-            &format!("SELECT COUNT(*) FROM images i WHERE {VISIBLE} AND {KEEPER}"),
-            [job],
-        )?;
-        let rejected = scalar(
-            &db,
-            &format!("SELECT COUNT(*) FROM images i WHERE {VISIBLE} AND {REJECTED}"),
-            [job],
-        )?;
-        // A hand star wins over any subject's; no star anywhere is zero, which
-        // is a value the card shows rather than an absence.
-        let stars = rows(
-            &db,
-            &format!(
-                "SELECT COALESCE(i.stars,
-                                (SELECT MAX(d.stars) FROM detections d WHERE d.image_id=i.id),
-                                0) AS value,
-                        COUNT(*) AS count
-                   FROM images i WHERE {VISIBLE} GROUP BY value ORDER BY value"
-            ),
-            [job],
-        )?;
-        let most_used = json!({
-            "camera": mode("camera", true)?,
-            "lens": mode("lens", true)?,
-            "f_number": mode("f_number", false)?,
-            "shutter": mode("exposure_time", false)?,
-            "iso": mode("iso", false)?,
-            "focal_length": mode("focal_length", false)?,
-        });
-        Ok(json!({
-            "frames": frames,
-            "copies_hidden": copies_hidden,
-            "size_bytes": totals["size_bytes"].clone(),
-            "backfilled": backfilled,
-            "cameras": cameras,
-            "lenses": lenses,
-            "most_used": most_used,
-            "f_numbers": histogram("f_number")?,
-            "shutters": histogram("exposure_time")?,
-            "isos": histogram("iso")?,
-            "focal_lengths": histogram("focal_length")?,
-            "pans": pans,
-            "bursts": bursts,
-            "blurred": verdict("blurred"),
-            "soft": verdict("soft"),
-            "sharp": verdict("sharp"),
-            "af": {
-                "frames": frames,
-                "missing": af_missing,
-                "off_subject": af_off_subject,
-                "no_subject": af_no_subject,
-                "soft": af_soft,
-            },
-            "keepers": keepers,
-            "rejected": rejected,
-            "stars": stars,
-            "taken_from": totals["taken_from"].clone(),
-            "taken_to": totals["taken_to"].clone(),
-            "shooting_seconds": shooting_times(&db, VISIBLE, [job])?.iter().sum::<f64>().round() as i64,
-            "catalog_match": crate::lightroom::catalog_match(&db, job)?,
-        }))
+        Ok(merged([
+            album.gear(&db)?,
+            album.outcome(&db, settings.blurred_below)?,
+            json!({
+                "frames": album.count(&db)?,
+                "copies_hidden": copies_hidden,
+                "size_bytes": album.size_bytes(&db)?,
+                "backfilled": backfilled,
+                "stars": album.stars(&db)?,
+                "taken_from": taken_from,
+                "taken_to": taken_to,
+                "shooting_seconds": album.shooting_times(&db)?.iter().sum::<f64>().round() as i64,
+                "catalog_match": crate::lightroom::catalog_match(&db, job)?,
+            }),
+        ]))
     }
 
     /// The whole library in one set of numbers: every album's frames, space,
@@ -3641,303 +3402,37 @@ impl Desktop {
         // not stored per frame, so it cannot be applied library-wide.
         let blurred_below = lock(&self.settings).blurred_below;
         let db = lock(&self.reader);
-        // What every count is about: a frame the scan finished, never a hidden
-        // copy of another import.
-        const VISIBLE: &str = "i.status='done' AND COALESCE(i.copy_of,0)=0";
-        let albums = scalar(
-            &db,
-            &format!("SELECT COUNT(DISTINCT i.job_id) FROM images i WHERE {VISIBLE}"),
-            [],
-        )?;
-        let frames = scalar(
-            &db,
-            &format!("SELECT COUNT(*) FROM images i WHERE {VISIBLE}"),
-            [],
-        )?;
+        let library = Frames::library();
+        let complete_albums = library.complete_albums(&db)?;
+        let complete = library.of_albums(&complete_albums);
         let copies_hidden = scalar(
             &db,
             "SELECT COUNT(*) FROM images WHERE COALESCE(copy_of,0)<>0",
             [],
         )?;
-        let size_bytes = scalar(
-            &db,
-            &format!("SELECT COALESCE(SUM(i.file_size),0) FROM images i WHERE {VISIBLE}"),
-            [],
-        )?;
-        // The albums whose visible frames all record what a gear list needs.
-        // An album with no visible frame is not in the table at all.
-        let complete: Vec<i64> = rows(
-            &db,
-            &format!(
-                "SELECT i.job_id AS job FROM images i WHERE {VISIBLE}
-                  GROUP BY i.job_id
-                 HAVING SUM(CASE WHEN i.camera IS NULL OR i.camera='' THEN 1 ELSE 0 END)=0
-                    AND SUM(CASE WHEN i.lens IS NULL OR i.lens='' THEN 1 ELSE 0 END)=0
-                    AND SUM(CASE WHEN i.iso IS NULL THEN 1 ELSE 0 END)=0
-                    AND SUM(CASE WHEN i.f_number IS NULL THEN 1 ELSE 0 END)=0
-                    AND SUM(CASE WHEN i.exposure_time IS NULL THEN 1 ELSE 0 END)=0
-                    AND SUM(CASE WHEN i.focal_length IS NULL THEN 1 ELSE 0 END)=0"
-            ),
-            [],
-        )?
-        .iter()
-        .filter_map(|row| row["job"].as_i64())
-        .collect();
-        // Only these job ids narrow a gear query; an empty list must never
-        // become an empty `IN ()` (which SQLite rejects).
-        let scope = if complete.is_empty() {
-            String::new()
-        } else {
-            format!(
-                " AND i.job_id IN ({})",
-                complete
-                    .iter()
-                    .map(i64::to_string)
-                    .collect::<Vec<_>>()
-                    .join(",")
-            )
-        };
-        let complete_frames = if complete.is_empty() {
-            0
-        } else {
-            scalar(
-                &db,
-                &format!("SELECT COUNT(*) FROM images i WHERE {VISIBLE}{scope}"),
-                [],
-            )?
-        };
-        let (cameras, lenses, most_used, f_numbers, shutters, isos, focal_lengths) =
-            if complete.is_empty() {
-                (
-                    Vec::new(),
-                    Vec::new(),
-                    json!({
-                        "camera": Value::Null,
-                        "lens": Value::Null,
-                        "f_number": Value::Null,
-                        "shutter": Value::Null,
-                        "iso": Value::Null,
-                        "focal_length": Value::Null,
-                    }),
-                    Vec::new(),
-                    Vec::new(),
-                    Vec::new(),
-                    Vec::new(),
-                )
-            } else {
-                let cameras = rows(
-                    &db,
-                    &format!(
-                        "SELECT i.camera AS name, COUNT(*) AS count FROM images i
-                          WHERE {VISIBLE}{scope} AND i.camera IS NOT NULL AND i.camera<>''
-                          GROUP BY i.camera ORDER BY count DESC, name"
-                    ),
-                    [],
-                )?;
-                let lenses = rows(
-                    &db,
-                    &format!(
-                        "SELECT i.lens AS name, COUNT(*) AS count FROM images i
-                          WHERE {VISIBLE}{scope} AND i.lens IS NOT NULL AND i.lens<>''
-                          GROUP BY i.lens ORDER BY count DESC, name"
-                    ),
-                    [],
-                )?;
-                // The most common value of a setting. Ties go to the smaller
-                // value, as `shoot_stats` does.
-                let mode = |column: &str| -> Result<Value> {
-                    let sql = format!(
-                        "SELECT i.{column} AS value FROM images i
-                          WHERE {VISIBLE}{scope} AND i.{column} IS NOT NULL
-                          GROUP BY i.{column} ORDER BY COUNT(*) DESC, value LIMIT 1"
-                    );
-                    Ok(rows(&db, &sql, [])?
-                        .pop()
-                        .and_then(|mut row| {
-                            row.as_object_mut()
-                                .and_then(|object| object.remove("value"))
-                        })
-                        .unwrap_or(Value::Null))
-                };
-                let histogram = |column: &str| -> Result<Vec<Value>> {
-                    rows(
-                        &db,
-                        &format!(
-                            "SELECT i.{column} AS value, COUNT(*) AS count FROM images i
-                              WHERE {VISIBLE}{scope} AND i.{column} IS NOT NULL
-                              GROUP BY i.{column} ORDER BY count DESC, value"
-                        ),
-                        [],
-                    )
-                };
-                let most_used = json!({
-                    "camera": mode("camera")?,
-                    "lens": mode("lens")?,
-                    "f_number": mode("f_number")?,
-                    "shutter": mode("exposure_time")?,
-                    "iso": mode("iso")?,
-                    "focal_length": mode("focal_length")?,
-                });
-                (
-                    cameras,
-                    lenses,
-                    most_used,
-                    histogram("f_number")?,
-                    histogram("exposure_time")?,
-                    histogram("iso")?,
-                    histogram("focal_length")?,
-                )
-            };
-        let pans = scalar(
-            &db,
-            &format!(
-                "SELECT COUNT(DISTINCT d.image_id) FROM detections d
-                   JOIN images i ON i.id=d.image_id
-                  WHERE {VISIBLE} AND COALESCE(d.panning,0)=1"
-            ),
-            [],
-        )?;
-        // A burst is one `(album, time_burst)` row: the same burst number in
-        // two albums is two bursts. SQLite has no tuple DISTINCT, hence the
-        // subquery.
-        let bursts = scalar(
-            &db,
-            &format!(
-                "SELECT COUNT(*) FROM (
-                     SELECT DISTINCT i.job_id, i.time_burst FROM images i
-                      WHERE {VISIBLE} AND i.time_burst IS NOT NULL
-                 )"
-            ),
-            [],
-        )?;
-        let verdicts = rows(
-            &db,
-            &format!(
-                "SELECT d.sharpness_verdict AS verdict, COUNT(*) AS count
-                   FROM detections d JOIN images i ON i.id=d.image_id
-                  WHERE {VISIBLE} AND d.sharpness_verdict IS NOT NULL
-                  GROUP BY d.sharpness_verdict"
-            ),
-            [],
-        )?;
-        let verdict = |word: &str| -> i64 {
-            verdicts
-                .iter()
-                .find(|row| row["verdict"].as_str() == Some(word))
-                .and_then(|row| row["count"].as_i64())
-                .unwrap_or(0)
-        };
-        let af_missing = scalar(
-            &db,
-            &format!("SELECT COUNT(*) FROM images i WHERE {VISIBLE} AND i.af_x1 IS NULL"),
-            [],
-        )?;
-        let af_soft = scalar(
-            &db,
-            &format!(
-                "SELECT COUNT(*) FROM images i WHERE {VISIBLE}
-                    AND i.af_sharpness IS NOT NULL AND i.af_sharpness < ?"
-            ),
-            params![blurred_below],
-        )?;
-        // Whether the camera's focus area landed on a subject: the same centre
-        // rule and per-image grouping `shoot_stats` uses, over every album.
-        let af_boxes = rows(
-            &db,
-            &format!(
-                "SELECT i.id, i.af_x1, i.af_y1, i.af_x2, i.af_y2, i.width, i.height,
-                        d.x1 AS dx1, d.y1 AS dy1, d.x2 AS dx2, d.y2 AS dy2
-                   FROM images i
-              LEFT JOIN detections d ON d.image_id=i.id
-                    AND COALESCE(d.region_type,'vehicle') IN ('vehicle','person')
-                  WHERE {VISIBLE} AND i.af_x1 IS NOT NULL AND i.af_y1 IS NOT NULL
-                    AND i.af_x2 IS NOT NULL AND i.af_y2 IS NOT NULL"
-            ),
-            [],
-        )?;
-        let mut found: std::collections::HashMap<i64, (bool, bool)> =
-            std::collections::HashMap::new();
-        for row in af_boxes {
-            let id = row["id"].as_i64().unwrap_or_default();
-            let entry = found.entry(id).or_insert((false, false));
-            let (Some(dx1), Some(dy1), Some(dx2), Some(dy2)) = (
-                row["dx1"].as_f64(),
-                row["dy1"].as_f64(),
-                row["dx2"].as_f64(),
-                row["dy2"].as_f64(),
-            ) else {
-                continue;
-            };
-            entry.0 = true;
-            let af = [
-                row["af_x1"].as_f64().unwrap_or_default(),
-                row["af_y1"].as_f64().unwrap_or_default(),
-                row["af_x2"].as_f64().unwrap_or_default(),
-                row["af_y2"].as_f64().unwrap_or_default(),
-            ];
-            let (w, h) = (
-                row["width"].as_f64().unwrap_or_default(),
-                row["height"].as_f64().unwrap_or_default(),
-            );
-            if w > 0.0 && h > 0.0 && holds_middle([dx1 / w, dy1 / h, dx2 / w, dy2 / h], af) {
-                entry.1 = true;
-            }
-        }
-        let af_no_subject = found.values().filter(|(detected, _)| !detected).count() as i64;
-        let af_off_subject = found
-            .values()
-            .filter(|(detected, holds)| *detected && !holds)
-            .count() as i64;
-        let keepers = scalar(
-            &db,
-            &format!("SELECT COUNT(*) FROM images i WHERE {VISIBLE} AND {KEEPER}"),
-            [],
-        )?;
-        let rejected = scalar(
-            &db,
-            &format!("SELECT COUNT(*) FROM images i WHERE {VISIBLE} AND {REJECTED}"),
-            [],
-        )?;
-        let spans = shooting_times(&db, VISIBLE, [])?;
+        let spans = library.shooting_times(&db)?;
         let total_span: f64 = spans.iter().sum();
         let timed_albums = spans.len() as i64;
-        Ok(json!({
-            "albums": albums,
-            "complete_albums": complete.len(),
-            "frames": frames,
-            "complete_frames": complete_frames,
-            "copies_hidden": copies_hidden,
-            "size_bytes": size_bytes,
-            "cameras": cameras,
-            "lenses": lenses,
-            "most_used": most_used,
-            "f_numbers": f_numbers,
-            "shutters": shutters,
-            "isos": isos,
-            "focal_lengths": focal_lengths,
-            "pans": pans,
-            "bursts": bursts,
-            "blurred": verdict("blurred"),
-            "soft": verdict("soft"),
-            "sharp": verdict("sharp"),
-            "af": {
-                "frames": frames,
-                "missing": af_missing,
-                "off_subject": af_off_subject,
-                "no_subject": af_no_subject,
-                "soft": af_soft,
-            },
-            "keepers": keepers,
-            "rejected": rejected,
-            "shooting_seconds": total_span.round() as i64,
-            "average_shoot_seconds": if timed_albums == 0 {
-                0
-            } else {
-                (total_span / timed_albums as f64).round() as i64
-            },
-            "longest_shoot_seconds": spans.iter().copied().fold(0.0, f64::max).round() as i64,
-            "timed_albums": timed_albums,
-        }))
+        Ok(merged([
+            complete.gear(&db)?,
+            library.outcome(&db, blurred_below)?,
+            json!({
+                "albums": library.albums(&db)?,
+                "complete_albums": complete_albums.len(),
+                "frames": library.count(&db)?,
+                "complete_frames": complete.count(&db)?,
+                "copies_hidden": copies_hidden,
+                "size_bytes": library.size_bytes(&db)?,
+                "shooting_seconds": total_span.round() as i64,
+                "average_shoot_seconds": if timed_albums == 0 {
+                    0
+                } else {
+                    (total_span / timed_albums as f64).round() as i64
+                },
+                "longest_shoot_seconds": spans.iter().copied().fold(0.0, f64::max).round() as i64,
+                "timed_albums": timed_albums,
+            }),
+        ]))
     }
 
     /// Read the lens, ISO and file size of the frames that are missing them.

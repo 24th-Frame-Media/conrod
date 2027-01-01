@@ -635,16 +635,6 @@ pub struct ScanPipeline {
     pub workers: Vec<PipelineWorker>,
 }
 
-/// Per-stage progress sample for the denoised ETA.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct EtaSample {
-    pub now: f64,
-    pub done: f64,
-    pub total: f64,
-    pub stage: String,
-}
-
 /// One detection the identify pass has read.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -671,15 +661,6 @@ pub struct IdentifiedRow {
 #[serde(default)]
 pub struct Identified {
     pub rows: Vec<IdentifiedRow>,
-}
-
-/// What `regroup` and an `update_job_settings` patch return.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct RegroupCounts {
-    pub bursts: i64,
-    pub moments: i64,
-    pub keepers: i64,
 }
 
 /// One pool's worker count and its cap.
@@ -709,42 +690,12 @@ pub struct WorkerLimits {
     pub note: String,
 }
 
-/// A model an Ollama host offers.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct OllamaModel {
-    pub name: String,
-    pub size: i64,
-    pub vision: bool,
-    pub parameter_size: Option<String>,
-    pub modified_at: Option<String>,
-}
-
-/// The `ollama_models` answer.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct OllamaModelsResponse {
-    pub ok: bool,
-    pub host: String,
-    pub online: bool,
-    pub models: Vec<OllamaModel>,
-    pub error: Option<String>,
-}
-
 /// One model a provider key can call.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ProviderModel {
     pub id: String,
     pub name: String,
-}
-
-/// `provider_models`: the models a provider key can call.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct ProviderModelsResponse {
-    pub models: Vec<ProviderModel>,
-    pub error: Option<String>,
 }
 
 /// A decision-capable, photo-capable model a service offers.
@@ -755,17 +706,6 @@ pub struct DecisionModel {
     pub name: String,
     pub image: Option<bool>,
     pub unverified: bool,
-}
-
-/// `decision_models`' answer.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct DecisionModelsResponse {
-    pub models: Vec<DecisionModel>,
-    #[serde(rename = "freeText")]
-    pub free_text: bool,
-    pub note: Option<String>,
-    pub error: Option<String>,
 }
 
 /// `openrouter_check`: who a key belongs to, without a model call.
@@ -818,16 +758,6 @@ pub struct LightroomImport {
     pub unmatched: i64,
     pub missing: i64,
     pub percent: Option<f64>,
-}
-
-/// One package waiting in the Lightroom bridge.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct LightroomPackage {
-    pub name: String,
-    pub album: Option<String>,
-    pub photos: Option<i64>,
-    pub age_s: Option<f64>,
 }
 
 /// `lightroom_plugin_status`: the Conrod Bridge plug-in on disk.

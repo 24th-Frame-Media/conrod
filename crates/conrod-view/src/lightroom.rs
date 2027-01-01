@@ -7,7 +7,7 @@
 use serde_json::Value;
 
 use crate::i18n::{fmt_number, t, tn};
-use crate::types::{LightroomExport, LightroomImport};
+use crate::types::LightroomImport;
 
 fn num(value: Option<f64>) -> Option<f64> {
     value.filter(|v| v.is_finite())
@@ -42,16 +42,6 @@ pub fn percent_label(percent: Option<f64>) -> Option<String> {
     let p = num(percent)?;
     let whole = if p > 0.0 && p < 1.0 { p * 100.0 } else { p };
     Some(format!("{}%", whole.clamp(0.0, 100.0).round() as i64))
-}
-
-/// "{frames} photos ready for Lightroom. In Lightroom, press Get results from Conrod."
-pub fn lightroom_export_line(result: Option<&LightroomExport>) -> String {
-    let photos_ = result.map(|r| r.photos as f64);
-    t(
-        "{frames} photos ready for Lightroom. In Lightroom, press Get results from Conrod.",
-        Some(&[("frames", count(photos_))]),
-        None,
-    )
 }
 
 /// The import's counts: "58 matched · 6 unmatched · 11 photos with no catalog entry".
@@ -297,14 +287,6 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn export(package: &str, photos: i64) -> LightroomExport {
-        LightroomExport {
-            package: package.to_string(),
-            photos,
-            path: String::new(),
-        }
-    }
-
     fn import(matched: i64, unmatched: i64, missing: i64, percent: Option<f64>) -> LightroomImport {
         LightroomImport {
             matched,
@@ -322,22 +304,6 @@ mod tests {
         assert_eq!(percent_label(Some(100.0)).as_deref(), Some("100%"));
         assert_eq!(percent_label(Some(120.0)).as_deref(), Some("100%"));
         assert_eq!(percent_label(None), None);
-    }
-
-    #[test]
-    fn the_export_result_says_how_many_photos_are_ready_and_what_to_press_next() {
-        assert_eq!(
-            lightroom_export_line(Some(&export("bathurst-1000-1763600000", 64))),
-            "64 photos ready for Lightroom. In Lightroom, press Get results from Conrod."
-        );
-        assert_eq!(
-            lightroom_export_line(Some(&export("", 1))),
-            "1 photos ready for Lightroom. In Lightroom, press Get results from Conrod."
-        );
-        assert_eq!(
-            lightroom_export_line(None),
-            "0 photos ready for Lightroom. In Lightroom, press Get results from Conrod."
-        );
     }
 
     #[test]

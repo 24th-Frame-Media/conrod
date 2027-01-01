@@ -27,9 +27,6 @@ pub const RING: f32 = 2.0;
 /// edge sets another: the default the window starts at and a
 /// double-click on the edge goes back to.
 pub const PHOTO: f32 = 91.0;
-/// The least the pictures' height is dragged to, so the names under
-/// them stay readable.
-pub const LEAST_PHOTO: f32 = 60.0;
 /// The long edge the strip's thumbnails are made at: the pool's
 /// default, which a shorter strip keeps.
 pub const THUMB_WIDTH: u32 = 170;
@@ -279,7 +276,6 @@ mod tests {
     #[test]
     fn a_taller_strip_asks_for_larger_pictures() {
         assert_eq!(render_size(PHOTO), THUMB_WIDTH);
-        assert_eq!(render_size(LEAST_PHOTO), THUMB_WIDTH);
         assert_eq!(render_size(160.0), 240);
         assert_eq!(render_size(400.0), crate::grid::MAX_RENDER);
     }

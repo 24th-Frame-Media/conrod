@@ -1,13 +1,24 @@
 use conrod_io::settings::Settings;
 use conrod_io::vlm::{
-    anthropic_auth, build_request, build_request_with_system, parse_anthropic_response,
-    parse_gemini_response, parse_ollama_response, parse_openai_response, prompt_for, schema,
-    vehicle_prompt, SubjectKind, VlmHints, AIRCRAFT_PROMPT, BIKE_PROMPT, CAR_PROMPT,
+    anthropic_auth, build_request_with_system, parse_anthropic_response, parse_gemini_response,
+    parse_ollama_response, parse_openai_response, prompt_for, schema, vehicle_prompt,
+    ProviderRequest, SubjectKind, VlmError, VlmHints, AIRCRAFT_PROMPT, BIKE_PROMPT, CAR_PROMPT,
     CYCLIST_PROMPT, GENERAL_PROMPT, HEAVY_VEHICLE_PROMPT, OLLAMA_MULTI_IMAGE_NUM_CTX,
     OLLAMA_NUM_BATCH, OLLAMA_NUM_CTX, PLAYER_PROMPT, SHIP_PROMPT, TRAIN_PROMPT,
     VEHICLE_USER_PROMPT,
 };
 use serde_json::{json, Value};
+
+/// A request with no `system` prompt.
+fn build_request(
+    settings: &Settings,
+    prompt: &str,
+    images: &[String],
+    schema: &Value,
+    num_predict: i64,
+) -> Result<ProviderRequest, VlmError> {
+    build_request_with_system(settings, None, prompt, images, schema, num_predict)
+}
 
 fn fixture() -> Value {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/vlm.json");
@@ -676,7 +687,7 @@ fn ollama_carries_the_think_flag_on_the_wire() {
 #[test]
 fn openai_schema_has_all_properties_in_required() {
     let s = schema(true);
-    let req = conrod_io::vlm::openai_request("gpt-4o", "sk-test", "describe", &[], &s, 500);
+    let req = build_request(&settings_for("openai"), "describe", &[], &s, 500).unwrap();
     let strict_schema = &req.json["response_format"]["json_schema"]["schema"];
     assert_eq!(strict_schema["additionalProperties"], false);
 

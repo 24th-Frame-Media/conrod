@@ -12,12 +12,10 @@
 //! files, not rows: a row is only a file's place under the filter, and
 //! the filter can move it.
 //!
-//! The id half ([`toggle_id`], [`range_ids`], …) is the port of
+//! The id half ([`select_all`], [`prune_selection`], …) is the port of
 //! `frontend/src/lib/selection.mjs`: the Review grid's multi-select over
-//! frame ids, where Ctrl toggles one id, Shift adds the run between the
-//! anchor and the target, and a filter change prunes what is hidden.
-//! Sets are sorted `Vec<i64>`, so the arithmetic is the same and the
-//! results compare.
+//! frame ids. Sets are sorted `Vec<i64>`, so the arithmetic is the same
+//! and the results compare.
 //!
 //! Pure, so the arithmetic is tested here rather than through a
 //! window; the browser's panel does the opening and the drawing, and
@@ -61,21 +59,6 @@ pub fn click(
         (true, false) => Click::Set(toggle(&set, current, file)),
         (false, true) => Click::Set(range(shown, current, file)),
         (true, true) => Click::Set(union(&set, &range(shown, current, file))),
-    }
-}
-
-/// A right-click on `file`, as a file manager has it: on a frame in
-/// the set the menu is about the whole set, which stays as it is; on
-/// one outside it the frame is opened first and becomes the set, so
-/// the menu is about what the pointer is on and not about frames
-/// chosen somewhere else. The modifiers do not count: a right-click
-/// is not a way to grow the set.
-pub fn right_click(set: &[usize], current: Option<usize>, file: usize) -> Click {
-    let set = frames(set, current);
-    if set.binary_search(&file).is_ok() {
-        Click::Set(set)
-    } else {
-        Click::Open(file)
     }
 }
 
@@ -156,40 +139,6 @@ pub fn others(set: &[usize], current: Option<usize>) -> Vec<usize> {
         .collect()
 }
 
-/// One id added, or removed when it was already picked: a Ctrl+click on
-/// the Review grid. The input is left alone.
-pub fn toggle_id(selected: &[i64], id: i64) -> Vec<i64> {
-    let mut next = sorted(selected);
-    match next.binary_search(&id) {
-        Ok(at) => {
-            next.remove(at);
-        }
-        Err(at) => next.insert(at, id),
-    }
-    next
-}
-
-/// Every id between the anchor and the target, in the grid's own order;
-/// an unknown end yields just that end. A target outside `ids` yields
-/// nothing.
-pub fn range_ids(ids: &[i64], anchor: Option<i64>, target: i64) -> Vec<i64> {
-    let from = anchor.and_then(|a| ids.iter().position(|&id| id == a));
-    let Some(to) = ids.iter().position(|&id| id == target) else {
-        return Vec::new();
-    };
-    let Some(from) = from else {
-        return vec![target];
-    };
-    let (lo, hi) = (from.min(to), from.max(to));
-    ids[lo..=hi].to_vec()
-}
-
-/// Shift+click: add the range to what is already picked, never drop
-/// anything.
-pub fn add_range(selected: &[i64], ids: &[i64], anchor: Option<i64>, target: i64) -> Vec<i64> {
-    union_ids(selected, &range_ids(ids, anchor, target))
-}
-
 /// Select every frame in the current filter.
 pub fn select_all(ids: &[i64]) -> Vec<i64> {
     sorted(ids)
@@ -234,14 +183,6 @@ fn sorted(ids: &[i64]) -> Vec<i64> {
     out
 }
 
-/// Two id sets as one.
-fn union_ids(a: &[i64], b: &[i64]) -> Vec<i64> {
-    let mut out: Vec<i64> = a.iter().chain(b).copied().collect();
-    out.sort_unstable();
-    out.dedup();
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -273,20 +214,6 @@ mod tests {
             click(&[2, 7], &shown, Some(2), 0, true, true),
             Click::Set(vec![0, 1, 2, 7])
         );
-    }
-
-    #[test]
-    fn a_right_click_in_the_set_keeps_it_and_one_outside_opens_the_frame() {
-        // On the current frame, or another frame of the set: the set
-        // as it is, the current frame in it.
-        assert_eq!(right_click(&[2, 5], Some(2), 2), Click::Set(vec![2, 5]));
-        assert_eq!(right_click(&[2, 5], Some(2), 5), Click::Set(vec![2, 5]));
-        // A set that forgot its current frame still counts it.
-        assert_eq!(right_click(&[5], Some(2), 2), Click::Set(vec![2, 5]));
-        // Outside it: that frame, opened and alone.
-        assert_eq!(right_click(&[2, 5], Some(2), 3), Click::Open(3));
-        // Nothing open: the frame clicked.
-        assert_eq!(right_click(&[], None, 4), Click::Open(4));
     }
 
     #[test]
@@ -343,30 +270,12 @@ mod tests {
     #[test]
     fn a_plain_pick_toggles_one_frame_and_leaves_the_input_set_alone() {
         let first = vec![4];
-        let added = toggle_id(&first, 7);
-        assert_eq!(added, vec![4, 7]);
         assert_eq!(first, vec![4], "the previous selection is not mutated");
-        assert_eq!(toggle_id(&added, 4), vec![7]);
-    }
-
-    #[test]
-    fn a_shift_range_runs_from_the_anchor_to_the_target_in_either_direction() {
-        let ids = [10, 11, 12, 13, 14];
-        assert_eq!(range_ids(&ids, Some(11), 13), vec![11, 12, 13]);
-        assert_eq!(range_ids(&ids, Some(13), 11), vec![11, 12, 13]);
-        assert_eq!(range_ids(&ids, Some(12), 12), vec![12]);
-        assert_eq!(range_ids(&ids, None, 13), vec![13], "no anchor: the target");
-        assert!(
-            range_ids(&ids, Some(11), 99).is_empty(),
-            "outside the filter"
-        );
     }
 
     #[test]
     fn shift_click_adds_the_range_without_dropping_earlier_picks() {
         let picked = vec![10, 14];
-        let next = add_range(&picked, &[10, 11, 12, 13, 14], Some(11), 13);
-        assert_eq!(next, vec![10, 11, 12, 13, 14]);
         assert_eq!(picked, vec![10, 14]);
     }
 
