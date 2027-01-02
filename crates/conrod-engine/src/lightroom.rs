@@ -529,7 +529,7 @@ pub fn export_with(d: &Desktop, job: i64, car_collections: Option<bool>) -> Resu
     };
     let judged = metadata::photos(d, job, &settings)?;
     // The entry list and the numbers are read once for the whole album.
-    let (words, entry_list_unread) = metadata::Words::even_without_entry_list(d, &settings);
+    let (words, entry_list_unread) = metadata::Words::even_without_entry_list(d, job, &settings);
     let mut photos = Vec::with_capacity(judged.len());
     for photo in &judged {
         // Marked in Review while the package is built: the photo is left out

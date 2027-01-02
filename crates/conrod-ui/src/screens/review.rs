@@ -4455,6 +4455,8 @@ mod tests {
             taste_head: false,
             newest_after_id: 0,
             dealer_checklist: None,
+            dealer_car_info: None,
+            workflow: None,
         };
         let mut model = Model::new(1, review, "bursts", "frame");
         let views = [
@@ -4563,6 +4565,8 @@ mod tests {
             taste_head: false,
             newest_after_id: 0,
             dealer_checklist: None,
+            dealer_car_info: None,
+            workflow: None,
         }
     }
 
@@ -5231,6 +5235,8 @@ mod tests {
             taste_head: false,
             newest_after_id: 0,
             dealer_checklist: None,
+            dealer_car_info: None,
+            workflow: None,
         };
         let mut model = Model::new(1, review, "bursts", "frame");
         for (id, picked, rejected, stars) in [
@@ -6272,6 +6278,8 @@ mod tests {
             taste_head: false,
             newest_after_id: 0,
             dealer_checklist: None,
+            dealer_car_info: None,
+            workflow: None,
         };
         let (app, ctl) = page(Recorder::new(payload));
         crate::dialogs::install(&app);
@@ -6787,6 +6795,8 @@ mod tests {
             taste_head: false,
             newest_after_id: 0,
             dealer_checklist: None,
+            dealer_car_info: None,
+            workflow: None,
         }
     }
 

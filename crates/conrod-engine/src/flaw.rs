@@ -305,7 +305,9 @@ pub fn judge(
 /// `images.flaw`: the re-rate half of the rule, run before a re-score, a rescan
 /// or a feature toggle rates the frames. A frame never measured keeps no flaw.
 pub(crate) fn refresh(conn: &Connection, job: i64, cfg: &Settings) -> Result<(), String> {
-    let policy = conrod_core::profile::ShootPreset::parse(&cfg.scan_profile).policy();
+    let preset = conrod_core::profile::ShootPreset::parse(&cfg.scan_profile);
+    let policy = preset.policy();
+    let frame_focal = preset.workflow(cfg).uses_frame_focal_sharpness();
     let mut found = conn
         .prepare(
             "SELECT id, detail_edges, white_clip, black_clip, obstructed, shadow_clip, flaw, \
@@ -325,7 +327,7 @@ pub(crate) fn refresh(conn: &Connection, job: i64, cfg: &Settings) -> Result<(),
                     detail_edges: r.get(1)?,
                     white_clip: r.get(2)?,
                     black_clip: r.get(3)?,
-                    obstructed: r.get(4)?,
+                    obstructed: if frame_focal { None } else { r.get(4)? },
                 },
                 r.get(5)?,
                 r.get(6)?,

@@ -46,7 +46,8 @@ pub const WRITE: &[&str] = &["exiftool"];
 /// screen that turns quality scoring on should call [`ensure`] with this.
 pub const QUALITY: &[&str] = &[models::QUALITY];
 /// Experimental Dealership Shot Tagger ONNX and its paired config JSON.
-/// Opt-in: excluded from `GROUPS`, `everything()`, and start-up downloads.
+/// Included in `everything()` and start-up downloads (matching
+/// `CLASSIFIER_UNIFIED`) while remaining clearly labelled Experimental.
 pub const DEALER_TAGGER: &[&str] = &[models::DEALER_TAGGER_MODEL, models::DEALER_TAGGER_CONFIG];
 /// The built-in vision model: weights + vision projector, one Download button.
 pub const VISION: &[&str] = &[models::VISION, models::VISION_MMPROJ];
@@ -774,16 +775,18 @@ fn job_total(ids: &[String], manifest: &[Asset]) -> u64 {
 
 /// Every asset the manifest lists, for "install what is missing", minus the opt-in ones
 /// (`optional` in the manifest: the multi-GB decision model installs from its own Settings card).
-/// The unified vehicle pair is the exception: the classifier is on by
-/// default and has no Settings card of its own, so Settings' "Install what
-/// is missing" must fetch it even if the manifest marks it optional.
-/// Unpinned, it simply is not in the manifest yet and nothing is fetched.
+/// The unified vehicle pair and the experimental Dealership Shot Tagger are the
+/// exceptions: both are enabled by default, so Settings' "Install what is
+/// missing" and start-up fetch them even if the manifest marks them optional.
+/// Unpinned, they simply are not fetched.
 pub fn everything() -> Vec<String> {
     assets::manifest()
         .iter()
-        .filter(|a| !a.optional || CLASSIFIER_UNIFIED.contains(&a.id()))
+        .filter(|a| {
+            !a.optional || CLASSIFIER_UNIFIED.contains(&a.id()) || DEALER_TAGGER.contains(&a.id())
+        })
         .map(|a| a.id().to_string())
-        .filter(|id| !QUALITY.contains(&id.as_str()) && !DEALER_TAGGER.contains(&id.as_str()))
+        .filter(|id| !QUALITY.contains(&id.as_str()))
         .collect()
 }
 
@@ -804,12 +807,57 @@ struct PackJob {
 #[derive(Default)]
 struct InstallQueue {
     waiting: VecDeque<PackJob>,
+    active_ids: HashSet<String>,
     active: bool,
 }
 
+fn queue_sync() -> &'static (Mutex<InstallQueue>, Condvar) {
+    static QUEUE: OnceLock<(Mutex<InstallQueue>, Condvar)> = OnceLock::new();
+    QUEUE.get_or_init(|| (Mutex::new(InstallQueue::default()), Condvar::new()))
+}
+
 fn queue_cell() -> &'static Mutex<InstallQueue> {
-    static QUEUE: OnceLock<Mutex<InstallQueue>> = OnceLock::new();
-    QUEUE.get_or_init(|| Mutex::new(InstallQueue::default()))
+    &queue_sync().0
+}
+
+/// If a background `setup` download is already running or queued for any of
+/// `ids`, wait cleanly until those assets finish downloading (or leave the
+/// queue / fail, or `stop` is set). Returns immediately when nothing is
+/// downloading — never initiates a network fetch and never hangs offline/tests.
+pub(crate) fn wait_if_downloading(ids: &[&str], stop: &AtomicBool) {
+    let manifest = assets::manifest();
+    let targets: Vec<&Asset> = ids
+        .iter()
+        .filter_map(|id| manifest.iter().find(|a| a.id() == *id))
+        .collect();
+    if targets.is_empty() || targets.iter().all(|a| present(a)) {
+        return;
+    }
+    let paths: Vec<PathBuf> = targets.iter().map(|a| a.folder().join(&a.name)).collect();
+    let is_queued = |queue: &InstallQueue| {
+        ids.iter().any(|id| {
+            queue.active_ids.contains(*id)
+                || queue
+                    .waiting
+                    .iter()
+                    .any(|job| job.ids.iter().any(|queued| queued == id))
+        })
+    };
+    let is_fetching = || {
+        let files = lock(&fetching().0);
+        paths.iter().any(|p| files.contains(p))
+    };
+    let (queue_lock, bell) = queue_sync();
+    let mut queue = lock(queue_lock);
+    while !stop.load(Ordering::Relaxed)
+        && !targets.iter().all(|a| present(a))
+        && (is_queued(&queue) || is_fetching())
+    {
+        queue = bell
+            .wait_timeout(queue, Duration::from_millis(100))
+            .unwrap_or_else(|e| e.into_inner())
+            .0;
+    }
 }
 
 /// The jobs waiting their turn, as the card's row ids ("pack:vehicles"). The
@@ -922,11 +970,17 @@ fn drain() {
     let mut desktop: Option<Arc<Desktop>> = None;
     loop {
         let job = {
-            let mut queue = lock(queue_cell());
+            let (queue_lock, bell) = queue_sync();
+            let mut queue = lock(queue_lock);
             match queue.waiting.pop_front() {
-                Some(job) => job,
+                Some(job) => {
+                    queue.active_ids = job.ids.iter().cloned().collect();
+                    job
+                }
                 None => {
+                    queue.active_ids.clear();
                     queue.active = false;
+                    bell.notify_all();
                     break;
                 }
             }
@@ -959,9 +1013,13 @@ fn drain() {
             // A failure keeps its plain reason in the tracker for the card.
             Err(_) => {}
         }
+        let (queue_lock, bell) = queue_sync();
+        let mut queue = lock(queue_lock);
+        queue.active_ids.clear();
         if flag.load(Ordering::Relaxed) {
-            lock(queue_cell()).waiting.clear();
+            queue.waiting.clear();
         }
+        bell.notify_all();
     }
     if let Some(desktop) = desktop {
         lock(&desktop.operations).remove("Installing models");
@@ -1488,6 +1546,7 @@ mod tests {
             ("Plates", IDENTIFY_PLATES),
             ("Text (OCR)", TEXT),
             ("Roundel (race numbers)", ROUNDEL),
+            ("Dealership shot tagger (Experimental)", DEALER_TAGGER),
         ] {
             let found: Vec<_> = groups.iter().filter(|group| group.name == name).collect();
             assert_eq!(found.len(), 1, "{name} is listed once");
@@ -1655,9 +1714,10 @@ mod tests {
         assert_eq!(q["available"], false);
         assert_eq!(q["downloaded"], false);
         assert!(q["detail"].as_str().unwrap().contains("Not available yet"));
-        // Dealer tagger is pinned, optional, experimental, and excluded from everything().
+        // Dealer tagger is pinned, clearly labelled Experimental, and included in everything().
         let d = dealer_tagger_row();
         assert_eq!(d["id"], "dealer-tagger");
+        assert_eq!(d["name"], "Dealership shot tagger (Experimental)");
         assert_eq!(d["optional"], true);
         assert_eq!(d["experimental"], true);
         assert_eq!(d["available"], true);
@@ -1665,7 +1725,10 @@ mod tests {
         assert_eq!(d["assets"], json!(DEALER_TAGGER));
         let all = everything();
         for id in DEALER_TAGGER {
-            assert!(!all.contains(&(*id).to_string()), "{id} must stay opt-in");
+            assert!(
+                all.contains(&(*id).to_string()),
+                "{id} must be part of install-everything"
+            );
         }
     }
 
@@ -2044,5 +2107,37 @@ mod tests {
         assert_eq!(install_progress().unwrap()["error"], Value::Null);
         progress_done();
         assert!(install_progress().is_none());
+    }
+
+    #[test]
+    fn wait_if_downloading_returns_immediately_when_idle_and_waits_for_active_job() {
+        let _guard = HOME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _home = Home::new("wait-dl");
+        let stop = AtomicBool::new(false);
+        // Idle queue: returns immediately without blocking or touching network.
+        let start = std::time::Instant::now();
+        wait_if_downloading(DEALER_TAGGER, &stop);
+        assert!(start.elapsed() < Duration::from_secs(1));
+
+        // Active queue holding DEALER_TAGGER: waits until cleared.
+        {
+            let mut q = lock(queue_cell());
+            q.active_ids.insert(models::DEALER_TAGGER_MODEL.to_string());
+        }
+        let waiter = std::thread::spawn(move || {
+            let stop = AtomicBool::new(false);
+            wait_if_downloading(DEALER_TAGGER, &stop);
+        });
+        std::thread::sleep(Duration::from_millis(60));
+        assert!(
+            !waiter.is_finished(),
+            "must wait while active_ids holds asset"
+        );
+        {
+            let (ql, bell) = queue_sync();
+            lock(ql).active_ids.clear();
+            bell.notify_all();
+        }
+        waiter.join().unwrap();
     }
 }

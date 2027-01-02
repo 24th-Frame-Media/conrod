@@ -2094,6 +2094,8 @@ mod tests {
             taste_head: false,
             newest_after_id: 0,
             dealer_checklist: None,
+            dealer_car_info: None,
+            workflow: None,
         };
         let facts = build_facts(&review);
         let frame = &facts[&1];
@@ -2129,6 +2131,8 @@ mod tests {
             taste_head: false,
             newest_after_id: 0,
             dealer_checklist: None,
+            dealer_car_info: None,
+            workflow: None,
         };
         let facts = build_facts(&frame(
             "{\"make\":\"Ford\",\"class_label\":\"Ford Falcon FG\",\"class_make\":\"Ford\",\"class_conf\":0.91}",
@@ -2335,6 +2339,8 @@ mod tests {
             taste_head: false,
             newest_after_id: 0,
             dealer_checklist: None,
+            dealer_car_info: None,
+            workflow: None,
         };
         let facts = build_facts(&review);
         (frames, facts)
@@ -2520,6 +2526,8 @@ mod tests {
             taste_head: false,
             newest_after_id: 0,
             dealer_checklist: None,
+            dealer_car_info: None,
+            workflow: None,
         };
         let facts = build_facts(&review);
         SORT_CALLS.with(|calls| calls.set(0));
@@ -2611,6 +2619,8 @@ mod tests {
             taste_head: false,
             newest_after_id: 0,
             dealer_checklist: None,
+            dealer_car_info: None,
+            workflow: None,
         };
         let facts = build_facts(&review);
         let keepers = HashSet::from([1]);
@@ -2928,6 +2938,8 @@ mod tests {
             taste_head: false,
             newest_after_id: 0,
             dealer_checklist: None,
+            dealer_car_info: None,
+            workflow: None,
         };
         let facts = build_facts(&review);
         let cars = cars_of_bursts(&review.frames, &facts);

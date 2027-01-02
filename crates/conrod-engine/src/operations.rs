@@ -235,15 +235,45 @@ impl StagesOn {
     }
 }
 
+/// Whether a one-shot scan should run the identification lane (`identify:ocr`,
+/// `identify:decision`, `identify:vision`) at its end: gated first by the
+/// preset's declarative [`conrod_core::workflow::WorkflowSpec`], so workflows
+/// like Dealership stock never enter identify stages.
+pub(crate) fn scan_identifies(cfg: &Settings) -> bool {
+    let preset = ShootPreset::parse(&cfg.scan_profile);
+    let workflow = preset.workflow(cfg);
+    if !workflow.runs_identify() {
+        return false;
+    }
+    let lanes = cfg.lanes();
+    let decision = workflow.has_stage(conrod_core::workflow::StageId::IdentifyDecision)
+        && lanes.moments_detect;
+    conrod_core::settings::workflow_mode_word(cfg.workflow())
+        != conrod_core::settings::WORKFLOW_CULL
+        && (lanes.identifies() || decision)
+        && (cfg.read_plates || cfg.read_numbers || decision)
+        && cfg.identify_any_stage()
+}
+
 /// [`StagesOn`] from an album's stored settings text and the global settings.
 pub(crate) fn stages_on(current: &Settings, raw: Option<&str>) -> StagesOn {
     let (merged, choice) = merge_album(current, raw);
+    let workflow = ShootPreset::parse(&merged.scan_profile).workflow(&merged);
+    if !workflow.runs_identify() {
+        return StagesOn {
+            ocr: false,
+            decision: false,
+            vision: false,
+        };
+    }
     let vision = merged.vision_off(choice).is_none();
     let resolved = merged.resolved();
     StagesOn {
-        ocr: resolved.identify_ocr,
-        decision: resolved.identify_decision,
-        vision,
+        ocr: resolved.identify_ocr
+            && workflow.has_stage(conrod_core::workflow::StageId::IdentifyOcr),
+        decision: resolved.identify_decision
+            && workflow.has_stage(conrod_core::workflow::StageId::IdentifyDecision),
+        vision: vision && workflow.has_stage(conrod_core::workflow::StageId::IdentifyVision),
     }
 }
 
@@ -252,6 +282,16 @@ pub(crate) fn stages_on(current: &Settings, raw: Option<&str>) -> StagesOn {
 /// `no_service` when there is no model to ask.
 pub(crate) fn stages_why(current: &Settings, raw: Option<&str>) -> Map<String, Value> {
     let (merged, choice) = merge_album(current, raw);
+    let workflow = ShootPreset::parse(&merged.scan_profile).workflow(&merged);
+    if !workflow.runs_identify() {
+        return [
+            (IDENTIFY_OCR.to_string(), json!("lanes")),
+            (IDENTIFY_DECISION.to_string(), json!("lanes")),
+            (IDENTIFY_VISION.to_string(), json!("lanes")),
+        ]
+        .into_iter()
+        .collect();
+    }
     let vision = merged.vision_off(choice).map(VisionOff::word);
     let resolved = merged.clone().resolved();
     let why = |runs: bool, album: bool, library: bool| {
@@ -265,7 +305,8 @@ pub(crate) fn stages_why(current: &Settings, raw: Option<&str>) -> Map<String, V
         (
             IDENTIFY_OCR,
             why(
-                resolved.identify_ocr,
+                resolved.identify_ocr
+                    && workflow.has_stage(conrod_core::workflow::StageId::IdentifyOcr),
                 merged.identify_ocr,
                 current.identify_ocr,
             ),
@@ -273,12 +314,20 @@ pub(crate) fn stages_why(current: &Settings, raw: Option<&str>) -> Map<String, V
         (
             IDENTIFY_DECISION,
             why(
-                resolved.identify_decision,
+                resolved.identify_decision
+                    && workflow.has_stage(conrod_core::workflow::StageId::IdentifyDecision),
                 merged.identify_decision,
                 current.identify_decision,
             ),
         ),
-        (IDENTIFY_VISION, vision),
+        (
+            IDENTIFY_VISION,
+            if workflow.has_stage(conrod_core::workflow::StageId::IdentifyVision) {
+                vision
+            } else {
+                Some("lanes")
+            },
+        ),
     ]
     .into_iter()
     .filter_map(|(stage, why)| Some((stage.to_string(), json!(why?))))
@@ -415,14 +464,20 @@ fn stage_plan(
     only_stage: Option<&'static str>,
     control: &crate::stage_control::StageControl,
 ) -> StagePlan {
+    let workflow = ShootPreset::parse(&settings.scan_profile).workflow(settings);
     let only = |stage: &str| only_stage.is_none_or(|wanted| wanted == stage);
     StagePlan {
-        ocr: settings.identify_ocr && only(IDENTIFY_OCR) && !control.is_skipped(IDENTIFY_OCR),
+        ocr: workflow.has_stage(conrod_core::workflow::StageId::IdentifyOcr)
+            && settings.identify_ocr
+            && only(IDENTIFY_OCR)
+            && !control.is_skipped(IDENTIFY_OCR),
         // Decision is a run-level stage: a per-stage rerun never folds it in.
-        decision: settings.identify_decision
+        decision: workflow.has_stage(conrod_core::workflow::StageId::IdentifyDecision)
+            && settings.identify_decision
             && only_stage.is_none()
             && !control.is_skipped(IDENTIFY_DECISION),
-        vision: vision_off.is_none()
+        vision: workflow.has_stage(conrod_core::workflow::StageId::IdentifyVision)
+            && vision_off.is_none()
             && only(IDENTIFY_VISION)
             && !control.is_skipped(IDENTIFY_VISION),
     }
@@ -481,12 +536,29 @@ fn decision_models(settings: &Settings) -> (String, &'static str) {
 /// Name what each identify stage runs on. The scan says it before the first
 /// photo: the page shows it, and the time left is remembered per model.
 pub(crate) fn describe_stages(progress: &crate::progress::Progress, settings: &Settings) {
-    for (stage, (model, device)) in [
-        (IDENTIFY_OCR, ocr_models(settings)),
-        (IDENTIFY_DECISION, decision_models(settings)),
-        (IDENTIFY_VISION, vision_models(settings)),
-    ] {
-        progress.describe(stage, model, device);
+    let workflow = ShootPreset::parse(&settings.scan_profile).workflow(settings);
+    if workflow.runs_identify() {
+        for (stage, (model, device)) in [
+            (IDENTIFY_OCR, ocr_models(settings)),
+            (IDENTIFY_DECISION, decision_models(settings)),
+            (IDENTIFY_VISION, vision_models(settings)),
+        ] {
+            progress.describe(stage, model, device);
+        }
+    }
+    if workflow.runs_shot_tagger() {
+        progress.describe(
+            conrod_core::progress::TAG_ANGLES,
+            models::DEALER_TAGGER_MODEL,
+            "Auto",
+        );
+    }
+    if workflow.runs_frame_plates() {
+        progress.describe(
+            conrod_core::progress::READ_PLATES,
+            format!("{} + {}", models::PLATE_DETECTOR, models::PLATE_READER),
+            "CPU",
+        );
     }
 }
 
@@ -1581,11 +1653,17 @@ pub(crate) fn identify_stage(
     only_stage: Option<&'static str>,
 ) -> Result<Value> {
     let settings = settings(d, job)?;
+    let workflow = ShootPreset::parse(&settings.scan_profile).workflow(&settings);
+    if !workflow.runs_identify() {
+        return Err("There are no identifiable subjects in this shoot preset".into());
+    }
     let vision_off = vision_off(d, job)?;
     // The photographer's per-stage controls: a skipped stage does not run even
     // when the album has it on, and a paused one parks between asks.
     let control = d.stage_control(job);
     let lanes = settings.lanes();
+    let moments_allowed = workflow.has_stage(conrod_core::workflow::StageId::IdentifyDecision)
+        && lanes.moments_detect;
     // Which stages this run works in: the album's own switches, its readers,
     // Vision's reason, a rerun's one stage, and the photographer's holds.
     let plan = stage_plan(&settings, vision_off, only_stage, &control);
@@ -1625,7 +1703,7 @@ pub(crate) fn identify_stage(
     if gpu_mode == crate::vram_fit::Mode::Serial
         && card.both_local()
         && plan.decision
-        && lanes.moments_detect
+        && moments_allowed
         && only_stage.is_none()
     {
         vlm::release_local_models(&iosettings);
@@ -1641,7 +1719,7 @@ pub(crate) fn identify_stage(
     {
         crate::builtin_vlm::use_pack(vision_choice.pack)?;
     }
-    if !lanes.identifies() && !lanes.moments_detect {
+    if !lanes.identifies() && !moments_allowed {
         return Err("There are no identifiable subjects in this shoot preset".into());
     }
     // The command's scope overrides the album's setting for this run only;
@@ -1690,7 +1768,7 @@ pub(crate) fn identify_stage(
                 return Ok(());
             }
             let judges = settings.identify_decision
-                && lanes.moments_detect
+                && moments_allowed
                 && !control.is_skipped(IDENTIFY_DECISION);
             if let Some(p) = d.run_progress(job) {
                 p.skip_stage(IDENTIFY_OCR);

@@ -14,7 +14,9 @@
 //! photo. The share only ever moves forward: finished work takes its part of
 //! what is left, so a wrong guess changes how fast the bar goes, never which way.
 
-use conrod_core::progress::{IDENTIFY_DECISION, IDENTIFY_OCR, IDENTIFY_VISION};
+use conrod_core::progress::{
+    IDENTIFY_DECISION, IDENTIFY_OCR, IDENTIFY_VISION, READ_PLATES, TAG_ANGLES,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::Path;
@@ -102,6 +104,8 @@ fn default_cost(step: &str) -> (f64, f64) {
     match step {
         SEED => (0.01, 0.0),
         CULL => (0.15, 3.0),
+        TAG_ANGLES => (0.05, 1.0),
+        READ_PLATES => (0.15, 1.0),
         GROUP | PICK => (0.005, 0.0),
         FINISH => (0.02, 0.0),
         IDENTIFY_OCR => (0.6, 1.0),
@@ -113,6 +117,7 @@ fn default_cost(step: &str) -> (f64, f64) {
 /// Items per photo before anything was ever measured.
 fn default_per_photo(step: &str) -> f64 {
     match step {
+        READ_PLATES => 0.3,
         IDENTIFY_OCR | IDENTIFY_VISION => 0.5,
         IDENTIFY_DECISION => 0.9,
         _ => 1.0,

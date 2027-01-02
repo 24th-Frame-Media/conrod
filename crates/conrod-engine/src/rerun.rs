@@ -117,6 +117,8 @@ pub fn rerun_stage_only(
             rerun_moments(d, job, cfg, rejudge)
         }
         RerunStage::Pick => rerun_pick(d, job, cfg),
+        RerunStage::TagAngles => rerun_tag_angles(d, job, cfg),
+        RerunStage::ReadPlates => rerun_read_plates(d, job, cfg),
     }
 }
 
@@ -229,6 +231,72 @@ fn rerun_pick(d: &Arc<Desktop>, job: i64, cfg: Settings) -> Result<Value> {
         ));
         Ok(())
     })
+}
+
+/// `tag_angles`: re-run the experimental Dealership Shot Tagger on an existing
+/// album without re-scanning everything. Confirmed tags are preserved, flagged
+/// plates are refreshed if enabled, and the album regroups into angle stacks.
+fn rerun_tag_angles(d: &Arc<Desktop>, job: i64, cfg: Settings) -> Result<Value> {
+    launch(
+        d,
+        job,
+        &format!("{KIND} tag_angles"),
+        move |d, stop, task| {
+            let summary = crate::dealer::tag_album_angles(d, job, &cfg, stop, task, None)?;
+            if stop.load(Ordering::Relaxed) {
+                return Ok(());
+            }
+            let preset = conrod_core::profile::ShootPreset::parse(&cfg.scan_profile);
+            let workflow = preset.workflow(&cfg);
+            if workflow.runs_frame_plates()
+                && !d
+                    .stage_control(job)
+                    .is_skipped(conrod_core::progress::READ_PLATES)
+            {
+                let _ = crate::dealer::read_flagged_plates(d, job, &cfg, stop, Some(task), None);
+            }
+            if stop.load(Ordering::Relaxed) {
+                return Ok(());
+            }
+            let counts = d.regroup(job)?;
+            task.detail(format!(
+                "Tagged {} angles ({} confirmed kept, {} unread) · {} moments · {} keepers",
+                summary.tagged,
+                summary.preserved_confirmed,
+                summary.unread,
+                counts["moments"],
+                counts["keepers"],
+            ));
+            Ok(())
+        },
+    )
+}
+
+/// `read_plates`: re-run full-frame plate OCR on frames flagged `plate_visible`
+/// without re-scanning the album.
+fn rerun_read_plates(d: &Arc<Desktop>, job: i64, cfg: Settings) -> Result<Value> {
+    launch(
+        d,
+        job,
+        &format!("{KIND} read_plates"),
+        move |d, stop, task| {
+            let summary = crate::dealer::read_flagged_plates(d, job, &cfg, stop, Some(task), None)?;
+            if summary.skipped_missing_models {
+                task.detail("Plate models are not installed");
+            } else if let Some(plate) = summary.consensus {
+                task.detail(format!(
+                    "Read plate {plate} from {} of {} flagged frames",
+                    summary.read, summary.flagged
+                ));
+            } else {
+                task.detail(format!(
+                    "Checked {} flagged frames · no plate read",
+                    summary.flagged
+                ));
+            }
+            Ok(())
+        },
+    )
 }
 
 /// `detect`: run the detector again over every visible frame at the album's own

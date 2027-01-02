@@ -36,6 +36,12 @@ pub struct ReviewPayload {
     /// is enabled or frames carry stored dealer tags.
     #[serde(rename = "dealerChecklist", skip_serializing_if = "Option::is_none")]
     pub dealer_checklist: Option<conrod_core::dealer::ChecklistSummary>,
+    /// Single-vehicle metadata for albums whose workflow is `AlbumInfoKind::SingleVehicle`.
+    #[serde(rename = "dealerCarInfo", skip_serializing_if = "Option::is_none")]
+    pub dealer_car_info: Option<conrod_core::dealer::DealerCarInfo>,
+    /// Declarative workflow resolved for this album.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub workflow: Option<conrod_core::workflow::WorkflowSpec>,
 }
 
 fn is_zero(value: &i64) -> bool {

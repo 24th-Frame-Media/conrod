@@ -16,6 +16,7 @@ use crate::desktop::{Desktop, Result};
 use crate::lock;
 use conrod_core::progress::{
     known_stage, skip_consequence, skippable, IDENTIFY_DECISION, IDENTIFY_OCR, IDENTIFY_VISION,
+    READ_PLATES, TAG_ANGLES,
 };
 use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;
@@ -34,7 +35,7 @@ pub fn cull_stage(stage: &str) -> bool {
 
 /// The stages the cull lanes run; pausing one of these holds the whole scan,
 /// exactly as the run-level Pause does.
-const CULL_STAGES: [&str; 3] = ["read", "detect", "sharpness"];
+const CULL_STAGES: [&str; 4] = ["read", "detect", "sharpness", TAG_ANGLES];
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 struct Control {
@@ -274,10 +275,7 @@ fn stage_id(stage: &str) -> Result<&'static str> {
 
 /// The stage's plain label, for messages.
 fn stage_label(stage: &str) -> &str {
-    conrod_core::progress::STAGES
-        .iter()
-        .find(|(id, _)| *id == stage)
-        .map_or(stage, |(_, label)| *label)
+    conrod_core::workflow::StageId::from_str(stage).map_or(stage, |s| s.label())
 }
 
 /// `stage_pause {jobId, stage}`: hold `stage` at its next unit boundary, or
@@ -385,6 +383,8 @@ pub fn rerun(d: &Arc<Desktop>, a: &StageRerunArgs) -> Result<Value> {
     match stage {
         "detect" => crate::rerun::rerun_stage(d, a.job_id, RerunStage::Detect, false, None),
         "sharpness" => crate::rerun::rerun_stage(d, a.job_id, RerunStage::Rate, false, None),
+        TAG_ANGLES => crate::rerun::rerun_stage(d, a.job_id, RerunStage::TagAngles, a.full, None),
+        READ_PLATES => crate::rerun::rerun_stage(d, a.job_id, RerunStage::ReadPlates, a.full, None),
         // Each identify sub-stage runs only itself, incremental by default
         // (only subjects nobody has read are asked; `full` reads them again).
         IDENTIFY_OCR => crate::rerun::rerun_stage_only(

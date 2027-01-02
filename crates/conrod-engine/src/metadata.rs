@@ -218,24 +218,47 @@ pub(crate) struct Words {
     caption: bool,
     use_dealer_tagger: bool,
     dealer_drive_side: String,
+    single_vehicle: bool,
+    dealer_plate: Option<String>,
 }
 
 impl Words {
-    fn of(d: &Desktop, settings: &Settings) -> Result<Words> {
-        let numbers = crate::catalog::mapping(&d.root, settings)?;
-        Ok(Words::with(numbers, settings))
+    fn dealer_plate(d: &Desktop, job: i64, settings: &Settings) -> Option<String> {
+        let workflow =
+            conrod_core::profile::ShootPreset::parse(&settings.scan_profile).workflow(settings);
+        workflow
+            .is_single_vehicle()
+            .then(|| d.dealer_car_info(job).ok().map(|info| info.plate))
+            .flatten()
     }
 
-    /// As [`Words::of`], but an entry list that cannot be read only costs the
-    /// words that come from it. True says that this happened.
-    pub(crate) fn even_without_entry_list(d: &Desktop, settings: &Settings) -> (Words, bool) {
+    fn for_job(d: &Desktop, job: i64, settings: &Settings) -> Result<Words> {
+        let numbers = crate::catalog::mapping(&d.root, settings)?;
+        let dealer_plate = Words::dealer_plate(d, job, settings);
+        Ok(Words::with(numbers, settings, dealer_plate))
+    }
+
+    /// As [`Words::for_job`], but an entry list that cannot be read only costs
+    /// the words that come from it. True says that this happened.
+    pub(crate) fn even_without_entry_list(
+        d: &Desktop,
+        job: i64,
+        settings: &Settings,
+    ) -> (Words, bool) {
+        let dealer_plate = Words::dealer_plate(d, job, settings);
         match crate::catalog::mapping(&d.root, settings) {
-            Ok(numbers) => (Words::with(numbers, settings), false),
-            Err(_) => (Words::with(None, settings), true),
+            Ok(numbers) => (Words::with(numbers, settings, dealer_plate), false),
+            Err(_) => (Words::with(None, settings, dealer_plate), true),
         }
     }
 
-    fn with(numbers: Option<NumberMap>, settings: &Settings) -> Words {
+    fn with(
+        numbers: Option<NumberMap>,
+        settings: &Settings,
+        dealer_plate: Option<String>,
+    ) -> Words {
+        let workflow =
+            conrod_core::profile::ShootPreset::parse(&settings.scan_profile).workflow(settings);
         Words {
             entries: crate::analyze::entries_for(settings),
             group: settings.entry_group.clone(),
@@ -248,6 +271,10 @@ impl Words {
             caption: settings.write_caption,
             use_dealer_tagger: settings.use_dealer_tagger,
             dealer_drive_side: settings.dealer_drive_side().to_string(),
+            single_vehicle: workflow.is_single_vehicle(),
+            dealer_plate: dealer_plate
+                .map(|p| p.trim().to_string())
+                .filter(|p| !p.is_empty()),
         }
     }
 
@@ -358,6 +385,14 @@ impl Words {
                         }
                     }
                 }
+                if self.single_vehicle && tag.flags.plate_visible && self.options.write_plate {
+                    if let Some(plate) = self.dealer_plate.as_deref() {
+                        let kw = format!("{}{plate}", self.options.prefix);
+                        if !keywords.contains(&kw) {
+                            keywords.push(kw);
+                        }
+                    }
+                }
             }
         }
         Values {
@@ -401,7 +436,7 @@ struct Plan {
 }
 
 fn plans(d: &Desktop, job: i64, settings: &Settings, embed_in_raw: bool) -> Result<Vec<Plan>> {
-    let words = Words::of(d, settings)?;
+    let words = Words::for_job(d, job, settings)?;
     let rules = rules_of(settings, embed_in_raw);
     let mut known: HashMap<i64, Before> = rows(
         &lock(&d.reader),
@@ -892,6 +927,67 @@ mod tests {
     }
 
     #[test]
+    fn dealer_car_info_plate_keyword_writes_only_on_plate_visible_frames() {
+        let (lib, ids) = album("dealer-plate-xmp", &["front.CR3", "dash.CR3"]);
+        patch(
+            &lib,
+            json!({
+                "greycard_sync": false,
+                "scan_profile": "auto-dealer",
+                "use_dealer_tagger": true,
+                "dealer_drive_side": "rhd",
+                "write_plate_keyword": true
+            }),
+        );
+        lib.run(
+            "set_dealer_car_info",
+            json!({
+                "jobId": lib.job,
+                "info": { "plate": "ABC123" }
+            }),
+        )
+        .unwrap();
+        let front = json!({
+            "tag": "ext_front", "prob": 0.94,
+            "flags": {"plate_visible": true, "reflection": false, "people": false},
+            "top3": [{"tag": "ext_front", "prob": 0.94}],
+            "confirmed": false
+        });
+        let dash = json!({
+            "tag": "int_dash", "prob": 0.96,
+            "flags": {"plate_visible": false, "reflection": false, "people": false},
+            "top3": [{"tag": "int_dash", "prob": 0.96}],
+            "confirmed": false
+        });
+        lib.sql(
+            "UPDATE images SET dealer_tag=? WHERE id=?",
+            params![front.to_string(), ids[0]],
+        );
+        lib.sql(
+            "UPDATE images SET dealer_tag=? WHERE id=?",
+            params![dash.to_string(), ids[1]],
+        );
+
+        let task = write_out(&lib);
+        assert_eq!(task["state"], "done", "{task}");
+
+        let front_kw = said(&lib, "front.CR3").keywords.unwrap_or_default();
+        assert!(
+            front_kw.contains(&"ABC123".to_string()),
+            "plate_visible frame should carry plate keyword: {front_kw:?}"
+        );
+        assert!(front_kw.contains(&"Dealer|Exterior|Front".to_string()));
+        assert!(front_kw.contains(&"Dealer|Flag|Plate Visible".to_string()));
+
+        let dash_kw = said(&lib, "dash.CR3").keywords.unwrap_or_default();
+        assert!(
+            !dash_kw.contains(&"ABC123".to_string()),
+            "non-plate frame must NOT carry plate keyword: {dash_kw:?}"
+        );
+        assert!(dash_kw.contains(&"Dealer|Interior|Dashboard".to_string()));
+    }
+
+    #[test]
     fn trouble_with_a_darktable_sidecar_warns_once_per_photo_and_never_fails() {
         let (lib, ids) = album("dt-warn", &["keep.CR3"]);
         patch(&lib, json!({"greycard_sync": false}));
@@ -1197,7 +1293,7 @@ mod tests {
         let words = |lib: &Lib| {
             let settings = crate::operations::settings(lib.d(), lib.job).unwrap();
             let photos = photos(lib.d(), lib.job, &settings).unwrap();
-            Words::of(lib.d(), &settings)
+            Words::for_job(lib.d(), lib.job, &settings)
                 .unwrap()
                 .subject_keywords(&photos[0])
         };

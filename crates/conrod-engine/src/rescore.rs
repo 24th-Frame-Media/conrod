@@ -194,7 +194,10 @@ pub(crate) fn remeasure_pixels(
     );
     // The album's own worker setting decides, not a private copy of the default.
     let workers = cfg.cull_workers() as usize;
-    let pan_ok = ShootPreset::parse(&cfg.scan_profile).pan_compatible();
+    let preset = ShootPreset::parse(&cfg.scan_profile);
+    let workflow = preset.workflow(cfg);
+    let pan_ok = preset.pan_compatible();
+    let frame_focal = workflow.uses_frame_focal_sharpness();
     let (models, lanes) = (load_models(d), cfg.lanes());
     let failed = AtomicBool::new(false);
     let first_error: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
@@ -216,6 +219,7 @@ pub(crate) fn remeasure_pixels(
                     af_box(image),
                     cfg,
                     pan_ok,
+                    frame_focal,
                 ) {
                     Ok(m) => {
                         // One transaction per frame: a failure part-way leaves
@@ -283,7 +287,7 @@ pub(crate) fn remeasure_pixels(
                             job,
                             crate::worklog::Kind::Photo,
                             id,
-                            rated_now(image, subjects, &m, &models, &lanes, cfg),
+                            rated_now(image, subjects, &m, &models, &lanes, cfg, frame_focal),
                         );
                     }
                     Err(_) => {
@@ -309,7 +313,25 @@ fn rated_now(
     models: &HashMap<&'static str, SharpModel>,
     lanes: &conrod_core::profile::Lanes,
     cfg: &Settings,
+    frame_focal: bool,
 ) -> Value {
+    if frame_focal {
+        let base = m
+            .sharpness
+            .or_else(|| image["sharpness"].as_f64())
+            .unwrap_or(0.0);
+        let rescued = afsubject::rescue(base, m.af_sharpness);
+        let flaw = image["flaw"]
+            .as_str()
+            .and_then(crate::flaw::Flaw::parse)
+            .filter(|f| *f != crate::flaw::Flaw::Obstructed);
+        let rating = flaw.map_or(rescued, |f| rescued.min(f.cap()));
+        return json!({
+            "stars": sharpness::stars_for(rating),
+            "verdict": sharpness::verdict_for(rating, cfg.sharp_at, cfg.blurred_below),
+            "panning": false,
+        });
+    }
     let size = |k: &str| image[k].as_i64().unwrap_or_default();
     let rated: Vec<(&str, [f64; 4], f64)> = m
         .subjects
@@ -631,17 +653,77 @@ fn measure_frame(
     af: Option<[f64; 4]>,
     cfg: &Settings,
     pan_ok: bool,
+    frame_focal: bool,
 ) -> Result<Measures> {
     let frame = conrod_io::raw::read(path)?;
     let image =
         conrod_vision::imageops::Rgb::decode_jpeg(&frame.preview, 1)?.orient(frame.orientation);
+    let grey = image.to_gray();
+    let (fw, fh) = (image.width, image.height);
+    let kind = frame
+        .af
+        .as_ref()
+        .map_or(conrod_io::af::AreaKind::Point, |af| {
+            if af.names_grid() {
+                conrod_io::af::AreaKind::Grid
+            } else {
+                conrod_io::af::AreaKind::Point
+            }
+        });
+    let af_present = af.is_some();
+    let strictness = cfg.effective_blur();
+    if frame_focal {
+        let af = af
+            .map(|[x1, y1, x2, y2]| afsubject::FocusArea {
+                area: [
+                    x1 * fw as f64,
+                    y1 * fh as f64,
+                    x2 * fw as f64,
+                    y2 * fh as f64,
+                ],
+                kind,
+            })
+            .filter(|af| afsubject::usable(*af, (fw, fh), &[]));
+        let af_sharpness = afsubject::decide(&grey, af, &[], &strictness).subject();
+        let bare = crate::rate_frame_focal(
+            &grey,
+            sharpness::BlurStrictness::parse(&strictness),
+            af_sharpness,
+        );
+        let subject_region = crate::flaw::subject_box(
+            match (af_sharpness, af) {
+                (Some(_), Some(af)) => Some([
+                    af.area[0] / fw as f64,
+                    af.area[1] / fh as f64,
+                    af.area[2] / fw as f64,
+                    af.area[3] / fh as f64,
+                ]),
+                _ => None,
+            },
+            std::iter::empty(),
+            (fw, fh),
+        );
+        let exposure = conrod_vision::exposure::measure(&image, subject_region.map(|s| s.bbox));
+        let mut census = crate::flaw::census(&grey, Some(&exposure), subject_region, false);
+        census.obstructed = None;
+        return Ok(Measures {
+            subjects: Vec::new(),
+            unmeasured: Vec::new(),
+            sharpness: bare.score,
+            whole_raw: bare.whole,
+            pan_share: None,
+            af_present,
+            af_sharpness,
+            af_parks_vehicles: false,
+            census,
+            shadow_clip: exposure.shadow_clip,
+        });
+    }
     let opts = conrod_vision::detect::DetectOptions {
         crop_padding: cfg.crop_padding,
         dominant_subject_fraction: cfg.dominant_subject_fraction,
         ..Default::default()
     };
-    let grey = image.to_gray();
-    let (fw, fh) = (image.width, image.height);
     // The detections that count for the AF rule, as the scan builds them.
     let boxes: Vec<[f64; 4]> = subjects
         .iter()
@@ -657,17 +739,6 @@ fn measure_frame(
     // the preview's pixels. The record kind comes from the file itself: a grid
     // whose union is stored is only trusted when everything the detector found
     // is small (`afsubject::usable`), exactly as at scan time.
-    let kind = frame
-        .af
-        .as_ref()
-        .map_or(conrod_io::af::AreaKind::Point, |af| {
-            if af.names_grid() {
-                conrod_io::af::AreaKind::Grid
-            } else {
-                conrod_io::af::AreaKind::Point
-            }
-        });
-    let af_present = af.is_some();
     let af = af
         .map(|[x1, y1, x2, y2]| afsubject::FocusArea {
             area: [
@@ -691,7 +762,6 @@ fn measure_frame(
         })
         .collect();
     let af_parks_vehicles = afsubject::af_parks_vehicles(af, (fw, fh), &dets);
-    let strictness = cfg.effective_blur();
     let mut out = Vec::new();
     let mut unmeasured = Vec::new();
     let mut panning = false;
@@ -946,10 +1016,41 @@ pub(crate) fn rate_frames(d: &Desktop, job: i64, cfg: &Settings) -> Result<()> {
         flaw: Option<crate::flaw::Flaw>,
         subjects: Vec<(String, [f64; 4], f64)>,
     }
-    crate::empty_view::look(d, job, cfg)?;
+    let preset = ShootPreset::parse(&cfg.scan_profile);
+    let workflow = preset.workflow(cfg);
+    if !workflow.uses_frame_focal_sharpness() {
+        crate::empty_view::look(d, job, cfg)?;
+    }
     // The frames' own faults first, from the numbers stored: the album's
     // toggles and the preset may have changed since they were judged.
     crate::flaw::refresh(&lock(&d.db), job, cfg)?;
+    if workflow.uses_frame_focal_sharpness() {
+        let images = rows(
+            &lock(&d.reader),
+            "SELECT id, sharpness, af_sharpness, flaw FROM images \
+             WHERE job_id=? AND status='done' AND COALESCE(copy_of,0)=0 \
+               AND (sharpness IS NOT NULL OR af_sharpness IS NOT NULL)",
+            [job],
+        )?;
+        let db = lock(&d.db);
+        let tx = db.unchecked_transaction().map_err(err)?;
+        for row in &images {
+            let id = row["id"].as_i64().unwrap_or_default();
+            let base = row["sharpness"].as_f64().unwrap_or(0.0);
+            let af_sharpness = row["af_sharpness"].as_f64();
+            let flaw = row["flaw"]
+                .as_str()
+                .and_then(crate::flaw::Flaw::parse)
+                .filter(|f| *f != crate::flaw::Flaw::Obstructed);
+            let rescued = afsubject::rescue(base, af_sharpness);
+            let rating = flaw.map_or(rescued, |f| rescued.min(f.cap()));
+            tx.execute("UPDATE images SET rating=? WHERE id=?", params![rating, id])
+                .map_err(err)?;
+        }
+        tx.commit().map_err(err)?;
+        crate::flaw::cap_ratings(&db, job)?;
+        return Ok(());
+    }
     let lanes = cfg.lanes();
     let found = rows(
         &lock(&d.reader),
@@ -2352,6 +2453,66 @@ mod tests {
         assert_eq!(
             remeasure(&stored("vehicle", 0.2, &[]), None, &report).cull_reason,
             "too blurred"
+        );
+    }
+
+    #[test]
+    fn rescore_fixes_old_soft_dealership_album_using_frame_focal() {
+        let lib = Lib::new("rescore-dealer-frame-focal");
+        lib.run(
+            "update_job_settings",
+            json!({"jobId": lib.job, "patch": {"scan_profile": "auto-dealer"}}),
+        )
+        .unwrap();
+        // Create a crisp shallow-DOF close-up JPEG: sharp checkerboard in 15% of frame,
+        // smooth neutral background elsewhere.
+        let (w, h) = (768usize, 768usize);
+        let mut rgb = vec![128u8; w * h * 3];
+        let side = (w as f64 * 0.15_f64.sqrt()) as usize;
+        let corner = (w - side) / 2;
+        for y in corner..corner + side {
+            for x in corner..corner + side {
+                let v = if ((x - corner) / 6 + (y - corner) / 6).is_multiple_of(2) {
+                    235u8
+                } else {
+                    20u8
+                };
+                let i = (y * w + x) * 3;
+                rgb[i] = v;
+                rgb[i + 1] = v;
+                rgb[i + 2] = v;
+            }
+        }
+        crate::desktop::save_jpeg(
+            &conrod_vision::imageops::Rgb::new(w, h, rgb),
+            &lib.root.join("detail.jpg"),
+        )
+        .unwrap();
+        let frame = lib.frame("detail.jpg", Some(1));
+        // Simulate an older Dealership scan that ran YOLO and rated the frame soft + obstructed.
+        let old_det = lib.detection(frame, "vehicle", 0.45);
+        lib.sql(
+            "UPDATE detections SET x1=50,y1=50,x2=700,y2=700,heuristic=0.45,rating=0.45 WHERE id=?",
+            [old_det],
+        );
+        lib.sql(
+            "UPDATE images SET width=768,height=768,sharpness=0.45,rating=0.45,obstructed=1,flaw='obstructed' WHERE id=?",
+            [frame],
+        );
+
+        lib.run("rescore", json!({"jobId": lib.job})).unwrap();
+        lib.wait_idle();
+        assert_eq!(lib.task("Re-scoring")["state"], "done");
+        let rating: f64 = lib.one("SELECT rating FROM images WHERE id=?", [frame]);
+        let flaw: Option<String> = lib.one("SELECT flaw FROM images WHERE id=?", [frame]);
+        assert!(
+            rating >= sharpness::SHARP_AT,
+            "rescore under FrameFocal must rescue old soft dealership rating: {rating:.4}"
+        );
+        assert_ne!(
+            flaw.as_deref(),
+            Some("obstructed"),
+            "FrameFocal rescore must clear legacy obstructed flaw"
         );
     }
 }

@@ -98,6 +98,7 @@ pub mod commands;
 pub mod composition;
 pub mod copies;
 pub mod copy_picks;
+pub mod dealer;
 pub mod decider;
 pub mod desktop;
 #[cfg(test)]
@@ -628,6 +629,41 @@ pub fn bare_frame(grey: &Gray, strictness: &str, af_subject: Option<f64>) -> Bar
         }
         score
     };
+    BareFrame { score, whole }
+}
+
+/// Subjectless shallow-DOF-safe sharpness rating (`SharpnessMode::FrameFocal`):
+/// `max(whole_tile, focal_score 12x12 6th-best, edge_blur_rating)` with optional
+/// AF-box rescue (AF may raise a crisp focal area, never lowering a crisp frame).
+/// Never applies vehicle-interior `motion::blur_cap` or `Obstruction::SharpForeground`.
+pub(crate) fn rate_frame_focal(
+    grey: &Gray,
+    strictness: sharpness::BlurStrictness,
+    af_sharpness: Option<f64>,
+) -> BareFrame {
+    let focus = sharpness::measure(grey, None, None);
+    let whole = (focus.measured && focus.score.is_finite()).then_some(focus.score);
+    let focal = sharpness::focal_score(grey).filter(|v| v.is_finite());
+    let edges = conrod_vision::edgeblur::measure(grey, None);
+    let edge = if edges.flat() {
+        None
+    } else {
+        let directions = edges.dirs.iter().filter(|sigma| sigma.is_finite()).count();
+        let sigma = if directions >= 2 {
+            edges.sigma_worst
+        } else {
+            edges.sigma_best
+        };
+        sharpness::rating_from_blur(
+            conrod_vision::edgeblur::at_reference(sigma, grey.width.max(grey.height)),
+            strictness,
+        )
+    };
+    let af = af_sharpness.filter(|v| v.is_finite());
+    let score = [whole, focal, edge, af]
+        .into_iter()
+        .flatten()
+        .reduce(f64::max);
     BareFrame { score, whole }
 }
 
@@ -1183,15 +1219,25 @@ pub fn cull_frame_live(
     live: &dyn Fn(Live<'_>),
 ) -> Result<FrameResult, String> {
     cull_frame_live_with_dealer(
-        path, detector, settings, profile, models, quality, None, step, live,
+        path,
+        Some(detector),
+        settings,
+        profile,
+        models,
+        quality,
+        None,
+        step,
+        live,
     )
 }
 
-/// [`cull_frame_live`] with an optional experimental Dealership Shot Tagger.
+/// [`cull_frame_live`] with an optional detector (omitted when
+/// `!workflow.runs_detect()`) and an optional experimental Dealership Shot
+/// Tagger.
 #[allow(clippy::too_many_arguments)]
 pub fn cull_frame_live_with_dealer(
     path: &Path,
-    detector: &Mutex<Detector>,
+    detector: Option<&Mutex<Detector>>,
     settings: &Settings,
     profile: ScanProfile,
     models: &std::collections::HashMap<String, conrod_core::ridge::SharpModel>,
@@ -1201,6 +1247,7 @@ pub fn cull_frame_live_with_dealer(
     live: &dyn Fn(Live<'_>),
 ) -> Result<FrameResult, String> {
     let preset = ShootPreset::parse(&settings.scan_profile);
+    let workflow = preset.workflow(settings);
     step("read");
     let mut frame = raw::read(path)?;
     step("decode");
@@ -1218,38 +1265,46 @@ pub fn cull_frame_live_with_dealer(
         live(Live::Af(area));
     }
     live(Live::Stage("read"));
-    // Resize outside the lock: only the network itself is serial.
-    let input = detect::letterbox(&image);
-    let detect_options = options(settings, profile);
-    step("detect:wait");
-    let (boxes, refine) = {
-        let mut detector = lock(detector);
-        step("detect");
-        (
-            detector.raw_letterboxed(input, &detect_options)?,
-            detector.refine_big_boxes,
-        )
-    };
-    // A saturated vehicle box gets a second look at 640: its resize runs here,
-    // outside the lock, and the lock is taken only for the network pass.
-    let boxes = detect::refine_with_fallback(boxes, &image, refine, |input| {
-        lock(detector).raw_letterboxed(input, &detect_options)
-    });
-    let found = detect::filter_boxes(boxes, fw, fh, &detect_options);
-    let kept: Vec<conrod_core::progress::LiveBox> = found
-        .iter()
-        .map(|det| {
-            conrod_core::progress::LiveBox::from_pixels(
-                detect::class_name(det.class_id),
-                det.conf,
-                det.bbox,
-                fw,
-                fh,
+    let found = if workflow.runs_detect() {
+        let Some(detector) = detector else {
+            return Err("Detector is required for this workflow".into());
+        };
+        // Resize outside the lock: only the network itself is serial.
+        let input = detect::letterbox(&image);
+        let detect_options = options(settings, profile);
+        step("detect:wait");
+        let (boxes, refine) = {
+            let mut detector = lock(detector);
+            step("detect");
+            (
+                detector.raw_letterboxed(input, &detect_options)?,
+                detector.refine_big_boxes,
             )
-        })
-        .collect();
-    live(Live::Boxes(&kept));
-    live(Live::Stage("detect"));
+        };
+        // A saturated vehicle box gets a second look at 640: its resize runs here,
+        // outside the lock, and the lock is taken only for the network pass.
+        let boxes = detect::refine_with_fallback(boxes, &image, refine, |input| {
+            lock(detector).raw_letterboxed(input, &detect_options)
+        });
+        let found = detect::filter_boxes(boxes, fw, fh, &detect_options);
+        let kept: Vec<conrod_core::progress::LiveBox> = found
+            .iter()
+            .map(|det| {
+                conrod_core::progress::LiveBox::from_pixels(
+                    detect::class_name(det.class_id),
+                    det.conf,
+                    det.bbox,
+                    fw,
+                    fh,
+                )
+            })
+            .collect();
+        live(Live::Boxes(&kept));
+        live(Live::Stage("detect"));
+        found
+    } else {
+        Vec::new()
+    };
 
     // Native-resolution luma, once: the subject's blur is measured on it.
     let grey = image.to_gray();
@@ -1283,66 +1338,93 @@ pub fn cull_frame_live_with_dealer(
     // same area still rescues the frame below.
     let af_opinion_area = af.and_then(|af| afsubject::opinion(af, (fw, fh), &boxes));
 
-    let ctx = DetectCtx {
-        image: &image,
-        grey: &grey,
-        settings,
-        preset,
-        strictness: &strictness,
-        models,
-        boxes: &boxes,
-        af_opinion_area,
-        framing_policy: framing_policy.as_ref(),
-        tilt,
-        quality,
-    };
-    let mut subjects: Vec<Subject> = found
-        .iter()
-        .filter_map(|det| rate_detection(det, &ctx))
-        .collect();
-    live(Live::Stage("sharpness"));
-    // Rodeo and equestrian: the rider and the animal are one subject, and how
-    // much the animal is rearing ranks the frames of a ride.
-    let mut buck = None;
-    if matches!(
-        preset,
-        ShootPreset::SportRodeo | ShootPreset::SportEquestrian
-    ) {
-        step("sharpness");
-        let (rearing, rider) = rodeo_read(&grey, &found, settings, &strictness);
-        buck = rearing;
-        subjects.extend(rider);
-    }
-    step("sharpness");
-    // A frame with no subject is rated by the same function a re-score rates it
-    // by, so the two cannot differ; a frame with subjects keeps the plain
-    // measured whole-frame score it always had. The camera's focus area is
-    // decided first because a missed frame is rated on it, not on whatever
-    // sharp edge happens to be elsewhere in the picture.
-    afsubject::main_vehicle(&mut subjects, af);
-    // Where the camera focused outside every detection, the focus area is the
-    // subject: the detections are bystanders and the frame is rescued to its
-    // score, never dragged down by it (see `afsubject::rescue`).
-    let af_sharpness = afsubject::apply(&mut subjects, &grey, af, &strictness).subject();
-    let bare = subjects
-        .is_empty()
-        .then(|| bare_frame(&grey, &strictness, af_sharpness));
-    let whole = match &bare {
-        Some(bare) => bare.score,
-        None => {
-            let focus = sharpness::measure(&grey, None, None);
-            focus.measured.then_some(focus.score)
-        }
-    };
-    // Only the vehicle the camera focused on is the frame's subject; every
-    // other car in the picture is a background car the photographer did not
-    // point at. Without a usable AF area the sharpest car is the subject.
-    let detected_panning = subjects
-        .iter()
-        .any(|s| !s.bystander && matches!(s.region_type, "vehicle" | "person") && s.panning);
-    let share_measured = detected_panning
-        .then(|| sharpness::frame_sharp_share(&grey))
-        .flatten();
+    let (subjects, buck, af_sharpness, bare, whole, detected_panning, share_measured) =
+        if workflow.uses_frame_focal_sharpness() {
+            let af_sharpness = afsubject::decide(&grey, af, &[], &strictness).subject();
+            let bare = rate_frame_focal(
+                &grey,
+                sharpness::BlurStrictness::parse(&strictness),
+                af_sharpness,
+            );
+            live(Live::Stage("sharpness"));
+            let whole = bare.score;
+            (
+                Vec::new(),
+                None,
+                af_sharpness,
+                Some(bare),
+                whole,
+                false,
+                None,
+            )
+        } else {
+            let ctx = DetectCtx {
+                image: &image,
+                grey: &grey,
+                settings,
+                preset,
+                strictness: &strictness,
+                models,
+                boxes: &boxes,
+                af_opinion_area,
+                framing_policy: framing_policy.as_ref(),
+                tilt,
+                quality,
+            };
+            let mut subjects: Vec<Subject> = found
+                .iter()
+                .filter_map(|det| rate_detection(det, &ctx))
+                .collect();
+            live(Live::Stage("sharpness"));
+            // Rodeo and equestrian: the rider and the animal are one subject, and how
+            // much the animal is rearing ranks the frames of a ride.
+            let mut buck = None;
+            if matches!(
+                preset,
+                ShootPreset::SportRodeo | ShootPreset::SportEquestrian
+            ) {
+                step("sharpness");
+                let (rearing, rider) = rodeo_read(&grey, &found, settings, &strictness);
+                buck = rearing;
+                subjects.extend(rider);
+            }
+            step("sharpness");
+            // A frame with no subject is rated by the same function a re-score rates it
+            // by, so the two cannot differ; a frame with subjects keeps the plain
+            // measured whole-frame score it always had. The camera's focus area is
+            // decided first because a missed frame is rated on it, not on whatever
+            // sharp edge happens to be elsewhere in the picture.
+            afsubject::main_vehicle(&mut subjects, af);
+            // Where the camera focused outside every detection, the focus area is the
+            // subject: the detections are bystanders and the frame is rescued to its
+            // score, never dragged down by it (see `afsubject::rescue`).
+            let af_sharpness = afsubject::apply(&mut subjects, &grey, af, &strictness).subject();
+            let bare = subjects
+                .is_empty()
+                .then(|| bare_frame(&grey, &strictness, af_sharpness));
+            let whole = match &bare {
+                Some(bare) => bare.score,
+                None => {
+                    let focus = sharpness::measure(&grey, None, None);
+                    focus.measured.then_some(focus.score)
+                }
+            };
+            let detected_panning = subjects.iter().any(|s| {
+                !s.bystander && matches!(s.region_type, "vehicle" | "person") && s.panning
+            });
+            let share_measured = detected_panning
+                .then(|| sharpness::frame_sharp_share(&grey))
+                .flatten();
+            (
+                subjects,
+                buck,
+                af_sharpness,
+                bare,
+                whole,
+                detected_panning,
+                share_measured,
+            )
+        };
     let rated: Vec<_> = subjects
         .iter()
         .filter(|s| !s.bystander)
@@ -1370,7 +1452,11 @@ pub fn cull_frame_live_with_dealer(
     // The frame's own fault is judged from the same numbers a re-score stores
     // and re-reads (`flaw`), so nothing in focus anywhere, or a blown or
     // crushed frame, cannot be rated high by any of the paths above.
-    let census = flaw::census(&grey, exposure.as_ref(), subject_region, detected_panning);
+    let mut census = flaw::census(&grey, exposure.as_ref(), subject_region, detected_panning);
+    if workflow.uses_frame_focal_sharpness() {
+        // Shallow-DOF close-ups must never trigger foreground obstruction caps.
+        census.obstructed = None;
+    }
     let frame_flaw = flaw::judge(
         &census,
         exposure.as_ref().map(|e| e.shadow_clip),
@@ -1378,15 +1464,20 @@ pub fn cull_frame_live_with_dealer(
         &policy,
         false,
     );
-    let rating = final_frame_rating(
-        &settings.lanes(),
-        &rated,
-        whole,
-        detected_panning,
-        share_measured,
-        af_sharpness,
-        frame_flaw,
-    );
+    let rating = if workflow.uses_frame_focal_sharpness() {
+        let rescued = afsubject::rescue(whole.unwrap_or(0.0), af_sharpness);
+        frame_flaw.map_or(rescued, |flaw| rescued.min(flaw.cap()))
+    } else {
+        final_frame_rating(
+            &settings.lanes(),
+            &rated,
+            whole,
+            detected_panning,
+            share_measured,
+            af_sharpness,
+            frame_flaw,
+        )
+    };
     // A pan's frame rating reads the picture, not the car; the subjects keep
     // their own ratings, which is what picks the keeper of a burst. A frame the
     // camera focused elsewhere is not a pan, and the share is the same
@@ -1402,11 +1493,16 @@ pub fn cull_frame_live_with_dealer(
         panning,
     });
     let (lens, file_size) = source_details(path, &frame);
-    // Experimental, opt-in and best-effort: an inference error never fails the frame.
+    // Experimental, best-effort: an inference error never fails the frame.
     let dealer_tag = dealer.and_then(|tagger| {
+        step("tag_angles:wait");
         let mut tagger = lock(tagger);
+        step("tag_angles");
         let use_tta = tagger.resolve_tta(settings.dealer_tagger_tta());
-        tagger.tag(&image, use_tta).ok()
+        let tagged = tagger.tag(&image, use_tta).ok();
+        drop(tagger);
+        live(Live::Stage(conrod_core::progress::TAG_ANGLES));
+        tagged
     });
     Ok(FrameResult {
         path: path.to_path_buf(),
@@ -1627,12 +1723,25 @@ pub(crate) fn scan_files_with_setup(
             .as_deref()
             .filter(|_| drive.gentle())
             .map(conrod_io::drive::gentle);
+        let preset = ShootPreset::parse(&settings.scan_profile);
+        let workflow = preset.workflow(&settings);
+        let runs_detect = workflow.runs_detect();
+        let tag_angles_skipped = progress
+            .as_ref()
+            .is_some_and(|p| p.is_skipped(conrod_core::progress::TAG_ANGLES));
+        let wants_tagger =
+            workflow.runs_shot_tagger() && settings.use_dealer_tagger && !tag_angles_skipped;
         if let Some(p) = &progress {
             p.drive(drive.as_str());
-            // Every step has its count from the start, not once the detector
-            // has loaded.
-            for stage in &CULL_STAGES {
-                p.plan(stage, paths.len() as u64);
+            // Every step has its count from the start, not once the models
+            // have loaded.
+            p.plan("read", paths.len() as u64);
+            if runs_detect {
+                p.plan("detect", paths.len() as u64);
+            }
+            p.plan("sharpness", paths.len() as u64);
+            if wants_tagger {
+                p.plan(conrod_core::progress::TAG_ANGLES, paths.len() as u64);
             }
         }
         let setup_flag = flag.clone();
@@ -1640,57 +1749,68 @@ pub(crate) fn scan_files_with_setup(
         if paths.is_empty() || flag.load(Ordering::Relaxed) {
             return;
         }
-        let loading = hub.start("Loading the detector", 0);
-        let needs = setup::SCAN.to_vec();
-        if let Err(e) = setup::ensure(&hub, &flag, &needs) {
-            *lock(&failure) = Some(e.clone());
-            loading.fail(format!("could not install the models: {e}"));
+        // If startup/setup is already downloading the Dealership Shot Tagger,
+        // wait cleanly for it before deciding whether to skip (never blocks
+        // offline/test runs where no download is in flight).
+        if wants_tagger && conrod_core::models::dealer_tagger_pair().is_none() {
+            setup::wait_if_downloading(setup::DEALER_TAGGER, &flag);
+        }
+        if flag.load(Ordering::Relaxed) {
             return;
         }
-        // The sessions below share the card with the decision model: hold the gate
-        // until they are dropped (declared first, so released last).
-        let _gpu = gpu::stage();
-        let detectors: Vec<Mutex<Detector>> = {
-            // One session on Linux: the WebGPU provider runs all ORT sessions on
-            // one Dawn context, and two crashed the driver mid-scan.
-            let sessions = conrod_vision::detect::detect_workers_for(
-                settings.detect_workers,
-                conrod_core::settings::worker_caps().detect,
-            ) as usize;
-            // Little memory to spare: one session, not two. Said out loud
-            // (the activity log) rather than done silently.
-            let (sessions, shrunk) = crate::memory::shrink(sessions, 1);
-            if let Some(from) = shrunk {
-                hub.note(format!(
-                    "Low memory: {from} detector sessions became {sessions}"
-                ));
-            }
-            let mut loaded = Vec::with_capacity(sessions);
-            for _ in 0..sessions {
-                match Detector::load(&detector_model(), Device::Auto) {
-                    Ok(d) => loaded.push(Mutex::new(d)),
-                    Err(e) => {
-                        *lock(&failure) = Some(e.clone());
-                        loading.fail(format!("could not load the detector: {e}"));
-                        return;
+        let _gpu = (runs_detect
+            || (wants_tagger && conrod_core::models::dealer_tagger_pair().is_some()))
+        .then(gpu::stage);
+        let (detectors, detector_name, mut device): (Vec<Mutex<Detector>>, String, &'static str) =
+            if runs_detect {
+                let loading = hub.start("Loading the detector", 0);
+                let needs = setup::SCAN.to_vec();
+                if let Err(e) = setup::ensure(&hub, &flag, &needs) {
+                    *lock(&failure) = Some(e.clone());
+                    loading.fail(format!("could not install the models: {e}"));
+                    return;
+                }
+                // One session on Linux: the WebGPU provider runs all ORT sessions on
+                // one Dawn context, and two crashed the driver mid-scan.
+                let sessions = conrod_vision::detect::detect_workers_for(
+                    settings.detect_workers,
+                    conrod_core::settings::worker_caps().detect,
+                ) as usize;
+                // Little memory to spare: one session, not two. Said out loud
+                // (the activity log) rather than done silently.
+                let (sessions, shrunk) = crate::memory::shrink(sessions, 1);
+                if let Some(from) = shrunk {
+                    hub.note(format!(
+                        "Low memory: {from} detector sessions became {sessions}"
+                    ));
+                }
+                let mut loaded = Vec::with_capacity(sessions);
+                for _ in 0..sessions {
+                    match Detector::load(&detector_model(), Device::Auto) {
+                        Ok(d) => loaded.push(Mutex::new(d)),
+                        Err(e) => {
+                            *lock(&failure) = Some(e.clone());
+                            loading.fail(format!("could not load the detector: {e}"));
+                            return;
+                        }
                     }
                 }
-            }
-            loading.finish();
-            loaded
-        };
-        let device = lock(&detectors[0]).device;
-        let detector_name = detector_model()
-            .file_name()
-            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+                loading.finish();
+                let dev = lock(&loaded[0]).device;
+                let name = detector_model()
+                    .file_name()
+                    .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+                (loaded, name, dev)
+            } else {
+                (Vec::new(), String::new(), "CPU")
+            };
         let models: std::collections::HashMap<_, _> = ["vehicle", "person"]
             .into_iter()
             .filter_map(|region| load_region_model(region).map(|m| (region.to_string(), m)))
             .collect();
         // Opt-in and best-effort: an absent or unconvertible model just means
         // no quality score, never a failed scan.
-        let quality = settings
-            .use_quality_score
+        let quality = (runs_detect && settings.use_quality_score)
             .then(|| {
                 let path = conrod_core::models::expected(conrod_core::models::QUALITY);
                 path.is_file()
@@ -1699,15 +1819,20 @@ pub(crate) fn scan_files_with_setup(
                     .map(Mutex::new)
             })
             .flatten();
-        // Experimental Dealership Shot Tagger: only for Dealership stock albums
-        // when opted in and both pinned files are installed. Missing model or load
-        // error never aborts the scan.
-        let dealer = (ShootPreset::parse(&settings.scan_profile) == ShootPreset::AutoDealer
-            && settings.use_dealer_tagger)
+        // Experimental Dealership Shot Tagger: runs when the workflow enables it
+        // and both pinned files are installed. Missing model or load error never
+        // aborts the scan.
+        let dealer = wants_tagger
             .then(|| {
-                let (model, config) = conrod_core::models::dealer_tagger_pair()?;
+                let Some((model, config)) = conrod_core::models::dealer_tagger_pair() else {
+                    hub.note("Dealership shot tagger skipped (model not installed)");
+                    return None;
+                };
                 match conrod_vision::dealer::DealerTagger::load(&model, &config, Device::Auto) {
                     Ok(tagger) => {
+                        if !runs_detect {
+                            device = tagger.device;
+                        }
                         hub.note(format!(
                             "Dealership shot tagger ready ({}, TTA={})",
                             tagger.device,
@@ -1728,6 +1853,11 @@ pub(crate) fn scan_files_with_setup(
                 }
             })
             .flatten();
+        if wants_tagger && dealer.is_none() {
+            if let Some(p) = &progress {
+                p.skip_stage(conrod_core::progress::TAG_ANGLES);
+            }
+        }
         // The header pass may still be reading; the lanes need its units.
         seeding.wait();
         if flag.load(Ordering::Relaxed) {
@@ -1749,23 +1879,62 @@ pub(crate) fn scan_files_with_setup(
         if let Some(from) = shrunk {
             hub.note(format!("Low memory: {from} scan workers became {workers}"));
         }
-        // The stages a frame passes through here.
-        let stages = &CULL_STAGES;
+        // The stages a frame passes through inside this pool.
+        let mut cull_stages: Vec<&'static str> = vec!["read"];
+        if runs_detect {
+            cull_stages.push("detect");
+        }
+        cull_stages.push("sharpness");
+        if dealer.is_some() {
+            cull_stages.push(conrod_core::progress::TAG_ANGLES);
+        }
+        let stages = cull_stages.as_slice();
         if let Some(p) = &progress {
-            p.phase("detect");
-            p.describe("detect", detector_name.clone(), device);
+            if runs_detect {
+                p.phase("detect");
+                p.describe("detect", detector_name.clone(), device);
+            } else if dealer.is_some() {
+                p.phase(conrod_core::progress::TAG_ANGLES);
+            } else {
+                p.phase("sharpness");
+            }
             p.describe("read", "camera preview", "CPU");
             p.describe(
                 "sharpness",
-                if models.is_empty() {
+                if workflow.uses_frame_focal_sharpness() {
+                    "frame + focal sharpness"
+                } else if models.is_empty() {
                     "edge blur"
                 } else {
                     "edge blur + learned ridge"
                 },
                 "CPU",
             );
-            p.describe("group", "burst gaps + subject framing", "CPU");
-            p.describe("pick", "keepers by pass", "CPU");
+            if let Some(ref tagger) = dealer {
+                p.describe(
+                    conrod_core::progress::TAG_ANGLES,
+                    conrod_core::models::DEALER_TAGGER_MODEL,
+                    lock(tagger).device,
+                );
+            }
+            p.describe(
+                "group",
+                if workflow.grouping == conrod_core::profile::GroupUnit::PerAngle {
+                    "angle & side groups"
+                } else {
+                    "burst gaps + subject framing"
+                },
+                "CPU",
+            );
+            p.describe(
+                "pick",
+                if workflow.grouping == conrod_core::profile::GroupUnit::PerAngle {
+                    "best frame per angle"
+                } else {
+                    "keepers by pass"
+                },
+                "CPU",
+            );
         }
         let next = AtomicUsize::new(0);
         let done = AtomicUsize::new(0);
@@ -1824,6 +1993,19 @@ pub(crate) fn scan_files_with_setup(
                             }
                             "detect" => p.busy("read", lane, "detect", step, &file),
                             "sharpness" => p.busy("read", lane, "sharpness", step, &file),
+                            "tag_angles:wait" => {
+                                p.waiting(
+                                    "read",
+                                    lane,
+                                    conrod_core::progress::TAG_ANGLES,
+                                    "tagger",
+                                    step,
+                                    &file,
+                                );
+                            }
+                            "tag_angles" => {
+                                p.busy("read", lane, conrod_core::progress::TAG_ANGLES, step, &file)
+                            }
                             _ => p.busy("read", lane, "read", step, &file),
                         }
                     };
@@ -1865,7 +2047,8 @@ pub(crate) fn scan_files_with_setup(
                             }),
                         }
                     };
-                    let detector = &detectors[lane % detectors.len()];
+                    let detector =
+                        (!detectors.is_empty()).then(|| &detectors[lane % detectors.len()]);
                     match cull_frame_live_with_dealer(
                         path,
                         detector,
@@ -2906,6 +3089,157 @@ mod tests {
         assert_eq!(
             focus_partial.sharp_end, "left",
             "native pan_sharp_end must override wrong tile sharp_end"
+        );
+    }
+
+    /// Separable Gaussian blur on a grayscale buffer for deterministic blur tests.
+    fn gaussian_blur(src: &Gray, sigma: f64) -> Gray {
+        let r = (sigma * 3.0).ceil() as isize;
+        let kernel: Vec<f64> = (-r..=r)
+            .map(|i| (-((i * i) as f64) / (2.0 * sigma * sigma)).exp())
+            .collect();
+        let sum: f64 = kernel.iter().sum();
+        let kernel: Vec<f64> = kernel.into_iter().map(|v| v / sum).collect();
+        let (w, h) = (src.width, src.height);
+        let mut tmp = vec![0.0f64; w * h];
+        for y in 0..h {
+            for x in 0..w {
+                let mut acc = 0.0;
+                for (ki, &wt) in kernel.iter().enumerate() {
+                    let sx = (x as isize + ki as isize - r).clamp(0, w as isize - 1) as usize;
+                    acc += f64::from(src.data[y * w + sx]) * wt;
+                }
+                tmp[y * w + x] = acc;
+            }
+        }
+        let mut out = vec![0u8; w * h];
+        for y in 0..h {
+            for x in 0..w {
+                let mut acc = 0.0;
+                for (ki, &wt) in kernel.iter().enumerate() {
+                    let sy = (y as isize + ki as isize - r).clamp(0, h as isize - 1) as usize;
+                    acc += tmp[sy * w + x] * wt;
+                }
+                out[y * w + x] = acc.round().clamp(0.0, 255.0) as u8;
+            }
+        }
+        Gray::new(w, h, out)
+    }
+
+    #[test]
+    fn frame_focal_rates_shallow_dof_closeup_sharp_and_blurred_frame_blurred() {
+        // Sharp high-contrast detail in ~15% of frame over smooth bokeh rest of frame.
+        let closeup = detail_shot(768, 0.15);
+        let sharp = rate_frame_focal(&closeup, sharpness::BlurStrictness::Moderate, None);
+        let sharp_score = sharp.score.expect("shallow-DOF close-up is measurable");
+        assert!(
+            sharp_score >= sharpness::SHARP_AT,
+            "shallow-DOF close-up must rate Sharp (>= {}): got {sharp_score:.4}",
+            sharpness::SHARP_AT
+        );
+
+        // AF box may rescue a softer frame, but NEVER lowers a crisp FrameFocal frame.
+        let with_soft_af =
+            rate_frame_focal(&closeup, sharpness::BlurStrictness::Moderate, Some(0.35));
+        assert!(
+            with_soft_af.score.unwrap() >= sharp_score,
+            "soft AF box must never lower a crisp FrameFocal frame: {:?} vs {sharp_score}",
+            with_soft_af.score
+        );
+
+        // Genuinely Gaussian-blurred frame (heavy uniform defocus across entire frame)
+        // must rate Blurred (< BLURRED_BELOW).
+        let blurred_frame = gaussian_blur(&closeup, 7.0);
+        let blurred = rate_frame_focal(&blurred_frame, sharpness::BlurStrictness::Moderate, None);
+        let blurred_score = blurred.score.unwrap_or(0.0);
+        assert!(
+            blurred_score < sharpness::BLURRED_BELOW,
+            "uniformly Gaussian-blurred frame must rate Blurred (< {}): got {blurred_score:.4}",
+            sharpness::BLURRED_BELOW
+        );
+    }
+
+    #[test]
+    fn dealership_scan_skips_yolo_and_emits_zero_detections() {
+        let dir =
+            std::env::temp_dir().join(format!("conrod-dealer-no-yolo-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let gray = detail_shot(768, 0.15);
+        let mut rgb = Vec::with_capacity(gray.width * gray.height * 3);
+        for &v in &gray.data {
+            rgb.extend_from_slice(&[v, v, v]);
+        }
+        let path = dir.join("wheel.jpg");
+        crate::desktop::save_jpeg(&Rgb::new(gray.width, gray.height, rgb), &path).unwrap();
+
+        // Point CONROD_HOME to an empty temp dir so neither YOLO nor DealerTagger exists.
+        let _guard = HOME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let old_home = std::env::var_os("CONROD_HOME");
+        let empty_home = dir.join("empty-home");
+        std::fs::create_dir_all(empty_home.join("models")).unwrap();
+        std::env::set_var("CONROD_HOME", &empty_home);
+
+        let settings = Settings {
+            scan_profile: "auto-dealer".into(),
+            use_dealer_tagger: true,
+            ..Settings::default()
+        };
+        let progress =
+            crate::progress::for_scan(9, &settings, false, crate::pace::Paces::default());
+        let seen: Arc<Mutex<Vec<ScanResult>>> = Arc::new(Mutex::new(Vec::new()));
+        let sink = seen.clone();
+        let scan = scan_files(
+            vec![path],
+            settings.clone(),
+            ScanProfile::parse(&settings.scan_profile),
+            TaskHub::new(),
+            Some(progress.clone()),
+            move |res| lock(&sink).push(res),
+        );
+        while !scan.is_finished() {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+
+        match old_home {
+            Some(v) => std::env::set_var("CONROD_HOME", v),
+            None => std::env::remove_var("CONROD_HOME"),
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert_eq!(
+            *lock(&scan.error),
+            None,
+            "scan must succeed without YOLO on disk"
+        );
+        let results = lock(&seen);
+        assert_eq!(results.len(), 1);
+        let frame = results[0].as_ref().expect("frame scanned cleanly");
+        assert!(
+            frame.subjects.is_empty(),
+            "DetectMode::None emits 0 detections"
+        );
+        assert!(
+            frame.rating >= sharpness::SHARP_AT,
+            "shallow-DOF detail shot scanned under FrameFocal must rate Sharp: {}",
+            frame.rating
+        );
+        assert!(
+            frame.census.obstructed.is_none(),
+            "FrameFocal never flags Obstruction"
+        );
+        let snap = progress.snapshot();
+        let stage_ids: Vec<&str> = snap.pipeline.stages.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(
+            stage_ids,
+            [
+                "read",
+                "sharpness",
+                conrod_core::progress::TAG_ANGLES,
+                conrod_core::progress::READ_PLATES,
+                "group",
+                "pick"
+            ]
         );
     }
 }

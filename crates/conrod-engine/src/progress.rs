@@ -7,10 +7,12 @@
 //! sends it as one event; the frontend draws the scan screen from that.
 
 use crate::pace::{self, Gauge, Meter, Paces};
+use conrod_core::profile::ShootPreset;
 use conrod_core::progress::{
     Found, LiveFrame, Overall, Pipeline, ScanProgress, StageNode, Waiting, WorkerLane,
-    IDENTIFY_DECISION, IDENTIFY_OCR, IDENTIFY_VISION, STAGES,
+    IDENTIFY_DECISION, IDENTIFY_OCR, IDENTIFY_VISION, LEGACY_IDENTIFY, READ_PLATES, TAG_ANGLES,
 };
+use conrod_core::workflow::StageId;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -36,13 +38,10 @@ pub struct StageSpec {
 }
 
 impl StageSpec {
-    /// A stage of the standard flowchart, with its model and device filled in
+    /// A stage of the flowchart, with its model and device filled in
     /// once the session is loaded.
     pub fn new(id: &'static str, workers: u32) -> StageSpec {
-        let label = STAGES
-            .iter()
-            .find(|(stage, _)| *stage == id)
-            .map_or(id, |(_, label)| *label);
+        let label = StageId::from_str(id).map_or(id, |stage| stage.label());
         StageSpec {
             id,
             label,
@@ -215,6 +214,9 @@ impl Clock {
 
 pub struct Progress {
     job: i64,
+    /// Declarative workflow id (`"subjects"` or `"dealership"`), when laid out
+    /// from a [`conrod_core::workflow::WorkflowSpec`].
+    workflow_id: Option<String>,
     /// It only reads an album that was scanned before.
     reading: bool,
     clock: Mutex<Clock>,
@@ -275,6 +277,7 @@ impl Progress {
         }
         Progress {
             job,
+            workflow_id: None,
             reading: false,
             clock: Mutex::new(Clock {
                 seen: Instant::now(),
@@ -362,9 +365,23 @@ impl Progress {
     /// The stage the header shows, e.g. `detect` while frames are going
     /// through the cull lane.
     pub fn phase(&self, stage: &str) {
-        if let Some(index) = ScanProgress::stage_index(stage) {
+        let stages = crate::lock(&self.stages);
+        let index = stages.iter().position(|node| node.id == stage).or_else(|| {
+            (stage == LEGACY_IDENTIFY)
+                .then(|| stages.iter().position(|node| node.id == IDENTIFY_OCR))
+                .flatten()
+        });
+        if let Some(index) = index {
             self.phase.store(index, Ordering::Relaxed);
         }
+    }
+
+    /// Whether `stage` is currently marked `skipped` on this progress tracker.
+    pub fn is_skipped(&self, stage: &str) -> bool {
+        crate::lock(&self.stages)
+            .iter()
+            .find(|node| node.id == stage)
+            .is_some_and(|node| node.status == "skipped")
     }
 
     /// Set a stage's total: how many items it has in front of it. A stage that
@@ -988,7 +1005,7 @@ impl Progress {
             paused: self.paused.load(Ordering::Relaxed),
             finishing: crate::lock(&self.last_pass).running,
             stage,
-            stage_index: phase.min(STAGES.len().saturating_sub(1)) as u32,
+            stage_index: phase.min(nodes.len().saturating_sub(1)) as u32,
             stage_count: stages.len() as u32,
             done,
             total,
@@ -1008,6 +1025,7 @@ impl Progress {
             },
             drive: (*crate::lock(&self.drive)).map(str::to_owned),
             waiting,
+            workflow_id: self.workflow_id.clone(),
         }
     }
 
@@ -1059,6 +1077,8 @@ impl Progress {
         }
         let last = crate::lock(&self.last_pass);
         for (id, short) in [
+            (TAG_ANGLES, None),
+            (READ_PLATES, None),
             ("group", Some(pace::GROUP)),
             ("pick", Some(pace::PICK)),
             (IDENTIFY_OCR, None),
@@ -1081,9 +1101,12 @@ impl Progress {
                     total,
                     match short {
                         Some(_) => phase == id && !last.running,
-                        None => lanes
-                            .iter()
-                            .any(|lane| lane.stage == node.id && lane.state != IDLE),
+                        None => {
+                            phase == id
+                                || lanes
+                                    .iter()
+                                    .any(|lane| lane.stage == node.id && lane.state != IDLE)
+                        }
                     },
                 )
             });
@@ -1120,42 +1143,80 @@ fn naming_pools(settings: &conrod_core::settings::Settings) -> [(&'static str, u
     ]
 }
 
-/// The pipeline a one-shot scan shows: every stage of the flowchart, with a
-/// pool of lanes for the photos and one for each identify stage. `identifies`
-/// is false for a scan that ends at the keepers: its identify stages are off.
+/// The pipeline a one-shot scan shows: driven by the preset's declarative
+/// [`conrod_core::workflow::WorkflowSpec`], with a pool of lanes for the cull
+/// stages and pools for any follow-up stages (`read_plates` or identify).
+/// `identifies` is false for a scan that ends at the keepers: its identify
+/// stages are laid out skipped.
 pub fn for_scan(
     job: i64,
     settings: &conrod_core::settings::Settings,
     identifies: bool,
     paces: Paces,
 ) -> Arc<Progress> {
+    let preset = ShootPreset::parse(&settings.scan_profile);
+    let workflow = preset.workflow(settings);
     let cull = settings.cull_workers().clamp(1, 64) as u32;
     let lanes = settings.lanes();
     let reads = settings.read_plates || settings.read_numbers || settings.read_text;
     let naming = naming_pools(settings);
-    let on = [
-        settings.identify_ocr && reads,
-        settings.identify_decision && lanes.moments_detect,
-        settings.use_vlm && lanes.asks_model() && settings.has_vision_service(),
-    ];
-    let mut stages = vec![
-        StageSpec::new("read", cull),
-        StageSpec::new("detect", cull),
-        StageSpec::new("sharpness", cull),
-    ];
-    stages.extend(naming.iter().zip(on).map(|((id, workers), on)| {
-        let stage = StageSpec::new(id, *workers as u32);
-        if on && identifies {
-            stage
-        } else {
-            stage.off()
-        }
-    }));
-    stages.extend([StageSpec::new("group", 1), StageSpec::new("pick", 1)]);
+    let ocr_workers = naming[0].1 as u32;
+    let dec_workers = naming[1].1 as u32;
+    let vis_workers = naming[2].1 as u32;
+    let ocr_on = identifies && settings.identify_ocr && reads;
+    let dec_on = identifies && settings.identify_decision && lanes.moments_detect;
+    let vis_on =
+        identifies && settings.use_vlm && lanes.asks_model() && settings.has_vision_service();
+
+    let mut stages = Vec::with_capacity(workflow.stages.len());
+    for &stage in &workflow.stages {
+        let spec = match stage {
+            StageId::Read => StageSpec::new("read", cull),
+            StageId::Detect => StageSpec::new("detect", cull),
+            StageId::Sharpness => StageSpec::new("sharpness", cull),
+            StageId::TagAngles => StageSpec::new(TAG_ANGLES, cull),
+            StageId::ReadPlates => StageSpec::new(READ_PLATES, 1),
+            StageId::Group => StageSpec::new("group", 1),
+            StageId::Pick => StageSpec::new("pick", 1),
+            StageId::IdentifyOcr => {
+                let s = StageSpec::new(IDENTIFY_OCR, ocr_workers);
+                if ocr_on {
+                    s
+                } else {
+                    s.off()
+                }
+            }
+            StageId::IdentifyDecision => {
+                let s = StageSpec::new(IDENTIFY_DECISION, dec_workers);
+                if dec_on {
+                    s
+                } else {
+                    s.off()
+                }
+            }
+            StageId::IdentifyVision => {
+                let s = StageSpec::new(IDENTIFY_VISION, vis_workers);
+                if vis_on {
+                    s
+                } else {
+                    s.off()
+                }
+            }
+        };
+        stages.push(spec);
+    }
+
     let mut pools = vec![("read", cull as usize)];
-    pools.extend(naming);
-    let progress = Progress::new(job, stages, &pools, paces);
-    if identifies {
+    if workflow.runs_identify() {
+        pools.extend(naming);
+    }
+    if workflow.runs_frame_plates() {
+        pools.push((READ_PLATES, 1));
+    }
+    let mut laid = Progress::laid_out(job, stages, &pools, paces);
+    laid.workflow_id = Some(workflow.id.clone());
+    let progress = Arc::new(laid);
+    if identifies && workflow.runs_identify() {
         progress.plan_last_pass();
     }
     progress
@@ -2290,5 +2351,79 @@ mod tests {
             "identify_decision: false starts identify:decision as skipped"
         );
         assert_eq!(decision.workers_total, 0);
+    }
+
+    #[test]
+    fn dealership_for_scan_emits_workflow_stages_and_tracks_tag_and_plate_progress() {
+        let settings = conrod_core::settings::Settings {
+            scan_profile: "auto-dealer".into(),
+            use_dealer_tagger: true,
+            ..conrod_core::settings::Settings::default()
+        };
+        let progress = for_scan(42, &settings, false, Paces::default());
+        let snap = progress.snapshot();
+        assert_eq!(snap.workflow_id.as_deref(), Some("dealership"));
+        let ids: Vec<&str> = snap.pipeline.stages.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            [
+                "read",
+                "sharpness",
+                TAG_ANGLES,
+                READ_PLATES,
+                "group",
+                "pick"
+            ]
+        );
+        assert_eq!(snap.stage_count, 6);
+        assert!(
+            !ids.contains(&"detect")
+                && !ids.contains(&IDENTIFY_OCR)
+                && !ids.contains(&IDENTIFY_DECISION)
+                && !ids.contains(&IDENTIFY_VISION)
+        );
+        progress.album(10);
+        progress.end_seed();
+        progress.plan("read", 10);
+        progress.plan("sharpness", 10);
+        progress.plan(TAG_ANGLES, 10);
+        progress.phase(TAG_ANGLES);
+        progress.busy("read", 0, TAG_ANGLES, "tag_angles", "IMG_1.JPG");
+        progress.advance(TAG_ANGLES, 4);
+        let mid = progress.snapshot();
+        assert_eq!(mid.stage, TAG_ANGLES);
+        assert_eq!(mid.stage_index, 2);
+        assert_eq!((mid.done, mid.total), (4, 10));
+        assert_eq!(node(&progress, TAG_ANGLES).workers_busy, 1);
+        progress.idle("read", 0);
+
+        progress.phase(READ_PLATES);
+        progress.total(READ_PLATES, 3);
+        progress.busy(READ_PLATES, 0, READ_PLATES, "read_plates", "IMG_2.JPG");
+        progress.advance(READ_PLATES, 2);
+        let plate_snap = progress.snapshot();
+        assert_eq!(plate_snap.stage, READ_PLATES);
+        assert_eq!(plate_snap.stage_index, 3);
+        assert_eq!((plate_snap.done, plate_snap.total), (2, 3));
+        assert_eq!(node(&progress, READ_PLATES).workers_busy, 1);
+        progress.idle(READ_PLATES, 0);
+        progress.finish_stage(READ_PLATES);
+        assert_eq!(node(&progress, READ_PLATES).status, "done");
+
+        // Switching use_dealer_tagger off removes tag_angles and read_plates.
+        let off = conrod_core::settings::Settings {
+            scan_profile: "auto-dealer".into(),
+            use_dealer_tagger: false,
+            ..conrod_core::settings::Settings::default()
+        };
+        let p_off = for_scan(43, &off, false, Paces::default());
+        let off_ids: Vec<String> = p_off
+            .snapshot()
+            .pipeline
+            .stages
+            .into_iter()
+            .map(|s| s.id)
+            .collect();
+        assert_eq!(off_ids, ["read", "sharpness", "group", "pick"]);
     }
 }

@@ -3452,6 +3452,8 @@ mod tests {
             taste_head: false,
             newest_after_id: 0,
             dealer_checklist: None,
+            dealer_car_info: None,
+            workflow: None,
         }
     }
 

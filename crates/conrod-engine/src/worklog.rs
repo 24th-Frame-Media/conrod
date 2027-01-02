@@ -28,10 +28,18 @@ pub enum Kind {
     Moment,
     /// A subject that was named.
     Name,
+    /// A dealership photo whose angle/side was tagged (or whose plate was read).
+    Angle,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 4] = [Kind::Photo, Kind::Number, Kind::Moment, Kind::Name];
+    pub const ALL: [Kind; 5] = [
+        Kind::Photo,
+        Kind::Number,
+        Kind::Moment,
+        Kind::Name,
+        Kind::Angle,
+    ];
 
     pub fn word(self) -> &'static str {
         match self {
@@ -39,6 +47,7 @@ impl Kind {
             Kind::Number => "number",
             Kind::Moment => "moment",
             Kind::Name => "name",
+            Kind::Angle => "angle",
         }
     }
 }
@@ -58,7 +67,7 @@ pub struct Entry {
 struct Run {
     job: i64,
     identify_skipped: usize,
-    kept: [VecDeque<Entry>; 4],
+    kept: [VecDeque<Entry>; 5],
 }
 
 #[derive(Debug)]

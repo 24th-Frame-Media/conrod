@@ -190,16 +190,18 @@ pub fn run(d: &Arc<Desktop>, install: bool) {
     let manifest = conrod_io::assets::manifest();
 
     t.begin("models", "Checking models", None);
-    // The unified vehicle pair counts here even if the manifest marks it
-    // optional, matching `setup::everything`: it is downloaded at start-up
-    // so the splash's model check and Settings' install agree.
+    // The unified vehicle pair and the experimental Dealership Shot Tagger
+    // count here even if the manifest marks them optional, matching
+    // `setup::everything`: they are downloaded at start-up so the splash's
+    // model check and Settings' install agree.
     let wanted: Vec<&Asset> = manifest
         .iter()
         .filter(|a| {
-            (!a.optional || crate::setup::CLASSIFIER_UNIFIED.contains(&a.id()))
+            (!a.optional
+                || crate::setup::CLASSIFIER_UNIFIED.contains(&a.id())
+                || crate::setup::DEALER_TAGGER.contains(&a.id()))
                 && !a.extract
                 && !crate::setup::QUALITY.contains(&a.id())
-                && !crate::setup::DEALER_TAGGER.contains(&a.id())
         })
         .collect();
     let missing: Vec<&Asset> = wanted

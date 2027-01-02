@@ -194,6 +194,70 @@ fn photos(d: &Desktop, ids: &str) -> Result<HashMap<i64, Map<String, Value>>> {
         .collect())
 }
 
+fn angles(d: &Desktop, job: i64, ids: &str) -> Result<HashMap<i64, Map<String, Value>>> {
+    let settings =
+        crate::operations::settings(d, job).unwrap_or_else(|_| lock(&d.settings).clone());
+    let drive_side = settings.dealer_drive_side().to_string();
+    let (sharp_at, blurred_below) = (settings.sharp_at, settings.blurred_below);
+    let album_plate = d
+        .dealer_car_info(job)
+        .ok()
+        .map(|info| info.plate)
+        .filter(|plate| !plate.trim().is_empty());
+    let found = rows(
+        &lock(&d.reader),
+        &format!(
+            "SELECT {PHOTO}, i.rating, \
+             COALESCE(i.stars,(SELECT MAX(d.stars) FROM detections d WHERE d.image_id=i.id)) AS stars, \
+             i.dealer_tag FROM images i WHERE i.id IN ({ids})"
+        ),
+        [],
+    )?;
+    Ok(found
+        .iter()
+        .filter_map(|row| {
+            let id = row["image_id"].as_i64().unwrap_or_default();
+            let tag = conrod_core::dealer::DealerTag::from_json(row["dealer_tag"].as_str())?;
+            let mut item = photo_item(row);
+            item.insert("stars".into(), row["stars"].clone());
+            item.insert(
+                "verdict".into(),
+                row["rating"].as_f64().map_or(Value::Null, |rating| {
+                    json!(conrod_vision::sharpness::verdict_for(
+                        rating,
+                        sharp_at,
+                        blurred_below
+                    ))
+                }),
+            );
+            item.insert("tag".into(), json!(tag.tag));
+            item.insert(
+                "label".into(),
+                json!(conrod_core::dealer::tag_label(&tag.tag)),
+            );
+            item.insert("title".into(), json!(tag.display_title(&drive_side)));
+            item.insert("side".into(), json!(tag.side));
+            item.insert("sideRole".into(), json!(tag.side_role(&drive_side)));
+            item.insert("prob".into(), json!(tag.prob));
+            item.insert("band".into(), json!(tag.raw_band()));
+            item.insert("state".into(), json!(tag.state_label()));
+            item.insert("confirmed".into(), json!(tag.confirmed));
+            item.insert("plateVisible".into(), json!(tag.flags.plate_visible));
+            item.insert("reflection".into(), json!(tag.flags.reflection));
+            item.insert("people".into(), json!(tag.flags.people));
+            item.insert(
+                "plate".into(),
+                if tag.flags.plate_visible {
+                    album_plate.as_deref().map_or(Value::Null, |p| json!(p))
+                } else {
+                    Value::Null
+                },
+            );
+            Some((id, item))
+        })
+        .collect())
+}
+
 /// A read subject: whose number and plate were looked for, or who was named.
 fn read_subjects(
     d: &Desktop,
@@ -334,6 +398,11 @@ fn earlier(d: &Desktop, job: i64, kinds: &[Kind], limit: usize) -> Result<Vec<En
                  AND d.read_at IS NOT NULL AND d.crop_path IS NOT NULL \
                  ORDER BY d.read_at DESC, d.id DESC LIMIT ?"
             }
+            Kind::Angle => {
+                "SELECT i.id FROM images i WHERE i.job_id=? \
+                 AND i.dealer_tag IS NOT NULL AND TRIM(i.dealer_tag)<>'' \
+                 AND COALESCE(i.copy_of,0)=0 ORDER BY i.id DESC LIMIT ?"
+            }
         };
         let newest = rows(&lock(&d.reader), sql, rusqlite::params![job, limit as i64])?;
         found.extend(
@@ -398,6 +467,7 @@ pub fn scan_feed(d: &Desktop, a: &ScanFeedArgs) -> Result<Value> {
             Kind::Number => read_subjects(d, &ids, number_fields)?,
             Kind::Moment => moments(d, &ids)?,
             Kind::Name => read_subjects(d, &ids, name_fields)?,
+            Kind::Angle => angles(d, a.job_id, &ids)?,
         };
         found.extend(items.into_iter().map(|(id, item)| ((kind, id), item)));
     }
@@ -643,5 +713,49 @@ mod tests {
         let next = feed(&lib, json!({"after": out["last"]}));
         assert_eq!(items(&next).len(), 1);
         assert_eq!(items(&next)[0]["file"], "a.jpg");
+    }
+
+    #[test]
+    fn an_angle_card_carries_formatted_title_side_role_confidence_and_plate() {
+        let lib = Lib::new("feed-angle");
+        lib.run(
+            "update_job_settings",
+            json!({"jobId": lib.job, "patch": {"scan_profile": "auto-dealer", "dealer_drive_side": "rhd"}}),
+        )
+        .unwrap();
+        let frame = lib.frame("front34.jpg", None);
+        let tag = json!({
+            "tag": "ext_front34",
+            "prob": 0.92,
+            "side": "R",
+            "side_prob": 0.95,
+            "flags": {"plate_visible": true, "reflection": false, "people": false},
+            "top3": [{"tag": "ext_front34", "prob": 0.92}],
+            "confirmed": false
+        });
+        lib.sql(
+            "UPDATE images SET rating=0.91, dealer_tag=? WHERE id=?",
+            params![tag.to_string(), frame],
+        );
+        lib.d().finished(
+            lib.job,
+            Kind::Angle,
+            frame,
+            json!({"stars": 4, "verdict": "sharp", "plate": "ABC123"}),
+        );
+        let out = feed(&lib, json!({"kinds": ["angle"]}));
+        let card = &items(&out)[0];
+        assert_eq!(card["kind"], "angle");
+        assert_eq!(card["file"], "front34.jpg");
+        assert_eq!(card["tag"], "ext_front34");
+        assert_eq!(card["label"], "Front 3/4");
+        assert_eq!(card["title"], "Front 3/4 · Driver");
+        assert_eq!(card["side"], "R");
+        assert_eq!(card["sideRole"], "Driver");
+        assert_eq!(card["plateVisible"], true);
+        assert_eq!(card["plate"], "ABC123");
+        assert_eq!(card["stars"], 4);
+        assert_eq!(card["verdict"], "sharp");
+        assert!((card["prob"].as_f64().unwrap() - 0.92).abs() < 1e-5);
     }
 }

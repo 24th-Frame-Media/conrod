@@ -286,13 +286,15 @@ pub type SkipIdentifyArgs = JobArgs;
 
 /// The pipeline stages a manual rerun can name, in the order the scan runs them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "snake_case")]
 pub enum RerunStage {
     Detect,
     Rate,
     Identify,
     Moments,
     Pick,
+    TagAngles,
+    ReadPlates,
 }
 
 /// Run one stage again on an album that is already scanned, without redoing the
@@ -372,6 +374,15 @@ pub struct SetDealerTagArgs {
     pub side: Option<Option<String>>,
     #[serde(default)]
     pub confirmed: Option<bool>,
+}
+
+/// Save album-level single-vehicle metadata for a dealership stock album.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetDealerCarInfoArgs {
+    #[serde(deserialize_with = "positive")]
+    pub job_id: i64,
+    pub info: conrod_core::dealer::DealerCarInfo,
 }
 
 #[derive(Debug, Deserialize)]
@@ -858,6 +869,7 @@ pub enum Command {
     SaveSettings(Map<String, Value>),
     Mark(MarkArgs),
     SetDealerTag(SetDealerTagArgs),
+    SetDealerCarInfo(SetDealerCarInfoArgs),
     EditDetection(EditArgs),
     Preview(ImageArgs),
     Known {},
@@ -1655,6 +1667,23 @@ mod tests {
             panic!("expected Scan");
         };
         assert_eq!(scan.read_only, None, "absent is not a read-only run");
+
+        let Ok(Command::SetDealerCarInfo(a)) = Command::parse(
+            "set_dealer_car_info",
+            json!({"jobId": 3, "info": {"plate": "ABC123", "odometerKm": "45000"}}),
+        ) else {
+            panic!("expected SetDealerCarInfo");
+        };
+        assert_eq!(a.job_id, 3);
+        assert_eq!(a.info.plate, "ABC123");
+        assert_eq!(a.info.odometer_km, "45000");
+
+        let Ok(Command::RerunStage(r)) =
+            Command::parse("rerun_stage", json!({"jobId": 3, "stage": "tag_angles"}))
+        else {
+            panic!("expected RerunStage");
+        };
+        assert_eq!(r.stage, RerunStage::TagAngles);
     }
 }
 

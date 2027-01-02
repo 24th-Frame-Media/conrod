@@ -359,6 +359,9 @@ pub struct ScanProgress {
     /// several, the one tried first. `None` when nothing waits.
     #[serde(default)]
     pub waiting: Option<Waiting>,
+    /// Declarative workflow id (`"subjects"` or `"dealership"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workflow_id: Option<String>,
 }
 
 /// A reading service that asked Conrod to wait. The run goes on with what it
@@ -469,6 +472,7 @@ mod tests {
                 reason: "slow_down".into(),
                 until: 1_700_003_600.0,
             }),
+            workflow_id: None,
         };
         let value = serde_json::to_value(&progress).unwrap();
         for key in [

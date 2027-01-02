@@ -2173,6 +2173,8 @@ mod tests {
             taste_head: false,
             newest_after_id: 0,
             dealer_checklist: None,
+            dealer_car_info: None,
+            workflow: None,
         }
     }
 
@@ -2418,6 +2420,8 @@ mod tests {
                 std::iter::once(&parsed),
                 "rhd",
             )),
+            dealer_car_info: None,
+            workflow: None,
         };
         let mut job = done_row(42);
         job.scan_profile = Some("auto-dealer".into());
@@ -2983,6 +2987,8 @@ mod tests {
             taste_head: false,
             newest_after_id: 0,
             dealer_checklist: None,
+            dealer_car_info: None,
+            workflow: None,
         }
     }
 
@@ -3578,6 +3584,8 @@ mod tests {
             taste_head: false,
             newest_after_id: 0,
             dealer_checklist: None,
+            dealer_car_info: None,
+            workflow: None,
         };
         app.global::<Shell>().invoke_review_entered();
         assert!(ui.get_has_frame());

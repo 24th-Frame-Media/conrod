@@ -1242,6 +1242,7 @@ impl Ingest {
         };
         ScanProgress {
             job_id: self.job_id,
+            workflow_id: None,
             state: state.into(),
             reading,
             paused: self.paused,
@@ -1966,6 +1967,8 @@ impl Mock {
             taste_head: false,
             newest_after_id: 0,
             dealer_checklist: None,
+            dealer_car_info: None,
+            workflow: None,
         }
     }
 

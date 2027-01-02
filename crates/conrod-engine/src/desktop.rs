@@ -57,6 +57,7 @@ fn install_kind() -> &'static str {
 /// Whether a one-shot scan should run the identification lane at its end:
 /// every workflow but "cull", and only when the shoot's preset identifies
 /// subjects and reads numbers or plates. "cull" is today's scan without it.
+#[cfg(test)]
 fn wants_identify(mode: &str, profile_identifies: bool, reads_text: bool) -> bool {
     conrod_core::settings::workflow_mode_word(mode) != conrod_core::settings::WORKFLOW_CULL
         && profile_identifies
@@ -64,14 +65,10 @@ fn wants_identify(mode: &str, profile_identifies: bool, reads_text: bool) -> boo
 }
 
 /// [`wants_identify`] for an album's own settings: whether its one-shot scan
-/// goes on to the numbers, moments and names.
+/// goes on to the numbers, moments and names. Delegated to
+/// [`crate::operations::scan_identifies`] so workflow gating lives in one place.
 fn scan_identifies(cfg: &Settings) -> bool {
-    let lanes = cfg.lanes();
-    wants_identify(
-        cfg.workflow(),
-        lanes.identifies() || lanes.moments_detect,
-        cfg.read_plates || cfg.read_numbers || lanes.moments_detect,
-    ) && cfg.identify_any_stage()
+    crate::operations::scan_identifies(cfg)
 }
 
 /// The album setting that records how far its pipeline got, so Resume can
@@ -637,6 +634,8 @@ pub fn review_payload_typed(db: &Connection, job: i64) -> Result<ReviewPayload> 
         taste_head: crate::taste::available(),
         newest_after_id: 0,
         dealer_checklist: None,
+        dealer_car_info: None,
+        workflow: None,
     })
 }
 
@@ -1069,6 +1068,44 @@ impl Desktop {
             ))
         };
         let (cars, people) = (subjects("vehicle"), subjects("person"));
+        let high_conf = f64::from(conrod_core::dealer::HIGH_CONF);
+        let tagged_angles = count(&format!(
+            "SELECT count(*) FROM images WHERE job_id=? AND status='done'
+                AND COALESCE(copy_of,0)=0 AND dealer_tag IS NOT NULL AND json_valid(dealer_tag)
+                AND (COALESCE(json_extract(dealer_tag,'$.confirmed'),0)=1
+                     OR COALESCE(json_extract(dealer_tag,'$.prob'),0.0)>={high_conf})"
+        ));
+        let needs_check = count(&format!(
+            "SELECT count(*) FROM images WHERE job_id=? AND status='done'
+                AND COALESCE(copy_of,0)=0 AND dealer_tag IS NOT NULL AND json_valid(dealer_tag)
+                AND COALESCE(json_extract(dealer_tag,'$.confirmed'),0)=0
+                AND COALESCE(json_extract(dealer_tag,'$.prob'),0.0)<{high_conf}"
+        ));
+        let plates_visible = count(
+            "SELECT count(*) FROM images WHERE job_id=? AND status='done'
+                AND COALESCE(copy_of,0)=0 AND dealer_tag IS NOT NULL AND json_valid(dealer_tag)
+                AND COALESCE(json_extract(dealer_tag,'$.flags.plate_visible'),0)=1",
+        );
+        let angle_groups = count(
+            "SELECT count(DISTINCT burst_key) FROM images WHERE job_id=? AND status='done'
+                AND COALESCE(copy_of,0)=0 AND burst_key>=2000000",
+        );
+        let det_plates = different("plate");
+        let album_plate = db
+            .query_row("SELECT settings_json FROM jobs WHERE id=?", [job], |r| {
+                r.get::<_, Option<String>>(0)
+            })
+            .ok()
+            .flatten()
+            .and_then(|raw| serde_json::from_str::<Map<String, Value>>(&raw).ok())
+            .and_then(|map| map.get(crate::dealer::DEALER_CAR_INFO).cloned())
+            .and_then(|val| serde_json::from_value::<conrod_core::dealer::DealerCarInfo>(val).ok())
+            .is_some_and(|info| !info.plate.trim().is_empty());
+        let plates = if det_plates == 0 && album_plate {
+            1
+        } else {
+            det_plates
+        };
         conrod_core::progress::Found {
             subjects: cars + people,
             cars,
@@ -1078,7 +1115,7 @@ impl Desktop {
                     AND COALESCE(copy_of,0)=0 AND COALESCE(rating,0)<{sharp_at}"
             )),
             numbers: different("number"),
-            plates: different("plate"),
+            plates,
             // Photos that belong together: one by itself is not a burst.
             bursts: count(
                 "SELECT count(*) FROM (SELECT 1 FROM images WHERE job_id=? AND status='done'
@@ -1091,10 +1128,10 @@ impl Desktop {
                      OR EXISTS (SELECT 1 FROM detections d
                                  WHERE d.image_id=i.id AND COALESCE(d.burst_pick,0)=1))",
             ),
-            tagged_angles: 0,
-            needs_check: 0,
-            plates_visible: 0,
-            angle_groups: 0,
+            tagged_angles,
+            needs_check,
+            plates_visible,
+            angle_groups,
         }
     }
 
@@ -1110,6 +1147,10 @@ impl Desktop {
             found.plates = now.plates;
             found.bursts = now.bursts;
             found.keepers = now.keepers;
+            found.tagged_angles = now.tagged_angles;
+            found.needs_check = now.needs_check;
+            found.plates_visible = now.plates_visible;
+            found.angle_groups = now.angle_groups;
         });
     }
 
@@ -1579,6 +1620,7 @@ impl Desktop {
             Command::SaveSettings(updates) => self.save_settings(&updates),
             Command::Mark(a) => self.mark(&a),
             Command::SetDealerTag(a) => self.set_dealer_tag(&a),
+            Command::SetDealerCarInfo(a) => self.set_dealer_car_info(&a),
             Command::EditDetection(a) => crate::edits::edit_detection(self, &a),
             Command::Preview(a) => self.preview(a.image_id),
             Command::Known {} => Ok(json!(rows(
@@ -2227,19 +2269,25 @@ impl Desktop {
         crate::composition::measure_missing_quiet(self, job);
         let mut payload = review_payload_typed(&lock(&self.reader), job)?;
         let settings = crate::operations::settings(self, job)?;
+        let preset = ShootPreset::parse(&settings.scan_profile);
+        let workflow = preset.workflow(&settings);
         payload.newest_after_id = settings.newest_session_after_id;
-        if ShootPreset::parse(&settings.scan_profile) == ShootPreset::AutoDealer {
+        payload.workflow = Some(workflow.clone());
+        if workflow.runs_shot_tagger() || workflow.is_single_vehicle() {
             let tags: Vec<conrod_core::dealer::DealerTag> = payload
                 .frames
                 .iter()
                 .filter_map(|f| conrod_core::dealer::DealerTag::from_json(f.dealer_tag.as_deref()))
                 .collect();
-            if settings.use_dealer_tagger || !tags.is_empty() {
+            if workflow.runs_shot_tagger() || !tags.is_empty() {
                 payload.dealer_checklist = Some(conrod_core::dealer::checklist(
                     tags.iter(),
                     settings.dealer_drive_side(),
                 ));
             }
+        }
+        if workflow.is_single_vehicle() {
+            payload.dealer_car_info = Some(self.dealer_car_info(job)?);
         }
         if let Some(list) = crate::analyze::entries_for(&settings) {
             reconcile_typed(&mut payload.detections, &list, &settings.entry_group);
@@ -2978,8 +3026,23 @@ impl Desktop {
         )
         .unwrap_or(0)
         .max(0) as u64;
+        let scan_workflow = ShootPreset::parse(&cfg.scan_profile).workflow(&cfg);
         for stage in ["read", "detect", "sharpness"] {
-            progress.carry(stage, carried);
+            if conrod_core::workflow::StageId::from_str(stage)
+                .is_some_and(|id| scan_workflow.has_stage(id))
+            {
+                progress.carry(stage, carried);
+            }
+        }
+        if scan_workflow.runs_shot_tagger() {
+            let tagged = scalar(
+                &lock(&self.reader),
+                "SELECT count(*) FROM images WHERE job_id=? AND status='done' AND COALESCE(rejected,0)=0 AND COALESCE(copy_of,0)=0 AND dealer_tag IS NOT NULL AND TRIM(dealer_tag)<>''",
+                [job],
+            )
+            .unwrap_or(0)
+            .max(0) as u64;
+            progress.carry(conrod_core::progress::TAG_ANGLES, tagged);
         }
         // The header pass is told the same way: frames whose headers an
         // earlier run already read are seeded, even where a column could
@@ -3147,6 +3210,42 @@ impl Desktop {
                 // Only the stages that had not finished run again: a resume
                 // continues where the album stopped instead of starting over.
                 if from <= Tail::Group {
+                    // Dealership stock (`PlateMode::FromFlaggedFrames`): read
+                    // registration plates directly on frames flagged
+                    // `plate_visible` before grouping/picking.
+                    if final_status == "done" {
+                        if let Ok(cfg) = crate::operations::settings(&desktop, job) {
+                            let workflow = ShootPreset::parse(&cfg.scan_profile).workflow(&cfg);
+                            if workflow.runs_frame_plates() {
+                                let control = desktop.stage_control(job);
+                                if control.is_skipped(conrod_core::progress::READ_PLATES) {
+                                    if let Some(p) = &desktop.progress() {
+                                        p.skip_stage(conrod_core::progress::READ_PLATES);
+                                    }
+                                } else if control.park_with(
+                                    conrod_core::progress::READ_PLATES,
+                                    &scan.stop,
+                                    desktop.progress().as_deref(),
+                                ) {
+                                    if let Err(e) = crate::dealer::read_flagged_plates(
+                                        &desktop,
+                                        job,
+                                        &cfg,
+                                        &scan.stop,
+                                        None,
+                                        desktop.progress().as_deref(),
+                                    ) {
+                                        desktop.hub.note(format!("Plate reading skipped: {e}"));
+                                    }
+                                    if scan.stop.load(Ordering::Relaxed) {
+                                        final_status = "stopped";
+                                    }
+                                } else {
+                                    final_status = "stopped";
+                                }
+                            }
+                        }
+                    }
                     // An identify-only album was not scanned to cull: the automatic
                     // cull the scan just measured is cleared before regrouping picks
                     // keepers, and before the identification lane, so a rescan
@@ -3157,29 +3256,32 @@ impl Desktop {
                             desktop.hub.start("Clearing automatic culls", 0).fail(e);
                         }
                     }
-                    desktop.note_resume_stage(job, Tail::Group);
-                    // Grouping is one whole-album pass: the pause takes effect at
-                    // its edge, and a skipped group keeps the seed bursts.
-                    let control = desktop.stage_control(job);
-                    if control.is_skipped("group") {
-                        if let Some(p) = &desktop.progress() {
-                            p.skip_stage("group");
-                        }
-                    } else {
-                        if let Some(p) = &desktop.progress() {
-                            p.phase("group");
-                        }
-                        if control.park_with("group", &scan.stop, desktop.progress().as_deref()) {
-                            if let Err(e) = desktop.regroup(job) {
-                                desktop.hub.start("Grouping album", 0).fail(e);
-                                final_status = "error";
+                    if final_status == "done" {
+                        desktop.note_resume_stage(job, Tail::Group);
+                        // Grouping is one whole-album pass: the pause takes effect at
+                        // its edge, and a skipped group keeps the seed bursts.
+                        let control = desktop.stage_control(job);
+                        if control.is_skipped("group") {
+                            if let Some(p) = &desktop.progress() {
+                                p.skip_stage("group");
                             }
                         } else {
-                            final_status = "stopped";
+                            if let Some(p) = &desktop.progress() {
+                                p.phase("group");
+                            }
+                            if control.park_with("group", &scan.stop, desktop.progress().as_deref())
+                            {
+                                if let Err(e) = desktop.regroup(job) {
+                                    desktop.hub.start("Grouping album", 0).fail(e);
+                                    final_status = "error";
+                                }
+                            } else {
+                                final_status = "stopped";
+                            }
                         }
-                    }
-                    if final_status == "done" {
-                        desktop.note_resume_stage(job, Tail::Pick);
+                        if final_status == "done" {
+                            desktop.note_resume_stage(job, Tail::Pick);
+                        }
                     }
                 }
                 // Composition labels, measured right after grouping and
@@ -3626,13 +3728,32 @@ impl Desktop {
             found.people += people;
             found.subjects += cars + people;
             found.soft += u64::from(soft);
+            if let Some(tag) = &f.dealer_tag {
+                if tag.is_covered() {
+                    found.tagged_angles += 1;
+                } else {
+                    found.needs_check += 1;
+                }
+                if tag.flags.plate_visible {
+                    found.plates_visible += 1;
+                }
+            }
         });
-        self.finished(
-            job,
-            crate::worklog::Kind::Photo,
-            image,
-            json!({"stars": f.stars, "verdict": verdict, "panning": panning}),
-        );
+        if f.dealer_tag.is_some() {
+            self.finished(
+                job,
+                crate::worklog::Kind::Angle,
+                image,
+                json!({"stars": f.stars, "verdict": verdict}),
+            );
+        } else {
+            self.finished(
+                job,
+                crate::worklog::Kind::Photo,
+                image,
+                json!({"stars": f.stars, "verdict": verdict, "panning": panning}),
+            );
+        }
     }
 
     /// In an "identify" album, clear the automatic cull a scan measured: the
@@ -3879,8 +4000,8 @@ impl Desktop {
             // high-confidence dealer tag by `(tag, physical_side)`. Untouched,
             // medium- and low-confidence frames keep their normal burst/moment keys.
             const ANGLE_KEY_BASE: i64 = 2_000_000;
-            let per_angle = ShootPreset::parse(&cfg.scan_profile).group_unit()
-                == conrod_core::profile::GroupUnit::PerAngle
+            let workflow = ShootPreset::parse(&cfg.scan_profile).workflow(&cfg);
+            let per_angle = workflow.grouping == conrod_core::profile::GroupUnit::PerAngle
                 && cfg.grouping_stacks;
             if per_angle {
                 let parsed: Vec<Option<(String, Option<String>)>> = images
@@ -3961,8 +4082,13 @@ impl Desktop {
             }
             // A frame with no subject in a burst where another frame has one is a
             // shot the detector missed: rate it on the whole frame before the
-            // keepers below are picked on the ratings.
-            crate::passes::rate_missed_frames(&db, job)?;
+            // keepers below are picked on the ratings. Under `FrameFocal`
+            // (subjectless dealership workflows) frames keep their focal rating.
+            if workflow.uses_frame_focal_sharpness() {
+                crate::flaw::cap_ratings(&db, job)?;
+            } else {
+                crate::passes::rate_missed_frames(&db, job)?;
+            }
             // Car groups were cut per old moment (`Group` numbers them per burst):
             // where a frame changed moment, its group is stale -- a merged moment
             // would keep two cars' groups and so two keepers, a split one a group
@@ -4105,14 +4231,86 @@ impl Desktop {
             )
             .map_err(err)?;
         if let Ok(cfg) = crate::operations::settings(self, job) {
-            if ShootPreset::parse(&cfg.scan_profile) == ShootPreset::AutoDealer && !self.scanning()
-            {
+            let workflow = ShootPreset::parse(&cfg.scan_profile).workflow(&cfg);
+            if workflow.grouping == conrod_core::profile::GroupUnit::PerAngle && !self.scanning() {
                 let _ = self.regroup(job);
             }
         }
         Ok(json!({
             "imageId": a.image_id,
             "dealer_tag": updated,
+        }))
+    }
+
+    /// Read album-level single-vehicle metadata stored under `"dealer_car_info"`
+    /// in `jobs.settings_json`.
+    pub(crate) fn dealer_car_info(&self, job: i64) -> Result<conrod_core::dealer::DealerCarInfo> {
+        crate::library::require_job(self, job)?;
+        let stored: Option<String> = lock(&self.reader)
+            .query_row("SELECT settings_json FROM jobs WHERE id=?", [job], |r| {
+                r.get(0)
+            })
+            .map_err(err)?;
+        let info = stored
+            .as_deref()
+            .and_then(|raw| serde_json::from_str::<Map<String, Value>>(raw).ok())
+            .and_then(|map| map.get(crate::dealer::DEALER_CAR_INFO).cloned())
+            .and_then(|val| serde_json::from_value(val).ok())
+            .unwrap_or_default();
+        Ok(info)
+    }
+
+    /// Persist album-level single-vehicle metadata under `"dealer_car_info"` in
+    /// `jobs.settings_json` without disturbing other album settings.
+    pub(crate) fn write_dealer_car_info(
+        &self,
+        job: i64,
+        info: &conrod_core::dealer::DealerCarInfo,
+    ) -> Result<()> {
+        let db = lock(&self.db);
+        let stored: Option<String> = db
+            .query_row("SELECT settings_json FROM jobs WHERE id=?", [job], |r| {
+                r.get(0)
+            })
+            .map_err(err)?;
+        let mut map: Map<String, Value> = stored
+            .as_deref()
+            .and_then(|raw| serde_json::from_str(raw).ok())
+            .unwrap_or_default();
+        map.insert(
+            crate::dealer::DEALER_CAR_INFO.into(),
+            serde_json::to_value(info).map_err(err)?,
+        );
+        let saved = serde_json::to_string(&map).map_err(err)?;
+        db.execute(
+            "UPDATE jobs SET settings_json=? WHERE id=?",
+            params![saved, job],
+        )
+        .map_err(err)?;
+        Ok(())
+    }
+
+    /// Update album-level single-vehicle metadata via `Command::SetDealerCarInfo`.
+    /// Marks `plate_auto: false` whenever the user changes the plate or sets a
+    /// non-empty hand plate, so subsequent OCR passes never overwrite it.
+    fn set_dealer_car_info(&self, a: &crate::commands::SetDealerCarInfoArgs) -> Result<Value> {
+        let existing = self.dealer_car_info(a.job_id)?;
+        let mut info = a.info.clone();
+        info.plate = info.plate.trim().to_string();
+        info.make = info.make.trim().to_string();
+        info.model = info.model.trim().to_string();
+        info.year = info.year.trim().to_string();
+        info.odometer_km = info.odometer_km.trim().to_string();
+        info.stock_no = info.stock_no.trim().to_string();
+        info.notes = info.notes.trim().to_string();
+        info.plate_auto = !info.plate.is_empty()
+            && info.plate == existing.plate
+            && existing.plate_auto
+            && a.info.plate_auto;
+        self.write_dealer_car_info(a.job_id, &info)?;
+        Ok(json!({
+            "jobId": a.job_id,
+            "dealerCarInfo": info,
         }))
     }
 
@@ -7735,5 +7933,185 @@ mod tests {
             })
             .unwrap();
         assert_eq!(cleared, None);
+    }
+
+    #[test]
+    fn dealership_workflow_found_counters_and_scan_identifies_off() {
+        let lib = crate::testkit::Lib::new("dealer-found");
+        lib.run(
+            "update_job_settings",
+            json!({"jobId": lib.job, "patch": {"scan_profile": "auto-dealer", "use_dealer_tagger": true, "dealer_drive_side": "rhd"}}),
+        )
+        .unwrap();
+        let cfg = crate::operations::settings(lib.d(), lib.job).unwrap();
+        assert!(
+            !scan_identifies(&cfg),
+            "dealership workflow must never enter identify stages"
+        );
+        let stages = crate::operations::stages_on(
+            &lock(&lib.d().settings),
+            Some(r#"{"scan_profile":"auto-dealer"}"#),
+        );
+        assert!(
+            !stages.ocr && !stages.decision && !stages.vision,
+            "dealership identify stages must all be off: {stages:?}"
+        );
+        assert!(
+            crate::operations::identify(lib.d(), lib.job, None, true).is_err(),
+            "explicit identify on dealership workflow must be refused"
+        );
+
+        let a = lib.frame("01.jpg", None);
+        let b = lib.frame("02.jpg", None);
+        let c = lib.frame("03.jpg", None);
+        for id in [a, b, c] {
+            lib.sql(
+                "UPDATE images SET rating=0.92, status='done', taken_at=100.0 WHERE id=?",
+                [id],
+            );
+        }
+        let high_plate = json!({
+            "tag": "ext_front34", "prob": 0.90, "side": "R", "side_prob": 0.94,
+            "flags": {"plate_visible": true, "reflection": false, "people": false},
+            "top3": [{"tag": "ext_front34", "prob": 0.90}],
+            "confirmed": false
+        });
+        let high_wheel = json!({
+            "tag": "det_wheel", "prob": 0.88,
+            "flags": {"plate_visible": false, "reflection": false, "people": false},
+            "top3": [{"tag": "det_wheel", "prob": 0.88}],
+            "confirmed": false
+        });
+        let low_plate = json!({
+            "tag": "ext_rear", "prob": 0.52,
+            "flags": {"plate_visible": true, "reflection": false, "people": false},
+            "top3": [{"tag": "ext_rear", "prob": 0.52}],
+            "confirmed": false
+        });
+        lib.sql(
+            "UPDATE images SET dealer_tag=? WHERE id=?",
+            params![high_plate.to_string(), a],
+        );
+        lib.sql(
+            "UPDATE images SET dealer_tag=? WHERE id=?",
+            params![high_wheel.to_string(), b],
+        );
+        lib.sql(
+            "UPDATE images SET dealer_tag=? WHERE id=?",
+            params![low_plate.to_string(), c],
+        );
+        lib.d().regroup(lib.job).unwrap();
+
+        let found = lib.d().found_in(lib.job);
+        assert_eq!(found.subjects, 0);
+        assert_eq!(found.tagged_angles, 2, "high-conf a and b");
+        assert_eq!(found.needs_check, 1, "unconfirmed low-conf c");
+        assert_eq!(found.plates_visible, 2, "a and c have plate_visible");
+        assert_eq!(found.angle_groups, 2, "front34 R + wheel");
+    }
+
+    #[test]
+    fn set_dealer_car_info_round_trips_and_preserves_hand_edited_plate() {
+        let lib = crate::testkit::Lib::new("dealer-car-info");
+        lib.run(
+            "update_job_settings",
+            json!({"jobId": lib.job, "patch": {"scan_profile": "auto-dealer"}}),
+        )
+        .unwrap();
+
+        // Simulate auto-filled consensus plate from ReadPlates.
+        let mut auto_info = lib.d().dealer_car_info(lib.job).unwrap();
+        let consensus = crate::dealer::consensus_plate(&[
+            ("ABC123".into(), 0.85),
+            ("ABC123".into(), 0.89),
+            ("ABD123".into(), 0.91),
+        ])
+        .unwrap();
+        assert_eq!(consensus.0, "ABC123");
+        assert!(auto_info.merge_auto_plate(&consensus.0));
+        lib.d().write_dealer_car_info(lib.job, &auto_info).unwrap();
+
+        // ReviewPayload exposes dealerCarInfo and dealership workflow.
+        let review = lib.d().review_data(lib.job).unwrap();
+        assert_eq!(
+            review.workflow.as_ref().map(|w| w.id.as_str()),
+            Some("dealership")
+        );
+        let car = review
+            .dealer_car_info
+            .as_ref()
+            .expect("dealerCarInfo on dealership");
+        assert_eq!(car.plate, "ABC123");
+        assert!(car.plate_auto);
+        let wire = serde_json::to_value(&review).unwrap();
+        assert_eq!(wire["dealerCarInfo"]["plate"], "ABC123");
+        assert_eq!(wire["dealerCarInfo"]["plateAuto"], true);
+
+        // Editing non-plate fields while keeping plateAuto: true preserves plate_auto.
+        lib.run(
+            "set_dealer_car_info",
+            json!({
+                "jobId": lib.job,
+                "info": {
+                    "plate": "ABC123",
+                    "plateAuto": true,
+                    "make": "Porsche",
+                    "model": "911 GT3",
+                    "year": "2024",
+                    "odometerKm": "12450",
+                    "stockNo": "STK-42",
+                    "notes": "Clean paint"
+                }
+            }),
+        )
+        .unwrap();
+        let after_meta = lib.d().dealer_car_info(lib.job).unwrap();
+        assert_eq!(after_meta.make, "Porsche");
+        assert_eq!(after_meta.odometer_km, "12450");
+        assert_eq!(after_meta.stock_no, "STK-42");
+        assert!(after_meta.plate_auto);
+
+        // Hand-editing the plate clears plate_auto and locks out automatic overwrites.
+        let out = lib
+            .run(
+                "set_dealer_car_info",
+                json!({
+                    "jobId": lib.job,
+                    "info": {
+                        "plate": " CUSTOM99 ",
+                        "plateAuto": true,
+                        "make": "Porsche",
+                        "model": "911 GT3",
+                        "year": "2024",
+                        "odometerKm": "12450",
+                        "stockNo": "STK-42",
+                        "notes": "Clean paint"
+                    }
+                }),
+            )
+            .unwrap();
+        assert_eq!(out["dealerCarInfo"]["plate"], "CUSTOM99");
+        assert_eq!(out["dealerCarInfo"]["plateAuto"], false);
+
+        let mut stored = lib.d().dealer_car_info(lib.job).unwrap();
+        assert!(!stored.plate_auto);
+        assert!(
+            !stored.merge_auto_plate("OCR999"),
+            "auto plate read must never overwrite hand-edited plate"
+        );
+        assert_eq!(stored.plate, "CUSTOM99");
+
+        // Non-single-vehicle albums omit dealerCarInfo.
+        lib.run(
+            "update_job_settings",
+            json!({"jobId": lib.job, "patch": {"scan_profile": "motorsport"}}),
+        )
+        .unwrap();
+        let ms_review = lib.d().review_data(lib.job).unwrap();
+        assert!(ms_review.dealer_car_info.is_none());
+        assert_eq!(
+            ms_review.workflow.as_ref().map(|w| w.id.as_str()),
+            Some("subjects")
+        );
     }
 }
