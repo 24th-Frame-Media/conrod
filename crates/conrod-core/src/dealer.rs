@@ -324,6 +324,51 @@ pub fn map_side_role(physical_side: &str, drive_side: &str) -> Option<&'static s
     }
 }
 
+/// Single-vehicle metadata stored on a dealership stock album.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct DealerCarInfo {
+    pub plate: String,
+    /// True while `plate` was filled automatically from plate OCR; cleared once hand-edited.
+    pub plate_auto: bool,
+    pub make: String,
+    pub model: String,
+    pub year: String,
+    pub odometer_km: String,
+    pub stock_no: String,
+    pub notes: String,
+}
+
+impl DealerCarInfo {
+    /// True when every vehicle field is blank or whitespace-only.
+    pub fn is_empty(&self) -> bool {
+        self.plate.trim().is_empty()
+            && self.make.trim().is_empty()
+            && self.model.trim().is_empty()
+            && self.year.trim().is_empty()
+            && self.odometer_km.trim().is_empty()
+            && self.stock_no.trim().is_empty()
+            && self.notes.trim().is_empty()
+    }
+
+    /// Fill `plate` from automatic plate OCR only when blank or still auto-filled.
+    /// Never overwrites a hand-edited plate. Returns whether `plate` changed.
+    pub fn merge_auto_plate(&mut self, plate: &str) -> bool {
+        let trimmed = plate.trim();
+        if trimmed.is_empty() {
+            return false;
+        }
+        if self.plate.trim().is_empty() || self.plate_auto {
+            let changed = self.plate != trimmed || !self.plate_auto;
+            self.plate = trimmed.to_string();
+            self.plate_auto = true;
+            changed
+        } else {
+            false
+        }
+    }
+}
+
 /// Confidence band governing prefill and checklist coverage.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -663,5 +708,53 @@ mod tests {
             assert!(meta.xmp_keyword.starts_with("Dealer|"));
         }
         assert_eq!(seen.len(), 38);
+    }
+
+    #[test]
+    fn dealer_car_info_merge_auto_plate_preserves_hand_edits() {
+        let mut info = DealerCarInfo::default();
+        assert!(info.is_empty());
+
+        // Blank OCR read changes nothing.
+        assert!(!info.merge_auto_plate("   "));
+        assert!(info.is_empty());
+        assert!(!info.plate_auto);
+
+        // First non-empty OCR read fills and marks auto.
+        assert!(info.merge_auto_plate(" ABC123 "));
+        assert_eq!(info.plate, "ABC123");
+        assert!(info.plate_auto);
+        assert!(!info.is_empty());
+
+        // Repeating the same auto plate reports no change.
+        assert!(!info.merge_auto_plate("ABC123"));
+
+        // Newer OCR read may update an auto-filled plate.
+        assert!(info.merge_auto_plate("XYZ789"));
+        assert_eq!(info.plate, "XYZ789");
+        assert!(info.plate_auto);
+
+        // Hand edit clears plate_auto and locks out automatic overwrites.
+        info.plate = "CUSTOM1".into();
+        info.plate_auto = false;
+        assert!(!info.merge_auto_plate("OCR999"));
+        assert_eq!(info.plate, "CUSTOM1");
+        assert!(!info.plate_auto);
+
+        // Clearing a hand-edited plate allows auto fill again.
+        info.plate.clear();
+        assert!(info.merge_auto_plate("NEW123"));
+        assert_eq!(info.plate, "NEW123");
+        assert!(info.plate_auto);
+
+        // Camel-case serde round-trip tolerates older/partial JSON objects.
+        let json = serde_json::to_value(&info).unwrap();
+        assert_eq!(json["plateAuto"], true);
+        assert_eq!(json["odometerKm"], "");
+        assert_eq!(json["stockNo"], "");
+        let partial: DealerCarInfo = serde_json::from_str(r#"{"plate":"MANUAL"}"#).unwrap();
+        assert_eq!(partial.plate, "MANUAL");
+        assert!(!partial.plate_auto);
+        assert!(!partial.is_empty());
     }
 }

@@ -36,3 +36,4 @@ pub mod tasks;
 pub mod text;
 pub mod user_profile;
 pub mod vocab_v4;
+pub mod workflow;

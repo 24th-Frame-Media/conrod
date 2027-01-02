@@ -8,6 +8,10 @@
 
 use serde::{Deserialize, Serialize};
 
+/// The dealership shot-tagging stage id.
+pub const TAG_ANGLES: &str = "tag_angles";
+/// The dealership flagged-frame plate-reading stage id.
+pub const READ_PLATES: &str = "read_plates";
 /// The identification sub-stage that reads plates, numbers and visible text.
 pub const IDENTIFY_OCR: &str = "identify:ocr";
 /// The identification sub-stage that asks the decision model the shoot's
@@ -39,13 +43,11 @@ pub const STAGES: [(&str, &str); 8] = [
 /// split still resolves to a place in the flowchart.
 pub const LEGACY_IDENTIFY: &str = "identify";
 
-/// The wire id `id` names, if it is one of [`STAGES`]. The control commands
-/// accept only these: an unknown id would persist a stage nothing reads.
+/// The wire id `id` names, if it is one of the known workflow stages
+/// ([`crate::workflow::StageId`]). The control commands accept only these: an
+/// unknown id would persist a stage nothing reads.
 pub fn known_stage(id: &str) -> Option<&'static str> {
-    STAGES
-        .iter()
-        .find(|(stage, _)| *stage == id)
-        .map(|(stage, _)| *stage)
+    crate::workflow::StageId::from_str(id).map(|stage| stage.as_str())
 }
 
 /// What skipping `stage` does, in one plain line the screen shows before it
@@ -61,6 +63,12 @@ pub fn skip_consequence(stage: &str) -> Option<&'static str> {
         ),
         IDENTIFY_VISION => {
             Some("Skipping Vision: OCR and Decision results stay, but there are no make/model reads for this album.")
+        }
+        TAG_ANGLES => {
+            Some("Skipping angle tagging: dealership frames will not receive angle or side suggestions.")
+        }
+        READ_PLATES => {
+            Some("Skipping plate reading: registration plates will not be read from flagged frames.")
         }
         "group" => Some("Skipping Group: every frame keeps its seed burst; nothing is regrouped."),
         "pick" => Some("Skipping Pick: no keeper suggestions; hand picks stand."),
@@ -88,6 +96,14 @@ pub struct Found {
     pub plates: u64,
     pub bursts: u64,
     pub keepers: u64,
+    #[serde(default)]
+    pub tagged_angles: u64,
+    #[serde(default)]
+    pub needs_check: u64,
+    #[serde(default)]
+    pub plates_visible: u64,
+    #[serde(default)]
+    pub angle_groups: u64,
 }
 
 /// One kept detection on a frame: the class as the detector names it, its
@@ -403,6 +419,10 @@ mod tests {
                 plates: 1,
                 bursts: 9,
                 keepers: 9,
+                tagged_angles: 0,
+                needs_check: 0,
+                plates_visible: 0,
+                angle_groups: 0,
             },
             pipeline: Pipeline {
                 stages: vec![StageNode {
@@ -481,6 +501,19 @@ mod tests {
             old.waiting, None,
             "a snapshot from before has nothing waiting"
         );
+        let old_found: Found = serde_json::from_value(json!({
+            "subjects": 4,
+            "soft": 1,
+            "numbers": 0,
+            "plates": 0,
+            "bursts": 2,
+            "keepers": 1
+        }))
+        .unwrap();
+        assert_eq!(old_found.tagged_angles, 0);
+        assert_eq!(old_found.needs_check, 0);
+        assert_eq!(old_found.plates_visible, 0);
+        assert_eq!(old_found.angle_groups, 0);
         let overall = &value["overall"];
         for key in ["done", "total", "fraction", "eta_s", "eta_confident"] {
             assert!(
@@ -556,6 +589,8 @@ mod tests {
             "identify:ocr",
             "identify:decision",
             "identify:vision",
+            TAG_ANGLES,
+            READ_PLATES,
             "group",
             "pick",
         ] {
@@ -565,6 +600,7 @@ mod tests {
                 text.len() > 20 && text.contains("Skipping"),
                 "{stage}: {text}"
             );
+            assert_eq!(known_stage(stage), Some(stage));
         }
         for stage in ["read", "detect", "sharpness"] {
             assert_eq!(

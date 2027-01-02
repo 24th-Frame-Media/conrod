@@ -6,6 +6,8 @@
 //! background can be forgiven as a pan, and whether the identification lane
 //! (plates, numbers, the vision model) runs at all.
 
+use serde::{Deserialize, Serialize};
+
 /// A subject whose sharpness can decide a frame, most specific first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Subject {
@@ -24,7 +26,8 @@ pub enum ScanProfile {
 
 /// What a shoot's frames group as: a burst is one moment, brackets and focus
 /// stacks are one keeper set, a dealer's angle set is one unit per angle.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum GroupUnit {
     Moment,
     KeepSet,
@@ -750,11 +753,9 @@ impl ShootPreset {
                 .high_key_ok()
                 .level(),
             ShootPreset::AutoDealer => PresetPolicy::new(Motorsport)
-                .vehicles()
                 .no_people()
                 .group(GroupUnit::PerAngle)
-                .high_key_ok()
-                .vlm(VlmTargets::PLATES),
+                .high_key_ok(),
             ShootPreset::Wedding => PresetPolicy::new(Event)
                 .min_box(0.7)
                 .floor(24)
@@ -881,6 +882,11 @@ impl ShootPreset {
     /// How a shoot's frames group; the cull does not use this yet.
     pub fn group_unit(self) -> GroupUnit {
         self.policy().group
+    }
+
+    /// Declarative scan/tag/review workflow for this shoot type and settings.
+    pub fn workflow(&self, settings: &crate::settings::Settings) -> crate::workflow::WorkflowSpec {
+        crate::workflow::WorkflowSpec::for_preset(*self, settings)
     }
 
     /// What the identification lane should read; exposed for later wiring.
@@ -1568,7 +1574,6 @@ mod tests {
                 MotorsportTrack,
                 MotorsportRally,
                 MotorsportMeet,
-                AutoDealer,
                 Aviation,
                 MotorsportDrift,
                 MotorsportDrag,
@@ -1591,7 +1596,6 @@ mod tests {
                 MotorsportTrack,
                 MotorsportRally,
                 MotorsportMeet,
-                AutoDealer,
                 Aviation,
                 MotorsportDrift,
                 MotorsportDrag,
@@ -1624,7 +1628,6 @@ mod tests {
                 Mix,
                 SportCycling,
                 SportAction,
-                AutoDealer,
                 Aviation,
                 MotorsportDrift,
                 MotorsportDrag,
@@ -1639,10 +1642,36 @@ mod tests {
             ],
             |l| l.vehicles,
         );
-        // Shows, portraits, weddings, concerts: off by default.
-        for off in [EventShows, Portrait, Wedding, Concert, Event, EventParties] {
+        // Shows, portraits, weddings, concerts, dealership stock: off by default.
+        for off in [
+            EventShows,
+            Portrait,
+            Wedding,
+            Concert,
+            Event,
+            EventParties,
+            AutoDealer,
+        ] {
             assert!(!lanes(off).vehicles, "{off:?}");
         }
+    }
+
+    #[test]
+    fn auto_dealer_is_subjectless_per_angle_high_key_and_never_identifies() {
+        let p = AutoDealer.policy();
+        assert!(!p.vehicles);
+        assert!(!p.people);
+        assert!(!p.animals);
+        assert_eq!(p.group, GroupUnit::PerAngle);
+        assert!(p.high_key_ok);
+        assert_eq!(p.vlm, VlmTargets::NONE);
+
+        let l = lanes(AutoDealer);
+        assert!(!l.vehicles);
+        assert!(!l.people);
+        assert!(!l.animals);
+        assert!(!l.identifies());
+        assert!(!l.asks_model());
     }
 
     #[test]

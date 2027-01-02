@@ -338,13 +338,7 @@ mod tests {
             // Vehicles is never blocked, always available.
             assert!(!row.blocked, "{}: vehicles is never blocked", preset.name());
         }
-        for id in [
-            "motorsport",
-            "motorsport-meet",
-            "auto-dealer",
-            "mix",
-            "motorsport-rally",
-        ] {
+        for id in ["motorsport", "motorsport-meet", "mix", "motorsport-rally"] {
             assert!(is_on(&summary(id), "vehicles"), "{id}");
         }
         for id in [
@@ -354,6 +348,7 @@ mod tests {
             "concert",
             "event-parties",
             "landscape",
+            "auto-dealer",
         ] {
             assert!(!is_on(&summary(id), "vehicles"), "{id}");
         }

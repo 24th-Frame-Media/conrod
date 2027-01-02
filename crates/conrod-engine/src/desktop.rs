@@ -1091,6 +1091,10 @@ impl Desktop {
                      OR EXISTS (SELECT 1 FROM detections d
                                  WHERE d.image_id=i.id AND COALESCE(d.burst_pick,0)=1))",
             ),
+            tagged_angles: 0,
+            needs_check: 0,
+            plates_visible: 0,
+            angle_groups: 0,
         }
     }
 

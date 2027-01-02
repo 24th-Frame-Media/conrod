@@ -1235,6 +1235,10 @@ impl Ingest {
             plates: read.div_ceil(2).min(CARS.len() / 2) as u64,
             bursts: (grouped as f64 / 5.5).round() as u64,
             keepers: (picked as f64 / 8.0).round() as u64,
+            tagged_angles: 0,
+            needs_check: 0,
+            plates_visible: 0,
+            angle_groups: 0,
         };
         ScanProgress {
             job_id: self.job_id,

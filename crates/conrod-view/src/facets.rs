@@ -128,7 +128,7 @@ mod tests {
             people_facets("motorsport-meet", json!({})),
             ["plate", "make", "person"]
         );
-        assert_eq!(people_facets("auto-dealer", json!({})), ["plate", "make"]);
+        assert_eq!(people_facets("auto-dealer", json!({})), Vec::<&str>::new());
         assert_eq!(
             people_facets("sport-cycling", json!({})),
             ["number", "person"]

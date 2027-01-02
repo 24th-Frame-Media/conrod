@@ -846,7 +846,7 @@ pub struct Settings {
     /// installed and a photographer turns it on.
     pub use_quality_score: bool,
     /// Experimental local Dealership Shot Tagger ONNX (`kapsikkum/conrod-dealer`).
-    /// Opt-in assist-prefill for `auto-dealer` albums only.
+    /// Enabled by default for `auto-dealer` albums; can be toggled off in Settings.
     pub use_dealer_tagger: bool,
     /// Driver side (`"rhd"` or `"lhd"`) for mapping physical left/right angles.
     pub dealer_drive_side: String,
@@ -1068,7 +1068,7 @@ impl Default for Settings {
             user_profile: Map::new(),
             user_defaults: Map::new(),
             use_quality_score: false,
-            use_dealer_tagger: false,
+            use_dealer_tagger: true,
             dealer_drive_side: DEALER_DRIVE_RHD.into(),
             dealer_tagger_tta: DEALER_TTA_AUTO.into(),
             use_decider: false,
