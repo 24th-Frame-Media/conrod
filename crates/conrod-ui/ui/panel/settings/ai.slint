@@ -195,6 +195,8 @@ export global AiState {
     in-out property <bool> dealer-tagger-available: false;
     in-out property <bool> dealer-tagger-busy: false;
     in-out property <string> dealer-tagger-download-label: "Download";
+    in-out property <string> dealer-tagger-word: "";
+    in-out property <string> dealer-tagger-tone: "off";
     in-out property <[string]> dealer-drive-options: ["rhd", "lhd"];
     in-out property <[string]> dealer-drive-labels: ["RHD", "LHD"];
     in-out property <string> dealer-drive-side: "rhd";
@@ -1621,6 +1623,127 @@ component HelperRowView inherits VerticalLayout {
     }
 }
 
+/// Experimental dealership shot tagger row, sharing the 3-column grid of
+/// `HelperRowView` with a compact `Experimental` badge beside its title.
+component DealerTaggerRow inherits VerticalLayout {
+    spacing: 0px;
+    Rule { }
+    HorizontalLayout {
+        padding-top: 6px;
+        padding-bottom: 6px;
+        spacing: PcGrid.gap;
+        Rectangle {
+            width: PcGrid.lead;
+            Switch {
+                x: 0px;
+                y: (20px - self.height) / 2;
+                label: @tr("Dealership shot tagger (Experimental)");
+                checked: AiState.dealer-tagger-on;
+                follows: true;
+                toggled => { AiState.dealer-tagger-toggled(!AiState.dealer-tagger-on); }
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            spacing: 2px;
+            HorizontalLayout {
+                height: 20px;
+                spacing: Theme.space-2;
+                alignment: start;
+                Text {
+                    accessible-role: none;
+                    horizontal-stretch: 0;
+                    height: 20px;
+                    text: @tr("Dealership shot tagger");
+                    color: Theme.text;
+                    font-size: Theme.font-sm;
+                    font-weight: Theme.weight-medium;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                Rectangle {
+                    horizontal-stretch: 0;
+                    y: (20px - self.height) / 2;
+                    width: exp-words.preferred-width + 10px;
+                    height: 15px;
+                    border-radius: 7px;
+                    background: Theme.warn-yellow.mix(Theme.surface, 0.14);
+                    border-width: 1px;
+                    border-color: Theme.warn-yellow.mix(Theme.surface, 0.32);
+                    exp-words := Text {
+                        accessible-role: none;
+                        x: 5px;
+                        height: 100%;
+                        text: @tr("Experimental");
+                        color: Theme.warn-yellow;
+                        font-size: 10px;
+                        font-weight: Theme.weight-medium;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+            Text {
+                accessible-role: none;
+                height: 16px;
+                text: AiState.dealer-tagger-detail;
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            if AiState.dealer-tagger-on: VerticalLayout {
+                padding-top: Theme.space-2;
+                padding-bottom: Theme.space-1;
+                spacing: Theme.space-1;
+                HorizontalLayout {
+                    spacing: Theme.space-3;
+                    alignment: start;
+                    cross-axis-alignment: center;
+                    Text {
+                        accessible-role: none;
+                        text: @tr("Driver side");
+                        color: Theme.text-secondary;
+                        font-size: Theme.font-sm;
+                    }
+                    Segmented {
+                        options: AiState.dealer-drive-options;
+                        labels: AiState.dealer-drive-labels;
+                        current: AiState.dealer-drive-side;
+                        picks: false;
+                        label: @tr("Driver side (Dealership)");
+                        selected(side) => { AiState.dealer-drive-picked(side); }
+                    }
+                }
+            }
+        }
+        HorizontalLayout {
+            horizontal-stretch: 0;
+            spacing: Theme.space-2;
+            alignment: end;
+            height: 20px;
+            if !AiState.dealer-tagger-downloaded && AiState.dealer-tagger-available: Button {
+                y: (20px - self.height) / 2;
+                text: AiState.dealer-tagger-download-label;
+                kind: ButtonKind.secondary;
+                enabled: !AiState.dealer-tagger-busy;
+                clicked => { AiState.dealer-tagger-download(); }
+            }
+            if AiState.dealer-tagger-word != "": Rectangle {
+                horizontal-stretch: 0;
+                width: dealer-chip.preferred-width;
+                dealer-chip := Pill {
+                    y: 0px;
+                    text: AiState.dealer-tagger-word;
+                    kind: AiState.dealer-tagger-tone == "ok" ? PillKind.keep
+                        : AiState.dealer-tagger-tone == "warn" ? PillKind.soft
+                        : PillKind.neutral;
+                }
+            }
+        }
+    }
+}
+
 component AiWorkers inherits ModelWorkers {
     data: AiState.workers;
     rows: AiState.worker-rows;
@@ -1736,70 +1859,7 @@ component AiHelpersColumn inherits VerticalLayout {
     VerticalLayout {
         spacing: 0px;
         for helper in AiState.helpers: HelperRowView { h: helper; }
-    }
-    Rule { }
-    VerticalLayout {
-        padding-top: Theme.space-2;
-        spacing: Theme.space-2;
-        HorizontalLayout {
-            spacing: Theme.space-2;
-            cross-axis-alignment: center;
-            Switch {
-                label: @tr("Dealership shot tagger (Experimental)");
-                checked: AiState.dealer-tagger-on;
-                follows: true;
-                toggled => { AiState.dealer-tagger-toggled(!AiState.dealer-tagger-on); }
-            }
-            Text {
-                accessible-role: none;
-                text: @tr("Dealership shot tagger");
-                color: Theme.text;
-                font-size: Theme.font-sm;
-                font-weight: Theme.weight-medium;
-                vertical-alignment: center;
-            }
-            Pill {
-                text: @tr("Experimental");
-                kind: PillKind.soft;
-            }
-            Rectangle { horizontal-stretch: 1; background: transparent; }
-            if !AiState.dealer-tagger-downloaded && AiState.dealer-tagger-available: Button {
-                text: AiState.dealer-tagger-download-label;
-                kind: ButtonKind.secondary;
-                enabled: !AiState.dealer-tagger-busy;
-                clicked => { AiState.dealer-tagger-download(); }
-            }
-            if AiState.dealer-tagger-downloaded: Pill {
-                text: @tr("On this PC");
-                kind: PillKind.keep;
-            }
-        }
-        Text {
-            accessible-role: none;
-            text: AiState.dealer-tagger-detail;
-            color: Theme.text-muted;
-            font-size: Theme.font-xs;
-            wrap: word-wrap;
-        }
-        if AiState.dealer-tagger-on: HorizontalLayout {
-            spacing: Theme.space-3;
-            alignment: start;
-            cross-axis-alignment: center;
-            Text {
-                accessible-role: none;
-                text: @tr("Driver side");
-                color: Theme.text-secondary;
-                font-size: Theme.font-sm;
-            }
-            Segmented {
-                options: AiState.dealer-drive-options;
-                labels: AiState.dealer-drive-labels;
-                current: AiState.dealer-drive-side;
-                picks: false;
-                label: @tr("Driver side (Dealership)");
-                selected(side) => { AiState.dealer-drive-picked(side); }
-            }
-        }
+        DealerTaggerRow { }
     }
 }
 

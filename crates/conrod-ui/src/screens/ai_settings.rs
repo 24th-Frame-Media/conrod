@@ -2834,13 +2834,22 @@ fn fill_dealer_tagger(state: &AiState, session: &Session) {
         .install
         .as_ref()
         .is_some_and(|i| i.id == "dealer-tagger" && i.error.as_deref().unwrap_or("").is_empty());
-    let detail = row.and_then(|r| r.detail.clone()).unwrap_or_else(|| {
-        one("Experimental · Optional local angle prefill for dealership stock.")
-    });
+    let (word, tone) = if busy {
+        (one("Downloading…"), "warn")
+    } else if !on {
+        (one("Off"), "off")
+    } else if downloaded {
+        (one("Ready"), "ok")
+    } else {
+        (one("Not downloaded"), "warn")
+    };
+    let detail = one("Dealership angle model · Dealership stock");
     state.set_dealer_tagger_on(on);
     state.set_dealer_tagger_downloaded(downloaded);
     state.set_dealer_tagger_available(available);
     state.set_dealer_tagger_busy(busy);
+    state.set_dealer_tagger_word(word.into());
+    state.set_dealer_tagger_tone(tone.into());
     state.set_dealer_tagger_download_label(
         if busy {
             one("Downloading…")
@@ -3284,6 +3293,53 @@ mod tests {
         assert!(state.get_dealer_tagger_available());
         assert!(!state.get_dealer_tagger_downloaded());
         assert_eq!(state.get_dealer_drive_side().as_str(), "rhd");
+        assert_eq!(state.get_dealer_tagger_word().as_str(), "Off");
+        assert_eq!(state.get_dealer_tagger_tone().as_str(), "off");
+        assert_eq!(
+            state.get_dealer_tagger_detail().as_str(),
+            "Dealership angle model · Dealership stock"
+        );
+    }
+
+    #[test]
+    fn dealer_tagger_status_pill_matches_helper_states() {
+        testing::backend();
+        let app = testing::window();
+        let state = app.global::<AiState>();
+
+        let mut session = loaded();
+        fill(&app, &session);
+        assert_eq!(state.get_dealer_tagger_word().as_str(), "Off");
+        assert_eq!(state.get_dealer_tagger_tone().as_str(), "off");
+
+        session
+            .draft
+            .insert("use_dealer_tagger".into(), serde_json::json!(true));
+        fill(&app, &session);
+        assert_eq!(state.get_dealer_tagger_word().as_str(), "Not downloaded");
+        assert_eq!(state.get_dealer_tagger_tone().as_str(), "warn");
+
+        if let Some(row) = session
+            .rows
+            .iter_mut()
+            .find(|r| r.id.as_deref() == Some("dealer-tagger"))
+        {
+            row.downloaded = Some(true);
+            row.ready = true;
+        }
+        fill(&app, &session);
+        assert_eq!(state.get_dealer_tagger_word().as_str(), "Ready");
+        assert_eq!(state.get_dealer_tagger_tone().as_str(), "ok");
+
+        session.install = Some(InstallInfo {
+            id: "dealer-tagger".into(),
+            done: 100,
+            total: 1000,
+            error: None,
+        });
+        fill(&app, &session);
+        assert_eq!(state.get_dealer_tagger_word().as_str(), "Downloading…");
+        assert_eq!(state.get_dealer_tagger_tone().as_str(), "warn");
     }
 
     #[test]
