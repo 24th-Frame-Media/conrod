@@ -18,9 +18,9 @@ use slint::{ComponentHandle, ModelRc, VecModel};
 use conrod_view::job_state::{JobState, JobStatus};
 use conrod_view::progress_words::drive_note;
 use conrod_view::scan_page::{
-    crew, device_words, found_rows, model_words, off_words, pace_words, skip_words, step_actions,
-    step_purpose, step_rows, step_workers, suggestion, worker_rows, workers_note, workers_set,
-    StepActions, StepState, WorkerRow,
+    crew, device_words, found_rows, model_words, off_words, pace_words, scan_workflow, skip_words,
+    step_actions, step_purpose_for_workflow, step_rows, step_workers, suggestion, worker_rows,
+    workers_note, workers_set, StepActions, StepState, WorkerRow,
 };
 use conrod_view::scan_wall::{kind_of, Kind};
 use conrod_view::types::{Job, PipelineStage, ScanProgress, WorkerLimits};
@@ -152,6 +152,7 @@ impl Rail {
                     count: row.count.as_str().into(),
                     line: row.line.as_str().into(),
                     share: row.share.map_or(-1.0, |share| share as f32),
+                    experimental: row.experimental,
                 })
                 .collect(),
         );
@@ -214,7 +215,8 @@ impl Rail {
             .iter()
             .find(|stage| stage.id == id)
             .unwrap_or(&empty);
-        state.set_purpose(step_purpose(id).into());
+        let workflow = scan_workflow(progress, album);
+        state.set_purpose(step_purpose_for_workflow(id, &workflow).into());
         let (off, there) = off_words(id, progress, album).unwrap_or_default();
         state.set_off_words(off.into());
         state.set_off_link(there);
@@ -705,5 +707,82 @@ mod tests {
             engine.sent("accept_type_suggestion"),
             json!({ "jobId": 3, "type": "motorsport" })
         );
+    }
+
+    #[test]
+    fn dealership_rail_shows_six_dealership_steps_and_holds_wall_to_angles() {
+        let (app, _) = page(None, 1700.0);
+        let progress = ScanProgress {
+            job_id: 3,
+            workflow_id: Some("dealership".into()),
+            state: "running".into(),
+            stage: "tag_angles".into(),
+            done: 8,
+            total: 20,
+            found: conrod_view::types::ScanFound {
+                tagged_angles: 7,
+                needs_check: 1,
+                soft: 2,
+                plates_visible: 3,
+                ..Default::default()
+            },
+            pipeline: conrod_view::types::ScanPipeline {
+                stages: vec![
+                    stage("read", "done", 20, 20),
+                    stage("sharpness", "done", 20, 20),
+                    stage("tag_angles", "running", 8, 20),
+                    stage("read_plates", "pending", 0, 0),
+                    stage("group", "pending", 0, 20),
+                    stage("pick", "pending", 0, 20),
+                ],
+                workers: vec![worker("tag_angles", "tag_angles", 0, 8)],
+            },
+            ..ScanProgress::default()
+        };
+        let mut dealer = album(3, "Stock 101", "scanning", 20, 0);
+        dealer.scan_profile = Some("auto-dealer".into());
+        crate::job_board::set_rows(vec![dealer]);
+        crate::scan_live::set(progress);
+        app.global::<Status>().set_active_job(3);
+        app.global::<Shell>().set_job(3);
+        look(&app);
+
+        let rail = app.global::<ScanRailState>();
+        let steps: Vec<String> = rail
+            .get_steps()
+            .iter()
+            .map(|s| s.name.to_string())
+            .collect();
+        assert_eq!(
+            steps,
+            [
+                "Reading photos",
+                "Checking sharpness",
+                "Tagging angles & sides",
+                "Reading plates",
+                "Grouping angles",
+                "Picking keepers",
+            ]
+        );
+        assert!(rail.get_steps().row_data(2).unwrap().experimental);
+        let found: Vec<String> = rail
+            .get_found()
+            .iter()
+            .map(|f| f.label.to_string())
+            .collect();
+        assert_eq!(
+            found,
+            [
+                "Tagged angles",
+                "Needs check",
+                "Soft photos",
+                "Plates visible"
+            ]
+        );
+
+        click(&app, "Tagging angles & sides");
+        assert_eq!(rail.get_picked(), "tag_angles");
+        assert!(rail.get_purpose().contains("Experimental"));
+        assert_eq!(app.global::<ScanWallState>().get_only(), "Only angles");
     }
 }

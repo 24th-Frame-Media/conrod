@@ -444,6 +444,8 @@ impl JobState {
 pub fn resume_stage_label(word: &str) -> String {
     match word {
         "scan" => t("reading photos", None, None),
+        "tag_angles" => t("tagging angles and sides", None, None),
+        "read_plates" => t("reading plates", None, None),
         "group" => t("grouping bursts", None, None),
         "pick" => t("picking keepers", None, None),
         "identify" => t("identifying subjects", None, None),

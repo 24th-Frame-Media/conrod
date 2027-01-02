@@ -12,7 +12,8 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use conrod_view::album::{album_lanes, album_preset, album_setting};
+use conrod_core::workflow::WorkflowSpec;
+use conrod_view::album::{album_lanes, album_preset, album_setting, album_workflow};
 use conrod_view::album_tally::Tally;
 use conrod_view::apply::files_line;
 use conrod_view::engine_text::engine_text_str;
@@ -57,6 +58,8 @@ struct State {
     /// The album's row, as the job board last had it.
     job: Job,
     settings: Value,
+    /// Declarative workflow from `ReviewPayload.workflow`, when in hand.
+    workflow: Option<WorkflowSpec>,
     /// What is on its photos, as the body last counted it.
     tally: Tally,
     /// The engine's background work (`Status.operations`).
@@ -221,6 +224,13 @@ fn busy(state: &State) -> bool {
     scanning(state) || identifying(state)
 }
 
+fn workflow_spec(state: &State) -> WorkflowSpec {
+    state
+        .workflow
+        .clone()
+        .unwrap_or_else(|| album_workflow(Some(&state.job), Some(&state.settings)))
+}
+
 fn workflow_of(state: &State) -> &'static str {
     let value = album_str(state, "workflow_mode");
     workflow_mode_of(value.as_deref())
@@ -250,7 +260,9 @@ fn scanned(state: &State) -> bool {
 /// The main button: what it does, its words, its tip, and whether it can be
 /// pressed.
 fn primary_of(state: &State) -> (Primary, String, String, bool) {
+    let spec = workflow_spec(state);
     let workflow = workflow_of(state);
+    let allow_identify = spec.runs_identify() && workflow_includes_identify(Some(workflow));
     let scope = scope_of(state);
     let eligible = scope_eligible(state);
     let subject = subject_of(state);
@@ -282,7 +294,7 @@ fn primary_of(state: &State) -> (Primary, String, String, bool) {
             true,
         );
     }
-    if !busy(state) && eligible > 0 && workflow_includes_identify(Some(workflow)) {
+    if !busy(state) && eligible > 0 && allow_identify {
         let tip = if state.tally.read {
             tn(
                 "{n} subject found since this album was identified; read only those",
@@ -315,7 +327,7 @@ fn primary_of(state: &State) -> (Primary, String, String, bool) {
             true,
         );
     }
-    if workflow_includes_identify(Some(workflow)) && state.tally.unaccepted > 0 {
+    if allow_identify && state.tally.unaccepted > 0 {
         return (
             Primary::Accept,
             t("Accept all", None, None),
@@ -432,6 +444,7 @@ fn rule(rows: &mut Vec<ReviewMenuRow>) {
 /// The status menu: what is new, then what can be run again. A step that runs
 /// again anywhere blocks the next one.
 fn step_items(state: &State) -> Vec<ReviewMenuRow> {
+    let spec = workflow_spec(state);
     let new_to_read = state.tally.unread_on_keepers;
     let stale = album_flag(state, "native_identify_stale").unwrap_or(false);
     let subject = subject_of(state);
@@ -450,7 +463,8 @@ fn step_items(state: &State) -> Vec<ReviewMenuRow> {
             false,
         ));
     }
-    if state.tally.read && !identifying(state) && (new_to_read > 0 || stale) {
+    if spec.runs_identify() && state.tally.read && !identifying(state) && (new_to_read > 0 || stale)
+    {
         let mut words = Vec::new();
         if new_to_read > 0 {
             words.push(t(
@@ -535,6 +549,7 @@ fn stopped(state: &State) -> bool {
 
 /// The steps this album has been through.
 fn rerun_items(state: &State) -> Vec<ReviewMenuRow> {
+    let spec = workflow_spec(state);
     let workflow = workflow_of(state);
     let moments = lanes_of(state).moments_detect;
     let vehicles = vehicle_browse(state);
@@ -544,9 +559,16 @@ fn rerun_items(state: &State) -> Vec<ReviewMenuRow> {
     let mut rows = Vec::new();
     for stage in RERUN_STAGES {
         let offered = match stage {
-            "detect" | "rate" | "pick" => scan_done,
-            "identify" => workflow_includes_identify(Some(workflow)) && state.tally.subjects,
-            "moments" => moments,
+            "detect" => scan_done && spec.runs_detect(),
+            "rate" | "pick" => scan_done,
+            "tag_angles" => scan_done && spec.runs_shot_tagger(),
+            "read_plates" => scan_done && spec.runs_frame_plates(),
+            "identify" => {
+                spec.runs_identify()
+                    && workflow_includes_identify(Some(workflow))
+                    && state.tally.subjects
+            }
+            "moments" => spec.runs_detect() && moments,
             _ => false,
         };
         if !offered {
@@ -574,7 +596,7 @@ fn rerun_items(state: &State) -> Vec<ReviewMenuRow> {
             false,
         ));
     }
-    if vehicles && !rows.is_empty() {
+    if spec.runs_detect() && vehicles && !rows.is_empty() {
         rows.push(divider());
         rows.push(item(
             "group",
@@ -602,6 +624,7 @@ fn regroup_label(state: &State) -> String {
 
 /// The menu beside the main button.
 fn action_items(state: &State) -> Vec<ReviewMenuRow> {
+    let spec = workflow_spec(state);
     let workflow = workflow_of(state);
     let keepers = state.tally.unread_on_keepers;
     let everything = state.tally.unread;
@@ -626,7 +649,7 @@ fn action_items(state: &State) -> Vec<ReviewMenuRow> {
             false,
         ));
     }
-    if workflow_includes_identify(Some(workflow)) {
+    if spec.runs_identify() && workflow_includes_identify(Some(workflow)) {
         rows.push(item(
             "identify_keepers",
             t("Identify keepers", None, None),
@@ -795,6 +818,7 @@ fn manage_items(state: &State) -> Vec<ReviewMenuRow> {
         true,
         false,
     ));
+    let spec = workflow_spec(state);
     rows.extend([
         divider(),
         header(t("While you review", None, None)),
@@ -825,40 +849,52 @@ fn manage_items(state: &State) -> Vec<ReviewMenuRow> {
         item(
             "reset_ratings",
             t("Remove all ratings…", None, None),
-            t("Clears the stars you gave; Conrod's measured stars come back", None, None),
+            t(
+                "Clears the stars you gave; Conrod's measured stars come back",
+                None,
+                None,
+            ),
             "",
             true,
             false,
         ),
-        item(
+    ]);
+    if spec.runs_identify() {
+        rows.push(item(
             "reset_identifications",
             t("Remove all identifications…", None, None),
-            t("Clears plates, numbers, and detected subject names", None, None),
+            t(
+                "Clears plates, numbers, and detected subject names",
+                None,
+                None,
+            ),
             "",
             true,
             false,
-        ),
-        item(
+        ));
+    }
+    if spec.runs_detect() {
+        rows.push(item(
             "reset_detections",
             t("Reset detections & crops…", None, None),
             t("Removes the boxes and saved crops", None, None),
             "",
             true,
             false,
+        ));
+    }
+    rows.push(item(
+        "reset_album",
+        t("Reset all…", None, None),
+        t(
+            "Back to the moment this album was created. Deletes every measurement, star, pick and identification here.",
+            None,
+            None,
         ),
-        item(
-            "reset_album",
-            t("Reset all…", None, None),
-            t(
-                "Back to the moment this album was created. Deletes every measurement, star, pick and identification here.",
-                None,
-                None,
-            ),
-            "",
-            true,
-            true,
-        ),
-    ]);
+        "",
+        true,
+        true,
+    ));
     rows
 }
 
@@ -963,6 +999,7 @@ impl ReviewCtl {
             state: RefCell::new(State {
                 job,
                 settings,
+                workflow: None,
                 tally: Tally::default(),
                 operations: Vec::new(),
                 grouping: "bursts".into(),
@@ -1006,11 +1043,18 @@ impl ReviewCtl {
     /// overrides linger) and what is on its photos. Returns the group and the
     /// order the wall keeps: the ones in use, where this album has them too. A
     /// search was for something in the last one.
-    fn follow(&self, album: i64, job: Option<Job>, tally: Tally) -> (String, String) {
+    fn follow(
+        &self,
+        album: i64,
+        job: Option<Job>,
+        tally: Tally,
+        workflow: Option<WorkflowSpec>,
+    ) -> (String, String) {
         self.album.set(album);
         let kept = {
             let mut state = self.state();
             state.job = job.unwrap_or_default();
+            state.workflow = workflow;
             state.tally = tally;
             let kept = wall_choices(&state);
             (state.grouping, state.sort) = kept.clone();
@@ -1031,6 +1075,7 @@ impl ReviewCtl {
             let moved = row.is_some() || operations != state.operations;
             if let Some(row) = row {
                 state.job = row;
+                state.workflow = None;
             }
             moved
         };
@@ -1164,11 +1209,17 @@ impl ReviewCtl {
         };
         let profile = profile_label(&preset_of(&state));
         let subject = subject_of(&state);
+        let spec = workflow_spec(&state);
         let workflow = workflow_of(&state);
+        let step_workflow = if spec.runs_identify() {
+            workflow
+        } else {
+            "cull"
+        };
         let working = identifying(&state);
         let eligible = scope_eligible(&state);
         let steps = pipeline_steps(
-            Some(workflow),
+            Some(step_workflow),
             Some(PipelineState {
                 scanned: scanned(&state),
                 identified: eligible == 0 && state.tally.subjects,
@@ -1195,7 +1246,7 @@ impl ReviewCtl {
                 state: "warn".into(),
             });
         }
-        let new_to_read = if state.tally.read && !working && eligible > 0 {
+        let new_to_read = if spec.runs_identify() && state.tally.read && !working && eligible > 0 {
             tn(
                 "{n} new {subject} to read",
                 "{n} new {subjects} to read",
@@ -1692,8 +1743,9 @@ pub(super) fn album_changed(
     album: i64,
     job: Option<Job>,
     tally: Tally,
+    workflow: Option<WorkflowSpec>,
 ) -> Option<(String, String)> {
-    Some(live()?.follow(album, job, tally))
+    Some(live()?.follow(album, job, tally, workflow))
 }
 
 /// What the Review body now counts on the album's photos.
@@ -1724,7 +1776,11 @@ pub(super) fn programs_changed() {
 /// The library's settings were saved, which an album falls back on.
 pub(super) fn settings_saved(settings: &Value) {
     if let Some(ctl) = live() {
-        ctl.state().settings = settings.clone();
+        {
+            let mut state = ctl.state();
+            state.settings = settings.clone();
+            state.workflow = None;
+        }
         ctl.push();
     }
 }
@@ -1884,9 +1940,13 @@ pub fn install_for_test(
 ) -> Rc<ReviewCtl> {
     let job: Job = serde_json::from_value(job).expect("an album's row");
     let album = job.id;
-    let tally = tally_of(&engine.review(album).unwrap_or_default());
+    let review = engine.review(album).unwrap_or_default();
+    let tally = tally_of(&review);
+    let workflow = review.workflow.clone();
     let ctl = ReviewCtl::new(app, engine, None, album, job, settings, prefs);
+    ctl.state().workflow = workflow;
     counted(album, tally);
+    ctl.push();
     ctl
 }
 
@@ -2628,7 +2688,7 @@ mod tests {
         ctl.push();
         assert_eq!((ui.get_group_index(), ui.get_order_index()), (1, 4));
 
-        let kept = ctl.follow(2, None, tally_of(&read_album()));
+        let kept = ctl.follow(2, None, tally_of(&read_album()), None);
         assert_eq!(
             kept,
             ("bursts".into(), "car".into()),
@@ -2636,7 +2696,7 @@ mod tests {
         );
         assert_eq!((ui.get_group_index(), ui.get_order_index()), (0, 4));
         assert_eq!(ui.get_search(), "");
-        let kept = ctl.follow(3, None, tally_of(&culling_album()));
+        let kept = ctl.follow(3, None, tally_of(&culling_album()), None);
         assert_eq!(kept, ("bursts".into(), "frame".into()), "no numbers either");
     }
 
@@ -2754,5 +2814,118 @@ mod tests {
             rows.iter().any(|(id, _)| id == "open_darktable"),
             "{rows:?}"
         );
+    }
+
+    #[test]
+    fn dealership_workflow_hides_detect_and_identify_and_exposes_angle_and_plate_reruns() {
+        let app = window();
+        app.window().set_size(LogicalSize::new(1440.0, 920.0));
+        app.global::<AppState>().set_page("review".into());
+        app.global::<Shell>().set_side_live(true);
+        app.global::<Shell>().set_side_hidden(false);
+        app.global::<Shell>().set_review_view("grid".into());
+
+        let dealer_settings = conrod_core::settings::Settings {
+            use_dealer_tagger: true,
+            ..Default::default()
+        };
+        let workflow = conrod_core::profile::ShootPreset::AutoDealer.workflow(&dealer_settings);
+        let review = Review {
+            frames: vec![frame(1, "done"), frame(2, "done")],
+            detections: Vec::new(),
+            workflow: Some(workflow),
+            ..Review::default()
+        };
+        let job = json!({
+            "id": 1,
+            "label": "Stock Unit 1042",
+            "root": "/photos/stock-1042",
+            "status": "done",
+            "total": 2,
+            "done": 2,
+            "scan_profile": "auto-dealer",
+        });
+        let engine = Recorder::new(job.clone(), review);
+        let ctl = install_for_test(
+            &app,
+            engine.clone(),
+            job,
+            json!({
+                "workflow_mode": "both",
+                "scan_profile": "auto-dealer",
+                "use_dealer_tagger": true,
+            }),
+            None,
+        );
+        settle(&app);
+
+        let ui = app.global::<ReviewTopState>();
+        // Primary button goes straight to Export (no Identify / Accept all).
+        assert_eq!(ui.get_primary().as_str(), "Export");
+        // Stepper drops Identify -> 2 segments (Scan + Cull).
+        assert_eq!(ui.get_steps().row_count(), 2);
+
+        let ids_of = |model: ModelRc<ReviewMenuRow>| -> Vec<String> {
+            (0..model.row_count())
+                .filter_map(|at| model.row_data(at))
+                .map(|row| row.id.to_string())
+                .filter(|id| !id.is_empty())
+                .collect()
+        };
+
+        let step_ids = ids_of(ui.get_step_items());
+        assert!(
+            !step_ids.iter().any(|id| id == "rerun_detect"),
+            "must omit Find subjects: {step_ids:?}"
+        );
+        assert!(
+            !step_ids.iter().any(|id| id == "rerun_identify"),
+            "must omit Identify rerun: {step_ids:?}"
+        );
+        assert!(
+            !step_ids.iter().any(|id| id == "group"),
+            "must omit Regroup vehicles: {step_ids:?}"
+        );
+        assert!(
+            step_ids.iter().any(|id| id == "rerun_tag_angles"),
+            "must expose Tag angles rerun: {step_ids:?}"
+        );
+        assert!(
+            step_ids.iter().any(|id| id == "rerun_read_plates"),
+            "must expose Read plates rerun: {step_ids:?}"
+        );
+
+        let action_ids = ids_of(ui.get_action_items());
+        for forbidden in [
+            "identify_keepers",
+            "identify_everything",
+            "skip_identify",
+            "identified",
+            "accept_all",
+        ] {
+            assert!(
+                !action_ids.iter().any(|id| id == forbidden),
+                "dealership action menu must hide {forbidden}: {action_ids:?}"
+            );
+        }
+
+        let manage_ids = ids_of(ui.get_manage_items());
+        assert!(!manage_ids.iter().any(|id| id == "reset_identifications"));
+        assert!(!manage_ids.iter().any(|id| id == "reset_detections"));
+
+        // Clicking Tag angles & Read plates sends rerun_stage with those exact stage IDs.
+        ctl.pick(&app, "rerun_tag_angles");
+        ctl.pick(&app, "rerun_read_plates");
+        let calls = engine.calls.lock().unwrap_or_else(|e| e.into_inner());
+        let reruns: Vec<String> = calls
+            .iter()
+            .filter(|(action, _)| action == "rerun_stage")
+            .filter_map(|(_, args)| {
+                args.get("stage")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+            })
+            .collect();
+        assert_eq!(reruns, vec!["tag_angles", "read_plates"]);
     }
 }

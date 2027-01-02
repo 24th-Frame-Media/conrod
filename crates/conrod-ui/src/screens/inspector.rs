@@ -33,9 +33,10 @@ use std::time::{Duration, Instant};
 
 use conrod_core::moments::vocabulary as moments_vocabulary;
 use conrod_core::profile::ShootPreset;
+use conrod_core::workflow::WorkflowSpec;
 
 use super::pictures::RetryQueue;
-use conrod_view::album::{album_lanes, album_palette, album_preset, album_setting};
+use conrod_view::album::{album_lanes, album_palette, album_preset, album_setting, album_workflow};
 use conrod_view::composition::composition_labels;
 use conrod_view::decisions::{apply_decision, low_star_badge, stack_decision, KeepId, MarkValues};
 use conrod_view::i18n::{t, tn};
@@ -216,6 +217,15 @@ struct State {
     stacks: Vec<Stack>,
     selected: i64,
     kind: ReviewKind,
+}
+
+impl State {
+    fn workflow(&self) -> WorkflowSpec {
+        self.review
+            .workflow
+            .clone()
+            .unwrap_or_else(|| album_workflow(Some(&self.job), Some(&self.settings)))
+    }
 }
 
 /// The inspector's controller: the frame on show, its marks and the burst
@@ -667,10 +677,9 @@ impl InspectorCtl {
                 .iter()
                 .filter_map(|f| conrod_core::dealer::DealerTag::from_json(f.dealer_tag.as_deref()))
                 .collect();
+            let workflow = state.workflow();
             if state.review.dealer_checklist.is_some()
-                || (state.job.scan_profile.as_deref() == Some("auto-dealer")
-                    || ShootPreset::parse(&album_preset(&state.job, &state.settings))
-                        == ShootPreset::AutoDealer)
+                || (workflow.runs_shot_tagger() || workflow.is_single_vehicle())
                     && !all_tags.is_empty()
             {
                 state.review.dealer_checklist =
@@ -715,6 +724,90 @@ impl InspectorCtl {
             if !sent {
                 self.rebuild();
             }
+        }
+    }
+
+    /// Save one edited field of the album's single-vehicle details (`DealerCarInfo`).
+    fn save_dealer_car_field(&self, field: &str, value: &str) {
+        let Some(job_id) = self.selected_job() else {
+            return;
+        };
+        let trimmed = value.trim().to_string();
+        let (prior, next) = {
+            let mut state = self.state.borrow_mut();
+            let prior = state.review.dealer_car_info.clone();
+            let mut info = prior.clone().unwrap_or_default();
+            match field {
+                "plate" => {
+                    if info.plate == trimmed {
+                        return;
+                    }
+                    info.plate = trimmed;
+                    info.plate_auto = false;
+                }
+                "odometer_km" => {
+                    if info.odometer_km == trimmed {
+                        return;
+                    }
+                    info.odometer_km = trimmed;
+                }
+                "make" => {
+                    if info.make == trimmed {
+                        return;
+                    }
+                    info.make = trimmed;
+                }
+                "model" => {
+                    if info.model == trimmed {
+                        return;
+                    }
+                    info.model = trimmed;
+                }
+                "year" => {
+                    if info.year == trimmed {
+                        return;
+                    }
+                    info.year = trimmed;
+                }
+                "stock_no" => {
+                    if info.stock_no == trimmed {
+                        return;
+                    }
+                    info.stock_no = trimmed;
+                }
+                _ => return,
+            }
+            state.stamp = None;
+            state.review.dealer_car_info = Some(info.clone());
+            (prior, info)
+        };
+        self.edit_seq.set(self.edit_seq.get().wrapping_add(1));
+        self.rebuild();
+        let args = json!({ "jobId": job_id, "info": next });
+        if let (Some(exec), Some(app)) = (&self.exec, self.app.upgrade()) {
+            let instance = self.instance;
+            exec.call(&app, "set_dealer_car_info", args, move |app, res| {
+                let Some(ctl) = live_instance(instance) else {
+                    return;
+                };
+                match res {
+                    Ok(reply) => {
+                        if let Some(saved) = reply
+                            .get("dealerCarInfo")
+                            .cloned()
+                            .and_then(|v| serde_json::from_value(v).ok())
+                        {
+                            ctl.state.borrow_mut().review.dealer_car_info = Some(saved);
+                            ctl.rebuild();
+                        }
+                    }
+                    Err(err) => {
+                        ctl.state.borrow_mut().review.dealer_car_info = prior;
+                        crate::toast(app, &err.to_string(), true);
+                        ctl.rebuild();
+                    }
+                }
+            });
         }
     }
 
@@ -1397,8 +1490,29 @@ impl InspectorCtl {
         ui.set_moment_tags(kept(ui.get_moment_tags(), moment_tags));
         ui.set_lift_note(lift.into());
 
-        // Photo: classifier line, dealership shot angle, details, taste, path, error.
+        // Photo: classifier line, single-vehicle details, dealership shot angle, details, taste, path, error.
+        let workflow = state.workflow();
         ui.set_classifier_line(classifier_line(facts).unwrap_or_default().into());
+        if workflow.is_single_vehicle() {
+            let info = state.review.dealer_car_info.clone().unwrap_or_default();
+            ui.set_dealer_car_shown(true);
+            ui.set_dealer_car_plate(info.plate.into());
+            ui.set_dealer_car_plate_auto(info.plate_auto);
+            ui.set_dealer_car_odometer(info.odometer_km.into());
+            ui.set_dealer_car_make(info.make.into());
+            ui.set_dealer_car_model(info.model.into());
+            ui.set_dealer_car_year(info.year.into());
+            ui.set_dealer_car_stock_no(info.stock_no.into());
+        } else {
+            ui.set_dealer_car_shown(false);
+            ui.set_dealer_car_plate("".into());
+            ui.set_dealer_car_plate_auto(false);
+            ui.set_dealer_car_odometer("".into());
+            ui.set_dealer_car_make("".into());
+            ui.set_dealer_car_model("".into());
+            ui.set_dealer_car_year("".into());
+            ui.set_dealer_car_stock_no("".into());
+        }
         let drive_side =
             album_setting(Some(&state.job), "dealer_drive_side", Some(&state.settings))
                 .and_then(|v| {
@@ -1510,24 +1624,35 @@ impl InspectorCtl {
         ui.set_path(frame.path.clone().into());
         ui.set_error(frame.error.clone().unwrap_or_default().into());
 
-        // Subjects: the Identify gate, the people note and the empty words.
-        ui.set_show_identify(state.kind != ReviewKind::Portrait);
-        ui.set_people_note_shown(people_boxes_only(state.kind, &shown));
-        let det_filter = app.global::<DetectionsState>().get_filter();
-        ui.set_empty_message(
-            if frame.status != "done" {
-                String::new()
-            } else if state.kind.id() == "motorsport" || det_filter.as_str() == "vehicles" {
-                t(
-                    "No {subjects} found in this photo",
-                    Some(&[("subjects", VEHICLES.many.to_string())]),
-                    None,
-                )
-            } else {
-                t("No subjects found in this photo", None, None)
-            }
-            .into(),
-        );
+        // Subjects: tab visibility, Identify gate, people note and empty words.
+        let show_subjects = workflow.runs_detect();
+        ui.set_show_subjects_tab(show_subjects);
+        if !show_subjects && ui.get_tab() == "subjects" {
+            ui.set_tab("photo".into());
+        }
+        if show_subjects {
+            ui.set_show_identify(state.kind != ReviewKind::Portrait);
+            ui.set_people_note_shown(people_boxes_only(state.kind, &shown));
+            let det_filter = app.global::<DetectionsState>().get_filter();
+            ui.set_empty_message(
+                if frame.status != "done" {
+                    String::new()
+                } else if state.kind.id() == "motorsport" || det_filter.as_str() == "vehicles" {
+                    t(
+                        "No {subjects} found in this photo",
+                        Some(&[("subjects", VEHICLES.many.to_string())]),
+                        None,
+                    )
+                } else {
+                    t("No subjects found in this photo", None, None)
+                }
+                .into(),
+            );
+        } else {
+            ui.set_show_identify(false);
+            ui.set_people_note_shown(false);
+            ui.set_empty_message("".into());
+        }
 
         // Burst.
         let in_burst = stack.total > 1 && !stack.frames.is_empty();
@@ -1784,6 +1909,11 @@ fn wire(ctl: &Rc<InspectorCtl>) {
         let weak = ctl.app.clone();
         ui.on_tab_picked(move |word| {
             if let Some(app) = weak.upgrade() {
+                if word == "subjects" && !ctl.state().workflow().runs_detect() {
+                    app.global::<InspectorState>().set_tab("photo".into());
+                    ctl.rebuild();
+                    return;
+                }
                 app.global::<InspectorState>().set_tab(word.clone());
                 if word == "subjects" {
                     ctl.install_detections();
@@ -1856,6 +1986,12 @@ fn wire(ctl: &Rc<InspectorCtl>) {
     {
         let ctl = ctl.clone();
         ui.on_dealer_tag_picked(move |tag| ctl.pick_dealer_tag(&tag));
+    }
+    {
+        let ctl = ctl.clone();
+        ui.on_dealer_car_field_saved(move |field, value| {
+            ctl.save_dealer_car_field(&field, &value);
+        });
     }
     let weak = Rc::downgrade(ctl);
     ctl.timer.start(slint::TimerMode::Repeated, TICK, move || {
@@ -3590,5 +3726,149 @@ mod tests {
         app.global::<Shell>().invoke_review_entered();
         assert!(ui.get_has_frame());
         assert_eq!(ui.get_title().as_str(), "#23 Ford Mustang GT");
+    }
+
+    #[test]
+    fn dealership_single_vehicle_inspector_shows_vehicle_details_and_hides_subjects_noise() {
+        let mock = crate::bridge::mock::Mock::new(Some(8), "review");
+        // Put album 1 on Dealership stock with an auto-read plate.
+        mock.call(
+            "update_job_settings",
+            json!({
+                "jobId": 1,
+                "patch": { "scan_profile": "auto-dealer", "use_dealer_tagger": true }
+            }),
+        )
+        .expect("update job settings");
+        mock.call(
+            "set_dealer_car_info",
+            json!({
+                "jobId": 1,
+                "info": {
+                    "plate": "ABC123",
+                    "plateAuto": true,
+                    "odometerKm": "42500",
+                    "make": "Toyota",
+                    "model": "GR Yaris",
+                    "year": "2024",
+                    "stockNo": "STK-99"
+                }
+            }),
+        )
+        .expect("seed dealer car info");
+
+        let app = testing::window();
+        app.global::<Shell>().set_job(1);
+        app.global::<Shell>().set_insp_live(true);
+        app.global::<Shell>().set_insp_hidden(false);
+
+        let tag_json = json!({
+            "tag": "ext_front34",
+            "prob": 0.94,
+            "side": "L",
+            "side_prob": 0.91,
+            "flags": { "plate_visible": true, "reflection": false, "people": false },
+            "top3": [
+                { "tag": "ext_front34", "prob": 0.94 },
+                { "tag": "ext_front", "prob": 0.04 },
+                { "tag": "ext_side", "prob": 0.01 }
+            ],
+            "confirmed": false
+        });
+        let mut f = frame(1, 0, 1);
+        f.dealer_tag = Some(tag_json.to_string());
+        let parsed = conrod_core::dealer::DealerTag::from_json(f.dealer_tag.as_deref()).unwrap();
+        let dealer_settings = conrod_core::settings::Settings {
+            use_dealer_tagger: true,
+            ..Default::default()
+        };
+        let review = Review {
+            frames: vec![f],
+            detections: Vec::new(),
+            taste_head: false,
+            newest_after_id: 0,
+            dealer_checklist: Some(conrod_core::dealer::checklist([&parsed], "rhd")),
+            dealer_car_info: Some(conrod_core::dealer::DealerCarInfo {
+                plate: "ABC123".into(),
+                plate_auto: true,
+                make: "Toyota".into(),
+                model: "GR Yaris".into(),
+                year: "2024".into(),
+                odometer_km: "42500".into(),
+                stock_no: "STK-99".into(),
+                notes: String::new(),
+            }),
+            workflow: Some(ShootPreset::AutoDealer.workflow(&dealer_settings)),
+        };
+        let job = json!({
+            "id": 1,
+            "label": "GR Yaris Stock",
+            "status": "done",
+            "scan_profile": "auto-dealer",
+        });
+        let ctl = install_over(
+            &app,
+            job,
+            json!({ "scan_profile": "auto-dealer", "dealer_drive_side": "rhd", "use_dealer_tagger": true }),
+            review,
+            Some(mock.clone()),
+            Some("subjects"),
+            true,
+        );
+        let ui = app.global::<InspectorState>();
+
+        // Subjects tab, Identify button, and "No vehicles found" empty-state noise are hidden.
+        assert!(!ui.get_show_subjects_tab());
+        assert_eq!(ui.get_tab().as_str(), "photo");
+        assert!(!ui.get_show_identify());
+        assert!(!ui.get_people_note_shown());
+        assert_eq!(ui.get_empty_message().as_str(), "");
+
+        // Vehicle details are populated with Auto plate hint.
+        assert!(ui.get_dealer_car_shown());
+        assert_eq!(ui.get_dealer_car_plate().as_str(), "ABC123");
+        assert!(ui.get_dealer_car_plate_auto());
+        assert_eq!(ui.get_dealer_car_odometer().as_str(), "42500");
+        assert_eq!(ui.get_dealer_car_make().as_str(), "Toyota");
+        assert_eq!(ui.get_dealer_car_model().as_str(), "GR Yaris");
+        assert_eq!(ui.get_dealer_car_year().as_str(), "2024");
+        assert_eq!(ui.get_dealer_car_stock_no().as_str(), "STK-99");
+
+        // Shot angle + Plate visible + checklist stay clean and visible.
+        assert!(ui.get_dealer_tag_shown());
+        assert_eq!(ui.get_dealer_tag_title().as_str(), "Front 3/4 · Passenger");
+        assert!(ui.get_dealer_plate_visible());
+        assert!(ui
+            .get_dealer_checklist_summary()
+            .as_str()
+            .starts_with("Checklist: 1 / "));
+
+        // Hand-editing Plate and Odometer updates state, clears Auto hint, and persists via set_dealer_car_info.
+        ui.invoke_dealer_car_field_saved("plate".into(), "XYZ987".into());
+        ui.invoke_dealer_car_field_saved("odometer_km".into(), "43120".into());
+        assert_eq!(ui.get_dealer_car_plate().as_str(), "XYZ987");
+        assert!(!ui.get_dealer_car_plate_auto());
+        assert_eq!(ui.get_dealer_car_odometer().as_str(), "43120");
+
+        // Wait briefly for the background Exec::call worker to land in Mock.
+        let mut persisted = None;
+        for _ in 0..40 {
+            if let Ok(payload) = mock.review(1) {
+                if let Some(info) = payload.dealer_car_info {
+                    if info.plate == "XYZ987" && info.odometer_km == "43120" {
+                        persisted = Some(info);
+                        break;
+                    }
+                }
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let info = persisted.expect("set_dealer_car_info persisted to mock engine");
+        assert_eq!(info.plate, "XYZ987");
+        assert!(!info.plate_auto);
+        assert_eq!(info.odometer_km, "43120");
+        assert_eq!(info.make, "Toyota");
+        assert_eq!(info.stock_no, "STK-99");
+        drop(ctl);
     }
 }

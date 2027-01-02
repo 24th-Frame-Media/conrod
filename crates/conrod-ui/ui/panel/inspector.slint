@@ -19,7 +19,7 @@
 // Subjects list never scrolls the Keeper button away. At the sizes the
 // snapshots take the two read the same.
 
-import { Programs } from "../globals.slint";
+import { Keys, Programs } from "../globals.slint";
 import { ScrollBars, Theme } from "../theme.slint";
 import {
     Button, ButtonKind, Icon, Keycap, Loading, LoadingSize, Pill, PillKind, ScrollPane, Stars, TipArea,
@@ -100,6 +100,7 @@ export global InspectorState {
     in-out property <string> why: "";
     // The tabs: photo, subjects or burst.
     in-out property <string> tab: "photo";
+    in-out property <bool> show-subjects-tab: true;
     /// The Subjects tab's badge: detections left after the kind filter.
     in-out property <int> subjects-count: 0;
     // Photo tab.
@@ -113,6 +114,15 @@ export global InspectorState {
     /// The classifier line above Details, or "" when no classifier answer
     /// was kept for this frame.
     in-out property <string> classifier-line: "";
+    // Single-vehicle album details (Dealership stock).
+    in-out property <bool> dealer-car-shown: false;
+    in-out property <string> dealer-car-plate: "";
+    in-out property <bool> dealer-car-plate-auto: false;
+    in-out property <string> dealer-car-odometer: "";
+    in-out property <string> dealer-car-make: "";
+    in-out property <string> dealer-car-model: "";
+    in-out property <string> dealer-car-year: "";
+    in-out property <string> dealer-car-stock-no: "";
     // Experimental Dealership Shot Tagger assist-prefill controls.
     in-out property <bool> dealer-tag-shown: false;
     in-out property <string> dealer-tag-title: "";
@@ -159,6 +169,113 @@ export global InspectorState {
     callback burst-cull-clicked();
     callback burst-frame-picked(int);
     callback dealer-tag-picked(string);
+    callback dealer-car-field-saved(string, string);
+}
+
+/// One editable field of the album's single-vehicle details (Plate, Odometer,
+/// Make, Model, Year, Stock #). Commits on Enter or blur; shows a subtle
+/// "Auto" pill when auto-filled from frame plate reads until edited.
+component VehicleField inherits Rectangle {
+    in property <string> label;
+    in property <string> value;
+    in property <string> placeholder: "-";
+    in property <bool> auto-hint: false;
+    callback saved(string);
+    height: 26px;
+    background: transparent;
+    property <string> draft: root.value;
+    property <string> saved-value: root.value;
+    property <int> me;
+    init => { root.me = Keys.new-field(); }
+    changed value => {
+        root.draft = root.value;
+        root.saved-value = root.value;
+    }
+    function commit() {
+        if (root.draft != root.saved-value) {
+            root.saved-value = root.draft;
+            root.saved(root.draft);
+        }
+    }
+    HorizontalLayout {
+        spacing: Theme.space-2;
+        cross-axis-alignment: center;
+        Text {
+            accessible-role: none;
+            width: 64px;
+            text: root.label;
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        field := Rectangle {
+            property <bool> is-auto: root.auto-hint && root.draft != "" && root.draft == root.saved-value;
+            horizontal-stretch: 1;
+            height: 22px;
+            border-radius: Theme.radius-sm;
+            border-width: 1px;
+            border-color: input.has-focus ? Theme.focus-ring
+                : self.is-auto ? Theme.suggested.with-alpha(0.55) : Theme.border;
+            background: input.has-focus ? Theme.raised
+                : self.is-auto ? Theme.suggested.with-alpha(0.12) : Theme.base;
+            accessible-role: text-input;
+            accessible-label: root.label;
+            accessible-value: root.draft;
+            accessible-description: self.is-auto ? @tr("Auto-read from visible plates") : "";
+            input := TextInput {
+                accessible-role: none;
+                x: 6px;
+                width: max(0px, parent.width - 12px - (field.is-auto ? 38px : 0px));
+                height: 100%;
+                text <=> root.draft;
+                single-line: true;
+                font-size: Theme.font-xs;
+                color: Theme.text;
+                vertical-alignment: center;
+                accepted => { root.commit(); blur.focus(); }
+                changed has-focus => {
+                    Keys.field-has(root.me, self.has-focus);
+                    if (!self.has-focus) { root.commit(); }
+                }
+            }
+            if root.draft == "" && !input.has-focus: Text {
+                accessible-role: none;
+                x: 6px;
+                width: max(0px, parent.width - 12px);
+                height: 100%;
+                text: root.placeholder;
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            if self.is-auto: Rectangle {
+                x: parent.width - self.width - 4px;
+                y: (parent.height - self.height) / 2;
+                width: auto-text.preferred-width + 8px;
+                height: 14px;
+                border-radius: Theme.radius-sm;
+                background: Theme.suggested.with-alpha(0.2);
+                auto-text := Text {
+                    accessible-role: none;
+                    width: 100%;
+                    height: 100%;
+                    text: @tr("Auto");
+                    color: Theme.suggested;
+                    font-size: 9px;
+                    font-weight: Theme.weight-medium;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+            blur := FocusScope {
+                width: 0px;
+                height: 0px;
+                focus-on-click: false;
+            }
+        }
+    }
 }
 
 /// One of the two decide buttons: an icon, its word and its keycap. The on
@@ -533,7 +650,7 @@ export component InspectorPanel inherits Rectangle {
                         on: InspectorState.tab == "photo";
                         clicked => { InspectorState.tab-picked("photo"); }
                     }
-                    InspTab {
+                    if InspectorState.show-subjects-tab: InspTab {
                         text: @tr("Subjects");
                         count: InspectorState.subjects-count > 0 ? InspectorState.subjects-count : -1;
                         on: InspectorState.tab == "subjects";
@@ -639,6 +756,56 @@ export component InspectorPanel inherits Rectangle {
                         }
                         TipArea {
                             words: @tr("Read by the local make and model classifier. It fills a blank model and never overwrites a plate or badge reading.");
+                        }
+                    }
+
+                    if InspectorState.dealer-car-shown: VerticalLayout {
+                        spacing: Theme.space-2;
+                        SectionHead {
+                            text: @tr("Vehicle details");
+                        }
+                        Rectangle {
+                            background: Theme.raised;
+                            border-radius: Theme.radius-md;
+                            VerticalLayout {
+                                padding-left: Theme.space-3;
+                                padding-right: Theme.space-3;
+                                padding-top: Theme.space-2;
+                                padding-bottom: Theme.space-2;
+                                spacing: Theme.space-1;
+                                VehicleField {
+                                    label: @tr("Plate");
+                                    value: InspectorState.dealer-car-plate;
+                                    auto-hint: InspectorState.dealer-car-plate-auto;
+                                    saved(v) => { InspectorState.dealer-car-field-saved("plate", v); }
+                                }
+                                VehicleField {
+                                    label: @tr("Odometer");
+                                    value: InspectorState.dealer-car-odometer;
+                                    placeholder: @tr("km");
+                                    saved(v) => { InspectorState.dealer-car-field-saved("odometer_km", v); }
+                                }
+                                VehicleField {
+                                    label: @tr("Make");
+                                    value: InspectorState.dealer-car-make;
+                                    saved(v) => { InspectorState.dealer-car-field-saved("make", v); }
+                                }
+                                VehicleField {
+                                    label: @tr("Model");
+                                    value: InspectorState.dealer-car-model;
+                                    saved(v) => { InspectorState.dealer-car-field-saved("model", v); }
+                                }
+                                VehicleField {
+                                    label: @tr("Year");
+                                    value: InspectorState.dealer-car-year;
+                                    saved(v) => { InspectorState.dealer-car-field-saved("year", v); }
+                                }
+                                VehicleField {
+                                    label: @tr("Stock #");
+                                    value: InspectorState.dealer-car-stock-no;
+                                    saved(v) => { InspectorState.dealer-car-field-saved("stock_no", v); }
+                                }
+                            }
                         }
                     }
 
@@ -849,7 +1016,7 @@ export component InspectorPanel inherits Rectangle {
 
             // Subjects: the Identify question, the people note, and the
             // detections panel L43 merged (hosted, not redrawn).
-            if InspectorState.tab == "subjects": VerticalLayout {
+            if InspectorState.tab == "subjects" && InspectorState.show-subjects-tab: VerticalLayout {
                 vertical-stretch: 1;
                 spacing: Theme.space-3;
                 if InspectorState.people-note-shown: Text {

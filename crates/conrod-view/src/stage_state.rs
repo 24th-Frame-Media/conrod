@@ -12,10 +12,12 @@ use crate::i18n::t;
 use crate::types::{Job, PipelineStage};
 
 /// Plain names for the wire stage ids, for chips and buttons.
-pub const STAGE_NAMES: [(&str, &str); 8] = [
+pub const STAGE_NAMES: [(&str, &str); 10] = [
     ("read", "Read"),
     ("detect", "Detect"),
     ("sharpness", "Sharpness"),
+    ("tag_angles", "Tag angles"),
+    ("read_plates", "Read plates"),
     ("group", "Group"),
     ("pick", "Pick"),
     ("identify:ocr", "OCR"),

@@ -17,9 +17,10 @@ use std::time::{Duration, Instant};
 use serde_json::json;
 use slint::{ComponentHandle, Image, Model, ModelRc, VecModel};
 
+use conrod_core::workflow::WallMode;
 use conrod_view::i18n::t;
 use conrod_view::scan_wall::{
-    close_up, next_up, questions, subject_words, words, Feed, Grid, Item, Key, Kind, Part,
+    close_up, next_up, questions, subject_words, words_for_mode, Feed, Grid, Item, Key, Kind, Part,
     Question, Ring, WHOLE,
 };
 use conrod_view::types::ScanProgress;
@@ -59,6 +60,8 @@ pub struct Watch {
     /// Not while its photos are measured again: that would pass old results
     /// off as new ones.
     pub earlier: bool,
+    /// Wall layout mode driven by the album's [`conrod_core::workflow::WorkflowSpec`].
+    pub wall_mode: WallMode,
 }
 
 /// What a tile is about, kept while its picture may still come.
@@ -170,8 +173,8 @@ fn sources(about: &About) -> Vec<(Pic, &Path)> {
     crop.into_iter().chain(whole).collect()
 }
 
-/// Put the picture on a tile, and for a photo what was found on it.
-fn frame(tile: &mut ScanTile, about: &About, pic: Pic, image: &Image) {
+/// Put the picture on a tile, and for a subject-mode photo what was found on it.
+fn frame(tile: &mut ScanTile, about: &About, pic: Pic, image: &Image, wall_mode: WallMode) {
     let shape = shape_of(image);
     if let Pic::Crop(_) = pic {
         tile.shot = shot(image, WHOLE, false);
@@ -188,12 +191,14 @@ fn frame(tile: &mut ScanTile, about: &About, pic: Pic, image: &Image) {
                 .map_or(WHOLE, |box_| close_up(box_, shape, FRAME, LEAST_FRAME));
             tile.shot = shot(image, part, false);
         }
-        Kind::Photo | Kind::Moment => {
-            let main = item.subjects.iter().find_map(|subject| subject.box_);
+        Kind::Photo | Kind::Moment | Kind::Angle => {
+            let main = (wall_mode == WallMode::Subjects)
+                .then(|| item.subjects.iter().find_map(|subject| subject.box_))
+                .flatten();
             tile.shot = photo_shot(image, main);
         }
     }
-    if item.kind == Kind::Photo {
+    if item.kind == Kind::Photo && wall_mode == WallMode::Subjects {
         let found = || {
             item.subjects
                 .iter()
@@ -231,11 +236,11 @@ fn frame(tile: &mut ScanTile, about: &About, pic: Pic, image: &Image) {
 }
 
 /// The words of a tile; its picture comes from [`frame`].
-fn tile_of(about: &About) -> ScanTile {
+fn tile_of(about: &About, wall_mode: WallMode) -> ScanTile {
     match about {
         About::Nothing => ScanTile::default(),
         About::Result(item) => {
-            let said = words(item);
+            let said = words_for_mode(item, wall_mode);
             ScanTile {
                 kind: item.kind.word().into(),
                 file: item.file.as_str().into(),
@@ -280,6 +285,7 @@ fn only_words(only: Option<Kind>) -> String {
         Some(Kind::Number) => "Only numbers",
         Some(Kind::Moment) => "Only moments",
         Some(Kind::Name) => "Only names",
+        Some(Kind::Angle) => "Only angles",
     };
     t(words, None, None)
 }
@@ -291,6 +297,7 @@ fn none_words(kind: Kind) -> &'static str {
         Kind::Number => "No number has been read yet.",
         Kind::Moment => "No photo has been looked at for moments yet.",
         Kind::Name => "No subject has been named yet.",
+        Kind::Angle => "No angle has been tagged yet.",
     }
 }
 
@@ -434,10 +441,18 @@ impl Wall {
         Some(None)
     }
 
+    fn wall_mode(&self) -> WallMode {
+        self.state
+            .borrow()
+            .watch
+            .map_or(WallMode::Subjects, |watch| watch.wall_mode)
+    }
+
     fn put(&self, at: usize, about: About) {
-        let mut tile = tile_of(&about);
+        let wall_mode = self.wall_mode();
+        let mut tile = tile_of(&about, wall_mode);
         if let Some(Some((pic, image))) = self.picture(&about) {
-            frame(&mut tile, &about, pic, &image);
+            frame(&mut tile, &about, pic, &image, wall_mode);
         }
         self.write(at, tile, true);
         if let Some(slot) = self.state.borrow_mut().about.get_mut(at) {
@@ -616,6 +631,7 @@ impl Wall {
 
     /// Pictures that came after their tile went up.
     fn add_pictures(&self) {
+        let wall_mode = self.wall_mode();
         let about = self.state.borrow().about.clone();
         for (at, about) in about.iter().enumerate() {
             if matches!(about, About::Nothing) {
@@ -625,7 +641,7 @@ impl Wall {
                 continue;
             };
             if let Some(Some((pic, image))) = self.picture(about) {
-                frame(&mut tile, about, pic, &image);
+                frame(&mut tile, about, pic, &image, wall_mode);
                 self.write(at, tile, false);
             }
         }
@@ -948,27 +964,63 @@ mod tests {
         let mut found = item(1, "photo", 5, json!({}));
         found.subjects = (1..=3).map(subject).collect();
         let about = About::Result(Rc::new(found));
-        let mut tile = tile_of(&about);
-        frame(&mut tile, &about, Pic::Photo(5), &picture(420, 280));
+        let mut tile = tile_of(&about, WallMode::Subjects);
+        frame(
+            &mut tile,
+            &about,
+            Pic::Photo(5),
+            &picture(420, 280),
+            WallMode::Subjects,
+        );
         assert_eq!(tile.boxes.row_count(), 3);
         assert_eq!(tile.cuts.row_count(), 2);
         assert_eq!(tile.cuts.row_data(0).unwrap().words, "Car 90%");
         assert!(tile.shot.fill, "a photograph fills its frame");
-        frame(&mut tile, &about, Pic::Photo(5), &picture(280, 420));
+        frame(
+            &mut tile,
+            &about,
+            Pic::Photo(5),
+            &picture(280, 420),
+            WallMode::Subjects,
+        );
         assert!(!tile.shot.fill, "an upright one is shown whole");
+
+        // Dealership wall mode never draws detection boxes or subject cuts.
+        let mut dealer_tile = tile_of(&about, WallMode::DealershipAngles);
+        frame(
+            &mut dealer_tile,
+            &about,
+            Pic::Photo(5),
+            &picture(420, 280),
+            WallMode::DealershipAngles,
+        );
+        assert_eq!(dealer_tile.boxes.row_count(), 0);
+        assert_eq!(dealer_tile.cuts.row_count(), 0);
     }
 
     #[test]
     fn a_subject_without_a_close_up_is_cut_out_of_its_photo() {
         let subject = json!({ "id": 9, "box": [0.4, 0.4, 0.6, 0.6], "number": "27" });
         let about = About::Result(Rc::new(item(1, "number", 5, subject)));
-        let mut tile = tile_of(&about);
-        frame(&mut tile, &about, Pic::Crop(9), &picture(600, 220));
+        let mut tile = tile_of(&about, WallMode::Subjects);
+        frame(
+            &mut tile,
+            &about,
+            Pic::Crop(9),
+            &picture(600, 220),
+            WallMode::Subjects,
+        );
         assert!(
             tile.shot.w == 1.0 && !tile.shot.fill,
             "all of the close-up shows"
         );
-        frame(&mut tile, &about, Pic::Photo(5), &picture(420, 280));
+        frame(
+            &mut tile,
+            &about,
+            Pic::Photo(5),
+            &picture(420, 280),
+            WallMode::Subjects,
+        );
         assert!(
             tile.shot.w < 0.5 && tile.shot.x > 0.2,
             "only the subject: {}",
@@ -979,12 +1031,81 @@ mod tests {
     #[test]
     fn a_moment_with_no_reading_says_so_quietly() {
         let mut nothing = item(1, "moment", 5, json!({}));
-        assert!(tile_of(&About::Result(Rc::new(nothing.clone()))).quiet);
+        assert!(tile_of(&About::Result(Rc::new(nothing.clone())), WallMode::Subjects).quiet);
         nothing.readings = vec![Reading {
             label: "Cornering".into(),
             p: 0.4,
         }];
-        let tile = tile_of(&About::Result(Rc::new(nothing)));
+        let tile = tile_of(&About::Result(Rc::new(nothing)), WallMode::Subjects);
         assert!(!tile.quiet && !tile.bars.row_data(0).unwrap().strong);
+    }
+
+    #[test]
+    fn dealership_wall_renders_angle_cards_and_clean_photo_sharpness() {
+        let (app, _) = page(None, 1700.0);
+        let mut progress = ScanProgress {
+            job_id: 3,
+            workflow_id: Some("dealership".into()),
+            state: "running".into(),
+            stage: "tag_angles".into(),
+            done: 2,
+            total: 10,
+            pipeline: conrod_view::types::ScanPipeline {
+                stages: vec![
+                    stage("read", "done", 10, 10),
+                    stage("sharpness", "done", 10, 10),
+                    stage("tag_angles", "running", 2, 10),
+                    stage("read_plates", "pending", 0, 0),
+                    stage("group", "pending", 0, 10),
+                    stage("pick", "pending", 0, 10),
+                ],
+                workers: Vec::new(),
+            },
+            ..ScanProgress::default()
+        };
+        let mut dealer = album(3, "Stock Car", "scanning", 10, 0);
+        dealer.scan_profile = Some("auto-dealer".into());
+        crate::job_board::set_rows(vec![dealer]);
+        progress.found.tagged_angles = 2;
+        crate::scan_live::set(progress);
+        app.global::<crate::Status>().set_active_job(3);
+        app.global::<crate::Shell>().set_job(3);
+        look(&app);
+
+        news(
+            &app,
+            vec![
+                item(
+                    1,
+                    "photo",
+                    10,
+                    json!({ "verdict": "sharp", "stars": 4, "subjects": [] }),
+                ),
+                item(
+                    2,
+                    "angle",
+                    11,
+                    json!({
+                        "title": "Front 3/4 · Driver",
+                        "side": "R",
+                        "sideRole": "Driver",
+                        "prob": 0.96,
+                        "band": "high",
+                        "plateVisible": true,
+                        "plate": "ABC123",
+                        "verdict": "sharp",
+                        "stars": 4
+                    }),
+                ),
+            ],
+        );
+        let tiles = up(&app);
+        assert_eq!(tiles.len(), 2);
+        assert_eq!(tiles[0].title.as_str(), "");
+        assert_eq!(tiles[0].corner.as_str(), "Sharp");
+        assert_eq!(tiles[1].kind.as_str(), "angle");
+        assert_eq!(tiles[1].title.as_str(), "Front 3/4 · Driver");
+        assert_eq!(tiles[1].lines.row_data(0).unwrap().as_str(), "96% sure");
+        assert_eq!(tiles[1].lines.row_data(1).unwrap().as_str(), "Plate ABC123");
     }
 }

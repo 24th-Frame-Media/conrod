@@ -574,6 +574,10 @@ pub struct ScanFound {
     pub plates: i64,
     pub bursts: i64,
     pub keepers: i64,
+    pub tagged_angles: i64,
+    pub needs_check: i64,
+    pub plates_visible: i64,
+    pub angle_groups: i64,
 }
 
 /// The whole scan: how much of its time is behind it, and what is left.
@@ -614,6 +618,8 @@ pub struct ScanProgress {
     /// A service the run waits for before it tries again: its time left would
     /// be false.
     pub waiting: Option<ScanWaiting>,
+    /// Declarative workflow id (`"subjects"` or `"dealership"`).
+    pub workflow_id: Option<String>,
 }
 
 /// A reading service that asked the run to wait.

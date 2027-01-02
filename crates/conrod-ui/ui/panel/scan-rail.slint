@@ -23,6 +23,8 @@ export struct ScanStep {
     line: string,
     /// 0..1, or -1 while there is no bar to draw.
     share: float,
+    /// True for stages backed by an experimental model.
+    experimental: bool,
 }
 
 /// One worker of the open step.
@@ -190,18 +192,44 @@ component StepRow inherits Rectangle {
         y: 9px;
         state: root.step.state;
     }
-    Text {
-        accessible-role: none;
+    HorizontalLayout {
         x: 32px;
         y: 0px;
-        width: count.x - self.x - 8px;
+        width: max(0px, count.x - self.x - 8px);
         height: 34px;
-        text: root.step.name;
-        color: root.out ? Theme.text-dim : root.step.state == "waiting" ? Theme.text-secondary : Theme.text;
-        font-size: Theme.font-md;
-        font-weight: root.step.state == "working" || root.step.state == "paused" ? Theme.weight-semibold : Theme.weight-regular;
-        vertical-alignment: center;
-        overflow: elide;
+        spacing: 6px;
+        alignment: start;
+        Text {
+            accessible-role: none;
+            horizontal-stretch: 0;
+            min-width: 0px;
+            text: root.step.name;
+            color: root.out ? Theme.text-dim : root.step.state == "waiting" ? Theme.text-secondary : Theme.text;
+            font-size: Theme.font-md;
+            font-weight: root.step.state == "working" || root.step.state == "paused" ? Theme.weight-semibold : Theme.weight-regular;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.step.experimental: Rectangle {
+            horizontal-stretch: 0;
+            y: (34px - self.height) / 2;
+            width: exp-words.preferred-width + 10px;
+            height: 15px;
+            border-radius: 7px;
+            background: Theme.warn-yellow.mix(Theme.surface, 0.14);
+            border-width: 1px;
+            border-color: Theme.warn-yellow.mix(Theme.surface, 0.32);
+            exp-words := Text {
+                accessible-role: none;
+                x: 5px;
+                height: 100%;
+                text: @tr("Experimental");
+                color: Theme.warn-yellow;
+                font-size: 10px;
+                font-weight: Theme.weight-medium;
+                vertical-alignment: center;
+            }
+        }
     }
     count := Text {
         accessible-role: none;

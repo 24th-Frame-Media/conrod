@@ -120,6 +120,7 @@ const COMP_MODES: [&str; 3] = ["centre", "thirds", "phi"];
 /// The engine's real pinned model sizes, so mock progress is honest.
 const VISION_TOTAL: u64 = 2_653_821_304;
 const DECIDER_TOTAL: u64 = 2_165_040_512 + 819_394_816 + 38_090_643;
+const DEALER_TAGGER_TOTAL: u64 = 358_983_733 + 11_079;
 const PACK_TOTAL: u64 = 2_653_821_304;
 const GIB: u64 = 1 << 30;
 
@@ -193,6 +194,7 @@ struct Db {
     dets: Vec<Value>,
     known: Vec<Value>,
     settings: Value,
+    dealer_car_info: HashMap<i64, conrod_core::dealer::DealerCarInfo>,
     identify_vram: Option<Value>,
     identify_skipped: bool,
     /// The exports of this run, as the finished tasks they left.
@@ -495,6 +497,7 @@ fn make_db(frames: usize, images: &Library, os: &str) -> Db {
         dets,
         known,
         settings: mock_settings(),
+        dealer_car_info: HashMap::new(),
         identify_vram: None,
         identify_skipped: false,
         exports: Vec::new(),
@@ -1445,6 +1448,7 @@ struct Inner {
     forced_stage: BTreeMap<String, String>,
     vision_installed: bool,
     decision_installed: bool,
+    dealer_tagger_installed: bool,
     installed_packs: BTreeSet<String>,
     sizes_installed: BTreeMap<String, BTreeSet<String>>,
     updated: Option<Value>,
@@ -1491,6 +1495,7 @@ impl Mock {
             forced_stage: BTreeMap::new(),
             vision_installed: false,
             decision_installed: false,
+            dealer_tagger_installed: false,
             installed_packs: ["vehicles".to_string()].into_iter().collect(),
             sizes_installed: [
                 (
@@ -1654,6 +1659,8 @@ impl Mock {
             inner.vision_installed = true;
         } else if id == "decider" {
             inner.decision_installed = true;
+        } else if id == "dealer-tagger" {
+            inner.dealer_tagger_installed = true;
         } else if let Some(pack) = id.strip_prefix("pack:") {
             inner.installed_packs.insert(pack.to_string());
         } else if let Some(rest) = id.strip_prefix("size:") {
@@ -1689,6 +1696,8 @@ impl Mock {
             (VISION_TOTAL, VISION_TOTAL / 40)
         } else if id == "decider" {
             (DECIDER_TOTAL, DECIDER_TOTAL / 40)
+        } else if id == "dealer-tagger" {
+            (DEALER_TAGGER_TOTAL, DEALER_TAGGER_TOTAL / 40)
         } else {
             (PACK_TOTAL, PACK_TOTAL / 40)
         };
@@ -1884,7 +1893,7 @@ fn preset_of(word: &str) -> ShootPreset {
 }
 
 impl Mock {
-    fn review_payload(&self, _job: i64) -> ReviewPayload {
+    fn review_payload(&self, job: i64) -> ReviewPayload {
         let inner = self.lock_inner();
         let frames = inner
             .db
@@ -1961,14 +1970,55 @@ impl Mock {
                 ..ReviewDetection::default()
             })
             .collect();
+        let job_row = inner.db.jobs.iter().find(|row| get_i64(row, "id") == job);
+        let job_settings: Option<Value> = job_row
+            .and_then(|row| row.get("settings_json"))
+            .and_then(Value::as_str)
+            .and_then(|text| serde_json::from_str::<Value>(text).ok());
+        let preset_word = job_settings
+            .as_ref()
+            .and_then(|s| s.get("scan_profile"))
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                job_row
+                    .and_then(|row| row.get("scan_profile"))
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+            })
+            .or_else(|| {
+                inner
+                    .db
+                    .settings
+                    .get("scan_profile")
+                    .and_then(Value::as_str)
+            })
+            .unwrap_or("motorsport");
+        let mut settings: Settings =
+            serde_json::from_value(inner.db.settings.clone()).unwrap_or_default();
+        if let Some(own) = job_settings.as_ref().and_then(Value::as_object) {
+            if let Some(on) = own.get("use_dealer_tagger").and_then(Value::as_bool) {
+                settings.use_dealer_tagger = on;
+            }
+            if let Some(mode) = own.get("workflow_mode").and_then(Value::as_str) {
+                settings.workflow_mode = mode.to_string();
+            }
+        }
+        let workflow = preset_of(preset_word).workflow(&settings);
+        let dealer_car_info = inner
+            .db
+            .dealer_car_info
+            .get(&job)
+            .cloned()
+            .or_else(|| workflow.is_single_vehicle().then(Default::default));
         ReviewPayload {
             frames,
             detections,
             taste_head: false,
             newest_after_id: 0,
             dealer_checklist: None,
-            dealer_car_info: None,
-            workflow: None,
+            dealer_car_info,
+            workflow: Some(workflow),
         }
     }
 
@@ -2039,6 +2089,7 @@ impl Mock {
     fn local_rows(&self, inner: &Inner) -> Value {
         let decider_ready = inner.decision_installed;
         let vision = inner.vision_installed;
+        let dealer_tagger = inner.dealer_tagger_installed;
         json!([
             { "id": "detector", "name": "Detector", "file": "yolo26m-960.onnx", "ready": true, "downloaded": true, "available": true },
             { "id": "similarity", "name": "Similarity", "file": "dinov2-small-quantized.onnx", "ready": true, "downloaded": true, "available": true },
@@ -2068,9 +2119,13 @@ impl Mock {
             {
                 "id": "dealer-tagger", "name": "Dealership shot tagger (Experimental)", "file": "dealer_tagger_pespatial_v0.1.onnx",
                 "assets": ["dealer_tagger_pespatial_v0.1.onnx", "dealer_tagger_pespatial_v0.1.config.json"],
-                "bytes": 358_983_733u64 + 11_079, "total_bytes": 358_983_733u64 + 11_079,
-                "ready": false, "downloaded": false, "optional": true, "experimental": true, "available": true,
-                "detail": "Experimental · Optional download (342 MB) for dealership angle prefill.",
+                "bytes": DEALER_TAGGER_TOTAL, "total_bytes": DEALER_TAGGER_TOTAL,
+                "ready": dealer_tagger, "downloaded": dealer_tagger, "optional": true, "experimental": true, "available": true,
+                "detail": if dealer_tagger {
+                    "Experimental · On this PC (assist-prefill for dealership stock)."
+                } else {
+                    "Experimental · Auto-downloaded on Dealership stock scans (342 MB)."
+                },
             },
         ])
     }
@@ -2383,6 +2438,34 @@ impl EngineApi for Mock {
                     }
                 });
                 json!({ "imageId": image_id, "dealer_tag": updated })
+            }
+            "set_dealer_car_info" => {
+                let job_id = get_i64(&a, "jobId");
+                let incoming: conrod_core::dealer::DealerCarInfo = a
+                    .get("info")
+                    .cloned()
+                    .and_then(|v| serde_json::from_value(v).ok())
+                    .unwrap_or_default();
+                let existing = inner.db.dealer_car_info.get(&job_id).cloned();
+                let plate = incoming.plate.trim().to_string();
+                let plate_auto = !plate.is_empty()
+                    && incoming.plate_auto
+                    && existing
+                        .as_ref()
+                        .map(|ex| ex.plate == plate && ex.plate_auto)
+                        .unwrap_or(true);
+                let saved = conrod_core::dealer::DealerCarInfo {
+                    plate,
+                    plate_auto,
+                    make: incoming.make.trim().to_string(),
+                    model: incoming.model.trim().to_string(),
+                    year: incoming.year.trim().to_string(),
+                    odometer_km: incoming.odometer_km.trim().to_string(),
+                    stock_no: incoming.stock_no.trim().to_string(),
+                    notes: incoming.notes.trim().to_string(),
+                };
+                inner.db.dealer_car_info.insert(job_id, saved.clone());
+                json!({ "jobId": job_id, "dealerCarInfo": saved })
             }
             "remove_model_size" => {
                 let model = a["model"].as_str().unwrap_or_default().to_string();
@@ -4718,5 +4801,72 @@ mod tests {
             .cover_path(1, false)
             .unwrap()
             .ends_with("thumb-1000.jpg"));
+    }
+
+    #[test]
+    fn set_dealer_car_info_persists_and_dealer_tagger_row_reflects_experimental_autodownload() {
+        let mock = mock();
+        let models = mock.call("models_status", json!({})).unwrap();
+        let dealer_row = models["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["id"] == json!("dealer-tagger"))
+            .expect("dealer-tagger row");
+        assert_eq!(dealer_row["experimental"], json!(true));
+        assert!(dealer_row["detail"]
+            .as_str()
+            .unwrap_or("")
+            .contains("Auto-downloaded"));
+
+        mock.call(
+            "update_job_settings",
+            json!({ "jobId": 1, "patch": { "scan_profile": "auto-dealer", "use_dealer_tagger": true } }),
+        )
+        .unwrap();
+        let saved = mock
+            .call(
+                "set_dealer_car_info",
+                json!({
+                    "jobId": 1,
+                    "info": {
+                        "plate": "  ABC123 ",
+                        "plateAuto": true,
+                        "make": " Mazda ",
+                        "model": "MX-5",
+                        "year": "2023",
+                        "odometerKm": "18200",
+                        "stockNo": "D-42"
+                    }
+                }),
+            )
+            .unwrap();
+        assert_eq!(saved["dealerCarInfo"]["plate"], json!("ABC123"));
+        assert_eq!(saved["dealerCarInfo"]["plateAuto"], json!(true));
+        assert_eq!(saved["dealerCarInfo"]["make"], json!("Mazda"));
+
+        let review = mock.review(1).unwrap();
+        assert_eq!(
+            review.workflow.as_ref().map(|w| w.id.as_str()),
+            Some("dealership")
+        );
+        let info = review.dealer_car_info.expect("persisted dealer car info");
+        assert_eq!(info.plate, "ABC123");
+        assert!(info.plate_auto);
+        assert_eq!(info.odometer_km, "18200");
+        assert_eq!(info.stock_no, "D-42");
+
+        // Changing the plate clears plate_auto.
+        let edited = mock
+            .call(
+                "set_dealer_car_info",
+                json!({
+                    "jobId": 1,
+                    "info": { "plate": "ZZZ999", "plateAuto": false }
+                }),
+            )
+            .unwrap();
+        assert_eq!(edited["dealerCarInfo"]["plate"], json!("ZZZ999"));
+        assert_eq!(edited["dealerCarInfo"]["plateAuto"], json!(false));
     }
 }

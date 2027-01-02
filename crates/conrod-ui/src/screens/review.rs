@@ -1270,7 +1270,12 @@ impl ReviewCtl {
             // The bar shares this switch, and keeps the group and the order this
             // album has too. The filters were for the last album's photos: this
             // one opens whole.
-            let kept = super::review_top::album_changed(wanted, job, model.tally());
+            let kept = super::review_top::album_changed(
+                wanted,
+                job,
+                model.tally(),
+                model.review.workflow.clone(),
+            );
             let sort = match kept {
                 Some((group, order)) => {
                     model.grouping = group;

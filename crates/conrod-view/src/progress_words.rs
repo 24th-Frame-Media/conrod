@@ -3,16 +3,21 @@
 //!
 //! Port of `frontend/src/lib/progressWords.mjs`. No engine and no DOM.
 
+use conrod_core::profile::GroupUnit;
+use conrod_core::workflow::WorkflowSpec;
+
 use crate::i18n::t;
 
 /// The scan/ingest stage ids as the page names them for a photographer.
-/// The ids are the engine's (`read`…`pick`, `identify:*`); the words are the
-/// review's glossary. `done` is not a step, but the header sentence uses it
-/// once the run has finished.
-pub const STEP_NAMES: [(&str, &str); 13] = [
+/// The ids are the engine's (`read`…`pick`, `identify:*`, `tag_angles`,
+/// `read_plates`); the words are the review's glossary. `done` is not a step,
+/// but the header sentence uses it once the run has finished.
+pub const STEP_NAMES: [(&str, &str); 15] = [
     ("read", "Reading photos"),
     ("detect", "Finding subjects"),
     ("sharpness", "Checking sharpness"),
+    ("tag_angles", "Tagging angles & sides"),
+    ("read_plates", "Reading plates"),
     ("identify:ocr", "Reading numbers"),
     ("identify:decision", "Spotting moments"),
     ("identify:vision", "Naming subjects"),
@@ -75,6 +80,15 @@ pub fn step_name(id: Option<&str>, mode: StepMode) -> String {
     t(found, None, None)
 }
 
+/// The photographer's name for a stage under a specific [`WorkflowSpec`].
+/// Uses `"Grouping angles"` when the workflow groups per angle.
+pub fn step_name_for_workflow(id: Option<&str>, mode: StepMode, workflow: &WorkflowSpec) -> String {
+    if mode == StepMode::Import && id == Some("group") && workflow.grouping == GroupUnit::PerAngle {
+        return t("Grouping angles", None, None);
+    }
+    step_name(id, mode)
+}
+
 /// One calm line about where the photos are, shown only when that changes how
 /// they are read: a hard drive or another computer is read one photo at a time.
 /// `""` for a fast drive or no answer yet.
@@ -104,6 +118,8 @@ mod tests {
             ("read", "Reading photos"),
             ("detect", "Finding subjects"),
             ("sharpness", "Checking sharpness"),
+            ("tag_angles", "Tagging angles & sides"),
+            ("read_plates", "Reading plates"),
             ("identify:ocr", "Reading numbers"),
             ("identify:decision", "Spotting moments"),
             ("identify:vision", "Naming subjects"),
@@ -137,6 +153,17 @@ mod tests {
             "an unknown id never gets an invented name"
         );
         assert_eq!(step_name(None, StepMode::Import), "");
+        let settings = conrod_core::settings::Settings::default();
+        let dealer = conrod_core::profile::ShootPreset::AutoDealer.workflow(&settings);
+        let motorsport = conrod_core::profile::ShootPreset::Motorsport.workflow(&settings);
+        assert_eq!(
+            step_name_for_workflow(Some("group"), StepMode::Import, &dealer),
+            "Grouping angles"
+        );
+        assert_eq!(
+            step_name_for_workflow(Some("group"), StepMode::Import, &motorsport),
+            "Grouping bursts"
+        );
     }
 
     #[test]

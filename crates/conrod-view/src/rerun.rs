@@ -6,7 +6,15 @@
 use crate::i18n::{t, tx};
 
 /// The stages a rerun can name, in the order the scan runs them.
-pub const RERUN_STAGES: [&str; 5] = ["detect", "rate", "identify", "moments", "pick"];
+pub const RERUN_STAGES: [&str; 7] = [
+    "detect",
+    "rate",
+    "tag_angles",
+    "read_plates",
+    "identify",
+    "moments",
+    "pick",
+];
 
 /// The operation-name prefix the engine gives every stage rerun
 /// (`Rerunning detect:5`).
@@ -23,6 +31,8 @@ fn labels(stage: &str) -> Option<Labels> {
     let pair = match stage {
         "detect" => (tx("Find cars again"), tx("Find subjects again")),
         "rate" => (tx("Check sharpness again"), tx("Check sharpness again")),
+        "tag_angles" => (tx("Tag angles again"), tx("Tag angles again")),
+        "read_plates" => (tx("Read plates again"), tx("Read plates again")),
         "identify" => (tx("Read cars again"), tx("Read subjects again")),
         "moments" => (tx("Judge moments again"), tx("Judge moments again")),
         "pick" => (
@@ -41,6 +51,12 @@ fn hint(stage: &str) -> Option<&'static str> {
     Some(match stage {
         "detect" => tx("Look for subjects in every photo again; your reads, stars and marks stay"),
         "rate" => tx("Re-measure sharpness from the pixels; a hand star is never lowered"),
+        "tag_angles" => {
+            tx("Experimental: tag each photo's angle and side again; confirmed tags stay")
+        }
+        "read_plates" => {
+            tx("Read visible number plates again to fill the vehicle's plate; a hand edit stays")
+        }
         "identify" => tx("Read numbers, plates and details on the new subjects only"),
         "moments" => tx("Look at each keeper for a moment again, then choose the keepers"),
         "pick" => tx("Choose the best photo of each burst again; a hand pick always wins"),
@@ -128,12 +144,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_five_stages_are_named_in_pipeline_order() {
+    fn the_stages_are_named_in_pipeline_order() {
         assert_eq!(
             RERUN_STAGES,
-            ["detect", "rate", "identify", "moments", "pick"]
+            [
+                "detect",
+                "rate",
+                "tag_angles",
+                "read_plates",
+                "identify",
+                "moments",
+                "pick",
+            ]
         );
         assert_eq!(rerun_stage_of(Some("moments")), Some("moments"));
+        assert_eq!(rerun_stage_of(Some("tag_angles")), Some("tag_angles"));
+        assert_eq!(rerun_stage_of(Some("read_plates")), Some("read_plates"));
         assert_eq!(rerun_stage_of(Some("group")), None);
         assert_eq!(rerun_stage_of(None), None);
     }
@@ -142,6 +168,8 @@ mod tests {
     fn each_stage_has_the_plain_label_the_photographer_asked_for() {
         assert_eq!(rerun_label(Some("detect"), true), "Find cars again");
         assert_eq!(rerun_label(Some("rate"), true), "Check sharpness again");
+        assert_eq!(rerun_label(Some("tag_angles"), false), "Tag angles again");
+        assert_eq!(rerun_label(Some("read_plates"), false), "Read plates again");
         assert_eq!(rerun_label(Some("identify"), true), "Read cars again");
         assert_eq!(rerun_label(Some("moments"), true), "Judge moments again");
         assert_eq!(rerun_label(Some("pick"), true), "Pick best of bursts again");

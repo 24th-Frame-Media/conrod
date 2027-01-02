@@ -4,13 +4,16 @@
 //! Pure: the page's controllers hand in the engine's snapshot and draw what
 //! comes back. The wall of results has its own module, [`crate::scan_wall`].
 
-use conrod_core::profile::ShootPreset;
+use conrod_core::profile::{GroupUnit, ShootPreset};
+use conrod_core::progress::{READ_PLATES, TAG_ANGLES};
+use conrod_core::settings::Settings as CoreSettings;
+use conrod_core::workflow::{DetectMode, FoundKind, StageId, WorkflowSpec};
 
-use crate::album::album_setting;
+use crate::album::{album_setting, album_workflow};
 use crate::apply::files_line;
 use crate::i18n::{fmt_number, t, tn};
 use crate::job_state::{resume_stage_label, Activity, JobState, JobStatus};
-use crate::progress_words::{step_name, StepMode};
+use crate::progress_words::{step_name_for_workflow, StepMode};
 use crate::scan_error::ScanFailure;
 use crate::stage_state::skipped_stage_ids;
 use crate::types::{
@@ -66,11 +69,48 @@ impl StepState {
     }
 }
 
-/// The steps this run is about: one that only reads has the three that name.
-fn steps_of(progress: &ScanProgress) -> impl Iterator<Item = &'static str> + '_ {
-    STEPS
-        .into_iter()
-        .filter(|id| !progress.reading || id.starts_with("identify:"))
+/// Resolve the declarative [`WorkflowSpec`] for a scan from the snapshot
+/// (`workflow_id` / `pipeline.stages`) and the album's settings.
+pub fn scan_workflow(progress: &ScanProgress, album: Option<&Job>) -> WorkflowSpec {
+    let mut workflow = album_workflow(album, None);
+    let stages = &progress.pipeline.stages;
+    let is_dealership_snapshot = progress.workflow_id.as_deref() == Some("dealership")
+        || (!stages.is_empty()
+            && stages
+                .iter()
+                .any(|stage| stage.id == TAG_ANGLES || stage.id == READ_PLATES)
+            && !stages.iter().any(|stage| stage.id == "detect"));
+    if workflow.id == "dealership" || is_dealership_snapshot {
+        let mut settings = CoreSettings::default();
+        if let Some(on) =
+            album_setting(album, "use_dealer_tagger", None).and_then(|value| value.as_bool())
+        {
+            settings.use_dealer_tagger = on;
+        } else if !stages.is_empty() && !stages.iter().any(|stage| stage.id == TAG_ANGLES) {
+            settings.use_dealer_tagger = false;
+        }
+        workflow = ShootPreset::AutoDealer.workflow(&settings);
+    }
+    workflow
+}
+
+/// The steps this run is about, driven by its [`WorkflowSpec`]: a subjects
+/// workflow keeps the eight rail steps (or the three that name when reading
+/// only); a subjectless workflow lists its own declared stages in order.
+fn steps_of(progress: &ScanProgress, workflow: &WorkflowSpec) -> Vec<&'static str> {
+    if workflow.detect == DetectMode::Subjects {
+        STEPS
+            .into_iter()
+            .filter(|id| !progress.reading || id.starts_with("identify:"))
+            .collect()
+    } else {
+        workflow
+            .stages
+            .iter()
+            .map(StageId::as_str)
+            .filter(|id| !progress.reading || id.starts_with("identify:"))
+            .collect()
+    }
 }
 
 /// The key `Job::identify_off` lists a step under.
@@ -155,10 +195,14 @@ pub struct StepRow {
     pub line: String,
     /// 0..1 while there is a bar to draw.
     pub share: Option<f64>,
+    /// True for stages backed by an experimental model.
+    pub experimental: bool,
 }
 
 pub fn step_rows(progress: &ScanProgress, album: Option<&Job>) -> Vec<StepRow> {
-    steps_of(progress)
+    let workflow = scan_workflow(progress, album);
+    steps_of(progress, &workflow)
+        .into_iter()
         .map(|id| {
             let state = step_state(id, progress, album);
             let empty = PipelineStage::default();
@@ -187,11 +231,12 @@ pub fn step_rows(progress: &ScanProgress, album: Option<&Job>) -> Vec<StepRow> {
                 .then(|| (stage.done as f64 / stage.total as f64).clamp(0.0, 1.0));
             StepRow {
                 id,
-                name: step_name(Some(id), StepMode::Import),
+                name: step_name_for_workflow(Some(id), StepMode::Import, &workflow),
                 state,
                 count,
                 line,
                 share,
+                experimental: StageId::from_str(id).is_some_and(|stage| stage.experimental()),
             }
         })
         .collect()
@@ -365,16 +410,18 @@ fn counted_words(id: &str, done: i64, total: i64) -> String {
 }
 
 pub fn header(progress: &ScanProgress, album: Option<&Job>) -> Header {
+    let workflow = scan_workflow(progress, album);
     let working = at_work(progress);
-    let paused_step =
-        steps_of(progress).find(|id| step_state(id, progress, album) == StepState::Paused);
+    let paused_step = steps_of(progress, &workflow)
+        .into_iter()
+        .find(|id| step_state(id, progress, album) == StepState::Paused);
     let held_step = paused_step.filter(|_| !progress.paused && !working);
     let count = if progress.total > 0 {
         counted_words(&progress.stage, progress.done, progress.total)
     } else {
         String::new()
     };
-    let step = step_name(Some(&progress.stage), StepMode::Import);
+    let step = step_name_for_workflow(Some(&progress.stage), StepMode::Import, &workflow);
     let parts = if progress.paused && working {
         // Nobody drops a photo half way.
         vec![t("Pausing after what is in hand", None, None)]
@@ -383,7 +430,10 @@ pub fn header(progress: &ScanProgress, album: Option<&Job>) -> Header {
     } else if let Some(id) = held_step {
         vec![t(
             "{step} is paused",
-            Some(&[("step", step_name(Some(id), StepMode::Import))]),
+            Some(&[(
+                "step",
+                step_name_for_workflow(Some(id), StepMode::Import, &workflow),
+            )]),
             None,
         )]
     } else if progress.finishing {
@@ -621,20 +671,32 @@ pub fn notice(
                 .collect(),
         },
         // Its photos are listed and nothing looked at them.
-        _ => Notice {
-            kind: "new",
-            line: t("Not scanned yet", None, None),
-            title: t("Not scanned yet", None, None),
-            note: t(
-                "A scan rates every photo, puts bursts together and reads the numbers.",
-                None,
-                None,
-            ),
-            acts: [act("scan", "Scan it", true)]
-                .into_iter()
-                .chain((state.status == JobStatus::Indexed).then(|| review(false)))
-                .collect(),
-        },
+        _ => {
+            let workflow = album_workflow(album, None);
+            let note = if workflow.is_single_vehicle() {
+                t(
+                    "A scan checks sharpness, tags angles and sides, reads visible plates and picks keepers.",
+                    None,
+                    None,
+                )
+            } else {
+                t(
+                    "A scan rates every photo, puts bursts together and reads the numbers.",
+                    None,
+                    None,
+                )
+            };
+            Notice {
+                kind: "new",
+                line: t("Not scanned yet", None, None),
+                title: t("Not scanned yet", None, None),
+                note,
+                acts: [act("scan", "Scan it", true)]
+                    .into_iter()
+                    .chain((state.status == JobStatus::Indexed).then(|| review(false)))
+                    .collect(),
+            }
+        }
     }
 }
 
@@ -644,6 +706,8 @@ pub fn step_purpose(id: &str) -> String {
         "read" => "Opens each photo and makes its small picture.",
         "detect" => "Finds the vehicles and people in each photo.",
         "sharpness" => "Checks how sharp each subject is and gives the photo its stars.",
+        TAG_ANGLES => "Experimental: tags each photo's angle and side so shots group by view.",
+        READ_PLATES => "Reads visible number plates to fill the vehicle's plate.",
         "group" => "Puts photos that were taken in one go together.",
         "pick" => "Suggests the best photos of each burst.",
         "identify:ocr" => "Reads the race numbers and plates.",
@@ -652,6 +716,26 @@ pub fn step_purpose(id: &str) -> String {
         _ => return String::new(),
     };
     t(words, None, None)
+}
+
+/// What a step does under a specific [`WorkflowSpec`].
+pub fn step_purpose_for_workflow(id: &str, workflow: &WorkflowSpec) -> String {
+    match id {
+        "sharpness" if workflow.uses_frame_focal_sharpness() => t(
+            "Checks how sharp each photo is, keeping crisp detail close-ups sharp.",
+            None,
+            None,
+        ),
+        "group" if workflow.grouping == GroupUnit::PerAngle => t(
+            "Puts photos of the same angle and side together.",
+            None,
+            None,
+        ),
+        "pick" if workflow.grouping == GroupUnit::PerAngle => {
+            t("Suggests the sharpest photo of each angle.", None, None)
+        }
+        _ => step_purpose(id),
+    }
 }
 
 /// Why this album goes without the step `id`, and whether the AI models page is
@@ -675,6 +759,8 @@ pub fn off_words(id: &str, progress: &ScanProgress, album: Option<&Job>) -> Opti
 /// every later one needs.
 pub fn skip_words(id: &str) -> Option<String> {
     let words = match id {
+        TAG_ANGLES => "Photos will not receive angle or side suggestions.",
+        READ_PLATES => "Visible number plates will not be read automatically.",
         "group" => "Photos stay in the bursts their capture times gave.",
         "pick" => "No keepers are suggested. Your own picks stay.",
         "identify:ocr" => {
@@ -826,6 +912,8 @@ pub fn worker_words(worker: &PipelineWorker) -> String {
         "read" | "decode" => "Opening",
         "detect" => "Finding subjects",
         "sharpness" => "Checking sharpness",
+        TAG_ANGLES => "Tagging angle",
+        READ_PLATES => "Reading plate",
         "persist" => "Saving",
         "ocr" => "Reading",
         "judge" => "Looking",
@@ -908,8 +996,9 @@ pub struct FoundRow {
 }
 
 /// What the run has found so far. A line comes with the step that fills it: a
-/// zero before that would be a claim.
+/// zero before that would be a claim. Driven by the album's [`WorkflowSpec`].
 pub fn found_rows(progress: &ScanProgress, album: Option<&Job>) -> Vec<FoundRow> {
+    let workflow = scan_workflow(progress, album);
     let found = &progress.found;
     let begun = |id: &str| {
         matches!(
@@ -919,25 +1008,34 @@ pub fn found_rows(progress: &ScanProgress, album: Option<&Job>) -> Vec<FoundRow>
     };
     let ended = |id: &str| step_state(id, progress, album) == StepState::Done;
     let read = begun("identify:ocr") || begun("identify:vision");
-    let rows = [
-        ("Vehicles", found.cars, begun("detect")),
-        ("People", found.people, begun("detect")),
-        ("Soft photos", found.soft, begun("sharpness")),
-        ("Bursts", found.bursts, ended("group")),
-        ("Keepers", found.keepers, ended("pick")),
-        ("Numbers", found.numbers, read),
-        ("Plates", found.plates, read),
-    ];
     // A run that only reads finds nothing else, and one that only judges
     // moments none of it.
     let taken = |id: &str| step_state(id, progress, album) != StepState::Unneeded;
-    let from = match progress.reading {
-        false => 0,
-        true if taken("identify:ocr") || taken("identify:vision") => rows.len() - 2,
-        true => rows.len(),
-    };
-    rows.into_iter()
-        .skip(from)
+    let reading_reads = taken("identify:ocr") || taken("identify:vision");
+    workflow
+        .found_kinds
+        .iter()
+        .filter(|kind| {
+            !progress.reading
+                || (reading_reads && matches!(kind, FoundKind::Numbers | FoundKind::Plates))
+        })
+        .map(|kind| match kind {
+            FoundKind::Vehicles => ("Vehicles", found.cars, begun("detect")),
+            FoundKind::People => ("People", found.people, begun("detect")),
+            FoundKind::Soft => ("Soft photos", found.soft, begun("sharpness")),
+            FoundKind::Bursts => ("Bursts", found.bursts, ended("group")),
+            FoundKind::AngleGroups => ("Angle groups", found.angle_groups, ended("group")),
+            FoundKind::Keepers => ("Keepers", found.keepers, ended("pick")),
+            FoundKind::Numbers => ("Numbers", found.numbers, read),
+            FoundKind::Plates => ("Plates", found.plates, read),
+            FoundKind::TaggedAngles => ("Tagged angles", found.tagged_angles, begun(TAG_ANGLES)),
+            FoundKind::NeedsCheck => ("Needs check", found.needs_check, begun(TAG_ANGLES)),
+            FoundKind::PlatesVisible => (
+                "Plates visible",
+                found.plates_visible,
+                begun(TAG_ANGLES) || begun(READ_PLATES),
+            ),
+        })
         .filter(|(_, value, known)| *known || *value > 0)
         .map(|(label, value, _)| FoundRow {
             label: t(label, None, None),
@@ -983,15 +1081,17 @@ pub fn suggestion(album: Option<&Job>) -> Option<(String, String)> {
 /// The steps that stopped by themselves, one line each: "Naming subjects
 /// stopped: the model could not be loaded."
 pub fn failed_lines(progress: &ScanProgress) -> Vec<String> {
-    STEPS
-        .into_iter()
-        .filter_map(|id| node(id, progress))
+    let workflow = scan_workflow(progress, None);
+    progress
+        .pipeline
+        .stages
+        .iter()
         .filter(|stage| {
             matches!(stage.status.as_deref(), Some("failed" | "error"))
                 || stage.failed == Some(true)
         })
         .map(|stage| {
-            let step = step_name(Some(&stage.id), StepMode::Import);
+            let step = step_name_for_workflow(Some(&stage.id), StepMode::Import, &workflow);
             let reason = stage
                 .error
                 .as_deref()
@@ -1613,5 +1713,135 @@ mod tests {
             failed_lines(&progress),
             ["Naming subjects stopped: The model could not be loaded."]
         );
+    }
+
+    #[test]
+    fn dealership_workflow_rail_lists_only_its_six_steps_and_dealership_found_rows() {
+        let mut progress = run(
+            vec![
+                stage("read", "done", 24, 24),
+                stage("sharpness", "done", 24, 24),
+                stage("tag_angles", "running", 12, 24),
+                stage("read_plates", "pending", 0, 0),
+                stage("group", "pending", 0, 24),
+                stage("pick", "pending", 0, 24),
+            ],
+            "tag_angles",
+        );
+        progress.workflow_id = Some("dealership".into());
+        progress.found = ScanFound {
+            cars: 9,
+            people: 2,
+            numbers: 4,
+            soft: 3,
+            tagged_angles: 10,
+            needs_check: 2,
+            plates_visible: 5,
+            angle_groups: 6,
+            keepers: 6,
+            ..ScanFound::default()
+        };
+        let album = Job {
+            scan_profile: Some("auto-dealer".into()),
+            ..Job::default()
+        };
+        let rows = step_rows(&progress, Some(&album));
+        let ids: Vec<&str> = rows.iter().map(|row| row.id).collect();
+        assert_eq!(
+            ids,
+            [
+                "read",
+                "sharpness",
+                "tag_angles",
+                "read_plates",
+                "group",
+                "pick",
+            ]
+        );
+        let names: Vec<&str> = rows.iter().map(|row| row.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "Reading photos",
+                "Checking sharpness",
+                "Tagging angles & sides",
+                "Reading plates",
+                "Grouping angles",
+                "Picking keepers",
+            ]
+        );
+        assert!(rows[2].experimental, "tag_angles is marked experimental");
+        assert!(!rows[0].experimental && !rows[3].experimental);
+        for banned in [
+            "Finding subjects",
+            "Reading numbers",
+            "Spotting moments",
+            "Naming subjects",
+        ] {
+            assert!(!names.contains(&banned), "dealership leaked {banned}");
+        }
+        assert!(step_purpose("tag_angles").contains("Experimental"));
+        for id in [TAG_ANGLES, READ_PLATES] {
+            assert!(!step_purpose(id).is_empty());
+            assert!(skip_words(id).is_some());
+            for words in [Some(step_purpose(id)), skip_words(id)]
+                .into_iter()
+                .flatten()
+            {
+                for jargon in ["OCR", "VLM", "Decision", "pipeline", "frame"] {
+                    assert!(!words.contains(jargon), "{id}: {words}");
+                }
+            }
+        }
+        assert_eq!(
+            header(&progress, Some(&album)).line,
+            "Tagging angles & sides · 12 of 24 photos"
+        );
+        let found = found_rows(&progress, Some(&album));
+        let labels: Vec<&str> = found.iter().map(|row| row.label.as_str()).collect();
+        assert_eq!(
+            labels,
+            [
+                "Tagged angles",
+                "Needs check",
+                "Soft photos",
+                "Angle groups",
+                "Keepers",
+                "Plates visible",
+            ]
+        );
+        for banned in ["Vehicles", "People", "Numbers", "Bursts"] {
+            assert!(
+                !labels.contains(&banned),
+                "dealership found leaked {banned}"
+            );
+        }
+        // Without album row, workflow_id alone still drives the dealership rail.
+        assert_eq!(
+            step_rows(&progress, None)
+                .iter()
+                .map(|row| row.id)
+                .collect::<Vec<_>>(),
+            ids
+        );
+        // Switching use_dealer_tagger off removes tag_angles and read_plates.
+        let no_tagger = Job {
+            scan_profile: Some("auto-dealer".into()),
+            settings_json: Some(r#"{"use_dealer_tagger":false}"#.into()),
+            ..Job::default()
+        };
+        assert_eq!(
+            step_rows(&progress, Some(&no_tagger))
+                .iter()
+                .map(|row| row.id)
+                .collect::<Vec<_>>(),
+            ["read", "sharpness", "group", "pick"]
+        );
+        // Worker words cover dealership steps.
+        let mut w = worker(TAG_ANGLES, 0, "working");
+        w.step = Some(TAG_ANGLES.into());
+        assert_eq!(worker_words(&w), "Tagging angle");
+        w.step = Some(READ_PLATES.into());
+        assert_eq!(worker_words(&w), "Reading plate");
     }
 }

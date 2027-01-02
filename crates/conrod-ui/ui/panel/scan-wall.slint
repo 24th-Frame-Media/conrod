@@ -59,7 +59,7 @@ export struct ScanBar {
 export struct ScanTile {
     /// Goes up by one when the tile gets something new: that fades in.
     serial: int,
-    /// `photo`, `number`, `moment` or `name`; "" for a tile still empty.
+    /// `photo`, `number`, `moment`, `name` or `angle`; "" for a tile still empty.
     kind: string,
     /// The question is out and has no answer yet.
     asking: bool,
@@ -281,9 +281,9 @@ component Shown inherits Rectangle {
             }
         }
 
-        // The rest is words: a name over its description, a number beside how
-        // sure it is.
-        if root.tile.title != "" && root.tile.kind == "name": VerticalLayout {
+        // The rest is words: a name or angle over its details, a number beside
+        // how sure it is.
+        if root.tile.title != "" && (root.tile.kind == "name" || root.tile.kind == "angle"): VerticalLayout {
             x: root.pad;
             y: root.picture;
             width: root.room;
@@ -304,7 +304,7 @@ component Shown inherits Rectangle {
                     ? root.tile.lines[0] + " · " + root.tile.lines[1] : root.tile.lines[0];
             }
         }
-        if root.tile.title != "" && root.tile.kind != "name": HorizontalLayout {
+        if root.tile.title != "" && root.tile.kind != "name" && root.tile.kind != "angle": HorizontalLayout {
             x: root.pad;
             y: root.picture;
             width: root.room;
@@ -353,7 +353,7 @@ component Shown inherits Rectangle {
                 text: root.tile.corner;
                 color: root.tile.tone == "blurred" ? Theme.warn-red
                     : root.tile.tone == "soft" ? Theme.warn-yellow
-                    : root.tile.kind == "photo" ? Theme.text : Theme.text-muted;
+                    : root.tile.kind == "photo" || root.tile.kind == "angle" ? Theme.text : Theme.text-muted;
             }
         }
     }

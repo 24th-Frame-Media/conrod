@@ -5,6 +5,7 @@
 //! the oldest one, and a slow question has its tile from the moment it is asked,
 //! so the answer appears where the question stood.
 
+use conrod_core::workflow::WallMode;
 use serde::Deserialize;
 
 use crate::i18n::{t, tn};
@@ -77,7 +78,7 @@ impl Grid {
     }
 }
 
-/// The four kinds of result, by the feed's own words.
+/// The kinds of result, by the feed's own words.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
@@ -89,6 +90,8 @@ pub enum Kind {
     Moment,
     /// A subject that was named.
     Name,
+    /// A dealership photo tagged with shot angle and side.
+    Angle,
 }
 
 impl Kind {
@@ -98,6 +101,7 @@ impl Kind {
             Kind::Number => "number",
             Kind::Moment => "moment",
             Kind::Name => "name",
+            Kind::Angle => "angle",
         }
     }
 }
@@ -107,6 +111,7 @@ impl Kind {
 pub fn kind_of(id: &str) -> Option<Kind> {
     Some(match id {
         "read" | "detect" | "sharpness" => Kind::Photo,
+        "tag_angles" | "read_plates" => Kind::Angle,
         "identify:ocr" => Kind::Number,
         "identify:decision" => Kind::Moment,
         "identify:vision" => Kind::Name,
@@ -358,6 +363,28 @@ pub struct Item {
     pub team: Option<String>,
     #[serde(default)]
     pub description: Option<String>,
+    #[serde(default)]
+    pub tag: Option<String>,
+    #[serde(default)]
+    pub label: Option<String>,
+    #[serde(default)]
+    pub side: Option<String>,
+    #[serde(default)]
+    pub side_role: Option<String>,
+    #[serde(default)]
+    pub prob: Option<f64>,
+    #[serde(default)]
+    pub band: Option<String>,
+    #[serde(default)]
+    pub state: Option<String>,
+    #[serde(default)]
+    pub confirmed: bool,
+    #[serde(default)]
+    pub plate_visible: bool,
+    #[serde(default)]
+    pub reflection: bool,
+    #[serde(default)]
+    pub people: bool,
 }
 
 impl Item {
@@ -459,31 +486,110 @@ fn kind_word(kind: Kind) -> String {
         Kind::Number => t("Number", None, None),
         Kind::Moment => t("Moment", None, None),
         Kind::Name => t("Name", None, None),
+        Kind::Angle => t("Angle", None, None),
     }
 }
 
-/// What a finished result says.
+fn apply_sharpness(item: &Item, out: &mut Words) {
+    (out.corner, out.tone) = match item.verdict.as_deref() {
+        Some("sharp") if item.panning => (t("Sharp pan", None, None), ""),
+        Some("sharp") => (t("Sharp", None, None), ""),
+        Some("soft") => (t("Soft", None, None), "soft"),
+        Some("blurred") => (t("Blurred", None, None), "blurred"),
+        _ => (String::new(), ""),
+    };
+    out.stars = item
+        .stars
+        .filter(|stars| stars.is_finite())
+        .map_or(0, |stars| stars.round().clamp(0.0, 5.0) as i32);
+}
+
+/// What a finished result says (defaulting to [`WallMode::Subjects`]).
 pub fn words(item: &Item) -> Words {
+    words_for_mode(item, WallMode::Subjects)
+}
+
+/// What a finished result says under the album's [`WallMode`].
+pub fn words_for_mode(item: &Item, mode: WallMode) -> Words {
     let mut out = Words {
         corner: kind_word(item.kind),
         ..Words::default()
     };
     match item.kind {
         Kind::Photo => {
-            (out.corner, out.tone) = match item.verdict.as_deref() {
-                Some("sharp") if item.panning => (t("Sharp pan", None, None), ""),
-                Some("sharp") => (t("Sharp", None, None), ""),
-                Some("soft") => (t("Soft", None, None), "soft"),
-                Some("blurred") => (t("Blurred", None, None), "blurred"),
-                _ => (String::new(), ""),
-            };
-            out.stars = item
-                .stars
-                .filter(|stars| stars.is_finite())
-                .map_or(0, |stars| stars.round().clamp(0.0, 5.0) as i32);
-            if item.subjects.is_empty() {
+            apply_sharpness(item, &mut out);
+            if mode == WallMode::Subjects && item.subjects.is_empty() {
                 out.title = t("No vehicles or people", None, None);
                 out.quiet = true;
+            }
+        }
+        Kind::Angle => {
+            apply_sharpness(item, &mut out);
+            if out.corner.is_empty() {
+                out.corner = t("Angle", None, None);
+            }
+            let base = item
+                .title
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .or_else(|| {
+                    item.label
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string)
+                })
+                .or_else(|| {
+                    item.tag
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(conrod_core::dealer::tag_label)
+                });
+            let side_role = item
+                .side_role
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            match base {
+                Some(base) => {
+                    out.title = match side_role {
+                        Some(role) if !base.contains(role) => format!("{base} · {role}"),
+                        _ => base,
+                    };
+                }
+                None => {
+                    out.title = t("Untagged angle", None, None);
+                    out.quiet = true;
+                }
+            }
+            let low_band = item.band.as_deref() == Some("low")
+                || (item.band.is_none()
+                    && item.prob.is_some_and(|p| {
+                        p.is_finite() && (p as f32) < conrod_core::dealer::MEDIUM_CONF
+                    }));
+            if item.confirmed {
+                out.lines.push(t("Confirmed", None, None));
+            } else if low_band {
+                out.lines.push(t("Needs check", None, None));
+            } else if let Some(conf) = sure(item.prob.filter(|p| p.is_finite())) {
+                out.lines.push(conf);
+            }
+            if let Some(plate) = item
+                .plate
+                .as_deref()
+                .map(str::trim)
+                .filter(|plate| !plate.is_empty())
+            {
+                out.lines.push(t(
+                    "Plate {plate}",
+                    Some(&[("plate", plate.to_string())]),
+                    None,
+                ));
+            } else if item.plate_visible {
+                out.lines.push(t("Plate visible", None, None));
             }
         }
         Kind::Number => match (&item.number, &item.plate) {
@@ -985,7 +1091,81 @@ mod tests {
     #[test]
     fn a_picked_step_pins_the_wall_to_what_it_makes() {
         assert_eq!(kind_of("read"), Some(Kind::Photo));
+        assert_eq!(kind_of("tag_angles"), Some(Kind::Angle));
+        assert_eq!(kind_of("read_plates"), Some(Kind::Angle));
         assert_eq!(kind_of("identify:vision"), Some(Kind::Name));
         assert_eq!(kind_of("group"), None);
+    }
+
+    #[test]
+    fn dealership_wall_renders_angle_cards_and_never_says_no_vehicles_or_people() {
+        let angle = item(json!({
+            "kind": "angle",
+            "title": "Front 3/4 · Driver",
+            "side": "R",
+            "sideRole": "Driver",
+            "prob": 0.96,
+            "band": "high",
+            "plateVisible": true,
+            "plate": "ABC123",
+            "verdict": "sharp",
+            "stars": 4
+        }));
+        let said = words_for_mode(&angle, WallMode::DealershipAngles);
+        assert_eq!(said.title, "Front 3/4 · Driver");
+        assert_eq!(said.lines, ["96% sure", "Plate ABC123"]);
+        assert_eq!((said.corner.as_str(), said.stars), ("Sharp", 4));
+        assert!(!said.quiet);
+
+        let plate_only = item(json!({
+            "kind": "angle",
+            "title": "Front 3/4",
+            "side": "L",
+            "sideRole": "Passenger",
+            "prob": 0.82,
+            "band": "high",
+            "plateVisible": true
+        }));
+        let said = words_for_mode(&plate_only, WallMode::DealershipAngles);
+        assert_eq!(said.title, "Front 3/4 · Passenger");
+        assert_eq!(said.lines, ["82% sure", "Plate visible"]);
+        assert_eq!(said.corner, "Angle");
+
+        let low = item(json!({
+            "kind": "angle",
+            "title": "Detail · Wheel",
+            "prob": 0.44,
+            "band": "low",
+            "verdict": "soft",
+            "stars": 2
+        }));
+        let said = words_for_mode(&low, WallMode::DealershipAngles);
+        assert_eq!(said.title, "Detail · Wheel");
+        assert_eq!(said.lines, ["Needs check"]);
+        assert_eq!(
+            (said.corner.as_str(), said.tone, said.stars),
+            ("Soft", "soft", 2)
+        );
+
+        // Pre-tagging dealership photo shows clean frame sharpness, never subjectless warning.
+        let photo = item(json!({
+            "kind": "photo",
+            "verdict": "sharp",
+            "stars": 4,
+            "subjects": []
+        }));
+        let dealer_photo = words_for_mode(&photo, WallMode::DealershipAngles);
+        assert_eq!(dealer_photo.title, "");
+        assert!(!dealer_photo.quiet);
+        assert_eq!(
+            (dealer_photo.corner.as_str(), dealer_photo.stars),
+            ("Sharp", 4)
+        );
+        assert_ne!(dealer_photo.title, "No vehicles or people");
+
+        // Subjects mode preserves the existing message unchanged.
+        let subject_photo = words_for_mode(&photo, WallMode::Subjects);
+        assert_eq!(subject_photo.title, "No vehicles or people");
+        assert!(subject_photo.quiet);
     }
 }

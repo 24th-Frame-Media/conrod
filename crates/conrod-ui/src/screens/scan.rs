@@ -21,12 +21,13 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
+use conrod_view::album::album_workflow;
 use conrod_view::engine_text::engine_text_str;
 use conrod_view::i18n::t;
 use conrod_view::job_state::{primary, Activity, JobState, JobStatus};
 use conrod_view::scan_error::scan_failure_for;
 use conrod_view::scan_page::{
-    again_header, failed_lines, header, notice, waiting_header, Act, Header, Notice,
+    again_header, failed_lines, header, notice, scan_workflow, waiting_header, Act, Header, Notice,
 };
 use conrod_view::types::{Job, ScanProgress, ScanStatus, Status, Task};
 
@@ -394,6 +395,7 @@ impl Page {
             job: progress.job_id,
             only: self.rail.kind(),
             earlier: true,
+            wall_mode: scan_workflow(&progress, album).wall_mode,
         };
         self.wall.tick(app, watch, &progress, "");
     }
@@ -413,10 +415,12 @@ impl Page {
         });
         self.put_header(&scan, again_header(album));
         write_rows(&self.failed, Vec::new());
+        let row = crate::job_board::job_of(album.id);
         let watch = Watch {
             job: album.id,
             only: None,
             earlier: false,
+            wall_mode: album_workflow(row.as_ref(), None).wall_mode,
         };
         self.wall.tick(
             app,
